@@ -112,7 +112,7 @@ it, whose fields Apple's push service and the server can read.
 So **the zero alert needs no server**: the phone schedules its own local alert for the end time,
 from the app (which a notification button launches in the background). Plain schedules it only
 when the person asked (In or Late), so Time Sensitive answers a request rather than imposing one;
-the NSE only moves or removes an alert the app already set. And **nothing a friend sends can ring
+the NSE only removes an alert the app already set, when the countdown is called off. And **nothing a friend sends can ring
 through Silent mode**: Time Sensitive passes Focus, not the switch; AlarmKit does, but Apple scopes
 it to alarms and timers a person sets for themselves, and documents no way to schedule one from
 the background.
@@ -175,9 +175,9 @@ emoji reactions, so a stray 😂 never wipes an answer (one reaction per person 
 **The sender's menu on the bubble** (the message menu): while it runs, **+5 Min** (up to 3 times)
 and **Cancel Countdown**; from zero until it settles, **Nudge**, which puts "@Sam @Kai " (everyone
 who answered Late or nothing) into the composer for the sender to finish and send. The sender's
-own reminder at zero carries the same as a button: "Now · Ana, Leo in", **Nudge**, which sends
-"👋 @Sam @Kai" to the Late and silent ones without opening Plain (counts as of the last time Plain
-ran). Undo Send stays as for any message.
+own reminder at zero carries the same as a button: "Now · Ana, Leo in", **Nudge**, which opens
+the chat with the mentions filled in from the answers Plain has just read (never sent by itself, so
+stale counts never ping someone who already answered). Undo Send stays as for any message.
 
 ### 4.2 What each phone does
 
@@ -187,7 +187,7 @@ ran). Undo Send stays as for any message.
 | A friend answers In or Late | Plain (launched in the background by the button, or open) sends the answer and **schedules this phone's reminder for zero**. If Plain is open, the Live Activity starts now; after a button tap, it starts the next time Plain opens before zero | The activity is already there; Can't ends it |
 | A friend answers Can't, or nothing | No reminder, no Live Activity. Can't removes both if an earlier In set them | Can't ends the activity on that phone; no answer leaves it to count down and end |
 | Answers arrive at the sender | Faces update when Plain runs; at most one quiet, silent row ("Ana: 👍") as reactions do today | — |
-| +5 Min, Cancel, Undo Send | A small line in the chat ("Abe added 5 min", "Abe cancelled the countdown"); each phone that holds a reminder moves or removes it when it hears of the change (best effort, §5.2) | One push moves or ends the activity (best effort, §5.3) |
+| +5 Min, Cancel, Undo Send | A small line in the chat ("Abe added 5 min", "Abe cancelled the countdown"); a phone holding a reminder drops it at Cancel even while Plain sleeps (best effort, §5.2); +5 Min and Undo Send move or drop it when Plain next runs, so a sleeping phone may ring up to 15 min early or for an unsent countdown | One push moves or ends the activity (best effort, §5.3) |
 | Zero | **One reminder**, on the phones of people who answered In or Late: "Abe: I'm on", "Now", Time Sensitive, short distinct sound; on the sender's, "Now · Ana, Leo in" with **Nudge**. Shown even while Plain is open (§5.2). The bubble flips to "Now"; the Live Activity reads 0:00, or "Now" if iOS redraws it at its stale date (P2) | Same |
 | After | The bubble settles; the app ends its Live Activity when it next runs (if it never does, iOS removes it after 8 h on the Dynamic Island, 12 h on the Lock Screen) | The server sends the end 15 min after zero |
 
@@ -201,14 +201,14 @@ In tier B the activity's start takes the message's place as the first alert.
 | Owner's wish | Verdict | How |
 |---|---|---|
 | Attach a timer to any message ("I'm on" + 10 min) | **Possible exactly as said** | §4.1 |
-| A notification on every member's phone | **Possible exactly as said** | It is the message's ordinary notification, with answer buttons; mute still silences it, as every message |
+| A notification on every member's phone | **Possible exactly as said** | It is the message's ordinary notification, with answer buttons; mute silences it as it silences any message (a mention of you in a muted group still alerts, as today) |
 | A Live Activity on every friend's phone | **Trade-off** | Tier A: on the phones of people who answered In or Late, once Plain has been open. Tier B: on everyone's from the start, but the server and Apple learn the end time |
 | A nudge at zero that is hard to miss | **Possible, for those who asked** | Time Sensitive reminder (breaks Focus and the Scheduled Summary unless the person turned that off for Plain) plus a short custom sound. Sending it to people who never asked would be the sender deciding what is urgent for them, which the HIG and guideline 4.5.3 warn against |
 | Escalating automatic reminders ("Abe is waiting, 3 min") | **Refused** | HIG: "Avoid sending multiple notifications for the same thing, even if someone hasn't responded"; repeated automatic pushes are the spam 4.5.3 names |
 | A poke from the sender | **Possible, by hand** | **Nudge** fills the composer with mentions of who is Late or silent; the existing mention rules and caps (3 a minute per sender per chat; 10 an hour with the group-mentions lane) decide who is alerted. A person chose to be annoying, in words everyone in the chat sees |
 | Breaking through Silent mode like an alarm | **Not from a friend** | Time Sensitive does not pass the Ring/Silent switch. Only AlarmKit does, for alarms the person sets themselves (tier C) |
 | Haptics and motion | **Possible, small** | One pulse at zero; nothing ticks or loops for decoration (ui-motion) |
-| One tap for the recipient to make it stop | **Possible** | **Can't** (notification, bubble, activity); swiping the activity away; Mute on the chat |
+| One tap for the recipient to make it stop | **Possible** | **Can't** (notification, bubble, activity); swiping the activity away; Mute on the chat (a nudge that mentions you still alerts in a muted group, as any mention does today) |
 
 ### 4.4 Rules for the edge cases
 
@@ -216,11 +216,13 @@ In tier B the activity's start takes the message's place as the first alert.
 |---|---|
 | Several at once | One running countdown per sender per chat: a newer one from the same sender replaces theirs ("Replaced"); a sleeping phone drops the old reminder only if the new message's push reaches its NSE. Another member's countdown never ends yours |
 | Who may change it | Only its sender: +5 Min (3 at most), Cancel (any number of times, idempotent), Undo Send |
-| Muted chat | No notification, as for any message. An answer In given in the bubble still sets a reminder: the person asked for it. Muting later removes this phone's reminders for that chat when Plain next runs |
+| Muted chat | No notification, as for any message (mentions of you in a muted group excepted, as today). An answer In given in the bubble still sets a reminder: the person asked for it. But a muted chat's change messages push nothing, so a cancel cannot reach that reminder on a sleeping phone: it rings unless Plain ran first. Muting later removes this phone's reminders for that chat when Plain next runs |
 | Focus | The message's notification follows today's communication rules; only the requested reminder is Time Sensitive |
 | Blocked person, request, left group | Nothing reaches the person (server rule); a request's message shows as text after Accept, ended or not. Blocking or leaving removes this phone's reminders and activity for that chat when Plain runs |
-| Hidden message (Hide), Show Previews off | The reminder says "Countdown ended" with no label; the activity shows no label. A Hide after scheduling replaces the reminder with the label-less one |
+| Hidden message (Hide), Show Previews | The Live Activity sits on the Lock Screen while the phone is locked, where iOS does not apply the notification preview setting to it. So it shows the label and the name only when Show Previews is Always; at When Unlocked (iOS's default) or Never it shows "Countdown" and the time (whether `privacySensitive()` could redact it only while locked: P2). A hidden message's reminder and activity never show the label. A Hide or an edit after the start updates the reminder and the activity |
 | Live Activities off for Plain | Everything else works; Plain never asks to turn them on |
+| Locked phone | The buttons answer without unlocking, as Reply does today (`options: []`): someone holding a locked phone could answer for its owner. The same trade Reply already makes; `.authenticationRequired` is the alternative (owner decision D7) |
+| The sender's own phone | Always eligible for its own countdown (its own mute does not apply). Its activity starts at the tap with the phone's clock and moves to the server's time when the send is answered; it has no answer buttons, only the faces count |
 | Arrives late (offline phone) | Shows the time left; arrives after zero: "Ended", nothing scheduled |
 | Clocks | The message carries a duration, not a time. The end is the server's accept time of the message (`at` on its queue row, which the sender also gets in the send's answer) plus the duration, so a sender's wrong clock cannot shorten or stretch it. Each phone counts against its own clock. A message that arrives after its end shows "Ended" |
 | Several devices of one person | The reminder is set on the device that answered; another device sets it only after Plain runs there and reads the answer's `self` copy (which no push carries). So Can't on the iPhone may not silence an iPad that answered In earlier: rare, accepted |
@@ -233,7 +235,7 @@ In tier B the activity's start takes the message's place as the first alert.
 
 | Limit | Value | Enforced by |
 |---|---|---|
-| Countdowns per sender per chat | 4 an hour | Sender's app; recipients' apps ignore the countdown part beyond it (counted in `seq` order, so every phone agrees) and show the text |
+| Countdowns per sender per chat | 4 an hour | Sender's app; recipients' apps ignore the countdown part beyond it (every accepted message with a valid countdown counts, cancelled, replaced or unsent too, in `seq` order, so every phone agrees) and show the text |
 | +5 Min | 3 per countdown | Both |
 | Cancel | unlimited, idempotent | — |
 | Reminders | Only for countdowns the person answered In or Late; one per countdown (fixed identifier) | Recipient's phone |
@@ -249,12 +251,14 @@ ordinary message notifications, already bounded by the sound gates (one sound pe
 
 - **Identity.** A countdown is named by its message: (conversation id, sender account, client id),
   since client ids are unique only per sender. Local identifiers (reminders, activities) use
-  `countdownKey` = base64url(SHA-256(conversation id ‖ sender account ‖ client id))[0:16].
+  `countdownKey` = base64url(SHA-256(`label("plain.countdown.v1")` ‖ conversation id ‖ sender
+  account ‖ client id)[0:16]), each id its fixed 16 bytes, so the input has one reading.
 - **`text` and `card` bodies** gain optional `countdown`: `{"duration_s": n}`, `60 ≤ n ≤ 14,400`
   (`FixedChoices.messagesCountdownMax`, 4 h; presets 300 to 3,600; with three extensions and the
   15-minute settle a countdown still ends well inside a Live Activity's 8 h); otherwise the member is ignored
   and the message is plain text. The end is the row's server time `at` plus `n` (§4.4, Clocks).
-  The label is the text (a card's `text`, else its `title`). An edit changes the label, never the
+  The label is the text (a card's `text`, else its `title`, else "Countdown"). The NSE checks the
+  same bounds before it shows the buttons. An edit changes the label, never the
   countdown. Older builds ignore unknown members (protocol §9), so
   **an old build shows "I'm on" and gets the ordinary notification**; it does not learn the
   deadline (accepted: the composer's empty-field text names it, "On in 20 min").
@@ -262,14 +266,15 @@ ordinary message notifications, already bounded by the sound gates (one sound pe
   none` and never wakes a phone, so a phone holding a reminder could not hear it. A `text` body
   ("+5 min", "Cancelled the countdown"), sent as a **reply** to the countdown message (so old builds
   show what it is about), with `countdown_change`: `{"target": client id, "add_s": 300}` or
-  `{"target": client id, "cancel": true}`; both keys, or neither, is ignored. Valid only from the
+  `{"target": client id, "cancel": true}`; both keys, or neither, or any `mentions`, or a reply
+  header that does not name the target, and it is a plain message. Valid only from the
   target's sender account, in the same conversation, on a message with a valid countdown, and only
   while it runs (the change's server time before the current end). Applied in `seq` order by the
   app: a cancel is terminal (a tombstone; a change that arrives before its target waits for it);
   each extension adds exactly 300 s, at most three. New builds draw it as a centered line, and
   their NSE shows its notification passive and silent (it may lower, never raise); that quiet row
-  still reaches everyone unmuted, Can't included: the price of not having the filtering
-  entitlement. Old builds show the words with a normal notification.
+  still reaches everyone unmuted, Can't included, and counts in the badge until read: the price
+  of not having the filtering entitlement. Old builds show the words with a normal notification.
 - **Answers are reactions**, keeping every reaction rule (coverage, `target_author`, the `self`
   copy, `seq` order, one reaction per person per message: storage D3). The `reaction` body gains
   optional `answer`: `in`, `late` or `out`, valid only with its fixed emoji (`in` 👍, `late` ⏳,
@@ -306,8 +311,9 @@ launch.
   the background when it runs), and draws the bubble. A notification button launches it in the
   background through the same path as Reply today (`replyFromNotification`, usable while locked
   exactly as far as Reply is): it reads its queue through the countdown's row first (Reply already
-  waits up to `replyWait` for the engine), so the end comes from the row's `at`; offline, it queues
-  the answer and schedules from `sender_ts` + duration, corrected when the row is processed. It
+  waits up to `replyWait` for the engine), so the end comes from the row's `at`. If the row cannot be read in that time
+  (offline), the answer is queued and the reminder waits until the app processes the row; if that
+  happens after zero, there is no reminder. Never a reminder at a guessed time. It
   cannot start a Live Activity there (`visibility` error), so that waits for the next foreground.
   The app records each countdown's reminder as fired once its time passes and never schedules it
   again, whatever arrives later.
@@ -317,21 +323,19 @@ launch.
   settle; its In / Late / Can't buttons on a fired or ended countdown do nothing but open the chat.
 - **While Plain is open.** Today `willPresent` shows nothing while Plain is active
   (notifications spec §5, "Presentation override"). Plain is a browser, so people are often in it
-  on a page: the reminder is the one exception, presented as a banner with its sound unless its
+  on a page: the reminder is the one exception, presented with `[.banner, .list, .sound]` unless its
   own chat is on screen, where the bubble's "Now" says it.
 - **NSE.** Display only, as today: category `countdown` (the buttons) and the subtitle on a
   countdown message; on a change message, passive and silent. It keeps no state and writes none of
-  Plain's data. One addition: on a change or cancel it **replaces or removes the pending reminder
-  with that identifier if one exists** (the notification center's state, not Plain's), so a phone
-  whose app does not run still moves its alert. Plain's store stays untouched: the pending request
-  carries its own small record in `userInfo` (the target's sender account, the extension ids
-  applied, their count). A cancel from that sender removes it; an extension from that sender whose
-  id is not yet in the record, while fewer than three are, replaces it with the trigger 300 s later
-  and the id added; a new countdown from the same sender in the same chat removes the older one's
-  (the replacement rule). Nothing pending: it does nothing, so a cancel, a fired reminder or a
-  replay can never be re-armed by a late push (a reminder is only ever created by the app). Best effort (device proof P4): a
-  change can miss the NSE (alerts off, the NSE killed, or APNs keeping only the newest of several
-  pushes for an offline phone), and then the old reminder rings.
+  Plain's data. One addition, **remove-only**: on a cancel, or on a newer countdown from the same
+  sender in the same chat, it removes the pending reminder for that countdown if one exists (the
+  notification center's state, not Plain's), so a sleeping phone does not ring for something
+  called off. It never adds, moves or re-arms a reminder, so no ordering of pushes, replays or
+  races can bring one back; only the app creates reminders. An extension seen only by the NSE
+  changes nothing: that reminder rings at the old time, up to 15 minutes early, unless Plain runs
+  first and moves it. Best effort (device proof P4): a cancel can miss the NSE (alerts off, the
+  NSE killed, or APNs keeping only the newest of several pushes for an offline phone), and then
+  the old reminder rings.
 - **Widget extension** (`PlainWidgets`) gains the `ActivityConfiguration`: Lock Screen (label,
   sender, ring, time left), Dynamic Island compact (ring and "12:04"), minimal (ring), expanded
   (label, time, In / Late / Can't). Its buttons are `LiveActivityIntent`s, which "the system
@@ -346,7 +350,10 @@ launch.
 ### 5.3 Tier B: remote-started Live Activity
 
 - **New token.** `PUT /v1/devices/me/push` gains optional `activity_token` (the push-to-start
-  token, hex), sent whenever `pushToStartTokenUpdates` yields; null when Live Activities are off.
+  token, hex), sent whenever `pushToStartTokenUpdates` yields: absent keeps the stored one (old
+  builds, plain token refreshes), `null` clears it (Live Activities off), a string sets it. An APNs
+  410 on a Live Activity push clears only `activity_token`. Every device with Plain's new build
+  registers one, whether or not it ever starts a countdown.
   Migration `0031_activity_tokens.sql` (after dev's 0029 and `report-alerts`' 0030; renumber at
   merge): `devices.activity_token`, `activity_token_at`, and a `countdowns` table (id, conversation,
   sender account, ends_at, channel id, state, expires).
@@ -354,50 +361,64 @@ launch.
   developer.apple.com (not in Xcode); channels are managed on `api-manage-broadcast.push.apple.com`
   (sandbox: `…sandbox…`) with the same provider token [CHAN].
 - **The start rides on the message.** `POST /v1/bundles` gains optional `countdown`
-  `{"countdown_id", "duration_s"}` beside the sealed envelopes, so the server learns it in the
+  `{"key", "duration_s"}` beside the sealed envelopes, where `key` is the countdown's
+  `countdownKey` (§5.1: a hash of conversation, sender account and client id; the server checks it
+  against the bundle's own, so no one can name another person's message), so the server learns it in the
   same request that delivers the message, sets the end from that row's `at` like the phones, and
   needs no window to bind the two. One more effect: for devices that will get the activity, the
   message's own push goes **passive** (list only, no sound), so the activity's start is the one
   alert, as the HIG asks ("don't use push notifications alongside Live Activities for the same
   updates"); devices without an activity token get the message's push as today. Routes for the
-  rest: `PATCH …/countdowns/{countdown_id}` `{"add_s": 300}` (3 at
+  rest: `PATCH /v1/conversations/{id}/countdowns/{key}` `{"add_s": 300}` (3 at
   most) and `DELETE …` from the creating account only, while it runs. A new start by the same
-  sender in the same chat ends the previous one. Idempotency keys as everywhere. **What it cannot
+  sender in the same chat ends the previous one. Order is the conversation's `seq`, as on the
+  phones: a countdown replaced, cancelled or past its end is terminal, and a late PATCH or DELETE
+  for it gets 410 `gone` and sends nothing. Idempotency keys as everywhere. **What it cannot
   check**: that the message really carries a countdown or the same duration; a modified client can
   attach an activity to any message it sends, inside the quotas, and the recipients can see that
   message, its sender, and Can't, Mute and Block. If a phone's activity does not appear (Live
   Activities turned off since its token was sent, the Lock Screen prompt refused: P1), that phone
   got only a passive row for the message: the cost of the one-alert rule, and a reason P1 gates
   tier B.
-- **Quotas** (server, atomic with the insert): 4 starts an hour per sender per conversation,
-  12 a day per sender; a recipient device gets at most 6 activity starts an hour (the rest are
-  skipped); 3 PATCH per countdown.
-- **Fan-out.** Every device of every member whose account would get a push for a `normal` message
-  now (accepted, not muted, not blocked), except every device of the sender's account, with an
-  `activity_token`. The server
+- **Server checks**, atomic with the insert: the bundle is class `message` with `notify` `normal`
+  or `ping` (never a reaction); one countdown per bundle; `60 ≤ duration_s ≤ 14,400`; `add_s` is
+  300, at most 3, only while running; a repeated DELETE is a no-op that sends nothing; no channel
+  when no recipient device has a token. Quotas: 4 starts an hour per sender per conversation, 12 a
+  day per sender, at most 2 running at once per sender; a recipient device gets at most 6 starts
+  an hour (the rest skipped); and a breaker that stops new channels above 8,000 live ones, far
+  below Apple's 10,000 per environment. Undo Send of a countdown also sends its DELETE.
+- **Fan-out.** Every device the bundle itself was addressed to (so never someone it excluded or
+  who joined after) whose account would get a push for a `normal` message now (accepted, not
+  muted, not blocked), except every device of the sender's account, with an `activity_token`. The server
   creates one broadcast channel for the countdown with `message-storage-policy` 1 (the most recent
   message kept for offline devices, up to 8 h; [CHAN]), sends each device a push-to-start with
-  `input-push-channel`, sends PATCH and DELETE and the end (15 minutes after zero, with a
-  `dismissal-date` of now) on the channel, each with `apns-expiration` at the end + 15 min (required
-  for broadcasts; 0 would store nothing), from a retried job, then deletes the channel. Apple says
+  `input-push-channel` and `apns-expiration` at the end (so an offline phone never starts one that
+  is over), sends PATCH and DELETE and the end (15 minutes after zero, with a
+  `dismissal-date` of now) on the channel with `apns-channel-id` (no `alert` on any of these), each with `apns-expiration` at the start + 8 h (required
+  for broadcasts; 0 would store nothing; 8 h is the activity's own longest life), from a job
+  retried until then, and deletes the channel after that. Apple says
   deleting a channel may still deliver what it stored, not that it will: an offline phone's end is
   best effort (P3). A job sweeps rows past their
-  `expires` (end + 15 min, at most 4 h 30 min after the start) so a crash never leaves a channel
+  `expires` (the start + 8 h) so a crash never leaves a channel
   behind, far inside Apple's 10,000-channel limit. Payload: `attributes`
-  `{"c": countdown_id}`, `content-state` `{"e": ends_at}`, `stale-date` = ends_at, `alert` with
+  `{"c": key}`, `content-state` `{"e": ends_at}`, `stale-date` = ends_at, `alert` with
   `loc-key` "COUNTDOWN" (a word in the app's strings, "Countdown") and no `sound` key, priority 10.
   Whether that start alert is then silent: UNVERIFIED (P1).
 - **One truth.** The encrypted messages are the truth; the server's copy follows them. The sender's
   outbox makes each PATCH or DELETE after the matching change message is accepted, with its own idempotency key and
   retries; a phone that sees the activity and the bubble disagree trusts the bubble and corrects
-  the activity when Plain runs. `countdown.aid` is a UUID, unique per (conversation, sender); the
-  app finds an activity's message by `aid` among that sender's messages in that chat.
+  the activity when Plain runs. The activity's `c` is the `countdownKey`, which each phone
+  recomputes from the message it opened (conversation, sender account, client id), so an activity
+  binds to exactly one message and the label cache is keyed by it.
 - **The label arrives on the phone, not through the push.** After a push start the system "wakes
   up your app, and grants it background runtime" [PUSH]: Plain reads its queue, opens the message
-  (which carries the same random `countdown_id` as `countdown.aid`), and updates the activity
-  locally with the label, the name and the person's answer buttons. A later remote update (+5 Min)
+  whose `countdownKey` equals the activity's `c`, and updates the activity
+  locally with the label, the name and the person's answer buttons, after running the same
+  eligibility rule (§5.2); a key that matches no valid countdown it can open ends the activity at
+  once. Where both a local and a pushed activity exist, it keeps the pushed one, which the channel
+  can still end. A later remote update (+5 Min)
   replaces the whole content state with `{"e"}` and drops the label, so the label must live where a
-  push cannot erase it: the app also writes it to an App Group record keyed by `countdown_id` that
+  push cannot erase it: the app also writes it to an App Group record keyed by `countdownKey` that
   the view reads (whether the view may read it: UNVERIFIED, P2); without that, the label shows only
   until the first remote change. If Plain was force-quit (forum reports: no wake) the activity shows
   "Countdown" and the time until Plain next runs. If
@@ -413,16 +434,17 @@ launch.
   (the countdown rides on its bundle), its duration and end, each change and cancel, and which devices have
   Live Activities on. Knowing which message is a countdown, it can also read meaning into what it
   already sees today: who reacted to that message during the countdown (that someone answered, not
-  what), and whom a later mention pinged. **Apple's push service** sees the end time and countdown
-  id in the clear and, through the shared channel, which devices got the same countdown: the
+  what), and whom a later mention pinged. **Apple's push service** sees the end time and the countdown's key (a
+  random-looking hash) in the clear and, through the shared channel, which devices got the same countdown: the
   chat's membership among Plain users with Live Activities on. **Never** the label, any name, or
   which answer anyone gave.
-- **Privacy policy sentence:** "When you start a countdown, Plain's server learns which message
-  it is and when it ends, and Plain's server and Apple's push service learn which phones show it,
-  so it can appear on your friends' Lock Screens. They never learn what the countdown says or what
-  anyone answered."
-- **Retention.** A `countdowns` row is deleted with its channel (at most 15 minutes after zero, and
-  8 h); activity tokens go with the device's push token (sign-out, revocation, Delete Account).
+- **Privacy policy sentence:** "So that a countdown can appear on your friends' Lock Screens,
+  Plain keeps a Live Activity token for your phone, and when you start one, Plain's server learns
+  which message it is, when it ends and when you change it; Apple's push service learns its end,
+  its changes and which phones show it. They never learn what the countdown says or what anyone
+  answered."
+- **Retention.** A `countdowns` row is deleted with its channel, 8 h after the start, and at once
+  (with a DELETE on its channel) when its sender's account is deleted; activity tokens go with the device's push token (sign-out, revocation, Delete Account).
 - **Presentations per person** in tier B: the activity's start (lights the screen; the message's
   row arrives passive beside it) and the reminder if they asked: two alerts, as in tier A.
 
@@ -504,13 +526,13 @@ permission prompt, force-quit behaviour and channel ends are known only from for
 
 | Step | Size | Ships |
 |---|---|---|
-| 1. Protocol: `countdown`, `countdown_change`, `answer`; `countdownKey`; fixtures; recipient validation; old-build tests | S | Nothing visible |
+| 1. Protocol: `countdown`, `countdown_change`, `answer`; `countdownKey`; fixtures; recipient validation; old-build tests; `messages-protocol.md` §9 updated | S | Nothing visible |
 | 2. Composer (hold Send, + menu, tray chip) and the bubble (ring, digits, zero, settle) | M | — |
 | 3. Answers: capsules, faces row, Answers sheet; the `countdown` notification category with background buttons | M | **Slice 1 = steps 1–3**: friends see it, answer from the notification, everyone sees who is in |
-| 4. Reminders: `CountdownEligibility`, scheduling and reconciliation in the app, the NSE's replace-or-remove, the Time Sensitive capability, the sound; +5 Min, Cancel, Nudge | M | **Slice 2**: the ring at zero for those who said In |
+| 4. Reminders (with `messages-notifications.md` §5's reminder row and presentation exception): `CountdownEligibility`, scheduling and reconciliation in the app, the NSE's remove-only cancel, the Time Sensitive capability, the sound; +5 Min, Cancel, Nudge | M | **Slice 2**: the ring at zero for those who said In |
 | 5. Local Live Activity: widget-extension views and intents; start on answer and on open | M | **Slice 3**: the countdown on the Lock Screen |
 | 6. Prototype for tier B (§9) | S | A decision |
-| 7. Tier B: token, routes, migration 0031, channels, privacy policy line, App Review notes | L | Slice 4, only if the prototype passes and the owner accepts §5.3 |
+| 7. Tier B: token, routes, migration 0031, channels, `messages-api.md` (§4, §5, §13, §15), `messages-account-data.md`, privacy policy line, App Review notes | L | Slice 4, only if the prototype passes and the owner accepts §5.3 |
 | 8. AlarmKit "Alarm Me" | S–M | Only if asked |
 
 ## 9. Unknowns and the prototype
@@ -518,12 +540,14 @@ permission prompt, force-quit behaviour and channel ends are known only from for
 | # | Unknown | Proof |
 |---|---|---|
 | P1 | Does a push-to-start activity appear on a phone where Plain was force-quit, or never started an activity? Does the Lock Screen "Allow" prompt appear (and after a first local activity?), what happens when it is ignored, and is a start alert with no `sound` silent? | Test phone (iPhone 14 Pro, iOS 27.2), Plain Dev, sandbox APNs: register the token, send a start in four states (running, background, force-quit, after reboot), before and after a first local activity. Record: shown, alert, sound, prompt, app woken, seconds to appear |
-| P2 | After a push start, does the woken app manage to open the message and update the activity with its label within its background time? Does the system re-render at `staleDate` so the view can say "Now"? | Same build: push the message, then the start 3 s later; screenshot the Lock Screen at 0, 5, 30 s and past the stale date |
+| P2 | After a push start, does the woken app manage to open the message and update the activity with its label within its background time? Does the system re-render at `staleDate` so the view can say "Now"? May the view read an App Group record, and does a label survive a remote update that way? | Same build: push the message, then the start 3 s later; screenshot the Lock Screen at 0, 5, 30 s and past the stale date |
 | P3 | Does a channel with storage policy 1 end an activity on a phone that was offline at the end and comes back? Does deleting a channel end its activities? | Two phones, one in Airplane Mode across the end |
-| P4 | From the NSE: replace and remove a pending local notification by identifier; does a Time Sensitive local notification fire under a Focus and in Silent mode (banner, no sound)? Does the Time Sensitive switch appear after an update that adds the capability, not only after a fresh install (a 2021 forum report says otherwise, [thread 691183](https://developer.apple.com/forums/thread/691183))? | Test phone: schedule from the app, then push a change and a cancel; check the pending list and the delivery |
+| P4 | From the NSE: remove a pending local notification by identifier; does a Time Sensitive local notification fire under a Focus and in Silent mode (banner, no sound)? Does the Time Sensitive switch appear after an update that adds the capability, not only after a fresh install (a 2021 forum report says otherwise, [thread 691183](https://developer.apple.com/forums/thread/691183))? | Test phone: schedule from the app, then push a cancel; check the pending list and the delivery |
+
+| P5 | The rest marked UNVERIFIED in §2, each in scope: a notification button running a `LiveActivityIntent` (not relied on); a Time Sensitive and communication notification together (the reminder is not a communication notification); Reduce Interruptions holding the message but passing the reminder; `loc-key` in a push-to-start `alert` (else a literal "Countdown"); the Time Sensitive entitlement key's exact name (Xcode writes it). Out of scope for v1: AlarmKit from the background | The same evening, where a phone can show it; otherwise at implementation |
 
 **Recommended prototype (one evening, test phone only, never the Duo):** P4 first, since tier A's
-change handling rests on it, then P1 and P2, since tier B is worth building only if they pass.
+cancel handling rests on it, then P1 and P2, since tier B is worth building only if they pass.
 
 ## 10. Decisions for the owner
 
@@ -535,11 +559,14 @@ change handling rests on it, then P1 and P2, since tier B is worth building only
 | D4 | Time Sensitive for the reminder (a first for Plain, which today sends none) | **Yes**, the reminder only |
 | D5 | Nudge as mentions the sender sends by hand; no automatic reminders | **Yes** |
 | D6 | AlarmKit "Alarm Me" | **Later**, only if friends ask |
+| D7 | Answer buttons work on a locked phone (as Reply does today) | **Yes**, matching Reply; an answer is low-stakes and visible to the sender |
 
 ## 11. Review history
 
 | Round | Reviewer | Findings | Handling |
 |---|---|---|---|
-| 1 | Codex (`codex exec`, read-only) | 16 blocking, 3 minor (`build/chat-timer-plan-proof/reviews/r1-codex.md`) | Reminders made opt-in (In or Late), so no unsolicited Time Sensitive alerts and no NSE state; the NSE only moves or removes a pending reminder, stateless and order-proof; cancel unlimited, changes as replies with tombstones; identity per sender (`countdownKey`); Undo Send kept, its limit stated; nudge carries real mentions; answers keep every reaction rule, with a stated rule for plain reactions; tier B bound to the sender's own message, quotas, PATCH capped, storage policy 1, honest metadata (message linkage, membership to Apple); lifecycle limits stated; "two ways" corrected to three. Not taken: dropping tier B outright (kept behind the prototype, as the owner's Lock Screen picture needs it) |
+| 1 | Codex (`codex exec`, read-only) | 16 blocking, 3 minor (`~/plainbrowser/build/chat-timer-plan-proof/reviews/r1-codex.md`, gitignored, kept on the owner's Mac) | Reminders made opt-in (In or Late), so no unsolicited Time Sensitive alerts and no NSE state; the NSE given a narrow job on pending reminders (narrowed further in rounds 2 and 3); cancel unlimited, changes as replies with tombstones; identity per sender (`countdownKey`); Undo Send kept, its limit stated; nudge carries real mentions; answers keep every reaction rule, with a stated rule for plain reactions; tier B bound to the sender's own message, quotas, PATCH capped, storage policy 1, honest metadata (message linkage, membership to Apple); lifecycle limits stated; "two ways" corrected to three. Not taken: dropping tier B outright (kept behind the prototype, as the owner's Lock Screen picture needs it) |
 | 1 | Neon (`agy`, Gemini 4 Neon, plan mode, no commands) | 17 blocking, 2 minor (`r1-neon.md`) | Same overlap as Codex, plus: the reminder shows while Plain is open (exception to `willPresent`); durations anchored to the server's accept time (clock skew); a minimum of 60 s; exact +5 min steps; double tap offers answers on a running countdown; `r` removed from the activity's attributes; Broadcast capability and a channel sweep; the sender's own zero reminder carries Nudge (its "sender-owned T = 0" idea). Not taken: answers in a slot of their own (a new kind breaks builds before 2026-12-09, which show an unknown `control` kind as a message), and changes as `control` (a sleeping phone's reminder could then never move) |
-| 2 | Codex | 10 blocking, 2 minor (`r2-codex.md`) | The NSE moves or removes a pending reminder using a small record kept in the request itself (sender, applied extension ids, count), so replays and late pushes cannot re-arm; a new countdown removes the sender's older pending one; buttons read the queue through the row for the server time (offline: `sender_ts`, corrected later); fired reminders never re-armed; tier B follows the encrypted messages as the one truth, `aid` defined; durations capped at 4 h so every activity ends inside 8 h; broadcast `apns-expiration` and a retried end job, P3 gates D3; labels kept in an App Group record (P2) since remote updates replace the content state; labels may stay after a block until Plain runs (stated); the reminder row added to the notifications spec; quiet rows and old-build sounds stated; mention caps cited as they are on dev |
+| 2 | Neon | 9 blocking, 3 minor (`r2-neon.md`; it read the round-1 text, so several overlap Codex round 2) | Added: Lock Screen privacy (label only at Show Previews Always), the reminder's Nudge opens the chat instead of sending stale mentions, the muted-chat cancel gap and badge cost stated, change messages without mentions and with a matching reply, sender's own phone rules, locked-phone answers (D7), tier B server checks, bundle-addressed fan-out, concurrent-channel cap and breaker, three-state token, push-to-start expiry, no alerts on updates, the privacy sentence naming Apple's share and the token, a keyed `countdownKey`, every UNVERIFIED item in §9 (P5), spec updates in the build plan |
+| 2 | Codex | 10 blocking, 2 minor (`r2-codex.md`) | The NSE was given a record kept in the pending request (superseded in round 3); a new countdown removes the sender's older pending one; buttons read the queue through the row for the server time (offline handling superseded in round 3); fired reminders never re-armed; tier B follows the encrypted messages as the one truth (its id superseded in round 3); durations capped at 4 h so every activity ends inside 8 h; broadcast `apns-expiration` and a retried end job, P3 gates D3; labels kept in an App Group record (P2) since remote updates replace the content state; labels may stay after a block until Plain runs (stated); the reminder row added to the notifications spec; quiet rows and old-build sounds stated; mention caps cited as they are on dev |
+| 3 | Codex | 5 blocking, 2 minor (`r3-codex.md`) | The NSE is now remove-only (cancel, replacement): it never adds, moves or re-arms, so no push order can bring a reminder back; an extension it alone sees leaves the reminder up to 15 min early. Offline buttons schedule nothing until the row is read (never a guessed time). Tier B ordered by `seq`, terminal states answer 410; the activity's id is the keyed `countdownKey`, bound to one message; end pushes expire at the start + 8 h and the channel lives that long. Mute wording qualified for mentions. This was the last review round; nothing is left open as BLOCKING by design, only the device proofs in §9 |

@@ -80,10 +80,16 @@ final class PassportDeleteAccountTests: XCTestCase {
         XCTAssertEqual(delete.label, "Delete Account")
         XCTAssertGreaterThanOrEqual(delete.frame.height, 44, "Delete Account's target is under 44 pt")
         XCTAssertTrue(signOut.exists)
-        // Apart from Sign Out, so a tap meant for one never lands on the other.
-        XCTAssertGreaterThanOrEqual(delete.frame.minY - signOut.frame.maxY, 24, "Delete Account sits against Sign Out")
-        // Its target is the words and a margin, never the screen's width.
-        XCTAssertLessThan(delete.frame.width, app.windows.firstMatch.frame.width * 0.8, "Delete Account's target spans the screen")
+        XCTAssertGreaterThan(delete.frame.minY, signOut.frame.maxY, "Delete Account is not under Sign Out")
+        // Apart, and only its words take a tap: beside them, or just under Sign Out, nothing asks.
+        // (A footer reports its whole frame to accessibility, so this is measured by taps.)
+        let window = app.windows.firstMatch.frame
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        for (x, y) in [(window.minX + 12, delete.frame.midY), (window.maxX - 12, delete.frame.midY), (window.midX, signOut.frame.maxY + 12)] {
+            origin.withOffset(CGVector(dx: x, dy: y)).tap()
+            XCTAssertFalse(app.staticTexts[Self.loss].firstMatch.waitFor(timeout: 1.5), "a tap at \(x), \(y) asked to delete")
+            XCTAssertFalse(app.staticTexts["Messages on this iPhone are deleted."].firstMatch.exists, "a tap at \(x), \(y) asked to sign out")
+        }
 
         delete.tap()
         let message = app.staticTexts[Self.loss].firstMatch

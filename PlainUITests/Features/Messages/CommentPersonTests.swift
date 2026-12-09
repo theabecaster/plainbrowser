@@ -253,14 +253,15 @@ enum CommentPersonScene {
     /// the top rather than pull the sheet down. An element the list already has goes straight
     /// the way it lies.
     static func reveal(_ element: XCUIElement, in app: XCUIApplication) -> XCUIElement {
+        let list = sheet(in: app)
         // On screen means between the sheet's header and the composer: XCUITest calls a row under
         // the composer hittable, and a tap there lands on the field.
         func onScreen() -> Bool {
             guard element.exists, element.isHittable else { return false }
             let field = app.descendants(matching: .any)["siteComments.field"].firstMatch
-            let bottom = field.exists ? field.frame.minY : sheet(in: app).frame.maxY
+            let bottom = field.exists ? field.frame.minY : list.frame.maxY
             let dones = app.buttons.matching(identifier: "Done").allElementsBoundByIndex.filter(\.exists)
-            let top = dones.map(\.frame.maxY).min() ?? sheet(in: app).frame.minY
+            let top = dones.map(\.frame.maxY).min() ?? list.frame.minY
             return element.frame.minY >= top && element.frame.maxY <= bottom
         }
         _ = element.waitFor(timeout: 3)
@@ -268,7 +269,6 @@ enum CommentPersonScene {
         let deadline = Date().addingTimeInterval(2)
         while !onScreen(), Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
         if onScreen() { return element }
-        let sheet = sheet(in: app)
         // The thread's first comment on screen: the list is at its top, and a drag down there
         // would pull the sheet down instead.
         let first = app.buttons.matching(NSPredicate(format: "label == %@", "@ana, commenter")).firstMatch
@@ -278,12 +278,12 @@ enum CommentPersonScene {
         var flipped = false
         for _ in 0..<24 {
             if onScreen() { break }
-            if element.exists, !element.frame.isEmpty { downward = element.frame.midY > sheet.frame.midY }
+            if element.exists, !element.frame.isEmpty { downward = element.frame.midY > list.frame.midY }
             if !downward, first.exists, first.isHittable { break }
             let before = shown()
             let (from, to) = downward ? (0.8, 0.45) : (0.45, 0.8)
-            sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
-                .press(forDuration: 0.05, thenDragTo: sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)))
+            list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
+                .press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)))
             // Nothing moved (no username on screen proves nothing: a long comment can fill it).
             if !before.isEmpty, shown() == before {
                 if flipped || !downward { break }

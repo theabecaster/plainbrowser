@@ -383,8 +383,9 @@ extension MessagesEngine {
                     if let effect, item.content.audience != .account, Int64(seq) > effect, try !Self.laterOwnEdit(message: message, after: item.createdAt, in: db),
                        case .editText(_, let text)? = try? Body.parse(item.content.body) {
                         // The ranges keep the version they were checked at when the edit was made: the
-                        // edit's own (a remote edit since may have replaced the row's); an edit queued
-                        // by an older build, the row's.
+                        // edit's own (a remote edit since may have replaced the row's). Without it (an
+                        // edit queued before the field existed: only unreleased builds of this branch
+                        // queued edits with ranges), the row's.
                         let checkedAt = try item.content.mentionVersion
                             ?? StoredMentions.version(String.fetchOne(db, sql: "SELECT mentions FROM message WHERE id = ?", arguments: [message]))
                         try db.execute(

@@ -134,10 +134,12 @@ extension ChatComposerView {
     }
 
     /// A name taken out earlier that may be a name again: its person is still offered (a member,
-    /// not blocked) and the field holds fewer than the most names a message carries.
+    /// not blocked) and the field holds fewer than the most names a message carries. While the
+    /// members are not loaded yet (a draft at the open) it stays a name, as `setText` keeps it, and
+    /// the service checks membership when it sends.
     private func restorable(_ token: String) -> (person: ChatPerson, name: String)? {
         guard let info = removedMentionTokens[token], mentionTokens.count < MessageMentions.maxRanges,
-              mentionPeople.contains(where: { $0.id == info.person.id })
+              mentionPeople.isEmpty || mentionPeople.contains(where: { $0.id == info.person.id })
         else { return nil }
         return info
     }

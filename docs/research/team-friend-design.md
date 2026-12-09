@@ -1093,7 +1093,7 @@ Abraham, which sends the shown text to the developer by email."
   list per language in both layers (so these words never go to a provider), and by kind in layer
   2 as a second net: "I'm sorry you're going through this. If you're in
   danger, call your local emergency number now, or a crisis line where you live. If someone in a
-  chat is hurting you, open that chat's menu to Report or Block them." Nothing else; it does not
+  chat is hurting you, tap their name at the top of the chat to Report or Block them." Nothing else; it does not
   counsel. (Apple's guardrail refused one such message outright in §12: the word list exists so
   that never leaves a person with no answer.)
 - **Moderation appeals:** the article (the notice in the app, the support address); the assistant
@@ -1451,3 +1451,54 @@ articles' keys and the added rows.
 `passOn` is `report`). Provider and model are host variables: `PLAIN_TEAM_AI_PROVIDER`
 (`openai`, `anthropic`, `gemini`), `PLAIN_TEAM_AI_MODEL`, `PLAIN_TEAM_AI_KEY`, `PLAIN_TEAM_AI`
 (`on`, `off`).
+
+## 19. As built: legal text, label and review notes (2026-12-09)
+
+Legal text keeps "Plain's owner"; the button's name, "Send to Abe", is quoted as the app shows
+it. Cloud answers are in v1 (owner decision 1), so the policy describes both layers. `{PROVIDER}`
+and `{N}` are placeholders the lead fills once the eval has chosen the provider (§4.6); the
+policy must not be deployed with them.
+
+**Privacy policy, both copies** (`docs/privacy.md`, `server/internal/web/privacy.md`):
+
+1. Messages, before: "…only the phones in the conversation can read it, and Plain's server
+   cannot." After: the same, then "The one exception is Plain Team (below): its end of the
+   conversation is Plain's own program, which reads what you send it."
+2. New bullet after "Messages: reports and blocks" (there was none before): "**Plain Team:** every
+   account starts with Plain Team as a friend, with a welcome from Plain's owner. Questions you ask
+   in that chat are answered on your phone from help that comes with Plain, and stay on that
+   phone, until you agree in that chat to answers from an AI provider, {PROVIDER}. From then on
+   each question, your earlier questions and its answers in that chat from the last day, and the
+   help they need go, encrypted, to Plain Team, which Plain runs on its own computer and which
+   sends them to {PROVIDER}. Plain adds nothing that identifies you, but what you type is sent as
+   you typed it. {PROVIDER} does not train on them and deletes them within {N} days; Plain Team
+   keeps them for a day. Choose No Thanks, or turn AI Answers off in the chat's Info, and answers
+   come only from help on your phone. When you tap Send to Abe, what the card shows (your words, a
+   subject, the version of Plain, the iOS version, your kind of device and your language) goes,
+   encrypted, to Plain Team, and from there by email to Plain's owner, who may answer in the chat,
+   including one short note when a problem you reported is fixed. A message you write to Plain
+   Team from an older version of Plain goes to Plain's owner the same way. Plain Team keeps a
+   report until 90 days after it is closed, and deletes your reports and your questions when you
+   delete your account; the email copy is deleted from Plain's owner's mailbox within 90 days, and
+   deleting your account cannot recall an email already sent. You can delete or block the chat
+   like any other."
+3. Who else handles it, before: "sign-in codes, and alerts about new reports to Plain's owner,
+   are emailed through Resend". After: "sign-in codes, alerts about new reports to Plain's owner,
+   and what you send to Plain's owner from Plain Team are emailed through Resend".
+4. Who else handles it, before: "None of them can read your messages, your account's copies or
+   your iCloud data; only the messages you send in a report are readable, on Plain's server."
+   After: "Once you agree in Plain Team's chat, {PROVIDER} answers your questions there, under a
+   data processing agreement. None of them can read your messages, your account's copies or your
+   iCloud data, except what you send to Plain Team, which Plain itself reads and passes to
+   {PROVIDER} as above, and the reports Plain's owner receives by email; only the messages you
+   send in a report are readable, on Plain's server."
+
+**Terms, both copies**, "Your content", new bullet: "Plain Team's answers are written
+automatically and can be wrong. What you send from it with Send to Abe is read by Plain's owner."
+
+**App Privacy label and review notes:** `docs/app-store-submission.md`, "Plain Team".
+
+**The safety line** (§11) said "open that chat's menu to Report or Block them"; Report and Block
+are reached by tapping the person's name at the top of the chat (Info) or holding the chat in the
+list, so it now says "tap their name at the top of the chat to Report or Block them" (lines.json,
+the app's fallback and the bot's copy).

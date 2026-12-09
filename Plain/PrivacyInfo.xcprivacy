@@ -44,6 +44,21 @@
 				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
 			</array>
 		</dict>
+		<!-- Plain Team (docs/research/team-friend-design.md §10.6): a Send to Abe report (the
+		     person's words, a subject, the version, iOS, the kind of device, the language), read by
+		     Plain's owner. Linked: Plain Team knows the sender, so he can reply. -->
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeCustomerSupport</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
 		<!-- Each device's push token and public keys, for message delivery. -->
 		<dict>
 			<key>NSPrivacyCollectedDataType</key>

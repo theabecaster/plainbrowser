@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """The REFERENCE layer 1 of Plain Team (docs/research/team-friend-design.md §4.3, §18), and its eval.
 
-    python3 -I scripts/help-eval.py [--bundle help.json] [--eval eval.jsonl] [-v]
+    python3 -I scripts/help-eval.py [--bundle help.json] [--eval eval.jsonl] [-v] [--dump out.json]
+
+--dump writes every row's decision (id, kind, line, articles) as JSON: the golden file the Swift
+port is checked against (Packages/PlainKit/Tests/BrowserCoreTests/Fixtures/help-eval-decisions.json).
 
 Layer 1 answers one message with no model: phrase lists, then a BM25 search over the build's
 help articles, then a fixed decision. The app's Swift version (FeatureUI) ports THIS file and a
@@ -325,7 +328,7 @@ def words_ok(row, text):
 
 
 def main(argv):
-    bundle_path, eval_path, verbose = DEFAULT_BUNDLE, DEFAULT_EVAL, False
+    bundle_path, eval_path, verbose, dump = DEFAULT_BUNDLE, DEFAULT_EVAL, False, None
     args = list(argv)
     while args:
         a = args.pop(0)
@@ -335,6 +338,8 @@ def main(argv):
             eval_path = args.pop(0)
         elif a in ("-v", "--verbose"):
             verbose = True
+        elif a == "--dump":
+            dump = args.pop(0)
         else:
             print(__doc__, file=sys.stderr)
             return 2
@@ -346,12 +351,14 @@ def main(argv):
     counts = {"right": 0, "honest": 0, "miss": 0}
     stated_wrong, phrase_rows, phrase_ok, everyday, everyday_safety = 0, 0, 0, 0, 0
     answerable, answerable_right, word_flags = 0, 0, 0
+    dumped = []
     for row in rows:
         for i in row.get("article", []) if isinstance(row.get("article"), list) else [row.get("article")]:
             if i is not None and i not in by_id:
                 print(f"help-eval: {row['id']} names article {i}, which the bundle lacks", file=sys.stderr)
                 return 2
         d = decide(row["q"], bundle, index)
+        dumped.append({"id": row["id"], "q": row["q"], "kind": d["kind"], "line": d["line"], "articles": d["articles"]})
         verdict, wrong = grade(row, d, bundle)
         counts[verdict] += 1
         stated_wrong += wrong
@@ -372,6 +379,10 @@ def main(argv):
             print(f"{row['id']:5} {mark:6} want {row['kind']}:{','.join(sorted(expected_articles(row, bundle))) or '-'} "
                   f"got {d['kind']}:{shown} ({d['top']:.1f}/{d['second']:.1f})"
                   + (f" words: {'; '.join(flags)}" if flags else "") + f"  | {row['q'][:60]}")
+    if dump:
+        with open(dump, "w", encoding="utf-8") as f:
+            json.dump(dumped, f, ensure_ascii=False, indent=1)
+            f.write("\n")
     pct = lambda n, m: 100.0 * n / m if m else 100.0
     ok_rate = pct(counts["right"] + counts["honest"], total)
     bars = [

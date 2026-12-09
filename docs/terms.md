@@ -41,6 +41,7 @@ Plain does not tolerate objectionable content or abusive users. In Messages and 
 
 - What you write is yours. Comments you post in Site Comments are public, with your handle, and you let Plain store and show them to anyone who opens that site's comments, until you delete them.
 - Plain may remove content and suspend or end accounts that break these terms or the law. Only a person ends an account, never a machine.
+- Plain Team's answers are written automatically and can be wrong. What you send from it with Send to Abe is read by Plain's owner.
 
 ## Changes and contact
 

@@ -140,7 +140,7 @@ public enum HelpLine: String, Sendable, CaseIterable {
     public var fallback: String {
         switch self {
         case .safety:
-            "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line where you live. If someone in a chat is hurting you, open that chat's menu to Report or Block them."
+            "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line where you live. If someone in a chat is hurting you, tap their name at the top of the chat to Report or Block them."
         case .offTopic: "I only help with Plain. Anything there?"
         case .notSure: "Not sure. I can pass it to Abe."
         case .mightBe: "This might be it:"

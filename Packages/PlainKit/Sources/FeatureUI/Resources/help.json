@@ -2994,7 +2994,7 @@
  "lines": {
   "en": {
    "welcome": "Hi, I'm Abe, I made Plain. Questions here get an automatic answer. If something's broken, tap Send to Abe and I'll read it myself.",
-   "safety": "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line where you live. If someone in a chat is hurting you, open that chat's menu to Report or Block them.",
+   "safety": "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line where you live. If someone in a chat is hurting you, tap their name at the top of the chat to Report or Block them.",
    "offTopic": "I only help with Plain. Anything there?",
    "notSure": "Not sure. I can pass it to Abe.",
    "mightBe": "This might be it:",
@@ -3014,7 +3014,7 @@
   },
   "es": {
    "welcome": "Hi, I'm Abe, I made Plain. Questions here get an automatic answer. If something's broken, tap Send to Abe and I'll read it myself.",
-   "safety": "Siento mucho que estés pasando por esto. Si estás en peligro, llama ahora al número de emergencias de tu país o a una línea de crisis de donde vives. Si alguien en un chat te está haciendo daño, abre el menú de ese chat para Report o Block.",
+   "safety": "Siento mucho que estés pasando por esto. Si estás en peligro, llama ahora al número de emergencias de tu país o a una línea de crisis de donde vives. Si alguien en un chat te está haciendo daño, toca su nombre arriba en el chat para Report o Block.",
    "offTopic": "Solo ayudo con Plain. ¿Algo de Plain?",
    "notSure": "No estoy seguro. Puedo pasárselo a Abe.",
    "mightBe": "Quizá sea esto:",

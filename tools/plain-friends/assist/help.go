@@ -228,8 +228,8 @@ func (h *Help) Line(name, lang string) string {
 // defaultLines are the fixed lines of §3 and §11, used when a bundle has none.
 var defaultLines = map[string]map[string]string{
 	"safety": {
-		"en": "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line where you live. If someone in a chat is hurting you, open that chat's menu to Report or Block them.",
-		"es": "Siento que estés pasando por esto. Si estás en peligro, llama ahora al número de emergencias de tu zona o a una línea de crisis de donde vives. Si alguien en un chat te está haciendo daño, abre el menú de ese chat para Report o Block.",
+		"en": "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line where you live. If someone in a chat is hurting you, tap their name at the top of the chat to Report or Block them.",
+		"es": "Siento que estés pasando por esto. Si estás en peligro, llama ahora al número de emergencias de tu zona o a una línea de crisis de donde vives. Si alguien en un chat te está haciendo daño, toca su nombre arriba en el chat para Report o Block.",
 	},
 	"offTopic": {
 		"en": "I only help with Plain. Anything there?",

@@ -283,11 +283,15 @@ extension ChatComposerView {
         // The token is known only once its characters carry it: a reconcile during the replace
         // must not see a token with no run.
         let at = NSRange(location: query.range.location, length: (name as NSString).length)
+        guard NSMaxRange(at) <= textView.textStorage.length else { return hideMentionSuggestions() }
         mentionTokens[token] = (person, name)
+        textView.textStorage.beginEditing()
         textView.textStorage.addAttribute(.plainMention, value: token, range: at)
+        textView.textStorage.endEditing()
         textView.selectedRange = NSRange(location: NSMaxRange(at) + 1, length: 0)
         lastCaret = textView.selectedRange.location
-        if changeCount == before { textChanged(byHand: true) } else { reconcileMentions(restyle: true) }
+        if changeCount == before { textChanged(byHand: true) }
+        reconcileMentions(restyle: true)
         revision += 1
         // The name's semibold can take more room than the plain words did.
         fitText()

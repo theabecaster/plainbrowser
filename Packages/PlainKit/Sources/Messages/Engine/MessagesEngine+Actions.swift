@@ -472,7 +472,10 @@ extension MessagesEngine {
     /// typed `@handle`s; a member with none can still be picked).
     func mentionableHandles(members: Set<ID16>) async -> Mentionable {
         guard let store, let own, !members.isEmpty else { return Mentionable(allowed: [], handles: []) }
-        let blocked = (try? await store.read { db in try String.fetchSet(db, sql: "SELECT account_id FROM block") }) ?? []
+        // Not read: nobody (a block the phone could not check never lets a mention through).
+        guard let blocked = try? await store.read({ db in try String.fetchSet(db, sql: "SELECT account_id FROM block") }) else {
+            return Mentionable(allowed: [], handles: [])
+        }
         let allowed = members.filter { $0 != own.account && !blocked.contains($0.uuidString) }
         let handles = (try? await store.read { db in
             try Row.fetchAll(db, sql: "SELECT account_id, handle FROM contact WHERE handle IS NOT NULL").compactMap { r -> (ID16, String)? in

@@ -191,7 +191,10 @@ public enum MessageMentions {
             fresh.append(f)
             taken.append(f)
         }
-        return valid(fresh, in: text)
+        // One per person, the first that holds: an `@handle` said a thousand times is one
+        // mention (and every reader, the NSE included, finds the same one).
+        var seen = Set<ID16>()
+        return valid(fresh, in: text).filter { seen.insert($0.account).inserted }
     }
 
     private static func isHandleUnit(_ u: unichar, dot: Bool) -> Bool {

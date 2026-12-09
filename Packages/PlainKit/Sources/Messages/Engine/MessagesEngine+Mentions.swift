@@ -71,7 +71,7 @@ extension MessagesEngine {
         else { return [] }
         // An edit's ranges were checked at the edit's version: someone added since the message
         // may be mentioned in its new words.
-        let checkedAt = StoredMentions.version(stored).map(Int64.init) ?? version
+        let checkedAt = StoredMentions.version(stored).flatMap { Int64(exactly: $0) } ?? version
         var out = [MessageItem.Mention]()
         for m in mentions {
             guard let r = try Row.fetchOne(

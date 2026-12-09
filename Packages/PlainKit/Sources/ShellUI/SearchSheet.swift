@@ -818,10 +818,16 @@ final class SuggestionRow: UIControl {
     private let title = UILabel()
     private let detail = UILabel()
     /// The trailing slot: the system Paste button on the copied link's row (it hands Plain the
-    /// link with no paste alert), empty elsewhere.
+    /// link with no paste alert), empty elsewhere. The slot takes the button's own size through
+    /// Auto Layout, read again whenever the button's size changes: `UIPasteControl` reports no
+    /// size until the system has drawn its label, so a width taken when it was made is 0 and
+    /// left the button cut to a sliver of its capsule at the row's end (owner, 2026-12-09).
     private let slot = UIView()
     private var pasteControl: UIPasteControl?
-    private var slotWidth: NSLayoutConstraint!
+    /// The slot's width while it holds nothing.
+    private var slotEmpty: NSLayoutConstraint!
+    /// The Paste button's place in the slot, active while it shows.
+    private var pasteConstraints: [NSLayoutConstraint] = []
     private var textTrailing: NSLayoutConstraint!
     private enum Accessory { case none, paste }
     private var accessoryKind = Accessory.paste
@@ -887,9 +893,10 @@ final class SuggestionRow: UIControl {
             addSubview(view)
         }
         slot.translatesAutoresizingMaskIntoConstraints = false
-        slot.clipsToBounds = true
+        // Not clipped: the system refuses a Paste button that is cut or covered, and a cut one
+        // reads as a broken shape.
         addSubview(slot)
-        slotWidth = slot.widthAnchor.constraint(equalToConstant: 0)
+        slotEmpty = slot.widthAnchor.constraint(equalToConstant: 0)
         textTrailing = text.trailingAnchor.constraint(equalTo: slot.leadingAnchor)
         NSLayoutConstraint.activate([
             heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.rowHeight),
@@ -912,7 +919,6 @@ final class SuggestionRow: UIControl {
             slot.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Spacing.xs),
             slot.topAnchor.constraint(equalTo: topAnchor),
             slot.bottomAnchor.constraint(equalTo: bottomAnchor),
-            slotWidth,
         ])
         pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.url.identifier, UTType.plainText.identifier])
         setAccessory(.none)
@@ -966,7 +972,7 @@ final class SuggestionRow: UIControl {
             // Another app's link: the system Paste button opens it with no alert. A tap on the
             // row reads it too, after the system asks. Isolated runs copy to a private
             // pasteboard, which the Paste button can't read.
-            if url == nil, !TestIsolation.isActive { kind = .paste }
+            if url == nil, !TestIsolation.isActive || Self.showsPasteInIsolatedRuns { kind = .paste }
         case .closed(let batch, let url, let closedTitle, let count):
             let name = closedTitle.flatMap { $0.isEmpty ? nil : $0 } ?? url.map(Self.displayAddress) ?? String(localized: "Closed Tab")
             var secondLine = url.map(Self.displayAddress)
@@ -1043,19 +1049,31 @@ final class SuggestionRow: UIControl {
             let control = UIPasteControl(configuration: configuration)
             control.target = self
             control.translatesAutoresizingMaskIntoConstraints = false
+            // The button keeps its whole size; the title truncates beside it.
+            control.setContentCompressionResistancePriority(.required, for: .horizontal)
+            control.setContentHuggingPriority(.required, for: .horizontal)
+            // At the accessibility sizes the button stops growing (130 pt wide at AX3 left the
+            // title "Open Co…"); the title keeps the room, and a tap on it opens the link too.
+            control.maximumContentSizeCategory = .extraExtraExtraLarge
             slot.addSubview(control)
-            NSLayoutConstraint.activate([
+            // The slot wraps the button, so the button's size, whenever the system reports it,
+            // is the slot's; the row grows if the button is taller than it.
+            pasteConstraints = [
+                control.leadingAnchor.constraint(equalTo: slot.leadingAnchor, constant: Spacing.xs),
                 control.trailingAnchor.constraint(equalTo: slot.trailingAnchor, constant: -Spacing.xs),
                 control.centerYAnchor.constraint(equalTo: slot.centerYAnchor),
-            ])
+                control.topAnchor.constraint(greaterThanOrEqualTo: slot.topAnchor, constant: Spacing.xs),
+            ]
             pasteControl = control
         }
         pasteControl?.isHidden = kind != .paste
-        let width: CGFloat = switch kind {
-        case .none: 0
-        case .paste: (pasteControl?.intrinsicContentSize.width ?? 64) + Spacing.s
+        if kind == .paste {
+            slotEmpty.isActive = false
+            NSLayoutConstraint.activate(pasteConstraints)
+        } else {
+            NSLayoutConstraint.deactivate(pasteConstraints)
+            slotEmpty.isActive = true
         }
-        slotWidth.constant = width
         textTrailing.constant = kind == .none ? -Spacing.m + Spacing.xs : -Spacing.xs
         // With a button beside it, the row's main part and the button are two elements.
         let button: UIView? = kind == .paste ? pasteControl : nil
@@ -1101,6 +1119,20 @@ final class SuggestionRow: UIControl {
         let path = url.path()
         return path.isEmpty || path == "/" ? host : host + path
     }
+
+    /// `-PlainFixtureForeignLink` (Debug captures): the Paste button shows in an isolated run too.
+    private static var showsPasteInIsolatedRuns: Bool {
+        #if DEBUG
+        CopiedLinkWatcher.fixtureForeignLink
+        #else
+        false
+        #endif
+    }
+
+    /// The Paste button while it shows, and the text column, for the geometry tests.
+    var shownPasteControl: UIView? { pasteControl.flatMap { $0.isHidden ? nil : $0 } }
+    var pasteSlot: UIView { slot }
+    var textColumn: UIView? { title.superview }
 
     /// The row's main part as one VoiceOver element while Paste sits beside it.
     private final class RowElement: UIAccessibilityElement {

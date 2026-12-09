@@ -14316,7 +14316,13 @@ thing", and "research how to do this properly and fix it properly"
   - **Motion turns around.** The surface moves on one value (`SpringDriver`, the tokens
     `surfaceArriveSpring` and `surfaceLeaveSpring`): a new target starts from where it is with
     the speed it has, and the bar's own leaving and coming back ride the same value. Its end
-    reads what was last drawn and only then hides the view. Reduce Motion: a fade from the
+    reads what was last drawn and only then hides the view. The value moves the surface on
+    screen only (a constant layer animation per frame); the view itself rests in place, so its
+    safe area and its touches are the resting surface's from the first frame. Moved by its
+    transform it was laid out off screen with no safe area and kept that: the header sat under
+    the status bar and Done could not be reached (caught by the real-touch test on the iPhone
+    17). While it arrives a clear shield takes the touches, so a second fast tap never lands on
+    the row passing under the finger. Reduce Motion: a fade from the
     opacity it has. The pane keeps its `UIView.animate` spring (the page lays out once inside
     it), with one newest run whose end reads the state, and a reopen during a close no longer
     throws the pane back off screen first.

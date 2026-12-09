@@ -352,6 +352,11 @@ Why the bar's Messages button could disagree with the screen, and what makes tha
   the identity "the value of this property is undefined"; set under a translation it moves the
   center the other way, so the return to the identity left the view one screen up. Bounds and
   center are the properties to set under a transform.
+- **Safe area under a transform (measured 2026-12-09, iPhone 17 simulator).** A child
+  controller's view first laid out while translated off screen gets no safe area, and UIKit
+  does not work it out again when the transform returns to the identity: Messages' header
+  rested under the status bar. A view that is to slide in keeps its place and is moved on
+  screen only (a layer animation); its safe area is then right from the first frame.
 - **A system bar item's image and the next tap (measured 2026-12-09, iPhone Duo simulator, iOS
   27.2, closed: the vertical bar).** `tap(withNumberOfTaps:)` on the Messages item, the action
   toggling Messages and the face applied in the same turn. With `item.image` swapped (outline,

@@ -70,6 +70,8 @@ plain-server comments mode on|read-only|off
 plain-server log [--limit n] [--before <id>] [--json] [--database <url>]   (the moderation log, newest first)
 plain-server testers [--invites n] [name ...]   (dev only: owner invites and the plain.<name> test friends)
 plain-server review status|setup|unlock   (App Review's accounts: @plain.review and its friend @plain.team)
+plain-server team status [--database <url>] | team assist on --provider openai|anthropic|gemini | team assist articles
+plain-server team backfill [--dry-run] [--account <id>]   (Plain Team for existing accounts: 200 a day)
 `
 
 // ReadOnlyCommand reports whether args name a command that only reads.
@@ -79,7 +81,8 @@ func ReadOnlyCommand(args []string) bool {
 	}
 	return args[0] == "status" || args[0] == "log" ||
 		(args[0] == "reports" && len(args) > 1 && (args[1] == "list" || args[1] == "show" || args[1] == "summary")) ||
-		(args[0] == "comments" && len(args) > 1 && (args[1] == "show" || args[1] == "held"))
+		(args[0] == "comments" && len(args) > 1 && (args[1] == "show" || args[1] == "held")) ||
+		(args[0] == "team" && len(args) == 2 && args[1] == "status")
 }
 
 // parse splits args into positionals and --flag value pairs.
@@ -87,8 +90,8 @@ func parse(args []string) (pos []string, flags map[string]string, err error) {
 	flags = map[string]string{}
 	for i := 0; i < len(args); i++ {
 		if name, ok := strings.CutPrefix(args[i], "--"); ok {
-			if name == "json" {
-				// The one flag without a value.
+			if name == "json" || name == "dry-run" {
+				// The flags without a value.
 				flags[name] = "1"
 				continue
 			}
@@ -114,10 +117,10 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 		return errors.New("no command")
 	}
 	if e.ReadOnly && !ReadOnlyCommand(pos) {
-		return errors.New("--database is for status, reports list|show|summary, comments show|held and log only")
+		return errors.New("--database is for status, reports list|show|summary, comments show|held, team status and log only")
 	}
 	e.JSON = flags["json"] == "1"
-	if e.JSON && (!ReadOnlyCommand(pos) || pos[0] == "status") {
+	if e.JSON && (!ReadOnlyCommand(pos) || pos[0] == "status" || pos[0] == "team") {
 		return errors.New("--json is for reports list|show|summary, comments show|held and log only")
 	}
 	arg := func(i int) string {
@@ -177,6 +180,8 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 		return e.testers(ctx, pos[1:], flags["invites"])
 	case "review":
 		return e.reviewRun(ctx, arg(1))
+	case "team":
+		return e.teamRun(ctx, pos, flags)
 	case "moderators":
 		if arg(1) == "add" || arg(1) == "remove" {
 			return e.moderators(ctx, arg(2), arg(1) == "add")

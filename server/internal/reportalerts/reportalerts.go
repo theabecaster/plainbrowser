@@ -149,8 +149,10 @@ func (s *Service) Alert(ctx context.Context) error {
 	if err := markAlerted(wctx, s.Pool, list, now); err != nil {
 		return err
 	}
-	_, err = s.Pool.Exec(wctx, `UPDATE report_alert_state SET sent_at = $1, day = $2, day_count = $3, failures = 0, next_try_at = NULL`,
-		now, today, count+1)
+	// The day's count goes up in place: the Plain Team watchdog (team.go)
+	// spends from the same budget.
+	_, err = s.Pool.Exec(wctx, `UPDATE report_alert_state SET sent_at = $1, day = $2,
+		day_count = CASE WHEN day = $2 THEN day_count + 1 ELSE 1 END, failures = 0, next_try_at = NULL`, now, today)
 	return err
 }
 

@@ -168,8 +168,8 @@ extension MessagesEngine {
     /// Everything a group's name and photo leave on this phone, and the one place that removes
     /// it. Used when this account is out of the group (`saveChain`: a leave on another phone,
     /// a removal), when the chat is deleted or left here or its request declined
-    /// (`clearConversation`), and when another phone of the account deleted it (`applyClear`,
-    /// `hideCleared`).
+    /// (`clearConversation`), and when another phone of the account deleted it (`applyClear`:
+    /// there always up to the deleted `seq`, never beyond, and never this phone's queued words).
     ///
     /// `through`: nil for all of it; else only the words ordered at or below that `seq` (a
     /// delete made on another phone clears up to there: a name or a photo given after it
@@ -188,10 +188,16 @@ extension MessagesEngine {
     ///   (`keys`; a caller that forgets all the chat's messages itself passes nil);
     /// - this phone's `group_meta` rows in the outbox, sent or failed or waiting: they carry
     ///   the name, or the photo's ref with its key;
-    /// - envelopes and history records of the conversation that wait, opened, for a key or a
-    ///   commit (`held_envelope`, `history_inbox`): a `group_meta` among them carries the same;
     /// - in memory, the note of this phone's uploads (`pruneGroupPhotoUploads`, after the
     ///   transaction).
+    ///
+    /// Not touched: envelopes and history records that wait, opened, for a key or a commit
+    /// (`held_envelope`, `history_inbox`, `history_wait`). They hold ordinary messages too, and
+    /// removing a group's rows there lost messages for good (a message held for an Accept in a
+    /// chat this account was then removed from; a newer message held across a delete made on
+    /// another phone). A `group_meta` among them can hold a name or a photo's key until it
+    /// drains or expires; when it is opened, `applyBody` ignores it for a chat that is deleted
+    /// or left, or at or below `cleared_seq`, and keeps nothing.
     nonisolated static func forgetGroupWords(
         _ row: Int64, server: ID16, through: UInt64?, queued: Bool, keys: AccountData.Keys?, in db: Database
     ) throws {
@@ -234,10 +240,6 @@ extension MessagesEngine {
                 try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [r["id"] as Int64])
             }
         }
-        // What waits opened for a key or a commit.
-        let held = limit.map { "AND seq <= \($0)" } ?? ""
-        try db.execute(sql: "DELETE FROM held_envelope WHERE conversation_server_id = ? \(held)", arguments: [server.uuidString])
-        try db.execute(sql: "DELETE FROM history_inbox WHERE conversation_server_id = ? \(held)", arguments: [server.uuidString])
     }
 
     /// The note of this phone's uploads keeps only those whose change is still in the outbox

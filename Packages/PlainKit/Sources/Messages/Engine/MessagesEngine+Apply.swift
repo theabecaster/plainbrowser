@@ -612,6 +612,16 @@ extension MessagesEngine {
                 }
                 result.groupPhotoFetch = try Self.applyGroupPhoto(photo, conversation: conversationID, by: author, seq: fields.seq, of: of, now: now, in: db)
                 result.groupPhotoGone = photo == nil
+                // This phone's own change, and it is not the group's word after all (a change by
+                // someone else took a higher order first): the picture's file written for it
+                // has no row and no queued change to name it, so it goes now, with the note of
+                // its upload.
+                if fromThisDevice, of == nil, let photo,
+                   try db.int("SELECT 1 FROM conversation WHERE id = ? AND photo_hash = ?", [conversationID, photo.hash.raw]) == nil {
+                    try db.execute(sql: "INSERT OR IGNORE INTO file_removal (name) VALUES (?)", arguments: [Self.avatarFile(photo.hash)])
+                    result.ownPhotoLost = photo.ref.id
+                    result.groupPhotoGone = true
+                }
                 // Nothing of a group is fetched before this account accepted it: the word is
                 // kept, and its picture comes at Accept (`fetchPendingGroupPhotos`).
                 if (conversation["state"] as Int64) == StoredConversationState.request.rawValue { result.groupPhotoFetch = nil }
@@ -686,6 +696,7 @@ extension MessagesEngine {
         if let id = result.photoFetch { Task { await self.fetchProfilePhoto(id) } }
         if let id = result.groupPhotoFetch { Task { await self.fetchProfilePhoto(id) } }
         // A photo removed or replaced leaves its file (the sweep keeps what a row still names).
+        if let upload = result.ownPhotoLost { groupPhotoUploads[upload] = nil }
         if result.photoRemoved || result.groupPhotoGone { Task { await self.sweepAttachmentFiles() } }
         if result.photoOwed { retryOwedPhoto(fields.conversationID) }
         if let sender = result.deliveredTo {
@@ -784,8 +795,19 @@ extension MessagesEngine {
                 }
             }
         }
-        guard let names = try? await store.read({ db in try String.fetchSet(db, sql: "SELECT file_name FROM attachment WHERE file_name IS NOT NULL") })
+        guard var names = try? await store.read({ db in try String.fetchSet(db, sql: "SELECT file_name FROM attachment WHERE file_name IS NOT NULL") })
         else { return }
+        // A group photo this phone set, still in the outbox: its picture's file has no row
+        // yet, and stays while its change waits (offline for more than a minute, say). Any
+        // other `avatar-…` file no row names goes below, like every unnamed file.
+        let queued = (try? await store.read { db -> [String] in
+            try Data.fetchAll(db, sql: "SELECT content FROM outbox WHERE kind = ?", arguments: [StoredOutboxKind.control.rawValue]).compactMap { data in
+                guard let content = try? JSONDecoder().decode(OutboxContent.self, from: data), case .groupMeta(_, .photo(_, let hash, _))? = try? Body.parse(content.body)
+                else { return nil }
+                return Self.avatarFile(hash)
+            }
+        }) ?? []
+        names.formUnion(queued)
         let fm = FileManager.default
         // Names are relative to `Attachments/` ("Outgoing/<name>" for a file on its way up).
         let files = ((try? fm.contentsOfDirectory(atPath: directory.path)) ?? []).filter { $0 != "Outgoing" }
@@ -819,6 +841,8 @@ extension MessagesEngine {
         var groupPhotoFetch: Int64?
         /// A group's photo was removed or replaced: its file may go.
         var groupPhotoGone = false
+        /// This phone's own photo change lost the order: the note of its upload goes.
+        var ownPhotoLost: ID16?
         /// A record was marked to leave the history log: the log is flushed.
         var forgot = false
         /// This account's photo is owed to the conversation: try it again.

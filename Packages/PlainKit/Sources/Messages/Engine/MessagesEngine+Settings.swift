@@ -547,16 +547,6 @@ extension MessagesEngine {
                 """,
             arguments: [id, id]
         )
-        // Deleted on another phone of the account: the group's photo goes here too, and its
-        // name (the row stays, the chat does not). Also the photo of a group already left: its
-        // row holds the key of the server's copy. Not while the chat stays (something unsent).
-        guard let r = try Row.fetchOne(db, sql: "SELECT state, server_id FROM conversation WHERE id = ?", arguments: [id]),
-              let server = ID16(uuidString: r["server_id"] as String)
-        else { return }
-        let state: Int64 = r["state"]
-        if state == StoredConversationState.deleted.rawValue || state == StoredConversationState.left.rawValue {
-            try forgetGroupWords(id, server: server, through: nil, queued: true, keys: nil, in: db)
-        }
     }
 
     /// The record as last applied, again: a conversation that just arrived gets its pin, mark and

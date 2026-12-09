@@ -137,6 +137,7 @@
         "Packages/PlainKit/Sources/TabGalleryUI/TabGalleryLayout.swift",
         "Packages/PlainKit/Sources/TabGalleryUI/TabGalleryReorder.swift",
         "Packages/PlainKit/Sources/TabGalleryUI/TabGalleryTransition.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/TransitionTrace.swift",
         "Packages/PlainKit/Sources/TabGalleryUI/TabGalleryViewController.swift",
         "Packages/PlainKit/Sources/TabGalleryUI/ThumbnailPipeline.swift",
         "Packages/PlainKit/Sources/TabGalleryUI/TabListEntries.swift",
@@ -152,6 +153,7 @@
       "classes": [
         "TabsTests",
         "ShortTitleCaptureTests",
+        "GalleryFeelCaptureTests",
         "TabCloseTests",
         "NewTabTests",
         "EmptyTabCardTests",

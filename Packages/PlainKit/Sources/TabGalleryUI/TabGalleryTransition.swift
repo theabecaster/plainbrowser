@@ -264,6 +264,8 @@ public final class TabGalleryTransition {
     @discardableResult
     public func track(translation: CGPoint) -> CGFloat {
         guard !isFinished else { return progress(of: destination) }
+        let began = TransitionTrace.isOn ? CACurrentMediaTime() : 0
+        defer { TransitionTrace.touch(translation, began: began) }
         let progress = SwitcherSwipe.progress(translationY: translation.y, pageHeight: pageFrame.height)
         // Kept under Reduce Motion too: nothing moves, but the release still decides from it.
         lastProgress = progress
@@ -453,8 +455,14 @@ public final class TabGalleryTransition {
     }
 
     /// One frame of the running spring: ends the interval once the page on screen is at rest.
-    fileprivate func settleTick() {
+    fileprivate func settleTick(_ link: CADisplayLink) {
         guard let shown = wrapper.layer.presentation()?.frame else { return }
+        if TransitionTrace.isOn {
+            TransitionTrace.frame(
+                link: link, settling: isSettling, progress: lastProgress, model: wrapper.frame, shown: shown,
+                under: cardShown()
+            )
+        }
         if firstFrameState != nil, let startShown, Self.distance(shown, startShown) >= Self.firstMove {
             endFirstFrame()
         }
@@ -468,6 +476,18 @@ public final class TabGalleryTransition {
         if Self.distance(shown, wrapper.frame) <= settle, Self.distance(shown, last) <= settle {
             landAtRest()
         }
+    }
+
+    /// The card's picture under the page as it shows now, in the container (`TransitionTrace`).
+    private func cardShown() -> CGRect {
+        guard let cards = gallery.transitionContent.first, let parent = cards.superview,
+              let shown = cards.layer.presentation()?.affineTransform() else { return .null }
+        let center = parent.convert(cards.center, to: container)
+        return CGRect(
+            x: center.x + shown.a * (cardFrame.minX - center.x) + shown.tx,
+            y: center.y + shown.d * (cardFrame.minY - center.y) + shown.ty,
+            width: cardFrame.width * shown.a, height: cardFrame.height * shown.d
+        )
     }
 
     /// The motion is visibly over: what is left of the spring is under half a point, so the
@@ -703,6 +723,7 @@ public final class TabGalleryTransition {
         // In the same frame the page leaves: at the gallery it had grown the same edge.
         gallery.setTransitionEdgeHidden(for: nil)
         endSignpost()
+        TransitionTrace.end(end == .page ? "page" : "gallery", in: container)
         completion(end)
     }
 
@@ -757,7 +778,7 @@ private final class SettleWatchTarget: NSObject {
             link.invalidate()
             return
         }
-        transition.settleTick()
+        transition.settleTick(link)
     }
 }
 #endif

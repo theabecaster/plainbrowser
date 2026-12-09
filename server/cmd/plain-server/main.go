@@ -23,6 +23,7 @@ import (
 	"plainbrowser.com/server/internal/config"
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/ops"
+	"plainbrowser.com/server/internal/wordlist"
 )
 
 func main() {
@@ -39,14 +40,11 @@ func run(args []string) int {
 		return 0
 	}
 	if cmd == "check-config" {
-		// The start's first step alone (N1): every variable and both .p8 keys, no database.
-		// Prints names and reasons, never values.
-		if _, err := config.Load(os.Getenv); err != nil {
-			fmt.Fprintln(os.Stderr, "plain-server:", err)
-			return 2
-		}
-		fmt.Println("config ok")
-		return 0
+		return checkConfig(os.Getenv, os.Stdout, os.Stderr)
+	}
+	if cmd == "words" {
+		// An operator tool: reads no configuration and opens no database.
+		return words(args[1:], os.Stdin, os.Stdout, os.Stderr)
 	}
 	if cmd != "serve" {
 		return command(args)
@@ -75,6 +73,49 @@ func run(args []string) int {
 		log.Error("stopped", slog.String("reason", err.Error()))
 		return 1
 	}
+	return 0
+}
+
+// checkConfig is the start's first step alone (N1): every variable, both
+// .p8 keys and the word list, no database. It prints names and reasons,
+// never values, then which word list would run: source, count and hash.
+func checkConfig(get config.Getenv, out, errOut io.Writer) int {
+	cfg, err := config.Load(get)
+	if err != nil {
+		fmt.Fprintln(errOut, "plain-server:", err)
+		return 2
+	}
+	fmt.Fprintln(out, "config ok")
+	fmt.Fprintln(out, cfg.BlockedWords.Summary())
+	return 0
+}
+
+// words is `plain-server words encode < list.txt`: it checks a word list
+// (the loader's checks and the lint: wordlist.Check) and prints the
+// PLAIN_BLOCKED_WORDS value on stdout, and its count and hash on stderr.
+// A refusal names a line number, never a word. Exit 0 done, 1 the list
+// is refused, 2 a usage error.
+func words(args []string, in io.Reader, out, errOut io.Writer) int {
+	if len(args) != 1 || args[0] != "encode" {
+		fmt.Fprintln(errOut, "usage: plain-server words encode < list.txt > value")
+		return 2
+	}
+	text, err := io.ReadAll(io.LimitReader(in, wordlist.MaxDecoded+1))
+	if err != nil {
+		fmt.Fprintln(errOut, "plain-server words: cannot read the list")
+		return 1
+	}
+	if len(text) > wordlist.MaxDecoded {
+		fmt.Fprintf(errOut, "plain-server words: the list is over %d KiB\n", wordlist.MaxDecoded>>10)
+		return 1
+	}
+	value, list, err := wordlist.Encode(string(text))
+	if err != nil {
+		fmt.Fprintln(errOut, "plain-server words: refused:", err)
+		return 1
+	}
+	fmt.Fprintln(out, value)
+	fmt.Fprintf(errOut, "words: entries=%d sha256=%s\n", len(list.Entries), list.Hash())
 	return 0
 }
 

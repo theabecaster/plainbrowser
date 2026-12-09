@@ -49,7 +49,8 @@ type Env struct {
 
 // Usage is the command list.
 const Usage = `plain-server [serve]
-plain-server check-config
+plain-server check-config   (also prints which word list would run: source, count, hash)
+plain-server words encode < list.txt > value   (PLAIN_BLOCKED_WORDS from a word list; no configuration, no database)
 plain-server status [--database <url>]
 plain-server reports list|show <id>|summary [--json] [--database <url>]   (Messages, comment and AI summary reports)
 plain-server reports close <id> --outcome no_action|banned [--note <text>]

@@ -25,6 +25,9 @@ extension Signposts {
     public static let messagesCountdownActivityStart: StaticString = "messages.countdown.activityStart"
     /// A Live Activity ended (event, with why).
     public static let messagesCountdownActivityEnd: StaticString = "messages.countdown.activityEnd"
+    /// One second's tick of the visible countdowns: the main thread's whole cost of counting
+    /// (interval, with how many rows it touched).
+    public static let messagesCountdownTick: StaticString = "messages.countdown.tick"
     /// A bubble reached zero on screen: the ring closed and "Now" took the time's place (event).
     public static let messagesCountdownZero: StaticString = "messages.countdown.zero"
 }

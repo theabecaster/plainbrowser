@@ -140,10 +140,14 @@ extension ConversationViewController {
     private func tickCountdowns() {
         let now = Date()
         var remeasure = false
+        let interval = Signposts.signposter.beginInterval(Signposts.messagesCountdownTick)
+        var touched = 0
         for cell in collectionView.visibleCells {
-            guard let cell = cell as? ChatMessageCell else { continue }
+            guard let cell = cell as? ChatMessageCell, cell.countdown != nil else { continue }
+            touched += 1
             if cell.tickCountdown(now: now) { remeasure = true }
         }
+        Signposts.signposter.endInterval(Signposts.messagesCountdownTick, interval, "\(touched)")
         if remeasure {
             animateNextLayout = true
             measure(shownMessages(), width: columnWidth)

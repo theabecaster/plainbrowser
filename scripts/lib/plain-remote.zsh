@@ -72,7 +72,7 @@ load_build_hosts() {
   done
   for pair in ${=v}; do
     if [[ ! $pair =~ '^[A-Za-z0-9._-]+=[A-Za-z0-9._@-]+$' || ${pair%%=*} == (local|device|duo|fold|auto*) ]]; then
-      echo "plain-remote: PLAIN_BUILD_HOSTS takes alias=ssh-host pairs; not $pair" >&2; exit 2
+      echo "plain-remote: PLAIN_BUILD_HOSTS takes alias=ssh-host pairs (letters, digits, . _ - @), separated by spaces" >&2; exit 2
     fi
     build_alias+=(${pair%%=*}) build_ssh+=(${pair#*=})
   done
@@ -93,7 +93,7 @@ if [[ ${1:-} == --hosts ]]; then
 fi
 if [[ ${1:-} == --resolve ]]; then
   (( ${#build_alias} )) || { echo $no_hosts >&2; exit 1; }
-  i=$(build_index "${2:-}"); (( i )) || { echo "plain-remote: ${2:-(none)} is not a test Mac (${build_alias[*]})" >&2; exit 1; }
+  i=$(build_index "${2:-}"); (( i )) || { echo "plain-remote: that host is not a test Mac (${build_alias[*]})" >&2; exit 1; }
   print -r -- "${build_alias[i]} ${build_ssh[i]}"; exit 0
 fi
 

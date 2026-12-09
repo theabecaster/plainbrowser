@@ -51,7 +51,9 @@ struct HelpPlaceDriver {
         defer { app.terminate() }
         guard let probe else {
             test.attachEveryScreen("\(id)-no-mark")
-            return XCTFail("\(id): no mark", file: file, line: line)
+            let outcome = app.descendants(matching: .any)["helpPlace.outcome"].firstMatch
+            let said = outcome.exists ? (outcome.value as? String ?? "?") : "none"
+            return XCTFail("\(id): no mark (outcome: \(said))", file: file, line: line)
         }
         let target = probe.label
         if target.hasPrefix("menu.") || target.hasPrefix("messages.") || target.hasPrefix("gallery") || target.hasPrefix("pageAppearance.") {
@@ -66,23 +68,4 @@ struct HelpPlaceDriver {
         defer { app.terminate() }
         XCTAssertNil(probe, "\(id) opened where it does not apply", file: file, line: line)
     }
-
-    static let settings = [
-        "settings.searchEngine", "settings.archiveTabs", "settings.appearance", "settings.pageAppearance",
-        "settings.appIcon", "settings.import", "settings.autofill", "settings.privacyReport", "settings.clearHistory",
-        "settings.about",
-    ]
-    static let pageSheet = [
-        "page.menu", "page.reader", "page.translate", "page.summarize", "page.find", "page.share", "page.favorite",
-        "page.readLater", "page.send", "page.comments", "page.listen",
-    ]
-    static let siteSettings = [
-        "page.siteSettings", "page.contentBlocking", "page.cookieBanners", "page.zoom", "page.popups", "page.desktopSite",
-        "page.permissions", "page.appearance",
-    ]
-    static let tabsAndLists = ["tabs.switcher", "tabs.private", "tabs.archived", "tabs.menu", "history", "readingList", "favorites", "downloads"]
-    static let messages = [
-        "messages", "messages.new", "messages.addFriends", "passport", "passport.readReceipts", "passport.notifications",
-        "passport.signOut", "passport.deleteAccount",
-    ]
 }

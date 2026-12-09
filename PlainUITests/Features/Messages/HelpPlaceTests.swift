@@ -1,37 +1,66 @@
 import XCTest
 
 /// Every Plain Team place opens with its mark on a phone (`HelpPlaceDriver`): Settings and the
-/// Passport as sheets over Messages, the page's places on the page once Messages has gone.
+/// Passport as sheets over Messages, the page's places on the page once Messages has gone. One
+/// test per place: each is a launch.
 @MainActor
 final class HelpPlaceTests: XCTestCase {
     private var driver: HelpPlaceDriver!
 
     override func setUp() async throws {
-        continueAfterFailure = true
-        // One launch per place.
-        executionTimeAllowance = 1200
+        continueAfterFailure = false
         driver = HelpPlaceDriver(server: try startTestServer(), test: self)
     }
 
-    func testSettingsPlaces() {
-        for id in HelpPlaceDriver.settings { driver.expectMarked(id) }
-        // Tab Layout applies only where a tab list fits: on a phone it opens nothing.
-        driver.expectNotOpened("settings.tabLayout")
-    }
+    func testSettingsSearchEngine() { driver.expectMarked("settings.searchEngine") }
+    func testSettingsArchiveTabs() { driver.expectMarked("settings.archiveTabs") }
+    /// Tab Layout applies only where a tab list fits: on a phone the card opens nothing.
+    func testSettingsTabLayout() { driver.expectNotOpened("settings.tabLayout") }
+    func testSettingsAppearance() { driver.expectMarked("settings.appearance") }
+    func testSettingsPageAppearance() { driver.expectMarked("settings.pageAppearance") }
+    func testSettingsAppIcon() { driver.expectMarked("settings.appIcon") }
+    func testSettingsImport() { driver.expectMarked("settings.import") }
+    func testSettingsAutofill() { driver.expectMarked("settings.autofill") }
+    func testSettingsPrivacyReport() { driver.expectMarked("settings.privacyReport") }
+    func testSettingsClearHistory() { driver.expectMarked("settings.clearHistory") }
+    func testSettingsAbout() { driver.expectMarked("settings.about") }
 
-    func testPageSheetPlaces() {
-        for id in HelpPlaceDriver.pageSheet { driver.expectMarked(id) }
-    }
+    func testPageMenu() { driver.expectMarked("page.menu") }
+    func testPageReader() { driver.expectMarked("page.reader") }
+    func testPageTranslate() { driver.expectMarked("page.translate") }
+    func testPageSummarize() { driver.expectMarked("page.summarize") }
+    func testPageFind() { driver.expectMarked("page.find") }
+    func testPageShare() { driver.expectMarked("page.share") }
+    func testPageFavorite() { driver.expectMarked("page.favorite") }
+    func testPageReadLater() { driver.expectMarked("page.readLater") }
+    func testPageSend() { driver.expectMarked("page.send") }
+    func testPageComments() { driver.expectMarked("page.comments") }
+    func testPageListen() { driver.expectMarked("page.listen") }
 
-    func testSiteSettingsPlaces() {
-        for id in HelpPlaceDriver.siteSettings { driver.expectMarked(id) }
-    }
+    func testPageSiteSettings() { driver.expectMarked("page.siteSettings") }
+    func testPageContentBlocking() { driver.expectMarked("page.contentBlocking") }
+    func testPageCookieBanners() { driver.expectMarked("page.cookieBanners") }
+    func testPageZoom() { driver.expectMarked("page.zoom") }
+    func testPagePopups() { driver.expectMarked("page.popups") }
+    func testPageDesktopSite() { driver.expectMarked("page.desktopSite") }
+    func testPagePermissions() { driver.expectMarked("page.permissions") }
+    func testPageAppearance() { driver.expectMarked("page.appearance") }
 
-    func testTabsAndListPlaces() {
-        for id in HelpPlaceDriver.tabsAndLists { driver.expectMarked(id) }
-    }
+    func testTabsSwitcher() { driver.expectMarked("tabs.switcher") }
+    func testTabsPrivate() { driver.expectMarked("tabs.private") }
+    func testTabsArchived() { driver.expectMarked("tabs.archived") }
+    func testTabsMenu() { driver.expectMarked("tabs.menu") }
+    func testHistory() { driver.expectMarked("history") }
+    func testReadingList() { driver.expectMarked("readingList") }
+    func testFavorites() { driver.expectMarked("favorites") }
+    func testDownloads() { driver.expectMarked("downloads") }
 
-    func testMessagesAndPassportPlaces() {
-        for id in HelpPlaceDriver.messages { driver.expectMarked(id) }
-    }
+    func testMessages() { driver.expectMarked("messages") }
+    func testMessagesNew() { driver.expectMarked("messages.new") }
+    func testMessagesAddFriends() { driver.expectMarked("messages.addFriends") }
+    func testPassport() { driver.expectMarked("passport") }
+    func testPassportReadReceipts() { driver.expectMarked("passport.readReceipts") }
+    func testPassportNotifications() { driver.expectMarked("passport.notifications") }
+    func testPassportSignOut() { driver.expectMarked("passport.signOut") }
+    func testPassportDeleteAccount() { driver.expectMarked("passport.deleteAccount") }
 }

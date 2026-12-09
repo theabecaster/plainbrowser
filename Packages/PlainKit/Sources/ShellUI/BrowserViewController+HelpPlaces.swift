@@ -74,12 +74,10 @@ extension BrowserViewController: HelpPlaceOpening {
 
     /// Signed in to Messages with a username (the made-up data of Debug runs counts).
     private var isSignedInToMessages: Bool {
-        if let service = MessagesEntry.service { return service.account.account?.handle != nil }
         #if DEBUG
-        return MessagesEntry.designScenario != nil && PassportHost.shared.isInstalled
-        #else
-        return false
+        if MessagesEntry.designScenario != nil { return PassportHost.shared.isInstalled }
         #endif
+        return MessagesEntry.service?.account.account?.handle != nil
     }
 
     /// The page sheet's items that show now (docs/state-rules.md §4), as places.
@@ -134,7 +132,29 @@ extension BrowserViewController: HelpPlaceOpening {
         guard state.generation == generation, let interval = state.interval else { return }
         state.interval = nil
         Signposts.signposter.endInterval(Signposts.teamPlaceOpen, interval, "\(outcome.rawValue, privacy: .public)")
+        #if DEBUG
+        noteOutcomeForTests(outcome.rawValue)
+        #endif
     }
+
+    #if DEBUG
+    /// UI tests read how the last Open ended (`helpPlace.outcome`), on the window itself so no
+    /// sheet or surface hides it from them.
+    private func noteOutcomeForTests(_ outcome: String) {
+        guard PlaceMark.leavesProbe, let window = view.window else { return }
+        let id = "helpPlace.outcome"
+        let probe = window.subviews.first { $0.accessibilityIdentifier == id } ?? {
+            let made = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+            made.isUserInteractionEnabled = false
+            made.isAccessibilityElement = true
+            made.accessibilityIdentifier = id
+            made.alpha = 0.02
+            window.addSubview(made)
+            return made
+        }()
+        probe.accessibilityValue = outcome
+    }
+    #endif
 
     /// A sheet over the window (not the page sheet the place may open) closes first.
     private func clearSheetsForPlace(then open: @escaping () -> Void) {
@@ -358,10 +378,13 @@ extension BrowserViewController: HelpPlaceOpening {
             body(sheet)
         }
         showPageSheet()
-        // Nothing presented it (a sheet still going, the gallery up): the place says so.
-        if presentedViewController == nil, pageSheet == nil {
-            helpPlacesUI.onPageSheetSettled = nil
-            finishPlace(.missing, generation: generation)
+        // The sheet reads the page's marks first (off the main thread), so it comes a moment
+        // later. One that never came (a sheet still going, the switcher up): the place says so.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(FixedChoices.helpPlaceSettle * 6 * PlaceMark.debugSlowdown))
+            guard let self, self.helpPlacesUI.generation == generation, self.helpPlacesUI.onPageSheetSettled != nil else { return }
+            self.helpPlacesUI.onPageSheetSettled = nil
+            self.finishPlace(.missing, generation: generation)
         }
     }
 
@@ -481,8 +504,10 @@ extension BrowserViewController: HelpPlaceOpening {
             guard let self else { return }
             self.showMessages()
             try? await Task.sleep(for: .seconds(1.2 * slow))
-            guard let place = HelpPlace(id: id), let messages = self.shownMessages else { return }
-            messages.helpPlaces?.openHelpPlace(place)
+            guard let place = HelpPlace(id: id) else { return self.noteOutcomeForTests("unknown id") }
+            guard let messages = self.shownMessages else { return self.noteOutcomeForTests("no messages") }
+            guard let opener = messages.helpPlaces else { return self.noteOutcomeForTests("no opener") }
+            opener.openHelpPlace(place)
         }
     }
     #endif

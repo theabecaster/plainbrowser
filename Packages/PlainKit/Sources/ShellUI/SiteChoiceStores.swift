@@ -24,6 +24,8 @@ final class ChoiceWrites {
     private var retryScheduled = false
     /// The first waiting write is on its way now.
     private var running = false
+    /// A clear came while the write on its way ran: if it fails, it is dropped, not retried.
+    private var clearedWhileRunning = false
 
     func add(_ site: StaticString, _ run: @escaping @Sendable () async throws -> Void) {
         waiting.append((site, run))
@@ -35,6 +37,7 @@ final class ChoiceWrites {
     /// goes behind the one on its way, if any.
     func clear(_ site: StaticString, _ run: @escaping @Sendable () async throws -> Void) {
         waiting = running ? Array(waiting.prefix(1)) : []
+        if running { clearedWhileRunning = true }
         add(site, run)
     }
 
@@ -50,11 +53,19 @@ final class ChoiceWrites {
             await previous?.value
             while let next = self.waiting.first {
                 self.running = true
+                self.clearedWhileRunning = false
                 do {
                     try await next.run()
                 } catch {
                     self.running = false
                     WriteFailures.note(next.site, error)
+                    // Cleared meanwhile: what it wrote is gone with the rest, so it is not tried
+                    // again, and the clear behind it goes now.
+                    if self.clearedWhileRunning {
+                        self.clearedWhileRunning = false
+                        self.waiting.removeFirst()
+                        continue
+                    }
                     self.retryLater()
                     return
                 }

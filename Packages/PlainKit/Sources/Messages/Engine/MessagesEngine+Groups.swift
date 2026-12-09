@@ -169,8 +169,9 @@ extension MessagesEngine {
             let account = own.account
             let moved = chain
             let left = op == .leave
-            // The send state moves in memory once it is stored; a failed write leaves the chain
-            // as stored, and the commit's own queue row moves it.
+            // The server took the commit: sends see it at once, as before. A failed write drops
+            // the cache back to the stored chain, and the commit's own queue row moves it.
+            if decision == .reseal { chains[conversation] = moved }
             let title: String?
             do { title = try await store.write("messages.changeGroup") { db -> String? in
                 if decision == .reseal { try self.saveChain(moved, in: db, nowMs: now, own: account) }
@@ -183,7 +184,6 @@ extension MessagesEngine {
                 chains[conversation] = nil
                 throw surfaced(error)
             }
-            if decision == .reseal { chains[conversation] = moved }
             // People just added see the group's name, not a list of handles (M25).
             if op == .add, decision == .reseal, let title, !title.isEmpty {
                 await sendGroupName(title, conversation: conversation, hash: signed.commitHash)

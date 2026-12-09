@@ -14248,6 +14248,15 @@ decides D1 after one device check.
   protocol, a server that sees sizes and times); registrable-domain matching (hands a parent
   site's password to a sibling host); hiding Plain's suggestion after guessing that iOS filled
   the site (forgeable by a page, and it goes stale); filling on load; an input accessory.
+- **Owner decision (2026-12-09), after this entry's first version:** the iOS route first (S),
+  with a device test on the spare iPhone 14 Pro; Plain's own store only if the test fails. The
+  test is a Debug-only probe screen (`-PlainPasswordSaveProbe`,
+  `ShellUI/BrowserViewController+PasswordProbe.swift`) in a Debug build under the production
+  bundle id, signed for development, installed beside Plain Dev by `scripts/password-probe.sh`
+  and run in an isolated, in-memory launch. It asks whether iOS already offers to save by
+  itself in an entitled browser, and whether the system's save works when Plain calls it.
+  Steps and pass/fail: docs/research/passwords-probe.md. The probe saves one throwaway login
+  (`plain-probe` at `example.com`, reserved for examples) and only on a person's tap.
 - **Reviews:** Codex and Neon, adversarial, in parallel, on the design and on the code
   (docs/research/passwords-design.md §8).
 - **Seen on the way, not this lane's:** AutoFill's addresses and card summaries are added with

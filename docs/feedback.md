@@ -4,7 +4,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
-- **Save-password offer (owner, 2026-12-09: "Build Plain's own store", without getting in the way of iOS Passwords):** designed and reviewed, storage layer built on branch `passwords`, nothing wired or merged. The research found that iOS 26.2+ lets an entitled browser save into the user's own password manager, which the decision did not know. Open, owner's call (D1) after the lead's device check of that system call: hand saves to iOS (recommended) or keep Plain's own store. docs/research/passwords-design.md, docs/decisions.md ("Passwords: two ways to save").
+- **Save-password offer (owner, 2026-12-09):** first "Build Plain's own store", then, once the research showed iOS 26.2+ lets an entitled browser save into the user's own password manager: **the iOS route first, with a device test on the iPhone 14 Pro; Plain's own store only if the test fails.** The test is ready and not yet run: a Debug-only probe (`-PlainPasswordSaveProbe`) and `scripts/password-probe.sh` on branch `passwords`; the command, the steps a person taps and what each result means are in docs/research/passwords-probe.md. The store's storage layer is built on the same branch, unwired, for the case the test fails. docs/research/passwords-design.md, docs/decisions.md ("Passwords: two ways to save").
 
 - **Pop-ups held back without a tap (2026-12-09):** built on branch `popup-notice`, for the next
   TestFlight once merged. From the feature gap audit, row 11: a page that opens a pop-up without a

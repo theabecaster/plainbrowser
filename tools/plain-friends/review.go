@@ -161,6 +161,9 @@ func (f *Friend) reviewTick(ctx context.Context) {
 	}
 }
 
+// helloJob names the hello's jobs (a fatal stop does not send them).
+const helloJob = "hello"
+
 // welcomeMark names one greeting: the account under one account key.
 func welcomeMark(id proto.ID, accountKey []byte) string {
 	return id.String() + "/" + hex.EncodeToString(accountKey)
@@ -188,7 +191,7 @@ func (f *Friend) welcome(ctx context.Context, id proto.ID, mark string) error {
 	}
 	for i, line := range reviewHello {
 		line, last := line, i == len(reviewHello)-1
-		f.later(time.Duration(1+2*i)*time.Second, "hello", func(ctx context.Context) error {
+		f.later(time.Duration(1+2*i)*time.Second, helloJob, func(ctx context.Context) error {
 			if f.greeting != mark {
 				return nil // an earlier line failed: the hello starts over
 			}

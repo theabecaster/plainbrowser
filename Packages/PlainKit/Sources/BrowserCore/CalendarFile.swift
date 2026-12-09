@@ -118,8 +118,21 @@ public enum CalendarFile {
         var alarmDates: [Date] = []
         for alarm in alarms {
             guard let trigger = alarm.first(where: { $0.name == "TRIGGER" }) else { continue }
+            // REPEAT more times, DURATION apart (RFC 5545 3.8.6.2): each one is an alert of its
+            // own. Past `calendarAlarmRepeatsMax` the file is not shown.
+            var repeats: [TimeInterval] = []
+            if let count = alarm.first(where: { $0.name == "REPEAT" }).map({ Int($0.value.trimmingCharacters(in: .whitespaces)) }) {
+                guard let count, count >= 0, count <= FixedChoices.calendarAlarmRepeatsMax,
+                      count == 0 || alarm.contains(where: { $0.name == "DURATION" })
+                else { return nil }
+                if count > 0 {
+                    guard let step = alarm.first(where: { $0.name == "DURATION" }).flatMap({ Self.duration($0.value) }), step > 0
+                    else { return nil }
+                    repeats = (1...count).map { Double($0) * step }
+                }
+            }
             if trigger.parameters["VALUE"]?.uppercased() == "DATE-TIME" {
-                if let when = moment(trigger) { alarmDates.append(when.date) }
+                if let when = moment(trigger) { alarmDates += [when.date] + repeats.map { when.date.addingTimeInterval($0) } }
             } else if let parts = Self.durationParts(trigger.value) {
                 let fromEnd = trigger.parameters["RELATED"]?.uppercased() == "END"
                 let base = fromEnd ? end : start.date
@@ -128,7 +141,8 @@ public enum CalendarFile {
                 // for every repeat, so a day is 24 hours there, as in Calendar's own alerts.
                 let shifted = recurrence == nil ? calendar.date(byAdding: .day, value: parts.days, to: base) : nil
                 let when = (shifted ?? base.addingTimeInterval(Double(parts.days) * 86_400)).addingTimeInterval(parts.seconds)
-                offsets.append(when.timeIntervalSince(start.date))
+                let first = when.timeIntervalSince(start.date)
+                offsets += [first] + repeats.map { first + $0 }
             }
         }
 

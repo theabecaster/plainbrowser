@@ -14,4 +14,8 @@ extension FixedChoices {
     /// own AR gallery models are 1 to 30 MB. Quick Look reads it from disk, not memory; a bigger
     /// file is kept in Downloads, where Quick Look still opens it.
     public static let arModelMaxBytes = 200 * 1_024 * 1_024
+    /// The most repeats of one alert in a calendar file (VALARM REPEAT), each added as an alert
+    /// of its own. Real invitations use 0 to 3 ("remind me again"); a file asking for more is
+    /// saved as a download rather than filling the event with alerts.
+    public static let calendarAlarmRepeatsMax = 10
 }

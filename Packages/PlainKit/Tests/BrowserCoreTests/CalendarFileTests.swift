@@ -63,6 +63,17 @@ import Testing
         #expect(event.alarmOffsets == [-23 * 3_600])
     }
 
+    /// An alert that repeats is each of its alerts; one that repeats without end is not shown.
+    @Test func aRepeatedAlertIsEachOfItsAlerts() throws {
+        let alarm = "BEGIN:VALARM\r\nTRIGGER:-PT15M\r\nREPEAT:2\r\nDURATION:PT5M\r\nEND:VALARM\r\n"
+        let event = try #require(CalendarFile.event(from: file("DTSTART:20261210T150000Z\r\n" + alarm)))
+        #expect(event.alarmOffsets == [-900, -600, -300])
+        let many = "BEGIN:VALARM\r\nTRIGGER:-PT15M\r\nREPEAT:500\r\nDURATION:PT1M\r\nEND:VALARM\r\n"
+        #expect(CalendarFile.event(from: file("DTSTART:20261210T150000Z\r\n" + many)) == nil)
+        let noStep = "BEGIN:VALARM\r\nTRIGGER:-PT15M\r\nREPEAT:2\r\nEND:VALARM\r\n"
+        #expect(CalendarFile.event(from: file("DTSTART:20261210T150000Z\r\n" + noStep)) == nil)
+    }
+
     /// An alert at a set moment stays one alert at that moment, also on a repeating event.
     @Test func anAlertAtAMomentStaysAtThatMoment() throws {
         let data = file("DTSTART:20261210T150000Z\r\nRRULE:FREQ=DAILY\r\nBEGIN:VALARM\r\nTRIGGER;VALUE=DATE-TIME:20261210T140000Z\r\nEND:VALARM\r\n")

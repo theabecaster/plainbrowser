@@ -18,6 +18,8 @@ extension AppDatabase {
         case pageAppearance
         /// Sites where the user chose Open Anyway on a page Plain blocked, one per line.
         case openedBlockedPages
+        /// Sites the user let open pop-ups by themselves, one per line.
+        case popupsAllowedSites
     }
 
     private struct StoredCustomEngine: Codable {

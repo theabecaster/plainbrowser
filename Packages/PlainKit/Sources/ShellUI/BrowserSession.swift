@@ -73,6 +73,7 @@ public final class BrowserSession {
             thumbnailDirectory: thumbnailDirectory,
             downloads: stores.downloads,
             pageZooms: stores.pageZooms,
+            popups: stores.popupSites,
             darkPages: stores.darkPages,
             hiddenItems: stores.hiddenItems,
             translator: translator,

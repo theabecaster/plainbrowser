@@ -2,6 +2,7 @@ import BrowserCore
 import Foundation
 import os
 import PerfSignposts
+import Synchronization
 
 /// Whether a password just typed is news to the store.
 public enum LoginSaveState: Sendable, Equatable {
@@ -255,8 +256,8 @@ public final class PasswordStore: Sendable {
             guard !saved.contains(where: { $0.id == id }) else { throw .exists }
             // The limit is on adding here. What another device added is never hidden or dropped.
             guard saved.count < FixedChoices.passwordsLimit else { throw .full }
-            var data = PasswordValue(password: password).encoded()
-            defer { PasswordValue.wipe(&data) }
+            // The bytes wipe themselves when this and the Keychain call have let go of them.
+            let data = PasswordValue(password: password).encoded()
             try keychainCall { () throws(PasswordKeychainError) in try keychain.add(account: id.account, value: data) }
         }
     }
@@ -268,6 +269,7 @@ public final class PasswordStore: Sendable {
     /// at any point from here on, the ask is taken down (or never shows) and its answer is
     /// thrown away.
     public func unlock(_ purpose: PasswordUnlock.Purpose, reason: String) async throws(PasswordStoreError) -> PasswordUnlock {
+        if Task.isCancelled { throw .cancelled }
         let askID = UUID()
         let (generation, ask) = try await run("unlockCheck") { [self] () throws(PasswordStoreError) -> (Int, any PasswordAsk) in
             try requirePasscode()
@@ -280,20 +282,49 @@ public final class PasswordStore: Sendable {
             state.asks[askID] = ask
             return (state.generation, ask)
         }
-        // A caller that gives up (its task cancelled) takes the ask down with it.
-        let answer = await withTaskCancellationHandler {
-            await ask.run(reason: reason)
+        // A caller that gives up (its task cancelled) takes the ask down with it, and gets no
+        // unlock however late it gave up: the flag is read on the queue, in the turn that would
+        // make the unlock, and once more before the unlock is handed over.
+        let gaveUp = GaveUp()
+        let result: Result<PasswordUnlock, PasswordStoreError> = await withTaskCancellationHandler {
+            let answer = await ask.run(reason: reason)
+            do throws(PasswordStoreError) {
+                let unlock = try await grant(purpose, for: answer, askID: askID, generation: generation, gaveUp: gaveUp)
+                guard gaveUp.isSet else { return .success(unlock) }
+                revoke(unlock)
+                return .failure(.cancelled)
+            } catch {
+                return .failure(error)
+            }
         } onCancel: {
+            gaveUp.set()
             ask.cancel()
         }
-        let gaveUp = Task.isCancelled
-        return try await run("unlock") { [self] () throws(PasswordStoreError) in
+        return try result.get()
+    }
+
+    /// Whether the caller of an `unlock` gave up. Set from the task's cancellation handler, on
+    /// any thread; read on the queue.
+    private final class GaveUp: Sendable {
+        private let flag = Mutex(false)
+        var isSet: Bool { flag.withLock { $0 } }
+        func set() { flag.withLock { $0 = true } }
+    }
+
+    /// The last turn of an `unlock`, on the queue: takes the ask's answer and records the grant,
+    /// or records nothing.
+    private func grant(
+        _ purpose: PasswordUnlock.Purpose, for answer: Result<Void, PasswordStoreError>, askID: UUID, generation: Int, gaveUp: GaveUp
+    ) async throws(PasswordStoreError) -> PasswordUnlock {
+        try await run("unlock") { [self] () throws(PasswordStoreError) in
             state.asks[askID] = nil
-            // A yes that raced a lock, or that nobody is waiting for, opens nothing.
-            guard state.generation == generation, !gaveUp else { throw .cancelled }
-            // The passcode went while the system was asking: nothing from before it stands.
+            // A yes that raced a lock opens nothing.
+            guard state.generation == generation else { throw .cancelled }
+            // The passcode went while the system was asking: nothing from before it stands,
+            // whether or not anyone still waits for this answer.
             if case .failure(.noPasscode) = answer { endEverything() }
             try requirePasscode()
+            guard !gaveUp.isSet else { throw .cancelled }
             try answer.get()
             let now = uptime()
             state.grants = state.grants.filter { $0.value.expires > now }
@@ -304,6 +335,11 @@ public final class PasswordStore: Sendable {
             state.grants[unlock.token] = State.Grant(purpose: purpose, expires: now + .seconds(lifetime), ceiling: now + .seconds(ceiling))
             return unlock
         }
+    }
+
+    /// Takes back an unlock nobody will receive. In the queue when this returns.
+    private func revoke(_ unlock: PasswordUnlock) {
+        queue.async { [state] in state.grants[unlock.token] = nil }
     }
 
     /// Ends every unlock, used or not, and takes down any ask: the Passwords screen closed, or
@@ -350,8 +386,7 @@ public final class PasswordStore: Sendable {
             try readable(id)
             guard let saved = try value(of: id) else { throw .notFound }
             guard saved.password != password else { return }
-            var data = PasswordValue(password: password, previous: (saved.password, today())).encoded()
-            defer { PasswordValue.wipe(&data) }
+            let data = PasswordValue(password: password, previous: (saved.password, today())).encoded()
             try keychainCall { () throws(PasswordKeychainError) in try keychain.replace(account: id.account, value: data) }
         }
     }

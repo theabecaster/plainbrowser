@@ -133,13 +133,16 @@ public final class ScriptedPasswordAuthenticator: PasswordAuthenticating, @unche
 
         func run(reason: String) async -> Result<Void, PasswordStoreError> {
             await owner.lock.withLock { owner.beforeAsk }?()
-            let races = owner.lock.withLock { owner.answersWhenCancelled }
-            if isCancelled, !races { return .failure(.cancelled) }
-            let (hook, result): (Hook?, Result<Void, PasswordStoreError>) = owner.lock.withLock {
+            if isCancelled, !(owner.lock.withLock { owner.answersWhenCancelled }) { return .failure(.cancelled) }
+            let hook = owner.lock.withLock { () -> Hook? in
                 owner.asked.append(reason)
-                return (owner.beforeAnswer, owner.hasPasscode ? owner.answer : .failure(.noPasscode))
+                return owner.beforeAnswer
             }
             await hook?()
+            // The answer as the script stands now: a hook may have changed it while the ask was up.
+            let (races, result): (Bool, Result<Void, PasswordStoreError>) = owner.lock.withLock {
+                (owner.answersWhenCancelled, owner.hasPasscode ? owner.answer : .failure(.noPasscode))
+            }
             return isCancelled && !races ? .failure(.cancelled) : result
         }
     }

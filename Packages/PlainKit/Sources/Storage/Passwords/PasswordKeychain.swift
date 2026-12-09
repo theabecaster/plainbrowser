@@ -296,8 +296,9 @@ struct SystemPasswordKeychain: PasswordKeychain {
         var item = attributes.query(account: account, thisFormatOnly: true)
         item[kSecAttrAccessible] = attributes.accessible
         item[kSecValueData] = value
-        // The pool drains before the caller wipes `value`: a bridged copy still held by the
-        // pool would make that wipe a copy-on-write, and leave the real bytes behind.
+        // The pool drains here, so what the bridge to the Keychain held of `value` is let go
+        // now (and `value`'s buffer wipes itself when its last holder goes), not whenever the
+        // thread's own pool next drains.
         try Self.check(autoreleasepool { SecItemAdd(item as CFDictionary, nil) })
     }
 

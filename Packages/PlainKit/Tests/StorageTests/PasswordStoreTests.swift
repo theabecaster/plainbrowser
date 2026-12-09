@@ -455,6 +455,43 @@ struct PasswordStoreTests {
         face.set(beforeAnswer: nil)
         face.set(hasPasscode: true)
         #expect(await failure { try await store.allLogins(using: earlier) } == .locked)
+
+        // The ask itself says the passcode is gone, and it is back before the store looks.
+        let before = try await store.unlock(.manage, reason: "test")
+        face.set(answer: .failure(.noPasscode))
+        #expect(await failure { try await store.unlock(.fill(ada), reason: "test") } == .noPasscode)
+        face.set(answer: .success(()))
+        #expect(await failure { try await store.allLogins(using: before) } == .locked)
+    }
+
+    @Test func aCallerThatGaveUpStillLetsThePasscodesLossEndEveryUnlock() async throws {
+        try await store.add(ada, password: SecretText("hunter2"))
+        let earlier = try await store.unlock(.manage, reason: "test")
+        let (asking, isAsking) = AsyncStream<Void>.makeStream()
+        let (release, canAnswer) = AsyncStream<Void>.makeStream()
+        face.set(answersWhenCancelled: true)
+        face.set(beforeAnswer: { [face] in
+            isAsking.yield()
+            for await _ in release { break }
+            face.set(answer: .failure(.noPasscode))
+        })
+        let caller = Task { [store, ada] in try await store.unlock(.fill(ada), reason: "test") }
+        for await _ in asking { break }
+        caller.cancel()
+        canAnswer.yield()
+        #expect(throws: PasswordStoreError.self) { try await caller.value }
+        face.set(answer: .success(()))
+        #expect(await failure { try await store.allLogins(using: earlier) } == .locked)
+    }
+
+    @Test func aCallerAlreadyCancelledAsksNobody() async throws {
+        try await store.add(ada, password: SecretText("hunter2"))
+        let caller = Task { [store] in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await store.unlock(.manage, reason: "test")
+        }
+        #expect(throws: PasswordStoreError.cancelled) { try await caller.value }
+        #expect(face.asks.isEmpty)
     }
 
     // MARK: Replacing, renaming, deleting

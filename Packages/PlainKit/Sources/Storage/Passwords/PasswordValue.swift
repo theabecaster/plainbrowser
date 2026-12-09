@@ -31,39 +31,38 @@ struct PasswordValue {
         self.previous = previous
     }
 
-    /// The item's bytes, in one buffer of exactly their size (growing one would leave copies of
-    /// the password behind in freed memory). The caller wipes it (`PasswordValue.wipe`) once
-    /// the Keychain has it.
+    /// The item's bytes, in one buffer of exactly their size that zeroes itself when its last
+    /// holder lets go: Swift's, or the copy-free bridge the Keychain call holds. (A plain
+    /// `Data` would grow by reallocating, keep short values inline and copy them when bridged,
+    /// and leave each of those copies behind unwiped.)
     func encoded() -> Data {
-        var data = Data()
-        data.reserveCapacity(1 + 2 + password.byteCount + 2 + (previous.map { $0.password.byteCount + 8 } ?? 0))
-        data.append(Self.format)
-        Self.append(password, to: &data)
+        let count = 1 + 2 + password.byteCount + 2 + (previous.map { $0.password.byteCount + 8 } ?? 0)
+        let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: count, alignment: 1)
+        var offset = 0
+        func put(_ bytes: some Collection<UInt8>) {
+            UnsafeMutableRawBufferPointer(rebasing: buffer[offset...]).copyBytes(from: bytes)
+            offset += bytes.count
+        }
+        func putSecret(_ secret: SecretText) {
+            withUnsafeBytes(of: UInt16(secret.byteCount).bigEndian) { put($0) }
+            secret.withBytes { put($0) }
+        }
+        put([Self.format])
+        putSecret(password)
         if let previous {
-            Self.append(previous.password, to: &data)
+            putSecret(previous.password)
             let interval = previous.replacedAt.timeIntervalSince1970
             // A date before 1970, or not a number, is written as 1970: never a trap.
             let seconds = interval.isFinite && interval > 0 ? UInt64(min(interval, 253_402_300_800)) : 0
-            withUnsafeBytes(of: seconds.bigEndian) { data.append(contentsOf: $0) }
+            withUnsafeBytes(of: seconds.bigEndian) { put($0) }
         } else {
-            data.append(contentsOf: [0, 0])
+            put([0, 0])
         }
-        return data
-    }
-
-    /// Zeroes a buffer this code made and still owns alone. (Not for data the Keychain handed
-    /// back: that buffer is the system's, and writing to it would only zero a copy.)
-    static func wipe(_ data: inout Data) {
-        let count = data.count
-        guard count > 0 else { return }
-        data.withUnsafeMutableBytes { bytes in
-            if let base = bytes.baseAddress { memset_s(base, count, 0, count) }
-        }
-    }
-
-    private static func append(_ secret: SecretText, to data: inout Data) {
-        withUnsafeBytes(of: UInt16(secret.byteCount).bigEndian) { data.append(contentsOf: $0) }
-        secret.withBytes { data.append(contentsOf: $0) }
+        precondition(offset == count)
+        return Data(bytesNoCopy: buffer.baseAddress!, count: count, deallocator: .custom { pointer, length in
+            memset_s(pointer, length, 0, length)
+            pointer.deallocate()
+        })
     }
 
     /// Reads an item's bytes: `.newerFormat` for another format byte, `.damaged` for anything

@@ -242,8 +242,8 @@ the `comments` commands: `report-alerts`' contract and `mod-tui` must follow.
   the revision. Each mutation is one conditional transaction and then prints the id, the handle,
   the kind, the action's date and the first 80 characters of the comment. The TUI shows the
   same, with the whole text, before it runs anything.
-- **Typed confirmation (TUI):** `ban`, upholding a ban's appeal, and `--silent`: the operator
-  types the handle. The others: one key, after the summary screen.
+- **Typed confirmation (TUI):** `ban`, `unban`, upholding a ban's appeal, and `--silent`: the
+  operator types the handle. The others: one key, after the summary screen.
 - **Undo.** `--mistake` on `comments restore` and `unban` retracts the event (never listed) when
   nothing has told the person yet: no app has acknowledged showing it (`shown_at` is null) and
   no push or email for it has left. Pushes and emails wait 10 minutes in the outbox before they
@@ -468,7 +468,8 @@ Every number is enforced on the server; the app only mirrors it. App-side mirror
 | Silent | Comment removals only; rule 6 and a written reason | Art. 17(2) covers only deceptive bulk commercial content | `comments remove`; `ban` and `hold` have no such flag |
 | **Operator** | | | |
 | Target check | `--account` on every `comments` mutation and both `appeals` answers; `--rev` wherever an event exists | A wrong id or a stale screen must not act | Server |
-| Typed confirmation (TUI) | `ban`, upholding a ban's appeal, `--silent` | The three that end an account or hide a decision | TUI |
+| Typed confirmation (TUI) | `ban`, `unban`, upholding a ban's appeal, `--silent` | The ones that end or reopen an account or hide a decision | TUI |
+| Automatic sanctions on an account | None, ever. Only the automatic hold of one comment | Owner, 2026-12-09: "only ban on my command" | A source test: `auth.Service.Ban` has no caller but the `ban` command and the restore step |
 | Reversible | A hold: always. A removal: while the comment's row exists and its author has not deleted it (a thread lives about a year after its last reply); after that the decision can still be reversed, not the comment. A ban: always. An upheld appeal: by `unban` or `comments restore` | Nothing the operator does is final | Server |
 | Undo that retracts the notice | `--mistake`, until an app acknowledges showing it or a push or email leaves; those wait 10 minutes | A slip should not reach the person | Server (`shown_at`, `mod_outbox.not_before`) |
 | Answer deadline | 14 days, a target | moderation §10 | `overdue` in the list, the summary and the digest |
@@ -560,9 +561,10 @@ from an event that rests on reports holds nothing of them.
 Legal basis for what stays after deletion, in one line: the ban record is kept to enforce the
 ban and to answer a later complaint (legitimate interest, GDPR Art. 6(1)(f); Art. 17(3)(e)).
 
-Found while writing this, not changed here: the privacy policy describes the ban record as "a
-one-way tag of the sign-in method, the rule and the date", but the `banned/` object also holds
-the handle in plain text. Either the sentence or the object should change (owner, §13).
+The privacy policy described the ban record as "a one-way tag of the sign-in method, the rule
+and the date", but the `banned/` object also holds the handle. Owner, 2026-12-09: the handle
+stays (it is how a repeat offender is recognised) and the sentence is corrected (§13, branch
+`policy-honest`).
 
 ## 10. Words, review rows, threats
 
@@ -591,7 +593,7 @@ in, and nothing else." with:
 **Terms** (both copies), with R3. Replace "Plain may remove content and
 suspend or end accounts that break these terms or the law." with:
 
-> - Plain may hide or remove content and close accounts that break these terms or the law. A person decides; a comment that several people report is hidden until that person has looked. Plain tells you in the app what it did and under which rule; only deceptive bulk spam is removed without a notice. An older version of Plain shows only a closed account: update Plain to see the rest. You can appeal each decision once, in the Passport under Notices, within 90 days of first seeing it there, or at the address below. Plain is run by one person, who also reads appeals, and aims to answer within 14 days.
+> - Plain may hide or remove content and close accounts that break these terms or the law. Only a person closes an account, never a machine. A person decides; a comment that several people report is hidden until that person has looked. Plain tells you in the app what it did and under which rule; only deceptive bulk spam is removed without a notice. An older version of Plain shows only a closed account: update Plain to see the rest. You can appeal each decision once, in the Passport under Notices, within 90 days of first seeing it there, or at the address below. Plain is run by one person, who also reads appeals, and aims to answer within 14 days.
 
 "Questions, reports and appeals: the address on https://plainbrowser.com/support." stays.
 
@@ -665,39 +667,63 @@ For `mod-tui`: an Appeals tab from `appeals list --json`; a detail view from `ap
 `can_restore`/`why_not`); Uphold (answer code, optional note with the warning line and a 280
 counter; a rule when the comment is only hidden) and Reverse, passing `--account` and `--rev`
 from what was shown; `--account` and `--rev` on hold, remove, restore, unsilence and unban, from
-`comments show --json`'s new `event`; typed handle for ban, ban-appeal uphold and silent;
+`comments show --json`'s new `event`; typed handle for ban, unban, ban-appeal uphold and silent; an account history view from
+`account history --json` and the `repeat` marker beside handles;
 "waiting N h" and overdue; Silent on Remove only with rule 6, asking for the reason; Restore on
 a removed comment; Mistake on restore and unban, shown only while `can_retract`; Unsilence.
 
-## 13. For the owner
+## 13. Owner decisions (2026-12-09)
 
-Decisions, each with a recommendation:
+**Decided by the owner.**
 
-1. **Hidden comments are listed, quietly.** Recommended. The law counts a hold as a restriction,
-   and the entry is silent unless the person looks. The alternative (say nothing for the first
-   24 hours) is simpler and leaves a gap.
-2. **The reporter hears the outcome** (step 5): "Plain acted on it." or "No rule was broken.",
-   nothing more. Recommended, and needed before an EU release (Art. 16(5)).
-3. **Reply authors under a removed comment are not told.** Recommended to keep; the other way
-   is to keep replies visible under a "Removed comment" placeholder, which changes moderation.
-4. **Silent removal exists, narrowly** (rule 6, a written reason, counted in the summary).
-   Recommended; dropping it is the safest reading of the law.
-5. **The note to the person stays free text** (280 characters, guarded). Recommended; fixed
-   answers only is safer and colder.
-6. **Appeal window: 90 days from when the person saw it.** Recommended. The DSA's six months
-   binds only larger services.
-7. **A reporter with 3 unfounded reports in 30 days stops counting toward the automatic hold**
-   (for `report-alerts` to build). Recommended.
-8. **Reports that a decision rests on are kept up to 180 days** (today 90). Recommended; the
-   privacy policy changes with it.
-9. **The ban record's description in the privacy policy is not exact today** (§9): the stored
-   object also holds the handle. Recommended: drop the handle from new objects (the keyed hash
-   is enough for `status`) rather than widen the sentence.
-10. **The `comments` commands now need `--account`.** Recommended; it is a contract change for
-    `report-alerts`' document and for `mod-tui`.
-11. **Before an EU release:** name a legal representative in the EU (Art. 13 has no exemption
-   for small providers) and have a lawyer read §2 and §3's accepted limits (provenance, no legal ground named). Not
-   something this lane can do.
+1. **The operator must be able to recognise a repeat offender.** "I do want to be able to see
+   when a user keeps getting these so I can ban them." So:
+   - The ban record keeps the handle (the `banned/` object, as today). The privacy policy is
+     corrected to say so (branch `policy-honest`), not the object changed.
+   - `account history <account_id|@handle> [--json]`: the account's moderation history for the
+     operator: counts of holds, removals, bans and unbans, appeals and how each ended, and the
+     list behind them. It reads `mod_events` and `mod_appeals` (with text, while those rows
+     live: §9) and `ops_log` and `sanctions` (ids, rule and date only, 12 months). Nothing new
+     is stored for it, so its reach is bounded by §9: text for as long as the event lives, the
+     bare counts for 12 months, and after Delete Account only the id rows of `ops_log` and
+     `sanctions` and a ban's record.
+     `{"v": 1, "now", "account": Account, "counts": {"holds", "removals", "silent_removals",
+     "bans", "unbans", "appeals": {"waiting", "upheld", "reversed", "withdrawn"}},
+     "counts_12m": {"holds", "removals", "bans", "unbans"}, "events": [history rows of §6]}`
+   - A `"repeat": {"removals_12m": n, "bans_12m": n}` marker on the reported accounts of
+     `reports show --json` and on `appeals show --json`, shown by the TUI beside the handle.
+2. **No automated bans, ever.** An invariant: nothing in the server bans, suspends or escalates
+   an account without the operator's explicit command. The automatic hold of a comment after K
+   reporters stays (a hold: reversible, listed, appealable); repeat counts only inform the
+   operator. Test: the only callers of `auth.Service.Ban` outside tests are the `ban` command in
+   `server/internal/ops` and the restore step that re-applies bans the operator already made
+   (`ApplyBanObject`); a Go test walks the packages' source and fails on any other caller. The
+   terms say it: "Only a person closes an account, never a machine."
+3. **Unban from the TUI is required**, with the typed handle (added to §5's typed
+   confirmations and §7), and it tells the person (§3).
+4. **The privacy policy and terms are made honest wherever they differ from what the server
+   stores or does.** For production as it is today: the audit in
+   `build/mod-notices-proof/policy-audit.md` and branch `policy-honest`. For this feature: §10's
+   sentences, each with its rollout step.
+5. **The reporter is told the outcome, quietly** (step 5): yes.
+6. **Silent removal, narrowly** (rule 6, a written reason, never a ban): yes.
+7. **A guarded free-text note to the person** (280 characters, no links, no other handles): yes.
+
+**The lead's working assumptions until the owner says otherwise** (this lane's recommendations):
+
+8. Hidden comments are listed, quietly.
+9. Reply authors under a hidden or removed comment are not told.
+10. The appeal window is 90 days from when the decision was first shown.
+11. A reporter with 3 unfounded comment reports in 30 days stops counting toward the automatic
+    hold (`report-alerts` builds it).
+12. Reports a decision rests on are kept up to 180 days after it; the privacy policy changes
+    with it (§10).
+13. The `comments` commands need `--account` (a contract change for `report-alerts`' document
+    and `mod-tui`).
+
+**The owner's own item, before an EU release:** name a legal representative in the EU (Art. 13
+has no exemption for small providers) and have a lawyer read §2 and §3's accepted limits
+(provenance, no legal ground named).
 
 ## 14. Design reviews (2026-12-09)
 

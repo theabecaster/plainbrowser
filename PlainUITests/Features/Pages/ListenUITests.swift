@@ -55,7 +55,7 @@ final class ListenUITests: XCTestCase {
         let field = app.textFields["searchField"]
         XCTAssertFalse(field.exists && field.hasKeyboardFocus, "the glyph's tap is its own, never the pill's search")
         XCTAssertTrue(app.buttons["Stop Listening"].firstMatch.exists)
-        XCTAssertTrue(app.buttons["Back a Paragraph"].firstMatch.exists || app.buttons["Back"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["Previous Paragraph"].firstMatch.exists)
         pause.tap()
         XCTAssertTrue(app.buttons["Play"].firstMatch.waitFor(timeout: 3), "the open menu turns Pause into Play")
         XCTAssertEqual(glyph.value as? String, "Paused")
@@ -67,6 +67,15 @@ final class ListenUITests: XCTestCase {
         XCTAssertFalse(app.buttons["menu.listen"].exists)
         let controls = app.buttons["menu.listenControls"]
         XCTAssertTrue(controls.waitFor(timeout: 3), "the row became the controls")
+        controls.tap()
+        let play = app.buttons["Play"].firstMatch
+        XCTAssertTrue(play.waitFor(timeout: 3), "the sheet's controls show Play while paused")
+        play.tap()
+        XCTAssertTrue(app.buttons["Pause"].firstMatch.waitFor(timeout: 3), "Play turns into Pause in the open menu")
+        XCTAssertTrue(app.buttons["pageSheet.address"].exists || app.otherElements["pageSheet"].firstMatch.exists, "the sheet stays")
+        XCTAssertEqual(glyph.value as? String, "Playing")
+        app.tapOutsideOverlay()
+        _ = app.buttons["Pause"].firstMatch.waitForNonExistence(timeout: 3)
         closePageSheet(app)
 
         glyph.tap()

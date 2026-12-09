@@ -770,7 +770,7 @@ final class AddressPill: UIView {
 
     /// The Listen glyph (`ControlRules.pillListen`): `headphones`, the page sheet's row's symbol,
     /// in the accent while the voice reads (Horizon on Night) and in the ink while it is paused. A
-    /// tap opens the controls (the shell's menu: Back, Pause or Play, Forward, Speed, Stop
+    /// tap opens the controls (the shell's menu: Previous Paragraph, Pause or Play, Next Paragraph, Speed, Stop
     /// Listening). After Messages, before the page's own glyphs: it is about what the app is doing
     /// now, and it never yields its room (the voice must always be in reach).
     private(set) var listenFace = ListenFace.off
@@ -810,7 +810,7 @@ final class AddressPill: UIView {
         button.preferredMenuElementOrder = .fixed
         button.configurationUpdateHandler = { [weak self] button in self.map { $0.applyListenTint(button) } }
         listenLeading = makeLeadingGlyph(button, label: String(localized: "Listen to Page"), identifier: "pill.listen") {}
-        button.accessibilityHint = String(localized: "Shows Pause, Back, Forward and Speed.")
+        button.accessibilityHint = String(localized: "Shows Pause, Previous and Next Paragraph, and Speed.")
         listenButton = button
         applyListenTint(button)
     }
@@ -821,6 +821,9 @@ final class AddressPill: UIView {
         let color: UIColor = listenFace == .playing ? (isPrivateTint ? Palette.privateAccent : Palette.accentOnGlass) : reloadTint
         button.configuration?.baseForegroundColor = color
         button.configuration?.imageColorTransformer = isPrivateTint || listenFace == .playing ? UIConfigurationColorTransformer { _ in color } : nil
+        // Shape says the state too: a filled disc while it speaks, the bare headphones paused.
+        let glyph: Glyph = listenFace == .playing ? .listenPlaying : .listen
+        if button.configuration?.image != UIImage(glyph: glyph) { button.configuration?.image = UIImage(glyph: glyph) }
     }
 
     // MARK: Dark Pages indicator

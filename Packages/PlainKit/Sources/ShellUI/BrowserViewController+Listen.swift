@@ -49,7 +49,7 @@ extension BrowserViewController {
             let menu = UIMenu(
                 title: String(localized: "Listen to Page"),
                 subtitle: player.face == .paused ? String(localized: "Paused") : String(localized: "Playing"),
-                image: UIImage(glyph: .listen), children: listenMenuElements(source: "sheet", staysOpen: false)
+                image: UIImage(glyph: .listen), children: listenMenuElements(source: "sheet")
             )
             menu.accessibilityIdentifier = "menu.listenControls"
             return .menu(menu)
@@ -150,7 +150,7 @@ extension BrowserViewController {
         let face = isShowingGallery ? .off : rules.pillListen(player?.face ?? .off)
         if face != .off, listenUI.pillMenu == nil {
             listenUI.pillMenu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
-                completion(self?.listenMenuElements(source: "pill", staysOpen: true) ?? [])
+                completion(self?.listenMenuElements(source: "pill") ?? [])
             }])
         }
         if face != listenUI.shownFace {
@@ -166,28 +166,33 @@ extension BrowserViewController {
 
     private func listenDidChange() {
         applyListen()
-        // An open menu shows the new state (Pause became Play) without closing.
-        guard let interaction = pill.listenButton?.contextMenuInteraction else { return }
-        interaction.updateVisibleMenu { [weak self] menu in
+        // An open menu shows the new state (Pause became Play) without closing: the pill's, or
+        // the page sheet's row's.
+        pill.listenButton?.contextMenuInteraction?.updateVisibleMenu { [weak self] menu in
             guard let self, ListenPlayer.ifMade?.isActive == true else { return menu }
-            return menu.replacingChildren(listenMenuElements(source: "pill", staysOpen: true))
+            return menu.replacingChildren(listenMenuElements(source: "pill"))
         }
+        guard ListenPlayer.ifMade?.isActive == true else { return }
+        pageSheet?.refreshMenu(identified: "menu.listenControls", children: listenMenuElements(source: "sheet"))
     }
 
     // MARK: The controls
 
-    /// The controls, one menu wherever they show: the page's title, then Back, Pause or Play and
-    /// Forward in one row (a paragraph each way), Speed, and Stop Listening. In the pill the row's
-    /// buttons keep the menu open (a skip is heard, and the next tap is near); in the page sheet
-    /// every choice closes it.
-    func listenMenuElements(source: String, staysOpen: Bool) -> [UIMenuElement] {
+    /// The controls, one menu wherever they show: the page's title (in the pill), then Previous
+    /// Paragraph, Pause or Play and Next Paragraph in one row, Speed, and Stop Listening. The
+    /// row's buttons keep the menu open (a skip is heard, and the next tap is near; Pause turns
+    /// into Play in place); Speed and Stop close it.
+    func listenMenuElements(source: String) -> [UIMenuElement] {
         guard let player = ListenPlayer.ifMade, player.isActive else { return [] }
-        let keep: UIMenuElement.Attributes = staysOpen ? .keepsMenuPresented : []
+        let keep: UIMenuElement.Attributes = .keepsMenuPresented
         let playing = player.face == .playing
-        let back = UIAction(title: String(localized: "Back"), image: UIImage(systemName: "backward.fill"), attributes: keep) { _ in
+        // The track symbols, as the lock screen's next and previous: a paragraph is the unit, not
+        // seconds of audio.
+        let back = UIAction(
+            title: String(localized: "Previous Paragraph"), image: UIImage(systemName: "backward.end.fill"), attributes: keep
+        ) { _ in
             player.skipBack(from: source)
         }
-        back.accessibilityLabel = String(localized: "Back a Paragraph")
         back.accessibilityIdentifier = "listen.back"
         let toggle = UIAction(
             title: playing ? String(localized: "Pause") : String(localized: "Play"),
@@ -196,15 +201,16 @@ extension BrowserViewController {
             player.toggle(from: source)
         }
         toggle.accessibilityIdentifier = "listen.toggle"
-        let forward = UIAction(title: String(localized: "Forward"), image: UIImage(systemName: "forward.fill"), attributes: keep) { _ in
+        let forward = UIAction(
+            title: String(localized: "Next Paragraph"), image: UIImage(systemName: "forward.end.fill"), attributes: keep
+        ) { _ in
             player.skipForward(from: source)
         }
-        forward.accessibilityLabel = String(localized: "Forward a Paragraph")
         forward.accessibilityIdentifier = "listen.forward"
         // A private page is "Private Page" here as on the lock screen: the glyph shows in every
         // window, regular ones and a locked private list's too.
         // The page sheet is the page's own: its row already says "Listen to Page" over it.
-        let title = staysOpen ? player.page.map { $0.isPrivate ? FixedChoices.listenPrivateTitle : $0.title } ?? "" : ""
+        let title = source == "pill" ? player.page.map { $0.isPrivate ? FixedChoices.listenPrivateTitle : $0.title } ?? "" : ""
         let controls = UIMenu(title: title, options: [.displayInline, .displayAsPalette], children: [back, toggle, forward])
         let speeds = FixedChoices.listenSpeeds.map { speed in
             let action = UIAction(title: Self.speedLabel(speed), state: speed == player.speed ? .on : .off) { _ in

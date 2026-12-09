@@ -13423,15 +13423,17 @@ voices, on the phone.
   pages or a post frame. Not in Page Appearance (that menu is about colors) and not as a reader
   toolbar button (the reader has none, and Listen should not need the reader open).
 - **The control: a glyph in the pill, not a player bar.** While Listen reads, `headphones` sits at
-  the resting pill's leading end (before Site Comments and Page Appearance), in the accent while
-  speaking and the ink while paused. Its tap opens the controls as a menu: the page's title;
-  Back, Pause or Play, Forward in one palette row that keeps the menu open (Pause turns into Play
+  the resting pill's leading end (before Site Comments and Page Appearance), on a filled disc in the
+  accent while speaking and bare in the ink while paused (shape, not only color, says which:
+  the design round found color alone too weak in dark mode). Its tap opens the controls as a menu: the page's title;
+  Previous Paragraph, Pause or Play, Next Paragraph in one palette row that keeps the menu open (Pause turns into Play
   in place); Speed; Stop Listening. A bar over the page would cover content on the SE and the
   Duo's outer screen and fight the bar's collapse; the pill is already on every layout (phone
   bar, top bar, skinny bar, Duo inner and outer). It shows on every page of the window while the
   voice reads, as the voice goes on over every page. It never yields to the host: it is the one
   way to the voice in the window. While the page itself is read, the page sheet's row is the same
-  controls, subtitled "Playing" or "Paused".
+  controls, subtitled "Playing" or "Paused"; its Pause and skips keep the menu and the sheet
+  open, as the pill's do (Speed and Stop close them).
 - **Skips move by paragraph.** A sentence is too short to aim at by ear and a minute is
   meaningless in text. Back restarts the paragraph, a second Back within its first sentence goes
   to the one before, as a podcast's previous track does. The lock screen's next and previous

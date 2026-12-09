@@ -139,7 +139,8 @@ final class PageSheetController: UIViewController {
     private func dismissing(_ menu: UIMenu) -> UIMenu {
         menu.replacingChildren(menu.children.map { element in
             if let submenu = element as? UIMenu { return dismissing(submenu) }
-            guard let action = element as? UIAction else { return element }
+            // A choice that keeps its menu open (Listen's Pause and skips) keeps the sheet too.
+            guard let action = element as? UIAction, !action.attributes.contains(.keepsMenuPresented) else { return element }
             let wrapped = UIAction(
                 title: action.title, subtitle: action.subtitle, image: action.image,
                 attributes: action.attributes, state: action.state
@@ -151,6 +152,25 @@ final class PageSheetController: UIViewController {
             wrapped.accessibilityLabel = action.accessibilityLabel
             return wrapped
         })
+    }
+
+    /// Gives the row menu `identifier` new choices, the open menu too (Listen's Pause turning into
+    /// Play in place); its choices still close the sheet.
+    func refreshMenu(identified identifier: String, children: [UIMenuElement]) {
+        guard isViewLoaded, let button = Self.button(identified: identifier, in: view), let menu = button.menu else { return }
+        button.menu = dismissing(menu.replacingChildren(children))
+        button.contextMenuInteraction?.updateVisibleMenu { [weak self] visible in
+            guard let self else { return visible }
+            return dismissing(visible.replacingChildren(children))
+        }
+    }
+
+    private static func button(identified identifier: String, in view: UIView) -> UIButton? {
+        if let button = view as? UIButton, button.accessibilityIdentifier == identifier { return button }
+        for subview in view.subviews {
+            if let found = button(identified: identifier, in: subview) { return found }
+        }
+        return nil
     }
 
     override func viewDidLoad() {

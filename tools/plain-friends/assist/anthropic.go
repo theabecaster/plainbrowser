@@ -65,7 +65,7 @@ func (p *anthropicProvider) Answer(ctx context.Context, req Request) (Reply, err
 		if err != nil {
 			var apiErr *anthropic.Error
 			if errors.As(err, &apiErr) {
-				return Reply{}, &StatusError{Provider: ProviderAnthropic, Status: apiErr.StatusCode, Body: clip(apiErr.RawJSON(), 200)}
+				return Reply{}, &StatusError{Provider: ProviderAnthropic, Status: apiErr.StatusCode, RequestID: clip(apiErr.RequestID, 80)}
 			}
 			return Reply{}, err
 		}
@@ -90,7 +90,7 @@ func (p *anthropicProvider) Answer(ctx context.Context, req Request) (Reply, err
 		reply, err := parseReply(text.String())
 		reply.Usage = usage
 		if err != nil {
-			return reply, &malformedError{usage: usage, why: err.Error()}
+			return reply, &malformedError{usage: usage, why: "not the schema's JSON"}
 		}
 		return reply, nil
 	})
@@ -104,19 +104,6 @@ type malformedError struct {
 
 func (e *malformedError) Error() string { return "assist: malformed reply: " + e.why }
 func (e *malformedError) Unwrap() error { return ErrMalformed }
-
-// UsageOf returns the usage an error carries, if the call got that far.
-func UsageOf(err error) (Usage, bool) {
-	var r *RefusalError
-	if errors.As(err, &r) {
-		return r.Usage, true
-	}
-	var m *malformedError
-	if errors.As(err, &m) {
-		return m.usage, true
-	}
-	return Usage{}, false
-}
 
 func clip(s string, n int) string {
 	if len(s) <= n {

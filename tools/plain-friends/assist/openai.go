@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -61,12 +62,12 @@ func (p *openAIProvider) Answer(ctx context.Context, req Request) (Reply, error)
 		}
 		hr.Header.Set("Authorization", "Bearer "+p.key)
 		hr.Header.Set("Content-Type", "application/json")
-		data, status, err := do(p.hc, hr)
+		data, status, reqID, err := do(p.hc, hr, "x-request-id")
 		if err != nil {
 			return Reply{}, err
 		}
 		if status != http.StatusOK {
-			return Reply{}, &StatusError{Provider: ProviderOpenAI, Status: status, Body: clip(string(data), 200)}
+			return Reply{}, &StatusError{Provider: ProviderOpenAI, Status: status, RequestID: reqID}
 		}
 		var resp struct {
 			Status            string `json:"status"`
@@ -91,7 +92,7 @@ func (p *openAIProvider) Answer(ctx context.Context, req Request) (Reply, error)
 			} `json:"usage"`
 		}
 		if err := json.Unmarshal(data, &resp); err != nil {
-			return Reply{}, &malformedError{why: err.Error()}
+			return Reply{}, &malformedError{why: "unreadable response"}
 		}
 		usage := Usage{
 			In:           resp.Usage.InputTokens,
@@ -123,22 +124,26 @@ func (p *openAIProvider) Answer(ctx context.Context, req Request) (Reply, error)
 		reply, err := parseReply(text.String())
 		reply.Usage = usage
 		if err != nil {
-			return reply, &malformedError{usage: usage, why: err.Error()}
+			return reply, &malformedError{usage: usage, why: "not the schema's JSON"}
 		}
 		return reply, nil
 	})
 }
 
-// do sends a request and reads at most 1 MB of the answer.
-func do(hc *http.Client, req *http.Request) ([]byte, int, error) {
+// do sends a request and reads at most 1 MB of the answer. It returns the
+// value of the provider's request id header, for logs.
+func do(hc *http.Client, req *http.Request, idHeader string) ([]byte, int, string, error) {
 	resp, err := hc.Do(req)
 	if err != nil {
-		return nil, 0, fmt.Errorf("assist: %s: %w", req.URL.Host, err)
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return nil, 0, "", fmt.Errorf("assist: %s: %w", req.URL.Host, context.DeadlineExceeded)
+		}
+		return nil, 0, "", fmt.Errorf("assist: %s: request failed", req.URL.Host)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, "", fmt.Errorf("assist: %s: reading the answer failed", req.URL.Host)
 	}
-	return data, resp.StatusCode, nil
+	return data, resp.StatusCode, clip(resp.Header.Get(idHeader), 80), nil
 }

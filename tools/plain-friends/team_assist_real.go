@@ -35,9 +35,11 @@ func statusOfAssistant(ctx context.Context, db *sql.DB, _ func(string) string) (
 
 func (a assistAdapter) Handle(ctx context.Context, q AssistQuestion) (AssistOutcome, error) {
 	o, err := a.s.Handle(ctx, assist.Question{Account: q.Account, Device: q.Device, ID: q.ID, Text: q.Text, Lang: q.Lang,
-		Provider: q.Provider, Build: q.Build, Epoch: q.Epoch, Expires: q.Expires})
-	return AssistOutcome{Send: o.Send, Kind: o.Kind, Text: o.Text, Place: o.Place, Offer: o.Offer}, err
+		Provider: q.Provider, Build: q.Build, Epoch: q.Epoch, Expires: q.Expires, Received: q.Received})
+	return AssistOutcome{Send: o.Send, Kind: o.Kind, Text: o.Text, Place: o.Place, Offer: o.Offer, Deadline: o.Deadline}, err
 }
+
+func (a assistAdapter) Maintain(ctx context.Context) error { return a.s.Maintain(ctx) }
 
 func (a assistAdapter) SetConsent(ctx context.Context, account string, c AssistConsent) error {
 	return a.s.SetConsent(ctx, account, assist.Consent{Provider: c.Provider, State: c.State, CardV: c.CardV, Epoch: c.Epoch})

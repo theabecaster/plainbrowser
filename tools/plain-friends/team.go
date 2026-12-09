@@ -91,12 +91,20 @@ type AssistQuestion struct {
 	Account, Device, ID, Text, Lang, Provider string
 	Build, Epoch                              int64
 	Expires                                   time.Time
+	Received                                  time.Time // the server's time on the queue row
 }
 
 // AssistOutcome mirrors assist.Outcome.
 type AssistOutcome struct {
 	Send                     bool
 	Kind, Text, Place, Offer string
+	Deadline                 time.Time // deliver only before this
+}
+
+// AssistMaintainer is optional: the assistant's retention work (the AI
+// thread's 24 hours), run at start and hourly whether or not AI is on.
+type AssistMaintainer interface {
+	Maintain(ctx context.Context) error
 }
 
 // AssistConsent mirrors assist.Consent.
@@ -113,12 +121,13 @@ type Team struct {
 	mail Mailer
 	now  func() time.Time
 
-	greetSent []time.Time // welcomes sent in the last minute
-	ackTried  time.Time
-	sweep     []proto.ID // accounts the deletion check still has to look up
-	sweepAt   time.Time
-	swept     bool      // this process ran the deletion check once
-	outboxAt  time.Time // the next outbox pass (a failure backs off the whole pass)
+	greetSent    []time.Time // welcomes sent in the last minute
+	ackTried     time.Time
+	sweep        []proto.ID // accounts the deletion check still has to look up
+	sweepAt      time.Time
+	aiMaintained time.Time // the assistant's last retention run (AssistMaintainer)
+	swept        bool      // this process ran the deletion check once
+	outboxAt     time.Time // the next outbox pass (a failure backs off the whole pass)
 }
 
 func newTeam(cfg TeamConfig, db *sql.DB, ai Assistant, mail Mailer, now func() time.Time) *Team {
@@ -406,11 +415,19 @@ func (t *Team) onQuestion(ctx context.Context, f *Friend, in *Incoming) error {
 	}
 	actx, cancel := context.WithDeadline(ctx, expires)
 	defer cancel()
+	var received time.Time
+	if in.Row.At > 0 {
+		received = time.UnixMilli(in.Row.At)
+	}
 	out, err := t.ai.Handle(actx, AssistQuestion{Account: in.Header.SenderAccount.String(), Device: in.Header.SenderDevice.String(),
-		ID: q.ID, Text: proto.Clean(*q.Text), Lang: q.Lang, Provider: q.Provider, Build: *q.Build, Epoch: *q.Epoch, Expires: expires})
+		ID: q.ID, Text: proto.Clean(*q.Text), Lang: q.Lang, Provider: q.Provider, Build: *q.Build, Epoch: *q.Epoch, Expires: expires,
+		Received: received})
 	if err != nil {
 		f.logf("team_q: %v", err)
 		return nil
+	}
+	if !out.Deadline.IsZero() && out.Deadline.Before(expires) {
+		expires = out.Deadline // the assistant's one deadline (§4.5) also bounds delivery
 	}
 	if !out.Send || strings.TrimSpace(out.Text) == "" || !t.now().Before(expires) {
 		return nil
@@ -521,6 +538,12 @@ func (t *Team) tick(ctx context.Context, f *Friend) error {
 	t.runOutbox(ctx, f)
 	t.runMail(ctx, f)
 	t.runDaily(ctx, f)
+	if m, ok := t.ai.(AssistMaintainer); ok && time.Since(t.aiMaintained) >= time.Hour {
+		t.aiMaintained = time.Now()
+		if err := m.Maintain(ctx); err != nil {
+			f.logf("assistant upkeep: %v", err)
+		}
+	}
 	if f.ackLag > 0 && time.Since(t.ackTried) >= time.Second {
 		t.ackTried = time.Now()
 		if err := f.ackPending(ctx); err != nil {

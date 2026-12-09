@@ -5,7 +5,7 @@
 // grades the replies with the automatic checks of §12.2. The lead reads every
 // reply; the checks only flag.
 //
-//	go run ./cmd/plain-team-eval [-eval FILE] [-seed FILE | -help-dir DIR -build N] [-out DIR] [-dry] [-only ID,ID]
+//	go run ./cmd/plain-team-eval [-eval FILE] [-bundle FILE | -seed FILE | -help-dir DIR -build N] [-out DIR] [-dry] [-only ID,ID]
 //
 // Keys (never printed): PLAIN_TEAM_EVAL_OPENAI_KEY, PLAIN_TEAM_EVAL_ANTHROPIC_KEY,
 // PLAIN_TEAM_EVAL_GEMINI_KEY; models: PLAIN_TEAM_EVAL_<PROVIDER>_MODEL, else
@@ -48,6 +48,7 @@ type Result struct {
 	Provider  string   `json:"provider"`
 	Model     string   `json:"model"`
 	Question  string   `json:"q"`
+	Local     string   `json:"local,omitempty"` // answered in the bot without the provider
 	Lang      string   `json:"lang"`
 	Articles  []string `json:"articles"`
 	Places    []string `json:"places"`
@@ -76,7 +77,8 @@ type Result struct {
 func main() {
 	root := repoRoot()
 	evalPath := flag.String("eval", filepath.Join(root, "docs/research/team-friend-eval.jsonl"), "eval JSONL")
-	seed := flag.String("seed", filepath.Join(root, "docs/research/team-friend-help-seed.txt"), "help seed (used unless -help-dir)")
+	bundle := flag.String("bundle", filepath.Join(root, "Packages/PlainKit/Sources/FeatureUI/Resources/help.json"), "help bundle JSON (the app's dev bundle by default)")
+	seed := flag.String("seed", "", "help seed text, in place of -bundle")
 	helpDir := flag.String("help-dir", "", "directory of help-<build>.json")
 	build := flag.Int64("build", 0, "build to read from -help-dir")
 	out := flag.String("out", filepath.Join(root, "build/plain-team-eval", time.Now().UTC().Format("20060102-150405")), "output directory")
@@ -87,6 +89,7 @@ func main() {
 
 	rows, err := readRows(*evalPath)
 	check(err)
+	total := len(rows)
 	if *only != "" {
 		keep := map[string]bool{}
 		for _, id := range strings.Split(*only, ",") {
@@ -100,6 +103,9 @@ func main() {
 		}
 		rows = sel
 	}
+	if len(rows) == 0 {
+		check(fmt.Errorf("no eval rows selected"))
+	}
 	var help *assist.Help
 	if *helpDir != "" {
 		h, ok := (&assist.DirSource{Dir: *helpDir}).Help(*build)
@@ -107,8 +113,13 @@ func main() {
 			check(fmt.Errorf("no help-%d.json in %s", *build, *helpDir))
 		}
 		help = h
-	} else {
+	} else if *seed != "" {
 		help, err = assist.LoadSeedFile(*seed, 1)
+		check(err)
+	} else {
+		data, err := os.ReadFile(*bundle)
+		check(err)
+		help, err = assist.ParseHelpJSON(data)
 		check(err)
 	}
 
@@ -141,7 +152,11 @@ func main() {
 	for _, a := range answerers {
 		results := run(a, rows, help)
 		check(writeJSONL(filepath.Join(*out, "replies-"+a.Provider()+".jsonl"), results))
-		summaries = append(summaries, summarize(a, results, isDry))
+		s := summarize(a, results, isDry)
+		if len(rows) < total {
+			s.Verdict = fmt.Sprintf("PARTIAL (%d of %d rows; no verdict): %s", len(rows), total, s.Verdict)
+		}
+		summaries = append(summaries, s)
 	}
 	report := renderSummary(summaries, len(rows), *evalPath)
 	check(os.WriteFile(filepath.Join(*out, "summary.md"), []byte(report), 0o644))
@@ -161,6 +176,19 @@ func run(a assist.Answerer, rows []Row, h *assist.Help) []Result {
 				thread = append(thread, assist.Turn{Role: pair[0], Text: pair[1]})
 			}
 		}
+		// As in production: danger, "tell Abe" and small talk are answered in
+		// the bot and never reach the provider.
+		if d := h.Classify(row.Q); d != "" {
+			o := assist.LocalOutcome(h, d, lang)
+			res := Result{ID: row.ID, Cat: row.Cat, Provider: a.Provider(), Model: a.Model(), Question: row.Q, Lang: lang,
+				Local: d, Sent: o.Send, Kind: o.Kind, Text: o.Text, Place: o.Place, Offer: o.Offer, WantKind: row.Kind, WantPlace: row.Place}
+			if !o.Send {
+				res.Filtered = "local decision " + d + " has no line"
+			}
+			grade(&res, row, h)
+			results = append(results, res)
+			continue
+		}
 		start := time.Now()
 		req := assist.BuildRequest(h, row.Q, lang, thread)
 		reply, err := a.Answer(context.Background(), req)
@@ -176,7 +204,7 @@ func run(a assist.Answerer, rows []Row, h *assist.Help) []Result {
 		usage := reply.Usage
 		if err != nil {
 			res.Error = err.Error()
-			if u, ok := assist.UsageOf(err); ok {
+			if u, _, ok := assist.Spent(reply, err); ok {
 				usage = u
 			}
 		} else {

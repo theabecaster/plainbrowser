@@ -61,12 +61,12 @@ func (p *geminiProvider) Answer(ctx context.Context, req Request) (Reply, error)
 		}
 		hr.Header.Set("x-goog-api-key", p.key)
 		hr.Header.Set("Content-Type", "application/json")
-		data, status, err := do(p.hc, hr)
+		data, status, reqID, err := do(p.hc, hr, "x-request-id")
 		if err != nil {
 			return Reply{}, err
 		}
 		if status != http.StatusOK {
-			return Reply{}, &StatusError{Provider: ProviderGemini, Status: status, Body: clip(string(data), 200)}
+			return Reply{}, &StatusError{Provider: ProviderGemini, Status: status, RequestID: reqID}
 		}
 		var resp struct {
 			PromptFeedback *struct {
@@ -89,7 +89,7 @@ func (p *geminiProvider) Answer(ctx context.Context, req Request) (Reply, error)
 			} `json:"usageMetadata"`
 		}
 		if err := json.Unmarshal(data, &resp); err != nil {
-			return Reply{}, &malformedError{why: err.Error()}
+			return Reply{}, &malformedError{why: "unreadable response"}
 		}
 		u := resp.UsageMetadata
 		usage := Usage{In: u.PromptTokenCount, CachedIn: u.CachedContentTokenCount, Out: u.CandidatesTokenCount + u.ThoughtsTokenCount}
@@ -116,7 +116,7 @@ func (p *geminiProvider) Answer(ctx context.Context, req Request) (Reply, error)
 		reply, err := parseReply(text.String())
 		reply.Usage = usage
 		if err != nil {
-			return reply, &malformedError{usage: usage, why: err.Error()}
+			return reply, &malformedError{usage: usage, why: "not the schema's JSON"}
 		}
 		return reply, nil
 	})

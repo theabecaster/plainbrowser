@@ -93,7 +93,11 @@ type Reply struct {
 	Text  string
 	Place string
 	Offer string
-	Usage Usage
+	Usage Usage // the usage every attempt reported, retry included
+	// Unknown counts attempts whose usage the provider did not report (an
+	// error status, a timeout, a response without usage). The service keeps
+	// the worst case reserved for each.
+	Unknown int
 }
 
 // Answerer is one provider and model. Answer makes one structured call under
@@ -112,15 +116,20 @@ var ErrRefused = errors.New("assist: provider refused")
 // schema's JSON. The bot sends nothing.
 var ErrMalformed = errors.New("assist: malformed reply")
 
-// StatusError is a provider HTTP error. Usage is unknown for these.
+// StatusError is a provider HTTP error. Usage is unknown for these. It holds
+// the status and the provider's request id only: an error body can echo the
+// person's words, so it is never kept or logged.
 type StatusError struct {
-	Provider string
-	Status   int
-	Body     string // first bytes of the provider's error body, for logs; never holds the key
+	Provider  string
+	Status    int
+	RequestID string
 }
 
 func (e *StatusError) Error() string {
-	return fmt.Sprintf("assist: %s answered HTTP %d: %s", e.Provider, e.Status, e.Body)
+	if e.RequestID == "" {
+		return fmt.Sprintf("assist: %s answered HTTP %d", e.Provider, e.Status)
+	}
+	return fmt.Sprintf("assist: %s answered HTTP %d (request %s)", e.Provider, e.Status, e.RequestID)
 }
 
 // retryable reports whether one retry may help: rate limited or a server error.

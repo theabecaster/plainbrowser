@@ -468,7 +468,15 @@ and fixed instructions carry the consistency. The Go SDK for Anthropic is
 `github.com/anthropics/anthropic-sdk-go/v2` with no credential read from the host's environment;
 OpenAI (Responses API) and Gemini (`generateContent`, key in the `x-goog-api-key` header) are plain
 HTTPS. Retrieval for a follow-up keeps the earlier question's best article in the third slot.
-The bot also matches the bundle's `danger` phrases as a second net, without calling the provider.
+Before anything is built for a provider, the bot runs layer 1's first three steps itself (danger
+phrases of every language, "tell Abe", small talk) and answers those with the fixed lines: the
+app already does, the bot is the second net. One deadline per question: the earliest of the
+app's expiry, 5 s after the server queued it, and 4.5 s after the bot started on it, covering the
+wait for a call slot; the bot core delivers only before it. Reservations count every byte as a
+token, price input at the higher of the input and cache-write rates, and cover the retry; an
+attempt that reports no usage keeps its worst case when the call settles. Error bodies are never
+kept or logged (status and request id only). `Maintain` deletes AI threads past 24 hours, hourly,
+even with AI off.
 
 ## 5. The help: a user-facing source, right for each version
 

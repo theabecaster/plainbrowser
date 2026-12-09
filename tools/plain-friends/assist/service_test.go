@@ -99,7 +99,7 @@ func TestHandleSendsNothingPastExpiry(t *testing.T) {
 	}
 	s := newService(t, f, c, nil)
 	consent(t, s, "acct", 1)
-	out, _ := s.Handle(context.Background(), question(c, "acct", "thanks"))
+	out, _ := s.Handle(context.Background(), question(c, "acct", "where are my favorites"))
 	if out.Send {
 		t.Fatal("answer sent past the expiry")
 	}
@@ -347,7 +347,7 @@ func TestBudgetCapsHoldWithWorstCase(t *testing.T) {
 	}}
 	s := newService(t, f, c, func(cfg *Config) { cfg.TotalDay = 1000; cfg.PerPersonDay = 1000; cfg.PerPersonMinute = 1000 })
 	req := BuildRequest(seedHelp(t), "where are my favorites", "en", nil)
-	worst := s.worstCase(req)
+	worst := s.attemptWorst(req) * MaxAttempts
 	if worst <= 0 {
 		t.Fatal("no worst case")
 	}

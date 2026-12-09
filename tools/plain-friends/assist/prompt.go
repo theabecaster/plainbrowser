@@ -115,7 +115,7 @@ func parseReply(text string) (Reply, error) {
 	dec := json.NewDecoder(strings.NewReader(strings.TrimSpace(text)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&raw); err != nil {
-		return Reply{}, fmt.Errorf("%w: %v", ErrMalformed, err)
+		return Reply{}, ErrMalformed
 	}
 	if dec.More() {
 		return Reply{}, ErrMalformed

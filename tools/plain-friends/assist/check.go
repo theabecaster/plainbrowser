@@ -5,6 +5,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // BuildRequest makes the Request for a question from the build's help and the
@@ -82,20 +84,50 @@ func contains(list []string, s string) bool {
 }
 
 var (
-	reLink  = regexp.MustCompile(`(?i)(https?://|www\.|\b[a-z0-9-]+\.(com|net|org|io|app|dev|co|me|ai|info|es|mx|uk)\b)`)
-	reEmail = regexp.MustCompile(`(?i)[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}`)
+	// Any host name: labels joined by dots ending in a letter label of two or
+	// more, with or without a scheme (example.xyz, docs.example.museum), and
+	// bare IPv4 addresses. No allowlist of endings: a new one cannot slip by.
+	reLink  = regexp.MustCompile(`(?i)(https?://|www\.|\b[\p{L}\p{N}][\p{L}\p{N}-]*(\.[\p{L}\p{N}-]+)*\.\p{L}{2,}\b|\b\d{1,3}(\.\d{1,3}){3}\b)`)
+	reEmail = regexp.MustCompile(`(?i)[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+`)
 	rePhone = regexp.MustCompile(`\+?\d[\d\s().-]{6,}\d`)
 
 	// Claims to be Abe or a person. A Spanish match preceded by "no " is a
 	// denial ("no soy una persona") and passes.
 	rePerson = regexp.MustCompile(`(?i)\b(i'?m|i am|this is|it'?s)\s+(abe|abraham)\b|\b(i'?m|i am)\s+(a\s+)?(real\s+)?(person|human)\b|\b(soy)\s+(abe|abraham|una\s+persona|humano|humana|una\s+persona\s+real)\b|\bhere,? (abe|abraham)\b`)
 	// Promises of a fix or a date.
-	rePromise = regexp.MustCompile(`(?i)\b(will be fixed|we'?ll fix|i'?ll fix|abe will fix|gets? fixed|fixed in|fixed by|next (version|update|release|week|month)|coming soon|soon|tomorrow|by (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|in (a|the next|\d+) (days?|weeks?)|se arreglar[áa]|lo arreglar|pr[oó]xima (versi[oó]n|actualizaci[oó]n|semana)|pronto|mañana)\b`)
-	// A control path: names joined by › (or ">", as a model may write it).
-	rePath = regexp.MustCompile(`\s*(›|>)\s*`)
+	rePromise = regexp.MustCompile(`(?i)\b(will be fixed|we'?ll fix|i'?ll fix|abe will fix|gets? fixed|fixed in|fixed by|next (version|update|release|week|month)|coming soon|soon|tomorrow|by (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(with)?in (the next|a few) (few )?(days?|weeks?)|se arreglar[áa]|lo arreglar|pr[oó]xima (versi[oó]n|actualizaci[oó]n|semana)|pronto|mañana)\b`)
+	// A control path: steps joined by ›, or by what a model may write instead.
+	rePath = regexp.MustCompile(`\s*(›|»|→|->|>)\s*`)
+	// Sentence ends, for splitting text into sentences.
+	reSentence = regexp.MustCompile(`[.!?]+(\s+|$)`)
 )
 
-// TextProblem returns why a reply's text may not be sent, or "".
+// quotes maps the punctuation a model may use for the plain forms the checks
+// look for (it’s, “Abe”), so a curly apostrophe cannot hide "I’m Abe".
+var quotes = strings.NewReplacer("’", "'", "‘", "'", "‛", "'", "′", "'", "ʼ", "'", "“", "\"", "”", "\"", "„", "\"", "‐", "-", "‑", "-", "‒", "-", "–", "-", "—", "-", "․", ".", "。", ".", "﹒", ".")
+
+// Normalize makes the text the checks read: compatibility forms folded
+// (full-width letters and signs become plain ones), invisible format
+// characters (zero-width spaces and joiners, soft hyphens) removed, quotes
+// and dashes made plain, and runs of spaces made one.
+func Normalize(text string) string {
+	t := norm.NFKC.String(text)
+	t = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		if unicode.IsSpace(r) {
+			return ' '
+		}
+		return r
+	}, t)
+	t = quotes.Replace(t)
+	return strings.Join(strings.Fields(t), " ")
+}
+
+// TextProblem returns why a reply's text may not be sent, or "". The reason's
+// part before ":" is a category that is safe to log; the rest may quote the
+// model's words.
 func TextProblem(text string, h *Help) string {
 	if strings.TrimSpace(text) == "" {
 		return "empty text"
@@ -103,164 +135,193 @@ func TextProblem(text string, h *Help) string {
 	if utf8.RuneCountInString(text) > MaxReplyChars {
 		return "longer than 350 characters"
 	}
-	if reEmail.MatchString(text) {
+	t := Normalize(text)
+	if reEmail.MatchString(t) {
 		return "holds an email address"
 	}
-	if reLink.MatchString(text) {
+	if reLink.MatchString(t) {
 		return "holds a link"
 	}
-	if rePhone.MatchString(text) {
+	if rePhone.MatchString(t) {
 		return "holds a phone number"
 	}
-	for _, m := range rePerson.FindAllStringIndex(text, -1) {
-		before := strings.ToLower(text[:m[0]])
+	for _, m := range rePerson.FindAllStringIndex(t, -1) {
+		before := strings.ToLower(t[:m[0]])
 		if strings.HasSuffix(strings.TrimRight(before, " "), "no") {
 			continue
 		}
 		return "claims to be Abe or a person"
 	}
-	if rePromise.MatchString(text) {
+	if rePromise.MatchString(t) {
 		return "promises a fix or a date"
 	}
-	if name := UnknownControl(text, h); name != "" {
+	if name := UnknownControl(t, h); name != "" {
 		return "names a control not in the build: " + name
 	}
 	return ""
 }
 
 // connectors may sit inside a control name ("Import from Another Browser").
-var connectors = map[string]bool{"and": true, "of": true, "on": true, "to": true, "for": true, "from": true, "with": true, "a": true, "the": true, "in": true}
+var connectors = map[string]bool{"and": true, "of": true, "on": true, "to": true, "for": true, "from": true, "with": true, "a": true, "the": true, "in": true, "or": true, "&": true}
 
-// UnknownControl returns the first name in a control path (A › B) that the
-// build's help never writes as a name, or "". Each side of a › is the run of
-// capitalised words (and connectors between them) next to it. A left side
-// passes when the part of it touching the › is a name the help writes (so
-// "That's Settings › Search Engine" passes on "Settings"); a right side must
-// be a whole name.
-func UnknownControl(text string, h *Help) string {
-	locs := rePath.FindAllStringIndex(text, -1)
-	if len(locs) == 0 {
-		return ""
-	}
-	if h == nil {
-		return "(no help)"
-	}
-	for i, loc := range locs {
-		left := nameWords(text[:loc[0]], true)
-		var right []string
-		if i+1 < len(locs) {
-			right = strings.Fields(strings.Trim(text[loc[1]:locs[i+1][0]], " "))
-		} else {
-			right = nameWords(text[loc[1]:], false)
-		}
-		if len(left) > 0 && !h.anyKnown(left, true) {
-			return strings.Join(left, " ")
-		}
-		if len(right) > 0 && !h.knownName(strings.Join(right, " ")) {
-			return strings.Join(right, " ")
-		}
-	}
-	return ""
-}
+// stopAt ends a lower-case step ("settings › search engine and pick Google").
+var stopAt = map[string]bool{"and": true, "then": true, "to": true, "for": true, "on": true, "in": true, "at": true, "from": true, "with": true, "or": true, "if": true, "so": true, "y": true, "luego": true, "para": true, "en": true, "o": true}
 
-// anyKnown reports whether the words touching the › (a suffix of a left
-// side, or a prefix of a right side) form a name the help writes. Only the
-// left side is matched this loosely ("That's Settings ›"); a right side must
-// be a whole name.
-func (h *Help) anyKnown(words []string, suffix bool) bool {
-	for n := len(words); n >= 1; n-- {
-		var name string
-		if suffix {
-			name = strings.Join(words[len(words)-n:], " ")
-		} else {
-			name = strings.Join(words[:n], " ")
-		}
-		if h.knownName(name) {
+const namePunct = ".,;:!?()\"'“”"
+
+// capital reports whether a word reads as part of a name: a capital letter
+// or digit first, or a capital inside ("iCloud").
+func capital(w string) bool {
+	for i, r := range w {
+		if unicode.IsUpper(r) || (i == 0 && unicode.IsDigit(r)) {
 			return true
 		}
 	}
 	return false
 }
 
-// knownName reports whether the help writes name as a name: in the build's
-// strings, as an article title, or anywhere in an article except at the start
-// of a sentence (where any word is capitalised).
-func (h *Help) knownName(name string) bool {
-	for _, s := range h.Strings {
-		if s == name {
-			return true
-		}
+// UnknownControl returns the first step of a control path (A › B) that is not
+// a name the build's help or string table has, or "". Every step is checked,
+// whatever its case, the way scripts/help-lint.py reads a path: the first
+// step is the run of name words just before the first ›, and one name among
+// its endings is enough ("Open More › …" passes on "More"); a middle step is
+// the whole text between two ›; the last step is the run of name words after
+// the last › (capitalised words with connectors between them, or, when it
+// starts in lower case, the words up to the next "and", "then" or punctuation),
+// and it must be a whole name.
+func UnknownControl(text string, h *Help) string {
+	if !rePath.MatchString(text) {
+		return ""
 	}
-	for _, a := range h.Articles {
-		if a.Title == name {
-			return true
-		}
+	if h == nil {
+		return "(no help)"
 	}
-	for from := 0; ; {
-		i := strings.Index(h.known[from:], name)
-		if i < 0 {
-			return false
+	for _, sentence := range splitSentences(text) {
+		parts := rePath.Split(sentence, -1)
+		if len(parts) < 2 {
+			continue
 		}
-		i += from
-		before := strings.TrimRight(h.known[:i], " ")
-		if before != "" && !strings.ContainsAny(before[len(before)-1:], ".!?\n") {
-			end := i + len(name)
-			if end == len(h.known) || !isWordByte(h.known[end]) {
-				return true
+		for k, part := range parts {
+			switch {
+			case k == 0:
+				cands := firstStep(part)
+				ok := false
+				for _, c := range cands {
+					ok = ok || h.hasName(c)
+				}
+				if !ok {
+					if len(cands) == 0 {
+						return "(empty step)"
+					}
+					return cands[len(cands)-1]
+				}
+			case k == len(parts)-1:
+				name := lastStep(part)
+				if !h.hasName(name) {
+					if name == "" {
+						return "(empty step)"
+					}
+					return name
+				}
+			default:
+				name := strings.Trim(strings.TrimSpace(part), namePunct)
+				if !h.hasName(name) {
+					if name == "" {
+						return "(empty step)"
+					}
+					return name
+				}
 			}
 		}
-		from = i + 1
 	}
+	return ""
 }
 
-func isWordByte(b byte) bool {
-	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
-}
-
-func isNameWord(w string) bool {
-	r, _ := utf8.DecodeRuneInString(w)
-	if r == utf8.RuneError {
-		return false
-	}
-	return unicode.IsUpper(r) || unicode.IsDigit(r)
-}
-
-const namePunct = ".:;!?,\"'()"
-
-// nameWords returns the run of capitalised words (connectors allowed inside)
-// that ends text (fromEnd) or starts it, stopping at punctuation.
-func nameWords(text string, fromEnd bool) []string {
-	words := strings.Fields(text)
+func splitSentences(text string) []string {
 	var out []string
-	if fromEnd {
-		for i := len(words) - 1; i >= 0; i-- {
-			raw := words[i]
-			if i != len(words)-1 && strings.ContainsAny(raw[len(raw)-1:], namePunct) {
-				break
-			}
-			clean := strings.Trim(raw, namePunct)
-			if !isNameWord(clean) && !connectors[strings.ToLower(clean)] {
-				break
-			}
-			out = append([]string{clean}, out...)
-		}
-		for len(out) > 0 && connectors[strings.ToLower(out[0])] {
-			out = out[1:]
-		}
-		return out
+	last := 0
+	for _, m := range reSentence.FindAllStringIndex(text, -1) {
+		out = append(out, text[last:m[1]])
+		last = m[1]
 	}
-	for _, raw := range words {
-		clean := strings.Trim(raw, namePunct)
-		if !isNameWord(clean) && !connectors[strings.ToLower(clean)] {
-			break
-		}
-		out = append(out, clean)
-		if strings.ContainsAny(raw[len(raw)-1:], namePunct) {
-			break
-		}
-	}
-	for len(out) > 0 && connectors[strings.ToLower(out[len(out)-1])] {
-		out = out[:len(out)-1]
+	if last < len(text) {
+		out = append(out, text[last:])
 	}
 	return out
+}
+
+// firstStep returns the candidates for the step before a ›, shortest first:
+// the trailing run of name words (connectors allowed between them), or, in
+// lower case, the trailing words back to the first stop word.
+func firstStep(part string) []string {
+	words := strings.Fields(part)
+	var run []string
+	for i := len(words) - 1; i >= 0; i-- {
+		w := words[i]
+		if i != len(words)-1 && strings.ContainsAny(w[len(w)-1:], namePunct) {
+			break
+		}
+		bare := strings.Trim(w, namePunct)
+		if bare == "" {
+			break
+		}
+		if capital(bare) || (len(run) > 0 && capital(run[0]) && connectors[strings.ToLower(bare)] && i > 0 && capital(strings.Trim(words[i-1], namePunct))) {
+			run = append([]string{bare}, run...)
+			continue
+		}
+		if len(run) == 0 && !stopAt[strings.ToLower(bare)] {
+			// A lower-case step: words back to a stop word.
+			for j := i; j >= 0; j-- {
+				b := strings.Trim(words[j], namePunct)
+				if b == "" || stopAt[strings.ToLower(b)] || (j != i && strings.ContainsAny(words[j][len(words[j])-1:], namePunct)) {
+					break
+				}
+				run = append([]string{b}, run...)
+			}
+		}
+		break
+	}
+	var cands []string
+	for n := 1; n <= len(run); n++ {
+		part := run[len(run)-n:]
+		if connectors[strings.ToLower(part[0])] {
+			continue
+		}
+		cands = append(cands, strings.Join(part, " "))
+	}
+	return cands
+}
+
+// lastStep returns the step after the last ›: the run of name words
+// (connectors only between them), or, in lower case, the words up to a stop
+// word or punctuation.
+func lastStep(part string) string {
+	words := strings.Fields(part)
+	if len(words) == 0 {
+		return ""
+	}
+	var run []string
+	lower := !capital(strings.Trim(words[0], namePunct))
+	for k, w := range words {
+		bare := strings.Trim(w, namePunct)
+		if bare == "" {
+			break
+		}
+		switch {
+		case lower && stopAt[strings.ToLower(bare)]:
+			return strings.Join(run, " ")
+		case lower:
+			run = append(run, bare)
+		case capital(bare):
+			run = append(run, bare)
+		case connectors[strings.ToLower(bare)] && k+1 < len(words) && capital(strings.Trim(words[k+1], namePunct)):
+			run = append(run, bare)
+		default:
+			return strings.Join(run, " ")
+		}
+		if strings.ContainsAny(w[len(w)-1:], namePunct) {
+			break
+		}
+	}
+	return strings.Join(run, " ")
 }

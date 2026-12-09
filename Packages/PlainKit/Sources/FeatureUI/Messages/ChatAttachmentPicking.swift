@@ -7,8 +7,9 @@ import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The composer's three ways in (the + menu): the system photo picker (no photo-library
-/// permission: it runs out of process and hands over copies), the camera, and Files. Every picked
+/// The composer's ways in. The + menu: the system photo picker (no photo-library
+/// permission: it runs out of process and hands over copies), the camera, and Files. Photos and
+/// videos pasted into the field or dropped on the composer come in here too (`take`). Every picked
 /// item is copied into a folder of Plain's own first (the pickers delete theirs), then given a
 /// small picture, its shape and a video's length, all off the main thread.
 final class ChatAttachmentPicking: NSObject {
@@ -156,30 +157,101 @@ extension ChatAttachmentPicking: PHPickerViewControllerDelegate {
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true)
         guard !results.isEmpty else { return }
-        // Item providers are safe to use from any thread; Swift does not know it.
-        nonisolated struct Providers: @unchecked Sendable { let list: [NSItemProvider] }
-        let providers = Providers(list: results.map(\.itemProvider))
+        let providers = ItemProviders(list: results.map(\.itemProvider))
+        finish { await Self.mediaDrafts(from: providers.list) }
+    }
+}
+
+// MARK: Paste and drop
+
+/// Item providers are safe to use from any thread; Swift does not know it.
+nonisolated struct ItemProviders: @unchecked Sendable { let list: [NSItemProvider] }
+
+extension ChatAttachmentPicking {
+    /// A photo or a video: what the photo picker hands over, and so what Paste and a drop attach.
+    /// Anything else on the pasteboard is left to the text system.
+    nonisolated static func isMedia(_ provider: NSItemProvider) -> Bool {
+        provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) || provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
+    }
+
+    /// Photos and videos pasted or dropped on the composer (`source`: "paste" or "drop") go the
+    /// picker's way: copied, given their small picture off the main thread, then handed to
+    /// `onPicked`. No more than `limit` are read; the rest are refused with the picker's line.
+    func take(_ providers: [NSItemProvider], limit: Int, source: String) {
+        let media = providers.filter(Self.isMedia)
+        guard !media.isEmpty else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesAttach, "\(source)")
+        Self.sweepOldCopies()
+        guard limit > 0 else { return onRefused(MessagesWording.tooMany) }
+        let taken = ItemProviders(list: Array(media.prefix(limit)))
+        let cut = media.count > limit
         finish {
-            var drafts: [ChatAttachmentDraft] = []
-            var refused: String?
-            for provider in providers.list {
-                let video = provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
-                let type = video ? UTType.movie.identifier : UTType.image.identifier
-                let kept: URL? = await withCheckedContinuation { continuation in
-                    // The provider's file lives only inside the handler: copied there.
-                    _ = provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
-                        continuation.resume(returning: url.flatMap { Self.keep($0) })
-                    }
-                }
-                guard let kept else {
-                    refused = MessagesWording.couldNotRead
-                    continue
-                }
-                let draft = video ? await Self.videoDraft(kept) : Self.photoDraft(kept)
-                if let draft { drafts.append(draft) } else { refused = MessagesWording.couldNotRead }
-            }
-            return (drafts, refused)
+            let made = await Self.mediaDrafts(from: taken.list)
+            return (made.drafts, made.refused ?? (cut ? MessagesWording.tooMany : nil))
         }
+    }
+
+    /// Each provider's photo or video as a draft, in order. One that can't be read is left out,
+    /// with the line that says so.
+    nonisolated static func mediaDrafts(from providers: [NSItemProvider]) async -> (drafts: [ChatAttachmentDraft], refused: String?) {
+        var drafts: [ChatAttachmentDraft] = []
+        var refused: String?
+        for provider in providers {
+            let video = provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
+            let type = video ? UTType.movie.identifier : UTType.image.identifier
+            var kept: URL? = await withCheckedContinuation { continuation in
+                // The provider's file lives only inside the handler: copied there.
+                _ = provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
+                    continuation.resume(returning: url.flatMap { Self.keep($0) })
+                }
+            }
+            if kept == nil, !video { kept = await imageData(from: provider) }
+            guard let kept else {
+                refused = MessagesWording.couldNotRead
+                continue
+            }
+            let draft = video ? await Self.videoDraft(kept) : Self.photoDraft(kept)
+            if let draft {
+                drafts.append(draft)
+            } else {
+                refused = MessagesWording.couldNotRead
+                try? FileManager.default.removeItem(at: kept.deletingLastPathComponent())
+            }
+        }
+        return (drafts, refused)
+    }
+
+    /// A pasted picture that comes as data only (no file): written once, under its own type's name.
+    private nonisolated static func imageData(from provider: NSItemProvider) async -> URL? {
+        guard let identifier = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .image) == true }) else { return nil }
+        let data: Data? = await withCheckedContinuation { continuation in
+            _ = provider.loadDataRepresentation(forTypeIdentifier: identifier) { data, _ in continuation.resume(returning: data) }
+        }
+        guard let data, !data.isEmpty, let folder = newFolder() else { return nil }
+        let file = folder.appending(path: "Image").appendingPathExtension(UTType(identifier)?.preferredFilenameExtension ?? "jpg")
+        guard (try? data.write(to: file)) != nil else {
+            try? FileManager.default.removeItem(at: folder)
+            return nil
+        }
+        return file
+    }
+
+    /// The words of what was pasted beside photos (a line of text, a link), for the field.
+    nonisolated static func words(from providers: [NSItemProvider]) async -> String {
+        var parts: [String] = []
+        for provider in providers {
+            let text: String? = await withCheckedContinuation { continuation in
+                if provider.canLoadObject(ofClass: String.self) {
+                    _ = provider.loadObject(ofClass: String.self) { text, _ in continuation.resume(returning: text) }
+                } else if provider.canLoadObject(ofClass: URL.self) {
+                    _ = provider.loadObject(ofClass: URL.self) { url, _ in continuation.resume(returning: url?.absoluteString) }
+                } else {
+                    continuation.resume(returning: nil)
+                }
+            }
+            if let text, !text.isEmpty { parts.append(text) }
+        }
+        return parts.joined(separator: "\n")
     }
 }
 

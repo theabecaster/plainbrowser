@@ -14283,3 +14283,30 @@ before and after contact sheets, counts.md).
   `menu.zoomIn`, `menu.zoomOut`, `menu.zoomReset`, `menu.hideItems`, `menu.hiddenItems` and
   `menu.showHiddenItems` are inside Site Settings (helper `openSiteSettings()`); the percent's
   label is "Zoom, 100%" as before. `PageSheetModel.Row.stepper` and `onChips` are gone.
+
+## Messages: pasting photos into the composer (2026-12-09, paste-image)
+
+A TestFlight friend could not paste a picture into a message. The composer's field was a plain
+text view, and a plain text view offers no Paste while the pasteboard holds only a picture.
+
+- **Paste takes photos and videos**, what the photo picker hands over: from Photos, Safari, a
+  screenshot's Copy, another app; several at once; GIFs as they are. They go the picker's own way
+  (`ChatAttachmentPicking.take`): copied into Plain's folder, a small picture made off the main
+  thread, then the tray, with the same limit (10), the same lines ("Up to 10 photos and videos
+  go in one message.", "That item couldn't be opened.") and the same send. No new wording, no
+  new motion: the tray's own.
+- **Words beside a picture go into the field**, where the caret is. An item that is itself a
+  picture goes as the picture alone: a web image copied in Safari also carries its address, and
+  Messages attaches only the picture too.
+- **Files and other kinds do nothing.** A copied file has many forms (a web page is text, HTML
+  and an archive at once), so guessing would attach things nobody meant. Files stays in +.
+- **Nothing is read before the person pastes.** Whether Paste shows is judged by the
+  pasteboard's kinds (`UIPasteboard.holdsMedia`: `hasImages` and the movie types), which shows
+  no paste alert. The content is read in `paste(_:)` only, from the general pasteboard, the one
+  the text system's own Paste reads (`UIPasteboard.pasted`; an isolated test run reads it too,
+  since reading changes nothing of the owner's).
+- **A drop does the same on an iPad** (`UIDropInteraction` on the composer, photos and videos
+  only; words dragged onto the field stay the text view's own).
+- **Where words only go, pictures are ignored quietly:** an edit of a sent message, a read-only
+  chat, Site Comments and the report's note (plain text fields, unchanged).
+

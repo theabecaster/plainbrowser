@@ -680,6 +680,7 @@
         "KeyboardReturnTests",
         "MessageMenuKeyboardTests",
         "MessagesMediaCaptureTests",
+        "MessagesPasteTests",
         "PostViewerCaptureTests",
         "MessagesTypingCaptureTests",
         "MessagesMediaPerfTests",

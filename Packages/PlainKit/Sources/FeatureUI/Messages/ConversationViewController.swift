@@ -212,6 +212,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             self.view.endEditing(true)
             self.picking.present(source, limit: self.composer.mediaSlotsLeft, from: self)
         }
+        composer.onMedia = { [weak self] providers, source in
+            guard let self else { return }
+            self.picking.take(providers, limit: self.composer.mediaSlotsLeft, source: source)
+        }
         composer.onRemoveAttachment = { draft in
             Task.detached(priority: .background) { try? FileManager.default.removeItem(at: draft.file.deletingLastPathComponent()) }
         }

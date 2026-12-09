@@ -133,9 +133,10 @@ var connectors = map[string]bool{"and": true, "of": true, "on": true, "to": true
 
 // UnknownControl returns the first name in a control path (A › B) that the
 // build's help never writes as a name, or "". Each side of a › is the run of
-// capitalised words (and connectors between them) next to it; a side passes
-// when the part of it touching the › is a name the help writes (so "That's
-// Settings › Search Engine" passes on "Settings").
+// capitalised words (and connectors between them) next to it. A left side
+// passes when the part of it touching the › is a name the help writes (so
+// "That's Settings › Search Engine" passes on "Settings"); a right side must
+// be a whole name.
 func UnknownControl(text string, h *Help) string {
 	locs := rePath.FindAllStringIndex(text, -1)
 	if len(locs) == 0 {
@@ -155,7 +156,7 @@ func UnknownControl(text string, h *Help) string {
 		if len(left) > 0 && !h.anyKnown(left, true) {
 			return strings.Join(left, " ")
 		}
-		if len(right) > 0 && !h.anyKnown(right, false) {
+		if len(right) > 0 && !h.knownName(strings.Join(right, " ")) {
 			return strings.Join(right, " ")
 		}
 	}
@@ -163,7 +164,9 @@ func UnknownControl(text string, h *Help) string {
 }
 
 // anyKnown reports whether the words touching the › (a suffix of a left
-// side, a prefix of a right side) form a name the help writes.
+// side, or a prefix of a right side) form a name the help writes. Only the
+// left side is matched this loosely ("That's Settings ›"); a right side must
+// be a whole name.
 func (h *Help) anyKnown(words []string, suffix bool) bool {
 	for n := len(words); n >= 1; n-- {
 		var name string

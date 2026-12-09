@@ -24,6 +24,7 @@ func TestTextProblems(t *testing.T) {
 		{"No, no soy una persona: respondo automáticamente.", true},
 		{"Sorry about that. I'll pass it to Abe.", true},
 		{"Go to Settings › Extensions to add one.", false},
+		{"Open Settings › Downloads Manager.", false},
 		{"Settings › Passwords shows them.", false},
 		{"Open Settings > Homepage.", false},
 		{"See plainbrowser.com/support.", false},

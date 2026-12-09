@@ -239,10 +239,15 @@ enum CommentPersonScene {
     /// The username's button, scrolled into view.
     static func author(_ handle: String, in app: XCUIApplication) -> XCUIElement {
         let button = app.buttons.matching(NSPredicate(format: "label == %@", "@\(handle), commenter")).firstMatch
-        var swipes = 0
-        while !(button.exists && button.isHittable), swipes < 8 {
-            sheet(in: app).swipeUp(velocity: .slow)
-            swipes += 1
+        if button.waitFor(timeout: 3), button.isHittable { return button }
+        // Drag the list from its lower part (not the header, which only moves the sheet), a
+        // screenful at most each time, until the username is on screen.
+        let sheet = sheet(in: app)
+        var drags = 0
+        while !(button.exists && button.isHittable), drags < 12 {
+            sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+                .press(forDuration: 0.05, thenDragTo: sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
+            drags += 1
         }
         return button
     }

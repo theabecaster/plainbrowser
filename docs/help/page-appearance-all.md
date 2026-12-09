@@ -1,0 +1,15 @@
+---
+title: Dark or light websites, for every site
+keys: { en: [page appearance, dark websites, all sites dark, every website dark, dark mode websites, light websites, invert pages, night mode websites], es: [páginas oscuras, todas las páginas en modo oscuro, modo oscuro para webs] }
+place: settings.pageAppearance
+kind: howto
+since: 2612091530
+changed: {}
+---
+That's Settings › Page Appearance. Dark turns light sites dark, Light turns dark sites light, and Original shows each site as it was made.
+
+A site can have its own choice: tap the moon or sun at the start of the address bar, or open More › Site Settings › Appearance.
+
+This is only for websites. Plain's own colors are Settings › Appearance.
+<!-- es -->
+Es Settings › Page Appearance. Dark oscurece las páginas claras, Light aclara las oscuras y Original las muestra tal como son.

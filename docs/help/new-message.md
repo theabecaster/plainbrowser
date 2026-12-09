@@ -1,0 +1,13 @@
+---
+title: Start a chat
+keys: { en: [new message, start chat, message someone, write to friend, new conversation, send message], es: [nuevo mensaje, empezar chat, escribir a un amigo] }
+place: messages.new
+kind: howto
+since: 2612091530
+changed: {}
+---
+In Messages, tap New Message and pick a friend; your chat opens at once.
+
+Only friends are listed. To add someone first, tap Add Friends.
+<!-- es -->
+En Messages, toca New Message y elige a un amigo.

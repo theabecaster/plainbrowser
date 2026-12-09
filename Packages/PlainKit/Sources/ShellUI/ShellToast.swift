@@ -10,8 +10,9 @@ import UIKit
 final class ShellToast: UIView {
     private let glass = Glass.makeView(shape: .capsule, interactive: true)
     private let label = UILabel()
-    private let button = UIButton(type: .system)
+    private let button = ToastButton(type: .system)
     private var action: (() -> Void)?
+    private var duration = FixedChoices.toastDuration
     /// A message about a named thing ("notes.zip" and "downloaded"): one line where it fits,
     /// else the name on the first line (cut in its middle if it must be) and the outcome on the
     /// second, never a break inside either (`show(name:outcome:)`). Nil for a plain message.
@@ -46,6 +47,16 @@ final class ShellToast: UIView {
         }
         button.configuration = configuration
         button.accessibilityIdentifier = "toastButton"
+        // A long press on the button shows its menu, when it has one: the toast waits while it is
+        // open, and goes a toast's time after.
+        button.menuWillShow = { [weak self] in
+            self?.hideTask?.cancel()
+            self?.hideTask = nil
+        }
+        button.menuDidEnd = { [weak self] in
+            guard let self, isShowing else { return }
+            scheduleHide()
+        }
         button.addAction(UIAction { [weak self] _ in
             let action = self?.action
             self?.hide(animated: true)
@@ -184,13 +195,15 @@ final class ShellToast: UIView {
     /// when it is seen (docs/ui-reference.md, "Haptics", rule 10). A toast plays nothing by itself.
     /// - Parameter duration: how long it stays; a toast's, unless the message asks for a
     ///   decision (the offer to save a card).
+    /// - Parameter menu: more choices behind a long press on the button (the pop-up notice's
+    ///   Allow Pop-ups); picking one closes the toast. VoiceOver gets them as actions.
     func show(
-        _ message: String, button title: String? = nil, haptic: Haptic? = nil,
+        _ message: String, button title: String? = nil, menu: UIMenu? = nil, haptic: Haptic? = nil,
         duration: Duration = FixedChoices.toastDuration, action: (() -> Void)? = nil
     ) {
         parts = nil
         shorter = nil
-        present(message, button: title, haptic: haptic, duration: duration, action: action)
+        present(message, button: title, menu: menu, haptic: haptic, duration: duration, action: action)
     }
 
     /// Shows `message`, or `short` where the message would take more than two lines at the
@@ -212,8 +225,8 @@ final class ShellToast: UIView {
     }
 
     private func present(
-        _ message: String, button title: String?, haptic: Haptic?, duration: Duration = FixedChoices.toastDuration,
-        action: (() -> Void)?
+        _ message: String, button title: String?, menu: UIMenu? = nil, haptic: Haptic?,
+        duration: Duration = FixedChoices.toastDuration, action: (() -> Void)?
     ) {
         Signposts.signposter.emitEvent(Signposts.toast)
         haptic?.play(in: self)
@@ -226,18 +239,15 @@ final class ShellToast: UIView {
         label.numberOfLines = parts == nil && shorter == nil ? 2 : 0
         button.configuration?.title = title
         button.isHidden = title == nil
+        setMenu(menu)
         self.action = action
+        self.duration = duration
         invalidateIntrinsicContentSize()
         setNeedsLayout()
         superview?.layoutIfNeeded()
         // A message that wraps at the width just given takes its height in a second pass.
         superview?.layoutIfNeeded()
-        hideTask?.cancel()
-        hideTask = Task { [weak self] in
-            try? await Task.sleep(for: duration)
-            guard !Task.isCancelled else { return }
-            self?.hide(animated: true)
-        }
+        scheduleHide()
         UIAccessibility.post(notification: .announcement, argument: message)
         guard !isShowing else { return }
         isShowing = true
@@ -246,6 +256,42 @@ final class ShellToast: UIView {
         Motion.animate(Motion.reflow) {
             self.alpha = 1
             self.transform = .identity
+        }
+    }
+
+    /// Gone after `duration`, from now.
+    private func scheduleHide() {
+        hideTask?.cancel()
+        hideTask = Task { [weak self, duration] in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled else { return }
+            self?.hide(animated: true)
+        }
+    }
+
+    /// The button's menu: each item also closes the toast; VoiceOver lists them as actions.
+    private func setMenu(_ menu: UIMenu?) {
+        guard let menu else {
+            button.menu = nil
+            button.accessibilityCustomActions = nil
+            return
+        }
+        let items = menu.children.compactMap { $0 as? UIAction }
+        button.menu = UIMenu(title: menu.title, options: menu.options, children: items.map { item in
+            let copy = UIAction(title: item.title, subtitle: item.subtitle, image: item.image, attributes: item.attributes) { [weak self] _ in
+                self?.hide(animated: true)
+                item.performWithSender(nil, target: nil)
+            }
+            copy.accessibilityIdentifier = item.accessibilityIdentifier
+            return copy
+        })
+        button.showsMenuAsPrimaryAction = false
+        button.accessibilityCustomActions = items.map { item in
+            UIAccessibilityCustomAction(name: item.title) { [weak self] _ in
+                self?.hide(animated: true)
+                item.performWithSender(nil, target: nil)
+                return true
+            }
         }
     }
 
@@ -268,6 +314,28 @@ final class ShellToast: UIView {
             self.alpha = 0
             if !Motion.prefersCrossfade { self.transform = CGAffineTransform(translationX: 0, y: 8) }
         }, completion: finish)
+    }
+}
+
+/// The toast's button: says when its long-press menu opens and closes, so the toast waits for it.
+private final class ToastButton: UIButton {
+    var menuWillShow: (() -> Void)?
+    var menuDidEnd: (() -> Void)?
+
+    override func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration,
+        animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+        super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
+        menuWillShow?()
+    }
+
+    override func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration,
+        animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+        super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
+        menuDidEnd?()
     }
 }
 

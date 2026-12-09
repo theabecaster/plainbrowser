@@ -9,7 +9,7 @@ import WebEngine
 
 /// What every window of the app shares (per-window browser state with app-wide stores,
 /// docs/plan.md, section 6): the tabs in every window, the per-site choices (desktop or mobile,
-/// zoom, dark pages, cookie banners, blocking off) and the content blocker. The app makes one;
+/// zoom, dark pages, cookie banners, pop-ups, blocking off) and the content blocker. The app makes one;
 /// each scene's `BrowserSession` uses it, so a choice made in one window holds in the others and
 /// two windows never write over each other's tabs.
 ///
@@ -20,6 +20,7 @@ public final class AppStores {
     let pageZooms: StorageSitePageZoomStore
     let darkPages: StoragePageAppearanceStore
     let cookieBannerSites: StorageSiteCookieBannersStore
+    let popupSites: StorageSitePopupStore
     let hiddenItems: StorageHiddenItemsStore
     let blocker: ContentBlocker
     /// Every window's downloads: one list, kept across launches in the database.
@@ -49,6 +50,7 @@ public final class AppStores {
         pageZooms = StorageSitePageZoomStore(database: database)
         darkPages = StoragePageAppearanceStore(database: database)
         cookieBannerSites = StorageSiteCookieBannersStore(database: database)
+        popupSites = StorageSitePopupStore(database: database)
         hiddenItems = StorageHiddenItemsStore(database: database)
         blocker = ContentBlocker(allowListStore: StorageSiteAllowListStore(database: database))
         // The pool decides the folders, each through TestIsolation (scripts/lib/check-isolation.zsh).
@@ -80,13 +82,14 @@ public final class AppStores {
     /// Pages' policy changed from its launch copy (the pools then update their pages).
     func loadSiteChoices() async -> Bool {
         if let loading { return await loading.value }
-        let task = Task { [contentModes, pageZooms, darkPages, cookieBannerSites, hiddenItems] in
+        let task = Task { [contentModes, pageZooms, darkPages, cookieBannerSites, popupSites, hiddenItems] in
             async let modes: Void = contentModes.load()
             async let zooms: Void = pageZooms.load()
             async let darkSites = darkPages.load()
             async let cookieSites: Void = cookieBannerSites.load()
             async let hidden: Void = hiddenItems.load()
-            _ = await (modes, zooms, cookieSites, hidden)
+            async let popups: Void = popupSites.load()
+            _ = await (modes, zooms, cookieSites, hidden, popups)
             return await darkSites
         }
         loading = task

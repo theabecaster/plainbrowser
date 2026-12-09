@@ -120,7 +120,7 @@ import Testing
         await server.add(Self.removed(), toast: true)
         await center.becameActive()
         let toast = await center.claimToast()
-        #expect(toast == .init(id: "r1", kind: .removed, host: "example.com"))
+        #expect(toast?.id == "r1" && toast?.kind == .removed && toast?.host == "example.com" && toast?.rev == 1)
         // One per open.
         #expect(await center.claimToast() == nil)
         // Seen: never repeated at a later open.
@@ -364,6 +364,32 @@ import Testing
         center.screenClosed()
         try await Task.sleep(for: .milliseconds(150))
         #expect(await server.acknowledged.isEmpty)
+    }
+
+    @Test func answersAboutOneRevisionOnlyMoveForward() {
+        var sent = Self.removed()
+        sent.seen = true
+        sent.appeal = .init(state: .waiting, at: Self.now)
+        var stale = Self.removed()
+        stale.canAppeal = false
+        // A read taken before the appeal and the acknowledgment, arriving after both.
+        let kept = NoticesCenter.reconciled(sent, stale)
+        #expect(kept.seen && kept.appeal?.state == .waiting && !kept.canAppeal)
+        var acknowledged = Self.removed()
+        acknowledged.seen = true
+        acknowledged.canAppeal = true
+        let open = NoticesCenter.reconciled(acknowledged, stale)
+        #expect(open.seen && open.canAppeal, "a read from before the acknowledgment never closes the window")
+    }
+
+    @Test func aServerThatTurnsNoticesOffDropsWhatWasOnItsWay() async {
+        let (server, center) = Self.make()
+        await server.add(ModerationNotice(id: "b1", rev: 1, kind: .ban, rule: 3, at: Self.now), seen: true)
+        await center.becameActive()
+        #expect(center.ban != nil)
+        await server.setRoutesOff(true)
+        await center.refresh(force: true)
+        #expect(center.ban == nil && center.others.isEmpty && !center.showsRow)
     }
 
     @Test func onlyEntriesThatComeOnScreenAreAcknowledged() async throws {

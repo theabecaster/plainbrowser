@@ -116,12 +116,14 @@ public final class NoticesCenter {
 
     /// The standing ban's entry, once it may be drawn.
     public var ban: ModerationNotice? {
-        shown.first { $0.kind == .ban && $0.state == .active }
+        guard availability == .available else { return nil }
+        return shown.first { $0.kind == .ban && $0.state == .active }
     }
 
     /// Entries other than the standing ban (the banned Passport lists them under its notice).
     public var others: [ModerationNotice] {
-        notices.filter { !($0.kind == .ban && $0.state == .active) }
+        guard availability == .available else { return [] }
+        return notices.filter { !($0.kind == .ban && $0.state == .active) }
     }
 
     public func notice(_ id: String) -> ModerationNotice? { notices.first { $0.id == id } }
@@ -141,9 +143,10 @@ public final class NoticesCenter {
     /// Reads the first page; inside the app (the Passport, the screen) at most every 30 s.
     /// `force` reads anyway (an activation, Try Again, a push).
     public func refresh(force: Bool = false) async {
+        // One read at a time: a caller that comes while one runs takes its answer.
         if let reading {
             await reading.value
-            if !force { return }
+            return
         }
         if !force, let lastRead, now().timeIntervalSince(lastRead) < FixedChoices.noticesRefreshInterval { return }
         let task = Task { await read() }
@@ -160,9 +163,10 @@ public final class NoticesCenter {
         defer { if generation == self.generation { isWorking = false } }
         let started = nextTick()
         listEpoch += 1
+        let epoch = listEpoch
         do {
             let page = try await client.list()
-            guard generation == self.generation else { return }
+            guard generation == self.generation, epoch == listEpoch else { return }
             lastRead = now()
             availability = .available
             notices = page.notices.compactMap { merged($0, at: started) }
@@ -502,9 +506,33 @@ public final class NoticesCenter {
             return incoming
         }
         if local.rev > incoming.rev { return local }
-        if local.rev == incoming.rev, started < (written[incoming.id] ?? 0) { return local }
+        if local.rev == incoming.rev {
+            written[incoming.id] = max(started, written[incoming.id] ?? 0)
+            return Self.reconciled(local, incoming)
+        }
         written[incoming.id] = started
         return incoming
+    }
+
+    /// Two answers about the same revision, in either order: what only moves forward stays
+    /// forward (seen, the window once started, an appeal once in), whichever arrived last.
+    static func reconciled(_ a: ModerationNotice, _ b: ModerationNotice) -> ModerationNotice {
+        var out = b
+        out.seen = a.seen || b.seen
+        out.toast = a.toast && b.toast && !out.seen
+        out.appealUntil = b.appealUntil ?? a.appealUntil
+        out.appeal = advanced(a.appeal, b.appeal)
+        // The later answer says whether the window is open, unless it was taken before the
+        // acknowledgment that opened it.
+        out.canAppeal = out.appeal == nil && out.state == .active && (b.canAppeal || (a.canAppeal && !b.seen))
+        return out
+    }
+
+    private static func advanced(_ a: ModerationNotice.Appeal?, _ b: ModerationNotice.Appeal?) -> ModerationNotice.Appeal? {
+        guard let a else { return b }
+        guard let b else { return a }
+        func step(_ x: ModerationNotice.Appeal) -> Int { x.state == .waiting ? 0 : 1 }
+        return step(a) > step(b) ? a : b
     }
 
     /// Replaces an entry in place, keeping the server's order; a new one goes first. An answer
@@ -512,13 +540,13 @@ public final class NoticesCenter {
     private func put(_ notice: ModerationNotice, at started: Int) {
         if let index = notices.firstIndex(where: { $0.id == notice.id }) {
             let local = notices[index]
-            guard notice.rev > local.rev || (notice.rev == local.rev && started >= (written[notice.id] ?? 0)) else { return }
-            notices[index] = notice
+            guard notice.rev >= local.rev else { return }
+            notices[index] = notice.rev == local.rev ? Self.reconciled(local, notice) : notice
         } else {
             if let removed = removedAt[notice.id], started < removed { return }
             notices.insert(notice, at: 0)
         }
-        written[notice.id] = started
+        written[notice.id] = max(started, written[notice.id] ?? 0)
     }
 
     private func remove(_ id: String, at started: Int) {
@@ -530,7 +558,12 @@ public final class NoticesCenter {
     private func handle(_ error: NoticesError, line shows: Bool) {
         switch error {
         case .unavailable:
-            // No Notices on this server: nothing shows, no dead row.
+            // No Notices on this server: nothing shows, no dead row, and no answer still on its
+            // way brings anything back.
+            generation += 1
+            reading = nil
+            asking?.cancel()
+            asking = nil
             availability = .unavailable
             notices = []
             next = nil

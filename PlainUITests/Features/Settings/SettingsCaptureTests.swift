@@ -70,6 +70,14 @@ final class SettingsCaptureTests: XCTestCase {
         XCTAssertTrue(passport.isHittable, "Done comes back to Settings")
     }
 
+    /// Right to left: the glyphs, the picture and the chevrons mirror with the words.
+    func testCaptureSettingsRightToLeft() throws {
+        let app = launch(passport: "home", extra: ["-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES"])
+        _ = openSettings(app)
+        XCTAssertTrue(app.buttons["settings.passport"].waitFor(timeout: 3))
+        attachEveryScreen("settings-top-rtl")
+    }
+
     // MARK: Helpers
 
     private func launch(passport scenario: String, extra: [String] = []) -> XCUIApplication {

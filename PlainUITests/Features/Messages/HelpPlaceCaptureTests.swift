@@ -37,7 +37,7 @@ final class HelpPlaceCaptureTests: XCTestCase {
         app.launchArguments += [
             "-PlainMessagesDesign", "standard", "-PlainPassport", "installed", "-PlainHelpPlace", id, "-PlainAnimationSpeed", speed,
         ]
-        if !pages.isEmpty { app.launchArguments += ["-PlainOpen", pages.map { server.address($0) }.joined(separator: ",")] }
+        if !pages.isEmpty { app.launchArguments += ["-PlainOpen", pages.map { "http://" + server.address($0) }.joined(separator: ",")] }
         app.launch()
         return app
     }

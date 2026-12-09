@@ -33,7 +33,7 @@ struct HelpPlaceDriver {
         let app = XCUIApplication.introSeen()
         let (pages, extra) = setup(for: id)
         app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainPassport", "installed", "-PlainHelpPlace", id] + extra
-        if !pages.isEmpty { app.launchArguments += ["-PlainOpen", pages.map { server.address($0) }.joined(separator: ",")] }
+        if !pages.isEmpty { app.launchArguments += ["-PlainOpen", pages.map { "http://" + server.address($0) }.joined(separator: ",")] }
         app.launch()
         let probes = app.descendants(matching: .any).matching(identifier: "helpPlace.mark")
         var found: XCUIElement?

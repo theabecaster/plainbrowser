@@ -1,22 +1,9 @@
+import Foundation
+import Messages
 #if os(iOS)
 import DesignSystem
-import Messages
 import SwiftUI
-
-/// Settings' way to the Passport: the account Messages reads, and what a tap on the first row does.
-/// The Passport stays one screen, the one Messages opens (docs/ui-reference.md, "Settings").
-@MainActor
-public struct SettingsPassport {
-    let service: any PassportService
-    let open: () -> Void
-
-    /// - Parameter open: shows the Passport over Settings (its own sheet: signed out, the sign-in
-    ///   page; signed in, the card).
-    public init(service: any PassportService, open: @escaping () -> Void) {
-        self.service = service
-        self.open = open
-    }
-}
+#endif
 
 /// What Settings' first row says for the account: who the person is once there is an account,
 /// else the line the Passport's own sign-in page leads with for that state.
@@ -62,6 +49,23 @@ struct SettingsPassportContent: Equatable {
     /// One phrase for VoiceOver: the name, then the username or the state's line.
     var accessibilityLabel: String {
         [title, subtitle].compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
+#if os(iOS)
+
+/// Settings' way to the Passport: the account Messages reads, and what a tap on the first row does.
+/// The Passport stays one screen, the one Messages opens (docs/ui-reference.md, "Settings").
+@MainActor
+public struct SettingsPassport {
+    let service: any PassportService
+    let open: () -> Void
+
+    /// - Parameter open: shows the Passport over Settings (its own sheet: signed out, the sign-in
+    ///   page; signed in, the card).
+    public init(service: any PassportService, open: @escaping () -> Void) {
+        self.service = service
+        self.open = open
     }
 }
 

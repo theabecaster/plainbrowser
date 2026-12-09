@@ -13894,8 +13894,8 @@ Chrome say so and let the user open it. Owner approved the audit items, 2026-12-
   user may be waiting for what the tap asked for, and a page trying on a timer never nags. Only
   for the tab on screen with nothing over it (a sheet, the switcher, the search field, the reader,
   the private lock). No haptic: nothing the user did was refused. The toast's words stop growing
-  at the first accessibility size (all toasts): past it, on an iPhone SE, the button took the
-  room and cut the message to its first letter.
+  where the pill's do, at the largest size that is not an accessibility one (all toasts): past
+  it, on an iPhone SE, the button took the pill's width and cut the message to its first letter.
 - **Open opens exactly one**: the one the notice spoke for (later ones held back silently never
   replace it under the user's finger).
   It runs `window.open` in the frame that asked, in Plain's own content world (the browser's

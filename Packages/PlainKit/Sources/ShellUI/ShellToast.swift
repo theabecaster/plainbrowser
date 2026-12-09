@@ -65,10 +65,11 @@ final class ShellToast: UIView {
         }, for: .primaryActionTriggered)
         glass.contentView.addSubview(button)
         accessibilityIdentifier = "toast"
-        // Past the first accessibility size the button's word alone took the pill's width on the
-        // smallest phones and cut the message to its first letter ("P…" for "Pop-up blocked" on
-        // an iPhone SE): the toast's words stop growing there, as the pill's do a step earlier.
-        maximumContentSizeCategory = .accessibilityMedium
+        // A toast is chrome over the page, as wide as the pill at most: at the accessibility sizes
+        // its button took that width on the smallest phones and cut the message ("P…" for
+        // "Pop-up blocked" on an iPhone SE). Its words stop growing where the pill's do, at the
+        // largest size that is not an accessibility one; VoiceOver reads it whole.
+        maximumContentSizeCategory = .extraExtraExtraLarge
         alpha = 0
         isHidden = true
     }

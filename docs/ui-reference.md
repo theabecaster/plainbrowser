@@ -25,10 +25,10 @@ Plain follows the interface style of Pteron, the owner's iOS remote for Rex: few
 - **On-device AI:** Browse for Me is a row under the search field while the text would search, and a button in the empty field that arms it for Return; Summarize Page is a tile in the page sheet on articles, and a pinch in on the page at its smallest zoom. Both write on the phone with Apple Intelligence and are left out where it can't run (no hint, no dimmed item). The summary is a paper sheet with its title and Done pinned at the top: the query or page title in New York, an honest progress line, then short headings and bullet points, each ending with small numbered citations in Lagoon that open their source, and the numbered sources at the end. A finished summary ends with one quiet Report row (a flag and "Report" in the ink's secondary step): its sheet shows exactly what Plain gets and asks why, and the row then reads "Reported" with a check. No nag, no prompt to report.
 - **Pop-ups** (docs/decisions.md, "Pop-ups"): a page opens a window only from the user's tap, as
   in Safari and Chrome. One it tried without a tap is held back and said once per page load, in a
-  toast: "Pop-up blocked" ("3 pop-ups blocked"), Open. Open opens the last one, as the page's
+  toast: "Pop-up blocked" ("3 pop-ups blocked"), Open. Open opens that one, as the page's
   child tab; a long press on Open offers Allow Pop-ups for the site. Site Settings has the same
-  choice as Pop-ups. No setting, no dialog, never a second notice unless the user taps the page
-  again.
+  choice as Pop-ups. No setting, no dialog, never a second notice unless one comes right after a
+  tap on the page.
 - **Switched-off features** (camera, microphone, location, Photos, cellular data; research in
   docs/research/permissions-states.md): Plain never asks or explains at launch, and puts no screen
   before iOS's own prompt, which appears when a site first asks. Right after the user says no

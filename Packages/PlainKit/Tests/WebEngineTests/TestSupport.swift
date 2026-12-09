@@ -397,7 +397,7 @@ enum Pages {
         case "/child":
             return .html(page(title: "Child", body: "<script>if (window.opener) window.opener.postMessage('hello', '*')</script>"))
         case "/child-2", "/child-3", "/child-4", "/child-5":
-            return .html(page(title: "Child " + path.dropFirst(7), body: "<p>child</p>"))
+            return .html(page(title: "Child " + path.dropFirst(7), body: "<script>if (window.opener) window.opener.postMessage('hello', '*')</script>"))
         case "/popper":
             // A page that opens windows by itself, with no tap: `?n=` of them, the last one
             // /child (it greets its opener), and with `&link` one more first, by a script's click

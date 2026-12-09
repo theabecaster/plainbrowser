@@ -63,7 +63,7 @@ struct PopupTests {
         #expect(harness.pool.heldPopups(in: tab) == 0)
     }
 
-    @Test func openOpensOnlyTheLastOneHeldBackAsAChildThatKeepsItsOpener() async throws {
+    @Test func openOpensOnlyTheOneTheNoticeSpokeForAsAChildThatKeepsItsOpener() async throws {
         let harness = try await harness()
         defer { harness.cleanUp() }
         let tab = harness.pool.makeTab()
@@ -75,7 +75,8 @@ struct PopupTests {
         try await waitUntil("child tab") { harness.host.opened.count == 1 }
         let child = harness.host.opened[0].child
         #expect(child.openerID == tab.id)
-        try await harness.waitForLoad(of: harness.server.url("/child"), in: child)
+        // The first one held back, which the notice spoke for; later ones never replace it.
+        try await harness.waitForLoad(of: harness.server.url("/child-2"), in: child)
         // The child reached its opener through window.opener (sign-in pop-ups depend on it).
         try await waitUntil("opener got the message") { tab.title == "got hello" }
 

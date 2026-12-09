@@ -1,4 +1,5 @@
 #if canImport(Security) && canImport(LocalAuthentication)
+import BrowserCore
 import Foundation
 import LocalAuthentication
 import Security
@@ -60,6 +61,64 @@ struct AutoFillKeychainRow: Sendable, Equatable {
         .sorted { $0.0 == $1.0 ? $0.1.account < $1.1.account : $0.0 < $1.0 }
         .map(\.1)
     }
+}
+
+/// A card's summary item, which is also the card's journal: the only card item that can be
+/// listed without an ask, so every step of a save, an edit or a delete is recorded here before or
+/// after the guarded number changes, and nothing ever lists a number (docs/decisions.md,
+/// "AutoFill: the app's own Keychain group").
+///
+/// Stored as the summary's own JSON plus `journal` (absent: live) and `tidy`; an earlier build
+/// reads it as a plain summary, and its summaries, which have neither, read as live.
+struct AutoFillCardRecord: Equatable, Sendable {
+    enum Journal: String, Codable, Sendable {
+        /// A new card being saved: not shown. Left at a listing, its number and record go.
+        case adding
+        /// A card being deleted: not shown. Left at a listing, the delete is finished.
+        case deleting
+        /// An edit after its commit: shown with the new fields, whose number is under the second
+        /// account (or, once the swap moved it, under the card's own). A fill finishes the swap.
+        case replacing
+    }
+
+    var summary: PaymentCardSummary
+    var journal: Journal?
+    /// Live, with a second account left to delete at the next listing.
+    var tidy = false
+
+    init(_ summary: PaymentCardSummary, journal: Journal? = nil, tidy: Bool = false) {
+        self.summary = summary
+        self.journal = journal
+        self.tidy = tidy
+    }
+
+    private struct Extra: Decodable {
+        var journal: String?
+        var tidy: Bool?
+    }
+
+    /// Nil for data that is no summary. A journal this build doesn't know reads as hidden.
+    init?(data: Data) {
+        guard let summary = try? JSONDecoder().decode(PaymentCardSummary.self, from: data) else { return nil }
+        let extra = try? JSONDecoder().decode(Extra.self, from: data)
+        self.summary = summary
+        if let raw = extra?.journal {
+            journal = Journal(rawValue: raw) ?? .deleting
+        }
+        tidy = extra?.tidy ?? false
+    }
+
+    var data: Data {
+        guard let encoded = try? JSONEncoder().encode(summary),
+              var object = try? JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        else { return Data() }
+        if let journal { object["journal"] = journal.rawValue }
+        if tidy { object["tidy"] = true }
+        return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
+    }
+
+    /// What lists and the suggestion bar show, and what may fill.
+    var isShown: Bool { journal == nil || journal == .replacing }
 }
 
 extension KeychainAutoFillStore {

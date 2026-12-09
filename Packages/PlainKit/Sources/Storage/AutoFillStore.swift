@@ -349,122 +349,194 @@ public final class KeychainAutoFillStore: AutoFillStoring {
         (try? await run("passcode") { [self] in hasPasscode }) ?? false
     }
 
+    // MARK: Cards: the summary item is the journal
+    //
+    // A card is two items: its number (guarded by `.userPresence`) and its summary (plain, what
+    // lists show). A phone refuses to list a guarded item without the ask, so nothing here ever
+    // lists a number: every step is recorded in the summary (`AutoFillCardRecord`), and numbers
+    // are only added, read with the ask, or deleted by their account. The card's own number is
+    // `<id>`; an edit puts the new one under `<id>.replacing` first.
+    //
+    // What is shown is always what fills: a record is shown only once the number its state
+    // points to holds the shown card (live: `<id>`; replacing: `<id>.replacing`, else `<id>`).
+
     public func cards() async throws -> [PaymentCardSummary] {
         try await run("cards") { [self] in
-            let summaries = try all(.cardSummary)
+            let records = try cardRecords()
             // The passcode was removed: iOS deleted the cards with it, and their summaries go too.
             guard hasPasscode else {
-                for summary in summaries { try? delete(.cardSummary, account: summary.account) }
+                for record in records { try? delete(.cardSummary, account: record.account) }
                 return []
             }
-            sweepNumbers(keeping: Set(summaries.map(\.account)))
-            return summaries.compactMap { try? JSONDecoder().decode(PaymentCardSummary.self, from: $0.data) }
+            var shown: [PaymentCardSummary] = []
+            for (account, record, _) in records {
+                switch record.journal {
+                case .adding, .deleting:
+                    // A save or a delete cut short: finished now, by account (deletes never ask).
+                    finishRemoval(account)
+                case .replacing:
+                    shown.append(record.summary)
+                case nil:
+                    if record.tidy, removeNumber(Self.replacing(account)) {
+                        var tidied = record
+                        tidied.tidy = false
+                        do { try write(.cardSummary, account: account, data: tidied.data) } catch { Self.note("autofill.card.journal", Self.status(error)) }
+                    }
+                    shown.append(record.summary)
+                }
+            }
+            return shown
         }
     }
 
-    /// The summary is the card's existence: a number (under the card's account or its second
-    /// account) whose card has no summary in any group was left by a save or a delete that was cut
-    /// short, and goes, in whichever group it is (cards never sync, so no other device's edit can
-    /// be behind it). Listed by attributes alone, with the system's ask switched off (`rows`), so
-    /// the sweep never shows Face ID or Touch ID. A phone may refuse that listing for guarded
-    /// items (the probe's "guarded listing" line says which); then nothing is deleted, and a number
-    /// without a summary still never fills (`card(_:reason:)` needs the summary first).
-    private func sweepNumbers(keeping cards: Set<String>) {
-        guard let numbers = try? rows(.card, data: false) else { return }
-        for number in numbers {
-            let card = number.account.hasSuffix(Self.replacingSuffix) ? String(number.account.dropLast(Self.replacingSuffix.count)) : number.account
-            guard !cards.contains(card) else { continue }
-            var query = AutoFillKeychainItem.card.query(account: number.account)
-            if let group = number.group { query[kSecAttrAccessGroup] = group }
-            let status = keychain.delete(query)
-            if status != errSecSuccess, status != errSecItemNotFound { Self.note("autofill.card.sweep", status) }
+    /// Every card record, one per account (the app's copy first), oldest first.
+    private func cardRecords() throws -> [(account: String, record: AutoFillCardRecord, group: String?)] {
+        AutoFillKeychainRow.current(try rows(.cardSummary, data: true), appGroup: appGroup).compactMap { row in
+            guard let data = row.data, let record = AutoFillCardRecord(data: data) else { return nil }
+            return (row.account, record, row.group)
         }
     }
 
-    /// Saving a card: the number first, then the summary (the summary is the card's existence, so
-    /// a cut-short save leaves at most a number with no summary, which the next listing sweeps).
-    /// A new card whose summary could not be written loses its number again and the save fails.
-    /// An edit writes the summary only after the number swap ended (`writeCard`); if the swap
-    /// failed, the save fails and the old summary stays, in front of a number that still fills.
+    private func cardRecord(_ account: String) throws -> (record: AutoFillCardRecord, group: String?)? {
+        AutoFillKeychainRow.current(try rows(.cardSummary, account: account, data: true), appGroup: appGroup).first.flatMap { row in
+            row.data.flatMap(AutoFillCardRecord.init(data:)).map { ($0, row.group) }
+        }
+    }
+
+    private func writeRecord(_ account: String, _ record: AutoFillCardRecord) throws {
+        try write(.cardSummary, account: account, data: record.data)
+    }
+
+    /// A number added under `account` in the app's group, with its access control (adding asks nothing).
+    private func addNumber(_ account: String, _ data: Data) -> OSStatus {
+        guard let control = try? Self.userPresence(.card) else { return errSecParam }
+        var add = AutoFillKeychainItem.card.query(account: account, group: appGroup)
+        add[kSecValueData] = data
+        add[kSecAttrAccessControl] = control
+        return keychain.add(add)
+    }
+
+    /// A number deleted under `account` in every group (a delete never asks). True when none is left.
+    @discardableResult
+    private func removeNumber(_ account: String) -> Bool {
+        let status = keychain.delete(AutoFillKeychainItem.card.query(account: account))
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            Self.note("autofill.card.delete", status)
+            return false
+        }
+        return true
+    }
+
+    /// Whether a number is under `account` in the app's group, without asking: a read with the ask
+    /// switched off answers "not found", or "would ask" (or, where access control is skipped, the data).
+    private func hasNumber(_ account: String) throws -> Bool {
+        var query = AutoFillKeychainItem.card.query(account: account, group: appGroup)
+        query[kSecReturnData] = true
+        query[kSecMatchLimit] = kSecMatchLimitOne
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        query[kSecUseAuthenticationContext] = context
+        let status = keychain.copyMatching(query).status
+        switch status {
+        case errSecItemNotFound: return false
+        case errSecSuccess, errSecInteractionNotAllowed: return true
+        default: throw AutoFillStoreError.keychain(status)
+        }
+    }
+
+    /// A card's numbers and then its record, deleted by account. Anything left stays journaled
+    /// (adding or deleting) and is finished at the next listing.
+    private func finishRemoval(_ account: String) {
+        guard removeNumber(Self.replacing(account)), removeNumber(account) else { return }
+        let status = keychain.delete(AutoFillKeychainItem.cardSummary.query(account: account))
+        if status != errSecSuccess, status != errSecItemNotFound { Self.note("autofill.card.delete", status) }
+    }
+
     public func save(_ card: PaymentCard) async throws {
         try await run("saveCard") { [self] in
             guard hasPasscode else { throw AutoFillStoreError.noPasscode }
             let account = card.id.uuidString
-            let existing = try all(.cardSummary)
-            let isNew = !existing.contains { $0.account == account }
-            if isNew, existing.count >= FixedChoices.autoFillCardLimit { throw AutoFillStoreError.full }
-            try writeCard(account: account, data: JSONEncoder().encode(card))
-            do {
-                try write(.cardSummary, account: account, data: JSONEncoder().encode(card.summary))
-            } catch {
-                if isNew {
-                    for number in [account, Self.replacing(account)] {
-                        let status = keychain.delete(AutoFillKeychainItem.card.query(account: number, group: appGroup))
-                        if status != errSecSuccess, status != errSecItemNotFound { Self.note("autofill.card.undo", status) }
-                    }
-                }
-                // An edit: the new number is in place behind the old summary, which the card's
-                // next fill rewrites (`card(_:reason:)`).
-                throw error
+            let data = try JSONEncoder().encode(card)
+            let records = try cardRecords()
+            if let existing = records.first(where: { $0.account == account }), existing.record.isShown {
+                try editCard(account, data: data, summary: card.summary, current: existing.record)
+                return
             }
+            guard records.filter(\.record.isShown).count < FixedChoices.autoFillCardLimit else { throw AutoFillStoreError.full }
+            try addCard(account, data: data, summary: card.summary, leftover: records.contains { $0.account == account })
         }
+    }
+
+    /// A new card: its record first (adding: hidden), then the number, then the record live. A
+    /// failure undoes what it can; anything left is still journaled "adding" and goes at the next
+    /// listing, so a failed save never leaves a card.
+    private func addCard(_ account: String, data: Data, summary: PaymentCardSummary, leftover: Bool) throws {
+        if leftover { finishRemoval(account) }
+        try writeRecord(account, AutoFillCardRecord(summary, journal: .adding))
+        // Hidden while adding, so a number left under the account (an earlier build's crash) goes.
+        let added = removeNumber(account) ? addNumber(account, data) : errSecIO
+        guard added == errSecSuccess else {
+            finishRemoval(account)
+            throw AutoFillStoreError.keychain(added)
+        }
+        do {
+            try writeRecord(account, AutoFillCardRecord(summary))
+        } catch {
+            finishRemoval(account)
+            throw error
+        }
+    }
+
+    /// An edit. Replacing a guarded item by update would ask, so the new number is added beside
+    /// the old one and the record commits the switch:
+    /// 1. The new number under `<id>.replacing`. 2. The record, replacing, with the new fields:
+    /// the commit point. Before it, a failure removes the new number and the old card stays shown
+    /// and filling; after it, the new card is shown and a fill reads `<id>.replacing`.
+    /// 3. `<id>` deleted, 4. the new number added under it, 5. `<id>.replacing` deleted, 6. the
+    /// record live. A failure after the commit leaves the record replacing; the next fill finishes.
+    ///
+    /// An edit of a card still replacing whose shown number is under `<id>.replacing` uses `<id>`
+    /// for the new number instead (`<id>` is not read while replacing): `<id>` deleted, the new
+    /// number added there, then the record live (the commit point) with `<id>.replacing` left to
+    /// delete (`tidy`).
+    private func editCard(_ account: String, data: Data, summary: PaymentCardSummary, current: AutoFillCardRecord) throws {
+        let second = Self.replacing(account)
+        if current.journal == .replacing, try hasNumber(second) {
+            guard removeNumber(account) else { throw AutoFillStoreError.keychain(errSecIO) }
+            try Self.check(addNumber(account, data))
+            try writeRecord(account, AutoFillCardRecord(summary, tidy: true))
+            if removeNumber(second) { try? writeRecord(account, AutoFillCardRecord(summary)) }
+            return
+        }
+        // Live: a second account left behind is not read, so it can go.
+        guard removeNumber(second) else { throw AutoFillStoreError.keychain(errSecIO) }
+        try Self.check(addNumber(second, data))
+        do {
+            try writeRecord(account, AutoFillCardRecord(summary, journal: .replacing))
+        } catch {
+            removeNumber(second)
+            throw error
+        }
+        // Committed: the rest is the swap, which a fill finishes if anything here fails.
+        finishSwap(account, data: data, from: second, record: AutoFillCardRecord(summary))
+    }
+
+    /// Moves a replacing card's number from `source` to `<id>` and sets the record live. Stops at
+    /// the first failure (logged); the record stays replacing and the next fill goes on from there.
+    private func finishSwap(_ account: String, data: Data, from source: String, record: AutoFillCardRecord) {
+        if source != account {
+            guard removeNumber(account) else { return }
+            let added = addNumber(account, data)
+            guard added == errSecSuccess else { return Self.note("autofill.card.replace", added) }
+        }
+        guard removeNumber(Self.replacing(account)) else { return }
+        do { try writeRecord(account, record) } catch { Self.note("autofill.card.journal", Self.status(error)) }
     }
 
     static let replacingSuffix = ".replacing"
 
-    /// Where a card's new data waits while it replaces the old (`writeCard`).
+    /// Where an edited card's new number waits (`editCard`).
     static func replacing(_ account: String) -> String { account + replacingSuffix }
-
-    /// A card's number, expiry and name, under its access control. Replacing a guarded item by
-    /// update would ask for Face ID, and adding asks nothing, so no copy of the card is deleted
-    /// before another copy with the new data is safely in the Keychain:
-    /// - The card has its own item in the app's group: the new data is added under a second
-    ///   account (`replacing`; if that fails, nothing changed), the old item deleted, the new data
-    ///   added under the card's account, and the second account deleted. If that last add fails
-    ///   the save fails; the new data stays under the second account, which a fill reads and puts
-    ///   back (`card(_:reason:)`).
-    /// - It has not (a new card, an earlier build's, or a replacement cut short): the new data is
-    ///   added under the card's account; only after that are the second account and any copy
-    ///   outside the app's group deleted.
-    ///
-    /// Whether the card has its own item is learned from the add itself (a duplicate), never by
-    /// listing: on a phone, listing a guarded item, even by attributes, needs the ask.
-    private func writeCard(account: String, data: Data) throws {
-        let item = AutoFillKeychainItem.card
-        let temporary = Self.replacing(account)
-        func add(_ account: String) throws -> OSStatus {
-            let attributes: [CFString: Any] = [kSecValueData: data, kSecAttrAccessControl: try Self.userPresence(item)]
-            return keychain.add(item.query(account: account, group: appGroup).merging(attributes) { _, new in new })
-        }
-        let first = try add(account)
-        if first == errSecDuplicateItem {
-            // The card's own item is safe where it is, so a second account left by an earlier
-            // save that was cut short can go first.
-            let stale = keychain.delete(item.query(account: temporary))
-            if stale != errSecSuccess, stale != errSecItemNotFound { try Self.check(stale) }
-            try Self.check(add(temporary))
-            let deleted = keychain.delete(item.query(account: account, group: appGroup))
-            guard deleted == errSecSuccess || deleted == errSecItemNotFound else {
-                let undone = keychain.delete(item.query(account: temporary, group: appGroup))
-                if undone != errSecSuccess, undone != errSecItemNotFound { Self.note("autofill.card.replace", undone) }
-                throw AutoFillStoreError.keychain(deleted)
-            }
-            try Self.check(add(account))
-        } else {
-            try Self.check(first)
-        }
-        let leftover = keychain.delete(item.query(account: temporary))
-        if leftover != errSecSuccess, leftover != errSecItemNotFound { Self.note("autofill.card.replace", leftover) }
-        dropOldCard(account)
-    }
-
-    /// An earlier build's copy of a card in the shared group, deleted by naming the group (a delete
-    /// never asks). Logged if it fails; the next save or fill tries again.
-    private func dropOldCard(_ account: String) {
-        guard let appGroup, let sharedGroup, sharedGroup != appGroup else { return }
-        let status = keychain.delete(AutoFillKeychainItem.card.query(account: account, group: sharedGroup))
-        if status != errSecSuccess, status != errSecItemNotFound { Self.note("autofill.dropOldCopy", status) }
-    }
 
     static func userPresence(_ item: AutoFillKeychainItem) throws -> SecAccessControl {
         var error: Unmanaged<CFError>?
@@ -479,22 +551,18 @@ public final class KeychainAutoFillStore: AutoFillStoring {
         return try await run("card") { [self] in
             guard hasPasscode else { throw AutoFillStoreError.noPasscode }
             let account = id.uuidString
-            let temporary = Self.replacing(account)
-            // No summary, no card: a number left by a cut-short save or delete never fills.
-            let summaries = try rows(.cardSummary, account: account, data: true)
-            guard let stored = AutoFillKeychainRow.current(summaries, appGroup: appGroup).first else { throw AutoFillStoreError.notFound }
-            // Where the card is: tried in order, each a read that asks only if the item is there
-            // (a missing item answers "not found" without an ask), so the person is asked once,
-            // for the copy found first: the card's own item in the app's group, a replacement cut
-            // short, then an earlier build's copy wherever it is. Nothing guarded is listed first:
-            // on a phone even an attribute listing of a guarded item needs the ask, and with the
-            // ask switched off it is refused.
-            let candidates: [(account: String, group: String?)] = appGroup.map { [(account, $0), (temporary, $0), (account, nil)] }
-                ?? [(account, nil), (temporary, nil)]
+            let second = Self.replacing(account)
+            // The record says what is shown and where its number is; hidden or absent, nothing fills.
+            guard let entry = try cardRecord(account), entry.record.isShown else { throw AutoFillStoreError.notFound }
+            let record = entry.record, recordGroup = entry.group
+            // Each try is a read that asks only if the item is there (a missing item answers "not
+            // found" without an ask), so the person is asked once, for the number the record shows.
+            var candidates: [(account: String, group: String?)] = record.journal == .replacing ? [(second, appGroup)] : []
+            candidates += appGroup.map { [(account, $0), (account, nil)] } ?? [(account, nil)]
             let context = LAContext()
             context.localizedReason = reason
             context.interactionNotAllowed = !asks
-            var found: (data: Data, source: (account: String, group: String?))?
+            var found: (data: Data, account: String, group: String?)?
             for candidate in candidates {
                 var query = AutoFillKeychainItem.card.query(account: candidate.account, group: candidate.group)
                 query[kSecReturnData] = true
@@ -507,91 +575,62 @@ public final class KeychainAutoFillStore: AutoFillStoring {
                 try Self.check(status)
                 let row = out as? [CFString: Any]
                 guard let data = row?[kSecValueData] as? Data else { throw AutoFillStoreError.notFound }
-                found = (data, (candidate.account, row?[kSecAttrAccessGroup] as? String ?? candidate.group))
+                found = (data, candidate.account, row?[kSecAttrAccessGroup] as? String ?? candidate.group)
                 break
             }
             guard let found else {
-                // Its summary outlived it (the passcode was removed and set again).
+                // Its record outlived it (the passcode was removed and set again).
                 try? delete(.cardSummary, account: account)
                 throw AutoFillStoreError.notFound
             }
             guard let card = try? JSONDecoder().decode(PaymentCard.self, from: found.data) else { throw AutoFillStoreError.notFound }
-            let source = found.source
-            // Read now that the user said yes: the card goes to its place.
-            let inPlace = source.account == account && (appGroup == nil || source.group == appGroup)
-            if !inPlace {
-                settleCard(account: account, data: found.data, from: source)
-            } else {
-                // Leftovers beside the card's own item, deleted by name (a delete never asks): a
-                // second account from a replacement, an earlier build's copy.
-                let status = keychain.delete(AutoFillKeychainItem.card.query(account: temporary, group: appGroup))
-                if status != errSecSuccess, status != errSecItemNotFound { Self.note("autofill.card.replace", status) }
-                dropOldCard(account)
+            // Read now that the user said yes: the rest is housekeeping that asks nothing.
+            if record.journal == .replacing {
+                var live = record
+                live.journal = nil
+                finishSwap(account, data: found.data, from: found.account, record: live)
+            } else if let appGroup, found.group != appGroup {
+                // An earlier build's number: added to the app's group, then the old one deleted by
+                // its exact group.
+                let added = addNumber(account, found.data)
+                if added == errSecSuccess {
+                    var query = AutoFillKeychainItem.card.query(account: account)
+                    if let group = found.group { query[kSecAttrAccessGroup] = group }
+                    let deleted = keychain.delete(query)
+                    if deleted != errSecSuccess, deleted != errSecItemNotFound { Self.note("autofill.card.move", deleted) }
+                } else {
+                    Self.note("autofill.card.move", added)
+                }
+            } else if let appGroup, let sharedGroup, sharedGroup != appGroup {
+                // A copy an earlier build left beside the app's (a delete that failed): by name.
+                let deleted = keychain.delete(AutoFillKeychainItem.card.query(account: account, group: sharedGroup))
+                if deleted != errSecSuccess, deleted != errSecItemNotFound { Self.note("autofill.card.move", deleted) }
             }
-            // The summary follows the number: rewritten when it says something else (an edit cut
-            // short after the number), or when it is still outside the app's group. If a summary
-            // that says something else can't be rewritten, the fill fails too, so the list never
-            // shows one card and fills another; the number stays, and the next fill tries again.
-            // A summary that only could not move stays correct where it is: the fill goes on.
-            let shown = stored.data.flatMap { try? JSONDecoder().decode(PaymentCardSummary.self, from: $0) }
-            let stale = shown != card.summary
-            if stale || (appGroup != nil && summaries.contains { $0.group != appGroup }) {
-                do {
-                    try write(.cardSummary, account: account, data: JSONEncoder().encode(card.summary))
-                } catch {
-                    Self.note("autofill.card.summary", Self.status(error))
-                    if stale { throw error }
+            // An earlier build's record: moved to the app's group as it is; a copy of it left
+            // beside the app's (a delete that failed) goes.
+            if let appGroup, record.journal == nil {
+                if recordGroup != appGroup {
+                    do { try writeRecord(account, record) } catch { Self.note("autofill.card.journal", Self.status(error)) }
+                } else {
+                    dropOtherCopies(.cardSummary, account: account)
                 }
             }
             return card
         }
     }
 
-    /// The card's data, just read from `source` (an earlier build's copy, or a replacement cut
-    /// short): added under the card's own account in its place with the same access control
-    /// (adding asks nothing); only then is `source` deleted, by its exact account and group, and
-    /// any other copy outside the app's group. Any failure leaves `source`, which still fills.
-    private func settleCard(account: String, data: Data, from source: (account: String, group: String?)) {
-        guard let control = try? Self.userPresence(.card) else { return }
-        var add = AutoFillKeychainItem.card.query(account: account, group: appGroup)
-        add[kSecValueData] = data
-        add[kSecAttrAccessControl] = control
-        let status = keychain.add(add)
-        guard status == errSecSuccess else {
-            Self.note("autofill.card.move", status)
-            return
-        }
-        // The copy that was read, by its exact account and group (no group: a build with no team,
-        // where only the second account can be the source).
-        if source.account != account || (source.group != nil && source.group != appGroup) {
-            var query = AutoFillKeychainItem.card.query(account: source.account)
-            if let group = source.group { query[kSecAttrAccessGroup] = group }
-            let deleted = keychain.delete(query)
-            if deleted != errSecSuccess, deleted != errSecItemNotFound { Self.note("autofill.card.move", deleted) }
-        }
-        dropOldCard(account)
-    }
-
-    /// The summary first: once it is gone the card is gone, whatever else fails (a number left
-    /// behind is swept at the next listing, and never fills without a summary). If the summary
-    /// can't be deleted the numbers stay too, so a listed card always fills. After it, every step
-    /// runs even if one before it failed; the first failure is reported once at the end.
+    /// The record first, as deleting (hidden): from then on the card is gone. Then its numbers and
+    /// the record, by account; anything left is finished at the next listing.
     public func deleteCard(_ id: UUID) async throws {
         try await run("deleteCard") { [self] in
             let account = id.uuidString
-            let summary = keychain.delete(AutoFillKeychainItem.cardSummary.query(account: account))
-            if summary != errSecSuccess, summary != errSecItemNotFound {
-                Self.note("autofill.card.delete", summary)
-                throw AutoFillStoreError.keychain(summary)
+            if let record = try cardRecord(account)?.record {
+                var deleting = record
+                deleting.journal = .deleting
+                deleting.tidy = false
+                try writeRecord(account, deleting)
             }
-            var failure: OSStatus?
-            for name in [Self.replacing(account), account] {
-                let status = keychain.delete(AutoFillKeychainItem.card.query(account: name))
-                guard status != errSecSuccess, status != errSecItemNotFound else { continue }
-                Self.note("autofill.card.delete", status)
-                failure = failure ?? status
-            }
-            if let failure { throw AutoFillStoreError.keychain(failure) }
+            finishRemoval(account)
         }
     }
 

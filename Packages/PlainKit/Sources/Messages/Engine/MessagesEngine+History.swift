@@ -70,8 +70,8 @@ extension MessagesEngine {
     }
 
     /// The record of an envelope this device accepted, and its id.
-    func historyRecord(_ opened: OpenedEnvelope, fields: Wire.EnvelopeFields) -> (id: Data, plain: Data)? {
-        guard Self.isRecorded(opened.body, met: BodyEncoder.metNonce(opened.plaintext.body) != nil), let keys = accountDataKeys() else { return nil }
+    func historyRecord(_ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, keys: AccountData.Keys?) -> (id: Data, plain: Data)? {
+        guard Self.isRecorded(opened.body, met: BodyEncoder.metNonce(opened.plaintext.body) != nil), let keys else { return nil }
         let record = HistoryRecord.envelope(.init(
             conversation: fields.conversationID, seq: fields.seq, at: fields.at, header: opened.plaintext.header,
             headerBytes: opened.plaintext.headerBytes, body: opened.plaintext.body, sig: opened.plaintext.sig

@@ -100,9 +100,9 @@ extension MessagesEngine {
         repeat {
             drainAgain = false
             await drainDue()
-        } while drainAgain && !Task.isCancelled
-        // Cut off with a request waiting: the loop takes it.
-        if drainAgain { wakeOutbox() }
+        } while drainAgain && !outboxResting && !Task.isCancelled
+        // Cut off with a request waiting: the loop takes it (after the rest, if one began).
+        if drainAgain, !outboxResting { wakeOutbox() }
     }
 
     private func drainDue() async {

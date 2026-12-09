@@ -25,9 +25,10 @@ extension MessagesEngine {
         let body = opened.body
         // What this device accepted goes to the account's history log, once (§9C); a record read
         // from the log is not written again.
-        let record = history == nil && heldID != -1 ? historyRecord(opened, fields: fields) : nil
-        let waits = waitsSQL()
+        // One read of the account's keys, for the record and for what the effect erases.
         let keys = accountDataKeys()
+        let record = history == nil && heldID != -1 ? historyRecord(opened, fields: fields, keys: keys) : nil
+        let waits = waitsSQL()
 
         @Sendable func effect(_ db: Database) throws -> ApplyResult {
             var result = ApplyResult()

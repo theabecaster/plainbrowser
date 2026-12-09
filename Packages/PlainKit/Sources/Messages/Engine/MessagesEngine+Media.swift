@@ -463,13 +463,14 @@ extension MessagesEngine {
         let now = nowMs
         // Not stored: every item is up, so the transfers write the body on their next look
         // (`startDueTransfers` finds a message whose items are all finalized).
-        guard await store.attempt("messages.mediaBody", { db -> Void in
+        // False: the caption changed (or could not be read) since the body was made: the next
+        // look makes it again from the message as it is now.
+        let written = await store.attempt("messages.mediaBody", { db -> Bool in
             guard let row = try Row.fetchOne(db, sql: "SELECT content FROM outbox WHERE id = ? AND client_id = ? AND state = 6", arguments: [read.outboxID, client.bytes]),
                   var content = try? JSONDecoder().decode(OutboxContent.self, from: row["content"] as Data)
-            else { return }
-            // The caption the body was made from must still be the message's: an edit that landed
-            // since is picked up on the next look.
-            guard try db.int("SELECT 1 FROM message WHERE id = ? AND body IS ? AND mentions IS ?", [message, text, caption?.mentions]) != nil else { return }
+            else { return true }
+            guard caption != nil, try db.int("SELECT 1 FROM message WHERE id = ? AND body IS ? AND mentions IS ?", [message, text, caption?.mentions]) != nil
+            else { return false }
             content.body = body
             content.pingAccounts = BodyEncoder.ids(kept).map(\.uuidString)
             try db.execute(sql: "UPDATE message SET mentions = ? WHERE id = ?", arguments: [StoredMentions.bind(kept, to: text), message])
@@ -477,7 +478,9 @@ extension MessagesEngine {
                 sql: "UPDATE outbox SET content = ?, state = 1, next_attempt_at = ? WHERE id = ? AND client_id = ?",
                 arguments: [try JSONEncoder().encode(content), Int64(now), read.outboxID, client.bytes]
             )
-        }) != nil else {
+            return true
+        })
+        guard written == true else {
             wakeTransfers(at: nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000))
             return
         }

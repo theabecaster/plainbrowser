@@ -130,17 +130,17 @@ let package = Package(
         // iCloud sync (docs/decisions.md, "iCloud sync"): CKSyncEngine over the app's databases.
         // Engine layer: it reads and writes Storage, never the UI; the app wires it to the shell.
         .target(name: "CloudSync", dependencies: ["Storage", "BrowserCore", "PerfSignposts"]),
-        // Messages' engine (docs/research/messages.md §8, "The app"). Phase 0 holds only the Debug
-        // card builder of the proofs (docs/research/messages-proofs.md): it compiles to nothing in
-        // Release. Engine layer: Foundation and ImageIO, no UIKit, no WebKit.
+        // Messages' engine (docs/research/messages.md §8, "The app"): the engine and its store, link
+        // cards, Site Comments, summary reports, and the code the notification and share extensions
+        // run. Engine layer: Foundation and ImageIO, no UIKit, no WebKit.
         .target(name: "Messages", dependencies: ["BrowserCore", "PerfSignposts", "MessagesCore", "PlainSQLite"]),
         // Messages' protocol core (docs/messages-protocol.md, docs/messages-api.md): keys, canonical
         // bytes, seal and open, device lists, membership and the wire models, as pure code.
         // Foundation, CryptoKit and BrowserCore (TestIsolation): no UIKit, no WebKit, no Storage. Networking and storage
         // plug in later through protocols.
         .target(name: "MessagesCore", dependencies: ["BrowserCore"]),
-        // People Nearby (docs/research/nearby.md): the Passport's drop-down of people around you
-        // with it open too. Bonjour over Wi-Fi behind a transport protocol (tests and captures
+        // People Nearby (docs/research/nearby.md): the people around you with Add Friends open
+        // too. Bonjour over Wi-Fi behind a transport protocol (tests and captures
         // script it), the server's token directory over Messages' session, and the session's rules.
         // Engine layer: no UIKit.
         .target(name: "Nearby", dependencies: ["Messages", "MessagesCore", "BrowserCore", "PerfSignposts"]),
@@ -162,7 +162,7 @@ let package = Package(
                 "PlainShared",
                 // Import from another browser: the system's import sheet and its stream.
                 "BrowserImport",
-                // Messages (phase 0: the Debug proofs' card builder only).
+                // Messages: the Messages screens, Site Comments and the post viewer.
                 "Messages",
                 // Listen to Page: the voice the page sheet starts and the pill's glyph controls.
                 "Listen",
@@ -179,7 +179,7 @@ let package = Package(
             // BrowserImport: the import screen reads the picked files and runs the import.
             // Soundtrack: the intro's music.
             // Messages: the engine seam (`MessagesService`) the Messages screens and their safety read.
-            // Nearby: the Passport's People Nearby drop-down.
+            // Nearby: People Nearby in Add Friends.
             // MessagesCore: `ShownName`, the one rule for the name a person shows by.
             dependencies: ["Storage", "BrowserCore", "DesignSystem", "PerfSignposts", "BrowserImport", "Soundtrack", "Messages", "MessagesCore", "Nearby"],
             // The app icon colorways' previews for the icon picker (Brand/tools/icon_previews.sh).

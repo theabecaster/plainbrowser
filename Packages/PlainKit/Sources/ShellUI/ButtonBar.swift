@@ -126,6 +126,8 @@ final class ButtonBar: UIView {
             button.accessibilityLabel = kind.title
             button.accessibilityIdentifier = kind.identifier
             button.isEnabled = false
+            // The glyphs keep their size at every text size: a long press shows them large.
+            LargeContent.show(button, title: kind.title, image: UIImage(systemName: kind.symbol), interaction: false)
             Pointer.highlight(button)
             buttons[kind] = button
             stack.addArrangedSubview(button)
@@ -287,6 +289,7 @@ final class ButtonBar: UIView {
         let label = side == nil ? PageButton.tabs.title
             : sidebarShown ? String(localized: "Hide Sidebar") : String(localized: "Show Sidebar")
         if button.accessibilityLabel != label { button.accessibilityLabel = label }
+        LargeContent.set(button, title: label, image: UIImage(systemName: symbol))
         guard side != sidebarToggle else { return }
         sidebarToggle = side
         placeTabsSlot()
@@ -455,6 +458,7 @@ final class ButtonBar: UIView {
         guard let button = buttons[.messages] as? BarButton else { return }
         let image = UIImage(glyph: selected ? .messagesShown : .messages)
         if button.configuration?.image != image { button.configuration?.image = image }
+        LargeContent.set(button, title: PageButton.messages.title, image: image)
         if button.isActive != selected {
             button.isActive = selected
             button.setNeedsUpdateConfiguration()

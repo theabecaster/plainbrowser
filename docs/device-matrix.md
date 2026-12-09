@@ -43,6 +43,7 @@ layout.
 | `17-ax3` | iPhone 17 | portrait | text `accessibility-extra-large` | full | An accessibility size on the standard phone: forms with the keyboard up (the keyboard pass, 2026-12-05). |
 | `duo-outer-ax3` | iPhone Duo, closed | 466x678 outer | text `accessibility-extra-large` | full | An accessibility size on the outer screen, where the keyboard takes most of the height. |
 | `17-dark` | iPhone 17 | portrait | Dark appearance | full | The dark theme on the standard phone. |
+| `se-dark` | iPhone SE (3rd generation) | 375x667 portrait | Dark appearance | full | The dark theme on the smallest screen. |
 | `duo-outer-dark` | iPhone Duo, closed | 466x678 outer | Dark appearance | full | The dark theme on Plain's primary phone layout. |
 | `duo-inner-dark` | iPhone Duo, open | inner, landscape | Dark appearance | full | The dark theme on the Duo's inner screen, where most chrome differs. |
 | `duo-inner-portrait-dark` | iPhone Duo, open, rotated | inner, portrait | Dark appearance | full | The dark theme on the inner screen held upright (its one-column layouts, such as the intro's). |
@@ -76,7 +77,7 @@ layout. Known gap (2026-11-28): the first test after the warm-up can still come 
 window (1376x865 on the 13-inch iPad); the row's later tests get the size. So the window rows are
 `--full` only, and their shots of the start, page and sheets are read with the size in mind.
 The grabber drags and the tiling keys can also leave the app short of idle, so a window row's
-test can pass its allowance (2026-11-28, iPad Pro third on macdesk). The window rows are for
+test can pass its allowance (2026-11-28, iPad Pro third on test Mac 2). The window rows are for
 reading the layout in a real window, not a pass/fail gate. SpringBoard's windowing defaults written with `simctl spawn`
 change nothing. Known gap (2026-11-28): in a regular window (the Duo's inner screen, an iPad)
 XCUITest waits 60 s for the app to go idle before each step while the search sheet is open, so
@@ -87,13 +88,14 @@ it, so the window controls and the window's edges show.
 
 Left out on purpose: the 390 to 393 wide phones (between `mini` and `17`, nothing in Plain's
 layout changes there), the Plus and Pro Max models other than the 18 Pro Max (the same 428 to 440
-class), the Duo partly open (the fold only moves split panes, which `DuoTests` checks), and
-Increase Contrast (Plain's colors come from its design system, checked in `AppearanceTests`).
+class), and the Duo partly open (the fold only moves split panes, which `DuoTests` checks). Increase
+Contrast runs on the standard phone only (`17-contrast`, `17-dark-contrast`); Plain's colors
+come from its design system, checked in `AppearanceTests`.
 
 ## Running it
 
 ```sh
-scripts/matrix.sh --quick --out build/matrix                    # the five quick rows
+scripts/matrix.sh --quick --out build/matrix                    # the seven quick rows
 scripts/matrix.sh --rows se,duo-inner -only-testing:PlainUITests/CaptureTests/testCaptureSheets
 scripts/matrix.sh --full                                        # every row, before a release
 ```
@@ -130,9 +132,12 @@ scripts/matrix.sh --full                                        # every row, bef
 
 ## Device pass (once, at the end)
 
-Since 2026-12-04 the owner keeps the Duo for the end: lanes gate on the simulator
-(`scripts/perf-ab.sh`, docs/research/sim-accuracy.md) and never wait for the device. When the owner
-offers the Duo, the lead runs these once, in this order, and nothing else needs it:
+Device tests come last. Lanes use simulators (the perf A/B, `scripts/perf-ab.sh perf-baseline`,
+docs/research/sim-accuracy.md) and never wait for a device. At the end of a body of work the lead
+runs these once, in this order, on the spare test iPhone (an iPhone 14 Pro) wired to the owner's
+Mac, through the queue's `device` host; nothing else needs a device. The owner's own Duo is used
+only when he says it is free, and then with Plain Dev only, launched silently, no settings changed,
+nothing deleted: it adds the Duo's hardware (step 5) to the pass.
 
 1. `scripts/perf-gate.sh --device`: the absolute budgets and the ratchet, and the two hitch ratios
    (page scroll, heavy dark page), which a simulator cannot record.

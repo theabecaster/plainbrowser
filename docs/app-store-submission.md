@@ -312,9 +312,9 @@ start page's mark sits close under the tab strip.
 - No plainbrowser.com page appears: its home page has "Android · Coming soon", and screenshots
   must not name other mobile platforms (Guideline 2.3.10).
 - The Duo row opens the fold through Device Hub (`scripts/duo-fold.sh`), so it needs a test Mac
-  with Accessibility access for `sshd` (m6desk worked on 2026-12-07). Its inner capture comes in
+  with Accessibility access for `sshd` (test Mac 1 worked on 2026-12-07). Its inner capture comes in
   the panel's portrait axes and is turned to landscape before framing.
-- Regenerate: `~/.claude/scripts/plain-remote.zsh macdesk store-listing 'scripts/store-shots.sh'`
+- Regenerate: `~/.claude/scripts/plain-remote.zsh mac2 store-listing 'scripts/store-shots.sh'`
   (or `--only iphone,ipad` / `--only duo` on a host with Device Hub access), pull
   `build/store-shots`, read every framed PNG, then `set -a; source scripts/local.env; set +a;
   node scripts/store-upload.mjs build/store-shots/framed` (`--dry-run` first). Each set is

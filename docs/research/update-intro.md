@@ -1,6 +1,9 @@
 # Update intros
 
-Status: plan, revision 4, 2026-12-04, branch `messages` (lane `msg-update-intro-2`). Planning
+**Built** (2026-12-05: `docs/decisions.md`, "Update intros, and Messages in the intro";
+`FeatureUI/Intro/UpdateIntroAttempt.swift`), with Messages as its first instance.
+
+Original status: plan, revision 4, 2026-12-04, branch `messages` (lane `msg-update-intro-2`). Planning
 only; built in phase 1 of Messages (`messages.md` §12) with its first instance. Generalizes
 revision 4 of `messages-update-intro.md`, which is now the first instance and keeps only what is
 Messages' own.

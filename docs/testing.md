@@ -17,14 +17,17 @@ test Mac through the shared job queue (`~/.claude/scripts/plain-remote.zsh`), in
 
 - `--dry-run` prints what would run and why, and runs nothing.
 - `--wide` adds the touched Wide tests to tier 1.
-- `--host m6desk|macdesk` picks the test Mac (default `PLAIN_TEST_HOST`, else m6desk).
+- `--host mac1|mac2` picks the test Mac by its alias in `scripts/local.env` (`PLAIN_BUILD_HOSTS`;
+  default `PLAIN_TEST_HOST`, else the first one, test Mac 1).
 - `--base <ref>` compares with something other than `dev`.
 - The lane is `PLAIN_LANE` or the checkout's folder name. Its simulators are `plain-<lane>-*`;
   `scripts/test.sh` makes and deletes them.
 - When you are done, remove the lane on the test Mac: `ssh <host> 'rm -rf ~/plain-lanes/<lane>'`.
 - Tier 2 prints whether the perf A/B is needed: it is when app sources changed
   (`Packages/PlainKit/Sources`, `Plain/`, `PlainWidgets/`, `project.yml`). Test-, script- and
-  doc-only changes skip it. Run it with `scripts/perf-ab.sh origin/dev`.
+  doc-only changes skip it. The lead runs it, `scripts/perf-ab.sh perf-baseline` (against the tag
+  `perf-baseline`), alongside the merge and the release: it never holds either, and a metric it
+  finds worse gets a quick follow-up fix (`docs/workflow.md`, "Perf and devices").
 
 ## How tier 1 picks
 

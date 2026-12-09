@@ -177,13 +177,6 @@ public struct HandoffRecord: Equatable, Sendable {
         if content.url != nil { content.card = f.card?.card }
         return HandoffRecord(clientID: client, generation: generation, conversationID: conversation, content: content, createdAt: f.created_at)
     }
-
-    static func savedJSON(_ content: Content, createdAt: UInt64) -> Data {
-        let f = File(v: version, generation: nil, client_id: nil, conversation_id: nil, url: content.url?.absoluteString, title: content.title, text: content.text, created_at: createdAt, card: nil)
-        let e = JSONEncoder()
-        e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return (try? e.encode(f)) ?? Data()
-    }
 }
 
 /// The `Handoff/` folder: the Share extension's writes and the app's import.
@@ -198,11 +191,12 @@ public struct HandoffStore: Sendable {
     static let bundleName = "bundle.bin"
     static let sentName = "sent.json"
     static let pictureRefName = "picture-ref.json"
+    /// Save for Later's records from shipped builds (signed out, S6.22). Not Messages' any more:
+    /// the app's share-saves import (`ShareSaveInbox`, PlainShared) reads them into the reading
+    /// list and deletes them, so the import here leaves them alone.
     static let savedPrefix = "saved-"
     static let tmpPrefix = ".tmp-"
-    /// A Save for Later record is discarded after 7 days; a `.tmp-` folder (an extension killed
-    /// mid-write) after 1 hour (S6.22).
-    static let savedLifeMs: UInt64 = 7 * MessagesRules.dayMs
+    /// A `.tmp-` folder (an extension killed mid-write) is discarded after 1 hour (S6.22).
     static let tmpLifeMs: UInt64 = MessagesRules.hourMs
     /// An unsent item expires when its client id is 30 days old (protocol §14 rule 6).
     static let recordLifeMs: UInt64 = MessagesRules.submitMaxAgeMs
@@ -236,12 +230,6 @@ public struct HandoffStore: Sendable {
             record.content.picture = nil
         }
         return OpenHandoff(record: record, folder: folder, lock: lock)
-    }
-
-    /// Save for Later, signed out (S6.22): no client id, generation or conversation. Never sent by
-    /// itself; after sign-in the composer offers it once.
-    public func publishSaved(_ content: HandoffRecord.Content, nowMs: UInt64) throws {
-        try publish(json: HandoffRecord.savedJSON(content, createdAt: nowMs), as: Self.savedPrefix + UUID().uuidString.lowercased(), locked: false)
     }
 
     /// `locked`: the lock is taken while the folder still has its temporary name, so no other
@@ -290,7 +278,8 @@ public struct HandoffStore: Sendable {
     /// outbox and returns true once that is durable; only then is the record deleted. Records of
     /// another generation are deleted unread; a record that does not parse or is over 30 days old
     /// is deleted. Old `.tmp-`
-    /// folders and expired saved records go too. Returns the number imported.
+    /// folders go too; Save for Later's old records are not this import's (`savedPrefix`).
+    /// Returns the number imported.
     @discardableResult
     public func importAll(generation: UInt64, nowMs: UInt64, commit: @Sendable (HandoffRecord) async -> Bool) async -> Int {
         let fm = FileManager.default
@@ -302,10 +291,7 @@ public struct HandoffStore: Sendable {
                 if age(of: folder, nowMs: nowMs) > Self.tmpLifeMs { try? fm.removeItem(at: folder) }
                 continue
             }
-            if name.hasPrefix(Self.savedPrefix) {
-                if age(of: folder, nowMs: nowMs) > Self.savedLifeMs { try? fm.removeItem(at: folder) }
-                continue
-            }
+            if name.hasPrefix(Self.savedPrefix) { continue }
             // The lock is held for every change inside the folder; a writer still at work, or
             // another importer, keeps it and this pass leaves the record alone.
             guard let lock = Lock(folder.appending(path: Self.lockName)) else { continue }
@@ -333,23 +319,6 @@ public struct HandoffStore: Sendable {
             }
         }
         return imported
-    }
-
-    /// The Save for Later records, newest first, with the folder to delete when one is used or discarded.
-    public func saved(nowMs: UInt64) -> [(folder: URL, content: HandoffRecord.Content)] {
-        let fm = FileManager.default
-        let names = (try? fm.contentsOfDirectory(atPath: directory.path)) ?? []
-        return names.filter { $0.hasPrefix(Self.savedPrefix) }.compactMap { name -> (URL, HandoffRecord.Content, UInt64)? in
-            let folder = directory.appending(path: name, directoryHint: .isDirectory)
-            guard let data = try? Data(contentsOf: folder.appending(path: Self.recordName)),
-                  let f = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let created = (f["created_at"] as? NSNumber)?.uint64Value, nowMs < created + Self.savedLifeMs
-            else { return nil }
-            let content = HandoffRecord.Content(
-                url: (f["url"] as? String).flatMap(URL.init(string:)), title: f["title"] as? String, text: f["text"] as? String
-            )
-            return content.isEmpty ? nil : (folder, content, created)
-        }.sorted { $0.2 > $1.2 }.map { ($0.0, $0.1) }
     }
 
     /// How many records wait for the app ("1 waiting to send").
@@ -685,7 +654,7 @@ public struct ShareResult: Equatable, Sendable {
 /// What the Share extension does, without its views.
 public struct ShareSession: Sendable {
     public enum State: Equatable, Sendable {
-        /// "Sign in to Messages in Plain first.", with Save for Later.
+        /// "Open Plain and sign in to Messages to send this."
         case signedOut
         /// Signed in, but the server ended the session or banned the account: nothing is
         /// offered to send, and nothing of the session is used.
@@ -872,10 +841,6 @@ public struct ShareSession: Sendable {
     /// Below this a snapshot left nothing out: leaving out drops a tenth of the conversations at a
     /// time, so a file that had to drop any is within about a tenth of the limit.
     static let completeSnapshotBytes = MessagesRules.snapshotMaxBytes * 8 / 10
-
-    public func saveForLater(_ content: HandoffRecord.Content) throws {
-        try HandoffStore(files: environment.files).publishSaved(content, nowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000)))
-    }
 }
 
 /// One card build per shared link, for the life of one Share sheet.

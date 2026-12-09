@@ -255,7 +255,7 @@ extension XCUIApplication {
     }
 
     /// Types a key, as `typeKey`, and skips the test when the key never reached Plain at all. The
-    /// iPhone Duo simulator on the test Macs (and macdesk's iPhone) stops delivering typed keys
+    /// iPhone Duo simulator on the test Macs (and test Mac 2's iPhone) stops delivering typed keys
     /// outside a text field to an app launched after the first key test of a run: not one event
     /// reaches the app's windows, so the test can't check anything there (docs/decisions.md,
     /// "⌘-key UI tests on the Duo simulator"). A key that arrives and does nothing still fails.

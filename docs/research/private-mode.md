@@ -5,6 +5,12 @@ tell when you are in it and when you're not." Also: "To be fair, I think Arc is 
 private mode too", and "I don't want to drastically change our design... make it clear, elegant
 and premium, always keeping performance a priority."
 
+**Superseded in part (noted 2026-12-09):** the violet of implication 1 gave way to Night and
+Horizon (`docs/decisions.md`, "Private as a clear mode on wide screens, in Night and Horizon",
+2026-11-28; section below). Implication 6 ("Not now: a Face ID lock") was reversed: private tabs
+lock when you leave (`docs/decisions.md`, "Private tabs lock when you leave", 2026-12-02, and
+"Private tabs come back, locked", 2026-12-03).
+
 What Plain had: a light lilac glass tint (barely different from Paper in light mode), one
 sentence on the empty private start screen, and an unlabelled hand glyph in the tab switcher's
 bar as the only way in and out. Decisions: docs/decisions.md, "Private mode you can't miss".

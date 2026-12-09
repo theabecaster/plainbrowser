@@ -348,6 +348,7 @@ Duo's outer screen. Without a page (the start screen) it holds the rows from the
 | Save PDF to Files | — | — | on a PDF | — | — | — | |
 | Translate Page / Show Original | — | Show Original while translated | Translate Page when the page's language is one the user doesn't read and the device can translate it; Show Original while translated | — | — | Translate Page on a foreign page; Show Original while translated (acts on the article and the page) | Subtitled with the pair ("French to English"), "Translating…" while the first text is on its way. The tab keeps translating its next pages in that language until Show Original. The reader follows the page's translation; its meta-line site name is never translated. One toast the first time ever a foreign page shows, then only the menu. |
 | Print, Save as PDF (share sheet) | — | — | shown (http(s) or a PDF; Save as PDF not on a PDF, which has Save PDF to Files) | — | — | shown (prints the article) | In the share sheet as Plain's own actions, wherever Share opens it (page menu, the inner screen's Share button). Nothing finished to print while loading; an error page is Plain's message, not the site's. |
+| Add to Home Screen (share sheet) | — | shown | shown | shown (the address tried) | shown | shown (the page) | Wherever Share opens on an http(s) address, never in a private tab. The system's own action (`SFAddToHomeScreenActivityItem`), as in Safari and Chrome: the page's title as the name, the site's icon. Never in a private tab: an icon is a lasting trace of the page. docs/decisions.md, "Add to Home Screen". |
 | Hide Distracting Items ("Hide Items" chip in the keep row) | — | — | web page | — | — | — | Safari's page menu item. Once the site has hidden items the chip shows in the accent ("Hidden") and opens a menu: Hide More Items, Show Hidden Items (with the count). Picking: the bar stands aside as for Find and a glass bar takes the bottom: Cancel, "Tap Items to Hide" (then "2 Items Hidden"), Done. Ends as Done when the page leaves the screen (another tab, page, the switcher, the reader, a sheet, the lock); Escape cancels. Remembered per site, app-wide like every per-site choice; private tabs: for the private session only. Clear History and Data forgets them. |
 | Full Page (the screenshot editor, not a menu item) | — | — | web page | — | — | shown (the article) | `ControlRules.fullPage`: what finished loading; none on a PDF, the switcher, a sheet or the private lock; the focused pane in a split. |
 | Share, Copy Link | — | shown | shown | shown (the address tried) | shown | shown (the page's address) | |
@@ -418,7 +419,7 @@ Duo's outer screen. Without a page (the start screen) it holds the rows from the
 | Button bar | Hidden (faded out) | The keyboard and the field take the bottom. |
 | Bar gestures | Off | The field owns the touches. |
 | Favorites under the field | Field empty, or still showing the page's own address untouched, and at least one favorite | With none, the strip takes no space and says nothing; Favorites is in the page sheet. |
-| Rows before typing (top down under the field, nearest first) | Open Copied Link (a web address on the pasteboard, offered once, within 10 minutes, never the page on screen); up to 4 recently visited pages (regular tabs; never the page on screen, a favorite or a closed tab's page); up to 2 recently closed tabs (regular tabs); unread Reading List pages (up to 2); one sentence, "Pages you visit and your favorites show up here.", while nothing is kept yet (no recent, closed or unread pages, no favorites, no copied link; not on the start screen, which has its own) | Never an empty field (owner, 2026-11-27: "it just looks empty"). Everything is already in memory, so it shows in the frame the keyboard starts. Private tabs show no history: only a copied link, favorites and a sentence that says Plain keeps none. No row stands for the page on screen: its address is in the field (owner, 2026-11-27: the page's row "looks like a suggestion"). |
+| Rows before typing (top down under the field, nearest first) | Open Copied Link (a web address on the pasteboard, offered once, within 10 minutes, never the page on screen); unread Reading List pages (up to 2, `FixedChoices.focusReadingList`; private tabs too); up to 4 recently visited pages (regular tabs; never the page on screen, a favorite, a reading list row or a closed tab's page); up to 2 recently closed tabs (regular tabs); one sentence, "Pages you visit and your favorites show up here.", while nothing is kept yet (no recent, closed or unread pages, no favorites, no copied link), on the start screen too (`focusItems()`) | Never an empty field (owner, 2026-11-27: "it just looks empty"). Everything is already in memory, so it shows in the frame the keyboard starts. Private tabs show no history: only a copied link, unread Reading List pages (saved on purpose, as favorites are), favorites, and, with none of those, the sentence "Private tab: Plain keeps no history of the pages you visit here." No row stands for the page on screen: its address is in the field (owner, 2026-11-27: the page's row "looks like a suggestion"). |
 | The sheet | The pill grows into a paper card over the dimmed page: its top at 18.7% of the height (right under the safe area on a screen under 560 pt tall), the field 16 pt under its top, the rows top down under the field, the card to the bottom edge behind the keyboard. Under a top bar the field stays in the bar and the card grows down from it. | Arc Search's sheet, measured (docs/research/arc-address-expand.md); the page stays sharp above it as the place to go back to (owner, 2026-11-27: the field at the top when expanded). |
 | The field's options (trailing end of the field) | Empty field: the microphone (dictation on the phone; only where on-device speech recognition runs) and Browse for Me (binoculars; only where the model runs). Typed in: the system's clear button. The page's own address, untouched: Copy (`link`; a check mark and the success haptic answer it). Dictating: the microphone, filled, until it stops. Replaced or cleared, the address gives way to these rules at once. | Arc Search's field: options while empty, × once typed; Arc's page sheet keeps Copy inside the address. Each shows only where it can act. |
 | Browse for Me armed | A tap on the field's binoculars arms it: the button turns Lagoon and stays while typing, the placeholder reads "Ask Browse for Me", and Return browses for a text that would search (an address still opens). A second tap, or closing the field, takes it back. | In an empty field there is nothing to browse for yet; armed, Return does it. What Return will do is always in sight. |
@@ -874,99 +875,6 @@ letter (docs/decisions.md, "Site icons"). Private tabs' icons are never stored.
 Not found anywhere: whether Safari shows its tabs button with one tab, what closing Safari's last
 tab leaves, or Safari's empty tab overview text. The rules above do not depend on them.
 
-## 10. Gaps in the code (audit of `dev` at 18e28cd)
-
-Ranked by how visible and annoying each is. Format: `file:line — today → rule`. **Fixed** marks
-the ones the state lane closed (2026-11-26); line numbers are from the audit, before the fix.
-
-1. **Fixed.** `ShellUI/BrowserViewController.swift:576` — the tabs button is always shown and enabled, with
-   0, 1 or many tabs → the tabs slot has three faces (§3): Tabs with `others ≥ 1`, "+" with one
-   page tab, hidden on Start with nothing else. Revised 2026-11-27 (owner): "+" is gone; with one
-   page tab the slot is Tabs and opens the switcher.
-2. **Fixed.** `ShellUI/BrowserViewController+Gallery.swift:48` and `ShellUI/TabSwipe.swift:80` — a tap or a
-   swipe up with one tab opens a one-card gallery; with no tabs both open the search field → both
-   follow `others ≥ 1`; otherwise the "+" tap (button) or the bump (swipe). Revised 2026-11-26
-   (owner): with one page tab the swipe up and Show All Tabs open the gallery with the card and a
-   New Tab card (§3, §6; the gallery's New Tab card was removed 2026-11-27); the tap stays "+", and the bump is left for an empty tab alone.
-   Revised again 2026-11-27 (owner): the tap opens the same gallery.
-3. **Fixed.** `TabGalleryUI/TabGalleryViewController.swift:610` with `ShellUI/GalleryTabs.swift:81` — closing
-   a private card shows the Reopen toast, and its Reopen brings back the last closed *regular*
-   batch (or does nothing) → the toast shows only when the close made a batch, and reopens that
-   batch.
-4. **Fixed.** `ShellUI/BrowserViewController+Gallery.swift:45-50` — on Start with only private tabs open, the
-   tabs button opens search, because the gallery looks only at the regular list. The private tabs
-   cannot be reached → open the gallery on the list that has tabs (§6).
-5. **Fixed.** `ShellUI/BrowserViewController+Tab.swift:173-178` with `BrowserCore/TabStore.swift:568` —
-   closing the last private tab from the tabs menu, with regular tabs open, lands on an empty
-   search field (the store looks for a replacement only in the private list) → show the regular
-   tab that was selected before (the gallery already does this, `+Gallery.swift:255`).
-6. **Fixed.** `ShellUI/BrowserViewController+Tabs.swift:85-90`, `ShellUI/BrowserViewController+Gallery.swift:230-237`,
-   `ShellUI/EngineTabs.swift:105` — New Tab always makes a tab, even on an empty tab, and an
-   empty tab you leave stays in the list, so blank start-screen cards pile up in the gallery →
-   New Tab reuses the empty tab on screen; leaving an empty tab drops it (principle 7).
-   **Superseded 2026-11-29** (owner): an empty tab is a tab; New Tab always adds one, and each is a
-   New Tab card (principle 7).
-7. **Fixed.** `ShellUI/BrowserViewController.swift:573-579` — on Start, Back, Forward and Share show dimmed
-   with nothing to act on → hidden on Start (slots kept).
-8. **Fixed.** `TabGalleryUI/TabGalleryViewController.swift:599-604`, `ShellUI/BrowserViewController+Gallery.swift:254-266`,
-   `TabGalleryUI/TabGalleryViewController.swift:633-640` — closing the last card, or Close All
-   Tabs, goes to the search field with no Reopen offer; the undo is left in a menu → the Reopen
-   toast moves with the close and shows above the search field.
-9. **Fixed.** `ShellUI/TabSwipe.swift:219-222` — the New Tab card shows past the last tab even when that tab
-   is empty → only when the tab on screen has an address. **Superseded 2026-11-29:** past any last
-   tab, an empty one too (principle 7).
-10. **Fixed.** `ShellUI/BrowserViewController.swift:575` — Forward shows dimmed on every page → hidden in
-    place until it applies (dim only on the Duo's system bar). Settles the open item "Back and
-    Forward when unavailable" in docs/polish-backlog.md.
-11. **Fixed.** `ShellUI/BrowserViewController+Tabs.swift:42-82` — the tabs menu has no Reopen Closed Tab or
-    Archived Tabs, shows dimmed Previous/Next and Show All Tabs with one tab, and New Tab on an
-    empty tab → §5.
-12. **Fixed.** `TabGalleryUI/TabGalleryViewController.swift:653` with `ShellUI/GalleryTabs.swift:50` —
-    Archived Tabs shows whenever the database is ready, even with an empty archive (opens "No
-    archived tabs."), and with no tab open the archive cannot be reached at all → only when
-    `archived`, in the gallery menu, the tabs menu and (on Start with nothing open) the page
-    menu; needs a count from Storage.
-13. **Fixed.** `ShellUI/BrowserViewController.swift:894` — no Stop: while a page loads, the menu offers
-    Reload, and `Tab.stopLoading()` (`WebEngine/Tab.swift:148`) has no caller → Stop in Reload's
-    place while loading.
-14. **Fixed.** `ShellUI/BrowserViewController.swift:893-930` — on a failed or crashed page the menu offers
-    Find, Zoom, Reader and Add to Favorites for a page that is not there → §4 (Desktop Site and
-    the blocking toggle stay on a failed page: they can be the cause).
-15. **Fixed.** `ShellUI/BrowserViewController.swift:925-928`, `ShellUI/BrowserViewController+Tab.swift:277-283`
-    — with the reader open, the Zoom row, Desktop Site and the blocking toggle act on the hidden
-    page, and Reload (and pull to refresh) reloads the reader view → hidden in the reader; pull to
-    refresh off.
-16. **Fixed (M3 lane):** Tab Layout shows only where side tabs can show. `FeatureUI/SettingsView.swift:33` — Tab Layout shows on every screen, and Side Tabs changes
-    nothing yet → shown only where side tabs can show, once they are built (plan, section 4b).
-17. **Fixed.** `WebEngine/WebViewPool.swift:185` with `ShellUI/BrowserViewController+Tab.swift:43-57` — the
-    Back button closes a link-opened tab on its first page and returns to the opener, but the
-    edge swipe does nothing there → the edge swipe does the same as the button.
-18. **Fixed.** `ShellUI/BrowserViewController+Tabs.swift:15-17` — the bar gestures do not check whether Find
-    on Page is open, so a swipe could switch tabs under the find bar (not yet seen on a device) →
-    off while Find is open (§7).
-19. **Fixed.** `TabGalleryUI/TabGalleryViewController.swift:477-479` — an empty list shows the empty state's
-    New Tab button and the bar's "+" together → the bar's "+" hides in an empty list.
-20. **Fixed.** `ShellUI/BrowserViewController+PageFeatures.swift:100-110` — a download toast can show while
-    the gallery or a sheet is up (the gallery hides the toast only as it opens), where Show cannot
-    open Downloads → the newest toast waits until they close.
-21. **Fixed.** `TabGalleryUI/TabGalleryViewController.swift:645-668` — the gallery's More button shows even
-    when its menu is empty (no closed tabs, empty archive, one card) → hidden when empty; Close
-    All needs 2 or more tabs.
-22. **Fixed.** `TabGalleryUI/TabGalleryViewController.swift:480` — Done shows dimmed when the shown list
-    does not hold the tab on screen → hidden.
-23. **Fixed.** `FeatureUI/Downloads.swift:120-121` — running, failed and cancelled rows are buttons that do
-    nothing (no file yet) → only a finished row is a button.
-24. **Fixed.** `TabGalleryUI/TabGalleryViewController.swift:630-632` — Close All Tabs counts pinned tabs it
-    will not close. No pin control exists yet, so no one sees it today → count only the tabs it
-    closes.
-25. **Fixed.** `ShellUI/BrowserViewController+PageFeatures.swift:95-97` — a download start plays a haptic
-    and nothing else until it ends → Downloads item says "1 in progress" while one runs.
-26. **Fixed (one-tab lane).** `ShellUI/BrowserViewController+Panes.swift:231` — a touch on an empty pane
-    opened the search field at touch-down, even on the start screen's own controls, so with no tab
-    open (first run, iPhone) the search sheet took the tap from Private Tab, Reopen Closed Tab and
-    Archived Tabs, and private tabs could not be reached from the start screen → a touch on a
-    control (or the spinnable mark) is the control's; only the start screen's paper opens search.
-
 ## Passport (2026-12-05, msg-passport lane)
 
 | Control | Shows when | Otherwise |
@@ -1074,22 +982,24 @@ Signposts: `messages.notification.reply` (interval), `messages.notification.open
 |---|---|---|
 | Cancel | Always, pinned in the header; off while a send is on its way; gone once the outcome shows. After a send that did not go, Cancel drops it: nothing is sent later | The way out never scrolls away, and Cancel means cancel. |
 | The link (or text) | Always, first: its title and site | What is being sent. |
+| Read Later and Add to Favorites (2026-12-09) | Under the link whenever a web link was shared, signed in or not (signed out, after a session ended, banned, with nobody listed): two tiles side by side, the symbol over the name (eyeglasses, star); stacked rows at the accessibility sizes. Off while someone is picked, a send is on its way or waits for Try Again (keeping the page closes the sheet, which would drop them). A tap writes the page for Plain's reading list or favorites; no sign-in. Never for shared text | The two things people keep a page for, from any app, as Safari's share sheet offers them; in the app's own words. |
+| The line under them | Signed out: "Open Plain and sign in to Messages to send this."; the session ended: "Open Plain and sign in again to send this."; banned: "This account can't use Messages."; nobody listed: "Open Plain to load your friends, then share this again." None when there is someone to send to, or when the line above the link already says why | Why there is no one to send to, without taking the sheet from what still works. |
 | Search | With the grid; filters live by name and username, without case or accents ("lucia" finds Lucía); a group by its name or its people's. "No one matches “zz”." while it finds nobody. Its keyboard scrolls the link away (and grows Send in Plain to full height), so the field leads and the faces it finds stay above the keyboard | Past a screenful of faces. |
 | The grid (owner, 2026-12-07) | Accepted conversations, most recent first, as round faces with the name under each (one line cut with "…"; two lines at the accessibility sizes). Three to a phone's row, two at the accessibility sizes, up to six on a wide sheet (`ShareGrid`, from the grid's width). A photo, else the initial on the person's wash; a group with no photo as two of its people overlapping. A tap picks (the accent ring and a check on the face's edge) or unpicks; several picks are separate sends. VoiceOver: the name, then "@handle" or "4 people", and "Selected" | Who it goes to, recognized by face, as in the share sheets people know. |
-| "Add a message…" and Send | Rise from the bottom, above the keyboard, once someone is picked; go when nobody is. While the search field has the keyboard, Send alone. Send's title is the outcome: "Send", "Send to Ana", "Send to 2" (VoiceOver: "Send separately to Ana and Leo") | Nothing to fill in before there is someone to send to. |
+| "Add a message…" and Send | Rise from the bottom, above the keyboard, once someone is picked; go when nobody is. A picked face they would cover scrolls up above them. While the search field has the keyboard, Send alone. Send's title is the outcome: "Send", "Send to Ana", "Send to 2" (VoiceOver: "Send separately to Ana and Leo") | Nothing to fill in before there is someone to send to. |
 | Send, sending (owner, 2026-12-07) | A tap sends from the sheet; Plain never opens. The button keeps its fill and shows "Sending" with the system's activity indicator; it takes no taps, and the picks, the search field and the note are fixed | The wait shows where the tap was. |
 | Send, sent | The same button: a check and "Sent" (`Motion.quick`, one bounce, the `success` haptic), 0.9 s (2 s under VoiceOver), then the sheet closes back to the app it came from | A brief, certain end, as in the share sheets people know. |
 | Try Again and "Send Later from Plain" | After a send that did not go, with the line above the link saying why. Try Again (the main button) only when another try can work: no connection, or a refusal that may pass. "Send Later from Plain" under it (or alone, as the main button, for a request not accepted yet or a key to check): Plain's outbox sends it the next time Plain runs, and the sheet says "Saved. Open Plain to send it." The picks and the note stay, fixed, meanwhile | Never a silent loss; each button only where it can work. |
-| "Open Plain to load your friends, then share this again." | Signed in, nobody in the list Plain left for the extension; no Send, no picker | One sentence, no dead control. Never "No conversations yet": the list may be older than the person's friends (TestFlight 2612070846). |
+| "Open Plain to load your friends, then share this again." | Signed in, nobody in the list Plain left for the extension; no Send, no picker. With a link it is the line under Read Later and Add to Favorites; with shared text, alone in the middle | One sentence, no dead control. Never "No conversations yet": the list may be older than the person's friends (TestFlight 2612070846). |
 | "Plain can send links and text." | The shared item holds neither | — |
-| "Open Plain and sign in to Messages to send this." + Save for Later | Signed out. Save for Later only with something to save | An extension cannot open Plain; the item is kept 7 days and offered once after sign-in. |
-| The outcome with a line | "Saved for later" (a filled mark) or "Saved. Open Plain to send it." (a clock, after Send Later from Plain), alone, for 2.2 s (4.5 s under VoiceOver, so the announcement is heard), then the sheet closes | It never promises a delivery time. |
+| "Open Plain and sign in to Messages to send this." | Signed out with shared text: alone in the middle, Cancel only (text has no place but a chat). With a link: the line under Read Later and Add to Favorites | An extension cannot open Plain. |
+| The outcome with a line | "Added to Reading List" (eyeglasses) or "Added to Favorites" (a filled star), in the accent with one bounce and the `success` haptic, for 1.5 s (4.5 s under VoiceOver); "Saved. Open Plain to send it." (a clock, after Send Later from Plain), for 2.2 s (4.5 s); then the sheet closes | It says where the page went, and never promises a delivery time. |
 | A failed pick's line (above the link) | After a Send that reached only some picks, or none, with the session still on: what failed and why, one line per cause, then who has it ("Sent to Trip."). "No connection. Not sent to Ana."; "Ana hasn't accepted your request yet."; "Plain needs to check a new key before it sends to Ana."; "Couldn't send to Ana from here."; "Couldn't send to Ana: that chat is gone." (the chat left the list); "Couldn't send to Leo. Free up space on your iPhone, then try again." (Leo stays picked). The sent picks are never sent again. When nothing is left to try again and something was sent, the line is the outcome instead (4 s, an unfilled tint) | Each failure in its own words, with what to do; one chat never holds back the others. |
 | A sign-out during Send | The signed-out state above, nothing written | The real cause, not a guess. |
-| "Couldn't save this. Free up space on your iPhone, then try again." + Save for Later | Save for Later failed; nothing of it is left | A failed save never closes the sheet silently. |
+| "Couldn't save this. Try again." | Above the link, after Read Later or Add to Favorites could not write; nothing of it is left. Both stay to try again. "Couldn't save this. Free up space on your iPhone, then try again." only when the system said it is out of space | A failed save never closes the sheet silently, and never blames space it did not lack. |
 
 Signposts: `messages.share.open`, `messages.share.send` (intervals); `messages.share.pick`,
-`messages.share.search`, `messages.share.later` (events).
+`messages.share.search`, `messages.share.later`, `share.save` (events).
 
 ## Messages: the interface (msg-ui lane, 2026-12-05)
 

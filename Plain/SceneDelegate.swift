@@ -64,6 +64,10 @@ final class AppServices {
     /// The windows Messages has met (`connectMessages`), once each.
     let messagesWindows = NSHashTable<BrowserViewController>.weakObjects()
     private lazy var syncHost = AppSyncHost(services: self)
+    /// Read Later and Add to Favorites from the Share extension: nil in a process without the
+    /// App Group (an isolated test run gets its own folder).
+    private let shareSaves = ShareSaveImport.live
+    private var watchingShareSaves = false
 
     /// The database once it is open; every window waits for the same opening. The daily upkeep and
     /// the system sync start once. Nil when it could not open.
@@ -76,6 +80,7 @@ final class AppServices {
             database.scheduleDailyMaintenance()
             self?.startSystemSync(database)
             self?.startCloudSync(database)
+            self?.startShareSaves()
             return database
         }
         opening = task
@@ -128,6 +133,39 @@ final class AppServices {
         Task.detached(priority: .background) {
             try? await Task.sleep(for: FixedChoices.cloudSyncLaunchDelay)
             sync.start()
+        }
+    }
+
+    /// The Share extension's saves go to the store once the database is open, and from then on
+    /// at each return to Plain and as soon as the extension says it wrote one while Plain runs.
+    private func startShareSaves() {
+        guard shareSaves != nil, !watchingShareSaves else { return }
+        watchingShareSaves = true
+        if let name = ShareSaveInbox.notificationName {
+            CFNotificationCenterAddObserver(
+                CFNotificationCenterGetDarwinNotifyCenter(), nil,
+                { _, _, _, _, _ in Task { @MainActor in AppServices.shared.importShareSaves() } },
+                name as CFString, nil, .deliverImmediately
+            )
+        }
+        importShareSaves(after: FixedChoices.shareSaveImportDelay)
+    }
+
+    /// Imports what the Share extension saved into the default profile's database, always
+    /// (docs/decisions.md, "Share sheet: Read Later and Add to Favorites"): the extension cannot
+    /// say which profile, and a fixed one never sends a save to whichever profile a launch or a
+    /// switch happened to have open. Off the main thread; a window that shows favorites reads them
+    /// again when something landed.
+    func importShareSaves(after delay: Duration = .zero) {
+        guard let shareSaves, watchingShareSaves, let opening else { return }
+        Task.detached(priority: .utility) { [weak self] in
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            guard let main = await opening.value else { return }
+            let stored = await shareSaves.run(into: main)
+            guard stored > 0 else { return }
+            await MainActor.run {
+                for browser in self?.browsers.allObjects ?? [] { browser.shareSavesArrived() }
+            }
         }
     }
 
@@ -469,6 +507,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneWillEnterForeground(_ scene: UIScene) {
         // Pushes from iCloud can be late: a return to Plain looks for other devices' changes.
         services.cloudSync?.fetchSoon()
+        // What was kept from another app's share sheet while Plain was away.
+        services.importShareSaves()
         // Locked while away: the locked screen takes the cover's place before the first frame.
         browser?.privateSceneWillEnterForeground()
         guard let leftAt, let browser else { return }

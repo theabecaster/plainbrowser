@@ -1307,3 +1307,51 @@ position, not the local commit, and so does accepting an operator reply (§8.2, 
 leftover lines that let a model draft a report's subject are gone (§9.2, §9.6); a ban cancels a
 pending greeting on the server and the server refuses Plain Team's DM create toward a banned
 account (§7.1); story 7 names every way AutoFill asks.
+
+## 18. Build contract (2026-12-09, the build lane)
+
+The shapes every part builds against. Where this and an earlier section differ, this wins.
+
+**Plain Team's account.** Server: `PLAIN_TEAM_ACCOUNT` (account id). App:
+`FixedChoices.plainTeam(for: server)` gives the account id and its account key per server; both
+are empty until the lead creates the account, and empty means "no Plain Team" (the chat never
+treats anyone as Plain Team). A message's `team` member, a card or an "Abe" byline is honoured
+only when the envelope's verified sender is that account and its account key matches (§6.2).
+
+**Bodies from a person to Plain Team** (new `t` kinds, class `message`, notify `none`, sealed only
+to Plain Team's devices, no copy to the sender's other devices; strict JSON of protocol §9):
+
+| `t` | Members |
+|---|---|
+| `team_report` | `v` 1, `id` (uuid), `subject` (1 to 80), `words` (1 to 2,000), `version` ("1.0"), `build` (int), `ios` ("27.2"), `device` (`phone-small`, `phone-large`, `tablet`), `lang` ("en"), `contact` (bool: true from every build with the card, whose text says he may reply; the bot sends a "fixed" line only when true) |
+| `team_q` | `v` 1, `id` (uuid), `text` (1 to 500), `build` (int), `lang`, `provider` (the id the person agreed to), `epoch` (int), `expires` (unix seconds, sent time + 5) |
+| `team_consent` | `v` 1, `provider`, `card_v` (int), `state` (`yes`, `no`, `off`), `epoch` (int) |
+
+**Messages from Plain Team** are `text` bodies with a `team` member:
+`{"v":1,"by":"assistant"|"owner","kind":"welcome"|"answer"|"reply"|"fixed","place":"<catalog id>","in_reply_to":"<team_q or team_report id>","fixed_in":<build>,"offer":"report"}`;
+every member but `v`, `by` and `kind` optional. `by: owner` shows as "Abe". `offer: report` asks the
+app to show the Send to Abe card (built on the phone from the person's own words) under the
+answer. The text always reads right without the member (older builds ignore it).
+
+**Server.** A queue row kind `team_greet` `{q, at, account_id}` (shaped like `account_deleted`) to
+Plain Team's devices only. `GET /v1/account/status` gains `team_assist`: `on` or `articles`
+(missing means `articles`). `POST /v1/auth/team` `{account_id, device_id, secret}` (secret: 32
+bytes, base64url) answers exactly as the review-code sign-in does. Migrations 0036 and up.
+
+**The help bundle** (`scripts/help-build.sh` → `Plain/Help.bundle/help.json`, and the same file
+per build for the bot as `help-<build>.json`):
+`{"build":<int>,"articles":[{"id","title","keys":{"en":[...],"es":[...]},"place":"<id>"|null,"kind":"howto"|"absent"|"problem"|"privacy"|"about","since":<int>,"answer":{"en","es"},"body":{"en","es"}}],"places":["<id>",...]}`.
+`answer` is the reply shown (≤ 300 characters); `body` the whole article (≤ 1,200).
+
+**Layer 1's decision** (§4.3, the same in Swift and in the reference `scripts/help-eval.py`):
+BM25 (k1 1.2, b 0.75) over title ×2, keys ×3, body ×1; folded case and accents; a trailing "s"
+trimmed on words over 3 letters; stop words out; then the order of §4.3. Thresholds are
+`FixedChoices` values tuned on the eval and mirrored in the script.
+
+**Layer 2's interface (Go, the bot):** `Answer(ctx, Request) (Reply, error)` with
+`Request{Turns []Turn, Articles []Article, Places []string, Lang string}` and
+`Reply{Kind, Text, Place string; Offer string; Usage{In, Out int}}`. `Kind` is one of `answer`,
+`clarify`, `unknown`, `offTopic`, `safety`, `report`, `identity`, `smalltalk` (the eval's kinds;
+`passOn` is `report`). Provider and model are host variables: `PLAIN_TEAM_AI_PROVIDER`
+(`openai`, `anthropic`, `gemini`), `PLAIN_TEAM_AI_MODEL`, `PLAIN_TEAM_AI_KEY`, `PLAIN_TEAM_AI`
+(`on`, `off`).

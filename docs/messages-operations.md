@@ -600,14 +600,19 @@ Commands:
 - `plain-server team backfill [--dry-run] [--account <id>]`: the friendship and a greeting for each
   eligible existing account (active, with keys, not Plain Team, not a review account, not banned, no
   block either way, no DM with Plain Team, never greeted), oldest first, at most 200 a UTC day
-  across runs; each account its own short transaction. `--dry-run` lists and writes nothing;
+  across runs, counted under one lock inside each account's own short transaction, so runs at
+  once never pass it. An account that blocked Plain Team, even before any greeting, is never
+  greeted. `--dry-run` lists and writes nothing;
   `--account` limits it to one. Each run writes an `ops_log` row (`team backfill`).
 
 **Watchdog** (`team_watch`, every 5 minutes, from the server's own data): Plain Team's device holds
 an open event stream in this process (the service runs one replica), its oldest unacknowledged
 queue row is under 15 minutes old, and no greeting is still pending after 2 hours. A failure that
 lasts 15 minutes sends one email to `PLAIN_REPORT_ALERT_EMAIL`, and its end one more; both count
-against the report alerts' 8 a day, and with those used the mail waits for the next run. No
+against the report alerts' 8 a day, and with those used the mail waits for the next run. Every
+alert mail, report or watchdog, takes its place in that budget before it is sent and gives it
+back if the send fails. Each watchdog mail carries a Resend idempotency key per failure, so a
+crash between the send and its record never mails it twice. No
 address: nothing is mailed; `team status` shows the state.
 
 ## 10. Failure handling

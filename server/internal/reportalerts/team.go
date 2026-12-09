@@ -2,6 +2,7 @@ package reportalerts
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -50,7 +51,9 @@ func (s *Service) TeamWatch(problems func(ctx context.Context) ([]string, error)
 				if failing != nil {
 					lasted = now.Sub(*failing)
 				}
-				sent, err := s.sendBudgeted(ctx, TeamClearMessage(s.To, lasted), now)
+				msg := TeamClearMessage(s.To, lasted)
+				msg.IdempotencyKey = teamMailKey("clear", failing, alerted)
+				sent, err := s.sendBudgeted(ctx, msg, now)
 				if err != nil || !sent {
 					return err // the clear mail is tried again next run
 				}
@@ -67,7 +70,9 @@ func (s *Service) TeamWatch(problems func(ctx context.Context) ([]string, error)
 		if alerted != nil || now.Sub(*failing) < TeamFailingFor || s.To == "" {
 			return nil
 		}
-		sent, err := s.sendBudgeted(ctx, TeamAlertMessage(s.To, probs, now.Sub(*failing)), now)
+		msg := TeamAlertMessage(s.To, probs, now.Sub(*failing))
+		msg.IdempotencyKey = teamMailKey("alert", failing, nil)
+		sent, err := s.sendBudgeted(ctx, msg, now)
 		if err != nil || !sent {
 			return err
 		}
@@ -81,16 +86,11 @@ func (s *Service) TeamWatch(problems func(ctx context.Context) ([]string, error)
 // the day's budget is spent.
 func (s *Service) sendBudgeted(ctx context.Context, msg mail.Message, now time.Time) (bool, error) {
 	today := utcDay(now)
-	limit := s.Rules.PerDay
-	if limit <= 0 {
-		limit = 1 << 30
-	}
-	tag, err := s.Pool.Exec(ctx, `UPDATE report_alert_state SET day = $1, day_count = CASE WHEN day = $1 THEN day_count + 1 ELSE 1 END
-		WHERE day IS DISTINCT FROM $1 OR day_count < $2`, today, limit)
+	_, ok, err := s.reserve(ctx, today)
 	if err != nil {
 		return false, err
 	}
-	if tag.RowsAffected() == 0 {
+	if !ok {
 		s.Log.Error("plain team alert waits: the day's alert mails are used", slog.String("kind", "team_watch"))
 		return false, nil
 	}
@@ -99,16 +99,26 @@ func (s *Service) sendBudgeted(ctx context.Context, msg mail.Message, now time.T
 	cancel()
 	if sendErr != nil {
 		s.Log.Error("plain team alert not sent", slog.String("kind", "team_watch"))
-		_, err := s.Pool.Exec(context.WithoutCancel(ctx), `UPDATE report_alert_state SET day_count = day_count - 1 WHERE day = $1 AND day_count > 0`, today)
-		if err != nil {
-			return false, err
-		}
-		return false, sendErr
+		return false, errors.Join(sendErr, s.release(context.WithoutCancel(ctx), today))
 	}
 	return true, nil
 }
 
 func minutes(d time.Duration) int { return int(d / time.Minute) }
+
+// teamMailKey names one failure's alert or clear mail: the same failure
+// always gives the same key.
+func teamMailKey(kind string, failing, alerted *time.Time) string {
+	at := alerted
+	if failing != nil {
+		at = failing
+	}
+	var ms int64
+	if at != nil {
+		ms = at.UnixMilli()
+	}
+	return fmt.Sprintf("plain-team-%s-%d", kind, ms)
+}
 
 // TeamAlertMessage is the watchdog's one email for a failure.
 func TeamAlertMessage(to string, probs []string, lasting time.Duration) mail.Message {

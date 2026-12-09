@@ -804,7 +804,7 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 		return err
 	}
 	// Plain Team never greets a deleted account (team.go).
-	if err := auth.CancelTeamGreeting(ctx, tx, account, now); err != nil {
+	if err := auth.CancelTeamGreeting(ctx, tx, s.team(), account, now); err != nil {
 		return err
 	}
 	// Withdraw what it sent: every envelope row it sent that still sits in

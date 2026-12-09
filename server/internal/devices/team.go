@@ -125,7 +125,9 @@ func (s *Service) teamBundle(ctx context.Context, tx pgx.Tx, conv ids.ID, member
 
 // teamCommitRules refuses, with not_allowed ("Couldn't add"), a group
 // create or add that names Plain Team (§11: the bot never joins groups),
-// and Plain Team's DM create toward a banned account (§7.1.3).
+// and Plain Team's DM create toward a banned account (§7.1.3) or one whose
+// greeting was cancelled (a ban, a block, Delete Account). The person may
+// still open the chat themselves.
 func (s *Service) teamCommitRules(ctx context.Context, tx pgx.Tx, actor ids.ID, k *protocol.Commit, added []ids.ID) error {
 	team := s.team()
 	if team == ids.Nil || k.Op != protocol.OpCreate && k.Op != protocol.OpAdd {
@@ -146,12 +148,12 @@ func (s *Service) teamCommitRules(ctx context.Context, tx pgx.Tx, actor ids.ID, 
 			if m.Account == team {
 				continue
 			}
-			var banned bool
-			if err := tx.QueryRow(ctx, `SELECT banned_at IS NOT NULL FROM accounts WHERE id = $1`, m.Account).Scan(&banned); err != nil &&
-				!errors.Is(err, pgx.ErrNoRows) {
+			var refused bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE id = $1 AND banned_at IS NOT NULL)
+				OR EXISTS (SELECT 1 FROM team_greetings WHERE account_id = $1 AND state = 'cancelled')`, m.Account).Scan(&refused); err != nil {
 				return err
 			}
-			if banned {
+			if refused {
 				return errNotAllowed
 			}
 		}
@@ -159,19 +161,29 @@ func (s *Service) teamCommitRules(ctx context.Context, tx pgx.Tx, actor ids.ID, 
 	return nil
 }
 
-// teamBlock cancels the pending greeting when a block is between Plain
-// Team and someone, either way.
+// teamBlock runs when a block is between Plain Team and someone, either
+// way: the person's pending greeting is cancelled and its queued rows
+// voided, and a person never greeted gets a cancelled row, so neither an
+// unblock nor a backfill ever greets them (a removed or blocked Plain Team
+// is never re-added, §7.4).
 func (s *Service) teamBlock(ctx context.Context, tx pgx.Tx, blocker, blocked ids.ID, now time.Time) error {
 	team := s.team()
+	other := ids.Nil
 	switch team {
 	case ids.Nil:
 		return nil
 	case blocker:
-		return auth.CancelTeamGreeting(ctx, tx, blocked, now)
+		other = blocked
 	case blocked:
-		return auth.CancelTeamGreeting(ctx, tx, blocker, now)
+		other = blocker
+	default:
+		return nil
 	}
-	return nil
+	if _, err := tx.Exec(ctx, `INSERT INTO team_greetings (account_id, state, source, created_at, enqueued_at, cancelled_at)
+		VALUES ($1, 'cancelled', 'block', $2, $2, $2) ON CONFLICT DO NOTHING`, other, now); err != nil {
+		return err
+	}
+	return auth.CancelTeamGreeting(ctx, tx, team, other, now)
 }
 
 // RequeueGreetings is the team_greetings job: a greeting still pending an
@@ -226,7 +238,7 @@ func (s *Service) RequeueGreetings(ctx context.Context) error {
 				return err
 			}
 			if !live {
-				return auth.CancelTeamGreeting(ctx, tx, account, now)
+				return auth.CancelTeamGreeting(ctx, tx, team, account, now)
 			}
 			if err := s.Enqueue(ctx, tx, devs, Row{Kind: "team_greet", At: now, Body: map[string]any{"account_id": account}}); err != nil {
 				return err
@@ -320,6 +332,11 @@ type BackfillResult struct {
 	LeftToday int      // the day's backfill greetings left after the run
 }
 
+// backfillLock is the advisory lock of the backfill's day cap ("plaintbf").
+const backfillLock int64 = 0x706c61696e746266
+
+var errBackfillFull = errors.New("devices: the day's backfill greetings are used")
+
 // ErrNoTeam: PLAIN_TEAM_ACCOUNT is not set, or names no active account.
 var ErrNoTeam = errors.New("PLAIN_TEAM_ACCOUNT is not set or names no active account")
 
@@ -375,6 +392,19 @@ func (s *Service) Backfill(ctx context.Context, only *ids.ID, dryRun bool) (Back
 		err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 			now := s.now()
 			greeted = false
+			// The day's cap, under one lock every backfill transaction takes
+			// first, so runs at once never pass it together.
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, backfillLock); err != nil {
+				return err
+			}
+			var used int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM team_greetings WHERE source = 'backfill' AND created_at >= $1`,
+				now.UTC().Truncate(24*time.Hour)).Scan(&used); err != nil {
+				return err
+			}
+			if used >= BackfillPerDay {
+				return errBackfillFull
+			}
 			// A block's order: both guards (lock 1) and both identities
 			// (lock 3) in id order, then Plain Team's queues (lock 5).
 			pair := []ids.ID{account, team}
@@ -409,6 +439,10 @@ func (s *Service) Backfill(ctx context.Context, only *ids.ID, dryRun bool) (Back
 			greeted, err = s.greet(ctx, tx, account, devs, "backfill", now)
 			return err
 		})
+		if errors.Is(err, errBackfillFull) {
+			left = 0
+			break
+		}
 		if err != nil {
 			return res, err
 		}

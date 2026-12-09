@@ -167,7 +167,7 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID) 
 				return err
 			}
 			// Plain Team never greets a banned account (team.go).
-			if err := CancelTeamGreeting(ctx, tx, id, now); err != nil {
+			if err := CancelTeamGreeting(ctx, tx, s.Cfg.TeamAccount, id, now); err != nil {
 				return err
 			}
 			// Its open streams close (auth §7.3).
@@ -248,7 +248,7 @@ func (s *Service) ApplyBanObject(ctx context.Context, tx pgx.Tx, obj BannedObjec
 			if _, err := tx.Exec(ctx, `DELETE FROM pending_cases WHERE account_id = $1`, obj.AccountID); err != nil {
 				return err
 			}
-			if err := CancelTeamGreeting(ctx, tx, obj.AccountID, now); err != nil {
+			if err := CancelTeamGreeting(ctx, tx, s.Cfg.TeamAccount, obj.AccountID, now); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(ctx, `INSERT INTO sanctions (account_id, kind, rule, at) VALUES ($1, 'ban', $2, $3)`, obj.AccountID, obj.Rule, now); err != nil {

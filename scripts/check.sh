@@ -14,7 +14,8 @@
 #   --host <name>   the test Mac: an alias from PLAIN_BUILD_HOSTS in scripts/local.env (mac1, mac2)
 #                   or its ssh name; default PLAIN_TEST_HOST, else the first test Mac
 #   --base <ref>    compare with this instead of dev
-#   --lint          check PlainUITests/features.json, the Check and Wide plans and quarantine.txt
+#   --lint          check PlainUITests/features.json, the Check and Wide plans and quarantine.txt,
+#                   and Plain Team's help (scripts/help-lint.py)
 #   --status [rev]  whether rev (default HEAD) has a green tier-2 result; scripts/testflight.sh asks
 #
 # The lane (the job's folder on the test Mac) is PLAIN_LANE or this checkout's folder name. Its
@@ -72,6 +73,12 @@ fi
 
 if ! python3 scripts/lib/check_select.py --lint; then
   print -u2 "check.sh: fix PlainUITests/features.json, the plans or quarantine.txt first (docs/testing.md)"
+  exit 2
+fi
+# Plain Team's help (docs/research/team-friend-design.md §5.4): the articles, their quoted control
+# names, nothing internal, and the compiled bundle up to date.
+if ! python3 -I scripts/help-lint.py; then
+  print -u2 "check.sh: fix docs/help first (scripts/help-lint.py; scripts/help-build.sh compiles the bundle)"
   exit 2
 fi
 # Frameworks the app loads on first use, never at launch: an import in any app source links the

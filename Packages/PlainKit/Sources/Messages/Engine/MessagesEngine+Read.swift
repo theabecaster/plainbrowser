@@ -55,16 +55,40 @@ extension MessagesEngine {
         }
     }
 
-    /// Reads and publishes every list. One read transaction; called after any change.
+    /// Reads and publishes every list; called after any change. When it returns, lists read
+    /// after the call was made have gone out (or could not be read).
+    ///
+    /// One at a time. A read suspends, and so does the work between a read and its lists going
+    /// out, so two calls that ran side by side could send the older read last: a photo just
+    /// fetched, or a name just changed, stayed unseen until the next change (the cause of the
+    /// profile photo tests' timeouts under load). Numbering the calls does not fix that, since
+    /// which data a call holds depends on when its read runs, not on when the call began. So a
+    /// call made while one runs only asks for another round and waits for it: a read always
+    /// starts after the last call, and what goes out last is never older than the last call.
+    /// A round that could not read sends nothing and does not swallow the call that waits: the
+    /// next round still runs.
     func publishAll() async {
+        if publishing {
+            publishAgain = true
+            await withCheckedContinuation { publishWaiters.append($0) }
+            return
+        }
+        publishing = true
+        repeat {
+            publishAgain = false
+            // Whoever asked before this round's read is served by it.
+            let served = publishWaiters
+            publishWaiters = []
+            await publishOnce()
+            for waiter in served { waiter.resume() }
+        } while publishAgain
+        publishing = false
+    }
+
+    /// One round of `publishAll`: one read transaction, then its lists.
+    private func publishOnce() async {
         guard let store, let own else { return }
-        // Two of these can overlap (this suspends between its read and its lists going out).
-        // The one that began later read the store later, so an earlier one's lists never go
-        // out after its lists did: an older list landing last left a photo just fetched, or a
-        // name just changed, unseen until the next change (the cause of the profile photo
-        // tests' timeouts under load). A later one that could not read sends nothing and
-        // holds nothing back.
-        let turn = publishOrder.begin()
+        if let hook = publishHook, await hook(.beforeRead) == false { return }
         let me = own.account.uuidString
         let attachments = attachmentsFolder()
         struct Lists: Sendable {
@@ -270,13 +294,14 @@ extension MessagesEngine {
             return out
         }
         guard let lists else { return }
+        if let hook = publishHook { _ = await hook(.afterRead) }
         // A waiting key change has its Accept row wherever it is shown (cheap: only while one waits).
         await reconcileKeyNotices(lists.keyRowMissing)
         // The extension's snapshot first: once the list says a chat hides more and its delivered
         // rows go, a push the extension starts reads that already (Codex code round 6).
         await writeTrustSnapshotIfNeeded()
         // Signed out meanwhile: nothing of that account goes out.
-        guard self.store === store, self.own?.account == own.account, publishOrder.take(turn) else { return }
+        guard self.store === store, self.own?.account == own.account else { return }
         emit(.conversations(lists.conversations))
         emit(.requests(lists.requests))
         emit(.friends(lists.friends))

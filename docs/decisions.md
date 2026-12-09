@@ -13522,3 +13522,41 @@ Plain runs) and `ShareSheetTests`.
 - **What a person at a large text size has:** the reader, which follows Dynamic Type; the page
   sheet's Zoom row and ⌘+ / ⌘−, remembered per site; pinch zoom (WebKit). Revisit if WebKit ships
   a public text zoom.
+
+## Large Content Viewer: every fixed-size glyph in the chrome (2026-12-09, shell-fixes)
+
+- **Asked:** the feature-gap audit, section 2: no bar button set `showsLargeContentViewer`
+  (it defaults to NO), so a long press at the accessibility text sizes showed nothing on Back,
+  Forward, Messages, Tabs, New Tab or More, on the phone bar and the top bar. The pill's Reload,
+  Page Appearance and Copy Link, and the close buttons of the strip, cards and side pane, had
+  none either.
+- **Chosen:** every glyph that keeps its size at every text size shows the viewer, with its name
+  and its current symbol (`DesignSystem/LargeContent.swift`, one helper for all of them): the bar's
+  six buttons and the sidebar toggle (Show Sidebar, Hide Sidebar or Tabs, as it reads); the pill's
+  Reload or Stop, Page Appearance (its moon, sun or slashed circle), Messages and Site Comments;
+  the field's Copy Link (Copied while it says so), Dictate or Stop Dictation, and Browse; the side
+  pane's Hide Side Pane and Show Page or Full Width. The bar keeps its one interaction on the row;
+  each other control carries its own. UIKit turns the viewer on only at the accessibility sizes.
+- **Apple's behavior, unchanged:** lifting on the glyph acts as a tap (More opens), sliding off
+  lets go without acting (Messages).
+- **Where a glyph also has a long-press menu (Back, Forward, Tabs, New Tab, Reload): the viewer
+  first, then the menu.** The `UILargeContentViewerInteraction` header asks for this ("so that a
+  user can read text in the large content viewer first"). UIKit already orders it so for a
+  button's menu: on the iPhone 17 simulator at the largest size, the viewer shows at once and the
+  menu opens about a second into the hold, with the viewer gone (screen captures every half
+  second, `build/shell-fixes-proof/large-content/`). Nothing in Plain changes that timing.
+  `LargeContentViewerTests` (UI) holds each one and checks the menu opens and nothing acts by
+  mistake.
+- **Page Appearance's hold is its own:** the pill's long press (the page sheet, on wide windows)
+  now skips that glyph as it skips Reload, Messages and Site Comments, so the viewer is not drawn
+  over a sheet opening under it.
+- **No viewer on a card's or the strip's close button.** A hold there belongs to the tab: its
+  context menu (Copy Link, Share, Close Tab) whose words grow with the text size. With the viewer
+  on the card's ×, a 2.5 s hold showed neither the viewer nor the menu, and lifting closed the
+  tab (captured, `card-close-before-decision/`). The tab's menu wins; `LargeContentViewerTests`
+  checks it still opens from the ×. The strip's × also follows the text size (caption2), which
+  the viewer is not for.
+- **Not given the viewer:** the address text (it grows to the pill's cap and a hold on the pill
+  is the page sheet's), the gallery's profile button (its name is text that grows with the
+  gallery bar, and a tap opens its menu of profiles).
+- **Not checked:** the Duo's system vertical bar (no Duo while this landed).

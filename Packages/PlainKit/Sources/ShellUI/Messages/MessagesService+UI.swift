@@ -136,6 +136,10 @@ final class MessagesServiceModel: MessagesUIModel {
 
     var joinAvailable: Bool { service.joinAvailability != .none }
     var pendingJoinIsPad: Bool? { service.account.isReady ? service.pendingJoins.first?.isPad : nil }
+    var setupProblemIsOffline: Bool? { service.setupProblem.map { $0 == .offline } }
+    func refreshJoins() {
+        if service.account.isReady { service.refreshLiveJoins() } else { service.refreshJoinAvailability() }
+    }
 
     /// Whether this phone has a network at all, for the line above (`MessagesNetwork`).
     @ObservationIgnored private let network = MessagesNetwork()

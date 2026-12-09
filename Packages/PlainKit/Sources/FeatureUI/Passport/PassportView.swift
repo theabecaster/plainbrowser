@@ -145,9 +145,11 @@ private struct ScannerPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         if isCompact {
-            content.fullScreenCover(isPresented: $coordinator.showsScanner) { PassportScannerView(coordinator: coordinator) }
+            content.fullScreenCover(isPresented: $coordinator.showsScanner, onDismiss: { coordinator.scannerDismissed() }) {
+                PassportScannerView(coordinator: coordinator)
+            }
         } else {
-            content.sheet(isPresented: $coordinator.showsScanner) {
+            content.sheet(isPresented: $coordinator.showsScanner, onDismiss: { coordinator.scannerDismissed() }) {
                 PassportScannerView(coordinator: coordinator).presentationSizing(.form)
             }
         }
@@ -372,7 +374,7 @@ struct PassportHomeView: View {
             guard !Task.isCancelled else { return }
             home.showStartFreshIfWanted(othersAsk: confirming != nil)
         }
-        .onChange(of: home.setup) { _, setup in if setup != .keyMissing { home.startFreshSettled() } }
+        .onChange(of: home.setup) { _, setup in if setup != .keyMissing, setup != .tooManyDevices { home.startFreshSettled() } }
         .confirmationDialog(
             MessagesWording.startFreshTitle(isPad: isPad), isPresented: Bindable(home).asksStartFresh, titleVisibility: .visible
         ) {
@@ -460,7 +462,7 @@ struct PassportHomeView: View {
         PassportSetupStatus(setup: setup, problem: service.setupProblem)
             .accessibilityIdentifier(Self.setupIdentifier(setup))
             .listRowSeparator(setup == .keyMissing || setup == .tooManyDevices ? .hidden : .automatic, edges: .bottom)
-            .onAppear { if setup == .keyMissing { service.refreshJoinAvailability() } }
+            .task(id: setup) { if setup == .keyMissing || setup == .tooManyDevices { service.refreshJoinAvailability() } }
         // The buttons wait while setup cannot reach the server; it resumes by itself.
         let stalled = service.setupProblem != nil
         switch setup {
@@ -505,6 +507,7 @@ struct PassportHomeView: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(Style.accent)
+        .opacity(home.isSettingUpAgain || home.leaving != nil || stalled ? 0.4 : 1)
         .accessibilityIdentifier("passportStartFresh")
         .disabled(home.isSettingUpAgain || home.leaving != nil || stalled)
         .listRowSeparator(.hidden, edges: .all)

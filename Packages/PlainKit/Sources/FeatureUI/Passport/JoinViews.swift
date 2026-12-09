@@ -76,49 +76,65 @@ import SwiftUI
 import UIKit
 
 /// The new device's code (§4.2): Cancel, the title, the code, one line. The code is live while
-/// the screen shows; it changes by a crossfade only. Leaving the screen ends it.
+/// the screen shows; it changes by a crossfade only. Leaving the screen ends it; so does the
+/// sign-in ending or Messages becoming ready.
 struct JoinCodeView: View {
     let service: any PassportService
     let onDone: () -> Void
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
-    @State private var image: UIImage?
+    /// The last rendered code and the generation it belongs to: a new code shows only once its
+    /// picture is ready, then crossfades in.
+    @State private var rendered: (generation: Int, image: UIImage)?
+    @State private var closed = false
 
     private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    private var isBringing: Bool { service.joinCode == .bringing }
 
     var body: some View {
         NavigationStack {
             GeometryReader { proxy in
-                let side = min(proxy.size.width - 2 * Spacing.l, proxy.size.height * 0.5, 320)
-                VStack(spacing: Spacing.l) {
-                    Spacer(minLength: Spacing.m)
-                    Text(JoinWording.scanThisCode)
-                        .font(.title2.weight(.semibold))
-                        .foregroundStyle(Style.ink)
-                        .multilineTextAlignment(.center)
-                        .accessibilityAddTraits(.isHeader)
-                    codeArea(side: side)
-                    Text(line)
-                        .font(.body)
-                        .foregroundStyle(Style.inkSecondary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: 360)
-                        .contentTransition(.opacity)
-                        .accessibilityIdentifier("joinCodeLine")
-                    Spacer(minLength: Spacing.m)
+                let side = max(0, min(proxy.size.width - 2 * Spacing.l, proxy.size.height * 0.5, 320))
+                ScrollView {
+                    VStack(spacing: Spacing.l) {
+                        Text(isBringing ? JoinWording.bringing : JoinWording.scanThisCode)
+                            .font(.title2.weight(.semibold))
+                            .foregroundStyle(Style.ink)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .contentTransition(.opacity)
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("joinCodeTitle")
+                        codeArea(side: max(side, 160))
+                        if let line {
+                            Text(line)
+                                .font(.body)
+                                .foregroundStyle(Style.inkSecondary)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: 360)
+                                .contentTransition(.opacity)
+                                .accessibilityIdentifier("joinCodeLine")
+                        }
+                    }
+                    .padding(.horizontal, Spacing.l)
+                    .padding(.vertical, Spacing.xl)
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                    .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: phaseKey)
                 }
-                .padding(.horizontal, Spacing.l)
-                .frame(width: proxy.size.width, height: proxy.size.height)
-                .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: phaseKey)
+                .scrollBounceBehavior(.basedOnSize)
             }
             .paperSheet()
             .sheetTitle("", leading: {
-                Button(JoinWording.cancel) { close() }
-                    .accessibilityIdentifier("joinCodeCancel")
+                // Once the key is here, setting up finishes by itself: nothing to cancel.
+                if !isBringing {
+                    Button(JoinWording.cancel) { close() }
+                        .accessibilityIdentifier("joinCodeCancel")
+                }
             }, trailing: { EmptyView() })
         }
+        .interactiveDismissDisabled(isBringing)
         .onAppear {
             Signposts.signposter.emitEvent(Signposts.joinOpen)
             service.startJoinCode(isPad: isPad)
@@ -132,10 +148,15 @@ struct JoinCodeView: View {
             // Leaving Plain ends the code; a return shows the card again.
             if phase == .background { close() }
         }
-        .onChange(of: service.account.isReady) { _, ready in if ready { close() } }
+        // Ready, signed out, the sign-in ended or banned: the code has nothing left to do.
+        .onChange(of: isSettingUp, initial: true) { _, settingUp in if !settingUp { close() } }
     }
 
+    private var isSettingUp: Bool { if case .settingUp = service.account { true } else { false } }
+
     private func close() {
+        guard !closed else { return }
+        closed = true
         UIApplication.shared.isIdleTimerDisabled = false
         onDone()
     }
@@ -143,59 +164,22 @@ struct JoinCodeView: View {
     /// Which content shows, for the crossfade: the code, its replacement, or a state.
     private var phaseKey: String {
         switch service.joinCode {
-        case .code(_, let generation, _): "code\(generation)"
+        case .code: "code\(rendered?.generation ?? 0)"
         case .bringing: "bringing"
-        default: "wait"
+        case .offline, .unreachable, .tooManyCodes: "wait\(rendered?.generation ?? 0)"
+        default: "start"
         }
     }
 
-    private var line: String {
+    private var line: String? {
         switch service.joinCode {
-        case .offline: return JoinWording.offline
-        case .unreachable: return JoinWording.unreachable
-        case .tooManyCodes: return JoinWording.tooManyCodes
-        case .code(_, _, true): return JoinWording.codeFailed
-        case .bringing: return ""
-        default:
-            return service.joinAvailability == .update ? JoinWording.codeLineUpdate : JoinWording.codeLine
+        case .offline: JoinWording.offline
+        case .unreachable: JoinWording.unreachable
+        case .tooManyCodes: JoinWording.tooManyCodes
+        case .code(_, _, true): JoinWording.codeFailed
+        case .bringing: nil
+        default: service.joinAvailability == .update ? JoinWording.codeLineUpdate : JoinWording.codeLine
         }
-    }
-
-    @ViewBuilder private func codeArea(side: CGFloat) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: PassportCardMetrics.radius, style: .continuous)
-                .fill(Color(uiColor: BrandArt.paperField))
-            switch service.joinCode {
-            case .bringing:
-                VStack(spacing: Spacing.m) {
-                    ProgressView()
-                    Text(JoinWording.bringing).font(.headline).foregroundStyle(Style.ink)
-                }
-                .transition(.opacity)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("joinBringing")
-            case .code(let text, let generation, _):
-                Group {
-                    if let image {
-                        Image(uiImage: image).interpolation(.none)
-                            .opacity(isDimmed ? 0.35 : 1)
-                    } else {
-                        ProgressView()
-                    }
-                }
-                .id(generation)
-                .transition(.opacity)
-                .task(id: text) { await render(text, side: side) }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(JoinWording.codeSpoken)
-                .accessibilityHint(service.joinAvailability == .update ? JoinWording.codeLineUpdate : JoinWording.codeLine)
-                .accessibilityIdentifier("joinCode")
-            default:
-                ProgressView().transition(.opacity)
-            }
-        }
-        .frame(width: side, height: side)
-        .environment(\.colorScheme, .light)
     }
 
     private var isDimmed: Bool {
@@ -205,13 +189,57 @@ struct JoinCodeView: View {
         }
     }
 
-    private func render(_ text: String, side: CGFloat) async {
-        let pixels = Int((side * displayScale).rounded(.down))
+    @ViewBuilder private func codeArea(side: CGFloat) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: PassportCardMetrics.radius, style: .continuous)
+                .fill(Color(uiColor: BrandArt.paperField))
+            if isBringing {
+                ProgressView()
+                    .transition(.opacity)
+                    .accessibilityLabel(JoinWording.bringing)
+                    .accessibilityIdentifier("joinBringing")
+            } else if let rendered {
+                Image(uiImage: rendered.image)
+                    .resizable()
+                    .interpolation(.none)
+                    .scaledToFit()
+                    .padding(Spacing.s)
+                    // While it waits (offline, a limit) the last code stays, quiet.
+                    .opacity(isDimmed ? 0.3 : 1)
+                    .id(rendered.generation)
+                    .transition(.opacity)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(JoinWording.codeSpoken)
+                    .accessibilityIdentifier("joinCode")
+            } else {
+                ProgressView().transition(.opacity)
+            }
+        }
+        .frame(width: side, height: side)
+        .environment(\.colorScheme, .light)
+        .task(id: renderKey(side: side)) {
+            guard case .code(let text, let generation, _) = service.joinCode, rendered?.generation != generation || renderedSide != side
+            else { return }
+            await render(text, generation: generation, side: side)
+        }
+    }
+
+    @State private var renderedSide: CGFloat = 0
+
+    private func renderKey(side: CGFloat) -> String {
+        if case .code(_, let generation, _) = service.joinCode { return "\(generation)-\(Int(side))" }
+        return "none-\(Int(side))"
+    }
+
+    private func render(_ text: String, generation: Int, side: CGFloat) async {
+        let pixels = Int(((side - 2 * Spacing.s) * displayScale).rounded(.down))
+        guard pixels > 0 else { return }
         let scale = displayScale
         // Off the main thread (the main thread is for UI only).
-        let rendered = await Task.detached(priority: .userInitiated) { PassportQR.render(text, sidePixels: pixels) }.value
-        guard !Task.isCancelled, let rendered else { return }
-        image = UIImage(cgImage: rendered.image, scale: scale, orientation: .up)
+        let result = await Task.detached(priority: .userInitiated) { PassportQR.render(text, sidePixels: pixels) }.value
+        guard !Task.isCancelled, let result else { return }
+        rendered = (generation, UIImage(cgImage: result.image, scale: scale, orientation: .up))
+        renderedSide = side
     }
 }
 
@@ -225,6 +253,8 @@ struct JoinAllowSheet: Identifiable {
 /// not finished. A refusal is one line with OK.
 struct JoinAllowView: View {
     enum Phase: Equatable {
+        /// The scanned code is being checked with the server.
+        case checking(String)
         case ask(JoinRequest)
         case sending(JoinRequest)
         case done(isPad: Bool)
@@ -237,22 +267,39 @@ struct JoinAllowView: View {
     let onDone: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var height: CGFloat = 300
+    @State private var isAuthorizing = false
+    @State private var work: Task<Void, Never>?
 
     var body: some View {
-        VStack(spacing: Spacing.m) {
-            content
+        ScrollView {
+            VStack(spacing: Spacing.m) {
+                content
+            }
+            .padding(Spacing.l)
+            .frame(maxWidth: .infinity)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         }
-        .padding(Spacing.l)
-        .frame(maxWidth: .infinity)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        .scrollBounceBehavior(.basedOnSize)
         .paperSheet()
-        .presentationDetents([.height(height)])
+        .presentationDetents([.height(height), .large])
         .interactiveDismissDisabled(isSending)
         .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: phase)
+        .task {
+            // A code just scanned: checked here, with the sheet already up.
+            guard case .checking(let text) = phase else { return }
+            do throws(JoinRefusal) {
+                phase = .ask(try await service.inspectJoin(text: text))
+            } catch {
+                phase = .refused(error)
+            }
+        }
+        .onDisappear { work?.cancel() }
         .onChange(of: phase) { _, new in
             // The result ends a wait the person watched (ui-motion §4.5).
             switch new {
-            case .done: Haptic.success.play()
+            case .done(let isPad):
+                Haptic.success.play()
+                AccessibilityNotification.Announcement(JoinWording.done(isPad: isPad)).post()
             case .notFinished, .refused: Haptic.failed.play()
             default: break
             }
@@ -263,14 +310,19 @@ struct JoinAllowView: View {
 
     @ViewBuilder private var content: some View {
         switch phase {
+        case .checking:
+            ProgressView().frame(minHeight: 120)
         case .ask(let request):
             title(JoinWording.allowTitle(isPad: request.isPad))
             Text(JoinWording.allowLine).font(.body).foregroundStyle(Style.inkSecondary).multilineTextAlignment(.center)
-            Button { Task { await allow(request) } } label: { PassportButtonLabel(title: JoinWording.allow) }
+                .fixedSize(horizontal: false, vertical: true)
+            Button { start(request) } label: { PassportButtonLabel(title: JoinWording.allow, isBusy: isAuthorizing) }
                 .passportMainButton()
+                .disabled(isAuthorizing)
                 .accessibilityIdentifier("joinAllow")
             Button(JoinWording.cancel) { onDone() }
                 .font(.body).foregroundStyle(Style.ink).frame(minHeight: 44)
+                .disabled(isAuthorizing)
                 .accessibilityIdentifier("joinAllowCancel")
         case .sending(let request):
             ProgressView()
@@ -301,21 +353,34 @@ struct JoinAllowView: View {
             .accessibilityIdentifier("joinAllowOK")
     }
 
+    private func start(_ request: JoinRequest) {
+        guard !isAuthorizing, work == nil else { return }
+        isAuthorizing = true
+        work = Task { await allow(request) }
+    }
+
     private func allow(_ request: JoinRequest) async {
-        guard await Self.confirmOwner() else { return }
+        let confirmed = await Self.confirmOwner()
+        isAuthorizing = false
+        guard confirmed, !Task.isCancelled else {
+            work = nil
+            return
+        }
         phase = .sending(request)
         do throws(JoinRefusal) {
             let outcome = try await service.allowJoin(request)
+            guard !Task.isCancelled else { return }
             switch outcome {
             case .done:
                 phase = .done(isPad: request.isPad)
-                try? await Task.sleep(for: .seconds(1))
-                onDone()
+                // Long enough to read; VoiceOver hears it whole first.
+                try? await Task.sleep(for: .seconds(UIAccessibility.isVoiceOverRunning ? 3 : 1.2))
+                if !Task.isCancelled, case .done = phase { onDone() }
             case .notFinished:
                 phase = .notFinished(isPad: request.isPad)
             }
         } catch {
-            phase = .refused(error)
+            if !Task.isCancelled { phase = .refused(error) }
         }
     }
 

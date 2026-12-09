@@ -514,6 +514,8 @@ public final class PassportFlow {
     /// The sheet is closing: whatever plays fades.
     public func closing() {
         isClosed = true
+        // A code alert still waiting is answered with Cancel: nothing waits on a screen that left.
+        if introAsksCode || introCodeAnswer != nil { answerIntroCode(nil) }
         // A name typed on the profile is the account's (the engine keeps it until the keys
         // exist). Left empty on the name step: Not Now, not asked again.
         if stage == .handle || stage == .name, busy == nil {

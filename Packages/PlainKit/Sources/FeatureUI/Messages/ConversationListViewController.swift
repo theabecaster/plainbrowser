@@ -294,6 +294,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        model.refreshJoins()
         header.crossfade(with: transitionCoordinator, appearing: true)
     }
 
@@ -399,6 +400,10 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         }
 
         emptyState.onAction = { [weak self] in self?.host?.listAddFriend() }
+        emptyState.onScanJoinCode = { [weak self] in
+            Signposts.signposter.emitEvent(Signposts.joinOpen, "emptyList")
+            self?.host?.listScanJoinCode()
+        }
         emptyState.onStartFresh = { [weak self] in
             Signposts.signposter.emitEvent(Signposts.messagesSetupBanner, "startFresh")
             self?.host?.listStartFresh()
@@ -490,7 +495,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         let isEmpty = all.isEmpty && requestCount == 0
         emptyState.isHidden = !isEmpty
         emptyState.showsAction = host?.listCanAddFriend ?? false
-        emptyState.show(setup: setup, joinAvailable: joinAvailable)
+        emptyState.show(setup: setup, joinAvailable: joinAvailable, problemIsOffline: model.setupProblemIsOffline, scanIsPad: pendingJoinIsPad)
         collectionView.isHidden = isEmpty
         if !isEmpty {
             snapshot.appendItems([.search])
@@ -534,7 +539,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         case .requests: host?.listShowRequests()
         case .setup: showSetup()
         case .joinScan:
-            Signposts.signposter.emitEvent(Signposts.joinScanned, "row")
+            Signposts.signposter.emitEvent(Signposts.joinOpen, "row")
             host?.listScanJoinCode()
         default: break
         }
@@ -1121,9 +1126,13 @@ final class ListEmptyView: UIView {
     var onSetupAction: () -> Void = {}
     /// Start Fresh as the plain choice under Use Another Device (key-recovery-design §2).
     var onStartFresh: () -> Void = {}
+    /// An empty list on a signed-in device while another shows a code: the scanner.
+    var onScanJoinCode: () -> Void = {}
     private let button = UIButton(type: .system)
     private let secondary = UIButton(type: .system)
     private var joinAvailable = false
+    private var problemIsOffline: Bool?
+    private var scanIsPad: Bool?
     private let symbol = UIImageView(image: UIImage(systemName: "bubble.left.and.bubble.right"))
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let title = UILabel()
@@ -1172,7 +1181,7 @@ final class ListEmptyView: UIView {
         button.accessibilityIdentifier = "messages.addFriend"
         button.addAction(UIAction { [weak self] _ in
             guard let self else { return }
-            if self.setup != nil { self.onSetupAction() } else { self.onAction() }
+            if self.setup != nil { self.onSetupAction() } else if self.scanIsPad != nil { self.onScanJoinCode() } else { self.onAction() }
         }, for: .primaryActionTriggered)
         var plain = UIButton.Configuration.plain()
         plain.title = MessagesWording.startFresh
@@ -1206,11 +1215,15 @@ final class ListEmptyView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     /// The setup's words in place of the empty list's, or the empty list again (nil).
-    func show(setup: ChatSetup?, joinAvailable: Bool = false) {
-        guard setup != self.setup || joinAvailable != self.joinAvailable else { return }
-        let announce = setup != nil && setup != self.setup
+    func show(setup: ChatSetup?, joinAvailable: Bool = false, problemIsOffline: Bool? = nil, scanIsPad: Bool? = nil) {
+        guard setup != self.setup || joinAvailable != self.joinAvailable || problemIsOffline != self.problemIsOffline
+            || scanIsPad != self.scanIsPad
+        else { return }
+        let announce = (setup != nil && setup != self.setup) || joinAvailable != self.joinAvailable || problemIsOffline != self.problemIsOffline
         self.setup = setup
         self.joinAvailable = joinAvailable
+        self.problemIsOffline = problemIsOffline
+        self.scanIsPad = scanIsPad
         // A wait turns the spinner, and so does the ask of a phone without the account key: it
         // is still looking for the key while it offers Start Fresh.
         let busy = setup == .publishing || setup == .waitingForKey || setup == .keyMissing
@@ -1220,7 +1233,8 @@ final class ListEmptyView: UIView {
         if busy { spinner.startAnimating() } else { spinner.stopAnimating() }
         title.isHidden = setup == nil
         title.text = setup.map(MessagesWording.setupTitle)
-        label.text = setup == nil ? MessagesWording.emptyList : setup.flatMap(MessagesWording.setupDetail)
+        let problem = problemIsOffline.map { $0 ? JoinWording.offline : JoinWording.unreachable }
+        label.text = setup == nil ? MessagesWording.emptyList : problem ?? setup.flatMap(MessagesWording.setupDetail)
         label.isHidden = label.text == nil
         label.accessibilityIdentifier = setup == nil ? "messages.empty" : "messages.setup"
         layoutButton()
@@ -1240,8 +1254,19 @@ final class ListEmptyView: UIView {
             button.accessibilityIdentifier = scan ? "messages.setup.useAnotherDevice"
                 : setup == .keyMissing ? "messages.setup.startFresh" : "messages.setup.options"
             secondary.isHidden = !scan
+            // Setup cannot reach the server: the buttons wait (it resumes by itself).
+            let stalled = problemIsOffline != nil
+            button.isEnabled = !stalled
+            secondary.isEnabled = !stalled
+        } else if let scanIsPad {
+            secondary.isHidden = true
+            button.isHidden = false
+            button.isEnabled = true
+            button.configuration?.title = JoinWording.scanRow(isPad: scanIsPad)
+            button.accessibilityIdentifier = "messages.joinScan"
         } else {
             secondary.isHidden = true
+            button.isEnabled = true
             button.isHidden = !showsAction
             button.configuration?.title = MessagesWording.addFriend
             button.accessibilityIdentifier = "messages.addFriend"

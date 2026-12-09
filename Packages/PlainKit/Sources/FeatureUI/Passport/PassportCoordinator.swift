@@ -192,6 +192,7 @@ public final class PassportCoordinator {
     /// device's question after a scan.
     var showsJoinCode = false
     var joinAllow: JoinAllowSheet?
+    @ObservationIgnored private var pendingJoinText: String?
     var entry: PassportEntry?
     var toast: PassportToast?
     var notifications = PassportNotifications.State.on
@@ -252,6 +253,8 @@ public final class PassportCoordinator {
     public func showJoinCode() {
         root = .home
         path = []
+        showsMyCode = false
+        joinAllow = nil
         showsJoinCode = true
     }
 
@@ -262,18 +265,21 @@ public final class PassportCoordinator {
         scanTapped()
     }
 
-    /// A join code came to the scanner: the scanner closes and the question opens, or why not.
+    /// A join code came to the scanner: the scanner closes, and once it has, the question opens
+    /// (it checks the code itself, with the sheet up). Later frames of the same code do nothing.
     func scannedJoin(_ text: String) {
+        guard pendingJoinText == nil, joinAllow == nil else { return }
         Signposts.signposter.emitEvent(Signposts.joinScanned)
+        pendingJoinText = text
         showsScanner = false
-        Task {
-            do throws(JoinRefusal) {
-                let request = try await service.inspectJoin(text: text)
-                joinAllow = JoinAllowSheet(phase: .ask(request))
-            } catch {
-                joinAllow = JoinAllowSheet(phase: .refused(error))
-            }
-        }
+    }
+
+    /// The scanner went away: a code it read opens its question now (a sheet asked for while
+    /// the scanner is still leaving would be dropped).
+    func scannerDismissed() {
+        guard let text = pendingJoinText else { return }
+        pendingJoinText = nil
+        joinAllow = JoinAllowSheet(phase: .checking(text))
     }
 
     public func open(_ route: PassportRoute) {

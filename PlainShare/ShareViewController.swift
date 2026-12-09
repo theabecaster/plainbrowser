@@ -31,6 +31,8 @@ import UniformTypeIdentifiers
 /// (`ShareSaveInbox`) that Plain puts in its reading list or favorites.
 final class ShareViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UISearchBarDelegate, UITextFieldDelegate {
     private enum Phase: Equatable { case loading, signedOut, ended(MessagesSessionFile.Ended), ready, done }
+    /// Signed in and setting Messages up (the app's mark): the signed-out line says to finish.
+    private var isSettingUp = false
 
     /// The App Group and the shared Keychain; nil when the extension is not signed with them, which
     /// shows as signed out. A test sets it, with `input`, before the view loads.
@@ -761,7 +763,10 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         preview.show(content)
         // The snapshot is read and verified off the main thread.
         let source = source
-        let state = await Task.detached(priority: .userInitiated) { source?.state() ?? .signedOut }.value
+        let (state, settingUp) = await Task.detached(priority: .userInitiated) {
+            (source?.state() ?? .signedOut, Self.readSettingUp())
+        }.value
+        isSettingUp = settingUp
         switch state {
         case .signedOut:
             phase = .signedOut
@@ -797,7 +802,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     /// picker, or when the line above the link already says it.
     private var hintLine: (text: String, symbol: String)? {
         switch phase {
-        case .signedOut: (Self.isSettingUp ? Self.settingUpLine : Self.signedOutLine, Glyph.passport.rawValue)
+        case .signedOut: (isSettingUp ? Self.settingUpLine : Self.signedOutLine, Glyph.passport.rawValue)
         case .ended(.signInAgain): (Self.signInAgain, Self.signInAgainSymbol)
         case .ended(.banned): (ShareSession.bannedLine, Glyph.block.rawValue)
         case .ready where targets.isEmpty && notice.isHidden: (Self.noOneYet, Glyph.messages.rawValue)
@@ -894,7 +899,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             status.show(.init(symbol: Glyph.copyLink.rawValue, text: "Plain can send links and text.", action: nil))
         case .signedOut:
             // Shared text: nothing to keep it in, only a chat.
-            status.show(.init(symbol: Glyph.passport.rawValue, text: Self.isSettingUp ? Self.settingUpLine : Self.signedOutLine, action: nil))
+            status.show(.init(symbol: Glyph.passport.rawValue, text: isSettingUp ? Self.settingUpLine : Self.signedOutLine, action: nil))
         case .ended(.signInAgain):
             // The session ended on the server: Plain's Passport has Sign In Again.
             status.show(.init(symbol: Self.signInAgainSymbol, text: Self.signInAgain, action: nil))
@@ -1334,8 +1339,9 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     static let signedOutLine = "Sign in to Messages in Plain to send."
     /// Signed in, Messages still setting up on this phone (key-recovery-design §3, J19).
     static let settingUpLine = "Finish setting up Messages in Plain."
-    /// Plain leaves this mark while the phone is signed in and setting up.
-    static var isSettingUp: Bool {
+    /// Plain leaves this mark while the phone is signed in and setting up. Read off the main
+    /// thread, with the session.
+    nonisolated static func readSettingUp() -> Bool {
         guard let files = MessagesSharedEnvironment.current()?.files else { return false }
         return FileManager.default.fileExists(atPath: files.settingUp.path)
     }

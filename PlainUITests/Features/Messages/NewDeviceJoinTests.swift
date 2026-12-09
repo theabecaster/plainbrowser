@@ -41,21 +41,26 @@ final class NewDeviceJoinTests: XCTestCase {
         app.terminate()
     }
 
-    /// The scan lands: "Bringing your messages", then the code closes and the card is gone.
+    /// The scan lands: "Bringing your messages" (no Cancel), then the sheet closes and the card
+    /// is gone.
     func testTheScanLandsAndMessagesIsReady() throws {
         let app = launchPassport("join-lands")
-        XCTAssertTrue(app.descendants(matching: .any)["joinCode"].firstMatch.waitFor(timeout: 10), "no code")
+        XCTAssertTrue(app.images["joinCode"].firstMatch.waitFor(timeout: 10), "no code picture")
         XCTAssertTrue(app.descendants(matching: .any)["joinBringing"].firstMatch.waitFor(timeout: 10), "no Bringing your messages")
-        XCTAssertTrue(app.descendants(matching: .any)["joinCode"].firstMatch.waitForNonExistence(timeout: 10), "the code stayed")
+        XCTAssertFalse(app.buttons["joinCodeCancel"].firstMatch.exists, "Cancel while the key is set up")
+        XCTAssertTrue(app.descendants(matching: .any)["joinCodeTitle"].firstMatch.waitForNonExistence(timeout: 10), "the sheet stayed")
         XCTAssertTrue(app.descendants(matching: .any)["passportSetupMissing"].firstMatch.waitForNonExistence(timeout: 10), "the card stayed after the key came")
         app.terminate()
     }
 
-    /// Too many devices: Try Again, and Start Fresh under it (never a dead end).
+    /// Too many devices: Try Again, and Start Fresh under it, which asks first (never a dead end).
     func testTooManyDevicesStillOffersStartFresh() throws {
         let app = launchPassport("setup-many")
         XCTAssertTrue(app.buttons["passportSetupTryAgain"].firstMatch.waitFor(timeout: 10))
-        XCTAssertTrue(app.buttons["passportStartFresh"].firstMatch.exists, "no way out at the device cap")
+        let fresh = app.buttons["passportStartFresh"].firstMatch
+        XCTAssertTrue(fresh.exists, "no way out at the device cap")
+        fresh.tap()
+        XCTAssertTrue(app.staticTexts["Start fresh on this iPhone?"].firstMatch.waitFor(timeout: 5), "Start Fresh at the cap asked nothing")
         app.terminate()
     }
 
@@ -67,12 +72,15 @@ final class NewDeviceJoinTests: XCTestCase {
         app.terminate()
     }
 
-    /// The old device: the Scan Code row opens the scanner.
-    func testTheScanRowOpensTheScanner() throws {
-        let app = launchPassport("join-row")
+    /// The old device: the Scan Code row opens the scanner; the new device's code (read by the
+    /// scanner's fixture) closes it and opens the question.
+    func testTheScanRowOpensTheScannerAndTheQuestion() throws {
+        let app = launchPassport("join-row", extra: ["-PlainScanFixture", Self.sampleCode])
         let row = app.buttons["passportJoinScan"].firstMatch
         XCTAssertTrue(row.waitFor(timeout: 10), "no Scan Code row")
         XCTAssertTrue(app.staticTexts["Scan Code for New iPhone"].firstMatch.exists)
+        row.tap()
+        XCTAssertTrue(app.staticTexts["Let another iPhone in?"].firstMatch.waitFor(timeout: 15), "the scan opened no question")
         app.terminate()
     }
 
@@ -83,7 +91,8 @@ final class NewDeviceJoinTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Allow only if you're holding it."].firstMatch.exists)
         app.buttons["joinAllow"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Your iPhone is set up."].firstMatch.waitFor(timeout: 10), "no done line")
-        XCTAssertTrue(app.staticTexts["Let another iPhone in?"].firstMatch.waitForNonExistence(timeout: 10), "the sheet stayed")
+        XCTAssertTrue(app.staticTexts["Your iPhone is set up."].firstMatch.waitForNonExistence(timeout: 10), "the sheet stayed")
+        XCTAssertTrue(app.buttons["passportSignOut"].firstMatch.waitFor(timeout: 5), "the Passport is not back")
         app.terminate()
     }
 
@@ -108,6 +117,9 @@ final class NewDeviceJoinTests: XCTestCase {
     }
 
     // MARK: Pieces
+
+    /// `DeviceJoinSample.text`: the fixture's join code.
+    static let sampleCode = "plainjoin1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8B"
 
     private func launchPassport(_ scene: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication.introSeen()

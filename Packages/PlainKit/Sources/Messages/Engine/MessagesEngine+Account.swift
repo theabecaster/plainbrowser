@@ -459,8 +459,9 @@ extension MessagesEngine {
                 keyWanted = (account, serverHead.list.accountKey)
                 accountKey = try await waitForAccountKey(account, serverHead.list.accountKey, asked: asked, epoch: epoch, token: token)
             }
-            if let accountKey, accountKey.publicKey == serverHead.list.accountKey {
-                // The key is here: the ask, if it was up, gives way to the work.
+            if let accountKey, accountKey.publicKey == serverHead.list.accountKey, !replaceKey {
+                // The key is here: the ask, if it was up, gives way to the work. (Start Fresh at
+                // the device cap makes a new key all the same: its one-device list is never full.)
                 setSetupStep(.publishing)
                 let list = try enrollmentList(
                     serverHead: serverHead, devices: current.devices ?? [], newDevice: (deviceID, key.publicKey),

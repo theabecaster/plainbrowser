@@ -1121,20 +1121,57 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 		`DELETE FROM report_holds h USING mod_events e WHERE h.event_id = e.id AND (e.state <> 'active' OR h.at < $1::timestamptz - interval '180 days'
 			OR (e.appeal_until IS NOT NULL AND e.appeal_until < $1
 				AND NOT EXISTS (SELECT 1 FROM mod_appeals p WHERE p.event_id = e.id AND p.state = 'waiting')))`,
-		// A report no decision rests on any more gets its own release time
-		// back (KeepReports), unless someone changed it since: both builds'
-		// retention then applies as before.
-		`WITH gone AS (DELETE FROM report_keeps k WHERE NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.report_id = k.report_id)
-				RETURNING report_id, prev_released_at, kept_until),
-			m AS (UPDATE reports r SET hold_released_at = g.prev_released_at FROM gone g
-				WHERE r.report_id = g.report_id AND r.hold_released_at = g.kept_until)
-			UPDATE comment_reports r SET hold_released_at = g.prev_released_at FROM gone g
-				WHERE r.id = g.report_id AND r.hold_released_at = g.kept_until`,
 		`DELETE FROM mod_targets t WHERE (t.target LIKE 'c:%' AND NOT EXISTS (SELECT 1 FROM comments c WHERE 'c:' || c.id = t.target))
 			OR (t.target LIKE 'b:%' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE 'b:' || a.id = t.target))`,
 		`DELETE FROM mod_outbox WHERE (state <> 'pending' AND done_at < $1::timestamptz - interval '7 days') OR (state = 'pending' AND not_before < $1::timestamptz - interval '7 days')`,
 	} {
 		if _, err := q.Exec(ctx, s, args(s, now)...); err != nil {
+			return err
+		}
+	}
+	return releaseKeeps(ctx, q)
+}
+
+// releaseKeeps gives a report no decision rests on any more its own
+// release time back (KeepReports), unless someone changed it since: both
+// builds' retention then applies as before. One report a transaction, its
+// row before its report_keeps row (the package's order).
+func releaseKeeps(ctx context.Context, q db.Querier) error {
+	list, err := collectIDs(q.Query(ctx, `SELECT k.report_id FROM report_keeps k
+		WHERE NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.report_id = k.report_id) ORDER BY 1`))
+	if err != nil {
+		return err
+	}
+	pool, ok := q.(db.Beginner)
+	if !ok {
+		return errors.New("modevents: releaseKeeps needs a pool")
+	}
+	for _, id := range list {
+		if err := db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+			for _, t := range []struct{ table, id string }{{"reports", "report_id"}, {"comment_reports", "id"}} {
+				if _, err := tx.Exec(ctx, `SELECT 1 FROM `+t.table+` WHERE `+t.id+` = $1 FOR UPDATE`, id); err != nil {
+					return err
+				}
+			}
+			var prev *time.Time
+			var until time.Time
+			err := tx.QueryRow(ctx, `DELETE FROM report_keeps k WHERE k.report_id = $1
+				AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.report_id = k.report_id)
+				RETURNING prev_released_at, kept_until`, id).Scan(&prev, &until)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil // a decision rests on it again
+			}
+			if err != nil {
+				return err
+			}
+			for _, t := range []struct{ table, id string }{{"reports", "report_id"}, {"comment_reports", "id"}} {
+				if _, err := tx.Exec(ctx, `UPDATE `+t.table+` SET hold_released_at = $2 WHERE `+t.id+` = $1 AND hold_released_at = $3`,
+					id, prev, until); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
 			return err
 		}
 	}

@@ -17,18 +17,19 @@ struct SidePaneHeaderPlacementTests {
 
     /// What `SidePaneController.headerRoom` gives with four sections and a 20 pt glyph.
     static let margin = CGFloat(FixedChoices.sidePaneMargin)
-    static let buttons = 2 * 44 - CGFloat(FixedChoices.sidePaneHeaderButtonOverlap)
     static let header = margin + max(
         CGFloat(FixedChoices.sidePaneMinimumWidth) - margin - CGFloat(FixedChoices.sidePaneHeaderTrailing),
-        SidePanePickerLayout.glyphsWidth(count: 4, glyph: 20) - CGFloat(FixedChoices.sidePanePickerOverlap) + buttons
+        SidePanePickerLayout.glyphsWidth(count: 4, glyph: 20) - CGFloat(FixedChoices.sidePanePickerOverlap)
+            + 2 * 44 - CGFloat(FixedChoices.sidePaneHeaderButtonOverlap)
     )
+    static let gap = SidePaneHeaderPlacement.statusItemsGap
 
     static func place(
-        _ bar: TopChromeGeometry, column: CGRect, barOver: Bool = false, rightToLeft: Bool = false
+        _ bar: TopChromeGeometry, column: CGRect, barOver: Bool = false, rightToLeft: Bool = false, holdsBelow: Bool = false
     ) -> SidePaneHeaderPlacement {
         SidePaneHeaderPlacement.make(
-            geometry: bar, shown: column, barOverColumn: barOver, rightToLeft: rightToLeft,
-            headerWidth: header, buttonsWidth: margin + buttons
+            geometry: bar, shown: column, barOverColumn: barOver, rightToLeft: rightToLeft, headerWidth: header,
+            holdsBelow: holdsBelow
         )
     }
 
@@ -38,51 +39,47 @@ struct SidePaneHeaderPlacementTests {
         let placement = Self.place(bar, column: half)
         #expect(placement.arrangement == .statusLine)
         #expect(placement.top == bar.rowTop, "level with the address bar's row")
-        #expect(placement.buttonsTop == bar.rowTop)
-        // The header ends the bar's own gap before the status items, as the bar's buttons do.
-        let headerEnd = half.maxX - placement.trailingClearance
+        // The header ends the pane's gap before the status items, wider than the bar's own.
         let corner = try #require(bar.corner)
-        #expect(abs(corner.minX - headerEnd - TopChromeGeometry.cornerGap) < 0.01)
+        let headerEnd = half.maxX - placement.trailingClearance
+        #expect(abs(corner.minX - headerEnd - Self.gap) < 0.01)
+        #expect(Self.gap > TopChromeGeometry.cornerGap)
         #expect(half.width - placement.trailingClearance >= Self.header, "the picker's glyphs and both buttons fit")
     }
 
-    @Test func narrowPutsTheButtonsOnTheStatusLineAndThePickerUnderThem() throws {
+    @Test func narrowAndUprightKeepTheWholeHeaderUnderTheItems() throws {
+        // Landscape Narrow (30%, 285 pt) and upright (250 pt): no room for the whole header
+        // beside the items, so all of it goes under them, one row, as before.
         for (width, paneWidth) in [(CGFloat(951), CGFloat(285.5)), (669, 250)] {
             let bar = try Self.bar(width: width)
+            let corner = try #require(bar.corner)
             let column = CGRect(x: width - paneWidth, y: 0, width: paneWidth, height: 600)
             let placement = Self.place(bar, column: column)
-            #expect(placement.arrangement == .buttonsOnStatusLine, "\(width): no room for the picker beside the items")
-            #expect(placement.buttonsTop == bar.rowTop, "\(width): expand and close on the status line")
-            let corner = try #require(bar.corner)
-            #expect(placement.top == max(bar.rowBottom, corner.maxY) + TopChromeGeometry.gap, "\(width): the picker under the items")
-            let buttonsEnd = column.maxX - placement.trailingClearance
-            #expect(abs(column.minX + placement.buttonsEnd - buttonsEnd) < 0.01, "\(width): measured from the column's leading edge")
-            #expect(buttonsEnd - Self.buttons >= column.minX + Self.margin, "\(width): the buttons inside the column")
-            #expect(buttonsEnd <= corner.minX - TopChromeGeometry.cornerGap + 0.01, "\(width): clear of the status items")
+            #expect(placement.arrangement == .underStatusItems, "\(width)")
+            #expect(placement.top == max(bar.rowBottom, corner.maxY) + TopChromeGeometry.gap, "\(width)")
+            #expect(placement.trailingClearance == 0, "\(width): the header to the column's edge")
         }
     }
 
     @Test func theThresholdIsTheHeadersRoom() throws {
         let bar = try Self.bar(width: 951)
         let corner = try #require(bar.corner)
-        let clearance = 951 - corner.minX + TopChromeGeometry.cornerGap
+        let clearance = 951 - corner.minX + Self.gap
         let fits = CGRect(x: 951 - clearance - Self.header, y: 0, width: clearance + Self.header, height: 600)
         #expect(Self.place(bar, column: fits).arrangement == .statusLine)
-        let short = fits.insetBy(dx: 0.5, dy: 0).offsetBy(dx: 0.5, dy: 0)
-        #expect(Self.place(bar, column: short).arrangement == .buttonsOnStatusLine)
-        let tiny = CGRect(x: 951 - clearance - Self.margin - Self.buttons + 1, y: 0, width: clearance + Self.margin + Self.buttons - 1, height: 600)
-        #expect(Self.place(bar, column: tiny).arrangement == .underStatusItems, "not even the buttons: under the items")
+        let short = CGRect(x: fits.minX + 1, y: 0, width: fits.width - 1, height: 600)
+        #expect(Self.place(bar, column: short).arrangement == .underStatusItems)
     }
 
-    @Test func aDragThinnerThanTheMinimumKeepsTheButtonsClearOfTheItems() throws {
-        // The divider holds the pane at 230 pt (under its 250 pt minimum, short of closing): the
-        // buttons still end before the status items, wherever the header's own width stops.
+    @Test func aMovingDividerHoldsTheHeaderUnderTheItemsUntilTheRest() throws {
+        // Widening past the line while the divider moves keeps the header under the items; the
+        // rest brings it up. Narrowing takes it down as soon as it no longer fits.
         let bar = try Self.bar(width: 951)
-        let corner = try #require(bar.corner)
-        let column = CGRect(x: 951 - 230, y: 0, width: 230, height: 669)
-        let placement = Self.place(bar, column: column)
-        #expect(placement.arrangement == .buttonsOnStatusLine)
-        #expect(column.minX + placement.buttonsEnd <= corner.minX - TopChromeGeometry.cornerGap + 0.01)
+        let half = CGRect(x: 475.5, y: 0, width: 475.5, height: 669)
+        #expect(Self.place(bar, column: half, holdsBelow: true).arrangement == .underStatusItems)
+        #expect(Self.place(bar, column: half, holdsBelow: false).arrangement == .statusLine)
+        let narrow = CGRect(x: 665.5, y: 0, width: 285.5, height: 669)
+        #expect(Self.place(bar, column: narrow).arrangement == .underStatusItems)
     }
 
     @Test func nothingOverTheColumnKeepsTheBarsRow() throws {
@@ -113,7 +110,6 @@ struct SidePaneHeaderPlacementTests {
         // on the line would read as the pane's, so the header goes under them.
         let bar = try Self.bar(width: 951)
         let column = CGRect(x: 600, y: 0, width: 351, height: 669)
-        let placement = Self.place(bar, column: column, rightToLeft: true)
-        #expect(placement.arrangement == .underStatusItems)
+        #expect(Self.place(bar, column: column, rightToLeft: true).arrangement == .underStatusItems)
     }
 }

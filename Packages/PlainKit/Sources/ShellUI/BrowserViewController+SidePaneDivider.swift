@@ -301,9 +301,12 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
             place(column: column, layout: layout)
             // The bar keeps its lane until the rest: once the column passes the lane's end the
             // header steps under the bar's row, as it rests there, instead of sliding under its
-            // buttons; beside the status items it takes their row once the column holds it there
-            // (the content holds its top, so only the header moves; a no-op otherwise).
-            if let pane { pane.setHeaderPlacement(browser.sidePaneHeaderPlacement(column: column, layout: layout, pane: pane), animated: true) }
+            // buttons; beside the status items it leaves their row as soon as it no longer fits
+            // there and comes up to it only at the rest (the content holds its top, so only the
+            // header moves; a no-op otherwise).
+            if let pane {
+                pane.setHeaderPlacement(browser.sidePaneHeaderPlacement(column: column, layout: layout, pane: pane, moving: true), animated: true)
+            }
             browser.setSidePaneHoldsStatusItems(browser.sidePaneCoversStatusItems(column))
         }
         setArmed(close: closeArmed, takeOver: takeOverArmed)

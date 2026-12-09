@@ -6,11 +6,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 - **The side pane's top wastes a row on the Duo's inner screen (owner, 2026-12-09):** built on
   branch `side-pane-top`, for the next TestFlight once merged. In landscape with the pane at Half
-  or wider its header (picker, Full Width, ×) is on the address bar's row, ending just before the
-  clock and battery, and its content starts 48 pt higher; at Narrow and upright Full Width and ×
-  sit there and the picker gets the row under them to itself. Device check: inner screen, pane at
-  Half on Messages, then Narrow, then upright. docs/decisions.md, "The side pane's header on the
-  status line".
+  or wider its header (picker, Full Width, ×) is on the address bar's row, ending 16 pt before
+  the clock and battery, and its content starts 48 pt higher. At Narrow (30%) and upright the
+  whole header does not fit beside them and stays under them, as before. Device check: inner
+  screen, pane at Half on Messages, then Narrow, then upright. docs/decisions.md, "The side
+  pane's header on the status line".
 - **A group should show who has read a message, the way Instagram does (2026-12-09):** built on
   branch `group-seen`, for the next TestFlight once merged. Each member's face stands under the
   last message they read and glides down as they read on; four faces, then "+N"; tap them for

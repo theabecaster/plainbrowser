@@ -71,19 +71,8 @@ final class SidePaneController: UIViewController {
     /// The header's trailing inset from the column's edge: `SidePaneMetrics.headerTrailing`, or
     /// clear of the status items where the header shares their row.
     private var headerTrailingInset = SidePaneMetrics.headerTrailing
-    /// Expand and close: at the header's trailing end on its row, or on the status line above it
-    /// just before the status items (`buttonsOnStatusLine`). Not inside the header, so a touch
-    /// on them there still lands.
-    private var buttonsAtHeaderEnd: NSLayoutConstraint!
-    /// On the status line the buttons end a fixed distance from the pane's leading edge (the
-    /// column's width less the status items' clearance), never from the header's end, which
-    /// keeps a minimum width while the divider drags the pane thinner.
-    private var buttonsOnLine: NSLayoutConstraint!
-    private var buttonsCenterY: NSLayoutConstraint!
     /// The pane's width in view while the divider moves (`setVisibleWidthWhileMoving`).
     private var movingWidth: CGFloat?
-    /// The picker to the header's end, where the buttons sit on the row above.
-    private var pickerToEnd: NSLayoutConstraint!
     /// The content's trailing edge, swapped for a fixed width while the divider moves
     /// (`freezeContent`), so Reader, Find and History lay out once per settle, not per frame.
     private var contentTrailing: NSLayoutConstraint!
@@ -154,16 +143,10 @@ final class SidePaneController: UIViewController {
         // holds its top and the header may step down under the top bar, over it.
         Paper.apply(to: header)
         view.bringSubviewToFront(header)
-        picker.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(picker)
-        // The buttons over the header, on the pane: they may sit on the status line above it.
-        for subview in [expandButton, closeButton] as [UIView] {
+        for subview in [picker, expandButton, closeButton] as [UIView] {
             subview.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(subview)
+            header.addSubview(subview)
         }
-        // VoiceOver reads the header as one row wherever the buttons sit: the picker, expand,
-        // close, then the section.
-        view.accessibilityElements = [header, expandButton, closeButton, content]
         headerTop = header.topAnchor.constraint(equalTo: view.topAnchor)
         let pixel = 1 / max(traitCollection.displayScale, 1)
         headerLeading = header.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: SidePaneMetrics.margin)
@@ -187,9 +170,11 @@ final class SidePaneController: UIViewController {
             // at the trailing edge and the picker gets the room (at Narrow the picker was packed
             // tight beside a wide gap).
             expandButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: SidePaneMetrics.buttonOverlap),
-            expandButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+            expandButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             expandButton.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
             expandButton.heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
+            closeButton.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            closeButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             closeButton.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
             closeButton.heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
 
@@ -209,11 +194,6 @@ final class SidePaneController: UIViewController {
         expandShown = picker.trailingAnchor.constraint(equalTo: expandButton.leadingAnchor, constant: SidePaneMetrics.pickerIntoButton)
         expandHidden = picker.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: SidePaneMetrics.pickerIntoButton)
         expandHidden.isActive = true
-        pickerToEnd = picker.trailingAnchor.constraint(equalTo: header.trailingAnchor)
-        buttonsAtHeaderEnd = closeButton.trailingAnchor.constraint(equalTo: header.trailingAnchor)
-        buttonsOnLine = closeButton.trailingAnchor.constraint(equalTo: view.leadingAnchor)
-        buttonsCenterY = closeButton.centerYAnchor.constraint(equalTo: header.centerYAnchor)
-        NSLayoutConstraint.activate([buttonsAtHeaderEnd, buttonsCenterY])
     }
 
     /// The divider is moving: the content keeps its width (clipped by the column, or with paper
@@ -281,7 +261,8 @@ final class SidePaneController: UIViewController {
         loadViewIfNeeded()
         if expandButton.isHidden == available {
             expandButton.isHidden = !available
-            applyPickerEnd()
+            expandHidden.isActive = !available
+            expandShown.isActive = available
         }
         if showsTakeOver != active { setExpandLook(takesOver: active) }
     }
@@ -296,23 +277,21 @@ final class SidePaneController: UIViewController {
         LargeContent.set(expandButton, title: expandButton.accessibilityLabel, image: UIImage(systemName: symbol))
     }
 
-    /// What the header needs beside the status items to share their row
-    /// (`SidePaneHeaderPlacement.make`): the picker's glyphs at full size with the buttons, and
-    /// the buttons alone, each from the column's leading edge. Both buttons count even while
-    /// expand is hidden (partly folded): the arrangement never hangs on the order the two are set.
-    var headerRoom: (header: CGFloat, buttons: CGFloat) {
+    /// The header's width from the column's leading edge with the picker's glyphs at full size
+    /// and both buttons: what it needs beside the status items to share their row
+    /// (`SidePaneHeaderPlacement.make`). Both buttons count even while expand is hidden (partly
+    /// folded), so the arrangement never hangs on the order the two are set. Partly folded, the
+    /// paper's run across the fold (`leadingInset`) lies before the column, not in it.
+    var headerRoom: CGFloat {
         loadViewIfNeeded()
         let buttons = 2 * Metrics.tapTarget - SidePaneMetrics.buttonOverlap
-        let row = max(SidePaneMetrics.minimumHeaderWidth, picker.glyphsWidth - SidePaneMetrics.pickerIntoButton + buttons)
-        // From the column's edge: partly folded the paper's extra run across the fold
-        // (`leadingInset`) lies before the column, not in it.
-        return (SidePaneMetrics.margin + row, SidePaneMetrics.margin + buttons)
+        return SidePaneMetrics.margin
+            + max(SidePaneMetrics.minimumHeaderWidth, picker.glyphsWidth - SidePaneMetrics.pickerIntoButton + buttons)
     }
 
-    /// Places the header against the top bar and the status items: its top, and on the status
-    /// line its end clear of them, or the buttons alone there with the picker on the row under
-    /// them. `animated` (the divider moving): a change of arrangement glides on `Motion.quick`
-    /// instead of stepping in one frame; otherwise it follows the layout it is part of.
+    /// Places the header: its top, and on the status items' row its end clear of them.
+    /// `animated` (the divider moving): a change of row glides on `Motion.quick` instead of
+    /// stepping in one frame; otherwise it follows the layout it is part of.
     func setHeaderPlacement(_ placement: SidePaneHeaderPlacement, animated: Bool = false) {
         loadViewIfNeeded()
         let changed = placement.arrangement != headerArrangement
@@ -320,37 +299,16 @@ final class SidePaneController: UIViewController {
         let trailingInset = placement.arrangement == .statusLine
             ? max(SidePaneMetrics.headerTrailing, placement.trailingClearance)
             : SidePaneMetrics.headerTrailing
-        let onLine = placement.arrangement == .buttonsOnStatusLine
-        let buttonsEnd = leadingInset + placement.buttonsEnd
-        let buttonsRise = placement.buttonsTop - placement.top
         if headerTop.constant != placement.top { headerTop.constant = placement.top }
         if headerTrailingInset != trailingInset {
             headerTrailingInset = trailingInset
             headerTrailing.constant = -trailingInset
             // While the divider moves the header's width is its own: it takes the new inset now,
-            // so the change below lays out (and glides) to the header's real end.
+            // so the change lays out (and glides) to the header's real end.
             if let movingWidth { setVisibleWidthWhileMoving(movingWidth) }
         }
-        if buttonsOnLine.constant != buttonsEnd { buttonsOnLine.constant = buttonsEnd }
-        if buttonsCenterY.constant != buttonsRise { buttonsCenterY.constant = buttonsRise }
-        guard changed else { return }
-        // Off first, so the two never hold the button at once.
-        (onLine ? buttonsAtHeaderEnd : buttonsOnLine)?.isActive = false
-        (onLine ? buttonsOnLine : buttonsAtHeaderEnd)?.isActive = true
-        applyPickerEnd()
-        guard animated, view.window != nil, !Motion.prefersCrossfade else { return }
+        guard changed, animated, view.window != nil, !Motion.prefersCrossfade else { return }
         UIView.animate(Motion.quick) { self.view.layoutIfNeeded() }
-    }
-
-    /// The picker runs to the buttons beside it, or to the header's end where they sit above it.
-    private func applyPickerEnd() {
-        let aboveIt = headerArrangement == .buttonsOnStatusLine
-        let ends: [(NSLayoutConstraint?, Bool)] = [
-            (pickerToEnd, aboveIt), (expandShown, !aboveIt && !expandButton.isHidden), (expandHidden, !aboveIt && expandButton.isHidden),
-        ]
-        // Off first, so no two are ever on together.
-        for (constraint, on) in ends where !on { constraint?.isActive = false }
-        for (constraint, on) in ends where on { constraint?.isActive = true }
     }
 
     /// The hairline at the leading edge shows only where the pane meets the page; across the

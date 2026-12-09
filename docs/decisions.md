@@ -14301,39 +14301,56 @@ with the page's tab strip, and its content started at 126 pt instead of 78.
   x 831–924, y 27–69), and the top bar already shares that row with it.
 - **The rule** (`SidePaneHeaderPlacement`, plain values, `SidePaneHeaderPlacementTests`):
   1. Nothing over the column (iPad, a right-to-left pane at the left edge): the bar's row, as before.
-  2. The status items over the column's trailing end and room beside them for the picker's four
-     glyphs at full size plus Full Width and × (`SidePaneController.headerRoom`, about 274 pt with
-     the margin): the whole header on the bar's row, ending `statusItemsGap` (8 pt) before the
-     items, as the bar's own buttons do. Landscape Half (476 pt) and wider beside the page.
-  3. Room for the two buttons only (landscape Narrow, 285 pt; upright, 250 pt): Full Width and ×
-     on the status line just before the items, the picker on the row under them across the
-     header's whole width (268 pt in landscape: the selected word now shows there for Reader,
-     Find and History; "Messages" is too long and keeps the glyph; 233 pt upright, glyphs as
-     before).
-  4. Not even that: under the items, as before. 5. The bar over the column (the whole width, a
-     drag past the page's minimum): under the bar's row, as before.
-- **Why expand and × stay at the trailing end, just before the items,** rather than moving to the
-  pane's leading side: they keep the place they have at every width and on every screen (iPad,
-  upright, Narrow), the seam's handle and its menu stay alone at the leading edge (the handle's
-  menu has the same Full Width and Hide Side Pane, so two sets there would read as one control),
-  and the picker keeps starting on the pane's margin. Rejected: hiding the status items while the
-  pane is open (the time and battery matter more than 48 pt), and a pull-down for the sections at
-  Narrow (one tap more to a place, against "the pane's places, one tap apart").
-- **Cost:** at Half the header is 328 pt instead of 459, so "Messages", the longest word, no
+  2. The status items over the column's trailing end and room beside them for the whole header,
+     the picker's four glyphs at full size plus Full Width and × (`SidePaneController.headerRoom`,
+     274 pt with the margin): the header on the bar's row, ending
+     `FixedChoices.sidePaneStatusItemsGap` (16 pt) before the items. Landscape Half (476 pt,
+     335 pt beside the items) and wider beside the page.
+  3. Otherwise the whole header under the items, as before: landscape Narrow (285 pt) and
+     upright (250 pt). 4. The bar over the column (the whole width, a drag past the page's
+     minimum): under the bar's row, as before.
+- **One row, never split.** A first build put Full Width and × alone beside the clock at Narrow
+  and upright with the picker on the row under them. The design review (Codex, 2026-12-09)
+  called it broken: no height came back, the two buttons read as part of the system's cluster
+  and lost the picker they belong with. The header moves as one piece or not at all.
+- **16 pt from the clock, not the bar's 8:** the bar's More ends a row of the bar's own buttons;
+  the pane's × right beside the time read as one of the system's items. The close symbol sits
+  about 30 pt from the time.
+- **Why expand and × stay at the trailing end** rather than moving to the pane's leading side:
+  they keep the place they have at every width and on every screen (iPad, upright, Narrow), the
+  seam's handle and its menu stay alone at the leading edge (the handle's menu has the same Full
+  Width and Hide Side Pane, so two sets there would read as one control), and the picker keeps
+  starting on the pane's margin. Rejected: hiding the status items while the pane is open (the
+  time and battery matter more than 48 pt), and a pull-down for the sections at Narrow (one tap
+  more to a place, against "the pane's places, one tap apart").
+- **Cost:** at Half the header is 320 pt instead of 459, so "Messages", the longest word, no
   longer fits beside the other glyphs and its segment shows the glyph alone, selected (the
   picker's rule: a word shows whole or not at all). Reader, Find and History keep their word.
-- **The status items' ground** is the pane's paper (the pane runs from the top edge): nothing new
-  is drawn behind them. Their style now follows that paper wherever they sit over the open pane
+  Narrow and upright are as before: the cost of a row there is the price of a whole header.
+- **The status items' ground** is the pane's paper (the pane runs from the top edge, over the
+  bar's band): nothing new is drawn behind them. Their style now follows that paper wherever the
+  open pane covers their corner, the whole width and a moving divider included
   (`SidePaneUIState.holdsStatusItems`): over a private start screen the window asked for light
-  items, which vanished on Paper in light mode.
-- **Motion.** Opening, closing and rotating decide the arrangement for the resting column, so the
-  header never changes rows while the pane slides. While the divider moves (a drag, a settle from
-  the menu, a double tap or a key) the arrangement follows the column frame by frame, and a
-  change glides on `Motion.quick` (the content holds its top, as before); Reduce Motion: the
-  settle is a crossfade and the change happens inside it.
+  items, which vanished on Paper in light mode. Left as they were (Codex round 3, not fixed in
+  this lane): during the pane's closing slide and an interactive edge-swipe open the style
+  follows the pane's resting state, so for those 0.3 s a private start screen's light items can
+  sit on the sliding paper; and an iPad's full-width status bar over a pane with the whole width
+  is unchanged (no corner is read there).
+- **Motion.** Opening, closing and rotating decide the row for the resting column, so the header
+  never changes rows while the pane slides. While the divider moves (a drag, a settle from the
+  menu, a double tap or a key) a header on the status line leaves it the moment it no longer
+  fits (gliding on `Motion.quick`), and a header under the items stays there until the pane
+  rests, then rises with the rest's own layout (`Motion.sidePaneArm`): one move per drag, never
+  back and forth at the line. The content holds its top while the divider moves, as before.
+  Reduce Motion: the settle is a crossfade and the change happens inside it.
 - **Simulator vs device.** Device Hub's Duo simulator reports the same status region and draws the
   items at the same place as the owner's screenshot (calibrated in "Duo inner screen: the bar in
   the status row"), so the captures place the header as the device will. What a simulator can't
-  show: the real time's width (a wider "12:00" stays inside the 20 pt padding) and the battery
-  ring's colors. Device check: the inner screen in landscape with the pane at Half on Messages,
-  then Narrow, then upright.
+  show: the real time's width (a wider "12:00" stays inside the 20 pt padding), the silent-mode
+  bell above the time (the owner's screenshot has one; it sits over the time, not to its left)
+  and the battery ring's colors. Device check: the inner screen in landscape with the pane at
+  Half on Messages (header on the address bar's row, × clear of the time), then Narrow and
+  upright (header under the items, as before).
+- **Left as it was:** at the accessibility text sizes Full Width's arrows and × nearly touch
+  (their targets overlap by `sidePaneHeaderButtonOverlap`, the symbols grow to XXXL); the same
+  before this change.

@@ -239,14 +239,16 @@ extension BrowserViewController {
     /// under the row where the bar is over the column (the pane with the whole width, or dragged
     /// past the page's minimum); where the status items sit over the column (the Duo's clock and
     /// battery in the top-trailing corner), on their row too, ending before them, wherever the
-    /// room beside them holds the header (else the buttons alone there, else under them).
-    func sidePaneHeaderPlacement(column: CGRect, layout: DuoLayout, pane: SidePaneController) -> SidePaneHeaderPlacement {
+    /// room beside them holds the whole header, else under them. `moving`: the divider is moving,
+    /// and a header under the items stays there until the rest.
+    func sidePaneHeaderPlacement(
+        column: CGRect, layout: DuoLayout, pane: SidePaneController, moving: Bool = false
+    ) -> SidePaneHeaderPlacement {
         let laneEnd = duo.laneLeading.constant + duo.laneWidth.constant
-        let room = pane.headerRoom
         return SidePaneHeaderPlacement.make(
             geometry: makeTopGeometry(stripHeight: 0), shown: sidePaneScreenRect(column),
             barOverColumn: layout.chromeOnTop && laneEnd > column.minX + 1, rightToLeft: sidePaneDirection < 0,
-            headerWidth: room.header, buttonsWidth: room.buttons
+            headerWidth: pane.headerRoom, holdsBelow: moving && pane.headerArrangement == .underStatusItems
         )
     }
 

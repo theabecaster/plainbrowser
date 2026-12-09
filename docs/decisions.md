@@ -13614,8 +13614,11 @@ it, along with the name."
   kept for the history log, and its record is marked to leave the log. A photo this phone set
   whose change comes back below the group's word leaves no file, and the sweep removes any
   picture file older than a minute that no row and no queued change names. What names a file
-  is read in one snapshot and again right before each file is removed: a picture's file is
-  shared by its hash, by friends' photos too.
+  is checked and the file removed inside one store write: a picture's file is shared by its
+  hash, by friends' photos too, and a fetch stores the row that names its file in a store
+  write as well, so the two are in order (a read before the unlink could not promise that).
+  Behind it, a photo whose row says "here" while its file is gone is not shown and is fetched
+  again.
 - **A refused change says so at once.** The outbox drops a refused control and tells the change
   that waits, which is registered before its row can go out, so Info says "Couldn't change the
   photo." and never "still on its way" (final review, Neon 8).

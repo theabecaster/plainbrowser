@@ -262,6 +262,9 @@ actor MessagesEngine: MessagesBackend {
     /// and between its read and its lists going out.
     var publishHook: (@Sendable (PublishStage) async -> Bool)?
     func setPublishHook(_ hook: (@Sendable (PublishStage) async -> Bool)?) { publishHook = hook }
+    /// Tests only: called in a sweep between its read of what names the files and its removals.
+    var sweepHook: (@Sendable () async -> Void)?
+    func setSweepHook(_ hook: (@Sendable () async -> Void)?) { sweepHook = hook }
     /// The photos last published to the interface, by account id.
     var photosPublished: [String: ProfilePhotoFile]?
     /// When the last pass over expiring and owed photos ran.

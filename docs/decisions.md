@@ -13493,3 +13493,32 @@ Fixed values: `FixedChoices.shareSaveTempLife` (1 hour), `FixedChoices.shareSave
 (none), `ShareChoices.savedHoldMs` (1.5 s). Signpost `share.save`. Tests: `ShareSavesTests`
 (round trip, duplicates and re-import, pruning, old records, sync outbox, a save written while
 Plain runs) and `ShareSheetTests`.
+
+## Default page zoom: left as it is, 100% unless the site has its own (2026-12-09, shell-fixes)
+
+- **Asked:** the feature-gap audit's row 7 (a default zoom for every site, as Safari and Chrome on
+  Android have). Owner: "implement whatever is most user friendly; if it is fine how it is, leave
+  it." The proposal weighed: a site with no remembered zoom starts from the system text size when
+  the phone is at an accessibility size, with no setting; the site's own zoom still wins.
+- **Chosen: leave it.** A site starts at 100%; a zoom set from the page sheet, ⌘+ or ⌘− is
+  remembered for that site (`WebViewPool.applyRememberedZoom`, `FixedChoices.pageZoomSteps`).
+- **Why not follow the text size:**
+  - `WKWebView.pageZoom` scales the whole layout, not the text: the page lays out in a viewport
+    narrower by the same factor. The first accessibility size makes body text about 165% (17 to
+    28 pt), the largest about 310%. At 175% a 393 pt iPhone lays pages out at about 225 CSS px,
+    well under the 320 px most sites are made for: columns overflow, text runs off the side and
+    the page scrolls sideways (captured on an iPhone 17 simulator at the accessibility text size
+    Large: Wikipedia, BBC News and Hacker News at 100%, 175% and 250%; at 175% and 250% each
+    page's text runs off the right edge). A cap low enough to keep layouts (about 120%) gives a person at an
+    accessibility size almost nothing.
+  - Pages that already follow Dynamic Type would be scaled twice. WebKit sizes the
+    `-apple-system-body` family of fonts from the phone's text size (Plain's own reader does this,
+    `Reader/Resources/Reader/reader.css`), and Plain cannot tell such a page from the outside
+    before it lays out.
+  - WebKit has no public text-only zoom (Chrome on Android follows the system font size with a
+    text scale that keeps the layout's width; iOS gives a third-party browser no such call).
+  - Safari on iOS does not follow the text size either: its default zoom is a setting, which
+    Plain does not add (docs/ui-reference.md, Settings).
+- **What a person at a large text size has:** the reader, which follows Dynamic Type; the page
+  sheet's Zoom row and ⌘+ / ⌘−, remembered per site; pinch zoom (WebKit). Revisit if WebKit ships
+  a public text zoom.

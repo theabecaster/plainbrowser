@@ -56,7 +56,7 @@ Browsers that ship their own engine call `ASAuthorizationPlatformPublicKeyCreden
 | What | Why |
 |---|---|
 | The system "Save password?" prompt after a web sign-in, and strong-password suggestions on sign-up forms | Not from `WKWebView` in other apps ([forum 654338](https://developer.apple.com/forums/thread/654338), [705522](https://developer.apple.com/forums/thread/705522)). Safari uses private SPI (`_webView:focusRequiresStrongPasswordAssistance:`); App Review Guideline 2.5.1 forbids it. |
-| Writing a password into the Passwords app or another manager for any site | `SecAddSharedWebCredential` needs an associated domain. `ASSavePasswordRequest` (iOS 26.2, **SDK**) is the provider side: the system sends it to a password manager's extension; apps can't send one. `ASCredentialUpdater` (iOS 26) only reports changes for the app's own domains. |
+| Writing a password into the Passwords app or another manager for any site | **Corrected 2026-12-09: possible since iOS 26.2.** `ASCredentialDataManager.save(password:for:title:anchor:)` (**SDK**, Apple's documentation) saves to the user's preferred manager for any https host when the app holds the web-browser entitlement; it never reports whether the save happened. Not yet run on a phone. See docs/research/passwords-design.md §0 and docs/research/notes.md, "Passwords". Still true: `SecAddSharedWebCredential` needs an associated domain, and `ASSavePasswordRequest` is the provider side. |
 | Separate username and password pages filling in one go | Reported broken in plain `WKWebView` ([forum 772213](https://developer.apple.com/forums/thread/772213)). Recheck after the grant. |
 
 Browsers that offer "save password" (Firefox, DuckDuckGo, Brave, Chrome) keep their own password

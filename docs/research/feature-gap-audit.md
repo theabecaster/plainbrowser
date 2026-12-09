@@ -53,7 +53,7 @@ re-checked against the code by a second set of auditors. Section 13 lists what w
 | 9 | Phone numbers and addresses are not tappable | Safari | one line | Done (2026-12-09, web-content-fixes): phone numbers, addresses, dates and flights (docs/decisions.md, "Phone numbers and addresses in pages"). |
 | 10 | Image long-press menu | Safari, Chrome | small | Done where public API allows (2026-12-09, web-content-fixes): a lone picture gets WebKit's menu (Share, Save to Photos, Copy, Copy Subject, Look Up); a linked picture adds Copy Subject and Look Up when found. Open Image in New Tab needs private API (docs/decisions.md, "The image menu"). |
 | 11 | Silent popup blocking | Chrome, Firefox, Edge | medium | No notice and no per-site allow (`WebEngine/WebViewPool.swift:388`, `:1928-1931`). |
-| 12 | Save-password offer | Safari, Chrome, Firefox, Edge | large | Deliberately out (`docs/decisions.md:922-927`, `FixedChoices.swift:400-406`). iOS gives no public way to write a password into the Passwords app for an arbitrary site. It needs Plain's own password store and a credential provider extension. Plain's AutoFill script already sees sent forms. |
+| 12 | Save-password offer | Safari, Chrome, Firefox, Edge | large | Deliberately out (`docs/decisions.md:922-927`, `FixedChoices.swift:400-406`). Corrected 2026-12-09: since iOS 26.2 an entitled browser can hand a password to the user's own manager (`ASCredentialDataManager.save`), so a store of Plain's own is one of two ways, not the only one (docs/research/passwords-design.md §0). Plain's AutoFill script already sees sent forms. |
 | 13 | Half-built tab features | Safari, Chrome | small each | Pinned tabs: model, ordering and the Close All rule exist (`BrowserCore/TabStore.swift:666`), no Pin action anywhere. Audio: `Tab.isPlayingAudibly` is tracked, no indicator. Recently closed: 25 batches kept, the focus sheet shows 2, no full list. |
 | 14 | Per-site website data | Safari, Chrome, Firefox, Edge | small | No `fetchDataRecords`; only an all-time wipe (`WebEngine/AppWebsiteData.swift:155-165`). |
 | 15 | QR scanner for links | Chrome, Firefox, Edge, Brave, Opera, DDG | small | A scanner exists for Messages friend codes (`FeatureUI/Passport/PassportScanner.swift`); other codes get "Not a Plain code." by choice. It can be reused. |
@@ -292,7 +292,7 @@ re-checked against the code by a second set of auditors. Section 13 lists what w
 
 - Web push in tabs.
 - iCloud Private Relay; Safari's iCloud Tabs; Safari content-blocker extensions.
-- The system save-password prompt and strong-password assistance.
+- The system's own save-password prompt on a sent form, and strong-password assistance (an entitled browser can ask iOS to save a password itself since iOS 26.2: docs/research/passwords-design.md §0).
 - Native Sign in with Apple sheet on the web.
 - Safari's own link-tracking and fingerprinting switches (public routes exist, listed above).
 - `beforeunload` prompt, FedCM, Payment Handler, client hints, screen capture.

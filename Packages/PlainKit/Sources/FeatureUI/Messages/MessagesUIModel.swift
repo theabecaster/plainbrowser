@@ -494,8 +494,9 @@ public protocol MessagesUIModel: AnyObject {
     func startConversation(with people: [UUID], name: String?) async -> UUID?
     func rename(_ conversation: UUID, to name: String)
     /// Sets a group's photo (a square JPEG, as the profile's), or with nil removes it. Any member.
-    /// False when it could not be sent (`failure` says why): nothing changed.
-    func setPhoto(_ jpeg: Data?, for conversation: UUID) async -> Bool
+    /// Returns once the group has the change. When it could not be sent, nothing changed and
+    /// this returns why: Info says so under the picture, so it is not also `failure`'s toast.
+    func setPhoto(_ jpeg: Data?, for conversation: UUID) async -> ChatFailure?
     func add(_ people: [UUID], to conversation: UUID)
     func remove(_ person: UUID, from conversation: UUID)
     func leave(_ conversation: UUID)

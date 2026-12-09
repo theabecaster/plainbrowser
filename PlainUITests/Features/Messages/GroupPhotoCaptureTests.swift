@@ -74,6 +74,8 @@ final class GroupPhotoCaptureTests: XCTestCase {
         onScreen(failing.descendants(matching: .any).matching(identifier: "chat.title")).tap()
         let again = failing.buttons["photoCropChoose"].firstMatch
         XCTAssertTrue(again.waitFor(timeout: 12))
+        // The cover is still coming up: a tap before it rests is lost.
+        pause(1)
         again.tap()
         XCTAssertTrue(failing.staticTexts["chat.info.photoFailed"].firstMatch.waitFor(timeout: 8))
         pause(0.6)

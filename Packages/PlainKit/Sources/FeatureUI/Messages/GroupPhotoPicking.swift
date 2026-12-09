@@ -29,6 +29,8 @@ struct GroupPhotoControl: View {
     @State private var cropping: CropSource?
     /// The photo on its way to the group.
     @State private var sending: UIImage?
+    /// A change (a photo, or its removal) is on its way: one at a time, the menu waits.
+    @State private var busy = false
     /// The last change could not be sent; the line under the picture says so until the next try.
     @State private var failed: ChatFailure?
     /// The camera is off for Plain, or restricted.
@@ -43,12 +45,14 @@ struct GroupPhotoControl: View {
                 Menu { menu } label: { picture }
                     .accessibilityLabel(hasPhoto ? MessagesWording.changeGroupPhoto : MessagesWording.addGroupPhoto)
                     .accessibilityIdentifier("chat.info.photo")
+                    .disabled(busy)
                 Menu { menu } label: {
                     Text(hasPhoto ? MessagesWording.changeGroupPhoto : MessagesWording.addGroupPhoto)
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(Style.accent)
                 }
                 .accessibilityIdentifier("chat.info.photoMenu")
+                .disabled(busy)
                 if let line = failed.map(MessagesWording.groupPhotoFailed) ?? cameraNote {
                     Text(line)
                         .font(.footnote)
@@ -106,11 +110,12 @@ struct GroupPhotoControl: View {
         ChatAvatar(summary: summary)
             .frame(width: Self.side, height: Self.side)
             .overlay {
-                if let sending {
-                    // The picked photo, dimmed while it goes; the group's own picture takes its
-                    // place under it once every phone gets the same one.
+                if busy {
+                    // The picked photo (or, for a removal, the one that goes), dimmed while the
+                    // change is on its way; the group's own picture takes its place under it
+                    // once the group has it.
                     ZStack {
-                        Image(uiImage: sending).resizable().scaledToFill()
+                        if let sending { Image(uiImage: sending).resizable().scaledToFill() }
                         Color.black.opacity(FixedChoices.messagesGroupPhotoSendingDim)
                         ProgressView().tint(.white)
                     }
@@ -118,7 +123,7 @@ struct GroupPhotoControl: View {
                     .transition(.opacity)
                 }
             }
-            .animation(.linear(duration: Motion.crossfadeDuration), value: sending)
+            .animation(.linear(duration: Motion.crossfadeDuration), value: busy)
             .contentShape(Circle())
     }
 
@@ -209,15 +214,18 @@ struct GroupPhotoControl: View {
     private func send(_ jpeg: Data?, preview: UIImage?) {
         failed = nil
         cameraNote = nil
+        guard !busy else { return }
         sending = preview
+        busy = true
         let model = model, conversation = summary.id
         // Not the view's own task: the change goes on if the sheet closes meanwhile.
         Task { @MainActor in
             let interval = Signposts.signposter.beginInterval(Signposts.messagesGroupPhotoSet)
-            let sent = await model.setPhoto(jpeg, for: conversation)
+            let refused = await model.setPhoto(jpeg, for: conversation)
             Signposts.signposter.endInterval(Signposts.messagesGroupPhotoSet, interval)
+            busy = false
             sending = nil
-            if !sent { failed = model.failure ?? .other }
+            failed = refused
         }
     }
 }

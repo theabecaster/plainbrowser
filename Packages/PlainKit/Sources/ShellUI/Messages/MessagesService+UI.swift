@@ -474,13 +474,12 @@ final class MessagesServiceModel: MessagesUIModel {
         run { try await self.service.renameGroup(Self.string(conversation), name: name) }
     }
 
-    func setPhoto(_ jpeg: Data?, for conversation: UUID) async -> Bool {
+    func setPhoto(_ jpeg: Data?, for conversation: UUID) async -> ChatFailure? {
         do {
             try await service.setGroupPhoto(Self.string(conversation), jpeg: jpeg)
-            return true
+            return nil
         } catch {
-            failure = Self.failure(error)
-            return false
+            return Self.failure(error)
         }
     }
 

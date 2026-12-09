@@ -17,6 +17,8 @@ final class GroupPhotoTests: XCTestCase {
         // The crop circle, then the photo lands: the control says Change Photo.
         let choose = app.buttons["photoCropChoose"].firstMatch
         XCTAssertTrue(choose.waitFor(timeout: 12), "the crop circle shows")
+        // The cover is still coming up: a tap before it rests is lost.
+        pause(1)
         choose.tap()
         let menu = app.buttons["chat.info.photoMenu"].firstMatch
         XCTAssertTrue(menu.waitFor(timeout: 8), "Info offers the photo")
@@ -42,6 +44,8 @@ final class GroupPhotoTests: XCTestCase {
         openRunClubInfo(app)
         let choose = app.buttons["photoCropChoose"].firstMatch
         XCTAssertTrue(choose.waitFor(timeout: 12), "the crop circle shows")
+        // The cover is still coming up: a tap before it rests is lost.
+        pause(1)
         choose.tap()
         XCTAssertTrue(app.staticTexts["chat.info.photoFailed"].firstMatch.waitFor(timeout: 8), "one line says it didn't change")
         XCTAssertEqual(app.buttons["chat.info.photoMenu"].firstMatch.label, "Add Photo", "nothing changed")

@@ -78,6 +78,12 @@ public actor HistoryRecorder {
     private var clears: [Clear] = []
     /// When each site's history was last deleted (a page of it), for the same reason.
     private var deletedSites: [String: Date] = [:]
+    /// A batch that failed to write (it rolled back whole), taken by the next batch write, which
+    /// runs after it in the chain: so it lands before every change that came after it.
+    private var carry: [HistoryChange] = []
+    /// What each recent delete or clear removes, by the generation it made, so a batch that was
+    /// on its way during one and failed keeps only what that delete left.
+    private var removals: [(generation: Int, removes: (HistoryChange) -> Bool)] = []
 
     /// Queues an address-bar pick: the user typed `input` and picked the suggestion for `url`
     /// (adaptive history, see `InputHistory`).
@@ -96,7 +102,7 @@ public actor HistoryRecorder {
         generation += 1
         let site = url.host().map(PrivacyReportSite.name(forHost:))
         if let site { deletedSites[site] = Date() }
-        pending.removeAll {
+        remove {
             if case .trackers(_, let tracked, _) = $0 { return tracked == site }
             return $0.url == url
         }
@@ -111,7 +117,7 @@ public actor HistoryRecorder {
         // A judgement takes well under a second; the last few clears are plenty.
         if clears.count > 8 { clears.removeFirst(clears.count - 8) }
         if let start {
-            pending.removeAll {
+            remove {
                 switch $0 {
                 case .visit(let visit): visit.visitedAt >= start
                 case .pick(_, _, let date): date >= start
@@ -120,13 +126,22 @@ public actor HistoryRecorder {
                 }
             }
         } else {
-            pending.removeAll()
+            remove { _ in true }
         }
         if pending.isEmpty {
             scheduledFlush?.cancel()
             scheduledFlush = nil
         }
         try await afterPendingWrites { try await AppDatabase.clearHistory(since: start, in: $0) }
+    }
+
+    /// A delete or clear: from the buffer, from a failed batch waiting to go again, and from a
+    /// batch on its way now should it fail (`removals`).
+    private func remove(_ removes: @escaping (HistoryChange) -> Bool) {
+        pending.removeAll(where: removes)
+        carry.removeAll(where: removes)
+        removals.append((generation, removes))
+        if removals.count > 16 { removals.removeFirst(removals.count - 16) }
     }
 
     private func enqueue(_ change: HistoryChange) {
@@ -147,14 +162,19 @@ public actor HistoryRecorder {
     private func startBatchWrite() {
         scheduledFlush?.cancel()
         scheduledFlush = nil
-        guard !pending.isEmpty else { return }
-        let batch = pending
+        guard !pending.isEmpty || !carry.isEmpty else { return }
+        let buffered = pending
         pending = []
         let previous = lastWrite
         let writer = writer
+        // The buffer was filtered by every delete up to now; a failed batch in `carry`, by every
+        // delete up to when it is taken (`remove`).
         let started = generation
         lastWrite = Task {
             await previous?.value
+            // A failed batch before this one goes first, so a newer title is never overwritten.
+            let batch = self.carry + buffered
+            self.carry = []
             do {
                 try await AppDatabase.apply(batch, to: writer)
             } catch {
@@ -165,13 +185,16 @@ public actor HistoryRecorder {
         }
     }
 
-    /// A batch that did not commit (it rolled back whole) goes back to the front of the buffer,
-    /// and is written with the next batch or `flush()`, so a visit is not lost to a full disk or
-    /// a lock held too long. Not after a delete or clear since it was taken: what it held may be
-    /// what the person deleted.
+    /// A batch that did not commit (it rolled back whole) is kept, so a visit is not lost to a
+    /// full disk or a lock held too long, and goes with the next batch write or `flush()`. What a
+    /// delete or clear made since it was taken removes is left out.
     private func keepFailed(_ batch: [HistoryChange], from started: Int) {
-        guard generation == started else { return }
-        pending.insert(contentsOf: batch, at: 0)
+        // More deletes than `removals` holds since it was taken: which ones is unknown, so none
+        // of it comes back.
+        if generation > started, removals.first.map({ $0.generation > started + 1 }) ?? true { return }
+        var kept = batch
+        for removal in removals where removal.generation > started { kept.removeAll(where: removal.removes) }
+        carry = kept + carry
     }
 
     /// Writes the buffer, then runs `operation` after it and every write already started, in the

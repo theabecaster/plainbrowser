@@ -46,6 +46,19 @@ import Testing
         #expect(try await database.recentVisits(limit: 10).isEmpty)
     }
 
+    @Test func deletingOnePageKeepsTheOtherVisitsOfAFailedBatch() async throws {
+        let database = try AppDatabase.inMemory()
+        let recorder = HistoryRecorder(database: database, interval: .seconds(60), batchSize: 100)
+        try await failInserts(on: Schema.historyVisit, in: database)
+        await recorder.record(visit("https://gone.example/"))
+        await recorder.record(visit("https://kept.example/", at: 1))
+        await recorder.flush()
+        try await heal(Schema.historyVisit, in: database)
+        try await recorder.deleteHistory(for: URL(string: "https://gone.example/")!)
+        await recorder.flush()
+        #expect(try await database.recentVisits(limit: 10).compactMap(\.url.host) == ["kept.example"])
+    }
+
     @Test func anArchiveThatFailsToWriteIsKeptForTheNextWrite() async throws {
         let database = try AppDatabase.inMemory()
         defer { try? FileManager.default.removeItem(at: database.tabStates.directory) }

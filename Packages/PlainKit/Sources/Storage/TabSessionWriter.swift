@@ -33,8 +33,9 @@ public final class TabSessionWriter: TabPersistence {
         /// compares with the rows instead.
         var written: TabSession?
         var lastError: (any Error)?
-        /// Counts the batches started, so a failed one knows whether a newer one is on its way.
-        var started = 0
+        /// A batch every try of which rolled back, taken by the next write, which runs after it in
+        /// the chain: so its changes land before every change that came after them.
+        var carry: [TabChange] = []
     }
 
     private let state = Mutex(State())
@@ -108,20 +109,22 @@ public final class TabSessionWriter: TabPersistence {
         state.withLock { state in
             state.scheduled?.cancel()
             state.scheduled = nil
-            guard !state.pending.isEmpty else { return }
-            let batch = state.pending
+            guard !state.pending.isEmpty || !state.carry.isEmpty else { return }
+            let buffered = state.pending
             state.pending = []
-            state.started += 1
-            let number = state.started
             let previous = state.lastWrite
             state.lastWrite = Task.detached(priority: .utility) { [self] in
                 await previous?.value
-                await write(batch, number: number)
+                let batch = self.state.withLock { state in
+                    defer { state.carry = [] }
+                    return state.carry + buffered
+                }
+                await write(batch)
             }
         }
     }
 
-    private func write(_ batch: [TabChange], number: Int) async {
+    private func write(_ batch: [TabChange]) async {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.tabSave, id: signposter.makeSignpostID())
         defer { signposter.endInterval(Signposts.tabSave, interval) }
@@ -148,17 +151,10 @@ public final class TabSessionWriter: TabPersistence {
                 }
             }
         }
-        // Every try rolled back: the batch goes back to the front of the buffer and is written
-        // with the next change or `flush()`, so an archive or a session is not lost to a full
-        // disk. A session a newer one in the buffer replaces is left out. When a newer batch has
-        // already started, putting this one after it would undo that one's changes: it is
-        // dropped (the session in the newer batch is the whole open session anyway).
-        state.withLock { state in
-            guard state.started == number else { return }
-            let newerSession = state.pending.contains { if case .session = $0 { true } else { false } }
-            let kept = newerSession ? batch.filter { if case .session = $0 { false } else { true } } : batch
-            state.pending.insert(contentsOf: kept, at: 0)
-        }
+        // Every try rolled back: the batch is kept and goes first in the next write (a batch
+        // already waiting behind this one, the next change, or `flush()`), so an archive or a
+        // session is not lost to a full disk, and nothing newer is undone by it.
+        state.withLock { $0.carry = batch + $0.carry }
     }
 
     struct WriteResult {

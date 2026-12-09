@@ -88,12 +88,15 @@ final class URLSessionTransport: MessagesTransport {
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        // Countdowns count in server time (chat-timer-plan §14 G2).
+        ServerTime.shared.observe(http)
         return (data, http)
     }
 
     func data(for request: URLRequest, limit: Int) async throws -> (Data, HTTPURLResponse) {
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        ServerTime.shared.observe(http)
         guard http.expectedContentLength <= Int64(limit) else {
             bytes.task.cancel()
             throw URLError(.dataLengthExceedsMaximum)

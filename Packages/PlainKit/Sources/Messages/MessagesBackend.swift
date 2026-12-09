@@ -1,4 +1,5 @@
 import Foundation
+import MessagesCore
 
 /// What the engine tells the service. Each event carries a whole value, built off the main thread.
 enum MessagesBackendEvent: Sendable {
@@ -162,6 +163,10 @@ protocol MessagesBackend: Sendable {
     func edit(messageID: String, conversationID: String, text: String) async throws
     func unsend(messageID: String, conversationID: String) async throws
     func react(emoji: String?, messageID: String, conversationID: String) async throws
+    /// Countdowns (docs/research/chat-timer-plan.md §13): an answer (nil takes it back), and the
+    /// sender's +5 Min or Cancel Countdown, whose message says `words`.
+    func answerCountdown(_ answer: CountdownAnswer?, messageID: String, conversationID: String) async throws
+    func changeCountdown(messageID: String, conversationID: String, change: CountdownChange, words: String) async throws
     func deleteLocally(messageID: String, conversationID: String) async
     /// Loads an attachment that waits for a tap (a large video, a file) or failed for the
     /// network; nothing for one already here or gone.
@@ -185,4 +190,12 @@ protocol MessagesBackend: Sendable {
     /// True when this device's store took the change: until then a hide is not proof of anything.
     @discardableResult func setHidesMedia(_ on: Bool, conversationID: String) async -> Bool
     @discardableResult func setHidden(_ hidden: Bool, messageID: String, conversationID: String) async -> Bool
+}
+
+/// Backends without countdowns (the preview) refuse them.
+extension MessagesBackend {
+    func answerCountdown(_ answer: CountdownAnswer?, messageID: String, conversationID: String) async throws { throw MessagesError.notAllowed }
+    func changeCountdown(messageID: String, conversationID: String, change: CountdownChange, words: String) async throws {
+        throw MessagesError.notAllowed
+    }
 }

@@ -249,6 +249,7 @@ extension MessagesEngine {
                             arguments: [Int64(fields.seq), Int64(fields.seq), Int64(fields.at), id]
                         )
                         try db.execute(sql: "DELETE FROM outbox WHERE message_id = ? AND kind = 0", arguments: [id])
+                        try Self.settleCountdownEvent(client: fields.clientID, account: fields.senderAccount, seq: fields.seq, at: fields.at, in: db)
                         try Self.keepSentAttachments(message: id, in: db)
                         try Self.bumpConversation(conversationID, seq: fields.seq, at: fields.at, unread: false, in: db)
                         // Unsent while it was on its way: the unsend follows it now.
@@ -312,6 +313,17 @@ extension MessagesEngine {
                     ]
                 )
                 let messageID = db.lastInsertedRowID
+                // A countdown, or a change to one (chat-timer-plan §13.1): kept as the fold's inputs.
+                if kind == .text || kind == .card {
+                    try Self.recordCountdown(
+                        opened.plaintext.body, messageID: messageID, conversationRow: conversationID, sender: fields.senderAccount, client: fields.clientID,
+                        in: db
+                    )
+                    try Self.recordCountdownChange(
+                        opened.plaintext.body, reply: header.reply, conversationRow: conversationID, sender: fields.senderAccount, client: fields.clientID,
+                        seq: fields.seq, at: fields.at, in: db
+                    )
+                }
                 // An own group message a member's read already covers (their receipt came first,
                 // as the history log can bring it): Read, as it is on the phones that had it when
                 // the receipt came (group-seen). A member's own messages move their face at read
@@ -360,6 +372,11 @@ extension MessagesEngine {
                 }
                 guard (message["state"] as Int64) != StoredMessageState.unsent.rawValue else { return result }
                 let id: Int64 = message["id"]
+                // On a countdown every reaction is an event of its fold (chat-timer-plan §13.2).
+                try Self.recordCountdownReaction(
+                    opened.plaintext.body, emoji: emoji, remove: remove, messageID: id, conversationRow: conversationID, reactor: fields.senderAccount,
+                    client: fields.clientID, seq: fields.seq, at: fields.at, in: db
+                )
                 if fromThisDevice {
                     try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [fields.clientID.bytes])
                     let shown = try Row.fetchOne(db, sql: "SELECT client_id FROM reaction WHERE message_id = ? AND reactor_id = ?", arguments: [id, author])
@@ -384,8 +401,11 @@ extension MessagesEngine {
                 // The newest reaction of a person wins, by `seq` (S6.6).
                 guard last.map({ UInt64($0) < fields.seq }) ?? true else { return result }
                 try db.execute(
-                    sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at) VALUES (?, ?, ?, ?, ?, ?)",
-                    arguments: [id, author, remove ? nil : emoji, fields.clientID.bytes, Int64(fields.seq), Int64(header.senderTs)]
+                    sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at, answer) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    arguments: [
+                        id, author, remove ? nil : emoji, fields.clientID.bytes, Int64(fields.seq), Int64(header.senderTs),
+                        CountdownBody.answer(inBody: opened.plaintext.body, emoji: emoji, remove: remove)?.rawValue,
+                    ]
                 )
                 try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [fields.clientID.bytes])
                 result.changed = true

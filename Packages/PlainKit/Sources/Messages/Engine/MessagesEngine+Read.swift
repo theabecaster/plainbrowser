@@ -343,6 +343,10 @@ extension MessagesEngine {
         guard let store, let own else { return ([], false, 0) }
         let me = own.account.uuidString
         let now = nowMs
+        // Countdowns read against server time, shown on this phone's clock (chat-timer-plan §14 G2).
+        let serverNow = serverNowMs
+        let wallNow = now
+        let wall: @Sendable (UInt64) -> UInt64 = { ServerTime.shared.wallTime(ofServer: $0, wallMs: wallNow) }
         let attachments = attachmentsFolder()
         let waits = waitsSQL()
         let page = try? await store.read { db -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) in
@@ -417,6 +421,26 @@ extension MessagesEngine {
                 if let shown: String = r["shown"] { leftOut[r["message_id"], default: []].append(shown) }
             }
             let media = try Self.attachments(of: ids, directory: attachments, in: db)
+            // Countdowns on this page (chat-timer-plan §13): the fold for each, and who the people are.
+            let countdowns = try Self.readCountdowns(ids, conversationRow: conversationRow, me: me, in: db)
+            var countdownPeople = [String: MessageItem.Sender]()
+            var countdownMembers = Set<String>()
+            if !countdowns.isEmpty {
+                for r in try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT c.account_id, c.handle, c.display_name, (SELECT 1 FROM member m WHERE m.conversation_id = ? AND m.contact_id = c.id
+                          AND m.left_version IS NULL LIMIT 1) AS current, c.state FROM contact c
+                        WHERE c.id IN (SELECT contact_id FROM member WHERE conversation_id = ?)
+                        """,
+                    arguments: [conversationRow, conversationRow]
+                ) {
+                    let account: String = r["account_id"]
+                    countdownPeople[account] = .init(accountID: account, handle: r["handle"], name: r["display_name"], isMe: account == me)
+                    // Current members, not blocked, not deleted accounts: who a Nudge may name.
+                    if (r["current"] as Int64?) == 1, (r["state"] as Int64) != 2, (r["state"] as Int64) != 3 { countdownMembers.insert(account) }
+                }
+            }
             var files = [Int64: (name: String?, state: Int64)]()
             for r in try Row.fetchAll(
                 db, sql: "SELECT message_id, file_name, state FROM attachment WHERE kind = 2 AND message_id IN (\(marks))", arguments: idArguments
@@ -500,7 +524,7 @@ extension MessagesEngine {
                         } else {
                             content = .unsupported
                         }
-                    case .text: content = .text(body ?? "")
+                    case .text: content = .text(CountdownBody.display(body ?? "", line: countdowns[rowID]?.line))
                     case .card:
                         let extras = (r["card_data"] as Data?).flatMap { try? JSONDecoder().decode(StoredCardData.self, from: $0) }
                         let file = files[rowID]
@@ -516,7 +540,7 @@ extension MessagesEngine {
                                 imageFile: file.flatMap { f in f.state == 2 ? f.name.flatMap { attachments?.appending(path: $0) } : nil },
                                 imageUnavailable: file.map { $0.state == 3 || $0.state == 4 } ?? false
                             ),
-                            text: body
+                            text: body.map { CountdownBody.display($0, line: countdowns[rowID]?.line) }
                         )
                     case .media:
                         let items = media[rowID] ?? []
@@ -571,6 +595,11 @@ extension MessagesEngine {
                     canUnsend: isMe && state != .unsent && Self.canUnsend(age: now - min(now, sentAt), confirmed: (r["seq"] as Int64?) != nil)
                 ))
                 items[items.count - 1].isHidden = state != .unsent && hiddenMarks.contains(client.uuidString)
+                if state != .unsent, let read = countdowns[rowID] {
+                    items[items.count - 1].countdown = Self.countdownItem(
+                        read, me: me, now: serverNow, wall: wall, people: countdownPeople, members: countdownMembers
+                    )
+                }
                 // A bubble takes faces; "Message unsent" and "Update Plain to see this message." are
                 // lines, and a face whose place is one of them shows nowhere: it never steps back
                 // onto an older message.

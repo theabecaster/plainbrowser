@@ -403,6 +403,17 @@ public final class MessagesService {
         try await backend.react(emoji: emoji, messageID: message.id, conversationID: message.conversationID)
     }
 
+    /// Answers a countdown (In, Late, Can't; nil takes the answer back) (chat-timer-plan §13.2).
+    public func answerCountdown(_ answer: CountdownAnswer?, to message: MessageItem) async throws {
+        try await backend.answerCountdown(answer, messageID: message.id, conversationID: message.conversationID)
+    }
+
+    /// The sender's +5 Min or Cancel Countdown (chat-timer-plan §13.1); `words` is what the change
+    /// message says ("+5 min", "Cancelled the countdown").
+    public func changeCountdown(_ change: CountdownChange, of message: MessageItem, words: String) async throws {
+        try await backend.changeCountdown(messageID: message.id, conversationID: message.conversationID, change: change, words: words)
+    }
+
     /// Removes a message from this device only.
     public func deleteLocally(_ message: MessageItem) {
         if let thread = threads[message.conversationID]?.thread, thread.takeUnsaved(message.id) != nil {

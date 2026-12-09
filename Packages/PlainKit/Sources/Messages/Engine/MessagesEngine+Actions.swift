@@ -12,7 +12,7 @@ extension MessagesEngine {
     }
 
     /// A message row found by the id the UI knows it by (its client id) within a conversation.
-    private struct MessageRef: Sendable {
+    struct MessageRef: Sendable {
         let rowID: Int64
         let conversationRow: Int64
         let author: ID16
@@ -26,7 +26,7 @@ extension MessagesEngine {
         let body: String?
     }
 
-    private nonisolated static func messageRef(_ messageID: String, conversation: ID16, in db: Database) throws -> MessageRef? {
+    nonisolated static func messageRef(_ messageID: String, conversation: ID16, in db: Database) throws -> MessageRef? {
         guard let client = ID16(uuidString: messageID), let conversationRow = try db.conversationRowID(conversation) else { return nil }
         guard let r = try Row.fetchOne(
             db,
@@ -271,8 +271,23 @@ extension MessagesEngine {
         let now = nowMs
         let limit = MessagesRules.maxTextScalars
         let message = Self.linkAsTextUnlessHTTPS(message)
-        let text = String(String.UnicodeScalarView(BodyEncoder.clean(message.text).unicodeScalars.prefix(limit)))
-        if !message.attachments.isEmpty { return await storeMedia(message, client: client, conversation: conversation, text: text) }
+        var draft = String(String.UnicodeScalarView(BodyEncoder.clean(message.text).unicodeScalars.prefix(limit)))
+        if !message.attachments.isEmpty { return await storeMedia(message, client: client, conversation: conversation, text: draft) }
+        // A countdown (chat-timer-plan §4.1, §14 T25): typed words get the line old builds read,
+        // inside the text limit; with nothing typed the text says it ("On in 10 min").
+        var countdown: CountdownBody.Countdown?
+        if let c = message.countdown, (Int(MessagesRules.countdownMinSeconds)...Int(MessagesRules.countdownMaxSeconds)).contains(c.durationS) {
+            if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                draft = BodyEncoder.clean(c.emptyText)
+                countdown = .init(durationS: UInt64(c.durationS), line: nil)
+            } else {
+                let line = CountdownBody.line(BodyEncoder.clean(c.words))
+                draft = String(String.UnicodeScalarView(draft.unicodeScalars.prefix(limit - line.suffix.unicodeScalars.count))) + line.suffix
+                countdown = .init(durationS: UInt64(c.durationS), line: line.units)
+            }
+        }
+        let countdownMember = countdown
+        let text = draft
         guard !text.isEmpty || message.card != nil else { return false }
 
         // Mentions: `@handle` of a member pings that member (protocol §8).
@@ -315,7 +330,8 @@ extension MessagesEngine {
         let hasPicture = card != nil && message.cardImage != nil && keptPicture == nil
         @Sendable func content(_ card: BodyEncoder.Card?, reply: (ID16, ID16)?) -> OutboxContent {
             OutboxContent(
-                body: card.map { BodyEncoder.card($0, text: text) } ?? BodyEncoder.text(text, mentions: mentioned),
+                body: card.map { BodyEncoder.card($0, text: text, countdown: countdownMember) }
+                    ?? BodyEncoder.text(text, mentions: mentioned, countdown: countdownMember),
                 envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone, replyClientID: reply?.0.uuidString,
                 replyAuthor: reply?.1.uuidString, pingAccounts: mentioned.map(\.uuidString)
             )
@@ -365,7 +381,9 @@ extension MessagesEngine {
             try db.execute(sql: "UPDATE conversation SET last_activity_at = max(last_activity_at, ?) WHERE id = ?", arguments: [Int64(now), conversationRow])
             try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [conversationRow])
             let replyTarget = reply.map { ($0.client, $0.author) }
-            try Self.enqueue(content(firstCard, reply: replyTarget), kind: .message, clientID: client, conversationRow: conversationRow, messageID: messageID, nowMs: now, in: db)
+            let outgoing = content(firstCard, reply: replyTarget)
+            try Self.recordCountdown(outgoing.body, messageID: messageID, conversationRow: conversationRow, sender: own.account, client: client, in: db)
+            try Self.enqueue(outgoing, kind: .message, clientID: client, conversationRow: conversationRow, messageID: messageID, nowMs: now, in: db)
             if let sealed {
                 try db.execute(
                     sql: "UPDATE outbox SET bundle = ?, state = 2, next_attempt_at = ? WHERE client_id = ? AND state = 1",

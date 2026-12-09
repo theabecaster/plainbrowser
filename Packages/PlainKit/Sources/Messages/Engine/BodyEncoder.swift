@@ -15,10 +15,27 @@ enum BodyEncoder {
     /// `typing` (§9): class `ephemeral` only, never stored.
     static func typing(on: Bool) -> Data { json(["t": "typing", "on": on]) }
 
-    static func text(_ text: String, mentions: [ID16] = []) -> Data {
+    static func text(_ text: String, mentions: [ID16] = [], countdown: CountdownBody.Countdown? = nil, change: CountdownBody.Change? = nil) -> Data {
         var o: [String: Any] = ["t": "text", "text": clean(text)]
-        if !mentions.isEmpty { o["mentions"] = mentions.map(\.uuidString) }
+        // A change carries no mentions (chat-timer-plan §13.1).
+        if !mentions.isEmpty, change == nil { o["mentions"] = mentions.map(\.uuidString) }
+        if let countdown { o[CountdownBody.member] = countdownMember(countdown) }
+        if let change {
+            switch change {
+            case .extend(let target):
+                o[CountdownBody.changeMember] = ["target": target.uuidString.lowercased(), "add_s": NSNumber(value: MessagesRules.countdownExtendSeconds)]
+            case .cancel(let target):
+                o[CountdownBody.changeMember] = ["target": target.uuidString.lowercased(), "cancel": true]
+            }
+        }
         return json(o)
+    }
+
+    /// The `countdown` member (chat-timer-plan §5.1, §14 T25).
+    static func countdownMember(_ c: CountdownBody.Countdown) -> [String: Any] {
+        var o: [String: Any] = ["duration_s": NSNumber(value: c.durationS)]
+        if let line = c.line { o["line"] = NSNumber(value: line) }
+        return o
     }
 
     struct Card: Equatable, Sendable {
@@ -50,10 +67,11 @@ enum BodyEncoder {
         return o
     }
 
-    static func card(_ card: Card, text: String?) -> Data {
+    static func card(_ card: Card, text: String?, countdown: CountdownBody.Countdown? = nil) -> Data {
         var o = cardMembers(card)
         o["t"] = "card"
         if let text, !text.isEmpty { o["text"] = clean(text) }
+        if let countdown { o[CountdownBody.member] = countdownMember(countdown) }
         return json(o)
     }
 
@@ -81,8 +99,10 @@ enum BodyEncoder {
         return json(o)
     }
 
-    static func reaction(target: ID16, targetAuthor: ID16, emoji: String, remove: Bool) -> Data {
-        json(["t": "reaction", "target": target.uuidString, "target_author": targetAuthor.uuidString, "emoji": emoji, "remove": remove])
+    static func reaction(target: ID16, targetAuthor: ID16, emoji: String, remove: Bool, answer: CountdownAnswer? = nil) -> Data {
+        var o: [String: Any] = ["t": "reaction", "target": target.uuidString, "target_author": targetAuthor.uuidString, "emoji": emoji, "remove": remove]
+        if let answer, !remove { o[CountdownBody.answerMember] = answer.rawValue }
+        return json(o)
     }
 
     static func editText(target: ID16, text: String) -> Data {

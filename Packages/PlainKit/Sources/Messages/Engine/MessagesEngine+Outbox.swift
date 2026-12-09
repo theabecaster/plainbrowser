@@ -335,6 +335,7 @@ extension MessagesEngine {
         let now = nowMs
         var changed = true
         let needsProof = acceptNeedsProof()
+        let ownAccount = own?.account
         switch outcome {
         case .sent(let seq, let at, let excluded):
             // Marked sent only with everything that follows from the answer, in one transaction.
@@ -390,6 +391,16 @@ extension MessagesEngine {
                 // account below it no longer replaces it (sync minors).
                 if item.kind == .reaction, seq > 0 {
                     try db.execute(sql: "UPDATE reaction SET seq = max(seq, ?) WHERE client_id = ?", arguments: [Int64(seq), item.clientID.bytes])
+                    // On a countdown: the reaction is an event of its fold from here (chat-timer-plan §13.2).
+                    if let message, let own = ownAccount, case .reaction(_, _, let emoji, let remove)? = try? Body.parse(item.content.body) {
+                        try Self.recordCountdownReaction(
+                            item.content.body, emoji: emoji, remove: remove, messageID: message, conversationRow: item.conversationRow, reactor: own,
+                            client: item.clientID, seq: seq, at: at, in: db
+                        )
+                    }
+                }
+                if item.kind == .message, seq > 0, let own = ownAccount {
+                    try Self.settleCountdownEvent(client: item.clientID, account: own, seq: seq, at: at, in: db)
                 }
                 if let message, item.kind == .message, seq > 0 {
                     try db.execute(

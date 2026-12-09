@@ -270,6 +270,50 @@ final class MessagesStore: Sendable {
                 ALTER TABLE conversation ADD COLUMN photo_fresh_until INTEGER NOT NULL DEFAULT 0;
                 """)
         }
+        m.registerMigration("m14.countdowns") { db in
+            // Countdowns on messages (docs/research/chat-timer-plan.md §13). `countdown`: the
+            // member a text or card message carried (`void` 1: stored while the chat was a
+            // request, never a countdown). `countdown_event`: every change and every reaction on a
+            // countdown, keyed by its sender and client id, with its own `seq` and `at`, so the
+            // fold runs over all of them in `seq` order whatever order they came in (a change may
+            // land before its countdown). `countdown_local`: what this phone did for a countdown
+            // (its reminder, its Live Activity), never shared. `reaction.answer`: the answer a
+            // reaction of this account carries while it is on its way (the shown reaction).
+            try db.execute(sql: """
+                CREATE TABLE countdown (
+                  message_id INTEGER PRIMARY KEY REFERENCES message(id) ON DELETE CASCADE,
+                  conversation_id INTEGER NOT NULL,
+                  sender_account TEXT NOT NULL,
+                  client_id BLOB NOT NULL,
+                  duration_s INTEGER NOT NULL,
+                  line INTEGER,
+                  void INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE INDEX countdown_on_sender ON countdown(conversation_id, sender_account);
+                CREATE TABLE countdown_event (
+                  account TEXT NOT NULL,
+                  client_id BLOB NOT NULL,
+                  conversation_id INTEGER NOT NULL,
+                  target_sender TEXT NOT NULL,
+                  target_client BLOB NOT NULL,
+                  kind INTEGER NOT NULL,
+                  answer TEXT,
+                  seq INTEGER,
+                  at INTEGER,
+                  PRIMARY KEY (account, client_id)
+                ) WITHOUT ROWID;
+                CREATE INDEX countdown_event_on_target ON countdown_event(conversation_id, target_sender, target_client);
+                CREATE TABLE countdown_local (
+                  key TEXT PRIMARY KEY,
+                  scheduled_for INTEGER,
+                  fired INTEGER NOT NULL DEFAULT 0,
+                  activity_id TEXT,
+                  activity_boot INTEGER,
+                  dismissed INTEGER NOT NULL DEFAULT 0
+                ) WITHOUT ROWID;
+                ALTER TABLE reaction ADD COLUMN answer TEXT;
+                """)
+        }
         return m
     }
 

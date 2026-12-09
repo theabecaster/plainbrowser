@@ -563,6 +563,9 @@ extension BrowserViewController {
         }
         state.surfaceMotion = .instant
         defer { state.surfaceMotion = .animated }
+        // Whether anything on screen had to follow: only then is the bar drawn again (at a
+        // launch nothing has, and nothing extra runs).
+        var acted = false
         if messagesShowsInPane {
             var carried: UUID?
             // The surface is still up (drawn for the narrow window, or left there by a zoom).
@@ -571,16 +574,18 @@ extension BrowserViewController {
                 dismissPostViewer()
                 renderMessagesSurface()
                 carried = conversation
+                acted = true
             }
             // Open, with no pane on screen yet (it was never made in this window, or is hidden).
             if isMessagesOpen, sidePaneUI.controller?.view.isHidden != false {
                 makeSidePaneIfNeeded().show(.messages)
                 setSidePane(open: true, flicked: false, animated: false)
+                acted = true
             }
             if isMessagesOpen, let carried { sidePaneUI.controller?.messages?.open(carried, animated: false) }
             // A zoom's end wrote the state without moving the pane (the window widened while
             // it ran): the pane's column follows the state.
-            if !sidePaneUI.isAnimating, (duo.layout?.sidePaneColumn != nil) != sidePaneUI.isRequested {
+            if acted, !sidePaneUI.isAnimating, (duo.layout?.sidePaneColumn != nil) != sidePaneUI.isRequested {
                 if sidePaneUI.controller != nil {
                     setSidePane(open: sidePaneUI.isRequested, flicked: false, animated: false)
                 } else {
@@ -589,14 +594,15 @@ extension BrowserViewController {
                 }
             }
             // The pane's own state is kept again (over the whole window it was not).
-            saveSidePaneState()
+            if acted { saveSidePaneState() }
         } else if isMessagesOpen, !state.surfaceTarget {
             if isEditingAddress { endAddressEditing() }
             let conversation = sidePaneUI.controller?.messages?.openConversation
             renderMessagesSurface()
             if let conversation { state.surface?.open(conversation, animated: false) }
+            acted = true
         }
-        updateButtons()
+        if acted { updateButtons() }
     }
 
     /// A comment's card or link (`SiteCommentLink`) opens its thread at that comment, over the
@@ -632,8 +638,12 @@ extension BrowserViewController {
         if hasMessages {
             sidePaneUI.controller?.messagesDidArrive()
             // Messages exists from now: a side request already open on it counts as Messages
-            // open, and is drawn where the layout shows it.
-            messagesFollowLayout()
+            // open, and is drawn where the layout shows it, the button with it.
+            if sidePaneUI.isRequested, sidePaneUI.section == .messages, duo.layout != nil {
+                messagesFollowLayout()
+                rules = currentRules()
+                applyMessagesEntry()
+            }
         }
         guard hasMessages, tabsUI.isLaunchDone, !messagesUI.didStart else { return }
         messagesUI.didStart = true

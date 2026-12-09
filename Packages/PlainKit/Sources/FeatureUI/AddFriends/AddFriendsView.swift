@@ -364,8 +364,8 @@ struct AddFriendsView: View {
                 Text(MessagesWording.setupTitle(setup)).foregroundStyle(Style.ink)
                 if let detail = MessagesWording.setupDetail(setup) {
                     Text(detail).font(.footnote).foregroundStyle(Style.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.vertical, Spacing.xs)
             .accessibilityElement(children: .combine)

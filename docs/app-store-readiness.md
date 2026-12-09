@@ -190,7 +190,7 @@ algorithms. Plain is a mass-market product; Apple's table asks for no documents 
 
 ## Proofs
 
-From a Release build of `store-ready` (generic iOS, unsigned), on m6desk:
+From a Release build of `store-ready` (generic iOS, unsigned), on test Mac 1:
 
 - **Info.plist** (`plutil -p Plain.app/Info.plist`): usage strings are Camera, Face ID, Local
   Network, Location When In Use, Microphone, Photo Library Add, Speech Recognition, nothing else;

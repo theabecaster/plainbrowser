@@ -7,7 +7,7 @@ import WebKit
 enum UserScripts {
     static let world = WKContentWorld.world(name: "PlainEngine")
 
-    /// Preconnect on touch (docs/plan.md, "Engine rules" 6). When a finger lands on a link to
+    /// Preconnect on touch (docs/plan.md, "Engine rules" 7). When a finger lands on a link to
     /// another origin, add `<link rel=preconnect>` for it, so DNS, TCP and TLS overlap the ~100 ms
     /// until the tap completes. Once per origin per page; passive listeners never delay scrolling.
     static let preconnectSource = """

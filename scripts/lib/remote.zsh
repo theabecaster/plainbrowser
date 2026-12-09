@@ -1,8 +1,9 @@
 # Sourced by scripts that run builds and tests on a test Mac instead of this one (after
 # lib/common.zsh, which sets ROOT). docs/development.md, "Test Macs".
 #
-# The host comes from PLAIN_TEST_HOST (the environment, or the gitignored scripts/local.env); it
-# is an ssh host name, never written in the repo. Each checkout gets its own lane on the host,
+# The host comes from PLAIN_TEST_HOST (the environment, or the gitignored scripts/local.env): a
+# test Mac's alias from PLAIN_BUILD_HOSTS (mac1, mac2) or an ssh host name, never written in the
+# repo. Each checkout gets its own lane on the host,
 # ~/plain-lanes/<lane> (PLAIN_LANE, default this checkout's folder name), and every command runs
 # under one of the host's two job slots (/tmp/plain-sim-1.lock, /tmp/plain-sim-2.lock), taken by
 # the one queue implementation, scripts/lib/plain-remote.zsh.
@@ -14,6 +15,23 @@ remote_default_host() {
   else
     print -r -- ${PLAIN_TEST_HOST:-}
   fi
+}
+
+# The test Macs (PLAIN_BUILD_HOSTS, through the queue): "<alias> <ssh host>" per line, in the
+# order jobs prefer them. Fails with a message when none are set.
+build_hosts() {
+  (cd $ROOT && zsh $ROOT/scripts/lib/plain-remote.zsh --hosts)
+}
+
+# <name>, an alias or an ssh host name -> "<alias> <ssh host>"; fails when it is no test Mac.
+build_host() {
+  (cd $ROOT && zsh $ROOT/scripts/lib/plain-remote.zsh --resolve $1)
+}
+
+# The ssh host for <name>: the test Mac it names, or <name> itself.
+host_ssh() {
+  local r
+  r=$(build_host $1 2>/dev/null) && print -r -- ${r#* } || print -r -- $1
 }
 
 remote_lane() {
@@ -45,10 +63,10 @@ local_slot_run() {
 remote_pull() {
   local host=$1 lane=$2 src=$3 dest=$4
   shift 4
-  rsync -az "$@" "$host:plain-lanes/$lane/$src" "$dest"
+  rsync -az "$@" "$(host_ssh $host):plain-lanes/$lane/$src" "$dest"
 }
 
 # Removes the lane from the host. Delete your plain-* simulators there first.
 remote_clean() {
-  ssh $1 "rm -rf ~/plain-lanes/$2"
+  ssh $(host_ssh $1) "rm -rf ~/plain-lanes/$2"
 }

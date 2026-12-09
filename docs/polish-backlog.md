@@ -2,85 +2,22 @@
 
 Findings left after a feature's review rounds (docs/workflow.md), and known gaps to pick up later.
 
-Triaged 2026-11-28 against dev (fc519cd6): items already fixed or made obsolete were removed. What
-is left is in three groups. **Open** items are grouped into buckets B1–B6. No two buckets share a
-file, so each bucket can run in its own worktree and merge cleanly. **Wait** items fall in an area
-an active lane owns right now; pick them up when that lane lands. **Device pass** items can only be
-judged on the owner's Duo.
+Triaged 2026-11-28 against dev (fc519cd6), cleaned 2026-12-09: the buckets B1–B7 of that triage
+held no open items but one (B4's, below), so their empty headers are gone. **Device pass**
+items can only be judged on a real device; the lead checks them in the final device pass (the
+owner keeps no manual checklists).
 
-Active lanes (their files are off limits to the buckets): private mode entry and exit and the
-strip/sidebar Private | Tabs switch (`TabStripViewController`, `SideTabsViewController`,
-`EmptyTabView`, `GalleryChrome`); Page Appearance (`DarkPages*`, `PageAppearance*`); the tab strip collapse in the top band (`TopChrome`, `TopBand`,
-`BrowserViewController+TopBar`).
-
-New items go at the end of the matching bucket, or under "New" if no bucket owns their files.
+New items go under "Open" or "New".
 
 ## Open
 
-### B1: Shell values, signposts and gestures
-
-Owns `BrowserCore/FixedChoices.swift` (every other bucket asks B1 for a new value), `PerfSignposts/Signposts.swift`,
-and in ShellUI `ChromeModel`, `ChromeScrim`, `ProgressBar`, `TabsMenuTip`, `TabSwipe`,
-`OpenerEdgeSwipe`, `BrowserViewController+Tab`, `BrowserViewController+Tabs`, `SearchSheet`,
-`BrowserViewController+SearchSheet`, `DuoLayout`, `AddressPill`, `ButtonBar`; also
-`FeatureUI/Downloads.swift`, `WebEngine/LinkMenuRules.swift`, `WebEngine/PageExport.swift`.
-
-No open items (done 2026-11-28; what only the Duo can judge is under "Device pass").
-
-### B2: Engine
-
-Owns in WebEngine `WebViewPool.swift`, `UserScripts`, `LinkMenu`, `TabWebViewHandler`,
-`AccessRequestWatch`, `PageFind`; in ShellUI `ReaderPresenter`, `BrowserViewController+EngineHost`,
-`PageStateView`; `PlainUITests/Support/TestServer.swift`, `PlainUITests/Features/System/SystemAccessTests.swift`, WebEngineTests.
-
-### B3: Translate and reader
-
-Owns `Reader/*` (including `reader.css`), WebEngine `PageTranslation`, `WebViewPool+Translation`,
-`WebViewPool+ContentMode`, `ContentModeRules`; ShellUI `PageTranslators`,
-`BrowserViewController+PageFeatures`, `PageSheet`; ReaderTests, TranslationTests,
-`PlainUITests/Features/Pages/PageFeatureTests.swift`. A state-rules change (§4) goes to the lead with the hand-back
-(B5 owns docs/state-rules.md).
-
-All ten items done 2026-11-28 (B3 lane). What only the Duo can tell is under Device pass
-("Translate's block runs").
-
-### B4: Duo panes and side pane
+### Duo panes and side pane
 
 - **Place after an unfold (2026-12-01, duovideo lane):** with the mobile site on both screens an
   unfold no longer reloads, so a reflowed page keeps WebKit's own scroll place: on the fold test
   page the line read at the top of the outer screen ends 113 pt above the top of the inner one.
   Compare with Safari on the device; if Safari keeps the line, reuse the content-mode switch's
   anchor (`ContentModeScripts.probe`) for a resize without a reload.
-
-Owns ShellUI `PanesController`, `BrowserViewController+Panes`, `BrowserViewController.swift`,
-`SidePane`, `BrowserViewController+SidePane`, `SidePaneDivider`,
-`BrowserViewController+SidePaneDivider`; `FeatureUI/HistoryView.swift`; `TabGalleryUI/TabDrag.swift`;
-`PlainUITests/DuoTests`, `SidePaneTests`, `SidePaneDividerTests`, `IPadSplitTests`. Not `DuoLayout`
-(B1).
-
-No open items (done 2026-11-29, gaps-panes lane; docs/decisions.md, "Panes and side pane: the last gaps").
-
-### B5: Blocking, privacy, permissions and widgets
-
-Owns `ContentBlocking/*`, `tools/blocklists`, `tools/autoconsent`, `BrowserCore/ControlRules.swift`,
-`BrowserCore/SystemAccess.swift`, `ShellUI/BrowserSession.swift`, `ShellUI/FeatureSheets.swift`,
-`ShellUI/SiteStores.swift`, `Storage/SiteSettings.swift`, `PlainShared/SharedFavorites.swift`,
-`SystemSync/SystemSync.swift`, `WidgetUI/*`, `PlainWidgets/*`, `Plain/Info.plist`,
-`scripts/testflight.sh`, docs/state-rules.md, docs/workflow.md, docs/privacy.md,
-docs/research/permissions-states.md.
-
-No open items: the seven were done on 2026-11-28 (the local network prompt's device check is in
-"Device pass (owner)").
-
-### B6: left over
-
-Done 2026-11-29 (gaps-tests lane, docs/decisions.md "Test and tooling gaps").
-
-### Page appearance, both ways (2026-11-28) — bucket B7
-
-Seven of the eight items were fixed on 2026-11-28 (docs/decisions.md, "Page appearance: polish
-bucket B7"). Left: none (the blank engine captures were fixed on 2026-11-29; the card's glass
-and the pill's halo over dark pages are under "Device pass").
 
 ## New
 
@@ -116,7 +53,9 @@ and the pill's halo over dark pages are under "Device pass").
   Options: (a) keep the strip under the row, as now; (b) tabs in the row in inner landscape only,
   the strip under it everywhere else.
 
-## Device pass (owner)
+## Device pass (lead, final device pass)
+
+The lead checks these on a real device in the final device pass; they are not a list for the owner.
 
 - **Hide Distracting Items with a real finger (2026-12-03, pageclean lane):** on a news site, More ›
   Hide Items: the outline answers under the finger, a tap dissolves the item with a soft haptic,
@@ -213,7 +152,7 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
 
 - **New Tab on a phone without the pill** (2026-11-30, type-in-place lane): typing over a page now loads in the same tab, so the pill no longer opens a new tab. Check on the outer screen that New Tab feels close enough from the page sheet's chip, the tabs menu and the card past the last tab, with no "+" in the bar.
 
-- **⌘⇧\ with a hardware keyboard** (2026-11-30, switcher lane): on the Duo or an iPad with a keyboard attached, ⌘⇧\ opens the switcher from a page, from an empty tab and from a private tab. The macdesk simulator drops key events after the first test, so the tests can't prove it there.
+- **⌘⇧\ with a hardware keyboard** (2026-11-30, switcher lane): on the Duo or an iPad with a keyboard attached, ⌘⇧\ opens the switcher from a page, from an empty tab and from a private tab. The test Mac 2 simulator drops key events after the first test, so the tests can't prove it there.
 
 - **Bar glide at the side pane divider's rest** (band lane, 2026-11-30): the top bar's capsules
   were seen fading for a few frames as the bar glides to its new lane. Not seen in 30 fps

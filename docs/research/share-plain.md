@@ -1,6 +1,11 @@
 # Sharing Plain with friends who don't have it
 
-Status: research and plan, draft 4 (2026-12-04), branch `msg-phone`. Docs only: no app or
+**Built:** Share Plain and Invite a Friend share `FixedChoices.sharePlainURL`
+(`FeatureUI/Passport/PassportCoordinator.swift`), and the server serves `/get`, `/get/go` and
+`/join` (`server/internal/web/web.go`). Where this draft and the code differ, the code and
+`docs/decisions.md` win.
+
+Original status: research and plan, draft 4 (2026-12-04), branch `msg-phone`. Docs only: no app or
 server code. The lead updates the specs after the owner sees this.
 
 Owner, 2026-12-04: "keep the account creation simple, just add a new [way] that is elegant and

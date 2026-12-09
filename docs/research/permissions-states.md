@@ -161,7 +161,7 @@ Show. Nothing changed.
 
 ## Verified on the simulator, and what to check on the device
 
-Verified with UI tests (`PlainUITests/SystemAccessTests`, iPhone 17 and the Duo's outer screen)
+Verified with UI tests (`PlainUITests/Features/System/SystemAccessTests`, iPhone 17 and the Duo's outer screen)
 and captures: the location toast once per site (location revoked with `simctl privacy`), the
 camera and Screen Time toasts, the cellular error page, Site Settings' "Off in Settings" and "Not
 Allowed", Save Image's line with Photos off, a summary ending in one line when the model goes

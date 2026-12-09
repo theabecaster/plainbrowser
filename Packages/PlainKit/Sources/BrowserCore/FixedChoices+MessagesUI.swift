@@ -59,8 +59,9 @@ extension FixedChoices {
     /// longest a tap on Send can go unanswered without reading as stuck; a slow site never
     /// holds a message longer (owner, 2026-12-07).
     public static let messagesCardSendWait: Duration = .milliseconds(1500)
-    /// A link shared from another app is sent by Plain when it next runs; its card is read then,
-    /// within this long. Longer than Send's wait: nobody is watching a Send button, and the
+    /// A link shared from another app: the Share extension reads its card within this long (it
+    /// starts while the person picks, so Send rarely waits), and so does the app for a record it
+    /// sends later. Longer than the composer's Send wait: the
     /// share's title and picture from the other app fill a card the page did not give in time.
     public static let messagesShareCardWait: Double = 4
     /// The quick reactions in a message's menu (`messages.md` §5: "six quick ones").

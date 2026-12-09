@@ -1,6 +1,8 @@
 # Messages: placement and UX in Plain
 
-Status: research, revision 2, 2026-12-04, branch `messages`. Companion to
+Status: research, revision 2, 2026-12-04, branch `messages`. **Built:** Messages shipped to
+TestFlight from `dev`; where this note and the code differ, the code and `docs/decisions.md` win.
+Section 4 was updated 2026-12-09 to match the shipped share sheet. Companion to
 `docs/research/messages.md` (sections 3, 4, 7, 8). Revision 2 answers the Codex review
 (`build/reviews/ux-1.md`, 16 blocking findings) and four owner additions:
 
@@ -178,16 +180,16 @@ Composer (after a tap on Ana)             Signed out: chip → Passport screen
 | Item | Spec |
 |---|---|
 | Name in the sheet | "Plain", with the app icon |
-| Accepts | 1 URL, text, up to 10 images, 1 video (`NSExtensionActivationRule`) |
+| Accepts | 1 link or text (`PlainShare/Info.plist`, `NSExtensionActivationRule`). Photos and video were planned and are not accepted (`docs/decisions.md`, "Messages: extensions") |
 | People row | Conversations are donated with `INSendMessageIntent` after each send. iOS may show them in its people row; that is not guaranteed |
 | UI | A paper card with a pinned header, Cancel, that never scrolls away. Under it: the preview (card or thumbnail), a search field, then the people grid (owner, 2026-12-07): round faces with the name under each, three to a phone's row, most recent first, as Send in Plain shows them. Once someone is picked, "Add a message…" and Send rise from the bottom, above the keyboard. The body scrolls, so at large text and with the keyboard up Cancel and Send stay reachable |
 | Picking several | Each pick shows the accent ring and a check on its face. Send names the outcome: "Send to Ana", or "Send to 2" with VoiceOver "Send separately to Ana and Leo". Several picks send separate one-to-one messages and never create a group |
-| Card | Built in the extension: Open Graph over `URLSession`, no WebKit. It never gates Send; a card not ready at Send follows as an edit (`messages.md` §6) |
-| Sending | Writes one handoff record per recipient first (App Group), then seals and sends (`messages.md` §8, "The app") |
-| What it reports | Only what it knows before it closes: "Sent" when every recipient's send was acknowledged, else "Queued". It never promises a later delivery time |
-| Queued | iOS gives extensions no background time, so queued records are sent by Plain **the next time Plain runs**. Plain must be opened for them to go. In Plain the Messages list shows one row, "1 waiting to send", until each record resolves. Each conversation shows its own outcome: sent, or "Not Delivered" with Retry and Cancel. Partial sends resolve per recipient |
+| Card | Built in the extension: Open Graph or the site's oEmbed over `URLSession`, no WebKit, no cookies. It starts while the person picks; Send waits for it at most `FixedChoices.messagesShareCardWait` (4 s), then sends with what it has (the sharing app's title and picture fill in) |
+| Sending | Writes one handoff record per recipient first (App Group), then seals and posts to Plain's server itself (`messages.md` §8, "The app"; `docs/decisions.md`, "Share sheet: Send sends") |
+| What it reports | Only what it knows before it closes: a check when every recipient's send was acknowledged. What did not go says why in one line, with Try Again (when another try can work) and Send Later from Plain. Send Later from Plain closes with "Saved. Open Plain to send it." It never promises a delivery time |
+| Sent later | iOS gives extensions no background time, so records left by Send Later from Plain are sent by Plain **the next time Plain runs**. Plain must be opened for them to go. In Plain the Messages list shows one row, "1 waiting to send", until each record resolves. Each conversation shows its own outcome: sent, or "Not sent" with Retry and Delete. Partial sends resolve per recipient |
 | Memory | Share extensions are killed near 120 MB (reported: [React Native docs](https://reactnative.dev/docs/0.77/app-extensions), [Apple forums](https://developer.apple.com/forums/thread/115259)). Budget: 60 MB peak. Images are downscaled with `CGImageSourceCreateThumbnailAtIndex` to 2048 px; a video is passed as a file and never decoded. Checked on the device with Instruments |
-| Signed out | Decided: "Sign in to Messages in Plain first." with **Save for Later** and Cancel. Save for Later durably writes every accepted payload (links, text, photos, videos, up to the limits above) as a handoff record in the App Group. The next time the user opens Plain and signs in, Plain offers it once in the recipient picker and composer, with Discard. Records expire after 7 days. Share extensions cannot open their app. Sign-in inside the extension waits on the device proof below |
+| Signed out | "Open Plain and sign in to Messages to send this." with **Save for Later** and Cancel. Save for Later durably writes what was shared (a link or text) as a handoff record in the App Group and closes with "Saved for later". Planned: the next time the user opens Plain and signs in, Plain offers it once in the recipient picker and composer, with Discard. **Not built yet (known gap, 2026-12-09):** the app never reads these records (`HandoffStore.saved(nowMs:)` has no caller; `docs/research/feature-gap-audit.md`, section 2). Records expire after 7 days. Share extensions cannot open their app. Sign-in inside the extension waits on the device proof below |
 | In-app share sheet | Plain's own activity is "Send in Plain", never "Messages", which is Apple's app beside it |
 
 ## 5. Flows
@@ -348,8 +350,8 @@ on floating controls.
 | Handle unavailable | handle field | Fix it | red ring and a `nothingThere` haptic | "Handle unavailable" |
 | Send in Plain | share sheet | Which messenger | — | as written |
 | Send to Ana / Send to 2 | extension Send | Who gets it, and that the sends are separate | named chips | as written; VoiceOver "Send separately to Ana and Leo" |
-| Sent / Queued | extension, before it closes | What it knows | check or clock glyph | "Sent" / "Queued" |
-| Sign in to Messages in Plain first. | extension, signed out | Why it can't send, and what to do | — | as written · "Save for Later" · "Cancel" |
+| Sent / Saved. Open Plain to send it. | extension, before it closes | What it knows | check or clock glyph | a check on Send / "Saved. Open Plain to send it." (after Send Later from Plain) |
+| Open Plain and sign in to Messages to send this. | extension, signed out | Why it can't send, and what to do | — | as written · "Save for Later" · "Cancel" |
 | 1 waiting to send | Messages list | Queued items exist | clock glyph | as written |
 | Not Delivered | conversation, per recipient | Act | ! glyph | "Not Delivered" · "Retry" · "Cancel" |
 | Sent to Ana | toast | It left | ring fill | "Sent to Ana" |

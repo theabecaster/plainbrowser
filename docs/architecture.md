@@ -7,29 +7,38 @@ higher one, so an upward import does not compile.
 ## Module map
 
 ```
-Plain (app target: main.swift, AppDelegate, SceneDelegate, Intents/)
+Plain (app target: main.swift, AppDelegate, SceneDelegate, Intents/, AppMessages, AppSyncHost)
   └─ ShellUI ─────────┐   TabGalleryUI   FeatureUI        UI layer, MainActor by default
        │              │        │             │
-  WebEngine  ContentBlocking  Reader  SystemSync  BrowserImport   engine layer
+  WebEngine  ContentBlocking  Reader  SystemSync  BrowserImport  CloudSync   engine layer
        └── Intelligence (Reader + WebEngine: on-device summaries)
+  Nearby (People Nearby) ──> Messages (engine, Site Comments, share and notification code)
+                               └── MessagesCore (protocol)
        │              │        │             │
        └──────────── Storage ────────────────┘            persistence, nonisolated
                          │
-                    PlainSQLite                           Plain's own SQLite layer (package access)
-                         │
+                    PlainSQLite                           Plain's own SQLite layer (package access;
+                         │                                Storage and Messages use it)
                     BrowserCore                           pure rules and models, nonisolated
 
   Leaves, usable from any layer above BrowserCore: DesignSystem (UI), PerfSignposts (os only),
-  PlainShared (Foundation only)
+  PlainShared (Foundation only), Soundtrack (the intro's music, AVFAudio)
 
 PlainWidgets (widget extension: the bundle and the controls)
   └─ WidgetUI ── PlainShared, DesignSystem
+PlainNotifications (Notification Service Extension: opens a message push for display)
+  └─ Messages
+PlainShare (Share extension: "Plain" in every app's share sheet; sends a link or text to chats)
+  └─ Messages, DesignSystem, PerfSignposts
 ```
 
 The widget extension never links Storage, PlainSQLite or WebEngine: it reads the favorites file the app
-writes to the App Group (`SharedFavoritesFile`).
+writes to the App Group (`SharedFavoritesFile`). The two Messages extensions link Messages
+(and its MessagesCore, PlainSQLite, BrowserCore and PerfSignposts; the Share extension also
+DesignSystem and PerfSignposts directly); they read the App Group's trust snapshot and
+session file and the shared Keychain group, never the app's browsing data.
 
-| Target | Isolation | Imports | Holds today (M0) |
+| Target | Isolation | Imports | Holds |
 |---|---|---|---|
 | `BrowserCore` | nonisolated (`TabStore` MainActor) | Foundation | `AddressBarInput` (URL vs search rules), `SearchEngine`, `TabStore` (tabs, windows, panes, recently closed, auto-archive) and its value types (`TabModel.swift`), `TabPersistence` seam, `ControlRules`/`GalleryRules` (docs/state-rules.md as plain values: which control shows, dims or hides in each state) |
 | `PlainSQLite` | nonisolated | Foundation, SQLite3 (`Backend/` over the SQLite C API; `PlainSQLiteShim`, a C shim for `sqlite3_db_config`) | `Database`, `DatabaseWriter` (`DatabasePool` for files, `InMemoryDatabase`), `Row`, `StatementArguments`, value conversions, the `StoredRecord` protocol, `Migrator` (`grdb_migrations` format), observation; all `package` access (docs/research/own-sqlite-design.md) |
@@ -48,6 +57,9 @@ writes to the App Group (`SharedFavoritesFile`).
 | `BrowserImport` | nonisolated | Storage, BrowserCore, PerfSignposts, Compression | Import from another browser (docs/research/import.md): `ImportReader` (files recognized by content: Safari's export zip, bookmark HTML, Safari and Takeout history JSON), `ZipReader` (central directory, raw deflate, ZIP64, CRC, caps), `NetscapeBookmarks`, `HistoryFile`, `ImportContents`/`ImportCollector` (also the system's BrowserKit stream), `BrowserImporter` (writes through Storage's `importFavorites`, `importReadingList`, `importHistory`) |
 | `SystemSync` | actor | Storage, PlainShared, BrowserCore, CoreSpotlight, WidgetKit | `SystemSync` (follows `AppDatabase.favoritesChanges()`: Spotlight, the App Group file, widget timelines; Clear History empties Spotlight), `SpotlightIndexing` seam + `CoreSpotlightIndex`, `WidgetReloading` seam, `SystemActivity` (Handoff and Spotlight activities to commands) |
 | `Nearby` | `NearbySession` MainActor; the Bonjour transport on its own serial queue | Messages, MessagesCore, Network, BrowserCore, PerfSignposts | People Nearby (docs/research/nearby.md): `NearbyTransport` seam + `BonjourNearbyTransport` (Network.framework Bonjour on Wi-Fi and peer-to-peer Wi-Fi, foreground only, presence checks), `NearbyDirectory` seam + `NearbyServerDirectory` (wire §8A over Messages' session), `NearbySession` (token rotation, resolving heard tokens, opening cards), Debug `ScriptedNearbyTransport`/`ScriptedNearbyDirectory`. FeatureUI's `PassportNearby` holds its state and Add Friends shows it (the Passport's drop-down was removed 2026-12-08) |
+| `CloudSync` | nonisolated | Storage, BrowserCore, PerfSignposts, CloudKit | iCloud sync (docs/decisions.md, "iCloud sync"): `CloudKitSync` (`CKSyncEngine` over the app's databases), `SyncCoordinator`, `SyncRecords` (record mapping, fields encrypted on the device). The app wires it to the shell (`AppSyncHost`) |
+| `MessagesCore` | nonisolated | Foundation, CryptoKit, BrowserCore (TestIsolation) | Messages' protocol core (docs/messages-protocol.md, docs/messages-api.md): keys, canonical bytes, seal and open, device lists, membership, trust and its snapshot, the wire models (`Wire/`), as pure code |
+| `Messages` | nonisolated (UI-facing `MessagesService` MainActor) | MessagesCore, PlainSQLite, BrowserCore, PerfSignposts | Messages' engine (`Engine/`: `MessagesEngine` and its store, outbox, receive, history, groups, trust; `API`, `Transport`), `MessagesService` (the seam FeatureUI and ShellUI read), `CardBuilder` (link cards), `Notifications/` (the notification extension's opening, the Share extension's `ShareSession` and handoff records), `SiteComments/` (the Site Comments client and feed), `AIReportClient` (Report a summary) |
 | `WidgetUI` | views MainActor | SwiftUI, WidgetKit, PlainShared, DesignSystem | `SearchWidget` (small, medium, Lock Screen), `SearchProvider` (one entry, `.never`), `SearchWidgetView` and its parts (`DawnWindow`, `SearchField`, `FavoriteDisc`) |
 
 `BrowserCore` and `Storage` never import UIKit or WebKit, so `swift test` runs their tests on macOS.
@@ -151,14 +163,12 @@ and compile to nothing on macOS.
   default), the place for a suggestion-host preconnect.
 - **Pull to refresh.** The same delegate tracks a pull past the top; at 80 pt it arms with a
   selection haptic, and a release while armed reloads.
-- **Page menu.** From More and a long press on the pill: Reload, Find on Page
-  (`Tab.beginFind`), Show Reader (only on a readerable page) or Hide Reader, Save PDF to Files
-  (only on a PDF), Share, Copy Link, the Zoom row (− / percentage / +, remembered per site; it
-  keeps the menu open and updates it in place from the pill and the glass bar), Desktop Site
-  (`Tab.setContentModeOverride`, remembered per site), Turn Off / Turn On Blocking on This Site
-  (remembered per site, applied with a reload), Add to (or Remove from) Favorites, then Downloads
-  (while there are any), History, Edit Favorites and Settings… in their own last section. More is
-  always enabled: without a page the menu holds only that last section.
+- **Page sheet.** More and a long press on the pill open the page sheet (`PageSheet`, a paper
+  popover; docs/decisions.md, "Address focus and the page sheet"), built from the same actions
+  the page menu had, so each keeps its rule, title and identifier. It holds the address row
+  (Back, Forward, the host, Copy Link, Reload), the tab chips, tiles, the Zoom row (acting in
+  place), and rows such as Site Settings. Only what applies now is in it; docs/state-rules.md §4
+  lists every item and when it shows.
 - **State rules.** `+Rules` describes the screen as a `ChromeState` and applies what
   `ControlRules` answers: each bar button shown, dimmed or hidden in place (`ButtonBar.setVisibility`),
   the tabs slot's face, the page and tabs menus' items, the gestures and the start screen's
@@ -169,8 +179,10 @@ and compile to nothing on macOS.
   ("Or swipe up from the address bar"), Reopen Closed Tab, Archived Tabs, Close Tab (with a Reopen
   toast). A one-time TipKit tip teaches the long press (`TabsMenuTip`); More carries the same
   items on top.
-- **Empty tabs.** An empty tab exists only while on screen: `show(_:)` drops one it leaves
-  (`EngineTabs.discard`, no Reopen), New Tab reuses one, the gallery never lists one.
+- **Empty tabs.** An empty tab is a tab (docs/decisions.md, "An empty tab is a tab",
+  2026-11-29): it stays when left, New Tab always adds one, and the gallery lists it as a card. A
+  list's last close leaves its fallback tab, which counts as no tab (`TabStore.loneFallback`;
+  "No tabs in either list", 2026-12-07).
 - **Toast.** `ShellToast` floats above the pill for a few seconds: Reopen after Close Tab, a
   finished or failed download (Show opens Downloads), a link opened in the background (Show).
 
@@ -178,8 +190,8 @@ and compile to nothing on macOS.
 
 - **Presenting.** `FeatureSheets` (ShellUI) builds the FeatureUI models over the database and
   wraps each view in a page-sheet `UIHostingController`; `BrowserViewController` presents it.
-  Settings and History come from the page menu; the favorites editor from a long press on the
-  favorites strip ("Edit Favorites", after which the search field opens again) or the page menu. A History row
+  Settings and History come from the page sheet; the favorites editor from a long press on the
+  favorites strip ("Edit Favorites", after which the search field opens again). A History row
   closes the sheet and loads its page.
 - **Live settings.** `LiveSettingsStore` saves through `AppDatabase`, then hands the saved
   `BrowserSettings` to `LiveAddressBarData.apply`, so the next search and suggestion request use
@@ -234,7 +246,7 @@ docs/research/system-integration.md has the API facts and choices.
 2. When the user opens reader mode, `article(in:)` injects the full `Readability.js` into that
    document's reader world and parses a clone of the page. The page returns one JSON string,
    decoded off the main thread. The article is kept per web view and URL for repeat opens.
-3. The page menu offers Show Reader only when `isAvailable(in:)` is true for the page.
+3. The page sheet offers Show Reader only when `isAvailable(in:)` is true for the page.
    `ReaderPresenter` asks the pool for an auxiliary web view (`makeAuxiliaryWebView`, not a tab)
    with `ReaderSchemeHandler.install(in:)` on its configuration (the `plain-reader:` scheme, page
    JavaScript off). `show(_:in:)` renders the template off the main thread and loads
@@ -271,7 +283,7 @@ exactly what the app emits.
 | `toolbar.pageInset` | event | page's bottom inset switched to the resting bar ("expanded" / "collapsed" / "hidden"); a reveal switches it as it starts |
 | `cookieBanners.engine` | event | the cookie banner engine went into a page, and why ("site rule", "host", "page") |
 | `ptr.arm` / `ptr.refresh` | event | pull crosses 80 pt / released armed |
-| `pageMenu.open` | event | page menu built |
+| `pageMenu.open` | event | page sheet built |
 | `nav.back` / `nav.forward` | event | Back / Forward button |
 | `share.open` | event | share sheet shown |
 | `page.favorite` | event | Add to / Remove from Favorites |
@@ -503,7 +515,7 @@ A card's tap in a conversation opens its post in a viewer over the chat
   zoom and reader act on the focused pane. `show(_:)` lets the store pick the pane first and keeps
   a tab attached while the other pane shows it; `syncPanes()` attaches or detaches the other
   pane's tab when it comes on screen or leaves (fold, split, close). Open in Other Pane comes from
-  the page menu (with Swap Panes and Close Pane), the link menu, the gallery and the sidebar.
+  the page sheet (with Swap Panes and Close Pane), the link menu, the gallery and the sidebar.
   A choice of tab can change how many panes show (a split goes off screen for a tab of its own
   and comes back with one of its halves), so `show(_:)` lays the panes out after the store chose;
   `settlePanesWithStore()` (`+SplitEntry`) follows the store after a change it made on its own (a
@@ -542,8 +554,9 @@ A card's tap in a conversation opens its post in a viewer over the chat
   gallery's own bar arrives. A swipe drives the same transition with `update(progress:)` and
   `finish(at:)`. Opening a card attaches its web view under the gallery at once and grows the
   card's thumbnail into the page, then the gallery leaves and the live page shows. New Tab goes
-  straight to the search field; the last tab closed does too (or back to the regular list when
-  only private tabs closed). `GalleryTabs` is the data source: lists, thumbnails from the pool's
+  straight to the search field. Closing a list's last tab, Close All or the last card rests on
+  the fallback's start screen with no field, in both modes (docs/decisions.md, "No tabs in either
+  list", 2026-12-07). `GalleryTabs` is the data source: lists, thumbnails from the pool's
   `ThumbnailService`, actions handed to the browser (`GalleryHost`).
 - **Bar swipe (`TabSwipe`):** a pan on the expanded pill and the glass bar (never the collapsed
   pill). Sideways, the page container moves 1:1; the neighbour is its own web view re-parented

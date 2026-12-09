@@ -423,6 +423,19 @@ extension MessagesEngine {
             let media = try Self.attachments(of: ids, directory: attachments, in: db)
             // Countdowns on this page (chat-timer-plan §13): the fold for each, and who the people are.
             let countdowns = try Self.readCountdowns(ids, conversationRow: conversationRow, me: me, in: db)
+            // Change messages (+5, cancel) on this page: drawn as a line, not a bubble.
+            var changes = [Int64: CountdownChange]()
+            for r in try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT m.id, e.kind FROM message m JOIN contact a ON a.id = m.author_id
+                    JOIN countdown_event e ON e.account = a.account_id AND e.client_id = m.client_id
+                    WHERE m.id IN (\(marks)) AND e.kind IN (1, 2)
+                    """,
+                arguments: idArguments
+            ) {
+                changes[r["id"]] = (r["kind"] as Int64) == StoredCountdownEvent.extend.rawValue ? .extend : .cancel
+            }
             var countdownPeople = [String: MessageItem.Sender]()
             var countdownMembers = Set<String>()
             if !countdowns.isEmpty {
@@ -585,6 +598,7 @@ extension MessagesEngine {
                     canUnsend: isMe && state != .unsent && Self.canUnsend(age: now - min(now, sentAt), confirmed: (r["seq"] as Int64?) != nil)
                 ))
                 items[items.count - 1].isHidden = state != .unsent && hiddenMarks.contains(client.uuidString)
+                if state != .unsent { items[items.count - 1].countdownChange = changes[rowID] }
                 if state != .unsent, let read = countdowns[rowID] {
                     items[items.count - 1].countdown = Self.countdownItem(
                         read, me: me, now: serverNow, wall: wall, people: countdownPeople, members: countdownMembers

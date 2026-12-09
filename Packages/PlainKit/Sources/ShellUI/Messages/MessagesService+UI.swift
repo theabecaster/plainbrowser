@@ -630,6 +630,13 @@ final class MessagesServiceModel: MessagesUIModel {
                 nudgeHandles: c.nudgeHandles
             )
         }
+        // A countdown's +5 or cancel: a centered line, as every new build draws it (chat-timer-plan §5.1).
+        if let change = item.countdownChange {
+            message.kind = .notice
+            let who = item.sender.isMe ? String(localized: "You") : sender.name
+            message.text = change == .extend ? String(localized: "\(who) added 5 min") : String(localized: "\(who) cancelled the countdown")
+            return message
+        }
         switch item.content {
         case .text(let text):
             message.text = text

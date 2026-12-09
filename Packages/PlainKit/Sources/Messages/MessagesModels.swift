@@ -490,6 +490,8 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
     /// The countdown this message carries (docs/research/chat-timer-plan.md §13), nil for none
     /// (or a void one: the message is text).
     public var countdown: MessageCountdown?
+    /// This message is a countdown's +5 or cancel (chat-timer-plan §5.1): drawn as a centered line.
+    public var countdownChange: CountdownChange?
 
     public init(
         id: String, conversationID: String, sender: Sender, sentAt: Date, content: Content, reply: ReplyQuote? = nil,

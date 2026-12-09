@@ -365,7 +365,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
             m.countdown = c
         }
         // The change's own line, as every phone shows it.
-        _ = send(text: change == .extend ? CountdownWording.addedFive : CountdownWording.cancelled, card: nil, replyingTo: message, in: conversation)
+        let line = send(text: change == .extend ? CountdownWording.addedFive : CountdownWording.cancelled, card: nil, replyingTo: message, in: conversation)
+        self.change(line, in: conversation) {
+            $0.kind = .notice
+            $0.text = change == .extend ? String(localized: "You added 5 min") : String(localized: "You cancelled the countdown")
+        }
     }
 
     private func buildCountdowns() {

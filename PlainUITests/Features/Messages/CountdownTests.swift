@@ -84,7 +84,7 @@ final class CountdownTests: XCTestCase {
         XCTAssertTrue(extend.waitFor(timeout: 5), "the sender can add 5 minutes")
         shot("countdown-sender-menu")
         extend.tap()
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "+5 min")).firstMatch.waitFor(timeout: 5), "the change's line")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "added 5 min")).firstMatch.waitFor(timeout: 5), "the change's line")
         own.press(forDuration: 1.0)
         let cancel = app.buttons["chat.menu.countdown.cancel"].firstMatch
         XCTAssertTrue(cancel.waitFor(timeout: 5))

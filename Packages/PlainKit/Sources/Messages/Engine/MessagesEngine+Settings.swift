@@ -442,8 +442,9 @@ extension MessagesEngine {
             // on while a sync or an arriving conversation applied the record) was written over,
             // and stayed so until the next sync (lane flaky-load). Applying them twice gives the
             // same record, except a hidden mark at the record's limit (one freed by a later unhide
-            // would get in on the second pass): marks are not folded, but put back below as
-            // `noteSettings` wrote them, after the record's marks.
+            // would get in on the second pass), so marks stay as the caller settled them. Open: a
+            // hide noted after the caller's read is still mirrored away until the next sync; a
+            // replay needs the phone-only hides in the same ordered history (Codex round 3).
             var record = Self.settingsJSON(recordData)
             let pending = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
             for op in pending {
@@ -468,9 +469,6 @@ extension MessagesEngine {
                 try db.execute(sql: "UPDATE conversation SET marked_unread = 1 WHERE server_id = ?", arguments: [c])
             }
             let hiddenChanged = try Self.applyHidden(hidesMedia: hidesMedia, marks: hiddenMarks, in: db)
-            // A hide or unhide still pending, as this phone showed it when it was noted: a mark the
-            // record lacks comes back, one kept on this phone alone (`local_only`) stays so.
-            try Self.applyLocally(pending.filter { if case .hideMessage = $0 { true } else { false } }, in: db)
             for (c, through) in cleared {
                 guard let server = ID16(uuidString: c), let id = try db.conversationRowID(server) else { continue }
                 forget += try Self.applyClear(id, server: server, through: through, in: db)

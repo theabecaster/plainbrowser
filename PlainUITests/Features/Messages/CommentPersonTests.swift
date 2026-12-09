@@ -265,7 +265,8 @@ enum CommentPersonScene {
             let (from, to) = downward ? (0.8, 0.45) : (0.45, 0.8)
             sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
                 .press(forDuration: 0.05, thenDragTo: sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)))
-            if shown() == before {
+            // Nothing moved (no username on screen proves nothing: a long comment can fill it).
+            if !before.isEmpty, shown() == before {
                 if flipped || !downward { break }
                 downward = false
                 flipped = true

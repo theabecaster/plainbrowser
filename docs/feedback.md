@@ -11,6 +11,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   Message or Unblock as things stand, with Report… and Block in its •••; one's own opens one's
   Passport; signed out, the sign-in first. Opening it sends nothing. docs/decisions.md, "Site
   Comments: a tap on a person".
+
 - **A way to view the Passport in Settings; Settings simpler (owner, 2026-12-09):** "I think
   there should be a way in Settings to view Passport, it only makes sense. Simplify Settings,
   don't remove features, just think about it and clean it up; seems a bit complex right now."

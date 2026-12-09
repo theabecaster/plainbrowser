@@ -889,6 +889,164 @@ final class ShareSheetTests: XCTestCase {
         window?.layoutIfNeeded()
         capture("saves-failed")
     }
+
+    // MARK: Captures of every state (share-sheet-design, owner, 2026-12-09)
+
+    /// The crowd with a group that has a photo of its own (group photos, 2026-12-09).
+    private static let crowdWithGroupPhoto: [ShareTarget] = {
+        var all = crowd
+        all.insert(ShareTarget(
+            id: id(62), title: "Climbing crew", detail: "5 people", avatar: "photo-group", isGroup: true,
+            faces: [ShareFace(account: id(105), name: "Hana", avatar: nil), ShareFace(account: id(107), name: "Grace", avatar: nil)]
+        ), at: 1)
+        return all
+    }()
+
+    /// Every state of the sheet on the matrix's rows (scripts/matrix.sh
+    /// `-only-testing:PlainTests/ShareSheetTests/testCaptureStates`): at the screen's own size,
+    /// text size and appearance. Written against what the sheet had before and after the
+    /// redesign, so one test captures both.
+    func testCaptureStates() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        func open(
+            _ state: ShareSession.State, input: HandoffRecord.Content = Self.link
+        ) async throws -> (ShareViewController, Source) {
+            let made = try await sheet(state, input: input, size: nil, style: nil, category: nil)
+            try await Task.sleep(for: .milliseconds(400))
+            window?.layoutIfNeeded()
+            return made
+        }
+        func settle(_ ms: Int = 600) async throws {
+            try await Task.sleep(for: .milliseconds(ms))
+            window?.layoutIfNeeded()
+        }
+
+        _ = try await open(.ready(Self.targets))
+        capture("state-few")
+        let (many, _) = try await open(.ready(Self.crowdWithGroupPhoto))
+        capture("state-many")
+        many.pick(0)
+        try await settle()
+        capture("state-picked-one")
+        many.pick(2)
+        many.pick(5)
+        many.note.text = "Saturday, 10 am?"
+        try await settle()
+        capture("state-picked-several")
+        many.note.becomeFirstResponder()
+        try await settle(900)
+        capture("state-note-keyboard")
+        many.view.endEditing(true)
+        try await settle(500)
+        many.searchBar(many.search, textDidChange: "an")
+        many.search.text = "an"
+        try await settle(300)
+        capture("state-search")
+
+        let (sending, sendingSource) = try await open(.ready(Self.targets))
+        sendingSource.holds = true
+        sending.pick(0)
+        try await settle(500)
+        sending.send()
+        try await settle(300)
+        capture("state-sending")
+        sendingSource.release()
+        await sending.sendTask?.value
+        try await settle(350)
+        capture("state-sent")
+
+        let (failed, failedSource) = try await open(.ready(Self.targets))
+        failedSource.failing = ["Ana Morales": .offline]
+        failed.pick(0)
+        failed.send()
+        await failed.sendTask?.value
+        try await settle(500)
+        capture("state-failed-offline")
+
+        let (saving, _) = try await open(.ready(Self.targets))
+        saving.readLaterButton.sendActions(for: .primaryActionTriggered)
+        await saving.sendTask?.value
+        try await settle(450)
+        capture("state-saved-reading-list")
+        let (favoring, _) = try await open(.signedOut)
+        favoring.favoriteButton.sendActions(for: .primaryActionTriggered)
+        await favoring.sendTask?.value
+        try await settle(450)
+        capture("state-saved-favorites")
+        let (saveFailing, _) = try await open(.signedOut)
+        saves.fails = .fileWriteOutOfSpace
+        saveFailing.readLaterButton.sendActions(for: .primaryActionTriggered)
+        await saveFailing.sendTask?.value
+        try await settle(300)
+        capture("state-save-failed")
+
+        _ = try await open(.signedOut)
+        capture("state-signed-out")
+        _ = try await open(.ended(.signInAgain))
+        capture("state-sign-in-again")
+        _ = try await open(.ready([]))
+        capture("state-nobody-listed")
+        _ = try await open(.signedOut, input: .init(url: nil, text: "Saturday, 10 am? Bring the blue tent."))
+        capture("state-signed-out-text")
+
+        let long = HandoffRecord.Content(
+            url: URL(string: "https://www.example.com/articles/the-long-way-home"),
+            title: "The long way home: a walk across the Pyrenees in eleven days, with a tent, two maps and no plan at all",
+            text: nil
+        )
+        _ = try await open(.ready(Self.targets), input: long)
+        capture("state-long-title")
+        _ = try await open(.ready(Self.targets), input: .init(url: URL(string: "https://www.example.com/articles/the-long-way-home"), text: nil))
+        capture("state-no-title")
+        let (text, _) = try await open(.ready(Self.targets), input: .init(url: nil, text: "Saturday, 10 am? Bring the blue tent."))
+        text.pick(1)
+        try await settle()
+        capture("state-text-only")
+
+        let (rtl, _) = try await open(.ready(Self.crowdWithGroupPhoto))
+        window?.traitOverrides.layoutDirection = .rightToLeft
+        rtl.view.semanticContentAttribute = .forceRightToLeft
+        for view in Self.descendants(of: rtl.view) { view.semanticContentAttribute = .forceRightToLeft }
+        rtl.grid.collectionViewLayout.invalidateLayout()
+        rtl.pick(0)
+        try await settle()
+        capture("state-rtl")
+    }
+
+    /// A frame strip of pick, note and send at 30 fps (`-only-testing:` this test, rows 17 and
+    /// 17-motion): the composer arriving, the note, the wait and the check.
+    func testCaptureStrip() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let (sheet, source) = try await sheet(.ready(Self.crowdWithGroupPhoto), size: nil, style: nil, category: nil)
+        try await Task.sleep(for: .milliseconds(500))
+        window?.layoutIfNeeded()
+        capture("strip-00-open")
+        source.holds = true
+        sheet.pick(0)
+        for frame in 1...10 {
+            capture(String(format: "strip-%02d-pick", frame), live: true)
+            try await Task.sleep(for: .milliseconds(33))
+        }
+        sheet.note.text = "Saturday, 10 am?"
+        try await Task.sleep(for: .milliseconds(300))
+        window?.layoutIfNeeded()
+        capture("strip-11-note")
+        sheet.send()
+        for frame in 12...16 {
+            capture(String(format: "strip-%02d-send", frame), live: true)
+            try await Task.sleep(for: .milliseconds(33))
+        }
+        source.release()
+        await sheet.sendTask?.value
+        for frame in 17...26 {
+            capture(String(format: "strip-%02d-sent", frame), live: true)
+            try await Task.sleep(for: .milliseconds(33))
+        }
+    }
+
+    private static func descendants(of view: UIView) -> [UIView] {
+        view.subviews + view.subviews.flatMap { descendants(of: $0) }
+    }
 }
 
 private extension ShareViewController {

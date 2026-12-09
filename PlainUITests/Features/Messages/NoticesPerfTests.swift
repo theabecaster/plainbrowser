@@ -28,7 +28,7 @@ final class NoticesPerfTests: XCTestCase {
             XCTAssertTrue(entry.waitFor(timeout: 10), "the waiting appeal comes first")
             app.swipeUp()
             stopMeasuring()
-            app.buttons["Back"].firstMatch.tap()
+            app.buttons["BackButton"].firstMatch.tap()
             _ = row.waitFor(timeout: 5)
         }
     }

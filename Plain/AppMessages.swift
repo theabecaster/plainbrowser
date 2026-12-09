@@ -59,7 +59,7 @@ extension AppServices {
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 service.setActive(true)
-                self?.checkNotices(service: service)
+                self?.checkNotices(service: service, activation: true)
             }
         }
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
@@ -160,13 +160,15 @@ extension AppServices {
 
     /// Plain became active (or the account settled): read Notices with any session of the
     /// account, banned too, and offer the one toast of this open. Signed out, they go.
-    private func checkNotices(service: MessagesService) {
+    private func checkNotices(service: MessagesService, activation: Bool = false) {
         guard let notices else { return }
+        // A new open allows one toast again; an account change inside an open does not.
+        if activation { notices.beginOpen() }
         #if DEBUG
         // `-PlainNotices`: the made-up server's account, whatever Messages' own state.
         if NoticesFixtures.requested != nil {
             Task { @MainActor [weak self] in
-                await notices.becameActive()
+                await notices.refresh(force: true)
                 self?.frontBrowser?.offerNoticeToast(notices)
             }
             return
@@ -175,7 +177,7 @@ extension AppServices {
         switch service.account {
         case .needsHandle, .settingUp, .ready, .banned:
             Task { @MainActor [weak self] in
-                await notices.becameActive()
+                await notices.refresh(force: true)
                 self?.frontBrowser?.offerNoticeToast(notices)
             }
         case .signedOut, .signInAgain:

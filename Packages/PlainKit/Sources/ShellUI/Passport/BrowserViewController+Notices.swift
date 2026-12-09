@@ -16,6 +16,8 @@ extension BrowserViewController {
             Task { @MainActor [weak self] in
                 guard let toast = await center.claimToast() else { return }
                 self?.showToastWhenFree { [weak self] in
+                    // Waited under a sheet: still this account's, and still listed.
+                    guard center.stillCurrent(toast) else { return }
                     self?.tabsUI.toast.show(toast.message, button: NoticesCenter.Toast.button) {
                         PassportHost.shared.present(route: .notices)
                     }

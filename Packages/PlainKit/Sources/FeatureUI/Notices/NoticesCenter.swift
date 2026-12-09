@@ -65,8 +65,21 @@ public final class NoticesCenter {
     @ObservationIgnored private var reading: Task<Void, Never>?
     /// One toast per open (design §7): set when one was offered in this activation.
     @ObservationIgnored private var toldThisOpen = false
-    /// Bumped by `reset`, so an answer for a session that has gone is dropped.
-    @ObservationIgnored private var generation = 0
+    /// Bumped by `reset`, so an answer for a session that has gone is dropped, and a toast
+    /// queued for it never shows.
+    @ObservationIgnored public private(set) var generation = 0
+    /// Bumped by every change this app made or the server answered after a read began (an
+    /// acknowledgment, an appeal): a read that began before it never overwrites what it brought.
+    @ObservationIgnored private var mutations = 0
+    /// The decision each open field was written against (its phase and revision): a send names
+    /// it, so a draft never moves to a newer decision without the server saying so (`409 changed`).
+    @ObservationIgnored private var targets: [String: (phase: String, rev: Int)] = [:]
+    /// Entries the screen asked to acknowledge as they came on screen, sent together.
+    @ObservationIgnored private var asked: Set<ModerationNotice.Key> = []
+    @ObservationIgnored private var asking: Task<Void, Never>?
+    /// Placeholders on screen now, by entry id.
+    @ObservationIgnored private var onScreen: Set<String> = []
+    @ObservationIgnored private var limitTasks: [String: Task<Void, Never>] = [:]
 
     public init(client: NoticesClient, isOnline: @escaping @MainActor () -> Bool = { true }, now: @escaping () -> Date = { Date() }) {
         self.client = client
@@ -84,6 +97,8 @@ public final class NoticesCenter {
     public var shown: [ModerationNotice] {
         notices.filter { $0.seen || acknowledged.contains($0.key) }
     }
+
+    public func isDrawable(_ notice: ModerationNotice) -> Bool { notice.seen || acknowledged.contains(notice.key) }
 
     /// Entries still waiting for their acknowledgment.
     public var unacknowledged: [ModerationNotice] {
@@ -107,9 +122,12 @@ public final class NoticesCenter {
     /// Plain became active with a session: read the list once (design §7: "each activation reads
     /// once") and allow one toast.
     public func becameActive() async {
-        toldThisOpen = false
+        beginOpen()
         await refresh(force: true)
     }
+
+    /// A new open: one toast may show again. Only an activation calls it, never an account change.
+    public func beginOpen() { toldThisOpen = false }
 
     /// Reads the first page; inside the app (the Passport, the screen) at most every 30 s.
     /// `force` reads anyway (an activation, Try Again, a push).
@@ -131,12 +149,13 @@ public final class NoticesCenter {
         defer { Signposts.signposter.endInterval(Signposts.noticesLoad, interval) }
         if notices.isEmpty { isWorking = true }
         defer { if generation == self.generation { isWorking = false } }
+        let began = mutations
         do {
             let page = try await client.list()
             guard generation == self.generation else { return }
             lastRead = now()
             availability = .available
-            notices = page.notices
+            notices = page.notices.map { merged($0, began: began) }
             next = page.next
             line = nil
             // Appeals open on entries that moved on lose their field (their draft stays).
@@ -151,13 +170,14 @@ public final class NoticesCenter {
     public func loadMore() async {
         guard let cursor = next, !isLoadingMore else { return }
         let generation = self.generation
+        let began = mutations
         isLoadingMore = true
         defer { if generation == self.generation { isLoadingMore = false } }
         do {
             let page = try await client.list(before: cursor)
             guard generation == self.generation else { return }
             let known = Set(notices.map(\.id))
-            notices += page.notices.filter { !known.contains($0.id) }
+            notices += page.notices.filter { !known.contains($0.id) }.map { merged($0, began: began) }
             next = page.next
         } catch {
             guard generation == self.generation else { return }
@@ -178,6 +198,13 @@ public final class NoticesCenter {
         drafts = [:]
         justSent = []
         acknowledged = []
+        targets = [:]
+        asked = []
+        onScreen = []
+        asking?.cancel()
+        asking = nil
+        limitTasks.values.forEach { $0.cancel() }
+        limitTasks = [:]
         lastRead = nil
         isWorking = false
         isLoadingMore = false
@@ -194,6 +221,40 @@ public final class NoticesCenter {
         if shown.isEmpty { isWorking = true }
         defer { isWorking = false }
         return await acknowledge(waiting)
+    }
+
+    /// The screen drew a placeholder for this entry (it came on screen): acknowledge it, with the
+    /// others that arrive in the same moment, then draw it (design §4: "the entries on screen").
+    public func entryAppeared(_ notice: ModerationNotice) {
+        guard !notice.seen, !acknowledged.contains(notice.key) else { return }
+        onScreen.insert(notice.id)
+        asked.insert(notice.key)
+        guard asking == nil else { return }
+        asking = Task { [weak self] in
+            // One frame's worth of rows arrive together; one call for them.
+            try? await Task.sleep(for: .milliseconds(50))
+            guard let self else { return }
+            let keys = self.asked
+            self.asked = []
+            let entries = self.notices.filter { keys.contains($0.key) }
+            self.asking = nil
+            if !entries.isEmpty { await self.acknowledge(entries) }
+            if !self.asked.isEmpty, let any = self.notices.first(where: { self.asked.contains($0.key) }) { self.entryAppeared(any) }
+        }
+    }
+
+    /// A placeholder left the screen before its entry was acknowledged.
+    public func entryDisappeared(_ id: String) { onScreen.remove(id) }
+
+    /// Try Again: the placeholders on screen are asked for again.
+    public func retryOnScreen() async {
+        let entries = unacknowledged.filter { onScreen.contains($0.id) }
+        if !entries.isEmpty { await acknowledge(entries) }
+    }
+
+    /// Waits for the acknowledgment under way, if any (the open's signpost ends with it).
+    public func settled() async {
+        await asking?.value
     }
 
     /// Sends `seen` for these entries at their revisions (50 a call), takes what comes back, and
@@ -216,6 +277,7 @@ public final class NoticesCenter {
                     return false
                 }
                 guard generation == self.generation else { return false }
+                mutations += 1
                 let byID = Dictionary(answer.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
                 for key in batch {
                     guard let now = byID[key.id] else {
@@ -243,6 +305,14 @@ public final class NoticesCenter {
         public var id: String
         public var kind: NoticeRules.ToastKind
         public var host: String?
+        /// The session it belongs to (`generation`): a toast queued under a sheet never shows
+        /// for an account that has since gone.
+        public var generation = 0
+    }
+
+    /// The toast still speaks for this session and its entry: checked just before it shows.
+    public func stillCurrent(_ toast: Toast) -> Bool {
+        toast.generation == generation && availability == .available && notice(toast.id) != nil
     }
 
     /// The one toast of this open, if an entry deserves one (the gravest: a closed account, a
@@ -255,14 +325,15 @@ public final class NoticesCenter {
         // The answer may have moved the entry on (a newer revision acknowledged in turn).
         guard let now = notice(candidate.id), acknowledged.contains(now.key), let kind = NoticeRules.toastKind(now) else { return nil }
         Signposts.signposter.emitEvent(Signposts.noticesToast)
-        return Toast(id: now.id, kind: kind, host: now.host)
+        return Toast(id: now.id, kind: kind, host: now.host, generation: generation)
     }
 
     // MARK: Appeals
 
     /// Appeal opens the field in place (no second screen, no confirmation).
     public func startAppeal(_ id: String) {
-        guard notice(id)?.canAppeal == true else { return }
+        guard let notice = notice(id), notice.canAppeal, let phase = notice.appealPhase else { return }
+        targets[id] = (phase, notice.rev)
         appeals[id] = .editing
     }
 
@@ -274,20 +345,26 @@ public final class NoticesCenter {
 
     /// The person edited the text: a failure's line goes with the change.
     public func edited(_ id: String) {
-        if case .failed? = appeals[id] { appeals[id] = .editing }
+        // The limit's line stays until its time: editing does not lift it.
+        if case .failed(let failure)? = appeals[id], !failure.isLimit { appeals[id] = .editing }
     }
 
     /// The send arrow is on: the field is open, not sending, the text fits the server's bounds,
-    /// and no line says it cannot go now.
+    /// and the server's limit has lifted. After a failure the arrow is the way to try again.
     public func canSend(_ id: String) -> Bool {
-        guard appeals[id] == .editing, notice(id)?.canAppeal == true else { return false }
+        switch appeals[id] {
+        case .editing?, .failed(.couldNotSend)?, .failed(.offline)?: break
+        default: return false
+        }
+        guard notice(id)?.canAppeal == true else { return false }
         return NoticeRules.appealFit(drafts[id] ?? "") == .fits
     }
 
     /// Sends the appeal. On success the entry shows "Appeal sent" (the waiting state the server
     /// returns); on a failure the text stays with one line saying why.
     public func sendAppeal(_ id: String) async {
-        guard let current = notice(id), let phase = current.appealPhase, appeals[id] == .editing || isFailed(id) else { return }
+        guard canSend(id), let current = notice(id), let phase = targets[id]?.phase ?? current.appealPhase else { return }
+        let rev = targets[id]?.rev ?? current.rev
         let text = NoticeRules.appealText(drafts[id] ?? "")
         guard NoticeRules.appealFit(text) == .fits else { return }
         guard isOnline() else {
@@ -299,9 +376,11 @@ public final class NoticesCenter {
         let interval = Signposts.signposter.beginInterval(Signposts.noticesAppeal)
         defer { Signposts.signposter.endInterval(Signposts.noticesAppeal, interval) }
         do {
-            let answer = try await client.appeal(id, text: text, phase: phase, rev: current.rev)
+            let answer = try await client.appeal(id, text: text, phase: phase, rev: rev)
             guard generation == self.generation else { return }
+            mutations += 1
             put(answer)
+            targets[id] = nil
             if answer.seen { acknowledged.insert(answer.key) }
             drafts[id] = nil
             appeals[id] = nil
@@ -312,16 +391,27 @@ public final class NoticesCenter {
             case .changed(let moved):
                 // A new decision: show it once acknowledged, and keep the draft; the field stays
                 // open if the new decision can be appealed.
+                mutations += 1
                 put(moved)
                 await acknowledge([moved])
-                appeals[id] = notice(id)?.canAppeal == true ? .editing : nil
+                if let now = notice(id), now.canAppeal, let phase = now.appealPhase {
+                    targets[id] = (phase, now.rev)
+                    appeals[id] = .editing
+                } else {
+                    targets[id] = nil
+                    appeals[id] = nil
+                }
             case .appealExists(let entry):
                 // A lost answer: the appeal is in.
+                mutations += 1
+                targets[id] = nil
                 put(entry)
                 await acknowledge([entry])
                 drafts[id] = nil
                 appeals[id] = nil
             case .appealClosed(let entry):
+                mutations += 1
+                targets[id] = nil
                 put(entry)
                 await acknowledge([entry])
                 appeals[id] = nil
@@ -335,6 +425,7 @@ public final class NoticesCenter {
                 appeals[id] = .failed(.offline)
             case .limited(let until):
                 appeals[id] = .failed(.limited(until: until))
+                liftLimit(id, at: until)
             case .notSignedIn:
                 reset()
             case .server:
@@ -343,8 +434,16 @@ public final class NoticesCenter {
         }
     }
 
-    private func isFailed(_ id: String) -> Bool {
-        if case .failed? = appeals[id] { true } else { false }
+    /// The limit's line goes and the arrow comes back on at the time the server named.
+    private func liftLimit(_ id: String, at until: Date) {
+        limitTasks[id]?.cancel()
+        let wait = max(0, until.timeIntervalSince(now()))
+        limitTasks[id] = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled, let self else { return }
+            if case .failed(.limited)? = self.appeals[id] { self.appeals[id] = .editing }
+            self.limitTasks[id] = nil
+        }
     }
 
     /// "Appeal sent" was shown; it settles into the entry's waiting line.
@@ -352,9 +451,21 @@ public final class NoticesCenter {
 
     // MARK: Pieces
 
-    /// Replaces an entry in place, keeping the server's order; a new one goes first.
+    /// What a read brings for an entry, against what this app holds: a revision older than ours
+    /// never replaces it, and at the same revision ours wins when something changed after the
+    /// read began (an acknowledgment, an appeal sent).
+    private func merged(_ incoming: ModerationNotice, began: Int) -> ModerationNotice {
+        guard let local = notice(incoming.id) else { return incoming }
+        if local.rev > incoming.rev { return local }
+        if local.rev == incoming.rev, mutations != began { return local }
+        return incoming
+    }
+
+    /// Replaces an entry in place, keeping the server's order; a new one goes first. An answer
+    /// for an older revision than the one held never replaces it.
     private func put(_ notice: ModerationNotice) {
         if let index = notices.firstIndex(where: { $0.id == notice.id }) {
+            guard notice.rev >= notices[index].rev else { return }
             notices[index] = notice
         } else {
             notices.insert(notice, at: 0)
@@ -378,4 +489,8 @@ public final class NoticesCenter {
             if shows { line = .couldNotLoad }
         }
     }
+}
+
+extension NoticesCenter.AppealFailure {
+    var isLimit: Bool { if case .limited = self { true } else { false } }
 }

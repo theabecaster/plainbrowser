@@ -221,17 +221,25 @@ final class NoticesTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["passport"].firstMatch.waitFor(timeout: 10), "the Passport opens")
     }
 
+    /// Back out of Notices, Done on the Passport, then Done on Settings if it was under it:
+    /// nothing may stay up, or the next open's toast waits for it.
     private func closePassport(_ app: XCUIApplication) {
-        for _ in 0..<3 where app.descendants(matching: .any)["passportSheet"].firstMatch.exists {
-            let back = app.buttons["Back"].firstMatch
-            if back.exists, back.isHittable { back.tap(); pause(0.6); continue }
-            let done = app.buttons["Done"].firstMatch
-            if done.exists, done.isHittable { done.tap(); pause(0.8) }
+        let passport = app.descendants(matching: .any)["passport"].firstMatch
+        for _ in 0..<4 where passport.exists {
+            if notices(app).exists {
+                app.buttons["BackButton"].firstMatch.tap()
+                _ = notices(app).waitForAbsence(timeout: 3)
+                continue
+            }
+            app.buttons["Done"].firstMatch.tap()
+            _ = passport.waitForAbsence(timeout: 3)
         }
-        // Settings, if the Passport was opened over it.
-        let done = app.buttons["Done"].firstMatch
-        if done.exists, done.isHittable { done.tap() }
-        pause(0.8)
+        XCTAssertFalse(passport.exists, "the Passport closed")
+        let settings = app.otherElements["settingsSheet"]
+        if settings.exists {
+            app.buttons["Done"].firstMatch.tap()
+            XCTAssertTrue(settings.waitForAbsence(timeout: 3), "Settings closed")
+        }
     }
 
     /// Appeal, then the words into its field.

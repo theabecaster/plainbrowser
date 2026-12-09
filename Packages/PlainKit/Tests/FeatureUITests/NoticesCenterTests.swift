@@ -218,7 +218,7 @@ import Testing
         await Self.ready(server, center)
         await center.sendAppeal("r1")
         #expect(center.appeals["r1"] == .failed(.offline))
-        #expect(!center.canSend("r1"))
+        #expect(center.canSend("r1"), "the arrow tries again")
         #expect(await !server.calls.contains("appeal"))
         // Editing clears the line and turns the arrow back on.
         center.edited("r1")
@@ -280,6 +280,61 @@ import Testing
         #expect(await center.claimToast()?.kind == .answered)
         let appeal = center.notice("r1")?.appeal
         #expect(appeal?.state == .upheld && appeal?.note == "The link went to a shop.")
+    }
+
+    @Test func theArrowTriesAgainAfterAFailureButWaitsOutTheLimit() async throws {
+        let (server, center) = Self.make()
+        await Self.ready(server, center)
+        await server.fail("appeal", with: .server)
+        await center.sendAppeal("r1")
+        #expect(center.canSend("r1"), "Try Again is the arrow")
+        await server.fail("appeal", with: .limited(seconds: 1))
+        await center.sendAppeal("r1")
+        #expect(!center.canSend("r1"))
+        center.edited("r1")
+        #expect(center.appeals["r1"] == .failed(.limited(until: Self.now.addingTimeInterval(1))), "editing never lifts the limit")
+        try await Task.sleep(for: .milliseconds(1300))
+        #expect(center.appeals["r1"] == .editing && center.canSend("r1"), "the limit lifts at its time")
+    }
+
+    @Test func aDraftIsSentAgainstTheDecisionItWasWrittenFor() async {
+        let (server, center) = Self.make()
+        await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, text: "x"), seen: true)
+        await center.becameActive()
+        center.startAppeal("h1")
+        center.drafts["h1"] = "This was a fair point."
+        // The hold became a removal, seen on another device; this phone reads it.
+        await server.operatorChanges("h1") { $0.phase = .removed; $0.rule = 6 }
+        _ = try? await NoticesClient(transport: server, now: { Self.now }).seen([.init(id: "h1", rev: 2)])
+        await center.refresh(force: true)
+        #expect(center.notice("h1")?.phase == .removed && center.appeals["h1"] == .editing)
+        await center.sendAppeal("h1")
+        // Named the hold: the server said it changed, nothing was spent, the draft stays.
+        #expect(center.notice("h1")?.appeal == nil && center.drafts["h1"] == "This was a fair point.")
+        await center.sendAppeal("h1")
+        #expect(center.notice("h1")?.appeal?.state == .waiting)
+    }
+
+    @Test func onlyEntriesThatComeOnScreenAreAcknowledged() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(id: "a"))
+        await server.add(Self.removed(id: "b"))
+        await center.becameActive()
+        center.entryAppeared(try #require(center.notice("a")))
+        try await Task.sleep(for: .milliseconds(150))
+        await center.settled()
+        #expect(await server.acknowledged == [.init(id: "a", rev: 1)])
+        #expect(center.shown.map(\.id) == ["a"])
+    }
+
+    @Test func aToastQueuedForAnAccountThatLeftNeverShows() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        let toast = try #require(await center.claimToast())
+        #expect(center.stillCurrent(toast))
+        center.reset()
+        #expect(!center.stillCurrent(toast))
     }
 
     // MARK: A banned account

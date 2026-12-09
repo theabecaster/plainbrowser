@@ -39,12 +39,21 @@ struct NoticesView: View {
                 .paperRows()
                 .transition(.opacity)
             }
-            ForEach(center.shown) { notice in
+            ForEach(center.notices) { notice in
                 Section {
-                    NoticeEntryView(notice: notice, center: center, environment: environment)
+                    if center.isDrawable(notice) {
+                        NoticeEntryView(notice: notice, center: center, environment: environment)
+                            .transition(arrival)
+                    } else {
+                        // Not acknowledged yet: a quiet placeholder until the server agrees it
+                        // was shown (only entries that come on screen are acknowledged).
+                        PendingNoticeRow()
+                            .onAppear { center.entryAppeared(notice) }
+                            .onDisappear { center.entryDisappeared(notice.id) }
+                            .transition(.opacity)
+                    }
                 }
                 .paperRows()
-                .transition(arrival)
             }
             if center.next != nil {
                 Section {
@@ -58,11 +67,14 @@ struct NoticesView: View {
         }
         .overlay {
             // Nothing for a moment, then the wait (Site Comments' rule): most answers come first.
-            if center.shown.isEmpty, center.line == nil, showsWait {
+            if center.notices.isEmpty, center.line == nil, showsWait {
                 ProgressView().transition(.opacity)
             }
         }
         .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: center.shown.map(\.key))
+        .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: center.notices.map(\.key))
+        // The server turned Notices off while the screen was up: back to the Passport.
+        .onChange(of: center.availability) { _, now in if now == .unavailable { onEmpty() } }
         .animation(Motion.quick, value: center.line)
         .paperSheet()
         .sheetTitle(NoticeWording.title)
@@ -75,7 +87,9 @@ struct NoticesView: View {
                 if !Task.isCancelled { showsWait = true }
             }
             await center.refresh()
-            await center.acknowledgeAll()
+            // The rows on screen ask for their acknowledgment as they appear.
+            try? await Task.sleep(for: .milliseconds(100))
+            await center.settled()
             wait.cancel()
             showsWait = false
             Signposts.signposter.endInterval(Signposts.noticesOpen, interval)
@@ -91,7 +105,23 @@ struct NoticesView: View {
 
     private func reload() async {
         await center.refresh(force: true)
-        await center.acknowledgeAll()
+        await center.retryOnScreen()
+    }
+}
+
+/// An entry not acknowledged yet: its place, with nothing of it, until it may be drawn.
+struct PendingNoticeRow: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            Text("Comment Removed").font(.headline)
+            Text("example.com").font(.subheadline)
+        }
+        .redacted(reason: .placeholder)
+        .foregroundStyle(Style.inkSecondary)
+        .padding(.vertical, Spacing.xs)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityHidden(true)
+        .accessibilityIdentifier("notice.pending")
     }
 }
 

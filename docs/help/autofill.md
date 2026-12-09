@@ -11,6 +11,6 @@ Yes, in Settings › AutoFill. A card stays on this iPhone only and asks for Fac
 
 Add one with Add Card (or Scan Card), or tap Save when Plain offers after you fill a form by hand. The security code is never saved: you type it each time. Cards fill only on secure pages and need a passcode on your iPhone.
 
-Addresses work the same way and sync through your iCloud Keychain. Plain keeps no passwords: your iPhone's Passwords app fills those.
+Addresses work the same way and sync through your iCloud Keychain.
 <!-- es -->
 Sí, en Settings › AutoFill. Una tarjeta se queda solo en este iPhone y pide Face ID, Touch ID o tu código cada vez. El código de seguridad nunca se guarda.

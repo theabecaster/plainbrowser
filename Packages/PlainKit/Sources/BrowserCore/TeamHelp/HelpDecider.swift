@@ -108,7 +108,10 @@ public struct HelpDecider: Sendable {
         let second = ranked.count > 1 ? ranked[1].score : 0
         let clear = top >= FixedChoices.helpClearScore && top - second >= FixedChoices.helpClearLead * top
         if problem {
-            return clear ? .problemArticle(article: ranked[0].article) : .problem
+            // Only an article on how something that looks broken works, or on what Plain doesn't
+            // do, answers a problem: a how-to ("Share", "AutoFill") is never the fix.
+            let fixes = clear && FixedChoices.helpProblemKinds.contains(bundle.articles[ranked[0].article].kind)
+            return fixes ? .problemArticle(article: ranked[0].article) : .problem
         }
         // A feature Plain lacks, close to one it has ("save passwords" near AutoFill): ask which,
         // never claim the feature.

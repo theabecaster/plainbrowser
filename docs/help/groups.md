@@ -1,7 +1,7 @@
 ---
 title: Group chats
 title_es: Chats de grupo
-keys: { en: [group, group chat, new group, add people, remove from group, leave group, group name, group photo], es: [grupo, chat de grupo, nuevo grupo, salir del grupo] }
+keys: { en: [group, group chat, new group, add people, group name, group photo], es: [grupo, chat de grupo, nuevo grupo] }
 place: messages.new
 kind: howto
 since: 2612091530

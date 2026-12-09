@@ -1,7 +1,7 @@
 ---
 title: Translate a page
 title_es: Traducir una página
-keys: { en: [translate, translation, another language, foreign language, english, show original], es: [traducir, traducción, otro idioma, traducir página] }
+keys: { en: [translate, translation, another language, foreign language, english], es: [traducir, traducción, otro idioma, traducir página] }
 place: page.translate
 kind: howto
 since: 2612091530

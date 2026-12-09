@@ -1,7 +1,7 @@
 ---
 title: Downloads
 title_es: Descargas
-keys: { en: [download, downloads, downloaded file, where is my file, files app, pdf download, saved file], es: [descargas, archivo descargado, dónde está mi archivo] }
+keys: { en: [download, downloads, downloaded file, where is my file, files app, saved file], es: [descargas, archivo descargado, dónde está mi archivo] }
 place: downloads
 kind: howto
 since: 2612091530

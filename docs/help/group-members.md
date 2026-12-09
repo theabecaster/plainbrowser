@@ -1,0 +1,14 @@
+---
+title: Remove someone from a group, or leave it
+title_es: Quitar a alguien de un grupo, o salir
+keys: { en: [remove from group, remove member, kick from group, remove someone from group, leave group, exit group, group admin], es: [quitar del grupo, sacar del grupo, salir del grupo, eliminar miembro] }
+place: messages
+kind: howto
+since: 2612091530
+changed: {}
+---
+Tap the group's name at the top for its info, then swipe a member left and tap Remove (only its admin can). To leave the group yourself, tap Leave Group there.
+
+When you leave, the group's messages stay on this device until you delete the conversation.
+<!-- es -->
+Toca el nombre del grupo arriba, desliza a un miembro a la izquierda y toca Remove. Solo el admin del grupo puede quitar gente; Leave Group te saca a ti.

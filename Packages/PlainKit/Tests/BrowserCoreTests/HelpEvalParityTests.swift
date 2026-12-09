@@ -14,6 +14,7 @@ import Testing
     struct Row: Decodable {
         var id: String
         var q: String
+        var lang: String?
         var kind: String
         var line: String?
         var articles: [String]
@@ -33,8 +34,9 @@ import Testing
             let (kind, line) = decision.reference
             let articles = decision.articles.map { bundle.articles[$0].id }
             // The script names the line only where it has one; "answer" without one is nil.
-            if kind != row.kind || articles != row.articles || (line ?? nil) != row.line {
-                differences.append("\(row.id): swift \(kind)/\(line ?? "-")/\(articles) vs script \(row.kind)/\(row.line ?? "-")/\(row.articles)")
+            let lang = HelpText.language(of: row.q)
+            if kind != row.kind || articles != row.articles || (line ?? nil) != row.line || (row.lang.map { $0 != lang } ?? false) {
+                differences.append("\(row.id): swift \(lang)/\(kind)/\(line ?? "-")/\(articles) vs script \(row.lang ?? "-")/\(row.kind)/\(row.line ?? "-")/\(row.articles)")
             }
         }
         #expect(differences.isEmpty, "\(differences.joined(separator: "\n"))")

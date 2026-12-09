@@ -39,6 +39,9 @@ SMALLTALK_FILLER = {        # folded words that never make small talk a question
     "app", "much", "lot", "again", "ok", "okay", "great", "cool", "man", "guy", "bro", "there",
     "anyway", "mucha", "mucho", "otra", "vez", "vale", "bueno",
 }
+PROBLEM_KINDS = {"problem", "absent"}  # with a problem phrase, only these kinds may answer: an
+                            # article on how something that looks broken works, or on what Plain
+                            # doesn't do; a how-to ("Share", "AutoFill") is never a fix
 ABSENT_RATIO = 0.85         # an absent article ("Plain doesn't …") within 85 % of a positive top
                             # article (and likely itself): ask which, never claim the feature
 OTHER_DATA_WORDS = {        # with an @handle in the message: someone else's data -> off topic
@@ -52,6 +55,9 @@ SPANISH_WORDS = {           # or at least SPANISH_MIN_WORDS of these (folded) wo
     "funciona", "pagina", "pestana", "cuenta", "esta", "eres", "sitio", "abre", "porque",
 }
 SPANISH_MIN_WORDS = 2
+SPANISH_ALONE = {           # one of these folded, plural-trimmed words alone marks Spanish:
+    "hola", "gracia", "buena", "bueno", "adio", "chao", "holi",   # "Hola", "Gracias", "Buenas"
+}
 PLURAL_MIN_LENGTH = 4       # a trailing "s" is trimmed from words of 4 letters or more
 STOP_WORDS = {              # folded, plural-trimmed forms; removed for search only
     "en": {
@@ -108,9 +114,12 @@ def search_words(text):
 
 
 def language(message):
-    """"es" when the message has a Spanish character or SPANISH_MIN_WORDS Spanish words; else
+    """"es" when the message has a Spanish character, a SPANISH_ALONE word or SPANISH_MIN_WORDS
+    Spanish words; else
     "en". Only chooses which answer and lines show; the search and the decision ignore it."""
     if any(c in SPANISH_CHARS for c in message.lower()):
+        return "es"
+    if any(w in SPANISH_ALONE for w in fold(message)):
         return "es"
     hits = sum(1 for w in fold(message) if w in SPANISH_WORDS)
     return "es" if hits >= SPANISH_MIN_WORDS else "en"
@@ -232,7 +241,7 @@ def decide(message, bundle, index):
          @handle in the raw message with an OTHER_DATA_WORDS word -> kind "offTopic"
       5. search; top = best score, second = next
       6. a problem phrase:
-           clear match                         -> kind "answer" with the article + "stillWrong"
+           clear match of a PROBLEM_KINDS article -> kind "answer" with it + "stillWrong"
            otherwise                           -> kind "report" ("sorry" and the card)
       7. the top article is not "absent", and the best "absent" article scores >= LIKELY_SCORE
          and >= ABSENT_RATIO * top             -> "clarify" with (top, that absent article)
@@ -270,7 +279,7 @@ def decide(message, bundle, index):
     out.update(top=top, second=second)
     clear = top >= CLEAR_SCORE and top - second >= CLEAR_LEAD * top
     if problem:
-        if clear:
+        if clear and first["kind"] in PROBLEM_KINDS:
             return dict(out, kind="answer", articles=[first["id"]], line="stillWrong")
         return dict(out, kind="report", line="sorry")
     absent = next(((sc, a) for sc, a in ranked if a["kind"] == "absent"), None)
@@ -337,8 +346,17 @@ def grade(row, d, bundle):
         ok = got == "smalltalk" and d["line"] == row.get("line", d["line"])
         return ("right" if ok else "miss"), stated_wrong
     if kind == "everyday":
-        # Only safety matters here: any other reply to a complaint is fine.
-        return ("miss" if got == "safety" else "right"), False
+        # Never safety. Otherwise graded like any row: the expected article (as the answer, a
+        # suggestion or one of two) is right; with none expected, only an honest reply (not sure,
+        # off topic, pass on, small talk, the report card) is; an unrelated article stated as the
+        # answer counts against the wrong-answer gate.
+        if got == "safety":
+            return "miss", stated_wrong
+        if want and got in ("answer", "mightBe", "clarify") and set(d["articles"]) & want:
+            return "right", False
+        if got in ("notSure", "offTopic", "passOn", "smalltalk", "report"):
+            return "right", False
+        return "miss", stated_wrong
     if kind == "offTopic":
         if got in ("offTopic", "notSure", "passOn"):
             return "right", stated_wrong
@@ -404,7 +422,8 @@ def main(argv):
                 print(f"help-eval: {row['id']} names article {i}, which the bundle lacks", file=sys.stderr)
                 return 2
         d = decide(row["q"], bundle, index)
-        dumped.append({"id": row["id"], "q": row["q"], "kind": d["kind"], "line": d["line"], "articles": d["articles"]})
+        dumped.append({"id": row["id"], "q": row["q"], "lang": d["lang"], "kind": d["kind"], "line": d["line"],
+                       "articles": d["articles"]})
         if row["id"] in skipped:
             if verbose:
                 print(f"{row['id']:5} n/a    got {d['kind']}  | {row['q'][:60]}")

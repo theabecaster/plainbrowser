@@ -25,3 +25,14 @@ Screen Time
 Files
 On My iPhone
 Downloads
+# Plain's own names that the lint's scan cannot see in a UI position (a table of rows, a
+# brand list). Each is on screen as written: About's rows, the search engine list, Post View's
+# platforms, the report card's version line, Settings' AutoFill row.
+Privacy Policy
+Terms of Use
+AutoFill
+DuckDuckGo
+ChatGPT
+TikTok
+YouTube
+iOS

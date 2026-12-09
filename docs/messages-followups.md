@@ -26,6 +26,11 @@ then. Read this before every Messages release; remove an entry only when its fix
 - **Email code wrong guesses:** five wrong guesses from anyone end the code the owner holds; they
   must ask for a new one. Closing it needs a per-start secret sent back by the app (fix-prod-server
   report).
+- **Sign-up caps raised for launch (2026-12-09):** 500 new accounts a day, 5,000 in total (was 50 and
+  200). Email sign-ups stay bounded by the 90 sign-in emails a day (`PLAIN_MAIL_DAILY_BUDGET`,
+  Resend's free tier); passkey and Apple sign-ups are not. Budgets sized for 200 accounts that may
+  need to rise with the cap: the 8 GiB history cap (1.6 MiB an account at 5,000), the database
+  volume (`PLAIN_DB_VOLUME_BYTES`) and the report-storage worst case (decisions, same date).
 - **Card pictures past 30 days:** link card images aren't kept past the server's 30-day
   attachment life (messages-account-data.md §5).
 - **Pin limit:** reaching the pin limit says nothing.

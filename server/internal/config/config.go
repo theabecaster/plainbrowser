@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net/mail"
 	"net/url"
 	"strconv"
 	"strings"
@@ -128,6 +129,12 @@ type Config struct {
 	// history bytes the whole service sends in a UTC day (N17), so egress
 	// stays inside the cost cap. 0: the default.
 	HistoryReadTotalBytes int64
+	// ReportAlertEmail is PLAIN_REPORT_ALERT_EMAIL: the operator's address
+	// for report alerts and the daily digest (moderation §6.1a). Empty: no
+	// mail, and the start logs that alerts are off.
+	ReportAlertEmail string
+	// ReportAlerts are the alert mail's pace and the auto-hold rule.
+	ReportAlerts ReportAlerts
 	// Review holds App Review's sign-ins (docs/decisions.md, "App Review:
 	// the review accounts"): PLAIN_REVIEW_EMAIL and PLAIN_REVIEW_CODE for
 	// the reviewer, PLAIN_REVIEW_TEAM_EMAIL and PLAIN_REVIEW_TEAM_CODE for
@@ -171,6 +178,59 @@ const (
 	historyReadAccountBytes = 256 << 20
 	historyReadTotalBytes   = 4 << 30
 )
+
+// ReportAlerts holds the report alert and auto-hold values (moderation
+// §6.1a, §5.5). Reasons in DefaultReportAlerts.
+type ReportAlerts struct {
+	// Every is the least time between two alert mails: the reports that
+	// arrive inside it go together in the next one.
+	Every time.Duration
+	// PerDay caps the alert mails of a UTC day.
+	PerDay int
+	// DigestHour is the UTC hour from which the day's digest goes.
+	DigestHour int
+	// StaleAfter is the age at which the digest calls a report late.
+	StaleAfter time.Duration
+	// HoldReporters is K: a Site Comments comment is held once K counted
+	// accounts report it. 0: no automatic hold.
+	HoldReporters int
+	// HoldMinAge is how old a reporting account must be to count.
+	HoldMinAge time.Duration
+	// HoldsPerDay caps the automatic holds of a UTC day.
+	HoldsPerDay int
+}
+
+// DefaultReportAlerts are the values Plain decides (moderation §6.1a).
+func DefaultReportAlerts() ReportAlerts {
+	return ReportAlerts{
+		// The first report of a quiet spell goes at once; a burst after it
+		// waits at most 15 minutes and arrives as one mail with a count.
+		// Fast enough for a 24-hour promise, slow enough that a brigade of
+		// reports is a handful of mails, not one per report.
+		Every: 15 * time.Minute,
+		// Resend's free tier sends 100 a day and sign-in codes may use 90
+		// (mailDailyBudget): 8 alerts and the digest fit in the other 10,
+		// so alerts never take a sign-in code's place. Past the cap, new
+		// reports wait for the next day's first alert and the digest.
+		PerDay: 8,
+		// 14:00 UTC is morning across the Americas (6:00 Pacific, 8:00
+		// Mexico City): the digest arrives at the start of the operator's
+		// day, with the whole day left to act inside 24 hours.
+		DigestHour: 14,
+		// Four hours before the 24-hour promise breaks: the same mark as the
+		// "Report waiting" push (moderation 6.1).
+		StaleAfter: 20 * time.Hour,
+		// Three different people is more than one grudge or one friend
+		// helping; Site Comments is young, so a higher K would rarely fire.
+		HoldReporters: 3,
+		// The age Site Comments already treats as new (no links, lower
+		// limits): a brigade must have planned a week ahead.
+		HoldMinAge: 7 * 24 * time.Hour,
+		// Bounds what a brigade of old accounts can hide before a person
+		// looks; past it, reports still alert and wait for the operator.
+		HoldsPerDay: 20,
+	}
+}
 
 // Bucket holds the PLAIN_BUCKET_* settings.
 type Bucket struct {
@@ -397,6 +457,24 @@ func Load(get Getenv) (Config, error) {
 	}
 	if c.BlockedWords, err = wordlist.Load(get(wordlist.Var)); err != nil {
 		errs = append(errs, err.Error())
+	}
+	c.ReportAlerts = DefaultReportAlerts()
+	if v := strings.TrimSpace(get("PLAIN_REPORT_ALERT_EMAIL")); v != "" {
+		// One bare address: never echoed in the error.
+		if a, err := mail.ParseAddress(v); err != nil || a.Address != v || a.Name != "" {
+			errs = append(errs, "PLAIN_REPORT_ALERT_EMAIL must be one email address")
+		} else {
+			c.ReportAlertEmail = v
+		}
+	}
+	if v := get("PLAIN_AUTO_HOLD_REPORTERS"); v != "" {
+		// Never 1: one person alone never hides a comment.
+		n, err := strconv.Atoi(v)
+		if err != nil || n == 1 || n < 0 || n > 100 {
+			errs = append(errs, "PLAIN_AUTO_HOLD_REPORTERS must be 0 (off) or 2 to 100")
+		} else {
+			c.ReportAlerts.HoldReporters = n
+		}
 	}
 	review, reviewErrs := loadReview(get, c.WebHost)
 	c.Review = review

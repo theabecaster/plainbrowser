@@ -53,6 +53,7 @@ breaks. `plain-server check-config` runs that check alone (section 9).
 | `PLAIN_SUPPORT_EMAIL` | The published support address, as on dev (required) |
 | `PLAIN_DB_VOLUME_BYTES` | The Postgres volume size in bytes (required; the `disk` check) |
 | `PLAIN_BLOCKED_WORDS` | The Site Comments word list, private: base64 of the gzip of the list (required; section 10). `builtin` runs the public built-in list. Malformed or unset: the deploy stops before migrating |
+| `PLAIN_REPORT_ALERT_EMAIL` | Optional. The operator's address for report alerts and the daily digest (moderation §6.1a). Unset: no email, one start log line says so. It must receive mail; see `docs/moderation-cli.md`, "Receiving mail at plainbrowser.com" |
 | `GET_PLAIN_URL` | The public TestFlight link (later the App Store link). Unset: `/get` says Plain isn't available yet |
 | `RAILWAY_HEALTHCHECK_TIMEOUT_SEC` | Unset (300) |
 
@@ -64,7 +65,7 @@ Leave unset (the prod defaults are right): `PORT` (Railway sets it), `PLAIN_ADDR
 `PLAIN_MAIL_FROM` (`Plain <signin@plainbrowser.com>`), `PLAIN_MAIL_DAILY_BUDGET` (90),
 `PLAIN_STORAGE_BUDGET_BYTES` (50 GiB), `PLAIN_HISTORY_READ_ACCOUNT_BYTES` (256 MiB a day),
 `PLAIN_HISTORY_READ_TOTAL_BYTES` (4 GiB a day; review N17), `PLAIN_DB_MAX_CONNS`, `PLAIN_LOG_LEVEL`,
-`PLAIN_SHUTDOWN_GRACE_S`, `GET_PLAIN_AUTO`.
+`PLAIN_SHUTDOWN_GRACE_S`, `GET_PLAIN_AUTO`, `PLAIN_AUTO_HOLD_REPORTERS` (3; moderation §5.5).
 
 Set while the app is in App Review (and kept for later submissions): `PLAIN_REVIEW_EMAIL`,
 `PLAIN_REVIEW_CODE`, `PLAIN_REVIEW_TEAM_EMAIL`, `PLAIN_REVIEW_TEAM_CODE`, set by the operator's

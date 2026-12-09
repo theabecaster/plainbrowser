@@ -288,7 +288,7 @@ public final class PassportHost {
     /// `nearby-looking`, `nearby-found`, `nearby-denied`, `nearby-off`, `nearby-offline`, and
     /// Delete Account's fresh sign-in: `delete-email` (code 123456), `delete-review` (an App
     /// Review account: no email, its fixed code 731942), `delete-apple`, `delete-slow` (every call
-    /// takes 3 s), `delete-offline` (the code can't be sent).
+    /// takes 5 s), `delete-offline` (the code can't be sent).
     public static let debugArgument = "-PlainPassport"
 
     public static var debugScenario: String? {
@@ -330,7 +330,7 @@ public final class PassportHost {
             if name != "delete-apple" { service.show(service.account, method: .email) }
             switch name {
             case "delete-review": service.script.emailCode = "731942"
-            case "delete-slow": service.script.delay = .seconds(3)
+            case "delete-slow": service.script.delay = .seconds(5)
             case "delete-offline": service.script.failOn["emailReauthStart"] = .offline
             default: break
             }

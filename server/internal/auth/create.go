@@ -109,7 +109,7 @@ func (s *Service) createAccount(ctx context.Context, tx pgx.Tx, c creation, now 
 }
 
 // creationAllowed is the early look at the "accounts created" limits (auth
-// §11: 5 a day per address, 50 accounts with a handle a day for the whole
+// §11: 5 a day per address, 500 accounts with a handle a day for the whole
 // service), before any expensive work. createAccount enforces them.
 func (s *Service) creationAllowed(ctx context.Context, addrKey []byte) error {
 	if err := s.check(ctx, limCreatedAddr, addrKey); err != nil {

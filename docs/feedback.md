@@ -35,11 +35,29 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   can return: `PostViewRules.Navigation.isFromOutside` is the one switch. Nothing on such a page
   offers Post View today (there is no "Show Post"); an offer in the pill, like Reader's, would
   be the calm way back. docs/decisions.md, "Post View: a link from outside loads its page".
+- **Delete Account on the Passport: a more elegant style (2026-12-09):** built on branch
+  `delete-account-style` (on top of `delete-account-fix`), for the next TestFlight once merged.
+  Sign Out keeps its card; Delete Account is now quiet red words under it, no fill or card, the
+  last thing on the screen and set apart so it is never hit by mistake. Its confirmation is
+  unchanged. docs/decisions.md, "Delete Account as quiet red words".
 - **Delete Account stuck at the code (2026-12-09, release blocker, App Review account):** fixed
   on branch `delete-account-fix`, for the next TestFlight once merged. The code alert came up
   with its field and buttons disabled on every email account. Now the code, Delete Account and
   Cancel always work, a wrong code is asked again, and closing the Passport stops it at any
   step. docs/decisions.md, "Delete Account: the code step could not be answered".
+- **The side pane's top wastes a row on the Duo's inner screen (owner, 2026-12-09):** built on
+  branch `side-pane-top`, for the next TestFlight once merged. In landscape with the pane at Half
+  or wider its header (picker, Full Width, ×) is on the address bar's row, ending 16 pt before
+  the clock and battery, and its content starts 48 pt higher. At Narrow (30%) and upright the
+  whole header does not fit beside them and stays under them, as before. Device check: inner
+  screen, pane at Half on Messages, then Narrow, then upright. docs/decisions.md, "The side
+  pane's header on the status line".
+
+- **A picture can't be pasted into a message (TestFlight friend, 2026-12-09):** built on branch
+  `paste-image`, for the next TestFlight once merged. Paste in a chat's field now takes photos
+  and videos (from Photos, Safari, a screenshot's Copy; several at once): they wait in the
+  tray as picked ones do, and words pasted beside them go into the field. ⌘V and, on an iPad, a
+  drop do the same. docs/decisions.md, "Messages: pasting photos into the composer".
 - **A group should show who has read a message, the way Instagram does (2026-12-09):** built on
   branch `group-seen`, for the next TestFlight once merged. Each member's face stands under the
   last message they read and glides down as they read on; four faces, then "+N"; tap them for

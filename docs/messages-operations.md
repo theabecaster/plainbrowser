@@ -521,7 +521,7 @@ data and nothing about reports.
 | `history_reads` | Today's history downloads reach 80 % of `PLAIN_HISTORY_READ_TOTAL_BYTES` (default 4 GiB). Past 100 %, history reads answer `429 quota` until the UTC day ends; new phones get their history the next day (review N17) | Look for one account reading over and over in the log; raise the budget if the egress bill allows |
 | `history_space` | The stored history logs reach 90 % of the server's 8 GiB cap. Past it, history uploads answer `507 history_full`; messages still send | Raise the cap in code with the disk; find the heavy account |
 | `email_budget` | Today's sign-in emails reach 80 % of the part new addresses may use: `PLAIN_MAIL_DAILY_BUDGET` (default 90) less the 20 kept for re-checks (auth §11). Past that part a new address answers `email_unavailable`; re-checks (Sign in again, Delete Account) still get codes until the whole budget is used, then everything waits for the UTC day's end | Look for abuse in the log; raise the budget and the Resend plan together |
-| `accounts_day` | Today's new accounts with a handle reach 80 % of the 50 a day (auth §11). Past it, a new account answers `429 signups_paused` until the UTC day ends | Look for a sign-up wave in the log; raise the limit, or turn the invite gate on |
+| `accounts_day` | Today's new accounts with a handle reach 80 % of the 500 a day (auth §11). Past it, a new account answers `429 signups_paused` until the UTC day ends | Look for a sign-up wave in the log; raise the limit, or turn the invite gate on |
 | `archive` | `pg_stat_archiver.last_failed_time` is later than `last_archived_time`, for the last 60 evaluations | The Backups tab; restores are at risk |
 | `disk` | `pg_database_size` is over 85 % of the setting `PLAIN_DB_VOLUME_BYTES` | Grow the volume; find the growth |
 | `errors` | Over 5 % of at least 100 API requests in the last 10 minutes answered 5xx | The log, by route |
@@ -552,6 +552,7 @@ HTTP. `--database <url>` points a read-only subcommand at another database (7.6 
 | Subcommand | Does |
 |---|---|
 | `status` | Prints `/readyz`'s codes; each job's `last_ok_at` and `last_error`; `server_state` and the `restores` rows; counts of accounts, open reports, held reports, `failed` attachment rows; every `banned/` object whose account is not banned, every banned account without an object, and every tombstone whose account id has no object (a deleted account's half-finished unban) |
+| `accounts cap [<n>]` | With no number, prints `max_accounts` and the count of active accounts. With a whole number from 1 to 1,000,000, sets `max_accounts` (refused below the active count), prints old -> new and writes an `ops_log` row (`accounts cap`, note `old -> new`) |
 | Moderation's subcommands | Moderation 6.2 |
 | `comments show\|hold\|remove\|restore <id>`, `comments host <host> open\|slow\|off`, `comments optout <host> add\|remove`, `comments mode on\|read-only\|off` | Site Comments (`research/site-comments.md` §10; moderation 6.2). `comments show` takes `--database` |
 

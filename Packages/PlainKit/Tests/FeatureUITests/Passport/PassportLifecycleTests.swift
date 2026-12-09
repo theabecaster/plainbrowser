@@ -15,7 +15,7 @@ struct PassportLifecycleTests {
         PassportFlow(service: service, authorizer: authorizer, environment: .dev, isOnline: { true }, defaults: .passportTest())
     }
 
-    /// Set Up on This iPhone behind a stale sign-in: Apple's sheet, then the same call again.
+    /// Start Fresh behind a stale sign-in: Apple's sheet, then the same call again.
     @Test func setUpAgainReauthenticatesThenRetries() async throws {
         let service = PassportFixtureService.signedIn()
         let account = try #require(service.account.account)
@@ -31,7 +31,7 @@ struct PassportLifecycleTests {
         #expect(home.setupStep == nil)
     }
 
-    /// Keep Waiting asks the engine to wait again.
+    /// Try Again asks the engine to set up again.
     @Test func keepWaitingWaitsAgain() throws {
         let service = PassportFixtureService.signedIn()
         let account = try #require(service.account.account)

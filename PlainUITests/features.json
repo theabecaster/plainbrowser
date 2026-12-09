@@ -679,6 +679,7 @@
         "KeyboardLayoutTests",
         "SignedOutPassportTests",
         "PassportDeleteAccountTests",
+        "NewPhoneStartFreshTests",
         "KeyboardReturnTests",
         "MessageMenuKeyboardTests",
         "MessageHoldTests",

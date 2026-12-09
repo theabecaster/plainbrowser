@@ -32,7 +32,10 @@ final class SettingsCaptureTests: XCTestCase {
             let element = app.buttons[row]
             for _ in 0..<6 where !(element.exists && element.isHittable) { sheet.swipeUp() }
             // App Icon shows only where the icon can change; every other row is always there.
-            if row == "settingsAppIcon", !element.exists { continue }
+            if row == "settingsAppIcon", !element.exists {
+                for _ in 0..<6 { sheet.swipeDown() }
+                continue
+            }
             XCTAssertTrue(element.isHittable, "\(row) is in Settings")
             element.tap()
             pause(0.8)

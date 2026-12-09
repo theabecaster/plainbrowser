@@ -247,7 +247,6 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             tile.cornerStyle = .fixed
             tile.title = Self.saveTitle(place)
             tile.image = UIImage(systemName: place == .readingList ? "eyeglasses" : "star")
-            tile.imageColorTransformer = UIConfigurationColorTransformer { _ in Palette.accentOnPaper }
             tile.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .title3)
             tile.imagePadding = Spacing.xs
             tile.titleLineBreakMode = .byWordWrapping
@@ -259,6 +258,13 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
                 return attributes
             }
             button.configuration = tile
+            // Off (someone picked): the symbol greys with the name, so the tile never looks half on.
+            button.configurationUpdateHandler = { button in
+                let enabled = button.isEnabled
+                button.configuration?.imageColorTransformer = UIConfigurationColorTransformer { _ in
+                    enabled ? Palette.accentOnPaper : Palette.textSecondary
+                }
+            }
             button.accessibilityIdentifier = place == .readingList ? "share.readLater" : "share.favorite"
             button.addAction(UIAction { [weak self] _ in self?.save(to: place) }, for: .primaryActionTriggered)
             savesRow.addArrangedSubview(button)

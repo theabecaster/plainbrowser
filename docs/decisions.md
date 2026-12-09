@@ -925,7 +925,9 @@ Research and sources: `docs/research/sign-in.md`.
   system's Passwords app and the managers the user already chose: a second store is one more to
   keep in sync, to secure and to export. Saving new passwords stays the managers' job (their
   apps and extensions).
-- **Until the grant, steer sites to passwords** (`FixedChoices.passkeysEnabled = false`). WebKit
+- **Until the grant, steer sites to passwords** (`FixedChoices.passkeysEnabled = false`; superseded
+  2026-12-02: Apple granted the entitlement to the TestFlight app's id, `passkeysEnabled = true`, and
+  the steering below runs only in Plain Dev, which signs without it). WebKit
   without the entitlement refuses every passkey request yet reports a platform authenticator in
   `getClientCapabilities()` (measured), so sites offer passkey buttons and prompts that only fail.
   A page-world script makes the passkey feature checks answer "no", so sites show their password
@@ -1064,7 +1066,8 @@ recorded limits. Tests: `WebEngineTests/DarkPagesTests`.
   never shows inverted, and a logo that replaces a lazy loader's placeholder is inverted.
 - **Two values wait for `FixedChoices`** (bucket B1 owned the file): the 3:1 floor and the
   gallery's quarter are `DarkPages.asMadeContrast` and `DarkPages.galleryGap` in
-  `DarkPagesEngine.swift`, marked TODO.
+  `DarkPagesEngine.swift`, marked TODO. (Done later: the floor is
+  `FixedChoices.darkPagesAsMadeContrast`, the gallery's quarter is gone, and no TODO is left.)
 - **Limits looked at and kept:** anonymous `@layer` twins, in-place CSSOM edits, one late large
   sheet in one go, a grey CSS `fill` in a colored SVG logo, a theme class on a large subtree,
   closed shadow roots, `about:srcdoc` and `about:blank` frames, non-CORS pictures. The reasons
@@ -1945,7 +1948,9 @@ simulator's 24 pt status bar had hidden this.
 - **Favorites leave through one observer.** `SystemSync` follows the table with GRDB's
   `ValueObservation`, so the page menu, the editor and any later writer need no call. The App
   Group file is the only thing the widget extension and the entity query read; the extension
-  never links GRDB.
+  never links GRDB. (GRDB superseded 2026-12-04 by "PlainSQLite replaces GRDB": `SystemSync` now
+  follows `AppDatabase.favoritesChanges()`, PlainSQLite's observation; the widget extension
+  never links PlainSQLite.)
 - **Widgets.** One Search widget in five families instead of several widgets: small (dawn window
   over the field), medium (field plus four favorites as monogram discs, as above the keyboard),
   and the Lock Screen. Paper and the dawn sky from Brand/identity.md; outlines in the tint for
@@ -1954,7 +1959,8 @@ simulator's 24 pt status bar had hidden this.
 - **Controls** use `OpenIntent` (custom URL schemes do not open apps from controls).
 - **Handoff:** the page on screen only, never a private tab (`FixedChoices.handoffInPrivateTabs`),
   never eligible for search or prediction. Receiving waits for the web-browser entitlement: iOS
-  sends web pages only to the default browser.
+  sends web pages only to the default browser. (Apple granted it 2026-12-02 to the TestFlight
+  app's id; Plain Dev still can't receive.)
 - **Plain Dev gets its own of everything** (landing, 2026-11-27): the widget extension's id, the
   App Group and the link scheme follow `PLAIN_BUNDLE_SUFFIX`, read at run time from the Info.plist
   (`PlainAppGroup`, `PlainLinkScheme`). A shared group would let the device build overwrite the
@@ -3102,7 +3108,8 @@ show theirs too, on their disc, once the site has been visited.
   private icon database, `LPMetadataProvider` (a second full page load per site), an injected
   user script on every page (work on every page for something needed once per site).
 - **Not built here:** icons in the widgets (they read a shared file the app writes; polish
-  backlog). A favorite never visited since this build keeps its letter until it is.
+  backlog). A favorite never visited since this build keeps its letter until it is. (Built
+  later: the medium widget shows the icons, `SearchWidgetContent.icons`, `WidgetUI/SearchWidgetView.swift`.)
 
 
 ## Duo inner screen: one tab shows no tab list; every tab is its own plate (2026-11-27)
@@ -3261,7 +3268,7 @@ them. The card is a blur under the keyboard for as long as the sheet is open (on
 surface than before; the paper veil had none).
 
 **Checked (simulators, 2026-11-27).** Captures read for each; the UI tests in
-`PlainUITests/SearchSheetTests.swift`.
+`PlainUITests/Features/AddressBar/SearchSheetTests.swift`.
 
 - Duo outer (466×678), dark and light: rest, first frames, open, typing, armed, closed, page
   sheet, edit address. 60 fps strips of the open and the close beside Arc's (research note §5).
@@ -3325,7 +3332,8 @@ interactions are in docs/research/haptics.md; the rules are in docs/ui-reference
   nothing on screen to sync with; the success plays with its toast.
 - **No `.sensoryFeedback` in SwiftUI.** It can't be throttled, recorded or tied to a window, and it
   would split the vocabulary; FeatureUI calls `Haptic` from its actions.
-- **No Core Haptics.** No surface is better with a custom pattern: a continuous charge-up on a
+- **No Core Haptics** (superseded 2026-12-04 by "Intro haptics: the music, felt": the intro's
+  haptic music plays through Core Haptics in Soundtrack). No surface is better with a custom pattern: a continuous charge-up on a
   pull would be a haptic during a scroll, and the launch splash plays every cold launch. It
   would cost engine start latency, audio-session interplay with page media and reset handling.
 - **No capability gate.** Generators are silent without a Taptic Engine and cost nothing; gating
@@ -3416,8 +3424,10 @@ modes: two visual cues, named modes, a labelled exit).
 - **Profiles:** private is one mode for every profile, as before. "Tabs" counts the shown
   profile's tabs; the profile switcher still hides over the private list.
 - **Relaunch:** private tabs are never kept, so the app always comes back out of private.
+  (Superseded 2026-12-02 by "Private tabs lock when you leave": private tabs are kept, locked,
+  and come back locked after a quit; a cold start still never opens in private.)
 - **Not now:** a Face ID lock for private tabs and closing them on leaving the app (Safari,
-  Firefox). Both add a setting or change behaviour the owner didn't ask for
+  Firefox). (The lock was built 2026-12-02, same entry as above.) Both add a setting or change behaviour the owner didn't ask for
   (docs/polish-backlog.md).
 - **Design review calls not taken:** "Private | Regular" instead of "Private | Tabs" (Safari's
   words are Private and Tabs, and "regular" is jargon nobody else in the app says); a private
@@ -4724,7 +4734,9 @@ should always exist, just dim when not available."
   the Duo's outer screen are unchanged (their bar floats over the page and needs its glass).
 - **Each button is still a full control:** a 44 pt slot, the pointer's highlight on iPad
   (`Pointer.highlight`), the button's own dimming while pressed, the long-press menus and the
-  Large Content Viewer, as before. The glass views stay in place as the two groups' containers
+  Large Content Viewer, as before. (2026-12-09 docs audit: no `BarButton` sets
+  `showsLargeContentViewer`, so the bar's interaction shows nothing; a code gap, listed in
+  docs/research/feature-gap-audit.md.) The glass views stay in place as the two groups' containers
   with no effect, so nothing moves between views when a window changes between layouts.
 - **Back and Forward are always in the row** (`ControlRules.back`, `.forward`,
   `ChromeState.usesTopBar`): shown when they can act, otherwise dimmed and inert
@@ -5216,7 +5228,7 @@ swapped the card's paper and mark for the live start screen at its start.
   reports the app's frame in the screen's portrait axes (669 × 951) while the window and every
   element are in the interface's landscape ones (951 × 669), so `app.coordinate(...)` landed off
   the screen. Every test now goes through `windowPoint`, `tapInWindow` and `windowFrame`
-  (`PlainUITests/SmokeTests.swift`); on phones and full-screen iPads the two frames are equal, so
+  (`PlainUITests/Features/Launch/SmokeTests.swift`); on phones and full-screen iPads the two frames are equal, so
   nothing moves there. Taps whose purpose is to close something use the intent, not a place:
   `closeSearchSheet()` (the sheet's handle or Cancel, else a tap outside) and
   `tapOutsideOverlay()`. A blind tap near the top hit the address bar under a top bar.
@@ -8314,7 +8326,8 @@ wrappers over `Packages/PlainKit/Sources/Messages/Notifications/`. Specs:
 - **Inline reply** is one action, Reply. It sends through `MessagesService.send`, the composer's
   path (store and outbox), and holds the app up to 15 s until the message has left `sending`.
   It does not mark the conversation read: only showing a message does.
-- **The Share extension writes records and never sends** (phase 1). One handoff record per
+- **The Share extension writes records and never sends** (phase 1; superseded 2026-12-07 by
+  "Share sheet: Send sends": the extension builds the card, seals and posts itself). One handoff record per
   picked conversation, durable before the sheet closes, then a Darwin notification; the app
   imports them into its outbox when it becomes ready, at each foreground and on that
   notification. Why not seal and send in the extension, as the spec allows: it needs the sender
@@ -8328,8 +8341,10 @@ wrappers over `Packages/PlainKit/Sources/Messages/Notifications/`. Specs:
   blocked or whose key changed is left out (fail closed).
 - **Links and text only** (`NSExtensionActivationRule`: one web URL or page, or text). Photos and
   video come with media messages. A link is sent as a card of only its address (and the title
-  the sharing app gave), which the app completes; the extension loads nothing.
+  the sharing app gave), which the app completes; the extension loads nothing. (Superseded
+  2026-12-07, "Share sheet: Send sends": the extension builds the link's card itself.)
 - **Signed out:** "Sign in to Messages in Plain first." with Save for Later (S6.22, 7 days).
+  (The words are now "Open Plain and sign in to Messages to send this.", `ShareViewController`.)
 - **Import goes through `HandoffOutbox`**, one call that takes the record's own client id and
   answers once the outbox row is durable (or the id is already known). The engine is to
   implement it (asked of msg-core); until then `ServiceHandoffOutbox` stands in through
@@ -8526,7 +8541,8 @@ silent:
   bottom edge and leaves the same way. On wide screens it is the side pane's fourth section, and
   a card opens in the page beside the conversation with no zoom. A fold or unfold moves Messages
   between the two with its conversation.
-- **The post frame is not built.** A YouTube card opens YouTube's own page, as decided. Every
+- **The post frame is not built** (superseded: built 2026-12-05, "The post frame", then "Post
+  View", 2026-12-08). A YouTube card opens YouTube's own page, as decided. Every
   other card opens the post's own address in the child tab (what the frame's "Open on <platform>"
   would open), through one function, `BrowserViewController.postAddress(for:)`. The frame needs
   a tab presentation in `WebEngine` (host page, address override, restore); the embeds and
@@ -11188,7 +11204,8 @@ a typed address whose name doesn't resolve (`NSURLErrorCannotFindHost`, `DNSLook
   (most typos of big names are registered by someone else, so Plain never decides between two
   names on its own). Two sure candidates that differ are both only offered. A sure one opens only
   when it is the only candidate that resolves. Plain has no public suffix list (the brief assumed
-  one; there is none in the code), so the rule is stated on labels: an ending fix changes the last
+  one; there is none in the code; added later, `BrowserCore/PublicSuffixRules.swift`, see "The pill
+  shows the site"), so the rule is stated on labels: an ending fix changes the last
   label only. Unit tests: `HostCorrectionTests` (lookalikes never go, two sure answers are offered).
 - **High confidence: go, with a note.** The corrected address (same path and query) loads at once,
   counted as typed, and a toast says "Went to developer.apple.com instead." (no
@@ -11650,7 +11667,8 @@ The lead's call, open to the owner's veto. With the bar's Messages button the SE
   photo) opens a menu on it with Retry and Delete (`UIEditMenuInteraction`; "Try Again" after a
   Retry that failed, the footer's own word). Before, only the footer's Retry and a long press
   answered, and a tap on a failed card opened its page. The footer's Retry stays one tap.
-- **Recommendation, not built: should the server take one card picture with a request?** No, for
+- **Recommendation, not built: should the server take one card picture with a request?**
+  (Superseded: the owner chose to show it, "A request's link card shows its picture", 2026-12-07.) No, for
   now. A request is the one message a stranger can put in front of someone; today it can only be
   text, so it can't carry an image the recipient did not ask for (the reason attachments wait for
   the accept). A card's picture is whatever the sender's phone uploads, not what the page shows:

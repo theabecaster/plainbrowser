@@ -1104,9 +1104,12 @@ Accepted limits:
   attachments download like received ones (S12.3) while the server holds them.
 - **S6.22 Save for Later, signed out.** Signed out, the extension writes a different record,
   `Handoff/saved-<uuid>/` (durable rename): format version, the content and payloads, created
-  time; no client id, generation or conversation. It is never imported or sent by itself. After
-  sign-in the composer offers it once; sending it is an ordinary new send with a new client id.
-  It is deleted when used, discarded, or 7 days old (UX plan §4). `.tmp-*` directories older than
+  time; no client id, generation or conversation. It is never imported or sent by itself. The
+  plan: after sign-in the composer offers it once, and sending it is an ordinary new send with a
+  new client id. **Not built yet (known gap, 2026-12-09):** the app never reads these records
+  (`HandoffStore.saved(nowMs:)` has no caller), so a saved share waits unseen until it expires;
+  see `docs/research/feature-gap-audit.md`, section 2. It is deleted when used or discarded, or,
+  once 7 days old, at the next import (`importAll`, which runs only while signed in; UX plan §4). `.tmp-*` directories older than
   1 hour are deleted (an extension killed mid-write).
 
 ### Drafts

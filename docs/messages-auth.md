@@ -39,7 +39,7 @@ Out of scope, with the hand-off point:
 | Protocol (`messages-protocol.md`) | The account id defined here (§6.1, a UUIDv4) is the "sender account" in signed bytes. Device enrollment (`POST /v1/devices` or its real name) requires an unbound session and binds it (§7.2). The protocol defines what happens to a device whose session was revoked by sign-out (§7.5): it stops being routed, its queue rows and push tokens are deleted, and senders learn it is gone. The client publishes a device list without the device before it signs out, when the account key is present. |
 | Moderation (`messages-moderation.md`) | Invite codes: 12 Crockford base32 characters from 60 random bits, single use, 7-day life, stored hashed; members hold up to 3 active codes and mint up to 3 a week; the owner mints without limit; `max_accounts` (default 200) and `invite_gate` (on by default in `prod`); the away switch refuses redemption. Ban tombstones (HMAC of the Apple subject, hashes of passkey credential ids) are checked at sign-up (§6.3). Banned accounts get `account_banned`. The review page signs in with a passkey on origin `https://api.plainbrowser.com` (§5.6). Changes this spec asks of moderation: tombstone tags use §6.3's exact bytes (an HMAC for passkeys too, not a plain hash);  a ban restricts sessions rather than deleting them (§7.3);this spec is the authority for the tag bytes; moderation's "hashes of the passkey credential ids" are these HMAC tags. The ops sign-in page may send `script-src 'self'` and runs with the auth pool (§5.6). Moderation's hold, away and mint actions follow §6.6's lock order. Its invite attempt limits and one-row counter are used as written. |
 | Operations (`messages-operations.md`) | The deletion list (bucket objects kept 35 days) and the job runner. Account deletion (§8) and every removal of a sign-in method (§5.5, §4.6) write their deletion-list object inside their transaction, after the grant is consumed and before anything is deleted (operations 6.2), so a database restore cannot bring back a deleted account or a removed method. Deletion leaves queues, conversations and attachments to that spec's `DeleteAccountData`. A restore deletes every session (operations 7.4). |
-| UX (`messages-placement.md`) | One dialog is added after "Use a Passkey" finds no passkey (§5.1): "No passkey was used." with Create Passkey, Use Another Device, Cancel. Moderation places invite redemption "after the Apple or passkey sign-in and before the handle". For passkeys this spec asks for the code before the passkey is created (§5.3), so a refused code never leaves an orphan passkey in the user's Keychain. The Apple path keeps the plan's order. |
+| UX (`research/messages-placement.md`) | One dialog is added after "Use a Passkey" finds no passkey (§5.1): "No passkey was used." with Create Passkey, Use Another Device, Cancel. Moderation places invite redemption "after the Apple or passkey sign-in and before the handle". For passkeys this spec asks for the code before the passkey is created (§5.3), so a refused code never leaves an orphan passkey in the user's Keychain. The Apple path keeps the plan's order. |
 
 ## 3. Environments and identifiers
 
@@ -1109,8 +1109,9 @@ with `PLAIN_TRUST_CLOUDFLARE=1`, and only when that address is in Cloudflare's p
 ## 12. Share extension and the other processes
 
 - **Signed in in the app:** the extension reads the shared session token (§7.1). No sign-in.
-- **Signed out:** the extension shows "Sign in to Messages in Plain first." with Save for Later
-  (UX plan §4). This is phase 1's behaviour.
+- **Signed out:** the extension shows "Open Plain and sign in to Messages to send this." with
+  Save for Later (UX plan §4; `PlainShare/ShareViewController.swift`). This is phase 1's
+  behaviour.
 - **After the §14 proof passes**, the extension may offer "Continue with Apple" and "Use a
   Passkey" for an **existing** account only:
   - Apple with `allow_create: false`; passkey sign-in only (never registration). An unknown
@@ -1118,7 +1119,8 @@ with `PLAIN_TRUST_CLOUDFLARE=1`, and only when that address is in Cloudflare's p
     creation, the invite field, the handle step and the Passport print happen only in the app.
   - The extension's bundle id must then be in the Apple audience list if the proof shows tokens
     carry it as `aud`, and the extension App ID is grouped with the app's primary App ID for Sign
-    in with Apple. Its `webcredentials:` entitlement and AASA entry (§3) are already in place.
+    in with Apple. It would also need a `webcredentials:` associated domain and an AASA entry
+    (§3): `PlainShare/PlainShare.entitlements` has no associated domains today.
   - The resulting session is unbound. The extension never enrolls: the account key is readable
     by the app only (protocol §4). It writes the share as Save for Later and leaves the unbound
     session for the app, which finishes enrollment at its next launch within the session's 24

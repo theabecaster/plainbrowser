@@ -1,6 +1,10 @@
 # Plain: haptics plan
 
-Status: plan only. Written 2026-11-27 against `dev` at `3aeff73` plus the nine `agent/*` lanes in
+**Built** (2026-11-27 and 11-28: `docs/decisions.md`, "Haptics: abundant yet purposeful" and
+"Haptics, phases 3 to 5"; the `Haptic` type in DesignSystem). Kept as the plan of record; where it
+and the code differ, the code wins.
+
+Original status: plan only. Written 2026-11-27 against `dev` at `3aeff73` plus the nine `agent/*` lanes in
 flight (worktrees under `.claude/worktrees/`). The implementer lands Phase 0 first, then the
 surfaces in the order of Phase 1 to 5.
 
@@ -496,7 +500,7 @@ Columns: interaction | haptic | exact moment | strength | where (file, function)
 | Intro: "Let's Go" (finish, dissolve to search) | **add** `.success`, once in the app's life. It closes the onboarding with the one success that marks a completion (Arc's intro ends on a beat) | when the dissolve starts, `IntroModel.finish()` | success | `FeatureUI/Intro/IntroModel.swift` `finish` (not `skip`) | — |
 | Default-browser card: Set as Default / dismiss | none | — | — | `FeatureUI/Intro/DefaultBrowserCard.swift` | — |
 | Companion duck (the intro's haptic music, `intro-haptics.md`) | not a haptic: every UI haptic above that passes the gates quiets the haptic music for 180 ms, so it is felt alone. The UI haptic is never delayed for it | `Haptic.admit`, after the recorder | — | `DesignSystem/Haptic.swift` `observe`; `FeatureUI/Intro/IntroMusic.swift` `IntroMusicRun` | msg-intro-haptics |
-| Haptic Music glyph (intro top row, update intros, Passport header) | none: turning the haptic music off or on is felt in the hand | — | — | `FeatureUI/Intro/HapticMusicToggle.swift` | msg-intro-haptics |
+| Haptic Music glyph (intro top row, update intros, Passport header; removed 2026-12-05: one music glyph now covers both, `docs/decisions.md`, "Intro music: one glyph, on at every launch, never saved") | none: turning the haptic music off or on is felt in the hand | — | — | `FeatureUI/Intro/HapticMusicToggle.swift` | msg-intro-haptics |
 
 ### 4.12 Keyboard, pointer, iPad, windows, VoiceOver
 
@@ -596,10 +600,10 @@ Logic tests that exist or can be added without UI:
   append to a 32-entry ring. It also updates a second hidden accessibility element,
   `plainHapticLog`, whose `accessibilityValue` is `"<count> <kind>,<kind>,…"` with the last 8
   kinds. The count lets a test detect new events.
-- In the `PlainUITests/SmokeTests.swift` `IsolatedApplication` helper, add
+- In the `IsolatedApplication` helper (now `PlainUITests/Support/IsolatedApplication.swift`), add
   `func haptics() -> (count: Int, recent: [String])` and
   `func expectHaptics(_ kinds: [String], after: () -> Void)`.
-- New `PlainUITests/HapticsTests.swift` (Smoke plan, with `-PlainHapticLog`):
+- New `PlainUITests/HapticsTests.swift` (now `PlainUITests/Features/Gestures/HapticsTests.swift`) (Smoke plan, with `-PlainHapticLog`):
   1. Bar swipe slowly to the next tab: `threshold`. Then a flick: `selection`.
   2. Swipe past the last tab to the New Tab card: `threshold`, then nothing on release.
   3. Swipe up from the bar to the gallery: `threshold`.

@@ -156,7 +156,7 @@ without it the server never sends them.
 | Read positions | The server learns, per device, the last seq read in each conversation and when. Only the latest value is kept, no history. Deleted when the device is revoked, when the account leaves the conversation, and with Delete Account (its 35-day deletion list covers restores). Point-in-time backups keep them up to 4 weeks, like all rows |
 | Visible signal | Kept 15 s in a row deleted on expiry; never logged |
 | `notify` | The server learns, per recipient, whether an envelope is a mention or reply to them, a reaction to their message, or an unsend |
-| Hidden previews | Category `msg` registers `hiddenPreviewsBodyPlaceholder` "New message" (localized, no `%u`); every message push sets `category: msg` |
+| Hidden previews | Category `msg` registers `hiddenPreviewsBodyPlaceholder` "New message" (a literal, `NotificationChoices.genericBody`; not localized, no `%u`); every message push sets `category: msg` |
 
 ## 7. Focus, summaries, not missed
 

@@ -1,6 +1,10 @@
 # Messages: the update intro
 
-Status: plan, revision 5, 2026-12-04, branch `messages` (lane `msg-update-intro-2`). Planning only;
+**Built** (2026-12-05: `docs/decisions.md`, "Update intros, and Messages in the intro";
+`FeatureUI/Intro/UpdateIntroAttempt.swift`, `Messages/MessagesService+UpdateIntro.swift`). On in
+every build since 2026-12-06 ("Messages' intro steps ship in TestFlight").
+
+Original status: plan, revision 5, 2026-12-04, branch `messages` (lane `msg-update-intro-2`). Planning only;
 built in phase 1 (`messages.md` §12). **The first instance of `update-intro.md`**, which now holds
 the mechanism (who, when, presentation, keyboard, layout, motion, music, launch cost, signposts,
 the checklist for the next one). This doc holds what is Messages' own: its id, slide, eligibility,

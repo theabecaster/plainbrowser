@@ -1,5 +1,11 @@
 # Plain Messages: review report, round 2
 
+**Status (2026-12-09): historical.** The verdict below was true on 2026-12-06. Package 1 (B1)
+was built that day (`docs/decisions.md`, "Messages: promoting the server to production"), and
+the owner approved the Messages TestFlight release the same day ("Messages' intro steps ship in
+TestFlight"). Messages has shipped in TestFlight builds since. For any single finding, check
+`docs/decisions.md`.
+
 ## 1. Verdict
 
 Messages is not ready for TestFlight yet, and one thing blocks it: production runs an older server. Production deploys the `server-prod` branch at `e7990a79`, so the history, settings, read-receipt and session-reason code is not live. On a TestFlight build, Read Receipts never send, pins and deletions never sync, and a new phone gets no history. Promote the server using package 1 below. After that the build is fit for a small group of testers. Land packages 2 and 3 before inviting anyone beyond close friends, because they fix replies, unsends and history that are lost without notice.

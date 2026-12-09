@@ -416,7 +416,7 @@ Duo's outer screen. Without a page (the start screen) it holds the rows from the
 | Button bar | Hidden (faded out) | The keyboard and the field take the bottom. |
 | Bar gestures | Off | The field owns the touches. |
 | Favorites under the field | Field empty, or still showing the page's own address untouched, and at least one favorite | With none, the strip takes no space and says nothing; Favorites is in the page sheet. |
-| Rows before typing (top down under the field, nearest first) | Open Copied Link (a web address on the pasteboard, offered once, within 10 minutes, never the page on screen); up to 4 recently visited pages (regular tabs; never the page on screen, a favorite or a closed tab's page); up to 2 recently closed tabs (regular tabs); unread Reading List pages (up to 2); one sentence, "Pages you visit and your favorites show up here.", while nothing is kept yet (no recent, closed or unread pages, no favorites, no copied link; not on the start screen, which has its own) | Never an empty field (owner, 2026-11-27: "it just looks empty"). Everything is already in memory, so it shows in the frame the keyboard starts. Private tabs show no history: only a copied link, favorites and a sentence that says Plain keeps none. No row stands for the page on screen: its address is in the field (owner, 2026-11-27: the page's row "looks like a suggestion"). |
+| Rows before typing (top down under the field, nearest first) | Open Copied Link (a web address on the pasteboard, offered once, within 10 minutes, never the page on screen); unread Reading List pages (up to 2, `FixedChoices.focusReadingList`; private tabs too); up to 4 recently visited pages (regular tabs; never the page on screen, a favorite, a reading list row or a closed tab's page); up to 2 recently closed tabs (regular tabs); one sentence, "Pages you visit and your favorites show up here.", while nothing is kept yet (no recent, closed or unread pages, no favorites, no copied link), on the start screen too (`focusItems()`) | Never an empty field (owner, 2026-11-27: "it just looks empty"). Everything is already in memory, so it shows in the frame the keyboard starts. Private tabs show no history: only a copied link, unread Reading List pages (saved on purpose, as favorites are), favorites, and, with none of those, the sentence "Private tab: Plain keeps no history of the pages you visit here." No row stands for the page on screen: its address is in the field (owner, 2026-11-27: the page's row "looks like a suggestion"). |
 | The sheet | The pill grows into a paper card over the dimmed page: its top at 18.7% of the height (right under the safe area on a screen under 560 pt tall), the field 16 pt under its top, the rows top down under the field, the card to the bottom edge behind the keyboard. Under a top bar the field stays in the bar and the card grows down from it. | Arc Search's sheet, measured (docs/research/arc-address-expand.md); the page stays sharp above it as the place to go back to (owner, 2026-11-27: the field at the top when expanded). |
 | The field's options (trailing end of the field) | Empty field: the microphone (dictation on the phone; only where on-device speech recognition runs) and Browse for Me (binoculars; only where the model runs). Typed in: the system's clear button. The page's own address, untouched: Copy (`link`; a check mark and the success haptic answer it). Dictating: the microphone, filled, until it stops. Replaced or cleared, the address gives way to these rules at once. | Arc Search's field: options while empty, × once typed; Arc's page sheet keeps Copy inside the address. Each shows only where it can act. |
 | Browse for Me armed | A tap on the field's binoculars arms it: the button turns Lagoon and stays while typing, the placeholder reads "Ask Browse for Me", and Return browses for a text that would search (an address still opens). A second tap, or closing the field, takes it back. | In an empty field there is nothing to browse for yet; armed, Return does it. What Return will do is always in sight. |
@@ -871,99 +871,6 @@ letter (docs/decisions.md, "Site icons"). Private tabs' icons are never stored.
 
 Not found anywhere: whether Safari shows its tabs button with one tab, what closing Safari's last
 tab leaves, or Safari's empty tab overview text. The rules above do not depend on them.
-
-## 10. Gaps in the code (audit of `dev` at 18e28cd)
-
-Ranked by how visible and annoying each is. Format: `file:line — today → rule`. **Fixed** marks
-the ones the state lane closed (2026-11-26); line numbers are from the audit, before the fix.
-
-1. **Fixed.** `ShellUI/BrowserViewController.swift:576` — the tabs button is always shown and enabled, with
-   0, 1 or many tabs → the tabs slot has three faces (§3): Tabs with `others ≥ 1`, "+" with one
-   page tab, hidden on Start with nothing else. Revised 2026-11-27 (owner): "+" is gone; with one
-   page tab the slot is Tabs and opens the switcher.
-2. **Fixed.** `ShellUI/BrowserViewController+Gallery.swift:48` and `ShellUI/TabSwipe.swift:80` — a tap or a
-   swipe up with one tab opens a one-card gallery; with no tabs both open the search field → both
-   follow `others ≥ 1`; otherwise the "+" tap (button) or the bump (swipe). Revised 2026-11-26
-   (owner): with one page tab the swipe up and Show All Tabs open the gallery with the card and a
-   New Tab card (§3, §6; the gallery's New Tab card was removed 2026-11-27); the tap stays "+", and the bump is left for an empty tab alone.
-   Revised again 2026-11-27 (owner): the tap opens the same gallery.
-3. **Fixed.** `TabGalleryUI/TabGalleryViewController.swift:610` with `ShellUI/GalleryTabs.swift:81` — closing
-   a private card shows the Reopen toast, and its Reopen brings back the last closed *regular*
-   batch (or does nothing) → the toast shows only when the close made a batch, and reopens that
-   batch.
-4. **Fixed.** `ShellUI/BrowserViewController+Gallery.swift:45-50` — on Start with only private tabs open, the
-   tabs button opens search, because the gallery looks only at the regular list. The private tabs
-   cannot be reached → open the gallery on the list that has tabs (§6).
-5. **Fixed.** `ShellUI/BrowserViewController+Tab.swift:173-178` with `BrowserCore/TabStore.swift:568` —
-   closing the last private tab from the tabs menu, with regular tabs open, lands on an empty
-   search field (the store looks for a replacement only in the private list) → show the regular
-   tab that was selected before (the gallery already does this, `+Gallery.swift:255`).
-6. **Fixed.** `ShellUI/BrowserViewController+Tabs.swift:85-90`, `ShellUI/BrowserViewController+Gallery.swift:230-237`,
-   `ShellUI/EngineTabs.swift:105` — New Tab always makes a tab, even on an empty tab, and an
-   empty tab you leave stays in the list, so blank start-screen cards pile up in the gallery →
-   New Tab reuses the empty tab on screen; leaving an empty tab drops it (principle 7).
-   **Superseded 2026-11-29** (owner): an empty tab is a tab; New Tab always adds one, and each is a
-   New Tab card (principle 7).
-7. **Fixed.** `ShellUI/BrowserViewController.swift:573-579` — on Start, Back, Forward and Share show dimmed
-   with nothing to act on → hidden on Start (slots kept).
-8. **Fixed.** `TabGalleryUI/TabGalleryViewController.swift:599-604`, `ShellUI/BrowserViewController+Gallery.swift:254-266`,
-   `TabGalleryUI/TabGalleryViewController.swift:633-640` — closing the last card, or Close All
-   Tabs, goes to the search field with no Reopen offer; the undo is left in a menu → the Reopen
-   toast moves with the close and shows above the search field.
-9. **Fixed.** `ShellUI/TabSwipe.swift:219-222` — the New Tab card shows past the last tab even when that tab
-   is empty → only when the tab on screen has an address. **Superseded 2026-11-29:** past any last
-   tab, an empty one too (principle 7).
-10. **Fixed.** `ShellUI/BrowserViewController.swift:575` — Forward shows dimmed on every page → hidden in
-    place until it applies (dim only on the Duo's system bar). Settles the open item "Back and
-    Forward when unavailable" in docs/polish-backlog.md.
-11. **Fixed.** `ShellUI/BrowserViewController+Tabs.swift:42-82` — the tabs menu has no Reopen Closed Tab or
-    Archived Tabs, shows dimmed Previous/Next and Show All Tabs with one tab, and New Tab on an
-    empty tab → §5.
-12. **Fixed.** `TabGalleryUI/TabGalleryViewController.swift:653` with `ShellUI/GalleryTabs.swift:50` —
-    Archived Tabs shows whenever the database is ready, even with an empty archive (opens "No
-    archived tabs."), and with no tab open the archive cannot be reached at all → only when
-    `archived`, in the gallery menu, the tabs menu and (on Start with nothing open) the page
-    menu; needs a count from Storage.
-13. **Fixed.** `ShellUI/BrowserViewController.swift:894` — no Stop: while a page loads, the menu offers
-    Reload, and `Tab.stopLoading()` (`WebEngine/Tab.swift:148`) has no caller → Stop in Reload's
-    place while loading.
-14. **Fixed.** `ShellUI/BrowserViewController.swift:893-930` — on a failed or crashed page the menu offers
-    Find, Zoom, Reader and Add to Favorites for a page that is not there → §4 (Desktop Site and
-    the blocking toggle stay on a failed page: they can be the cause).
-15. **Fixed.** `ShellUI/BrowserViewController.swift:925-928`, `ShellUI/BrowserViewController+Tab.swift:277-283`
-    — with the reader open, the Zoom row, Desktop Site and the blocking toggle act on the hidden
-    page, and Reload (and pull to refresh) reloads the reader view → hidden in the reader; pull to
-    refresh off.
-16. **Fixed (M3 lane):** Tab Layout shows only where side tabs can show. `FeatureUI/SettingsView.swift:33` — Tab Layout shows on every screen, and Side Tabs changes
-    nothing yet → shown only where side tabs can show, once they are built (plan, section 4b).
-17. **Fixed.** `WebEngine/WebViewPool.swift:185` with `ShellUI/BrowserViewController+Tab.swift:43-57` — the
-    Back button closes a link-opened tab on its first page and returns to the opener, but the
-    edge swipe does nothing there → the edge swipe does the same as the button.
-18. **Fixed.** `ShellUI/BrowserViewController+Tabs.swift:15-17` — the bar gestures do not check whether Find
-    on Page is open, so a swipe could switch tabs under the find bar (not yet seen on a device) →
-    off while Find is open (§7).
-19. **Fixed.** `TabGalleryUI/TabGalleryViewController.swift:477-479` — an empty list shows the empty state's
-    New Tab button and the bar's "+" together → the bar's "+" hides in an empty list.
-20. **Fixed.** `ShellUI/BrowserViewController+PageFeatures.swift:100-110` — a download toast can show while
-    the gallery or a sheet is up (the gallery hides the toast only as it opens), where Show cannot
-    open Downloads → the newest toast waits until they close.
-21. **Fixed.** `TabGalleryUI/TabGalleryViewController.swift:645-668` — the gallery's More button shows even
-    when its menu is empty (no closed tabs, empty archive, one card) → hidden when empty; Close
-    All needs 2 or more tabs.
-22. **Fixed.** `TabGalleryUI/TabGalleryViewController.swift:480` — Done shows dimmed when the shown list
-    does not hold the tab on screen → hidden.
-23. **Fixed.** `FeatureUI/Downloads.swift:120-121` — running, failed and cancelled rows are buttons that do
-    nothing (no file yet) → only a finished row is a button.
-24. **Fixed.** `TabGalleryUI/TabGalleryViewController.swift:630-632` — Close All Tabs counts pinned tabs it
-    will not close. No pin control exists yet, so no one sees it today → count only the tabs it
-    closes.
-25. **Fixed.** `ShellUI/BrowserViewController+PageFeatures.swift:95-97` — a download start plays a haptic
-    and nothing else until it ends → Downloads item says "1 in progress" while one runs.
-26. **Fixed (one-tab lane).** `ShellUI/BrowserViewController+Panes.swift:231` — a touch on an empty pane
-    opened the search field at touch-down, even on the start screen's own controls, so with no tab
-    open (first run, iPhone) the search sheet took the tap from Private Tab, Reopen Closed Tab and
-    Archived Tabs, and private tabs could not be reached from the start screen → a touch on a
-    control (or the spinnable mark) is the control's; only the start screen's paper opens search.
 
 ## Passport (2026-12-05, msg-passport lane)
 

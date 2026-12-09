@@ -8,11 +8,12 @@ import WebKit
 /// no keyboard overrides, page fields left as the site wrote them). The system shows AutoFill's
 /// Passwords button on web fields only to apps with Apple's web-browser entitlement (measured).
 ///
-/// Passkeys need that entitlement (`com.apple.developer.web-browser`) too, which Plain does not
-/// have yet (`FixedChoices.passkeysEnabled`); with it WebKit handles them on its own. Without it
+/// Passkeys need that entitlement (`com.apple.developer.web-browser`) too, which Apple granted to
+/// the TestFlight app's id only (2026-12-02; Plain Dev signs without it; `FixedChoices.passkeysEnabled`);
+/// with it WebKit handles them on its own. Without it
 /// WebKit still exposes `PublicKeyCredential`, and `getClientCapabilities()` even claims a platform
 /// authenticator, but every request fails, seconds later or only at the request's timeout. So
-/// until the entitlement lands the engine adds `passkeyFallback` to every frame:
+/// where the entitlement is missing (Plain Dev) the engine adds `passkeyFallback` to every frame:
 /// - Feature checks say "no passkeys": `isUserVerifyingPlatformAuthenticatorAvailable()` and
 ///   `isConditionalMediationAvailable()` resolve false, and `getClientCapabilities()` reports the
 ///   passkey capabilities false. Sites then show their password sign-in, as they do in a browser
@@ -119,8 +120,8 @@ struct SignInScripts {
 /// What the shell says about sign-in. Every requirement has a default, so a shell without it keeps
 /// compiling.
 public protocol SignInPresenter: AnyObject {
-    /// A page in `tab` asked for a passkey and was refused, because Plain can't use passkeys
-    /// until Apple grants the web-browser entitlement (`FixedChoices.passkeysEnabled`). The shell
+    /// A page in `tab` asked for a passkey and was refused, because this build has no web-browser
+    /// entitlement (Plain Dev; `FixedChoices.passkeysEnabled`). The shell
     /// says so in one sentence when `tab` is on screen, and returns whether it did: the engine
     /// stops asking for that site, this launch, only once the user was told. Private tabs too.
     /// Default: says nothing, returns false.

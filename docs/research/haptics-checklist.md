@@ -1,6 +1,8 @@
-# Haptics: the owner's Duo checklist
+# Haptics: the Duo checklist
 
-The simulator has no Taptic Engine, so the feel is checked here, on the Duo, by hand. The plan and
+The simulator has no Taptic Engine, so the feel is checked here, on the Duo, by hand. This is the
+lead's reference for the final device pass, not a list for the owner (no manual checklists for
+the owner, 2026-12-04). The plan and
 the full inventory are in docs/research/haptics.md; the rules are in docs/ui-reference.md,
 "Haptics".
 
@@ -97,7 +99,7 @@ two-hit pattern. A *bump* is a faint soft impact, at most one a second.
 - [ ] `[run 2]` Hardware keyboard shortcuts (⌘T, ⌘W, ⌘L, ⌘R, ⌘⇧T, Control-Command-S): nothing.
 - [ ] `[run 1]` Turn System Haptics off: nothing anywhere.
 - [ ] `[run 1]` Accept a key change: one success when the card folds into its line, none on the tap itself.
-- [ ] `[run 1]` Share a page to two people from another app's share sheet: one success as "It sends the next time you open Plain." shows.
+- [ ] `[run 1]` Share a page to two people from another app's share sheet: one success as the check shows on Send. Send Later from Plain ("Saved. Open Plain to send it."): no haptic. (Updated 2026-12-09: the sheet sends itself since 2026-12-07.)
 
 ## Messages: photos, videos and files (media-ui lane, 2026-12-07)
 

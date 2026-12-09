@@ -685,7 +685,7 @@ public struct ShareResult: Equatable, Sendable {
 /// What the Share extension does, without its views.
 public struct ShareSession: Sendable {
     public enum State: Equatable, Sendable {
-        /// "Sign in to Messages in Plain first.", with Save for Later.
+        /// "Open Plain and sign in to Messages to send this.", with Save for Later.
         case signedOut
         /// Signed in, but the server ended the session or banned the account: nothing is
         /// offered to send, and nothing of the session is used.

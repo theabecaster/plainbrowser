@@ -2,6 +2,11 @@
 
 TestFlight users can run Plain on an Apple Silicon Mac ("Designed for iPhone"; `TARGETED_DEVICE_FAMILY` is iPhone only). A user on a MacBook could not pick an icon in the intro; that one is fixed (the intro and Settings leave the picker out where the icon can't change, `AppIconSupport`; docs/research/notes.md, "Alternate app icons").
 
+**Superseded in part (noted 2026-12-09):** the Pointer and Keyboard lines below are out of date.
+Buttons, the pill, tabs, cards, rows and favorites have the system's hover effects
+(`DesignSystem/Pointer.swift`), and the menu bar and keyboard carry Safari's shortcuts, ⌘T, ⌘W,
+⌘R, ⌘[ / ⌘] and ⌘F among them (`BrowserCore/KeyShortcuts.swift`, `ShellUI/BrowserCommands.swift`).
+
 This is a quick list of what else is likely broken or odd there, from reading the code and Apple's documented Mac limits. Nothing here is fixed or checked on a Mac yet. Each line says how sure it is: **sure** (documented or certain from the code), **likely**, or **guess**.
 
 - **Haptics:** every `Haptic` is silent; a Mac has no Taptic Engine for iPhone apps, so refusals that rely on the "nothing there" bump (rubber band plus bump) show only the rubber band. Likely.

@@ -474,7 +474,7 @@ category is 5 (Something else). The header line says the thread is not the site'
   floor, not a judge; reports do the rest.
 - **Links:** section 7.
 - **Link filter:** a link whose host, or any parent domain of it, is in
-  `server/comments/blocked-hosts.txt` (owner-maintained; it starts with the common URL shorteners,
+  `server/internal/comments/blocked-hosts.txt` (owner-maintained; it starts with the common URL shorteners,
   so the host a reader sees is where the link really goes) is refused `422 blocked_link` ("This
   link can't be posted.").
 - **Duplicates:** a body whose bytes, after section 7's trimming, equal another comment or reply
@@ -562,7 +562,7 @@ every writer is a known friend of the owner.
 
 ## 11. Server
 
-Same Go binary, same Postgres, no new dependency. Code in `server/comments/`.
+Same Go binary, same Postgres, no new dependency. Code in `server/internal/comments/`.
 
 ### Tables
 

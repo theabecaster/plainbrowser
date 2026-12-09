@@ -5,7 +5,7 @@ import Messages
 import ShellUI
 import UIKit
 
-// Messages in the app (docs/research/messages-phase1-build.md): the one `MessagesService`, and
+// Messages in the app (docs/architecture.md, "Messages engine"): the one `MessagesService`, and
 // everything that hangs off it: the page sheet's chip and the side pane's section
 // (`MessagesEntry`), the Passport, push, Site Comments and the update intro's check.
 extension AppServices {

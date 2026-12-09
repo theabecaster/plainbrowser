@@ -1,7 +1,7 @@
 ---
 title: Privacy in Plain, in plain words
 title_es: La privacidad en Plain, en palabras simples
-keys: { en: [privacy, data, tracking, what does plain collect, sell my data, is plain private, privacy policy], es: [privacidad, datos, qué recoge plain, venden mis datos] }
+keys: { en: [privacy, data, tracking, what does plain collect, sell my data, is plain private, privacy policy, public wifi, is my data safe, data in danger], es: [privacidad, datos, qué recoge plain, venden mis datos, wifi público, mis datos están seguros] }
 place: none
 kind: privacy
 since: 2612091530

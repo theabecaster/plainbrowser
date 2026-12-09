@@ -49,8 +49,12 @@ he = load("help_eval", os.path.join(ROOT, "scripts", "help-eval.py"))
 # --- the app's strings ------------------------------------------------------------------------
 
 def swift_literals(text):
-    """Every string literal's pieces: the text between interpolations, comments skipped."""
+    """Every string literal's pieces (the text between interpolations), comments skipped, each
+    with what stands before its literal on the same line: [(piece, prefix)]."""
     out, i, n = [], 0, len(text)
+
+    def prefix(at):
+        return text[text.rfind("\n", 0, at) + 1:at]
 
     def read_string(i, multi):
         # i is just after the opening quote(s); returns (pieces, index after the closing quote)
@@ -82,13 +86,15 @@ def swift_literals(text):
         depth = 1
         while i < n and depth:
             if text.startswith('"""', i):
+                pre = prefix(i)
                 p, i = read_string(i + 3, True)
-                out.extend(p)
+                out.extend((x, pre) for x in p)
                 continue
             c = text[i]
             if c == '"':
+                pre = prefix(i)
                 p, i = read_string(i + 1, False)
-                out.extend(p)
+                out.extend((x, pre) for x in p)
                 continue
             depth += {"(": 1, ")": -1}.get(c, 0)
             i += 1
@@ -102,17 +108,44 @@ def swift_literals(text):
             j = text.find("*/", i + 2)
             i = n if j < 0 else j + 2
         elif text.startswith('"""', i):
+            pre = prefix(i)
             p, i = read_string(i + 3, True)
-            out.extend(p)
+            out.extend((x, pre) for x in p)
         elif text[i] == '"':
+            pre = prefix(i)
             p, i = read_string(i + 1, False)
-            out.extend(p)
+            out.extend((x, pre) for x in p)
         else:
             i += 1
     return out
 
 
 UI_BANNED = set("{}[]=<>|\\$*;`_")
+# Where a literal is a name a person sees: what stands right before it on its line. A UI call
+# (Text(, Label(, Button(, String(localized:, .accessibilityLabel(, …), a labelled argument
+# (title:, subtitle:, label:, message:, placeholder:, …), a switch case that returns the words
+# (`case .about: "About"`) or a raw value (`case dawn = "Dawn"`). In a *Wording*.swift file,
+# a `static let` or a `return` too. Everything else (keys, identifiers, config) is not.
+UI_CALL = re.compile(
+    r"(String\(localized:\s*|LocalizedString(Key|Resource)\(\s*|\b(Text|Label|Button|Toggle|Section|Menu|Link|"
+    r"NavigationLink|TextField|SecureField|Picker|ValueLabel|LabeledContent|ContentUnavailableView|UIAction|UIMenu|"
+    r"UIAlertAction|UIAlertController)\(\s*|\.(navigationTitle|sheetTitle|accessibilityLabel|accessibilityHint|"
+    r"accessibilityValue|accessibilityAction|alert|confirmationDialog|help)\(\s*(named:\s*)?|\b(title|subtitle|label|"
+    r"message|placeholder|caption|hint|prompt|header|footer|detail|name|line|text|value|heading|footnote|reason|"
+    r"localizedReason|actionTitle|buttonTitle)\s*:\s*|\bcase\s+\.[\w.]+(\s*,\s*\.[\w.]+)*\s*:\s*|\bcase\s+\w+\s*=\s*)$")
+WORDING_DECL = re.compile(r"(\b(static\s+)?(let|var)\s+\w+(\s*:\s*String)?\s*=\s*|\breturn\s+|\?\s*|:\s*)$")
+JOINED = re.compile(r"[A-Za-z]*[a-z][A-Z][A-Za-z]*")
+
+
+def ui_string(piece, prefix, wording_file):
+    """A literal (or a piece of one) the app shows: words in a UI position (UI_CALL, or a
+    declaration in a *Wording*.swift file). One joined word like "PlainCloudContainer" is never
+    one by itself: a product word like "AutoFill" must be in docs/help/system-strings.txt."""
+    if not ui_like(piece):
+        return False
+    if JOINED.fullmatch(piece):
+        return False
+    return bool(UI_CALL.search(prefix) or (wording_file and WORDING_DECL.search(prefix)))
 
 
 def ui_like(piece):
@@ -138,13 +171,14 @@ def app_strings():
             for f in files:
                 path = os.path.join(dirpath, f)
                 if f.endswith(".swift"):
-                    for p in swift_literals(open(path, encoding="utf-8").read()):
+                    wording = "Wording" in f
+                    for p, pre in swift_literals(open(path, encoding="utf-8").read()):
                         p = p.strip()
-                        if ui_like(p):
+                        if ui_string(p, pre, wording):
                             pieces.add(p)
                 elif f.endswith(".strings"):
                     for m in re.finditer(r'"((?:[^"\\]|\\.)*)"', open(path, encoding="utf-8", errors="replace").read()):
-                        if ui_like(m.group(1).strip()):
+                        if ui_like(m.group(1).strip()) and not JOINED.fullmatch(m.group(1).strip()):
                             pieces.add(m.group(1).strip())
     system = set()
     path = os.path.join(HELP, "system-strings.txt")
@@ -199,7 +233,7 @@ def _run(words, forward):
     cands = []
     for n in range(1, len(taken) + 1):
         part = taken[:n]
-        if part[-1].lower() in CONNECTORS:
+        if part[-1] in CONNECTORS:  # a lowercase connector; "On" in "On My iPhone" is a word
             continue
         cands.append(" ".join(part if forward else reversed(part)))
     return cands

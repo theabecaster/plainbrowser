@@ -1,7 +1,7 @@
 ---
 title: Saved passwords
 title_es: Contraseñas guardadas
-keys: { en: [password, passwords, saved passwords, save passwords, save password, store passwords, password manager, login, passkey, 1password, keychain], es: [contraseñas, contraseña guardada, gestor de contraseñas] }
+keys: { en: [password, passwords, saved passwords, save passwords, save password, store passwords, password manager, login, passkey, 1password, keychain, password autofill, autofill password, password won't fill, login won't fill, fill password], es: [contraseñas, contraseña guardada, gestor de contraseñas, autocompletar contraseña, no rellena la contraseña] }
 place: none
 kind: absent
 since: 2612091530

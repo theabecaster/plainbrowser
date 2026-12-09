@@ -57,10 +57,16 @@ public enum HelpText {
         words(s).filter { !stopWords.contains($0) }
     }
 
+    /// Folded words that mark a message as Spanish on their own ("Hola", "Gracias"). Mirrors
+    /// `SPANISH_ALONE`.
+    public static let spanishAlone: Set<String> = ["hola", "gracia", "buena", "bueno", "adio", "chao", "holi"]
+
     /// "es" or "en". Only picks which answer and lines show. Mirrors `language`.
     public static func language(of s: String) -> String {
         if s.lowercased().contains(where: { spanishCharacters.contains($0) }) { return "es" }
-        return words(s).filter { spanishWords.contains($0) }.count >= 2 ? "es" : "en"
+        let w = words(s)
+        if w.contains(where: { spanishAlone.contains($0) }) { return "es" }
+        return w.filter { spanishWords.contains($0) }.count >= 2 ? "es" : "en"
     }
 
     /// Whether `phrase` (folded) occurs in `words` as whole words in a row. Mirrors `has_phrase`.

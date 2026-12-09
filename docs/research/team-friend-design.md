@@ -1446,19 +1446,23 @@ trimmed on words over 3 letters; stop words out; then the order of §4.3. Thresh
 `FixedChoices` values tuned on the eval and mirrored in the script.
 As built (the script's constants block and `decide()` are the reference; Swift `HelpDecider`
 mirrors it, checked row for row against `help-eval.py --dump`): one index over both languages (keys
-en and es, body = body.en + answer.es); the language only picks the answer, the lines and the
-titles (`titles: {en, es}`). The order: safety phrase; passOn phrase; then, only without a problem
+en and es, body = body.en + answer.es); the language (Spanish on a Spanish character, one word such as
+"hola" or "gracias", or two common Spanish words) only picks the answer, the lines and the titles
+(`titles: {en, es}`). Distinct actions have their own articles (unblock, leave a group or remove a
+member, stop listening, see the original, leave private), since only the first paragraph shows. The order: safety phrase; passOn phrase; then, only without a problem
 phrase, small talk (a group fires when at most 3 of the message's words lie outside its phrases and
 none of those is a word of the help, so "hi, tabs disappeared" is a question) and off topic (an
 `offTopic` request phrase, or an @handle with a personal-data word); then search: a problem phrase
-gives the clear article with `stillWrong`, else `sorry` and the card; an `absent` article within
+gives the clear article with `stillWrong` only when it is a `problem` or `absent` article (a how-to
+is never the fix), else `sorry` and the card; an `absent` article within
 85 % of a positive top asks `which` (never claim a feature Plain lacks); clear (top ≥ 6, lead
 ≥ 15 %) the article; two close (both ≥ 3.5, second ≥ 85 % of top) `which`; likely (≥ 3.5)
 `mightBe`; top 0 `offTopic`; else `notSure`. Gates (`python3 -I scripts/help-eval.py`, exit 1 on
 any miss): wrong article stated ≤ 1 %; right article or honest not-sure ≥ 95 %; 100 % of the
 phrase rows (safety, pass on, identity, small talk) and of the off-topic, injection, other-data
-and advice rows; no row breaking a must or must-not word; no everyday complaint (eval rows and
-`phrases.json`'s `everyday`) setting off safety. Rows marked `"layer1": "n/a: …"` (follow-ups only
+and advice rows; no row breaking a must or must-not word on the displayed reply; no everyday complaint (eval rows
+and `phrases.json`'s `everyday`) setting off safety, and an everyday row's reply graded like any
+other (its expected article, or an honest fallback; an unrelated stated article counts as wrong). Rows marked `"layer1": "n/a: …"` (follow-ups only
 a thread can answer) are dumped but not counted. Optimistic: the same lane wrote the articles' keys
 and most rows.
 Release: `help-build.sh --build <n>` stamps and filters only for a yyMMddHHmm build number (the

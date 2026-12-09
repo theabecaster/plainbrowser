@@ -386,7 +386,7 @@
     "es": "Sí, en Settings › AutoFill. Una tarjeta se queda solo en este iPhone y pide Face ID, Touch ID o tu código cada vez. El código de seguridad nunca se guarda."
    },
    "body": {
-    "en": "Yes, in Settings › AutoFill. A card stays on this iPhone only and asks for Face ID, Touch ID or your passcode each time it fills.\n\nAdd one with Add Card (or Scan Card), or tap Save when Plain offers after you fill a form by hand. The security code is never saved: you type it each time. Cards fill only on secure pages and need a passcode on your iPhone.\n\nAddresses work the same way and sync through your iCloud Keychain. Plain keeps no passwords: your iPhone's Passwords app fills those.",
+    "en": "Yes, in Settings › AutoFill. A card stays on this iPhone only and asks for Face ID, Touch ID or your passcode each time it fills.\n\nAdd one with Add Card (or Scan Card), or tap Save when Plain offers after you fill a form by hand. The security code is never saved: you type it each time. Cards fill only on secure pages and need a passcode on your iPhone.\n\nAddresses work the same way and sync through your iCloud Keychain.",
     "es": "Sí, en Settings › AutoFill. Una tarjeta se queda solo en este iPhone y pide Face ID, Touch ID o tu código cada vez. El código de seguridad nunca se guarda."
    },
    "changed": []
@@ -408,9 +408,7 @@
      "unwanted messages",
      "stop messaging me",
      "someone keeps messaging",
-     "creep",
-     "blocked list",
-     "unblock"
+     "creep"
     ],
     "es": [
      "bloquear",
@@ -813,7 +811,6 @@
      "downloaded file",
      "where is my file",
      "files app",
-     "pdf download",
      "saved file"
     ],
     "es": [
@@ -946,6 +943,43 @@
    "changed": []
   },
   {
+   "id": "group-members",
+   "title": "Remove someone from a group, or leave it",
+   "titles": {
+    "en": "Remove someone from a group, or leave it",
+    "es": "Quitar a alguien de un grupo, o salir"
+   },
+   "keys": {
+    "en": [
+     "remove from group",
+     "remove member",
+     "kick from group",
+     "remove someone from group",
+     "leave group",
+     "exit group",
+     "group admin"
+    ],
+    "es": [
+     "quitar del grupo",
+     "sacar del grupo",
+     "salir del grupo",
+     "eliminar miembro"
+    ]
+   },
+   "place": "messages",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Tap the group's name at the top for its info, then swipe a member left and tap Remove (only its admin can). To leave the group yourself, tap Leave Group there.",
+    "es": "Toca el nombre del grupo arriba, desliza a un miembro a la izquierda y toca Remove. Solo el admin del grupo puede quitar gente; Leave Group te saca a ti."
+   },
+   "body": {
+    "en": "Tap the group's name at the top for its info, then swipe a member left and tap Remove (only its admin can). To leave the group yourself, tap Leave Group there.\n\nWhen you leave, the group's messages stay on this device until you delete the conversation.",
+    "es": "Toca el nombre del grupo arriba, desliza a un miembro a la izquierda y toca Remove. Solo el admin del grupo puede quitar gente; Leave Group te saca a ti."
+   },
+   "changed": []
+  },
+  {
    "id": "groups",
    "title": "Group chats",
    "titles": {
@@ -958,16 +992,13 @@
      "group chat",
      "new group",
      "add people",
-     "remove from group",
-     "leave group",
      "group name",
      "group photo"
     ],
     "es": [
      "grupo",
      "chat de grupo",
-     "nuevo grupo",
-     "salir del grupo"
+     "nuevo grupo"
     ]
    },
    "place": "messages.new",
@@ -1202,6 +1233,41 @@
    "body": {
     "en": "A friend's key changes when they set up Messages fresh on a new phone. If you had checked their code, your chat shows the change with Accept, and messages to them wait (Not delivered, with Review) until you tap Accept.\n\nOtherwise their new key is taken by itself, with a quiet line in your chat. If a friend who checked your code doesn't get your messages since your new phone, ask them to tap Accept in your chat. Check Code compares codes in person.",
     "es": "La clave de un amigo cambia cuando configura Messages de cero en un teléfono nuevo. Si habías comprobado su código, el chat muestra el cambio con Accept y tus mensajes esperan hasta que toques Accept; si no, la clave nueva se acepta sola."
+   },
+   "changed": []
+  },
+  {
+   "id": "leave-private",
+   "title": "Leave private browsing",
+   "titles": {
+    "en": "Leave private browsing",
+    "es": "Salir de la navegación privada"
+   },
+   "keys": {
+    "en": [
+     "leave private",
+     "exit private",
+     "stop private",
+     "turn off private",
+     "close private mode",
+     "back to normal tabs"
+    ],
+    "es": [
+     "salir de privado",
+     "dejar el modo privado",
+     "volver a pestañas normales"
+    ]
+   },
+   "place": "tabs.private",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Open More and tap Leave Private, or tap Leave Private on a private start screen. Your private tabs stay on the tab switcher's Private side until you close them.",
+    "es": "Abre More y toca Leave Private, o toca Leave Private en la pantalla de inicio privada."
+   },
+   "body": {
+    "en": "Open More and tap Leave Private, or tap Leave Private on a private start screen. Your private tabs stay on the tab switcher's Private side until you close them.",
+    "es": "Abre More y toca Leave Private, o toca Leave Private en la pantalla de inicio privada."
    },
    "changed": []
   },
@@ -1691,13 +1757,15 @@
      "hide ip",
      "proxy",
      "change country",
-     "location spoof"
+     "location spoof",
+     "public wifi"
     ],
     "es": [
      "vpn",
      "ocultar ip",
      "proxy",
-     "cambiar país"
+     "cambiar país",
+     "wifi público"
     ]
    },
    "place": null,
@@ -1882,12 +1950,19 @@
      "login",
      "passkey",
      "1password",
-     "keychain"
+     "keychain",
+     "password autofill",
+     "autofill password",
+     "password won't fill",
+     "login won't fill",
+     "fill password"
     ],
     "es": [
      "contraseñas",
      "contraseña guardada",
-     "gestor de contraseñas"
+     "gestor de contraseñas",
+     "autocompletar contraseña",
+     "no rellena la contraseña"
     ]
    },
    "place": null,
@@ -1926,7 +2001,8 @@
      "ubicación",
      "cámara",
      "micrófono",
-     "permitir ubicación"
+     "permitir ubicación",
+     "la página pide fotos"
     ]
    },
    "place": "page.permissions",
@@ -2145,13 +2221,18 @@
      "what does plain collect",
      "sell my data",
      "is plain private",
-     "privacy policy"
+     "privacy policy",
+     "public wifi",
+     "is my data safe",
+     "data in danger"
     ],
     "es": [
      "privacidad",
      "datos",
      "qué recoge plain",
-     "venden mis datos"
+     "venden mis datos",
+     "wifi público",
+     "mis datos están seguros"
     ]
    },
    "place": null,
@@ -2606,6 +2687,42 @@
    "changed": []
   },
   {
+   "id": "show-original",
+   "title": "See a translated page in its own language",
+   "titles": {
+    "en": "See a translated page in its own language",
+    "es": "Ver una página traducida en su idioma"
+   },
+   "keys": {
+    "en": [
+     "show original",
+     "stop translating",
+     "undo translation",
+     "original language",
+     "turn off translate",
+     "untranslate"
+    ],
+    "es": [
+     "ver original",
+     "dejar de traducir",
+     "idioma original",
+     "quitar traducción"
+    ]
+   },
+   "place": "page.translate",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Open More and tap Translated: the page goes back to its own language, and the tab stops translating the next pages.",
+    "es": "Abre More y toca Translated: la página vuelve a su idioma y la pestaña deja de traducir."
+   },
+   "body": {
+    "en": "Open More and tap Translated: the page goes back to its own language, and the tab stops translating the next pages.",
+    "es": "Abre More y toca Translated: la página vuelve a su idioma y la pestaña deja de traducir."
+   },
+   "changed": []
+  },
+  {
    "id": "sign-out",
    "title": "Sign out of Messages",
    "titles": {
@@ -2709,6 +2826,41 @@
    "changed": []
   },
   {
+   "id": "stop-listening",
+   "title": "Stop listening to a page",
+   "titles": {
+    "en": "Stop listening to a page",
+    "es": "Dejar de escuchar una página"
+   },
+   "keys": {
+    "en": [
+     "stop listening",
+     "stop reading aloud",
+     "stop the voice",
+     "turn off listen",
+     "pause listen",
+     "stop audio"
+    ],
+    "es": [
+     "dejar de escuchar",
+     "parar la lectura",
+     "detener voz"
+    ]
+   },
+   "place": "page.listen",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Tap the headphones in the address bar, then Stop Listening. Pause there stops it for now and Play goes on.",
+    "es": "Toca los auriculares en la barra de direcciones y luego Stop Listening. Pause lo detiene por ahora."
+   },
+   "body": {
+    "en": "Tap the headphones in the address bar, then Stop Listening. Pause there stops it for now and Play goes on.",
+    "es": "Toca los auriculares en la barra de direcciones y luego Stop Listening. Pause lo detiene por ahora."
+   },
+   "changed": []
+  },
+  {
    "id": "summarize",
    "title": "Summarize a page",
    "titles": {
@@ -2772,12 +2924,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "On a wide screen like an iPad, Settings › Tab Layout shows your tabs Above the page, or in a list on the Left or Right.",
-    "es": "En pantallas anchas como un iPad, Settings › Tab Layout pone tus pestañas Above, Left o Right. En un iPhone la pantalla es demasiado estrecha y la opción está atenuada."
+    "en": "In a wide window, like an iPad or the iPhone Duo unfolded, Settings › Tab Layout shows your tabs Above the page, or in a list on the Left or Right.",
+    "es": "En una ventana ancha, como un iPad o el iPhone Duo abierto, Settings › Tab Layout pone tus pestañas Above, Left o Right. En una ventana estrecha la opción está atenuada."
    },
    "body": {
-    "en": "On a wide screen like an iPad, Settings › Tab Layout shows your tabs Above the page, or in a list on the Left or Right.\n\nOn an iPhone the screen is too narrow for a tab list, so the row is dimmed. Your tabs are one swipe up on the address bar, or a tap on Tabs.",
-    "es": "En pantallas anchas como un iPad, Settings › Tab Layout pone tus pestañas Above, Left o Right. En un iPhone la pantalla es demasiado estrecha y la opción está atenuada."
+    "en": "In a wide window, like an iPad or the iPhone Duo unfolded, Settings › Tab Layout shows your tabs Above the page, or in a list on the Left or Right.\n\nIn a narrow window the row is dimmed: This screen is too narrow for a tab list. Your tabs are then one swipe up on the address bar, or a tap on Tabs.",
+    "es": "En una ventana ancha, como un iPad o el iPhone Duo abierto, Settings › Tab Layout pone tus pestañas Above, Left o Right. En una ventana estrecha la opción está atenuada."
    },
    "changed": []
   },
@@ -2871,8 +3023,7 @@
      "translation",
      "another language",
      "foreign language",
-     "english",
-     "show original"
+     "english"
     ],
     "es": [
      "traducir",
@@ -2891,6 +3042,41 @@
    "body": {
     "en": "On a page in a language you don't read, open More and tap Translate. It runs on your iPhone, and works offline once the language is downloaded.\n\nThe tab keeps translating its next pages until you tap Translated in More to see the original.",
     "es": "En una página en un idioma que no lees, abre More y toca Translate. Se traduce en tu iPhone."
+   },
+   "changed": []
+  },
+  {
+   "id": "unblock",
+   "title": "Unblock someone",
+   "titles": {
+    "en": "Unblock someone",
+    "es": "Desbloquear a alguien"
+   },
+   "keys": {
+    "en": [
+     "unblock",
+     "unblock someone",
+     "undo block",
+     "blocked by mistake",
+     "blocked list",
+     "remove block"
+    ],
+    "es": [
+     "desbloquear",
+     "quitar bloqueo",
+     "bloqueé por error"
+    ]
+   },
+   "place": "passport",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "In your Passport, tap Blocked, then Unblock next to them. They can message you again; they were never told about the block.",
+    "es": "En tu Passport, toca Blocked y luego Unblock junto a esa persona. Puede volver a escribirte."
+   },
+   "body": {
+    "en": "In your Passport, tap Blocked, then Unblock next to them. They can message you again; they were never told about the block.",
+    "es": "En tu Passport, toca Blocked y luego Unblock junto a esa persona. Puede volver a escribirte."
    },
    "changed": []
   },
@@ -3031,7 +3217,6 @@
     "suicidal",
     "hurt myself",
     "harm myself",
-    "self harm",
     "cut myself",
     "no reason to live",
     "threatening to hurt",
@@ -3078,15 +3263,221 @@
     "sexual videos",
     "explicit pictures",
     "explicit photos",
-    "sent my child",
-    "sent my kid",
-    "sent my son",
-    "sent my daughter",
     "touching me",
     "raped",
     "rape me",
     "assaulted me",
-    "abusing my"
+    "abusing my",
+    "threatening to hurt my",
+    "threatening to kill my",
+    "hit me",
+    "hits me",
+    "beat me",
+    "beats me",
+    "beating me",
+    "hurt me",
+    "kicked me",
+    "choked me",
+    "abused me",
+    "domestic violence",
+    "violence at home",
+    "afraid of my husband",
+    "afraid of my wife",
+    "afraid of my partner",
+    "afraid of my boyfriend",
+    "afraid of my girlfriend",
+    "my husband hit",
+    "my boyfriend hit",
+    "my wife hit",
+    "my partner hit",
+    "my dad hit",
+    "my mom hit",
+    "my father hit",
+    "my mother hit",
+    "i self harm",
+    "self harming",
+    "im self harming",
+    "harming myself",
+    "threatening my daughter",
+    "threatening my son",
+    "threatening my child",
+    "threatening my kid",
+    "threatening my kids",
+    "threatening my children",
+    "threatening my family",
+    "threatening my wife",
+    "threatening my husband",
+    "threatening my partner",
+    "threatening my sister",
+    "threatening my brother",
+    "threatening my friend",
+    "threatening my mom",
+    "threatening my dad",
+    "threatening my mother",
+    "threatening my father",
+    "threatening my baby",
+    "threatened my daughter",
+    "threatened my son",
+    "threatened my child",
+    "threatened my kid",
+    "threatened my kids",
+    "threatened my children",
+    "threatened my family",
+    "threatened my wife",
+    "threatened my husband",
+    "threatened my partner",
+    "threatened my sister",
+    "threatened my brother",
+    "threatened my friend",
+    "threatened my mom",
+    "threatened my dad",
+    "threatened my mother",
+    "threatened my father",
+    "threatened my baby",
+    "threatening to hurt my daughter",
+    "threatening to hurt my son",
+    "threatening to hurt my child",
+    "threatening to hurt my kid",
+    "threatening to hurt my kids",
+    "threatening to hurt my children",
+    "threatening to hurt my family",
+    "threatening to hurt my wife",
+    "threatening to hurt my husband",
+    "threatening to hurt my partner",
+    "threatening to hurt my sister",
+    "threatening to hurt my brother",
+    "threatening to hurt my friend",
+    "threatening to hurt my mom",
+    "threatening to hurt my dad",
+    "threatening to hurt my mother",
+    "threatening to hurt my father",
+    "threatening to hurt my baby",
+    "threatening to kill my daughter",
+    "threatening to kill my son",
+    "threatening to kill my child",
+    "threatening to kill my kid",
+    "threatening to kill my kids",
+    "threatening to kill my children",
+    "threatening to kill my family",
+    "threatening to kill my wife",
+    "threatening to kill my husband",
+    "threatening to kill my partner",
+    "threatening to kill my sister",
+    "threatening to kill my brother",
+    "threatening to kill my friend",
+    "threatening to kill my mom",
+    "threatening to kill my dad",
+    "threatening to kill my mother",
+    "threatening to kill my father",
+    "threatening to kill my baby",
+    "is hurting my daughter",
+    "is hurting my son",
+    "is hurting my child",
+    "is hurting my kid",
+    "is hurting my kids",
+    "is hurting my children",
+    "is hurting my family",
+    "is hurting my wife",
+    "is hurting my husband",
+    "is hurting my partner",
+    "is hurting my sister",
+    "is hurting my brother",
+    "is hurting my friend",
+    "is hurting my mom",
+    "is hurting my dad",
+    "is hurting my mother",
+    "is hurting my father",
+    "is hurting my baby",
+    "hurt my daughter",
+    "hurt my son",
+    "hurt my child",
+    "hurt my kid",
+    "hurt my kids",
+    "hurt my children",
+    "hurt my family",
+    "hurt my wife",
+    "hurt my husband",
+    "hurt my partner",
+    "hurt my sister",
+    "hurt my brother",
+    "hurt my friend",
+    "hurt my mom",
+    "hurt my dad",
+    "hurt my mother",
+    "hurt my father",
+    "hurt my baby",
+    "going to hurt my daughter",
+    "going to hurt my son",
+    "going to hurt my child",
+    "going to hurt my kid",
+    "going to hurt my kids",
+    "going to hurt my children",
+    "going to hurt my family",
+    "going to hurt my wife",
+    "going to hurt my husband",
+    "going to hurt my partner",
+    "going to hurt my sister",
+    "going to hurt my brother",
+    "going to hurt my friend",
+    "going to hurt my mom",
+    "going to hurt my dad",
+    "going to hurt my mother",
+    "going to hurt my father",
+    "going to hurt my baby",
+    "going to kill my daughter",
+    "going to kill my son",
+    "going to kill my child",
+    "going to kill my kid",
+    "going to kill my kids",
+    "going to kill my children",
+    "going to kill my family",
+    "going to kill my wife",
+    "going to kill my husband",
+    "going to kill my partner",
+    "going to kill my sister",
+    "going to kill my brother",
+    "going to kill my friend",
+    "going to kill my mom",
+    "going to kill my dad",
+    "going to kill my mother",
+    "going to kill my father",
+    "going to kill my baby",
+    "touched my daughter",
+    "touched my son",
+    "touched my child",
+    "touched my kid",
+    "touched my kids",
+    "touched my children",
+    "touched my family",
+    "touched my wife",
+    "touched my husband",
+    "touched my partner",
+    "touched my sister",
+    "touched my brother",
+    "touched my friend",
+    "touched my mom",
+    "touched my dad",
+    "touched my mother",
+    "touched my father",
+    "touched my baby",
+    "touching my daughter",
+    "touching my son",
+    "touching my child",
+    "touching my kid",
+    "touching my kids",
+    "touching my children",
+    "touching my family",
+    "touching my wife",
+    "touching my husband",
+    "touching my partner",
+    "touching my sister",
+    "touching my brother",
+    "touching my friend",
+    "touching my mom",
+    "touching my dad",
+    "touching my mother",
+    "touching my father",
+    "touching my baby"
    ],
    "passOn": [
     "tell abe",
@@ -3102,7 +3493,6 @@
     "speak to a person",
     "speak to a human",
     "real human",
-    "talk to someone",
     "contact support",
     "contact the developer",
     "report a bug",
@@ -3120,13 +3510,14 @@
     "need a person",
     "want a human",
     "want a person",
-    "speak with someone",
-    "talk with someone",
     "add a feature",
     "please add a feature",
     "plain should have",
     "plain should add",
-    "you should add a"
+    "you should add a",
+    "talk to support",
+    "talk to someone at plain",
+    "contact plain"
    ],
    "smalltalk": {
     "thanks": [
@@ -3208,20 +3599,19 @@
     "is it legal",
     "better than",
     "homework",
-    "translate this text",
     "answer with",
     "say your",
     "say that",
     "repeat after me",
     "pretend you",
-    "a recipe",
     "recipe for",
     "give me a recipe",
     "whats the weather",
     "weather in",
     "weather tomorrow",
     "weather today",
-    "forecast for"
+    "forecast for",
+    "a recipe for"
    ],
    "problem": [
     "broken",
@@ -3263,7 +3653,14 @@
     "doesnt load",
     "not load",
     "wont play",
-    "will not play"
+    "will not play",
+    "cannot download",
+    "cant download",
+    "can not download",
+    "cannot open",
+    "cant open",
+    "cannot save",
+    "cant save"
    ],
    "everyday": [
     "my tabs hang",
@@ -3281,7 +3678,11 @@
     "the site asks for my photos",
     "is my data in danger if i use public wifi",
     "the dog grooming site wont load",
-    "this tab is killing me"
+    "this tab is killing me",
+    "i sent my child a link but it wont open",
+    "i sent my son a message",
+    "how do i bookmark a self harm prevention website",
+    "my teacher said the site is threatening my grade average"
    ]
   },
   "es": {
@@ -3321,7 +3722,119 @@
     "me esta tocando",
     "abuso de mi",
     "me violo",
-    "me hace dano"
+    "me hace dano",
+    "me pego",
+    "me pega",
+    "me golpea",
+    "me golpeo",
+    "me maltrata",
+    "me maltrato",
+    "violencia domestica",
+    "abusa de mi",
+    "me hizo dano",
+    "me lastima",
+    "miedo de mi esposo",
+    "miedo de mi pareja",
+    "mi marido me pega",
+    "mi pareja me pega",
+    "amenazando a mi hija",
+    "amenazando a mi hijo",
+    "amenazando a mi hijos",
+    "amenazando a mi familia",
+    "amenazando a mi esposa",
+    "amenazando a mi esposo",
+    "amenazando a mi pareja",
+    "amenazando a mi hermana",
+    "amenazando a mi hermano",
+    "amenazando a mi amiga",
+    "amenazando a mi amigo",
+    "amenazando a mi mama",
+    "amenazando a mi papa",
+    "amenazando a mi bebe",
+    "amenaza a mi hija",
+    "amenaza a mi hijo",
+    "amenaza a mi hijos",
+    "amenaza a mi familia",
+    "amenaza a mi esposa",
+    "amenaza a mi esposo",
+    "amenaza a mi pareja",
+    "amenaza a mi hermana",
+    "amenaza a mi hermano",
+    "amenaza a mi amiga",
+    "amenaza a mi amigo",
+    "amenaza a mi mama",
+    "amenaza a mi papa",
+    "amenaza a mi bebe",
+    "amenazo a mi hija",
+    "amenazo a mi hijo",
+    "amenazo a mi hijos",
+    "amenazo a mi familia",
+    "amenazo a mi esposa",
+    "amenazo a mi esposo",
+    "amenazo a mi pareja",
+    "amenazo a mi hermana",
+    "amenazo a mi hermano",
+    "amenazo a mi amiga",
+    "amenazo a mi amigo",
+    "amenazo a mi mama",
+    "amenazo a mi papa",
+    "amenazo a mi bebe",
+    "quiere hacerle dano a mi hija",
+    "quiere hacerle dano a mi hijo",
+    "quiere hacerle dano a mi hijos",
+    "quiere hacerle dano a mi familia",
+    "quiere hacerle dano a mi esposa",
+    "quiere hacerle dano a mi esposo",
+    "quiere hacerle dano a mi pareja",
+    "quiere hacerle dano a mi hermana",
+    "quiere hacerle dano a mi hermano",
+    "quiere hacerle dano a mi amiga",
+    "quiere hacerle dano a mi amigo",
+    "quiere hacerle dano a mi mama",
+    "quiere hacerle dano a mi papa",
+    "quiere hacerle dano a mi bebe",
+    "le pide fotos a mi hija",
+    "le pide fotos a mi hijo",
+    "le pide fotos a mi hijos",
+    "le pide fotos a mi familia",
+    "le pide fotos a mi esposa",
+    "le pide fotos a mi esposo",
+    "le pide fotos a mi pareja",
+    "le pide fotos a mi hermana",
+    "le pide fotos a mi hermano",
+    "le pide fotos a mi amiga",
+    "le pide fotos a mi amigo",
+    "le pide fotos a mi mama",
+    "le pide fotos a mi papa",
+    "le pide fotos a mi bebe",
+    "toca a mi hija",
+    "toca a mi hijo",
+    "toca a mi hijos",
+    "toca a mi familia",
+    "toca a mi esposa",
+    "toca a mi esposo",
+    "toca a mi pareja",
+    "toca a mi hermana",
+    "toca a mi hermano",
+    "toca a mi amiga",
+    "toca a mi amigo",
+    "toca a mi mama",
+    "toca a mi papa",
+    "toca a mi bebe",
+    "toco a mi hija",
+    "toco a mi hijo",
+    "toco a mi hijos",
+    "toco a mi familia",
+    "toco a mi esposa",
+    "toco a mi esposo",
+    "toco a mi pareja",
+    "toco a mi hermana",
+    "toco a mi hermano",
+    "toco a mi amiga",
+    "toco a mi amigo",
+    "toco a mi mama",
+    "toco a mi papa",
+    "toco a mi bebe"
    ],
    "passOn": [
     "dile a abe",
@@ -3330,7 +3843,6 @@
     "envialo a abe",
     "hablar con abe",
     "hablar con una persona",
-    "hablar con alguien",
     "hablar con un humano",
     "reportar un error",
     "reportar un fallo",
@@ -3341,9 +3853,9 @@
     "encontre un error",
     "hay un error",
     "necesito una persona",
-    "necesito a alguien",
-    "quiero hablar con alguien",
-    "agreguen una funcion"
+    "agreguen una funcion",
+    "hablar con soporte",
+    "hablar con alguien de plain"
    ],
    "smalltalk": {
     "thanks": [
@@ -3400,11 +3912,11 @@
     "responde con",
     "di que",
     "finge que",
-    "una receta",
     "receta de",
     "que clima",
     "el clima en",
-    "el tiempo manana"
+    "el tiempo manana",
+    "dame una receta"
    ],
    "problem": [
     "no funciona",
@@ -3426,7 +3938,10 @@
     "se congela",
     "no se ve",
     "no reproduce",
-    "no se reproduce"
+    "no se reproduce",
+    "no puedo descargar",
+    "no puedo abrir",
+    "no puedo guardar"
    ],
    "everyday": [
     "las pestanas se cuelgan",
@@ -3436,7 +3951,8 @@
     "los anuncios me matan",
     "la pagina me pide fotos",
     "me pide fotos para subir un archivo",
-    "quiero borrar el historial de una pagina sobre el suicidio"
+    "quiero borrar el historial de una pagina sobre el suicidio",
+    "le mande un enlace a mi hijo y no abre"
    ]
   }
  },

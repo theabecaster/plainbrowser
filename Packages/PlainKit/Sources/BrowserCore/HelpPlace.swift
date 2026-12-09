@@ -170,7 +170,9 @@ public enum HelpPlace: String, CaseIterable, Sendable, Codable, Hashable {
         }
     }
 
-    /// The SF Symbol on the card, the one the place itself shows.
+    /// The SF Symbol on the card, the one the place itself shows (checked against the app
+    /// 2026-12-09: the sheet's Summarize, Comments, Site Settings' items, the places' Favorites,
+    /// the switcher's Private side, the bar's Messages).
     public var glyph: String {
         switch self {
         case .settingsSearchEngine: "magnifyingglass"
@@ -187,29 +189,29 @@ public enum HelpPlace: String, CaseIterable, Sendable, Codable, Hashable {
         case .pageMenu: "ellipsis"
         case .pageReader: "doc.plaintext"
         case .pageTranslate: "translate"
-        case .pageSummarize: "text.append"
+        case .pageSummarize: "text.line.3.summary"
         case .pageFind: "doc.text.magnifyingglass"
         case .pageShare: "square.and.arrow.up"
         case .pageFavorite: "star"
         case .pageReadLater: "eyeglasses"
         case .pageSend: "paperplane"
-        case .pageComments: "bubble.left.and.bubble.right"
+        case .pageComments: "text.bubble"
         case .pageListen: "headphones"
         case .pageSiteSettings, .pagePermissions: "slider.horizontal.3"
-        case .pageContentBlocking: "hand.raised"
-        case .pageCookieBanners: "checkmark.shield"
+        case .pageContentBlocking: "shield.lefthalf.filled"
+        case .pageCookieBanners: "bubble.left.and.exclamationmark.bubble.right"
         case .pageZoom: "textformat.size"
-        case .pagePopups: "macwindow.on.rectangle"
+        case .pagePopups: "rectangle.on.rectangle.angled"
         case .pageDesktopSite: "desktopcomputer"
         case .tabsSwitcher: "square.on.square"
-        case .tabsPrivate: "hand.raised.square"
+        case .tabsPrivate: "hand.raised"
         case .tabsArchived: "archivebox"
         case .tabsMenu: "arrow.uturn.backward"
         case .history: "clock"
         case .readingList: "eyeglasses"
-        case .favorites: "star"
+        case .favorites: "star.square.on.square"
         case .downloads: "arrow.down.circle"
-        case .messages: "bubble.left"
+        case .messages: "bubble.left.and.bubble.right"
         case .messagesNew: "square.and.pencil"
         case .messagesAddFriends: "person.badge.plus"
         case .passport: "person.crop.circle"

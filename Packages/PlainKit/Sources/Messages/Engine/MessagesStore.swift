@@ -270,6 +270,12 @@ final class MessagesStore: Sendable {
                 ALTER TABLE conversation ADD COLUMN photo_fresh_until INTEGER NOT NULL DEFAULT 0;
                 """)
         }
+        // Group mentions (2026-12-09, docs/research/group-mentions-design.md): a message's
+        // mention ranges, bound to the text they count (`StoredMentions`): a path that changes
+        // `body` without them leaves ranges that no longer match, which readers ignore.
+        m.registerMigration("m14.mentions") { db in
+            try db.execute(sql: "ALTER TABLE message ADD COLUMN mentions TEXT; ALTER TABLE draft ADD COLUMN mentions TEXT")
+        }
         return m
     }
 

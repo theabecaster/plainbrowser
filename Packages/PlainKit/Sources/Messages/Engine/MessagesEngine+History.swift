@@ -487,7 +487,8 @@ extension MessagesEngine {
             cardCaption: r["card_caption"], cardAuthor: r["card_author"], cardData: r["card_data"],
             replyClient: ID16(blob: r["reply_to_client_id"] as Data?)?.uuidString, replyAuthor: r["reply_author"],
             editCount: r["edit_count"], editedAt: r["edited_at"], lastEffectSeq: r["last_effect_seq"],
-            delivered: (r["delivered"] as Int64) == 1, read: (r["read"] as Int64) == 1, reactions: reactions
+            delivered: (r["delivered"] as Int64) == 1, read: (r["read"] as Int64) == 1, reactions: reactions,
+            mentionRanges: r["mentions"]
         )
         guard let json = try? JSONEncoder().encode(s) else { return nil }
         return HistoryRecord.Snapshot(
@@ -962,12 +963,12 @@ extension MessagesEngine {
                 try db.execute(
                     sql: """
                         UPDATE message SET body = ?, edit_count = max(edit_count, ?), edited_at = ?, last_effect_seq = ?,
-                          snapshot_seq = max(snapshot_seq, ?)
+                          snapshot_seq = max(snapshot_seq, ?), mentions = ?
                         WHERE id = ? AND kind = ? AND state != ? AND last_effect_seq < ?
                           AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.message_id = message.id AND o.kind = ?)
                         """,
                     arguments: [
-                        value.body, value.editCount, value.editedAt, value.lastEffectSeq, value.lastEffectSeq, existing,
+                        value.body, value.editCount, value.editedAt, value.lastEffectSeq, value.lastEffectSeq, value.mentionRanges, existing,
                         StoredMessageKind.text.rawValue, StoredMessageState.unsent.rawValue, value.lastEffectSeq, StoredOutboxKind.edit.rawValue,
                     ]
                 )
@@ -1003,8 +1004,8 @@ extension MessagesEngine {
                 sql: """
                     INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state,
                       body, card_url, card_title, card_caption, card_author, card_data, reply_to_id, reply_to_author_id, reply_to_client_id,
-                      edit_count, edited_at, last_effect_seq, snapshot_seq, delivered, read, counted)
-                    VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                      edit_count, edited_at, last_effect_seq, snapshot_seq, delivered, read, counted, mentions)
+                    VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                 arguments: [
                     conversationID, author, s.client.bytes, Int64(s.seq), Int64(s.seq), value.sentAt, Int64(s.at), value.kind,
@@ -1013,7 +1014,7 @@ extension MessagesEngine {
                     value.replyClient.flatMap(ID16.init(uuidString:))?.bytes, value.editCount, value.editedAt, value.lastEffectSeq,
                     // Others' messages count like any from the log: past the account's read
                     // position, which the pass reads before it recounts.
-                    value.lastEffectSeq, value.delivered, value.read, !fromMe,
+                    value.lastEffectSeq, value.delivered, value.read, !fromMe, value.mentionRanges,
                 ]
             )
             let messageID = db.lastInsertedRowID
@@ -1082,6 +1083,9 @@ struct HistorySnapshot: Codable, Sendable {
     var delivered: Bool
     var read: Bool
     var reactions: [Reaction]
+    /// The text's mentions as stored (`StoredMentions`, bound to `body` by its hash), 2026-12-09.
+    /// Absent in older records: the text then has none.
+    var mentionRanges: String?
 }
 
 /// Marks the work of a history flush or read pass. A pass's own work that reaches back to

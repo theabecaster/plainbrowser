@@ -4,15 +4,17 @@ import DesignSystem
 import PerfSignposts
 import UIKit
 import UniformTypeIdentifiers
+import os
 
 /// The composer: a field that grows with its text up to `FixedChoices.messagesComposerMaxLines`,
 /// Send, and above the field what the next message carries: the message it answers, the message
 /// being edited, or the card of a link in the text (its text first, its picture after).
 final class ChatComposerView: UIView, UITextViewDelegate {
-    /// Send was tapped with something to send: the text, and the link's card when one is ready.
-    var onSend: (String, PostCard?) -> Void = { _, _ in }
+    /// Send was tapped with something to send: the text (trimmed) with its picked names, and the
+    /// link's card when one is ready.
+    var onSend: (ComposerMessage, PostCard?) -> Void = { _, _ in }
     /// Send was tapped with photos, videos or files in the tray: the text goes as their caption.
-    var onSendAttachments: (String, [ChatAttachmentDraft]) -> Void = { _, _ in }
+    var onSendAttachments: (ComposerMessage, [ChatAttachmentDraft]) -> Void = { _, _ in }
     /// The + menu picked where to add from.
     var onAttach: (ComposerAttachSource) -> Void = { _ in }
     /// An item left the tray (its ×): its copy can go.
@@ -50,6 +52,32 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     private var textHeight: NSLayoutConstraint!
 
     private(set) var isEditingMessage = false
+
+    // MARK: Group mentions (docs/research/group-mentions-design.md §3.2, §3.3)
+
+    /// The people `@` offers, in the order to offer them (current members but the user and
+    /// anyone blocked); empty in a DM, where `@` stays a character.
+    var mentionPeople: [ChatPerson] = [] {
+        didSet { if mentionPeople != oldValue { refreshMentionSuggestions() } }
+    }
+    /// The suggestions above the field.
+    let mentionList = ComposerMentionList()
+    /// The conversation's height between its header and the keyboard: the suggestions take a
+    /// share of it at most.
+    var mentionRoom: () -> CGFloat = { .greatestFiniteMagnitude }
+    /// Each pick's token (the `.plainMention` value on its characters) and its person and words.
+    var mentionTokens: [String: (person: ChatPerson, name: String)] = [:]
+    /// Bumped by every change of the text or its names: a send waiting for a card compares it.
+    var revision = 0
+    /// The caret before the latest move: an arrow into a name crosses it, a tap goes to its edge.
+    var lastCaret = 0
+    /// A Backspace taking a whole name is under way (its own replace calls the delegate again).
+    var deletingMention = false
+    /// Changes the text system reported, so a programmatic replace knows whether it was one.
+    var changeCount = 0
+    var suggestInterval: OSSignpostIntervalState?
+    /// Where the `@` is whose suggestions Escape closed: they stay closed for it.
+    var dismissedMention: Int?
     private var card: PostCard?
     private var cardURL: URL?
     /// Links whose card the user dismissed: not offered again for this message.
@@ -76,7 +104,10 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (view: ChatComposerView, _) in
             view.field.layer.borderColor = Palette.paperHairline.resolvedColor(with: view.traitCollection).cgColor
         }
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ChatComposerView, _) in view.fitText() }
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ChatComposerView, _) in
+            view.restyleMentions()
+            view.fitText()
+        }
 
         textView.backgroundColor = .clear
         textView.font = .preferredFont(forTextStyle: .body)
@@ -86,7 +117,14 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         textView.textContainerInset = UIEdgeInsets(top: 9, left: 10, bottom: 9, right: 4)
         textView.isScrollEnabled = false
         textView.delegate = self
-        textView.onHardwareReturn = { [weak self] in self?.send() }
+        textView.onHardwareReturn = { [weak self] in
+            guard let self else { return }
+            // With the suggestions up, Return picks the highlighted person (design §3.2).
+            if !self.mentionList.isHidden, let person = self.mentionList.highlightedPerson { return self.pickMention(person, how: "key") }
+            self.send()
+        }
+        textView.onMentionKey = { [weak self] key in self?.mentionKey(key) ?? false }
+        textView.hasMentionList = { [weak self] in self.map { !$0.mentionList.isHidden } ?? false }
         textView.accessibilityIdentifier = "chat.composer.field"
         textView.accessibilityLabel = MessagesWording.messagePlaceholder
         placeholder.text = MessagesWording.messagePlaceholder
@@ -152,7 +190,10 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         cardRow.isHidden = true
         contextRow.onClose = { [weak self] in self?.onCancelContext() }
         cardRow.onClose = { [weak self] in self?.dropCard() }
-        for view in [contextRow, cardRow, tray, inputRow] { stack.addArrangedSubview(view) }
+        mentionList.isHidden = true
+        mentionList.alpha = 0
+        mentionList.onPick = { [weak self] person in self?.pickMention(person, how: "tap") }
+        for view in [contextRow, cardRow, tray, mentionList, inputRow] { stack.addArrangedSubview(view) }
         notificationsLine.isHidden = true
         stack.insertArrangedSubview(notificationsLine, at: 0)
         for view in [textView, placeholder, sendButton, countdown] {
@@ -208,7 +249,9 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         get { textView.text ?? "" }
         set {
             // A read-only field takes no text: a saved draft can't hide the reason (review N11).
+            mentionTokens = [:]
             textView.text = isReadOnly ? "" : newValue
+            textView.typingAttributes = mentionBaseAttributes
             textChanged(byHand: false)
         }
     }
@@ -223,14 +266,26 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     }
 
     func textViewDidChange(_ textView: UITextView) {
+        changeCount += 1
         textChanged(byHand: true)
     }
 
-    private func textChanged(byHand: Bool) {
+    func textChanged(byHand: Bool) {
+        revision += 1
+        reconcileMentions()
         fitText()
         refresh(animated: byHand)
         if byHand { onTextChange(text) }
         watchForLink()
+        refreshMentionSuggestions()
+    }
+
+    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        shouldChangeMentions(in: range, replacementText: text)
+    }
+
+    func textViewDidChangeSelection(_ textView: UITextView) {
+        mentionSelectionChanged()
     }
 
     /// The field takes the height of its text, up to the line limit; past it, it scrolls.
@@ -262,7 +317,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         textView.accessibilityLabel = line
     }
 
-    private func refresh(animated: Bool) {
+    func refresh(animated: Bool) {
         placeholder.isHidden = !text.isEmpty
         let left = remaining
         // Past the limit Send stays in place, dimmed: the count above it says why.
@@ -343,13 +398,25 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         hairline.alpha = separated ? 1 : 0
     }
 
-    private func send() {
+    /// The text as typed (marked text confirmed first) and its names: one snapshot, taken at the
+    /// tap (design §3.3, "Send is one snapshot").
+    func messageSnapshot() -> ComposerMessage {
+        if textView.markedTextRange != nil {
+            textView.unmarkText()
+            reconcileMentions()
+        }
+        return ComposerMessage(raw: text, mentions: mentions)
+    }
+
+    func send() {
         guard canSend, !isReadOnly, sendWait == nil else { return }
+        let message = messageSnapshot()
+        hideMentionSuggestions()
         if !attachments.isEmpty, !isEditingMessage {
             // Photos go with the text as their caption; a link's card does not go with them.
-            return onSendAttachments(trimmed, attachments)
+            return onSendAttachments(message, attachments)
         }
-        if isEditingMessage { return onSend(trimmed, nil) }
+        if isEditingMessage { return onSend(message, nil) }
         // A link whose card is still being read: Send waits for it, but only
         // `FixedChoices.messagesCardSendWait`. The message then goes with what is ready (the
         // whole card, its text without the picture, or the link as text) and is never changed
@@ -361,7 +428,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
                 buildCard(for: url)
             }
             if cardBuilding, let building = cardTask {
-                let text = trimmed
+                let revision = self.revision
                 sendWait = Task { [weak self] in
                     // Whichever comes first, the card or the wait's end. Not a task group: a
                     // group would wait for the build itself before returning.
@@ -378,15 +445,15 @@ final class ChatComposerView: UIView, UITextViewDelegate {
                     }
                     guard !Task.isCancelled, let self else { return }
                     self.sendWait = nil
-                    // The draft changed while Send waited (more typing, an edit begun): that tap
-                    // is over, and nothing goes until Send is tapped again.
-                    guard self.trimmed == text, !self.isEditingMessage, !self.isReadOnly else { return }
-                    self.onSend(text, self.cardURL == url ? self.card : nil)
+                    // The draft changed while Send waited (more typing, a name picked or broken, an
+                    // edit begun): that tap is over, and nothing goes until Send is tapped again.
+                    guard self.revision == revision, !self.isEditingMessage, !self.isReadOnly else { return }
+                    self.onSend(message, self.cardURL == url ? self.card : nil)
                 }
                 return
             }
         }
-        onSend(trimmed, card)
+        onSend(message, card)
     }
 
     /// After a send: an empty field, nothing above it.
@@ -404,6 +471,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         tray.show([])
         tray.isHidden = true
         text = ""
+        hideMentionSuggestions()
     }
 
     // MARK: Photos, videos and files
@@ -792,13 +860,25 @@ private final class ComposerTrayItem: UIView {
 /// still being composed (marked text, as in Japanese input) keeps Return to confirm it.
 final class ComposerTextView: UITextView {
     var onHardwareReturn: () -> Void = {}
+    /// The suggestions' keys (↑ ↓ Tab Escape), only while they show.
+    var onMentionKey: (ComposerMentionKey) -> Bool = { _ in false }
+    var hasMentionList: () -> Bool = { false }
 
     override var keyCommands: [UIKeyCommand]? {
         let send = UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(returnSends))
         let shift = UIKeyCommand(input: "\r", modifierFlags: .shift, action: #selector(returnMakesNewLine))
         let option = UIKeyCommand(input: "\r", modifierFlags: .alternate, action: #selector(returnMakesNewLine))
-        for command in [send, shift, option] { command.wantsPriorityOverSystemBehavior = true }
-        return (super.keyCommands ?? []) + [send, shift, option]
+        var commands = [send, shift, option]
+        if hasMentionList() {
+            commands += [
+                UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(mentionUp)),
+                UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(mentionDown)),
+                UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(mentionPick)),
+                UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(mentionClose)),
+            ]
+        }
+        for command in commands { command.wantsPriorityOverSystemBehavior = true }
+        return (super.keyCommands ?? []) + commands
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
@@ -806,8 +886,16 @@ final class ComposerTextView: UITextView {
             // Composing: the text system's own Return confirms the text.
             return markedTextRange == nil && isEditable
         }
+        if [#selector(mentionUp), #selector(mentionDown), #selector(mentionPick), #selector(mentionClose)].contains(action) {
+            return markedTextRange == nil && hasMentionList()
+        }
         return super.canPerformAction(action, withSender: sender)
     }
+
+    @objc private func mentionUp() { _ = onMentionKey(.up) }
+    @objc private func mentionDown() { _ = onMentionKey(.down) }
+    @objc private func mentionPick() { _ = onMentionKey(.pick) }
+    @objc private func mentionClose() { _ = onMentionKey(.close) }
 
     @objc private func returnSends() { onHardwareReturn() }
 

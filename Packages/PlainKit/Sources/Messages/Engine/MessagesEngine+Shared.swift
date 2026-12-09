@@ -225,10 +225,11 @@ extension MessagesEngine: HandoffOutbox {
             try? config.secrets.write(.snapshotKey, made)
             key = made
         }
-        let snapshot = TrustSnapshot(
+        var snapshot = TrustSnapshot(
             generation: UInt64(max(0, read.generation)), generatedAt: nowMs, accountID: own.account, deviceID: own.device,
             selfHandle: read.handle, contacts: contacts, conversations: conversations, selfList: selfList
         )
+        snapshot.selfName = ownShownName
         // Signed out, or another sign-in, while this was read: the sign-out deleted the snapshot,
         // and nothing of the old session is put back.
         guard self.own?.account == own.account, self.own?.device == own.device, session?.enrolled == true else { return }

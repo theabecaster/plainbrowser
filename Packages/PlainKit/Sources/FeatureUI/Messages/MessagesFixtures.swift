@@ -79,6 +79,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
     private var transfers: [UUID: Double] = [:]
     private var membership: [UUID: [ChatMember]] = [:]
     private var drafts: [UUID: String] = [:]
+    private var draftMentionList: [UUID: [ChatComposerMention]] = [:]
     /// What a person sent while their key change waited, shown on Accept, by conversation.
     private var held: [UUID: [UUID: [ChatMessage]]] = [:]
     /// Fixed "now": captures do not change from run to run. Sends use the real clock.
@@ -280,18 +281,37 @@ public final class MessagesFixtureModel: MessagesUIModel {
     }
     public func members(of conversation: UUID) -> [ChatMember] { membership[conversation] ?? [] }
     public func draft(in conversation: UUID) -> String { drafts[conversation] ?? "" }
+    public func draftMentions(in conversation: UUID) -> [ChatComposerMention] { draftMentionList[conversation] ?? [] }
 
-    public func setDraft(_ text: String, in conversation: UUID) {
+    public func setDraft(_ text: String, mentions: [ChatComposerMention], in conversation: UUID) {
         let kept = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+        draftMentionList[conversation] = kept == nil ? nil : mentions
         guard drafts[conversation] != kept else { return }
         drafts[conversation] = kept
         update(conversation) { $0.draft = kept }
     }
 
+    /// The text and its names as the service would send them: trimmed, each range moved with
+    /// the trim and kept only on a member's name (group mentions).
+    private func mentioned(_ text: String, _ mentions: [ChatComposerMention], in conversation: UUID) -> (text: String, mentions: [ChatMention]) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lead = (text as NSString).range(of: trimmed).location
+        guard !mentions.isEmpty, lead != NSNotFound else { return (trimmed, []) }
+        let people = members(of: conversation).map(\.person)
+        let ns = trimmed as NSString
+        let shifted = mentions.compactMap { m -> ChatMention? in
+            let range = NSRange(location: m.range.location - lead, length: m.range.length)
+            guard range.location >= 0, NSMaxRange(range) <= ns.length, let person = people.first(where: { $0.id == m.person }) else { return nil }
+            return ChatMention(person: person.id, handle: person.handle, range: range, name: ns.substring(with: range), isMe: false)
+        }
+        return (trimmed, shifted)
+    }
+
     // MARK: Messages
 
     @discardableResult
-    public func send(text: String, card: PostCard?, replyingTo: UUID?, in conversation: UUID) -> UUID {
+    public func send(text raw: String, mentions picked: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, in conversation: UUID) -> UUID {
+        let (text, mentions) = mentioned(raw, picked, in: conversation)
         let id = UUID()
         let quote = replyingTo.flatMap { original in
             history[conversation]?.first { $0.id == original }.map { ChatQuote(of: $0) }
@@ -303,6 +323,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
             canEdit: !text.isEmpty, canUnsend: true
         )
         history[conversation, default: []].append(message)
+        if !mentions.isEmpty { change(id, in: conversation) { $0.mentions = mentions } }
         refreshSummary(conversation)
         // A request not accepted yet holds what is sent, as the service does.
         if summary(conversation)?.isWaitingForAccept == true {
@@ -331,12 +352,12 @@ public final class MessagesFixtureModel: MessagesUIModel {
     }
 
     @discardableResult
-    public func send(text: String, attachments: [ChatAttachmentDraft], replyingTo: UUID?, in conversation: UUID) -> [UUID] {
+    public func send(text: String, mentions: [ChatComposerMention], attachments: [ChatAttachmentDraft], replyingTo: UUID?, in conversation: UUID) -> [UUID] {
         // The fixtures show what was picked at once; the UI lane fills uploads in (transfer).
         let media = attachments.filter { $0.kind != .file }
         var ids: [UUID] = []
         if !media.isEmpty {
-            let id = send(text: text, card: nil, replyingTo: replyingTo, in: conversation)
+            let id = send(text: text, mentions: mentions, card: nil, replyingTo: replyingTo, in: conversation)
             change(id, in: conversation) { message in
                 message.media = media.enumerated().map { index, draft in
                     ChatMedia(
@@ -434,9 +455,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
         }
     }
 
-    public func edit(_ message: UUID, text: String, in conversation: UUID) async -> Bool {
+    public func edit(_ message: UUID, text raw: String, mentions picked: [ChatComposerMention], in conversation: UUID) async -> Bool {
+        let (text, mentions) = mentioned(raw, picked, in: conversation)
         change(message, in: conversation) {
             $0.text = text
+            $0.mentions = mentions
             $0.isEdited = true
         }
         refreshSummary(conversation)

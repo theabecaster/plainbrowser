@@ -1,0 +1,190 @@
+#if os(iOS)
+import BrowserCore
+import DesignSystem
+import UIKit
+
+/// The people a group's composer offers after `@` (docs/research/group-mentions-design.md §3.2):
+/// one paper card above the field, a row each (avatar, name, @username), up to
+/// `FixedChoices.messagesMentionRows` before it scrolls. A tap or Return picks.
+final class ComposerMentionList: UIView {
+    var onPick: (ChatPerson) -> Void = { _ in }
+    /// The tallest the card may be (a share of the conversation's height, set by the composer).
+    var maxHeight: CGFloat = .greatestFiniteMagnitude {
+        didSet { if maxHeight != oldValue { setNeedsUpdateConstraints() } }
+    }
+
+    private let scroll = UIScrollView()
+    private let rows = UIStackView()
+    private var height: NSLayoutConstraint!
+    private(set) var people: [ChatPerson] = []
+    /// The row a hardware keyboard's arrows have reached (Return picks it).
+    private(set) var highlighted = 0
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = Palette.paperCard
+        layer.cornerRadius = 16
+        layer.cornerCurve = .continuous
+        layer.borderWidth = 0.5
+        layer.borderColor = Palette.paperHairline.cgColor
+        clipsToBounds = true
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (view: ComposerMentionList, _) in
+            view.layer.borderColor = Palette.paperHairline.resolvedColor(with: view.traitCollection).cgColor
+        }
+        scroll.alwaysBounceVertical = false
+        scroll.showsVerticalScrollIndicator = true
+        rows.axis = .vertical
+        for view in [scroll, rows] { view.translatesAutoresizingMaskIntoConstraints = false }
+        addSubview(scroll)
+        scroll.addSubview(rows)
+        height = heightAnchor.constraint(equalToConstant: 0)
+        height.priority = .required - 1
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            rows.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            rows.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            rows.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor),
+            rows.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor),
+            height,
+        ])
+        accessibilityIdentifier = "chat.mention.list"
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ComposerMentionList, _) in view.fit() }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Shows `people`, the first highlighted. Rows already there for the same people are kept,
+    /// so typing more letters never rebuilds what stays.
+    func show(_ people: [ChatPerson]) {
+        guard people.map(\.id) != self.people.map(\.id) || people != self.people else { return }
+        self.people = people
+        let existing = rows.arrangedSubviews.compactMap { $0 as? MentionRow }
+        var byID = [UUID: MentionRow]()
+        for row in existing { byID[row.person.id] = row }
+        for row in existing where !people.contains(where: { $0.id == row.person.id }) { row.removeFromSuperview() }
+        for (index, person) in people.enumerated() {
+            let row = byID[person.id] ?? MentionRow(person)
+            row.update(person)
+            row.onTap = { [weak self] in self?.onPick(person) }
+            if rows.arrangedSubviews.firstIndex(of: row) != index {
+                row.removeFromSuperview()
+                rows.insertArrangedSubview(row, at: index)
+            }
+        }
+        highlighted = 0
+        markHighlight()
+        fit()
+        scroll.contentOffset = .zero
+    }
+
+    /// The arrows of a hardware keyboard: the highlight moves and stays in view.
+    func move(by step: Int) {
+        guard !people.isEmpty else { return }
+        highlighted = (highlighted + step + people.count) % people.count
+        markHighlight()
+        if let row = rows.arrangedSubviews[safe: highlighted] {
+            scroll.scrollRectToVisible(row.frame, animated: false)
+        }
+    }
+
+    var highlightedPerson: ChatPerson? { people[safe: highlighted] }
+
+    private func markHighlight() {
+        for (index, view) in rows.arrangedSubviews.enumerated() { (view as? MentionRow)?.isKeyHighlighted = index == highlighted }
+    }
+
+    /// The card's height: its rows up to the limit, never past `maxHeight` (then it scrolls).
+    private func fit() {
+        rows.layoutIfNeeded()
+        let rowHeights = rows.arrangedSubviews.map { $0.systemLayoutSizeFitting(CGSize(width: bounds.width, height: 0)).height }
+        let shown = rowHeights.prefix(FixedChoices.messagesMentionRows).reduce(0, +)
+        // At least one row whole, so the card never shows half a person.
+        let limit = max(rowHeights.first ?? 0, maxHeight)
+        height.constant = min(shown, limit).rounded(.up)
+    }
+
+    override func updateConstraints() {
+        fit()
+        super.updateConstraints()
+    }
+}
+
+/// One person in the suggestions.
+private final class MentionRow: UIControl {
+    var onTap: () -> Void = {}
+    private(set) var person: ChatPerson
+    private let avatar = ChatAvatarView()
+    private let name = UILabel()
+    private let handle = UILabel()
+
+    var isKeyHighlighted = false {
+        didSet { if isKeyHighlighted != oldValue { setHighlightLook() } }
+    }
+
+    init(_ person: ChatPerson) {
+        self.person = person
+        super.init(frame: .zero)
+        let side = CGFloat(FixedChoices.messagesMentionAvatar)
+        avatar.layer.cornerRadius = side / 2
+        name.font = .preferredFont(forTextStyle: .body)
+        name.adjustsFontForContentSizeCategory = true
+        name.textColor = Palette.ink
+        handle.font = .preferredFont(forTextStyle: .footnote)
+        handle.adjustsFontForContentSizeCategory = true
+        handle.textColor = Palette.inkSecondary
+        for label in [name, handle] { label.numberOfLines = 1 }
+        let text = UIStackView(arrangedSubviews: [name, handle])
+        text.axis = .vertical
+        text.spacing = 0
+        let line = UIStackView(arrangedSubviews: [avatar, text])
+        line.spacing = Spacing.m
+        line.alignment = .center
+        line.isUserInteractionEnabled = false
+        line.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(line)
+        NSLayoutConstraint.activate([
+            avatar.widthAnchor.constraint(equalToConstant: side),
+            avatar.heightAnchor.constraint(equalToConstant: side),
+            line.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Spacing.m),
+            line.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Spacing.m),
+            line.topAnchor.constraint(equalTo: topAnchor, constant: Spacing.s),
+            line.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Spacing.s),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget),
+        ])
+        addAction(UIAction { [weak self] _ in self?.onTap() }, for: .primaryActionTriggered)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        accessibilityIdentifier = "chat.mention.row"
+        update(person)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(_ person: ChatPerson) {
+        self.person = person
+        avatar.show(person)
+        name.text = person.name
+        handle.text = person.handleLine
+        handle.isHidden = person.handleLine == nil
+        accessibilityLabel = [person.name, person.handleLine].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    override var isHighlighted: Bool {
+        didSet { setHighlightLook() }
+    }
+
+    private func setHighlightLook() {
+        // The press and the keyboard's place look the same: the row's own wash, no motion.
+        backgroundColor = isHighlighted || isKeyHighlighted ? Palette.paperHairline.withAlphaComponent(0.6) : .clear
+    }
+}
+
+private extension Array {
+    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
+}
+#endif

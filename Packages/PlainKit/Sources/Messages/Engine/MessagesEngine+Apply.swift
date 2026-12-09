@@ -29,6 +29,7 @@ extension MessagesEngine {
         let keys = accountDataKeys()
         let record = history == nil && heldID != -1 ? historyRecord(opened, fields: fields, keys: keys) : nil
         let waits = waitsSQL()
+        let received = ReceivedMentions(opened, own: own, ownName: ownShownName)
 
         @Sendable func effect(_ db: Database) throws -> ApplyResult {
             var result = ApplyResult()
@@ -213,11 +214,13 @@ extension MessagesEngine {
                     try db.execute(
                         sql: """
                             UPDATE message SET kind = ?, body = ?, card_url = ?, card_title = ?, card_caption = ?, card_author = ?, card_data = ?,
-                              sent_at = ?, membership_version = ?, author_device = ? WHERE id = ?
+                              sent_at = ?, membership_version = ?, author_device = ?, mentions = ? WHERE id = ?
                             """,
                         arguments: [
                             kind.rawValue, text, card?.url, card?.title ?? mediaTitle, card?.caption, card?.author, cardExtras.flatMap { try? JSONEncoder().encode($0) },
-                            Int64(header.senderTs), Int64(header.membershipVersion), fields.senderDevice.uuidString, existing["id"] as Int64,
+                            Int64(header.senderTs), Int64(header.membershipVersion), fields.senderDevice.uuidString,
+                            try Self.storedMentions(received, words: text, sender: fields.senderAccount, conversationRow: conversationID, in: db),
+                            existing["id"] as Int64,
                         ]
                     )
                     result.loads += try Self.insertIncoming(body, messageID: existing["id"], nowMs: now, in: db)
@@ -299,8 +302,8 @@ extension MessagesEngine {
                     sql: """
                         INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state,
                           body, card_url, card_title, card_caption, card_author, card_data, reply_to_id, reply_to_author_id, reply_to_client_id,
-                          notify, mentions_me, counted, author_device)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                          notify, mentions_me, counted, author_device, mentions)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                     arguments: [
                         conversationID, author, fields.clientID.bytes, Int64(fields.seq), Int64(fields.seq), Int64(header.membershipVersion),
@@ -309,6 +312,7 @@ extension MessagesEngine {
                         text, card?.url, card?.title ?? mediaTitle, card?.caption, card?.author, cardExtras.flatMap { try? JSONEncoder().encode($0) },
                         replyID, replyAuthor, header.reply?.clientID.bytes, Int64(notify.rawValue), notify == .ping && counts, counts,
                         fields.senderDevice.uuidString,
+                        try Self.storedMentions(received, words: text, sender: fields.senderAccount, conversationRow: conversationID, in: db),
                     ]
                 )
                 let messageID = db.lastInsertedRowID
@@ -407,7 +411,13 @@ extension MessagesEngine {
                     try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [fields.clientID.bytes])
                     if Int64(fields.seq) > (message["last_effect_seq"] as Int64),
                        try !Self.laterOwnEdit(message: id, after: header.senderTs, in: db) {
-                        try db.execute(sql: "UPDATE message SET body = ?, last_effect_seq = ? WHERE id = ?", arguments: [text, Int64(fields.seq), id])
+                        try db.execute(
+                            sql: "UPDATE message SET body = ?, last_effect_seq = ?, mentions = ? WHERE id = ?",
+                            arguments: [
+                                text, Int64(fields.seq),
+                                try Self.storedMentions(received, words: text, sender: fields.senderAccount, conversationRow: conversationID, in: db), id,
+                            ]
+                        )
                         result.changed = true
                     } else {
                         try db.execute(sql: "UPDATE message SET last_effect_seq = max(last_effect_seq, ?) WHERE id = ?", arguments: [Int64(fields.seq), id])
@@ -428,9 +438,13 @@ extension MessagesEngine {
                         sql: "INSERT OR REPLACE INTO message_edit (message_id, edit_index, body, edited_at, seq) VALUES (?, ?, ?, ?, ?)",
                         arguments: [id, count, message["body"] as String?, Int64(header.senderTs), Int64(fields.seq)]
                     )
+                    // The new text's ranges replace the old (none sent: none, design §4.1).
                     try db.execute(
-                        sql: "UPDATE message SET body = ?, edit_count = edit_count + 1, edited_at = ?, last_effect_seq = ? WHERE id = ?",
-                        arguments: [text, Int64(header.senderTs), Int64(fields.seq), id]
+                        sql: "UPDATE message SET body = ?, edit_count = edit_count + 1, edited_at = ?, last_effect_seq = ?, mentions = ? WHERE id = ?",
+                        arguments: [
+                            text, Int64(header.senderTs), Int64(fields.seq),
+                            try Self.storedMentions(received, words: text, sender: fields.senderAccount, conversationRow: conversationID, in: db), id,
+                        ]
                     )
                 } else {
                     try db.execute(sql: "UPDATE message SET edit_count = edit_count + 1 WHERE id = ?", arguments: [id])

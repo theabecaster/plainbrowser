@@ -271,24 +271,17 @@ extension MessagesEngine {
         let now = nowMs
         let limit = MessagesRules.maxTextScalars
         let message = Self.linkAsTextUnlessHTTPS(message)
-        let text = String(String.UnicodeScalarView(BodyEncoder.clean(message.text).unicodeScalars.prefix(limit)))
-        if !message.attachments.isEmpty { return await storeMedia(message, client: client, conversation: conversation, text: text) }
-        guard !text.isEmpty || message.card != nil else { return false }
-
-        // Mentions: `@handle` of a member pings that member (protocol §8).
-        let members = (await chain(of: conversation))?.sendState.members.map(\.account) ?? []
-        var pings = [ID16]()
-        if text.contains("@") {
-            let handles = (try? await store.read { db in
-                try Row.fetchAll(db, sql: "SELECT account_id, handle FROM contact WHERE handle IS NOT NULL").map {
-                    ($0["account_id"] as String, $0["handle"] as String)
-                }
-            }) ?? []
-            for (account, handle) in handles {
-                guard let a = ID16(uuidString: account), a != own.account, members.contains(a), MessageText.mentions(handle: handle, in: text) else { continue }
-                pings.append(a)
-            }
+        // Mentions (docs/research/group-mentions-design.md §4.2): the picked names and the typed
+        // `@handle`s of current members, never this account or someone it blocked; the text
+        // cleaned piece by piece so every range still covers its name.
+        let members = Set((await chain(of: conversation))?.sendState.members.map(\.account) ?? [])
+        let mentionable = await mentionableHandles(members: members)
+        let mentioned = Self.mentions(in: message, mentionable: mentionable, own: own.account, limit: limit)
+        let text = mentioned.text
+        if !message.attachments.isEmpty {
+            return await storeMedia(message, client: client, conversation: conversation, text: text, ranges: mentioned.ranges)
         }
+        guard !text.isEmpty || message.card != nil else { return false }
 
         var card: BodyEncoder.Card?
         var extras: Data?
@@ -310,14 +303,24 @@ extension MessagesEngine {
         let keptPicture = onServer
         let firstCard = card
         let cardExtras = extras
-        let mentioned = pings
         // A picture this device still has to upload.
         let hasPicture = card != nil && message.cardImage != nil && keptPicture == nil
+        // The ranges that fit the body's bytes with the card as it first goes (a picture's ref
+        // added later is small: the same set is kept, and a body still over goes as today's).
+        // A picture still to upload adds its ref (and its thumbnail) later: room is kept for it,
+        // so the set fitted now is the set that goes.
+        let fitted = BodyEncoder.fitting(mentioned.ranges, text: text, reserve: hasPicture ? BodyEncoder.cardPictureReserve : 0) { ranges in
+            firstCard.map { BodyEncoder.card($0, text: text, ranges: ranges) }
+                ?? BodyEncoder.text(text, mentions: BodyEncoder.handleIDs(ranges, in: text), ranges: ranges)
+        }.ranges
+        let pings = BodyEncoder.ids(fitted)
+        let listed = BodyEncoder.handleIDs(fitted, in: text)
+        let storedMentions = StoredMentions.bind(fitted, to: text.isEmpty ? nil : text)
         @Sendable func content(_ card: BodyEncoder.Card?, reply: (ID16, ID16)?) -> OutboxContent {
             OutboxContent(
-                body: card.map { BodyEncoder.card($0, text: text) } ?? BodyEncoder.text(text, mentions: mentioned),
+                body: card.map { BodyEncoder.card($0, text: text, ranges: fitted) } ?? BodyEncoder.text(text, mentions: listed, ranges: fitted),
                 envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone, replyClientID: reply?.0.uuidString,
-                replyAuthor: reply?.1.uuidString, pingAccounts: mentioned.map(\.uuidString)
+                replyAuthor: reply?.1.uuidString, pingAccounts: pings.map(\.uuidString)
             )
         }
 
@@ -350,13 +353,14 @@ extension MessagesEngine {
             try db.execute(
                 sql: """
                     INSERT INTO message (conversation_id, author_id, client_id, sort_key, membership_version, sent_at, kind, state, body,
-                      card_url, card_title, card_caption, card_author, card_data, reply_to_id, reply_to_author_id, reply_to_client_id, author_device)
-                    VALUES (?, ?, ?, 0, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                      card_url, card_title, card_caption, card_author, card_data, reply_to_id, reply_to_author_id, reply_to_client_id, author_device,
+                      mentions)
+                    VALUES (?, ?, ?, 0, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                 arguments: [
                     conversationRow, me, client.bytes, Int64(senderTs), (firstCard == nil ? StoredMessageKind.text : .card).rawValue,
                     text.isEmpty ? nil : text, firstCard?.url, firstCard?.title, firstCard?.caption, firstCard?.author,
-                    cardExtras, reply?.row, reply?.authorContact, reply?.client.bytes, own.device.uuidString,
+                    cardExtras, reply?.row, reply?.authorContact, reply?.client.bytes, own.device.uuidString, storedMentions,
                 ]
             )
             let messageID = db.lastInsertedRowID
@@ -449,10 +453,46 @@ extension MessagesEngine {
         var message = message
         let link = card.url.absoluteString
         let note = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The names keep their place in the note: the trim takes the leading space off every range.
+        let lead = message.text.utf16.count - message.text.drop { $0.isWhitespace || $0.isNewline }.utf16.count
+        message.mentions = note.isEmpty || note == link ? [] : message.mentions.compactMap { m in
+            m.range.location >= lead ? OutgoingMention(accountID: m.accountID, range: NSRange(location: m.range.location - lead, length: m.range.length)) : nil
+        }
         message.text = note.isEmpty || note == link ? link : note.contains(link) ? note : note + "\n" + link
         message.card = nil
         message.cardImage = nil
         return message
+    }
+
+    /// The members a message may mention, with their handles: current members of the send
+    /// state, never this account, never an account it blocked (design §4.2).
+    func mentionableHandles(members: Set<ID16>) async -> [(account: ID16, handle: String)] {
+        guard let store, let own, !members.isEmpty else { return [] }
+        return (try? await store.read { db in
+            let blocked = try String.fetchSet(db, sql: "SELECT account_id FROM block")
+            return try Row.fetchAll(db, sql: "SELECT account_id, handle FROM contact WHERE handle IS NOT NULL").compactMap { r -> (ID16, String)? in
+                let account: String = r["account_id"]
+                guard let a = ID16(uuidString: account), a != own.account, members.contains(a), !blocked.contains(account) else { return nil }
+                return (a, r["handle"])
+            }
+        }) ?? []
+    }
+
+    /// A message's text and ranges as they go (design §4.2): picked names of people who may be
+    /// mentioned, then their typed `@handle`s, at most 32, validated as a reader will.
+    nonisolated static func mentions(
+        in message: OutgoingMessage, mentionable: [(account: ID16, handle: String)], own: ID16, limit: Int
+    ) -> MentionedText {
+        let allowed = Set(mentionable.map(\.account))
+        let picked = message.mentions.filter { m in ID16(uuidString: m.accountID.lowercased()).map(allowed.contains) ?? false }
+        var mentioned = MentionedText.make(raw: message.text, mentions: picked, limit: limit)
+        let typed = MessageMentions.handleRanges(in: mentioned.text, handles: mentionable, besides: mentioned.ranges)
+        // Picked names first, then typed `@handle`s by place, 32 at most (design §4.2).
+        let kept = MessageMentions.valid(mentioned.ranges + typed, in: mentioned.text)
+        let picks = kept.filter(mentioned.ranges.contains)
+        let room = max(0, MessageMentions.maxRanges - picks.count)
+        mentioned.ranges = (Array(picks.prefix(MessageMentions.maxRanges)) + kept.filter { !picks.contains($0) }.prefix(room)).sorted { $0.start < $1.start }
+        return mentioned
     }
 
     func retry(messageID: String, conversationID: String) async {
@@ -476,10 +516,17 @@ extension MessagesEngine {
         wakeOutbox()
     }
 
-    func edit(messageID: String, conversationID: String, text: String) async throws {
+    func edit(messageID: String, conversationID: String, text: String, mentions: [OutgoingMention] = []) async throws {
         guard let store, let own, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         let now = nowMs
-        let cleaned = BodyEncoder.clean(text)
+        // The new text's mentions, cleaned and trimmed as a new message's (design §3.3, "Edit").
+        let members = Set((await chain(of: conversation))?.sendState.members.map(\.account) ?? [])
+        let mentioned = Self.mentions(
+            in: OutgoingMessage(text: text, mentions: mentions), mentionable: await mentionableHandles(members: members), own: own.account,
+            limit: Int.max
+        )
+        let cleaned = mentioned.text
+        let ranges = BodyEncoder.fitting(mentioned.ranges, text: cleaned) { BodyEncoder.editText(target: ID16(hi: 0, lo: 0), text: cleaned, ranges: $0) }.ranges
         guard !cleaned.isEmpty else { throw MessagesError.notAllowed }
         guard cleaned.unicodeScalars.count <= MessagesRules.maxTextScalars else { throw MessagesError.tooLong }
         let client = Identifiers.makeClientID(nowMs: now)
@@ -495,11 +542,19 @@ extension MessagesEngine {
                 sql: "INSERT OR REPLACE INTO message_edit (message_id, edit_index, body, edited_at, seq) VALUES (?, ?, ?, ?, 0)",
                 arguments: [ref.rowID, ref.editCount, ref.body, Int64(now)]
             )
-            try db.execute(sql: "UPDATE message SET body = ?, edit_count = edit_count + 1, edited_at = ? WHERE id = ?", arguments: [cleaned, Int64(now), ref.rowID])
-            let content = OutboxContent(body: BodyEncoder.editText(target: ref.clientID, text: cleaned), envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
+            try db.execute(
+                sql: "UPDATE message SET body = ?, edit_count = edit_count + 1, edited_at = ?, mentions = ? WHERE id = ?",
+                arguments: [cleaned, Int64(now), StoredMentions.bind(ranges, to: cleaned), ref.rowID]
+            )
+            let content = OutboxContent(
+                body: BodyEncoder.editText(target: ref.clientID, text: cleaned, ranges: ranges), envelopeClass: EnvelopeClass.control.rawValue,
+                audience: .members
+            )
             try Self.enqueue(content, kind: .edit, clientID: client, conversationRow: ref.conversationRow, messageID: ref.rowID, nowMs: now, in: db)
-            try Self.followCopies(of: ref.rowID, conversationRow: ref.conversationRow, kind: .edit, editedText: cleaned, nowMs: now, in: db) { copy, _ in
-                (BodyEncoder.editText(target: copy, text: cleaned), nil)
+            try Self.followCopies(
+                of: ref.rowID, conversationRow: ref.conversationRow, kind: .edit, editedText: cleaned, editedRanges: ranges, nowMs: now, in: db
+            ) { copy, _ in
+                (BodyEncoder.editText(target: copy, text: cleaned, ranges: ranges), nil)
             }
             return nil
         }
@@ -890,9 +945,14 @@ extension MessagesEngine {
         } ?? nil) ?? ""
     }
 
-    func setDraft(_ text: String, conversationID: String) async {
+    func setDraft(_ text: String, mentions: [OutgoingMention] = [], conversationID: String) async {
         guard let store else { return }
         let now = nowMs
+        // The draft's names, bound to its text as a message's are (design §3.3, "Drafts").
+        let ranges = mentions.compactMap { m in
+            ID16(uuidString: m.accountID.lowercased()).map { MentionRange(account: $0, start: m.range.location, length: m.range.length) }
+        }
+        let stored = StoredMentions.bind(MessageMentions.valid(ranges, in: text), to: text)
         // Lost, the draft stays as last stored.
         await store.attempt("messages.setDraft") { db -> Void in
             guard let id = try db.int("SELECT id FROM conversation WHERE server_id = ?", [conversationID]) else { return }
@@ -900,8 +960,11 @@ extension MessagesEngine {
                 try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [id])
             } else {
                 try db.execute(
-                    sql: "INSERT INTO draft (conversation_id, body, updated_at) VALUES (?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at",
-                    arguments: [id, text, Int64(now)]
+                    sql: """
+                        INSERT INTO draft (conversation_id, body, updated_at, mentions) VALUES (?, ?, ?, ?)
+                        ON CONFLICT(conversation_id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at, mentions = excluded.mentions
+                        """,
+                    arguments: [id, text, Int64(now), stored]
                 )
             }
         }

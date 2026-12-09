@@ -92,34 +92,72 @@ name alone, as iMessage shows it.
 
 ### 3.3 The mention in the text field: one unit
 
-- **Pick:** the `@query` is replaced by the name and one space; the caret goes after the space.
-  The name takes the mention's look at once (semibold, accent), no animation of its own.
-- **One unit:** Backspace at its end removes the whole name (a second Backspace then deletes
-  normally). The caret never lands inside a name: a tap or an arrow inside it moves the caret to
-  the nearer edge. Typing directly after a name (no space) is plain text after the unit. Any edit
-  that touches the inside of a name (a selection over part of it, autocorrect, a paste over it)
-  turns it back to plain text; the text stays.
-- **Model:** the composer keeps `[MentionDraft(range: NSRange, account, name)]` beside the text;
-  `shouldChangeTextIn` shifts or drops them, and after each change a mention survives only if its
-  exact name still sits at its range. Styling is re-applied from the model, never read back from
-  the field. Marked text (Japanese, Chinese input) is left alone until confirmed.
+- **Pick:** marked text is confirmed first (`unmarkText`); the `@query` is replaced by the name
+  and one space through `replace(_:withText:)` (one Undo step); the caret goes after the space.
+  The name takes the mention's look at once (semibold, accent), no animation of its own. The name
+  is `MentionDisplay.mentionName` of the person's shown name (the one helper every side uses:
+  the text rules, line breaks as spaces, trimmed; a person with no name set is their bare
+  username), so the words a sender inserts are the words rule (c) compares; at most 32 mentions
+  a message (a pick past that inserts the name as plain text).
+- **One unit:** Backspace with the caret at a name's end removes the whole name, through
+  `replace(_:withText:)` so Undo brings it back as text (a second Backspace then deletes
+  normally). A caret (no selection) never rests inside a name: moving into one from before it
+  goes on to its end, from after it to its start (an arrow key crosses the name in one step, never
+  bounces), and a tap inside goes to the nearer edge. A selection may start or end inside a name;
+  replacing it turns that name to plain text. Typing directly after a name is plain text:
+  `typingAttributes` go back to the field's plain style at every caret move. Any edit that
+  touches the inside of a name (autocorrect, a paste over part of it) turns it back to plain
+  text; the text stays.
+- **Model:** each mention is an attribute on its characters in the field's own text storage
+  (`.plainMention`, a token unique to that pick, so two names side by side never merge), so the
+  text system carries it through every edit, whatever made it (typing, paste, marked text,
+  autocorrect, dictation, undo). After each change, outside marked text, the field reconciles:
+  a run whose words are no longer exactly its name, or whose token now covers two runs, loses the
+  attribute and becomes plain text. Attributes are only ever written into the text storage in
+  place (never by setting `attributedText`), so Undo, the selection and marked text survive. Then a mention survives only if its exact name
+  still sits at its range. Styling is re-applied from the model, never read back from the field;
+  no restyle while text is marked (Japanese, Chinese input), and caret snapping waits for the
+  composition to end.
+- **Send is one snapshot:** the field's text, its mentions (read from the attributes) and a
+  revision number are taken together at the tap. Marked text is confirmed first (`unmarkText`).
+  The composer hands the untrimmed text; trimming happens in one place, the engine
+  (`MentionedText`), which shifts every range by what the trim removed. `reset()` and setting
+  the text clear the mentions and bump the revision. Send's wait for a link's card compares the
+  revision, not the text: picking another Ana changes the revision, so a waiting send is dropped
+  as it is today when the text changes.
 - **Undo:** iOS's undo restores text; a restored name comes back as plain text (the model only
   keeps what it can prove). Accepted.
 - **Copy, paste, dictation:** copy gives the plain words. A pasted or dictated `@username` of a
   current member becomes a mention when the message is sent (the engine's existing `@handle`
   rule, now with a range), and the field shows it as plain text until then. Dictation that writes
   "@Ana" opens the suggestions like typing.
-- **Drafts:** a draft keeps text only (today's `draft` table); a draft with mentions comes back as
-  plain text, and its `@username`s still mention at send. Not worth a schema for drafts.
-- **Edit:** Edit loads the message's mentions back as units. An edit may add or remove mentions;
-  it never pings (an edit is `control`, `notify` `none`).
+- **Drafts:** the `draft` table gains the mentions, bound to the draft's text as a message's are
+  (`StoredMentions`): a draft comes back with its names as units, checked again against the
+  current members (someone who left comes back as plain text).
+- **Edit:** Edit loads the message as it is shown (`MentionDisplay`: current names, sent words for
+  people who left) with its mentions as units at their shown places. An edit may add or remove
+  mentions; it never pings (an edit is `control`, `notify` `none`). The length limits apply as for
+  a new message (Send dims past them, as today).
 - **Reply:** a reply carries its own mentions; replying already pings the author.
 
 ### 3.4 In the bubble
 
-- **Words:** each valid range is drawn as the **current** name this phone knows for that account
-  (its profile name, else its username), with no `@`. A person who left or whom this phone does
-  not know keeps the sent words. A range that fails validation is plain text (§4.4).
+- **Words:** each accepted range (§4.4) whose sent words **named that person when the message
+  came** (their name, their bare username, or `@username` as this phone knew them then, without
+case, after NFC:
+  `MessageMentions.wordsName`, kept with the range) is drawn as the **current** name this phone
+  knows for them (profile name, line breaks as spaces, else username), with no `@`; so a rename
+  shows the new name. A range over other words ("I approve this payment") keeps its sent words,
+  styled and tappable as a mention of that person: nothing a sender hid under a range is ever
+  replaced by a name, so the bubble, a quote, a report and an older build read the same words. A
+  person who left or whom this phone does not know: the sent words, plain, no tap. In a DM ranges are
+  ignored (plain text): mentions are a group's.
+- **One transformation** (`MentionDisplay`, in MessagesCore so every reader shares it): from the
+  sent text, its accepted ranges and the names, it builds the shown text and, in shown
+  coordinates, each mention's span and each link's span. Links are found on the sent text first
+  (a range overlapping a link was already refused, §4.4), then every span is shifted by the
+  length changes of the names before it. A name whose substitution would not start and end on a
+  grapheme boundary of the shown text (it would join a neighbour) keeps the sent words.
 - **Look:** incoming bubbles: semibold in `Palette.accentOnPaper` (the link color's contrast on
   paper, AA in light and dark). Own bubbles: semibold in the own text color (Lagoon on the ink
   bubble fails contrast in light mode), as iMessage keeps white on blue.
@@ -135,11 +173,13 @@ name alone, as iMessage shows it.
 - **Motion:** none of its own. A message arriving rises as every message does
   (`Motion.content` + `rowRise`); a pulse or bounce on the name would decorate (ui-motion §1.2).
   iMessage's send animation is not copied.
-- **Links, emoji-only:** link detection runs on the shown words; a mention never sits inside a
-  link (a range overlapping a link is dropped). A message whose text is only a mention is a
-  normal bubble, never "emoji-only".
-- **Quotes, edit history, the list's line, notifications, copy:** the sent words, plain. They
-  are short reductions; the names there are what the sender saw. Copy copies the shown words.
+- **Emoji-only:** a message whose text is only a mention is a normal bubble, never
+  "emoji-only".
+- **Notifications:** the body is the shown text, built by the same `MentionDisplay` from the
+  snapshot's names (and your own name for a mention of you), so the alert and the bubble say the
+  same words.
+- **Quotes, edit history, the list's line, copy:** quotes, earlier versions and the list's line
+  are the sent words, plain (short reductions; never an alert). Copy copies the shown words.
 - **Hidden messages and Hide Media:** unchanged: a covered message shows nothing, mentions
   included. A hidden message's notification says "Hidden message".
 - **Search:** Messages has no message-text search; the list's search finds chats by name. Nothing
@@ -147,8 +187,9 @@ name alone, as iMessage shows it.
 
 ### 3.5 The chat list
 
-A chat with an unread mention of you or reply to you shows an `@` (`Glyph.mention`, `at`, accent,
-the status size) before its unread count, muted or not, until read. The line under the name stays
+A group with an unread message whose ping stood for you (a mention of you or a reply to you,
+after the server's cap: the stored `mentions_me`) shows an `@` (`Glyph.mention`, `at`, accent,
+the status size) before its unread count, muted or not, until read. An edit does not change it. The line under the name stays
 the last message. No "Ana mentioned you": the mark says it in one symbol, the text says what was
 said, and WhatsApp's `@` mark is the same idea. (Owner decision D3 below.)
 
@@ -163,7 +204,7 @@ Nothing changes in how the server decides; the NSE's ping rule widens (§4.3).
 | Either | the sender passed 3 mentions a minute or **10 an hour** in this chat (new) | The rest arrive as ordinary messages: in a muted group nothing alerts; unmuted, the Messages row |
 | Either | the sender is blocked | Nothing: the server stops content both ways (wire §8) |
 | Either | the message is hidden, or Show Previews is off | "Hidden message" / "New message", as today |
-| On a build before this one | yes (a name mention) | The message shows; the Mentions row arrives **passive and silent** (its NSE cannot see `@handle`, so it lowers the ping). Typed `@username`s still alert on old builds |
+| On a build before this one | yes (a name mention) | The message shows. The Mentions row arrives **passive and silent** when its NSE runs (in a muted group too: a visible row and a badge count where a normal message would have pushed nothing) (it cannot see `@handle`, so it lowers the ping); if the NSE is killed or times out, iOS shows the server's original payload ("New message", with the server's sound), as for every push today. A reply to you still alerts. A typed `@username` alerts only in a text message: old builds check captions for nothing |
 
 **No new switch.** Recommend: no "Notify Me" (iMessage) or per-chat mention mode (Signal).
 WhatsApp and Telegram ship none; the rule is already stated where Mute is chosen; the hourly cap
@@ -171,9 +212,9 @@ bounds a noisy member; Leave and Block remain. Owner decision D1 holds the alter
 
 ### 3.7 No `@everyone`
 
-Left out of v1: it is a mute bypass for the whole group at once (up to 31 people), iMessage has
-none, and the abuse limits would have to count it separately. Typing `@` lists everyone, so
-mentioning a few is still quick.
+Left out of v1: the shortcut only. Mentioning every member by name stays possible, and each
+reader's bound (§4.6) holds for it; the whole-group fan-out of one message is accepted. iMessage
+has no `@everyone` either, and a one-tap way to break everyone's mute invites using it.
 
 ## 4. Protocol
 
@@ -188,9 +229,16 @@ mode `text` gain one optional member:
 
 - `s`, `l`: start and length in **UTF-16 code units** of the body's `text` member as sent (it is
   already NFC and control-free, §9 text rules).
-- `text` bodies keep `mentions` (the ids, unique, in order of first range) so builds before this
-  one ping exactly as today. Other kinds gain only `mention_ranges` (no build reads `mentions`
-  there).
+- `text` bodies keep `mentions` for the ranges whose words are a typed `@username` (the only
+  ones a build before this one can ping, by its `@handle` rule); a picked name's id is not listed
+  there (it could not help an old build). Other kinds gain only `mention_ranges` (no
+  build reads `mentions` there).
+- **A replacement replaces both.** An `edit` (mode `text`) carries the new text's ranges; an edit
+  without `mention_ranges` (an older build's) means the new text has none: the old ranges never
+  outlive the text they counted. The engine's own caption edit (`BodyEncoder.replacingText`)
+  removes the old member and writes the new one. The history log's snapshot record (§9C kind 2)
+  stores the ranges inside the same JSON object as the text they count, so a restore never pairs
+  one with the other's revision; a snapshot without them has none.
 - At most 32 ranges, sorted by `s`, not overlapping.
 
 **Why UTF-16.** Signal and Telegram both count UTF-16 code units, the unit of `NSString`,
@@ -206,34 +254,85 @@ A UTF-16 offset can fall inside a surrogate pair or a grapheme cluster: validati
   engine cleans each piece between mentions separately (NFC, controls), trims, cuts at 4,000
   scalars, re-derives the offsets, and checks `sanitized(text) == text`; a mention that does not
   survive whole is dropped (rare: a combining mark right after a name).
+- Every piece is cleaned, the names included; only the text's leading and trailing whitespace is
+  trimmed, never the spaces around a name.
 - A typed, pasted or dictated `@username` of a current member, outside a range, becomes a range
-  over those characters (today's rule, now visible).
-- Only current members other than yourself; at most 32 ranges.
+  over those characters (today's rule, now visible), except inside a web address and when a `.`
+  and a letter or digit follow it (`ana@x.com`, `@ana.dev`: an address, not a mention).
+- Only current members other than yourself, never someone you blocked (neither picked nor typed:
+  no range, no `mentions`, no `ping`); picked names first, then typed `@username`s, at most 32.
+  The 32 cap is the sender's and the parser's (a list over 32 is dropped whole); readers'
+  validation has no cap of its own, so the app's ping, the NSE's and the bubble never differ by
+  which ranges a cap cut.
+- The sender runs the receiver's validation (§4.4) on the final text; a range it would refuse
+  (a combining mark typed right after a name joins it to the name) goes as plain words.
+- **Byte budget.** A body stays within 15,000 bytes (§8): when the text and its ranges would pass
+  it (with room kept for a card picture's ref still to upload, 3,200 bytes), the engine drops
+  ranges, typed `@username`s first, then names from the end, until it fits, then recomputes `mentions` and who gets
+  `ping` from the ranges left, and their words go as plain text; the sender's own bubble shows
+  exactly what went (stored from the same final set). A body over the limit with no ranges at all
+  is today's case, handled as today (this feature adds nothing to it).
 - `notify` `ping` to every mentioned member, as today (`pingAccounts`).
 
 ### 4.3 Recipient rules: when `ping` stands [recipient, NSE]
 
-`ping` stands for the reader when (a) the reply target is its message (unchanged), or (b) its id
-is in `mentions` and the text spells `@` + its current handle (unchanged), or **(c) new: a valid
-range (§4.4) names its account**. The NSE runs the same check against the snapshot (it knows the
-conversation's members at the envelope's version, step 5). A recipient still never raises a
-value.
+`ping` stands for the reader when (a) the reply target is its message (unchanged), or **(b+c)
+one accepted set names it**: the sender's ranges (in a group only) and, from a `text` body whose
+`mentions` lists the reader, each `@` + its current handle the text spells (the old rule, now a
+range), validated together by §4.4 (supplied ranges first where they overlap; never inside a web
+address), and one of them names the reader with sent words that are its current shown name or
+`@` + its current handle (compared without case, after NFC). (c) is (b)'s
+rule for names: a sender cannot make a mention of you alert unless your name is the words the
+range covers, so an alert never comes from hidden or unrelated words (a zero-width space, "pay
+now"). It applies to `text`, `card`, `media` and `file`, **in a group only**: in a DM no mention, by
+range or by `@handle`, keeps `ping` (the message is already to the reader; before this design a
+DM's `@handle` moved it to the Mentions row, which only lowered its sound gate). The app learns the
+kind from its membership chain (`OpeningContext.isGroup`), the NSE from its snapshot, which also
+gains your own shown name (`self_name`) beside `self_handle`. The notification's
+`mentionsCurrentUser` comes from the same set, never a raw scan of the text. A recipient still never raises a value. Accepted: a sender whose phone has not yet heard
+your new name mentions you quietly until it has.
 
 ### 4.4 Validation [recipient, NSE]
 
-Ranges are dropped as a whole (the message shows its plain text, never `malformed`, never lost)
-when `mention_ranges` is not an array of objects, has more than 32 entries, or the `text` member
-changed under sanitizing. One range is dropped when its `a` is not a lowercase UUID, its `s` or
-`l` is not an integer, `l` is 0 or over 256, `s + l` passes the text's UTF-16 length, either end
-is not on a grapheme cluster boundary of the text, it overlaps an earlier range, its account is
-not a member at the envelope's `membership_version` or is the sender. Unknown members of a range
+The JSON rules of §9 apply to the whole body as before, ignored members included: a fraction, an
+exponent, a negative number or a duplicate name anywhere is `malformed` on every build, old and
+new alike, so they never disagree; senders never write one. Within a body that passes them, ranges
+are dropped as a whole (the message shows its plain text, never `malformed`, never lost) when
+`mention_ranges` is not an array, has more than 32 entries, or the `text` member is not already
+clean: compared scalar by scalar with its sanitized form (not with `String`'s `==`, which treats
+"e\u{301}" and "é" as equal though their offsets differ). Then, in this order, the same on every device:
+(1) each entry alone: dropped when its `a` is not a lowercase UUID, its `s` or `l` is not an
+integer, `l` is 0 or over 256, `s + l` passes the text's UTF-16 length, either end is not on a
+grapheme cluster boundary of the text, its words hold a line break or nothing but whitespace,
+or it overlaps a web address that spells its scheme ("https://…") in the sent text (the bubble's
+own detector); a bare "robin.dev" the detector also finds is a link only where no range covers it,
+since a person may be called that;
+(2) the rest sorted by `s`, then `l`, then place in the list (one total order), each dropped
+when it overlaps one already kept;
+(3) for the reader, those naming an account that was not a member at the envelope's
+`membership_version`, or the sender, are dropped (the app checks its member rows, the NSE its
+snapshot). The result is **one
+accepted set**, computed by one function in MessagesCore, which the app's ping decision, the NSE's
+ping decision and the bubble all use: a mention that alerts is always a mention that shows.
+
+**Accepted limit, Unicode versions.** Grapheme boundaries come from the device's own Unicode
+tables. Two OS versions can disagree for a sequence one of them does not know (a new emoji), so
+one phone may show a range as plain text where another highlights it. Each phone decides its ping
+and its look with the same tables, so a phone never alerts for a mention it does not show. As for
+reactions (§9), senders never put a range edge inside a character their own OS calls one. Unknown members of a range
 object are ignored. Clients never trust `mentions` without a matching range or `@handle`.
 
 ### 4.5 What the server learns
 
-**Nothing new.** No new server field, no new push key, no new header value: `mention_ranges`
-lives only inside the sealed body. The server already learns, per recipient, that an envelope is
-`ping` (a mention of them **or** a reply to their message, indistinguishable), counts it and keeps
+**No new identifying data.** No new server field, no new push key, no new header value:
+`mention_ranges` lives only inside the sealed body. Residual, already present for any longer
+text: about 60 bytes a mention can move a body into the next padding bucket, and past 2,064 bytes
+of ciphertext a push carries a fetch hint (`f`) instead of the envelope (`e`), so the server can
+see a message is larger and, by the fetch, roughly when it was opened. Neither names who was
+mentioned; the per-recipient `ping` below does, as it does today. The server already learns, per recipient, that an envelope is
+`ping` (a mention of them or a reply to their message; a `ping` to two or more people is
+necessarily a mention, so for those it learns who was mentioned, as it does today for a typed
+`@username`), counts it and keeps
 it in `unread_items` until read or 30 days (notifications spec §6, "`notify`"). That is how a
 muted group can alert: mute is applied by the server, and without the filtering entitlement the
 NSE cannot drop a push it was sent (it must show something). Deciding "is this about me?" only on
@@ -249,19 +348,25 @@ mentioned, which the visible text says anyway.
 ### 4.6 Abuse limits
 
 - 32 mentions a message (the group's size).
-- Server: pings per sender per conversation, 3 a minute (existing) **and 10 an hour (new)**;
-  past either, the row is `normal`. In a muted group a normal message pushes nothing, so one
-  member can break a mute at most 10 times an hour, sounding at most once per 30 s.
-- Mentions of someone who left, blocked people, or yourself are never sent.
+- Server: ping-bearing messages per sender per conversation (one message counts once, however
+  many it mentions; a reply to you counts the same), 3 a clock minute (existing) **and 10 a clock
+  hour (new)**, the limiter's fixed windows; past either, every row of that message is `normal`.
+  In a muted group a normal message pushes nothing, so one member can break a mute for any one
+  reader at most 10 times in a clock hour (20 across an hour's edge), sounding at most once per
+  30 s. The minute is checked first; a message it caps does not count toward the hour. One
+  message mentioning everyone reaches each person once: the bound is per reader, which is what a
+  muted reader feels.
+- Mentions of someone who left, blocked people, or yourself are never sent; in a DM ranges never
+  alert.
 
 ### 4.7 Compatibility
 
 | Sender | Reader | Result |
 |---|---|---|
-| New | Old build | Reads `text` unchanged (it holds the names), ignores `mention_ranges` (unknown members are ignored, §9). A name mention does not ping it (no `@handle`); `@username` typed still does. Edits and captions likewise. History records keep the raw body |
+| New | Old build | Reads `text` unchanged (it holds the names), ignores `mention_ranges` (unknown members are ignored, §9). A name mention does not ping it (no `@handle`, see §3.6 for the NSE's limits); a typed `@username` still does in a `text` body, never in a caption (old builds read `mentions` only there). An edit shows its new words; history records keep the raw body |
 | Old | New | No ranges: `@username` of a member listed in `mentions` is shown as a mention range over those characters, drawn as the current name; pings as today |
-| New | New, `mention_ranges` malformed | Plain text, never `malformed` (the message stands) |
-| Snapshot records (history kind 2) | | The stored message's JSON gains `mentions` (the ranges); a reader without it shows plain text |
+| New | New, `mention_ranges` fails range validation in an otherwise valid body | Plain text, the message stands (a body breaking §9's JSON rules is `malformed` on every build, as before) |
+| Snapshot records (history kind 2) | | The stored message's JSON gains `mentionRanges` (bound to its text by a hash, `StoredMentions`); a reader without it ignores the key and shows plain text |
 
 ## 5. States
 
@@ -303,7 +408,8 @@ mentioned, which the visible text says anyway.
 ## 7. Privacy policy
 
 No change from this feature: the policy already says "in a muted group, only a mention of you or a
-reply to you does", and no new data leaves the phone. Noted for the owner (D4): the policy does not
+reply to you does", and no new kind of data leaves the phone. One extension of an existing signal:
+`ping` now also marks a mention in a photo's or file's caption (before, only in a text message). Noted for the owner (D4): the policy does not
 say the server can tell a message is a mention of or reply to someone (it keeps that flag with the
 unread count until read); that is true since mentions began, not new here.
 
@@ -332,5 +438,23 @@ unread count until read); that is true since mentions began, not new here.
 - **D3. The list: `@` mark vs "Ana mentioned you".** Recommend the mark.
 - **D4. Privacy policy:** one clause saying the server can tell a message is a mention of or
   reply to you, to alert in a muted group. Existing behavior; the owner's wording.
-- **D5. Old builds:** a name mention reaches builds before this one as a quiet row. Accept
-  (recommended: post-1.0, builds update), or keep inserting `@username` (not iMessage).
+- **D5. Old builds:** a name mention reaches builds before this one as a quiet row, quieter than
+  an ordinary message in an unmuted group (and in a muted group a visible row and a badge count
+  where a normal message would push nothing), and a caption mention likewise (old builds ping only
+  `text`). There is no way to know a reader's build. Accept (recommended: post-1.0, builds update
+  through TestFlight and the App Store, and the words always arrive), or insert `@username`
+  instead of the name (not iMessage, and still no help for captions).
+
+## 10. Review history
+
+| Round | Reviewer | Blocking | Handling |
+|---|---|---|---|
+| 1 | Codex | 8 | All taken: JSON rules stay global; old-build limits stated (D5); one accepted range set with links refused; scalar-exact sanitize check; one display transformation; send as one snapshot with a revision; text and ranges replaced together and bound by hash; byte budget drops ranges from the end. Minors: captions per kind, clock-hour windows, Unicode-version limit, narrowed privacy claim |
+| 1 | Neon | 16 | Taken: (c) requires your own name or handle as the range's words (no alert from hidden or unrelated words) and the notification shows the same words as the bubble; ranges ignored in DMs; blocked people never mentioned or pinged; `@username` scanning skips addresses; a fixed validation order; caret crosses a name in one step; marked text confirmed before a pick, Undo-safe replacement, `typingAttributes` reset; drafts keep mentions; Edit loads shown words; hour cap after the minute. Restated, not changed: old-build quiet rows (D5); the per-reader bound for a message that mentions many; Unicode-version differences (accepted limit) |
+| 2 | Codex | 5 | Taken: the old `@handle` rule and the ranges are one accepted set (links and conflicting ranges cannot alert); a name is drawn only where the sent words named that person on arrival, other words stay as sent; exact edit tracking with a conservative fallback; budget recomputes pings, today's case unchanged; total order. The fifth was code it read mid-edit (now in step with the doc) |
+| 2 | Neon | 8 | Taken: names drawn only where the words named the person (B1, with Codex 2); overflow-safe bounds, link and blank checks before overlap, total order (B4); only explicit `https://` addresses refuse a range, a bare domain yields to a mention, the shared detector documented as thread safe (B5); names sanitized inside the display and its input validated (B6); the old rule goes through the one set (B2); one name helper on every side (B3); mentions anchored as text-storage attributes, not text diffs (B7); `MentionedText` bounds, clean-then-trim, and only the affected name dropped (B8). Minors: old-build muted rows stated, `mentions` lists typed handles only, captions' `ping` noted, budget drops typed handles first |
+| 3 | Codex | 4 | Taken: no mention pings in DMs at all, the kind passed explicitly to every check; no reader-side cap (the set is the same whoever computes it); a dropped name's words merge with their neighbours before cleaning again; room reserved for a card picture's ref. Minors: `mentionsCurrentUser` only from the set; over-budget base bodies are today's case |
+| 3 | Neon | 4 | Three were already closed by the round-3 code (the old raw `@handle` check removed, no reader-side cap, DMs gated); fixed: one name helper with the bare-username fallback on every side (`MentionDisplay.mentionName(name:handle:)`), names stripped of line and paragraph separators and refused when invisible, a dropped name's words merged before cleaning again and a composition on either edge found. Minors: `\r` and separators refused in ranges, explicit addresses found without a dot, wording |
+
+Design rounds stop at three (lane rules). The last open items of both reviewers were code-level
+and are fixed in the step-1/2 code; the code review rounds check them again on the built branch.

@@ -1,0 +1,254 @@
+#if os(iOS)
+import BrowserCore
+import DesignSystem
+import PerfSignposts
+import UIKit
+
+/// What Send hands over: the text as typed (the service trims and cleans it, keeping each name
+/// on its words) and the names picked in it.
+struct ComposerMessage: Equatable {
+    var raw: String
+    var mentions: [ChatComposerMention]
+
+    var trimmed: String { raw.trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+/// The suggestions' hardware keys.
+enum ComposerMentionKey { case up, down, pick, close }
+
+extension NSAttributedString.Key {
+    /// A picked name's token on its characters in the composer (design §3.3, "Model"): unique to
+    /// the pick, so two names side by side never merge into one run.
+    static let plainMention = NSAttributedString.Key("PlainMention")
+}
+
+// Group mentions in the composer (docs/research/group-mentions-design.md §3.2, §3.3).
+extension ChatComposerView {
+    var mentionBaseAttributes: [NSAttributedString.Key: Any] {
+        [.font: UIFont.preferredFont(forTextStyle: .body), .foregroundColor: Palette.ink]
+    }
+
+    private var mentionAttributes: [NSAttributedString.Key: Any] {
+        [.font: MessagesDesign.font(.body, weight: .semibold), .foregroundColor: Palette.accentOnPaper]
+    }
+
+    /// The picked names in the field now, in its UTF-16 units.
+    var mentions: [ChatComposerMention] {
+        mentionRuns().compactMap { token, range in mentionTokens[token].map { ChatComposerMention(person: $0.person.id, range: range) } }
+    }
+
+    /// Fills the field with `text` and its names (a draft, a message being edited). A name whose
+    /// words are not at its range, or whose person is not offered here, comes in as plain text.
+    func setText(_ text: String, mentions: [ChatComposerMention], people: [ChatPerson]) {
+        self.text = text
+        guard !mentions.isEmpty, !isReadOnly else { return }
+        let ns = text as NSString
+        let storage = textView.textStorage
+        storage.beginEditing()
+        for m in mentions where NSMaxRange(m.range) <= ns.length && m.range.location >= 0 && m.range.length > 0 {
+            guard let person = people.first(where: { $0.id == m.person }) else { continue }
+            let token = UUID().uuidString
+            mentionTokens[token] = (person, ns.substring(with: m.range))
+            storage.addAttribute(.plainMention, value: token, range: m.range)
+        }
+        storage.endEditing()
+        revision += 1
+        reconcileMentions()
+        refresh(animated: false)
+    }
+
+    /// The runs of `.plainMention` in the field, by token.
+    private func mentionRuns() -> [(token: String, range: NSRange)] {
+        var runs: [(String, NSRange)] = []
+        let storage = textView.textStorage
+        storage.enumerateAttribute(.plainMention, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            if let token = value as? String { runs.append((token, range)) }
+        }
+        return runs
+    }
+
+    /// After a change, outside marked text: a token whose words are no longer exactly its name,
+    /// or that now covers two runs, becomes plain text; the look follows (design §3.3, "Model").
+    /// Attributes are written in place, never by setting `attributedText`, so Undo, the
+    /// selection and marked text survive.
+    func reconcileMentions() {
+        guard textView.markedTextRange == nil else { return }
+        let runs = mentionRuns()
+        guard !runs.isEmpty || !mentionTokens.isEmpty else { return }
+        let ns = textView.textStorage.string as NSString
+        var seen = [String: Int]()
+        for run in runs { seen[run.token, default: 0] += 1 }
+        var keep = Set<String>()
+        for run in runs where seen[run.token] == 1 {
+            if let info = mentionTokens[run.token], ns.substring(with: run.range) == info.name { keep.insert(run.token) }
+        }
+        for token in mentionTokens.keys where !keep.contains(token) { mentionTokens[token] = nil }
+        restyleMentions()
+    }
+
+    /// The field's look from its names: plain everywhere, a name's look on each kept run.
+    func restyleMentions() {
+        let storage = textView.textStorage
+        guard textView.markedTextRange == nil, storage.length > 0 else { return }
+        let runs = mentionRuns()
+        guard !runs.isEmpty || hadMentionLook() else { return }
+        let selection = textView.selectedRange
+        storage.beginEditing()
+        storage.setAttributes(mentionBaseAttributes, range: NSRange(location: 0, length: storage.length))
+        for run in runs where mentionTokens[run.token] != nil {
+            storage.addAttributes(mentionAttributes.merging([.plainMention: run.token]) { $1 }, range: run.range)
+        }
+        storage.endEditing()
+        if textView.selectedRange != selection { textView.selectedRange = selection }
+        textView.typingAttributes = mentionBaseAttributes
+    }
+
+    /// Whether any character still wears a name's look (a name just broken).
+    private func hadMentionLook() -> Bool {
+        var found = false
+        let storage = textView.textStorage
+        storage.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: storage.length)) { value, _, stop in
+            if let color = value as? UIColor, color == Palette.accentOnPaper { found = true; stop.pointee = true }
+        }
+        return found
+    }
+
+    /// Backspace at a name's end takes the whole name, one Undo step (design §3.3, "One unit").
+    func shouldChangeMentions(in range: NSRange, replacementText text: String) -> Bool {
+        guard !deletingMention, text.isEmpty, range.length == 1, textView.markedTextRange == nil,
+              let run = mentionRuns().first(where: { NSMaxRange($0.range) == NSMaxRange(range) && $0.range.length > 1 }),
+              let start = textView.position(from: textView.beginningOfDocument, offset: run.range.location),
+              let end = textView.position(from: start, offset: run.range.length),
+              let whole = textView.textRange(from: start, to: end)
+        else { return true }
+        deletingMention = true
+        let before = changeCount
+        textView.replace(whole, withText: "")
+        deletingMention = false
+        if changeCount == before { textChanged(byHand: true) }
+        return false
+    }
+
+    /// A caret never rests inside a name: an arrow crosses it in one step, a tap goes to its
+    /// nearer edge. Typing after a name is plain text.
+    func mentionSelectionChanged() {
+        guard textView.markedTextRange == nil else { return }
+        let selection = textView.selectedRange
+        if selection.length == 0,
+           let run = mentionRuns().first(where: { $0.range.location < selection.location && selection.location < NSMaxRange($0.range) }) {
+            let caret = selection.location
+            let step = abs(caret - lastCaret) == 1
+            let target: Int = if step {
+                lastCaret <= run.range.location ? NSMaxRange(run.range) : run.range.location
+            } else {
+                caret - run.range.location < NSMaxRange(run.range) - caret ? run.range.location : NSMaxRange(run.range)
+            }
+            lastCaret = target
+            textView.selectedRange = NSRange(location: target, length: 0)
+            return
+        }
+        lastCaret = selection.location
+        textView.typingAttributes = mentionBaseAttributes
+        refreshMentionSuggestions()
+    }
+
+    // MARK: Suggestions
+
+    /// Shows, narrows or hides the suggestions for the `@` the caret sits after (design §3.1).
+    func refreshMentionSuggestions() {
+        guard !mentionPeople.isEmpty, !isReadOnly, textView.isFirstResponder || !mentionList.isHidden,
+              textView.selectedRange.length == 0, mentionTokens.count < MessageMentionsLimit.picks,
+              let query = MentionSuggestions.query(in: text, caret: textView.selectedRange.location, taken: mentionRuns().map(\.range))
+        else {
+            dismissedMention = nil
+            return hideMentionSuggestions()
+        }
+        guard query.range.location != dismissedMention else { return hideMentionSuggestions() }
+        let found = MentionSuggestions.filter(mentionPeople, query: query.text)
+        guard !found.isEmpty else { return hideMentionSuggestions() }
+        mentionList.maxHeight = (mentionRoom() * CGFloat(FixedChoices.messagesMentionListShare)).rounded(.down)
+        let arriving = mentionList.isHidden
+        if arriving, suggestInterval == nil {
+            suggestInterval = Signposts.signposter.beginInterval(Signposts.messagesMentionSuggest, "\(found.count)")
+        }
+        mentionList.show(found)
+        if arriving {
+            setMentionList(shown: true)
+            UIAccessibility.post(notification: .announcement, argument: MessagesWording.mentionPeople(found.count))
+        } else {
+            // Fewer or more people: the card's height follows on the same spring.
+            Motion.animate(Motion.content, crossfading: self) { self.superview?.layoutIfNeeded() }
+        }
+    }
+
+    func hideMentionSuggestions() {
+        guard !mentionList.isHidden else { return }
+        setMentionList(shown: false)
+    }
+
+    /// Height and opacity on `Motion.content` (a part opening in place); a crossfade under
+    /// Reduce Motion. Interruptible: a show during a hide starts from what is drawn.
+    private func setMentionList(shown: Bool) {
+        if shown {
+            mentionList.isHidden = false
+            mentionList.alpha = 0
+        }
+        Motion.animate(Motion.content, crossfading: self, changes: {
+            self.mentionList.alpha = shown ? 1 : 0
+            if !shown { self.mentionList.isHidden = true }
+            self.superview?.layoutIfNeeded()
+        }, completion: { [weak self] in
+            guard let self else { return }
+            if shown, let interval = self.suggestInterval {
+                Signposts.signposter.endInterval(Signposts.messagesMentionSuggest, interval)
+                self.suggestInterval = nil
+            }
+        })
+        if !shown, let interval = suggestInterval {
+            Signposts.signposter.endInterval(Signposts.messagesMentionSuggest, interval, "closed")
+            suggestInterval = nil
+        }
+    }
+
+    /// The `@query` becomes the person's name and a space, one Undo step; the caret after it.
+    func pickMention(_ person: ChatPerson, how: String) {
+        if textView.markedTextRange != nil { textView.unmarkText() }
+        guard let query = MentionSuggestions.query(in: text, caret: textView.selectedRange.location, taken: mentionRuns().map(\.range)),
+              let start = textView.position(from: textView.beginningOfDocument, offset: query.range.location),
+              let end = textView.position(from: start, offset: query.range.length),
+              let range = textView.textRange(from: start, to: end)
+        else { return hideMentionSuggestions() }
+        Signposts.signposter.emitEvent(Signposts.messagesMentionPick, "\(how)")
+        let name = MentionSuggestions.insertion(for: person)
+        let token = UUID().uuidString
+        mentionTokens[token] = (person, name)
+        let before = changeCount
+        textView.replace(range, withText: name + " ")
+        let at = NSRange(location: query.range.location, length: (name as NSString).length)
+        textView.textStorage.addAttribute(.plainMention, value: token, range: at)
+        textView.selectedRange = NSRange(location: NSMaxRange(at) + 1, length: 0)
+        lastCaret = textView.selectedRange.location
+        if changeCount == before { textChanged(byHand: true) } else { reconcileMentions() }
+        revision += 1
+        hideMentionSuggestions()
+    }
+
+    func mentionKey(_ key: ComposerMentionKey) -> Bool {
+        guard !mentionList.isHidden else { return false }
+        switch key {
+        case .up: mentionList.move(by: -1)
+        case .down: mentionList.move(by: 1)
+        case .pick: if let person = mentionList.highlightedPerson { pickMention(person, how: "key") }
+        case .close:
+            dismissedMention = MentionSuggestions.query(in: text, caret: textView.selectedRange.location)?.range.location
+            hideMentionSuggestions()
+        }
+        return true
+    }
+}
+
+/// How many names one message holds (protocol: 32 ranges at most).
+enum MessageMentionsLimit {
+    static let picks = 32
+}
+#endif

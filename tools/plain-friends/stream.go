@@ -168,6 +168,11 @@ func (f *Friend) serve(ctx context.Context) error {
 		if f.cfg.Review != nil && f.observe == nil {
 			f.reviewTick(ctx)
 		}
+		if f.team != nil && f.observe == nil {
+			if err := f.team.tick(ctx, f); dead(ctx, err) {
+				return err
+			}
+		}
 		if time.Since(lastTopUp) > 6*time.Hour {
 			lastTopUp = time.Now()
 			if err := f.topUp(ctx); err != nil {
@@ -513,6 +518,11 @@ func (f *Friend) take(ctx context.Context, rows []api.Row) error {
 			break // another friend's save failed: the process stops
 		}
 		if err := f.process(ctx, row); err != nil {
+			var later errRowLater
+			if errors.As(err, &later) {
+				stop = later // a team row whose work could not be saved, or must come again
+				break
+			}
 			if api.Transient(err) || errors.Is(err, context.Canceled) || api.Code(err) == "session_invalid" {
 				stop = errRowLater{err}
 				break
@@ -540,6 +550,9 @@ func (f *Friend) take(ctx context.Context, rows []api.Row) error {
 			f.saveFailed(err)
 			return errRowLater{fmt.Errorf("save: %w", err)}
 		}
+		if f.ackLag > 0 {
+			f.saved = append(f.saved, savedQ{prev: before, q: done, at: time.Now()})
+		}
 	}
 	if err := f.ackPending(ctx); err != nil && stop == nil {
 		stop = err
@@ -563,17 +576,42 @@ func (f *Friend) halt(err error) {
 // ackPending acknowledges through the cursor if the server has not
 // answered an acknowledgement that far (a lost answer goes again).
 func (f *Friend) ackPending(ctx context.Context) error {
-	if f.st.LastQ <= f.rx.acked {
+	through := f.ackable(time.Now())
+	if through <= f.rx.acked {
 		return nil
 	}
-	if err := f.c.Ack(ctx, f.st.LastQ); err != nil {
+	if err := f.c.Ack(ctx, through); err != nil {
 		if api.Code(err) == "ack_ahead" {
 			f.halt(err)
 		}
 		return err
 	}
-	f.rx.acked = f.st.LastQ
+	f.rx.acked = through
 	return nil
+}
+
+// savedQ is one cursor save: the cursor before and after it, and when
+// (team mode's acknowledgement lag).
+type savedQ struct {
+	prev, q int64
+	at      time.Time
+}
+
+// ackable is how far the friend may acknowledge now: the saved cursor, or
+// with ackLag, the cursor before the oldest save younger than ackLag, so
+// a commit the replica may not hold yet is never acknowledged (team mode,
+// §8.2). Saves from before this process started count as old.
+func (f *Friend) ackable(now time.Time) int64 {
+	if f.ackLag <= 0 {
+		return f.st.LastQ
+	}
+	for len(f.saved) > 0 && now.Sub(f.saved[0].at) >= f.ackLag {
+		f.saved = f.saved[1:]
+	}
+	if len(f.saved) == 0 {
+		return f.st.LastQ
+	}
+	return f.saved[0].prev
 }
 
 // Heartbeat: <state dir>/<name>.heartbeat.json, rewritten every minute so

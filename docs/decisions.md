@@ -14437,3 +14437,37 @@ nothing."
   `-PlainPassport delete-*` scenes: an email account, App Review's (no email, its fixed code),
   Sign in with Apple, a slow network, offline (`PassportDeleteAccountTests`).
 
+
+## Two flaky tests: a flush that returned early, an observation that fetched twice (2026-12-09, flaky-two lane)
+
+- **`aPhoneAwayDuringTheDeleteFollowsAndCannotBringItBack`: the engine returned too early.**
+  `flushHistory()` (and `readHistory()`) returned at once when a pass was already running: it only
+  asked that pass to go round once more. The test reads the log right after its flush; when a
+  background pass (a scheduled upload, a reconnect's sync) was running, what it had just seeded
+  was still on its way. A call now asks for one more pass and waits for that pass to end (never
+  for passes asked after it); a call from a pass's own work only asks, so it never waits on
+  itself. `aFlushAskedDuringAnotherReturnsOnlyOnceItsOwnPassSent` holds the first pass on the
+  server and reads what waits the moment the second call returns: it failed on every run before
+  the fix. The test also closes the away phone (`closeForTest`, which now waits for a running
+  flush too) instead of only `setActive(false)`, which left a read it had begun running.
+- **Who could have seen it:** nobody. The only caller that awaited the flush for real is Sign
+  Out, and what it found still waiting it kept as leftovers and sent later with the pending
+  sign-out; the server keeps one copy of each record.
+- **Sign Out's 3-second bound is real now.** The task group it used waited for the flush whatever
+  the deadline (a group waits for every child, and awaiting a task's value ignores
+  cancellation); only the early return above kept it short. It now ends at the first of the flush
+  and the deadline, and the flush goes on alone (`aSignOutNeverHangsOnARunningHistoryUpload`). A
+  flush pass is bound to the session it began under (its store, keys and `sessionEpoch`), so one
+  that outlives Sign Out stops instead of writing into the next account's store or log.
+- **Open (review round 3):** a Sign Out that ends at the deadline before the pass seeded
+  `history_seed` (after a migration or a restored server) does not carry those messages in its
+  leftovers, which hold only `history_out` and `history_forget`. The same was already true on dev
+  when a pass was running at Sign Out. Fix: seal the waiting seeds into the leftovers too.
+- **`syncOutboxChangesSendsEveryChangeButNeverAnEmptyOutbox`: PlainSQLite fetched twice for one
+  commit.** The in-memory observation read its generation before it queued the fetch. A commit
+  queued in between was already in the value and still woke the loop again, so the same count
+  came twice: at the start (the favorite's add) or after the delete, which the next mark follows
+  at once. On one connection the generation is now read in the fetch's own turn of the queue: one
+  value per commit (`inMemoryACommitQueuedBeforeTheFetchGivesNoSecondValue` forces that order). A
+  pool may still repeat a value; it never loses a commit (`docs/research/own-sqlite-design.md`
+  §4). Users: none; the only consumer schedules a sync push, and a repeat asks for the same push.

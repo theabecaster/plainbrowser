@@ -192,6 +192,9 @@ targets:
         product: DesignSystem
       - package: PlainKit
         product: PerfSignposts
+      # Read Later and Add to Favorites: the App Group's share-saves inbox (Foundation only).
+      - package: PlainKit
+        product: PlainShared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.abrahamgonzalez.plainbrowser$(PLAIN_BUNDLE_SUFFIX).share

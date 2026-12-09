@@ -1,6 +1,7 @@
 import ImageIO
 import Messages
 import MessagesCore
+import PlainShared
 import UIKit
 import UniformTypeIdentifiers
 import XCTest
@@ -40,10 +41,8 @@ final class ShareSheetTests: XCTestCase {
     private final class Source: ShareSource, @unchecked Sendable {
         var result: ShareSession.State
         var sent: [(HandoffRecord.Content, [ShareTarget])] = []
-        var saved: [HandoffRecord.Content] = []
         /// Why a pick fails, by its title; a pick not named is sent.
         var failing: [String: ShareFailure] = [:]
-        var saveFails = false
         init(_ result: ShareSession.State) { self.result = result }
         func state() -> ShareSession.State { result }
         /// Held while set: the send waits (the sheet shows "Sending") until `release()`.
@@ -74,10 +73,6 @@ final class ShareSheetTests: XCTestCase {
         }
         func sendLater() { later += 1 }
         func discardKept() { discarded += 1 }
-        func saveForLater(_ content: HandoffRecord.Content) throws {
-            if saveFails { throw CocoaError(.fileWriteOutOfSpace) }
-            saved.append(content)
-        }
         /// A made-up photo for any "photo-" name: a soft gradient, as a real face's JPEG.
         func avatar(named name: String) -> Data? {
             guard name.hasPrefix("photo-") else { return nil }
@@ -97,6 +92,24 @@ final class ShareSheetTests: XCTestCase {
         }
     }
 
+    /// Read Later and Add to Favorites' records, kept here.
+    private final class Saves: ShareSaving, @unchecked Sendable {
+        private let lock = NSLock()
+        private var records: [ShareSave] = []
+        private var failing = false
+        var saved: [ShareSave] { lock.withLock { records } }
+        var fails: Bool {
+            get { lock.withLock { failing } }
+            set { lock.withLock { failing = newValue } }
+        }
+        func save(_ save: ShareSave) throws {
+            try lock.withLock {
+                if failing { throw CocoaError(.fileWriteOutOfSpace) }
+                records.append(save)
+            }
+        }
+    }
+
     private static func id(_ n: UInt8) -> ID16 { ID16(Data(repeating: n, count: 16))! }
     private static let targets = [
         ShareTarget(id: id(1), title: "Ana Morales", detail: "@ana", avatar: nil, isGroup: false),
@@ -109,6 +122,8 @@ final class ShareSheetTests: XCTestCase {
     )
 
     private var window: UIWindow?
+    /// The last sheet's saves.
+    private var saves = Saves()
 
     override func tearDown() {
         window?.isHidden = true
@@ -116,9 +131,10 @@ final class ShareSheetTests: XCTestCase {
     }
 
     /// The sheet in a window of its own, at a phone's size, loaded and laid out.
+    /// `size`, `style`, `category`: nil keeps the screen's own (a matrix row's).
     private func sheet(
-        _ state: ShareSession.State, input: HandoffRecord.Content = link, size: CGSize = CGSize(width: 393, height: 640),
-        style: UIUserInterfaceStyle = .light, category: UIContentSizeCategory = .large
+        _ state: ShareSession.State, input: HandoffRecord.Content = link, size: CGSize? = CGSize(width: 393, height: 640),
+        style: UIUserInterfaceStyle? = .light, category: UIContentSizeCategory? = .large
     ) async throws -> (ShareViewController, Source) {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         // The host app opens with its search field focused: its keyboard would sit under the sheet.
@@ -126,12 +142,14 @@ final class ShareSheetTests: XCTestCase {
         let source = Source(state)
         let controller = ShareViewController()
         controller.source = source
+        saves = Saves()
+        controller.saves = saves
         controller.input = input
         controller.close = { _ in }
         let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(origin: .zero, size: size)
-        window.overrideUserInterfaceStyle = style
-        window.traitOverrides.preferredContentSizeCategory = category
+        window.frame = size.map { CGRect(origin: .zero, size: $0) } ?? scene.coordinateSpace.bounds
+        if let style { window.overrideUserInterfaceStyle = style }
+        if let category { window.traitOverrides.preferredContentSizeCategory = category }
         window.rootViewController = controller
         window.windowLevel = .alert
         window.isHidden = false
@@ -340,27 +358,96 @@ final class ShareSheetTests: XCTestCase {
         XCTAssertLessThanOrEqual(text.unicodeScalars.count, MessagesRules.maxTextScalars)
     }
 
-    func testSignedOutOffersSaveForLaterOnly() async throws {
+    /// Signed out: the link, Read Later and Add to Favorites, and why there is no one to send to.
+    /// No search field, no faces, no Send.
+    func testSignedOutOffersReadLaterAndFavorites() async throws {
         let (sheet, _) = try await sheet(.signedOut)
-        XCTAssertTrue(sheet.grid.isHidden && sheet.sendButton.isHidden)
-        XCTAssertFalse(sheet.status.isHidden)
+        assertSavesOnly(sheet, hint: ShareViewController.signedOutLine)
+        XCTAssertEqual(sheet.readLaterButton.configuration?.title, "Read Later")
+        XCTAssertEqual(sheet.favoriteButton.configuration?.title, "Add to Favorites")
+        XCTAssertTrue(sheet.readLaterButton.isEnabled && sheet.favoriteButton.isEnabled)
         XCTAssertFalse(sheet.cancelButton.isHidden)
         capture("share-signed-out")
     }
 
-    func testAFailedSaveForLaterSaysSoAndOffersItAgain() async throws {
-        let (sheet, source) = try await sheet(.signedOut)
-        source.saveFails = true
-        sheet.saveForLater()
+    /// Read Later writes one record with the page's address and title, says where it went, and
+    /// closes on its own.
+    func testReadLaterSavesTheLinkAndSaysWhere() async throws {
+        let (sheet, _) = try await sheet(.signedOut)
+        var closed: Bool?
+        sheet.close = { closed = $0 }
+        sheet.readLaterButton.sendActions(for: .primaryActionTriggered)
+        sheet.favoriteButton.sendActions(for: .primaryActionTriggered) // a second tap while the first is written saves nothing more
         await sheet.sendTask?.value
-        XCTAssertTrue(sheet.saveFailed)
-        XCTAssertFalse(sheet.status.isHidden && sheet.cancelButton.isHidden)
+        XCTAssertEqual(saves.saved.map(\.place), [.readingList])
+        XCTAssertEqual(saves.saved.first?.url, Self.link.url)
+        XCTAssertEqual(saves.saved.first?.title, "The long way home")
+        XCTAssertEqual(sheet.status.text, "Added to Reading List")
+        XCTAssertTrue(sheet.grid.isHidden && sheet.cancelButton.isHidden)
+        try await Task.sleep(for: .milliseconds(350))
+        window?.layoutIfNeeded()
+        capture("share-saved")
+        XCTAssertNil(closed, "the line is seen before the sheet goes")
+        try await Task.sleep(for: .milliseconds(ShareChoices.savedHoldMs))
+        XCTAssertEqual(closed, true)
+    }
+
+    /// Signed in: the two sit under the link, above the faces. A pick turns them off (keeping the
+    /// page closes the sheet, which would drop the pick); with nobody picked they work.
+    func testSignedInOffersBothAboveTheFaces() async throws {
+        let (sheet, _) = try await sheet(.ready(Self.targets))
+        XCTAssertFalse(sheet.savesRow.isHidden)
+        XCTAssertTrue(sheet.hint.isHidden, "there is someone to send to: nothing to explain")
+        XCTAssertFalse(sheet.search.superview?.isHidden ?? true)
+        sheet.pick(0)
+        XCTAssertFalse(sheet.readLaterButton.isEnabled || sheet.favoriteButton.isEnabled)
+        sheet.favoriteButton.sendActions(for: .primaryActionTriggered)
+        await sheet.sendTask?.value
+        XCTAssertTrue(saves.saved.isEmpty)
+        sheet.pick(0)
+        XCTAssertTrue(sheet.readLaterButton.isEnabled && sheet.favoriteButton.isEnabled)
+        sheet.favoriteButton.sendActions(for: .primaryActionTriggered)
+        await sheet.sendTask?.value
+        XCTAssertEqual(saves.saved.map(\.place), [.favorites])
+        XCTAssertEqual(sheet.status.text, "Added to Favorites")
+    }
+
+    /// Shared text has nowhere to be kept: signed out, the line alone, and no dead buttons.
+    func testSharedTextSignedOutSaysWhatSendingNeeds() async throws {
+        let (sheet, _) = try await sheet(.signedOut, input: .init(url: nil, text: "Saturday, 10 am?"))
+        XCTAssertTrue(sheet.grid.isHidden && sheet.sendButton.isHidden)
+        XCTAssertEqual(sheet.status.text, ShareViewController.signedOutLine)
+        XCTAssertNil(sheet.status.actionTitle)
+    }
+
+    func testAFailedSaveSaysSoAndOffersItAgain() async throws {
+        let (sheet, _) = try await sheet(.signedOut)
+        var closed: Bool?
+        sheet.close = { closed = $0 }
+        saves.fails = true
+        sheet.readLaterButton.sendActions(for: .primaryActionTriggered)
+        await sheet.sendTask?.value
+        XCTAssertEqual(sheet.notice.label.text, ShareViewController.notSavedLine)
+        XCTAssertFalse(sheet.notice.isHidden || sheet.cancelButton.isHidden)
+        XCTAssertTrue(sheet.readLaterButton.isEnabled && sheet.favoriteButton.isEnabled)
+        XCTAssertNil(closed)
         window?.layoutIfNeeded()
         capture("share-save-failed")
-        source.saveFails = false
-        sheet.saveForLater()
+        saves.fails = false
+        sheet.readLaterButton.sendActions(for: .primaryActionTriggered)
         await sheet.sendTask?.value
-        XCTAssertEqual(source.saved.count, 1)
+        XCTAssertEqual(saves.saved.count, 1)
+        XCTAssertEqual(sheet.status.text, "Added to Reading List")
+    }
+
+    /// The link and its two choices, with `hint` under them; nothing of the picker.
+    private func assertSavesOnly(_ sheet: ShareViewController, hint: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertFalse(sheet.grid.isHidden, "the link and its choices", file: file, line: line)
+        XCTAssertFalse(sheet.savesRow.isHidden, file: file, line: line)
+        XCTAssertEqual(sheet.hint.isHidden ? nil : sheet.hint.text, hint, file: file, line: line)
+        XCTAssertEqual(sheet.grid.numberOfItems(inSection: ShareViewController.targetsSection), 0, "no faces", file: file, line: line)
+        XCTAssertTrue(sheet.search.superview?.isHidden ?? false, "no search field", file: file, line: line)
+        XCTAssertTrue(sheet.sendButton.isHidden && sheet.composer.isHidden && sheet.status.isHidden, file: file, line: line)
     }
 
     func testASignOutDuringSendShowsSignedOut() async throws {
@@ -369,32 +456,30 @@ final class ShareSheetTests: XCTestCase {
         sheet.pick(0)
         sheet.send()
         await sheet.sendTask?.value
-        XCTAssertTrue(sheet.grid.isHidden && sheet.sendButton.isHidden)
-        XCTAssertFalse(sheet.status.isHidden)
+        assertSavesOnly(sheet, hint: ShareViewController.signedOutLine)
         XCTAssertTrue(sheet.notice.isHidden)
     }
 
-    /// The server ended the session: nothing to send to, "sign in again", and Save for Later
-    /// keeps what was shared for Plain.
-    func testASessionThatEndedSaysSignInAgainAndOffersSaveForLater() async throws {
-        let (sheet, source) = try await sheet(.ended(.signInAgain))
-        XCTAssertTrue(sheet.grid.isHidden && sheet.sendButton.isHidden)
-        XCTAssertEqual(sheet.status.text, ShareViewController.signInAgain)
-        XCTAssertEqual(sheet.status.actionTitle, "Save for Later")
+    /// The server ended the session: nothing to send to, "sign in again"; the page can still be
+    /// kept.
+    func testASessionThatEndedSaysSignInAgainAndStillSaves() async throws {
+        let (sheet, _) = try await sheet(.ended(.signInAgain))
+        assertSavesOnly(sheet, hint: ShareViewController.signInAgain)
         capture("share-sign-in-again")
-        sheet.saveForLater()
+        sheet.readLaterButton.sendActions(for: .primaryActionTriggered)
         await sheet.sendTask?.value
-        XCTAssertEqual(source.saved.count, 1)
+        XCTAssertEqual(saves.saved.count, 1)
     }
 
-    /// A banned account: one line, nothing to tap but Cancel.
-    func testABannedAccountSaysSoAndOffersNothing() async throws {
+    /// A banned account: one line about Messages; keeping the page is not Messages, so it works.
+    func testABannedAccountSaysSoAndStillSaves() async throws {
         let (sheet, _) = try await sheet(.ended(.banned))
-        XCTAssertTrue(sheet.grid.isHidden && sheet.sendButton.isHidden)
-        XCTAssertEqual(sheet.status.text, ShareSession.bannedLine)
-        XCTAssertNil(sheet.status.actionTitle)
+        assertSavesOnly(sheet, hint: ShareSession.bannedLine)
         XCTAssertFalse(sheet.cancelButton.isHidden)
         capture("share-banned")
+        let (text, _) = try await sheet(.ended(.banned), input: .init(url: nil, text: "hi"))
+        XCTAssertEqual(text.status.text, ShareSession.bannedLine)
+        XCTAssertNil(text.status.actionTitle)
     }
 
     /// The server refuses the session during a send: the sheet shows the end it read again, once.
@@ -405,8 +490,7 @@ final class ShareSheetTests: XCTestCase {
         sheet.pick(0)
         sheet.send()
         await sheet.sendTask?.value
-        XCTAssertTrue(sheet.grid.isHidden && sheet.sendButton.isHidden)
-        XCTAssertEqual(sheet.status.text, ShareViewController.signInAgain)
+        assertSavesOnly(sheet, hint: ShareViewController.signInAgain)
         XCTAssertTrue(sheet.notice.isHidden)
     }
 
@@ -417,9 +501,7 @@ final class ShareSheetTests: XCTestCase {
         sheet.pick(0)
         sheet.send()
         await sheet.sendTask?.value
-        XCTAssertTrue(sheet.grid.isHidden && sheet.sendButton.isHidden)
-        XCTAssertEqual(sheet.status.text, ShareSession.bannedLine)
-        XCTAssertNil(sheet.status.actionTitle)
+        assertSavesOnly(sheet, hint: ShareSession.bannedLine)
     }
 
     func testAPartialSendNamesTheFailedChatAndKeepsItPicked() async throws {
@@ -487,20 +569,32 @@ final class ShareSheetTests: XCTestCase {
         sheet.pick(0)
         sheet.send()
         await sheet.sendTask?.value
-        XCTAssertTrue(sheet.grid.isHidden)
-        XCTAssertFalse(sheet.status.isHidden || sheet.cancelButton.isHidden)
+        // The line above the link says it; the page can still be kept.
+        XCTAssertFalse(sheet.notice.isHidden || sheet.cancelButton.isHidden)
+        XCTAssertTrue(sheet.hint.isHidden, "one line about it, not two")
+        XCTAssertFalse(sheet.savesRow.isHidden)
+        XCTAssertEqual(sheet.grid.numberOfItems(inSection: ShareViewController.targetsSection), 0)
         window?.layoutIfNeeded()
         capture("share-only-chat-gone")
+        // Shared text: the failure is the whole story.
+        let (text, textSource) = try await self.sheet(.ready([Self.targets[0]]), input: .init(url: nil, text: "hi"))
+        textSource.failing = ["Ana Morales": .conversationGone]
+        text.pick(0)
+        text.send()
+        await text.sendTask?.value
+        XCTAssertTrue(text.grid.isHidden)
+        XCTAssertFalse(text.status.isHidden || text.cancelButton.isHidden)
     }
 
     func testNoConversationsAndNothingToSendSayWhy() async throws {
         let (empty, _) = try await sheet(.ready([]))
-        XCTAssertTrue(empty.grid.isHidden && empty.sendButton.isHidden)
-        XCTAssertFalse(empty.status.isHidden)
         // Never "No conversations yet" to someone who may have friends (TestFlight 2612070846):
         // the list comes from Plain, so the line says to open it.
-        XCTAssertEqual(empty.status.text, ShareViewController.noOneYet)
+        assertSavesOnly(empty, hint: ShareViewController.noOneYet)
         capture("share-no-conversations")
+        let (text, _) = try await sheet(.ready([]), input: .init(url: nil, text: "hi"))
+        XCTAssertTrue(text.grid.isHidden && text.sendButton.isHidden)
+        XCTAssertEqual(text.status.text, ShareViewController.noOneYet)
         let (nothing, _) = try await sheet(.ready(Self.targets), input: .init(url: nil, text: nil))
         XCTAssertTrue(nothing.grid.isHidden && nothing.sendButton.isHidden)
     }
@@ -746,6 +840,41 @@ final class ShareSheetTests: XCTestCase {
             window?.layoutIfNeeded()
             capture("grid-\(name)-empty")
         }
+    }
+
+    /// Read Later and Add to Favorites on the matrix's rows (scripts/matrix.sh
+    /// `-only-testing:PlainTests/ShareSheetTests/testCaptureSaves`): the sheet at the screen's own
+    /// size, text size and appearance, signed in, signed out, and the saved line.
+    func testCaptureSaves() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let (signedIn, _) = try await sheet(.ready(Self.crowd), size: nil, style: nil, category: nil)
+        try await Task.sleep(for: .milliseconds(400))
+        window?.layoutIfNeeded()
+        capture("saves-signed-in")
+        signedIn.pick(0)
+        try await Task.sleep(for: .milliseconds(600))
+        window?.layoutIfNeeded()
+        capture("saves-signed-in-picked")
+        _ = try await sheet(.signedOut, size: nil, style: nil, category: nil)
+        try await Task.sleep(for: .milliseconds(300))
+        window?.layoutIfNeeded()
+        capture("saves-signed-out")
+        _ = try await sheet(.ended(.signInAgain), size: nil, style: nil, category: nil)
+        window?.layoutIfNeeded()
+        capture("saves-sign-in-again")
+        let (saving, _) = try await sheet(.signedOut, size: nil, style: nil, category: nil)
+        saving.readLaterButton.sendActions(for: .primaryActionTriggered)
+        await saving.sendTask?.value
+        try await Task.sleep(for: .milliseconds(450))
+        window?.layoutIfNeeded()
+        capture("saves-saved")
+        let (failing, _) = try await sheet(.signedOut, size: nil, style: nil, category: nil)
+        saves.fails = true
+        failing.readLaterButton.sendActions(for: .primaryActionTriggered)
+        await failing.sendTask?.value
+        try await Task.sleep(for: .milliseconds(300))
+        window?.layoutIfNeeded()
+        capture("saves-failed")
     }
 }
 

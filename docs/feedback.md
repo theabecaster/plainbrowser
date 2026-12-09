@@ -4,6 +4,19 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Large Content Viewer on the bar (2026-12-09):** built on branch `shell-fixes`, for the next
+  TestFlight once merged. From the feature gap audit, section 2: at the accessibility text sizes a
+  long press on any glyph in the bars and the address pill (Back, Forward, Messages, Tabs, New
+  Tab, More, the sidebar toggle, Reload or Stop, Page Appearance, Site Comments, Copy Link,
+  Dictate, Browse) and the side pane's close and expand shows it large with its name. Lifting on
+  it acts as a tap; sliding off cancels. Back, Forward, Tabs, New Tab and Reload still open their
+  menus if the hold goes on. A card's close button keeps opening the card's menu, which has
+  Close Tab. docs/decisions.md, "Large Content Viewer".
+- **Add to Home Screen (2026-12-09):** built on branch `shell-fixes`, for the next TestFlight once
+  merged. From the feature gap audit, row 3: the share sheet of a page offers it, as in Safari and
+  Chrome, with the page's title and the site's icon. iOS opens the icon as a web app of its own
+  (its default) or in the default browser. Not in private tabs. docs/decisions.md, "Add to Home
+  Screen".
 - **Sharing to Plain signed out lost the page; it could not keep pages (2026-12-09):** built on
   branch `share-saves`, for the next TestFlight once merged. From the feature gap audit: signed
   out, "Plain" in another app's share sheet offered Save for Later, which nothing ever read. Now
@@ -75,6 +88,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Done
 
+- **Default page zoom for all sites (2026-12-09, branch `shell-fixes`):** left as it is (feature
+  gap audit, row 7). A site starts at 100% and keeps the zoom you set for it. Following the
+  phone's text size would zoom the whole layout, so pages at the accessibility sizes would run off
+  the side, and pages that already follow the text size would grow twice. Why, with captures:
+  docs/decisions.md, "Default page zoom".
 - **The swipe up into the switcher "feels like an Android app" (2026-12-08):** fixed in
   TestFlight 2612082318 (branch `tab-gallery-feel`). Owner, on the Duo: "animation of the cards when I
   swipe up to go the switcher still isn't smooth, I'd describe feeling like an Android app, it

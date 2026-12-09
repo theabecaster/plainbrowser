@@ -114,6 +114,9 @@ final class SidePaneController: UIViewController {
         closeButton.maximumContentSizeCategory = .extraExtraExtraLarge
         expandButton.maximumContentSizeCategory = .extraExtraExtraLarge
         closeButton.accessibilityLabel = String(localized: "Hide Side Pane")
+        // Large on a long press at those sizes (the expand button's face: `setExpandLook`).
+        LargeContent.show(closeButton, title: String(localized: "Hide Side Pane"), image: UIImage(systemName: "xmark"))
+        LargeContent.show(expandButton, title: nil, image: nil)
         closeButton.accessibilityIdentifier = "sidePane.close"
         Pointer.highlight(closeButton, .circle)
         closeButton.addAction(UIAction { [weak self] _ in self?.browser?.closeSidePane(animated: true) }, for: .primaryActionTriggered)
@@ -261,6 +264,7 @@ final class SidePaneController: UIViewController {
         let image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(weight: .semibold))
         expandButton.setImage(image, for: .normal)
         expandButton.accessibilityLabel = takesOver ? String(localized: "Show Page") : String(localized: "Full Width")
+        LargeContent.set(expandButton, title: expandButton.accessibilityLabel, image: UIImage(systemName: symbol))
     }
 
     /// The header sits this far from the column's top: clear of the status items and level with

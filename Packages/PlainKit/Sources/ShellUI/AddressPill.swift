@@ -48,8 +48,9 @@ final class AddressPill: UIView {
         button.frame = CGRect(x: 0, y: 0, width: Metrics.tapTarget, height: Metrics.tapTarget)
         button.accessibilityLabel = String(localized: "Copy Link")
         button.accessibilityIdentifier = "field.copy"
-        // Inside its 44 pt target at the accessibility sizes too.
+        // Inside its 44 pt target at the accessibility sizes too, and large on a long press there.
         button.maximumContentSizeCategory = .extraExtraExtraLarge
+        LargeContent.show(button, title: String(localized: "Copy Link"), image: UIImage(systemName: "link"))
         button.addAction(UIAction { [weak self] _ in self?.copyTapped() }, for: .touchUpInside)
         return button
     }()
@@ -107,6 +108,8 @@ final class AddressPill: UIView {
         button.translatesAutoresizingMaskIntoConstraints = false
         button.accessibilityIdentifier = "pill.pageAppearance"
         button.accessibilityLabel = String(localized: "Page Appearance")
+        // The glyph changes with the page (`setPageAppearance`), which sets the viewer's image.
+        LargeContent.show(button, title: String(localized: "Page Appearance"), image: nil)
         button.showsMenuAsPrimaryAction = true
         // Dark, Light, Off in that order wherever the menu opens (above the pill it would flip).
         button.preferredMenuElementOrder = .fixed
@@ -696,6 +699,7 @@ final class AddressPill: UIView {
         let selected = messagesFace == .selected
         let color: UIColor = selected ? (isPrivateTint ? Palette.privateAccent : Palette.accentOnGlass) : reloadTint
         button.configuration?.image = UIImage(glyph: selected ? .messagesShown : .messages)
+        LargeContent.set(button, title: String(localized: "Messages"), image: button.configuration?.image)
         button.configuration?.baseForegroundColor = color
         button.configuration?.imageColorTransformer = isPrivateTint || selected ? UIConfigurationColorTransformer { _ in color } : nil
     }
@@ -707,9 +711,8 @@ final class AddressPill: UIView {
         button.translatesAutoresizingMaskIntoConstraints = false
         button.accessibilityLabel = label
         button.accessibilityIdentifier = identifier
-        button.largeContentTitle = label
-        button.showsLargeContentViewer = true
-        button.addInteraction(UILargeContentViewerInteraction())
+        // The glyph's image is set with its face (`applyMessagesLook`, `makeCommentsButton`).
+        LargeContent.show(button, title: label, image: button.configuration?.image)
         button.addAction(UIAction { _ in action() }, for: .primaryActionTriggered)
         Pointer.highlight(button, .circle)
         button.alpha = 0
@@ -778,6 +781,7 @@ final class AddressPill: UIView {
             case .off: "circle.slash"
             }
             darkPagesButton.configuration?.image = UIImage(systemName: symbol)
+            LargeContent.set(darkPagesButton, title: String(localized: "Page Appearance"), image: UIImage(systemName: symbol))
             applyPageAppearanceTint(appearance)
             let scope = isOwn ? String(localized: "this site") : String(localized: "all sites")
             darkPagesButton.accessibilityValue = "\(Self.title(appearance)), \(scope)"
@@ -1605,6 +1609,7 @@ final class AddressPill: UIView {
             let reload = face == .reload
             button.configuration?.image = UIImage(systemName: reload ? "arrow.clockwise" : "xmark")
             button.accessibilityLabel = reload ? String(localized: "Reload") : String(localized: "Stop")
+            LargeContent.set(button, title: button.accessibilityLabel, image: button.configuration?.image)
             button.accessibilityIdentifier = reload ? "pill.reload" : "pill.stop"
             // Reload Without Cache: the long press's menu, and VoiceOver's action.
             button.menu = reload ? reloadMenu : nil
@@ -1691,6 +1696,8 @@ final class AddressPill: UIView {
         button.configurationUpdateHandler = { [weak self] button in self?.applyReloadTint(button) }
         // Inside its 44 pt target at the accessibility sizes too, as the field's options.
         button.maximumContentSizeCategory = .extraExtraExtraLarge
+        // Large on a long press at those sizes; the name and glyph follow the face (`setReload`).
+        LargeContent.show(button, title: nil, image: nil)
         button.showsMenuAsPrimaryAction = false
         button.translatesAutoresizingMaskIntoConstraints = false
         button.addAction(UIAction { [weak self] _ in self?.reloadTapped() }, for: .primaryActionTriggered)
@@ -1836,6 +1843,7 @@ final class AddressPill: UIView {
         case .options(let mic, let browse, let armed):
             setGlyph(micButton, "mic", tint: Palette.textSecondary)
             micButton.accessibilityLabel = String(localized: "Dictate")
+            LargeContent.set(micButton, title: micButton.accessibilityLabel, image: micButton.configuration?.image)
             setGlyph(browseButton, "binoculars", tint: armed ? Palette.accentOnGlass : Palette.textSecondary)
             browseButton.accessibilityValue = armed ? String(localized: "On") : nil
             layOutOptions([mic ? micButton : nil, browse ? browseButton : nil].compactMap { $0 })
@@ -1846,6 +1854,7 @@ final class AddressPill: UIView {
         case .dictating:
             setGlyph(micButton, "mic.fill", tint: Palette.accentOnGlass)
             micButton.accessibilityLabel = String(localized: "Stop Dictation")
+            LargeContent.set(micButton, title: micButton.accessibilityLabel, image: micButton.configuration?.image)
             layOutOptions([micButton])
             show(rightView: optionsView)
         }
@@ -1890,6 +1899,7 @@ final class AddressPill: UIView {
         button.accessibilityLabel = label
         button.accessibilityIdentifier = identifier
         button.maximumContentSizeCategory = .extraExtraExtraLarge
+        LargeContent.show(button, title: label, image: configuration.image)
         button.addAction(UIAction { _ in action() }, for: .touchUpInside)
         return button
     }
@@ -1915,6 +1925,7 @@ final class AddressPill: UIView {
     private func setCopyGlyph(copied: Bool) {
         copyButton.configuration?.image = UIImage(systemName: copied ? "checkmark" : "link")
         copyButton.accessibilityLabel = copied ? String(localized: "Copied") : String(localized: "Copy Link")
+        LargeContent.set(copyButton, title: copyButton.accessibilityLabel, image: copyButton.configuration?.image)
     }
 
     /// Hides the field's caret while the sheet grows (`true`), and shows it once it is at rest
@@ -1941,10 +1952,12 @@ final class AddressPill: UIView {
            reloadButton.bounds.contains(gestureRecognizer.location(in: reloadButton)) {
             return false
         }
-        // The Messages and Site Comments glyphs' taps are their own too.
-        for glyph in [messagesButton, commentsButton] {
+        // The Messages, Site Comments and Page Appearance glyphs' taps are their own too, and so
+        // is a hold there: at the accessibility sizes it shows the glyph in the large content
+        // viewer, never the page sheet under it.
+        for glyph in [messagesButton, commentsButton, darkPagesButton] {
             if gestureRecognizer.view === self, gestureRecognizer is UITapGestureRecognizer || gestureRecognizer is UILongPressGestureRecognizer,
-               let glyph, glyph.isUserInteractionEnabled, glyph.bounds.contains(gestureRecognizer.location(in: glyph)) {
+               let glyph, !glyph.isHidden, glyph.isUserInteractionEnabled, glyph.bounds.contains(gestureRecognizer.location(in: glyph)) {
                 return false
             }
         }

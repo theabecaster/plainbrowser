@@ -479,7 +479,7 @@ struct PasswordStoreTests {
         for await _ in asking { break }
         caller.cancel()
         canAnswer.yield()
-        #expect(throws: PasswordStoreError.self) { try await caller.value }
+        await #expect(throws: PasswordStoreError.self) { try await caller.value }
         face.set(answer: .success(()))
         #expect(await failure { try await store.allLogins(using: earlier) } == .locked)
     }
@@ -490,7 +490,7 @@ struct PasswordStoreTests {
             withUnsafeCurrentTask { $0?.cancel() }
             return try await store.unlock(.manage, reason: "test")
         }
-        #expect(throws: PasswordStoreError.cancelled) { try await caller.value }
+        await #expect(throws: PasswordStoreError.cancelled) { try await caller.value }
         #expect(face.asks.isEmpty)
     }
 

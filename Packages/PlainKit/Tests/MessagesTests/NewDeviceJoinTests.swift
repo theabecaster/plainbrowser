@@ -61,6 +61,9 @@ struct NewDeviceJoinTests {
     @Test func aForgedAnswerNeverSetsUpAndAFreshCodeShows() async throws {
         let server = FakeServer()
         let (old, new) = try await twoPhones(server)
+        // The old phone's stream hears the join end as failed.
+        await old.engine.setActive(true)
+        try await eventually("the stream") { await old.probe.connection == .connected }
         await new.engine.startJoinCode(isPad: false)
         let text = try await shownCode(new)
         await server.forgeJoinBlob()

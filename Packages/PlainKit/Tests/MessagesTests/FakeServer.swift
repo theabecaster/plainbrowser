@@ -86,7 +86,11 @@ actor FakeServer: MessagesTransport {
         var enc: String?
         var blob: String?
         var expires: UInt64
+        /// Order of registration (the Go server answers the newest answered join).
+        var created = 0
     }
+
+    private var joinCounter = 0
 
     private(set) var joins: [String: Join] = [:]
     private(set) var supportsJoins: Set<ID16> = []
@@ -690,11 +694,14 @@ actor FakeServer: MessagesTransport {
             else { return error(400, "malformed") }
             let mine = joins.filter { $0.value.session == auth }.sorted { $0.value.expires < $1.value.expires }
             if mine.count >= 2 { joins[mine[0].key] = nil }
-            joins[id] = Join(name: session.name, session: auth, kind: kind, commit: commit, expires: nowMs() + 600_000)
+            joinCounter += 1
+            joins[id] = Join(name: session.name, session: auth, kind: kind, commit: commit, expires: nowMs() + 600_000, created: joinCounter)
             publish("join", ["join_id": id, "kind": kind, "expires_in_s": 600], to: me.devices.keys)
             return (201, ["expires_in_s": 600])
         case ("GET", "account") where path == "/v1/account/joins/mine/blob":
-            guard let (id, j) = joins.first(where: { $0.value.session == auth && $0.value.blob != nil && $0.value.expires > nowMs() })
+            guard session.device == nil else { return error(403, "forbidden") }
+            guard let (id, j) = joins.filter({ $0.value.session == auth && $0.value.blob != nil && $0.value.expires > nowMs() })
+                .max(by: { $0.value.created < $1.value.created })
             else { return (204, nil) }
             var blob = j.blob!
             if forgesJoinBlob {
@@ -711,7 +718,7 @@ actor FakeServer: MessagesTransport {
         case ("GET", "account") where parts.count == 4 && parts[2] == "joins":
             guard session.device != nil else { return error(403, "device_required") }
             guard let j = joins[parts[3]], j.name == session.name, j.blob == nil, j.expires > nowMs() else { return error(404, "not_found") }
-            return (200, ["kind": j.kind, "commit": j.commit, "at_cap": me.devices.count >= 5])
+            return (200, ["kind": j.kind, "commit": j.commit, "at_cap": me.devices.keys.filter { !signedOut.contains($0) }.count >= 5])
         case ("PUT", "account") where parts.count == 4 && parts[2] == "joins":
             guard session.device != nil else { return error(403, "device_required") }
             guard let j = joins[parts[3]], j.name == session.name, j.expires > nowMs() else { return error(404, "not_found") }

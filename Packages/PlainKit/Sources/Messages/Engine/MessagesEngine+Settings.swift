@@ -44,7 +44,7 @@ extension MessagesEngine {
     /// The keys this device opens and seals the account's data with: its account key, while it is
     /// the key of the account's list as this device pinned it.
     func accountDataKeys() -> AccountData.Keys? {
-        guard let own, let key = (try? config.secrets.accountKey(own.account)).flatMap({ $0 }) else { return nil }
+        guard let own, let key = ownAccountKey(own.account) else { return nil }
         if let pinned = trust[own.account]?.head.list.accountKey, pinned != key.publicKey { return nil }
         if let cached = dataKeys, cached.account == own.account, cached.keyID == AccountData.keyID(accountKey: key.publicKey) { return cached }
         let keys = AccountData.Keys(key, account: own.account)

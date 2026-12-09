@@ -415,6 +415,17 @@ extension MessagesEngine {
         if let local, let serverHead, local.key.publicKey == serverHead.list.accountKey,
            accountKey?.publicKey != serverHead.list.accountKey
         {
+            // A key a scan brought signs only a list that is the one sealed with it or chains
+            // from it: a server replaying an older list, or one it made up, is refused.
+            if local.provenance == .joined {
+                guard serverHead.isSignedByOwnKey, let version = session.joinCheckpointVersion,
+                      let hash = session.joinCheckpointHash.flatMap(Hex.decode).flatMap(Bytes32.init)
+                else { throw MessagesError.server(code: "join_checkpoint") }
+                try await verifyJoinCheckpoint(
+                    account: account, key: local.key.publicKey, checkpoint: .init(version: version, listHash: hash), token: token
+                )
+                try stillCurrent(epoch, token)
+            }
             accountKey = local.key
         }
         let pendingKey = try config.secrets.read(.pendingAccountKey(account)).map { try AccountKey(seed: $0) }
@@ -474,6 +485,11 @@ extension MessagesEngine {
                 // the old list are signed out and told why (auth §7.6).
                 let newKey = pendingKey ?? AccountKey()
                 try config.secrets.write(.pendingAccountKey(account), newKey.signing.seed)
+                // This device's own copy, with the key it replaces, before anything is sent: a
+                // lost answer, a crash or a late iCloud copy of the old key never leaves the new
+                // key only in iCloud Keychain (key-recovery-design §7.3). Unused until the server
+                // takes it (enrollment uses a local key only when it signs the server's list).
+                try config.secrets.storeMade(newKey, replacing: serverHead.list.accountKey, account: account)
                 let list = try DeviceListBuilder.replacement(
                     after: serverHead, newAccountKey: newKey.publicKey, newDevice: (deviceID, key.publicKey), nowMs: now
                 )
@@ -494,7 +510,6 @@ extension MessagesEngine {
                 // keeps its own copy too, with the key it replaced (§7.3): a late copy of that key
                 // in iCloud Keychain is written over again, and a joined key is forgotten.
                 try promoteAccountKey(newKey, account: account)
-                try? config.secrets.storeMade(newKey, replacing: serverHead.list.accountKey, account: account)
                 accountKey = newKey
             }
         } else {
@@ -1220,7 +1235,7 @@ extension MessagesEngine {
     /// try (sent, or refused for good); false when an answer was missing, with what went taken
     /// off `left`.
     func flushLeftovers(_ left: inout SignOutLeftovers, token: String) async -> Bool {
-        guard let account = ID16(uuidString: left.account), let key = (try? config.secrets.accountKey(account)).flatMap({ $0 }) else { return true }
+        guard let account = ID16(uuidString: left.account), let key = ownAccountKey(account) else { return true }
         let keys = AccountData.Keys(key, account: account)
         func later(_ error: APIError) -> Bool { error.isUnknownOutcome || error.status == 429 }
         while !left.forget.isEmpty {
@@ -1362,7 +1377,7 @@ extension MessagesEngine {
     /// account key and is not the only device (a list is never empty). Best effort: offline,
     /// the entry stays and the account's next enrollment drops it as signed out.
     private func removeOwnDevice(_ removal: DeviceRemoval) async {
-        guard let key = try? config.secrets.accountKey(removal.account) else { return }
+        guard let key = ownAccountKey(removal.account) else { return }
         do {
             let answer: Wire.DevicesResponse = try await api.call(
                 "GET", "/v1/accounts/\(removal.account.uuidString)/devices", token: removal.token

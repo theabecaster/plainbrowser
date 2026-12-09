@@ -105,9 +105,9 @@ all of this. One that misses is not shipped as a lesser tier: those phones or pe
 ├────────────────────────────────────────┤     once layer 2 is on for this person)
 │  ┌──────────────────────────────────┐  │
 │  │ Hi, I'm Abraham. I made Plain.   │  │  ← the welcome: Abraham's own words,
-│  │ Questions about Plain get an     │  │    so it carries his name
-│  │ answer here right away. Anything │  │
-│  │ you send me, I read myself.      │  │
+│  │ Ask anything here and you'll get │  │    so it carries his name
+│  │ an automatic answer right away.  │  │
+│  │ To reach me, tap Send to Abraham.│  │
 │  └──────────────────────────────────┘  │
 │   Abraham                              │
 │                                        │
@@ -145,12 +145,12 @@ all of this. One that misses is not shipped as a lesser tier: those phones or pe
 
 ### 2.2 The welcome (owner picks one; recommended first)
 
-1. "Hi, I'm Abraham. I made Plain. Questions about Plain get an answer here right away. Anything
-   you send me, I read myself."
-2. "Hi, I'm Abraham, I made Plain. Ask here and you'll get an answer straight away. If something's
-   broken, send it to me: I read every one."
-3. "Welcome to Plain. I'm Abraham, I made it. Ask anything here; answers are automatic, and what
-   you send me, I read."
+1. "Hi, I'm Abraham. I made Plain. Ask anything here and you'll get an automatic answer right
+   away. To reach me, tap Send to Abraham."
+2. "Hi, I'm Abraham, I made Plain. Questions here get an automatic answer. If something's broken,
+   tap Send to Abraham and I'll read it myself."
+3. "Welcome to Plain. I'm Abraham, I made it. Answers here are automatic; what you send to me
+   with Send to Abraham, I read."
 
 One message, no emoji, no tour. Each says, in his voice, that answers come by themselves and that
 he reads what is *sent* to him, so nobody thinks every question reaches him (review round 1: "Ask
@@ -221,8 +221,9 @@ of the design serves these; the rest was cut. Each is answered by one article (l
 
 Bug stories (§9):
 
-- **"The page goes blank when I rotate my phone."** → "Sorry about that. Every site, or one?" →
-  "every site" → the report card with what goes, Send to Abraham. *One tap.*
+- **"The page goes blank when I rotate my phone."** → "Sorry about that." and the report card with
+  their words filled in, Send to Abraham. *One tap.* (In layer 2 it may first ask "Every site, or
+  one?", once.)
 - **"I think this is a bug? The share sheet shows nobody."** → the how-it-works answer first ("It
   lists people you have a chat with.") with "Still wrong? Send it to Abraham."
 - **"Tell Abraham the share sheet is slow."** → the report card at once.
@@ -348,11 +349,16 @@ The fallback is whichever of the first two passes second.
 ### 4.5 Layer 2 design (after v1)
 
 - **On the phone first:** the danger phrases, "tell Abraham" and small talk are handled by layer 1
-  on the phone and never go to the provider. Only a question goes.
+  on the phone and never go to the provider. Everything else the person writes after saying yes
+  goes as a question, including a description of a problem: that is what the consent card says.
+  The report card itself (subject, words, version line) is always built on the phone and goes
+  only to Abraham; a model never drafts it.
 - **Path:** the app sends a typed `team_q` body (§9.7), end-to-end encrypted to Plain Team, with
-  the build, the provider id the person agreed to, and the text (500 characters at most). The bot
-  runs its own search over that build's help (it keeps every shipped build's help; an unknown
-  build uses the newest), so a modified app cannot choose articles or places. It calls the
+  the build, the person's consent epoch (§10.5), an expiry five seconds after it was sent, and
+  the text (500 characters at most). It is addressed to Plain Team only, with no copy to the
+  person's other devices, and the answer goes back only to the device that asked. The bot runs
+  its own search over that build's help (it keeps every shipped build's help; an unknown build
+  gets no answer, so the app shows layer 1), so a modified app cannot choose articles or places. It calls the
   provider and replies in the chat with `"by": "assistant"`. The app never holds a provider key.
 - **What the provider gets:** the fixed instructions, the three articles, the build's place list
   and this person's AI thread: only their `team_q` questions after they agreed and the
@@ -362,9 +368,10 @@ The fallback is whichever of the first two passes second.
 - **One call per answer:** no tools, no streaming. Structured output: `{kind, text, place}` with
   `place` an enum of the build's catalog ids. `max_tokens` 400; reasoning off or lowest; no
   sampling randomness where the provider allows. One deadline: 4.5 s in all, retry included (one
-  retry on a 429 or 5xx only if 2 s remain). Past it the bot sends nothing and stores nothing,
-  and the app, which waits 6 s, shows the layer 1 answer. The bot never answers after the app's
-  fallback, so a second phone never sees two answers.
+  retry on a 429 or 5xx only if 2 s remain), and never past the question's expiry measured from
+  the server's time on its queue row. Past either, the bot sends nothing and stores nothing. The
+  app, which waits 6 s, shows the layer 1 answer and drops any later reply to that question id,
+  so the person never sees two answers; other devices never see either.
 - **Checks, in the bot, before sending** (the model's text is never trusted): `place` must be one
   of the three articles' places; `safety` and `off-topic` kinds send the fixed lines; a refusal
   stop reason or any check failing sends nothing (the app shows layer 1), never the off-topic
@@ -379,9 +386,11 @@ The fallback is whichever of the first two passes second.
   cannot reset it. 10 answers a day and 3 a minute per person; 500 a day in all. Over a cap: no
   reply, the app shows layer 1; the lead gets one line in the next digest. With retrieval and the
   thread, an answer is about 4K tokens in: **$4.75 per 10,000 answers** at $0.10 / $0.50.
-- **Consent belongs to a provider:** the consent record names the provider id; if the host
-  variable changes provider, people who agreed to the old one get layer 1 until they say yes to
-  the new one.
+- **Consent the bot can check:** a yes, a no and turning AI Answers off each send a
+  `team_consent` body `{v, provider, card_v, state, epoch}`; the bot keeps the newest epoch per
+  account and drops a `team_q` whose epoch or provider is not the current yes. Off, or a new
+  epoch, deletes the person's AI thread at once. If the host variable changes provider, every
+  yes is stale and people get layer 1 until they agree to the new one.
 - **Interface:** one function, `answer(turns, articles, places) → {kind, text, place}`; provider
   and model are host variables; the eval harness calls the same function, so a switch is judged
   by the same numbers.
@@ -522,8 +531,10 @@ Rules:
   when the envelope's verified sender is the Plain Team account *and* its account key is the one
   the app ships with (`FixedChoices.teamAccountID` and `teamAccountKey`, per server: a trust
   anchor, not a first-seen pin). If Plain Team's key ever differs, the app fails closed: its
-  messages show as plain text with no card and no byline until an update ships the new key (the
-  rotation plan, §8.2). Copy, forward and Send in Plain carry the text only, never the `team`
+  messages show as plain text with no card and no byline, and nothing is sent to it (Send to
+  Abraham and layer 2 stop, with one line: "Plain Team can't be reached safely. Update Plain.")
+  until an update ships the new key (the rotation plan, §7.3). Layer 1 keeps answering on the
+  phone. Copy, forward and Send in Plain carry the text only, never the `team`
   member. A friend cannot send a card that opens your settings: a test sends one from another
   account, and one forwarded from Plain Team, and checks both show as text only. Availability is
   checked again at the tap (the tab may have closed since).
@@ -568,9 +579,11 @@ holds keys. So:
    `PLAIN_TEAM_ACCOUNT` names an active account, the server inserts `accepted` both ways between
    the new account and Plain Team, as `review setup` does today, so the chat the bot opens is a
    conversation, not a request.
-2. **When the new account publishes its first identity** (`POST /v1/account/identity`, which
-   carries the first device and its prekeys in the same call), the same transaction inserts a
-   `team_greetings` row (account, `pending`, tries 0) and enqueues one new row kind, `team_greet`
+2. **When an account that is friends with Plain Team and has no greeting yet publishes its first
+   identity** (`POST /v1/account/identity`, which carries the first device and its prekeys in the
+   same call; this covers sign-ups and the review account that `review setup` makes friends), the
+   same transaction inserts a `team_greetings` row (account, `pending`, tries 0) and enqueues one
+   new row kind, `team_greet`
    `{q, at, account_id}`, to Plain Team's devices only. Apps file unknown row kinds as processed
    and ignore them (`WireQueue.swift`, `.unknown`), and no person's device gets this one.
 3. **The bot**, on that row: reads the account's devices (deleted or banned: done, nothing sent);
@@ -617,7 +630,8 @@ is none.
   is bounded and best effort: a welcome can be missing, and the chat still works without it).
 - **Start Fresh** (identity replace): the new phone has the friendship and the DM but no earlier
   messages. The bot does not resend the welcome. The settings record is sealed with the new key,
-  so an earlier layer 2 yes cannot be read: it counts as no, and the consent card shows again.
+  so an earlier layer 2 yes cannot be read: it counts as no, the app sends `team_consent off`
+  (the bot deletes the AI thread), and the consent card shows again at the next question.
   The bot takes the person's new key without a prompt and logs it: it has nobody to ask.
 - **Plain Team's own key never changes in normal life.** Its account and device key seeds, and
   the seed its prekeys are derived from (`HKDF(seed, window)`, so every prekey's private key can be
@@ -634,8 +648,9 @@ is none.
   nobody. Plain Team is never re-added: the friendship is made only at sign-up.
 - **Delete the chat:** it goes like any chat, and only this phone and the person's account know
   (the bot cannot). The bot writes again only to answer something the person sent (a report, a
-  layer 2 question) or a "fixed" line, and the app drops a `fixed` message for a chat the person
-  deleted, so a deleted chat comes back only when they write. The way back: type `plain.team` in
+  layer 2 question) or a "fixed" line. The app drops any Plain Team message that answers a request
+  made before the chat was deleted (`in_reply_to`, a report id, or a `fixed` line), so a deleted
+  chat comes back only when they write again. The way back: type `plain.team` in
   New Message or Add Friends.
 - **Existing accounts:** `plain-server team backfill [--dry-run] [--account <id>]` makes the
   friendship and a `team_greetings` row for each active account with an identity that is not
@@ -646,9 +661,9 @@ is none.
 
 Answers keep working (layer 1 is on the phone; layer 2 falls back to it). Greetings and reports
 wait in the bot's queue (rows live 30 days) and go when it is back. A report shows "Sent" once the
-server has it, as any message; the email follows. The bot acknowledges a report's row only after
-Resend has accepted its email, so a lost volume replays it from the server instead of losing it.
-The alerts (§8.4) make a long outage impossible to miss.
+server has it, as any message; the email follows. The bot's state is replicated off the volume
+as it changes (§8.2), so a lost volume does not lose a report, its link to the sender, or a
+pending reply. The alerts (§8.4) make a long outage impossible to miss.
 
 ## 8. The bot in production
 
@@ -671,10 +686,17 @@ bot, never two bots. Backlogs are bounded (§9.6), so the volume cannot grow wit
 - **State:** SQLite on the volume (the test friends rewrite one JSON file on every change, which
   does not scale to thousands of chats): conversations, pins, the outbox, reports, replies, the
   mail queue, layer 2's spend and each person's AI thread (deleted after 24 hours).
-- **Keys:** the account, device and prekey seeds in sealed host variables (§7.3). A lost volume
-  costs the bot's view of conversations, which enrollment and the unacknowledged queue rebuild;
-  reports are safe because their rows stay unacknowledged until mailed (§7.5). Railway's volume
-  backups add nothing the design depends on.
+- **Keys:** the account, device and prekey seeds in sealed host variables (§7.3).
+- **Replicated state:** the SQLite file is streamed as it changes to a private Railway bucket
+  (Litestream, the WAL every second, encrypted with an `age` key from a sealed variable; storage
+  costs cents). A lost volume is restored from the bucket on the *same* device: the same queue
+  position, conversations, outbox, reports, report-to-account links and pending replies, losing
+  at most the last second, which the unacknowledged queue rows replay. Rows are acknowledged after
+  the local commit, as today, so a report waiting for tomorrow's digest never holds the queue.
+  Only if the volume and the bucket are both lost does the bot enroll a new device (enrollment
+  re-sends every conversation's head; rows queued to the old device are lost), and the lead is
+  told. Litestream is a dependency with a reason for `docs/decisions.md`: it is the smallest way
+  to make one SQLite file survive a lost disk.
 - **Sign-in that is not a guessable code:** today the team account signs in with the review team
   code (six digits, ten wrong tries a day per address, so anyone who knows the address can lock
   it out for a day). Production needs its own: `POST /v1/auth/team` takes a 256-bit secret from a
@@ -691,7 +713,8 @@ failed save, halts after a database restore until `new-device`, and exits 0 when
 takes its stream (Railway restarts only on failure). Every outgoing message is in the outbox with
 its client id before it is sent, and every email in the mail queue with a Resend idempotency key
 (honoured for 24 hours) before it is sent; so a crash repeats nothing within a day, and at worst
-one email if the bot stays down longer than that between sending and recording.
+one email if the bot stays down longer than that between sending and recording. An operator reply
+from plain-mod is accepted only after it is committed (and so replicated).
 
 ### 8.4 Health and alerts, to the lead by email
 
@@ -785,11 +808,14 @@ in both layers, so in layer 2 a report never passes through the provider.
   anyway; then the first report goes at once and the rest at most one digest an hour.
 - **Format:** plain text. Subject "Plain bug: <the card's subject>" with line breaks and control
   characters removed (or "Plain: question for you"). Body: their words verbatim, version, build,
-  iOS, device class, language, report id, and "Reply in plain-mod, Feedback, <id>". Nothing the
-  card did not show. No links.
+  iOS, device class, language, a report number, and "Reply in plain-mod, Feedback, <id>". Nothing
+  of the person's goes that the card did not show; the email adds only the report number. No
+  links.
 - **Same bug, many people:** reports whose subjects share at least 60 % of their words (case
-  folded, stop words out, plural trimmed) within 14 days form one group, mailed once: "+12 more
-  reported this", with their ids. Monday's digest lists the week's groups by count.
+  folded, stop words out, plural trimmed) within 14 days are shown together as a *suggested*
+  group, every report still listed with its own words, so the owner reads each one. Only he
+  confirms a group (in plain-mod), and only a confirmed group gets one reply or one "fixed" line.
+  Monday's digest lists the week's groups by count.
 
 ### 9.4 Replying, like a person
 
@@ -802,7 +828,7 @@ in both layers, so in layer 2 a report never passes through the provider.
     `"by": "abraham"`, shown as "Abraham";
   - `plain-team feedback close <id> [--fixed-in <build>]`.
   plain-mod shows how the reply reads on a build that does not know the place (text only).
-- **"Fixed" (decided: yes, small):** `--fixed-in <build>` sends each person in the group one
+- **"Fixed" (decided: yes, small):** `--fixed-in <build>` sends each person in the confirmed group one
   message from Abraham, `kind: "fixed"`, `fixed_in: <build>`: "That bug is fixed in Plain
   <version>." The app shows it once its own build is at least that one (until then it waits, so
   an App Store user is never told about a TestFlight fix), and drops it if the chat was deleted.
@@ -811,12 +837,15 @@ in both layers, so in layer 2 a report never passes through the provider.
 
 - **In the bot:** a report (words, version line, account id) is kept until it is closed and 90
   days after, like moderation reports; open reports close by themselves after 180 days. Deleting
-  the account erases its reports in the bot at once (the `account_deleted` row).
+  the account erases its reports, queued mail, pending replies and AI thread in the bot at once
+  (the `account_deleted` row). Because that row can expire unread (30 days) or predate a restore,
+  the bot also checks every account it holds anything for against the server (`GET
+  /v1/accounts/{id}/devices`, `deleted`) at start and once a day, and purges the same way.
 - **In the owner's mailbox:** the email is a copy. The owner deletes report emails older than 90
   days (Monday's digest lists the ids that passed 90 days, so it is one step a week), and the
   policy says so. Account deletion cannot reach emails already sent; the policy says that too.
-- **Backups:** the bot's volume backups (if turned on) keep a deleted report at most as long as
-  Railway keeps the backup (7 days); the policy's backup sentence covers it.
+- **The replica:** the bucket keeps 7 days of history (Litestream's retention), so a deleted
+  report can live there 7 days longer; the policy's backup sentence covers it.
 
 ### 9.6 Limits
 
@@ -833,12 +862,15 @@ Every body from a person to Plain Team that the bot acts on is typed, versioned 
 
 - `team_report` `{v: 1, id: <uuid>, subject, words, version, build, ios, device, lang}`: the report;
   the bot drops a repeat of the same id.
-- `team_q` `{v: 1, id: <uuid>, text, build, provider, consent_v}` (layer 2 only): a question.
-  Without the person's current consent for that provider, the bot drops it.
-- **Anything else** (plain text from an older build, a quoted message): never to a provider. The
-  bot files it in the Feedback queue as a message to Abraham, because on a build without this
-  design the chat is simply a chat with him; the policy sentence covers it. A build with this
-  design never sends untyped text to Plain Team.
+- `team_q` `{v: 1, id: <uuid>, text, build, provider, epoch, expires}` (layer 2 only): a question.
+  Without the person's current consent for that provider and epoch, the bot drops it.
+- `team_consent` `{v: 1, provider, card_v, state: "yes"|"no"|"off", epoch}` (layer 2 only).
+- **Plain text from an older build** (a `text` body only, written by the person: no quote, card,
+  photo or control body): never to a provider. The bot files it in the Feedback queue as a message
+  to Abraham, because on a build without this design the chat is simply a chat with him; the
+  policy sentence covers it. Same limits as reports (5 a day, 2,000 characters, refused past the
+  daily total). Every other body is ignored. A build with this design never sends untyped text to
+  Plain Team.
 
 ## 10. Privacy and honesty
 
@@ -1071,10 +1103,10 @@ pass.
 
 ### 12.4 The harness
 
-Throwaway, local branch `team-friend-eval-scratch` (never pushed, never merged):
-`tools/team-help-eval/main.swift`, built with `xcrun swiftc -O -parse-as-library` and run on a
-test Mac through the job queue; the search check is a small Python port
-(`build/team-friend-design-proof/`). The real build gets an XCTest version (device pass) and the
+Throwaway, never merged: `build/team-friend-design-proof/harness-main.swift` (round 2's
+version), built with `xcrun swiftc -O -parse-as-library` and run on a test Mac through the job
+queue as `main <dir with articles.txt and eval.jsonl> out.jsonl 3`; the search check is
+`bm25.py` in the same folder (`python3 -I bm25.py <dir> x`). The real build gets an XCTest version (device pass) and the
 bot's Go version for layer 2, both over the same JSONL.
 
 ## 13. Build plan
@@ -1087,7 +1119,7 @@ bot's Go version for layer 2, both over the same JSONL.
 | 2 | **Place catalog** (`HelpPlace`, routes, the mark and its motion, VoiceOver focus), UI tests per id and layout | L | — |
 | 3 | **Layer 1 in the Plain Team chat:** search, answers with cards, the fixed lines and phrase lists with their tests, the labels, the local help log, Plain Team left out of share, Send in Plain and forwarding | M | 1, 2 |
 | 4 | **Server:** friendship at sign-up, `team_greetings` and the `team_greet` row with its re-enqueue job, no push for the welcome, `team_assist`, the watchdog, `team backfill`, `POST /v1/auth/team`, refusing `team` in groups; a load test of the team account at 10,000 DMs | L | — |
-| 5 | **Bot `team` mode:** SQLite state and outbox, keys and derived prekeys from variables, the welcome, `account_deleted`, typed bodies, reports acknowledged after mailing, mail with its allocator and groups, `plain-team` commands, the Railway service with limits | L | 4 |
+| 5 | **Bot `team` mode:** SQLite state and outbox replicated to a bucket, keys and derived prekeys from variables, the welcome, `account_deleted` and the daily deletion check, typed bodies, mail with its allocator and suggested groups, `plain-team` commands, the Railway service with limits | L | 4 |
 | 6 | **Send to Abraham:** the report card, `team_report`, Abraham's replies with his name, places and bylines only from the shipped trust anchor, "fixed" lines held until the build has the fix | M | 3, 5 |
 | 7 | **Policy, terms, App Privacy label (Customer Support), review notes, `docs/decisions.md`** | S | — |
 | 8 | `plain-mod` Feedback queue (private repository) | M | 5 |
@@ -1203,7 +1235,7 @@ blocking, 3 minor. Neon: 25 blocking, 7 minor. Most overlapped. Fixed in the doc
   instead); friendship alone does not list Plain Team (it appears when the DM exists);
   `team_greeted` meant enqueued, not delivered (now a server-tracked greeting with re-enqueue and
   an age alert); in-memory welcome jobs (now an outbox with a fixed client id); lost prekeys after
-  a lost volume (now derived from a sealed seed, and reports acknowledged only after mailing);
+  a lost volume (now derived from a sealed seed, with the state replicated off the volume);
   history and consent after Start Fresh; deleted chats and "fixed" lines; backfill exclusions;
   eligibility checked when sending; the team account at thousands of DMs (§7, §8.2).
 - **Team sign-in:** the six-digit review code could be locked out by anyone; now a 256-bit secret
@@ -1220,3 +1252,18 @@ Not taken: Codex's "ship only approved article text in layer 2" (that is layer 1
 for the conversational feel, with filters and the eval as its guard); Neon's claim that a single
 bot device cannot recover without another device to enroll it (Plain's account key, kept in the
 sealed variable, signs the new device list, as on any phone).
+
+**Round 2 (2026-12-09).** Codex: 13 blocking, 3 minor. Gemini 4 Neon did not run: its quota was
+spent ("Individual quota reached", reset in about 90 minutes). Fixed: holding report rows until
+mailed would have stalled the cumulative acknowledgement, and seeds alone could not restore the
+bot's queue or its report-to-account links (now the SQLite state is replicated off the volume and
+restored on the same device, §8.2); a key mismatch now stops sending to Plain Team, not only cards
+(§6.2); every late reply to a request made before a chat was deleted is dropped (§7.4); deletion is
+also reconciled daily, not only from an expiring row (§9.5); similar reports are only *suggested*
+groups, and only a group the owner confirms gets one reply or a "fixed" line (§9.3, §9.4); legacy
+plain text is allow-listed and capped (§9.7); report cards are built on the phone and never drafted
+by a model (§4.5); consent is a bot-visible epoch with an explicit off (§4.5, §9.7); an unknown build
+gets no layer 2 answer; questions carry an expiry measured on the server's clock and answers go only
+to the asking device (§4.5); `review setup`'s reviewer is greeted by the same trigger (§7.1); the
+welcome options all say answers are automatic; the layer 1 bug story shows the card directly; the
+email adds only a report number to what the card showed.

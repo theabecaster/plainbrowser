@@ -290,6 +290,9 @@ final class AddressPill: UIView {
         textField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         textField.setContentHuggingPriority(.defaultLow, for: .horizontal)
         glass.contentView.addSubview(textField)
+        // The inline completion is drawn on the pill, over the glass: inside the glass's content
+        // its colors come out in one tone (the highlight read as gray, never as a selection).
+        addressField.completionHost = self
 
         progressBar.translatesAutoresizingMaskIntoConstraints = false
         glass.contentView.addSubview(progressBar)
@@ -380,6 +383,8 @@ final class AddressPill: UIView {
         updateReloadYield()
         updateAppearanceYield()
         fitHostText()
+        // The completion is the pill's view but follows the field's text.
+        if addressField.showsCompletion { addressField.setNeedsLayout() }
         addressElement.accessibilityFrameInContainerSpace = bounds
     }
 
@@ -2164,6 +2169,10 @@ private final class AddressField: UITextField, InlineCompletionField {
         didSet { applyCaret() }
     }
     private var completion: String?
+    /// Where the completion is drawn, over the glass the field sits in (the pill); the field
+    /// itself without one.
+    weak var completionHost: UIView?
+    var showsCompletion: Bool { completion != nil }
     private lazy var completionLabel: UILabel = {
         let label = UILabel()
         label.isAccessibilityElement = false
@@ -2171,7 +2180,7 @@ private final class AddressField: UITextField, InlineCompletionField {
         label.lineBreakMode = .byTruncatingTail
         label.isUserInteractionEnabled = false
         label.isHidden = true
-        addSubview(label)
+        (completionHost ?? self).addSubview(label)
         return label
     }()
 
@@ -2301,8 +2310,10 @@ private final class AddressField: UITextField, InlineCompletionField {
         let lineHeight = (font ?? completionLabel.font).lineHeight
         let width = min(completionLabel.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: lineHeight)).width,
                         max(0, area.maxX - end.minX))
-        completionLabel.frame = CGRect(x: end.minX, y: end.midY - lineHeight / 2, width: width, height: lineHeight)
-        bringSubviewToFront(completionLabel)
+        let frame = CGRect(x: end.minX, y: end.midY - lineHeight / 2, width: width, height: lineHeight)
+        let host = completionLabel.superview ?? self
+        completionLabel.frame = convert(frame, to: host)
+        host.bringSubviewToFront(completionLabel)
     }
 
     private func styleCompletion() {

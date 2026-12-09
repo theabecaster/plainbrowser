@@ -84,6 +84,11 @@ let package = Package(
             resources: [.copy("Resources/Soundtrack")]
         ),
 
+        // Listen to Page (docs/decisions.md, "Listen to Page"): the system's voice, the spoken-audio
+        // session and the lock screen's Now Playing. A leaf the shell calls, like Soundtrack:
+        // AVFAudio, MediaPlayer and NaturalLanguage, made on the first Listen.
+        .target(name: "Listen", dependencies: ["BrowserCore", "PerfSignposts"]),
+
         // Layer 2: the web engine and what plugs into it.
         .target(
             name: "WebEngine",
@@ -159,6 +164,8 @@ let package = Package(
                 "BrowserImport",
                 // Messages (phase 0: the Debug proofs' card builder only).
                 "Messages",
+                // Listen to Page: the voice the page sheet starts and the pill's glyph controls.
+                "Listen",
             ],
             swiftSettings: mainActorByDefault
         ),
@@ -211,6 +218,8 @@ let package = Package(
         .testTarget(name: "DesignSystemTests", dependencies: ["DesignSystem", "PlainTestSupport"]),
         // The rules, the scheduler's math, and the real graph rendered offline from the shipped clips.
         // Fixtures: the haptic music's golden AHAP files, read from the source tree.
+        // Listen to Page's player with a scripted voice, session and lock screen (macOS).
+        .testTarget(name: "ListenTests", dependencies: ["Listen", "BrowserCore"]),
         .testTarget(name: "SoundtrackTests", dependencies: ["Soundtrack", "BrowserCore"], exclude: ["Fixtures"]),
         .testTarget(name: "FeatureUITests", dependencies: ["FeatureUI", "Storage", "BrowserCore", "DesignSystem", "BrowserImport", "Messages", "Soundtrack"]),
         // Import: zip, bookmark and history files (synthetic fixtures built in the tests), and the

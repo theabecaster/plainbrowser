@@ -267,7 +267,7 @@ public final class PassportCoordinator {
         Signposts.signposter.emitEvent(Signposts.joinScanned)
         showsScanner = false
         Task {
-            do {
+            do throws(JoinRefusal) {
                 let request = try await service.inspectJoin(text: text)
                 joinAllow = JoinAllowSheet(phase: .ask(request))
             } catch {

@@ -304,7 +304,7 @@ struct JoinAllowView: View {
     private func allow(_ request: JoinRequest) async {
         guard await Self.confirmOwner() else { return }
         phase = .sending(request)
-        do {
+        do throws(JoinRefusal) {
             let outcome = try await service.allowJoin(request)
             switch outcome {
             case .done:

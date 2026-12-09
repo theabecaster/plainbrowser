@@ -22,10 +22,20 @@ final class ChoiceWrites {
     private var waiting: [(site: StaticString, run: @Sendable () async throws -> Void)] = []
     private var lastWrite: Task<Void, Never>?
     private var retryScheduled = false
+    /// The first waiting write is on its way now.
+    private var running = false
 
     func add(_ site: StaticString, _ run: @escaping @Sendable () async throws -> Void) {
         waiting.append((site, run))
         drain()
+    }
+
+    /// Clear History and Data deleted the stored choices: the writes still waiting are dropped
+    /// (one that failed would otherwise land after the clear and bring a choice back), and `run`
+    /// goes behind the one on its way, if any.
+    func clear(_ site: StaticString, _ run: @escaping @Sendable () async throws -> Void) {
+        waiting = running ? Array(waiting.prefix(1)) : []
+        add(site, run)
     }
 
     /// Tests: every write so far has reached Storage, or failed again.
@@ -39,13 +49,16 @@ final class ChoiceWrites {
         lastWrite = Task {
             await previous?.value
             while let next = self.waiting.first {
+                self.running = true
                 do {
                     try await next.run()
                 } catch {
+                    self.running = false
                     WriteFailures.note(next.site, error)
                     self.retryLater()
                     return
                 }
+                self.running = false
                 self.waiting.removeFirst()
             }
         }
@@ -92,14 +105,14 @@ final class StorageSiteContentModeStore {
     }
 
     /// Clear History and Data: every site follows the automatic choice again. The rows go again
-    /// behind any write still queued, so none lands after the clear; a load still under way is
-    /// not kept.
+    /// behind the write on its way, and writes still waiting are dropped, so none lands after the
+    /// clear; a load still under way is not kept.
     func removeAll() {
         modes = [:]
         editsBeforeLoad = [:]
         isLoaded = true
         let database = database
-        writes.add("siteChoices.clearContentModes") { try await database()?.clearSiteSettings([.contentModes]) }
+        writes.clear("siteChoices.clearContentModes") { try await database()?.clearSiteSettings([.contentModes]) }
     }
 
     /// Reads the stored choices off the main thread. Call once, after the first frame.
@@ -150,7 +163,7 @@ final class StorageSitePageZoomStore {
         editsBeforeLoad = [:]
         isLoaded = true
         let database = database
-        writes.add("siteChoices.clearZooms") { try await database()?.clearSiteSettings([.pageZooms]) }
+        writes.clear("siteChoices.clearZooms") { try await database()?.clearSiteSettings([.pageZooms]) }
     }
 
     /// Reads the stored zooms off the main thread. Call once, after the first frame.
@@ -209,13 +222,13 @@ final class StoragePageAppearanceStore {
     }
 
     /// Clear History and Data: every site follows the default again (the default is a setting and
-    /// stays). The pools follow at once; the rows go again behind any write still queued.
+    /// stays). The pools follow at once; the rows go again behind the write on its way (`ChoiceWrites.clear`).
     func removeAllSites() {
         editsBeforeLoad = [:]
         isLoaded = true
         _ = replace(with: PageAppearanceChoices(defaultAppearance: choices.defaultAppearance, sites: [:]))
         let database = database
-        writes.add("siteChoices.clearAppearances") { try await database()?.clearSiteSettings([.pageAppearances]) }
+        writes.clear("siteChoices.clearAppearances") { try await database()?.clearSiteSettings([.pageAppearances]) }
     }
 
     /// `observer` runs on the main thread after every change of the policy (each window's pool
@@ -313,14 +326,14 @@ final class StorageHiddenItemsStore {
         observers.append(observer)
     }
 
-    /// Clear History and Data: every site shows everything again; the rows go again behind any
-    /// write still queued.
+    /// Clear History and Data: every site shows everything again; the rows go again behind the
+    /// write on its way (`ChoiceWrites.clear`).
     func removeAll() {
         editsBeforeLoad = [:]
         isLoaded = true
         replace(with: HiddenItemsChoices())
         let database = database
-        writes.add("siteChoices.clearHiddenItems") { try await database()?.clearSiteSettings([.hiddenItems]) }
+        writes.clear("siteChoices.clearHiddenItems") { try await database()?.clearSiteSettings([.hiddenItems]) }
     }
 
     /// Reads the stored lists off the main thread. Call once, after the first frame.
@@ -391,7 +404,7 @@ final class StorageSiteCookieBannersStore: SiteCookieBannersStore {
         editsBeforeLoad = [:]
         isLoaded = true
         let database = database
-        writes.add("siteChoices.clearCookieBanners") { try await database()?.clearSiteSettings([.cookieBannersOff]) }
+        writes.clear("siteChoices.clearCookieBanners") { try await database()?.clearSiteSettings([.cookieBannersOff]) }
     }
 
     /// Reads the stored list off the main thread. Call once, after the first frame.

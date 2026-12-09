@@ -143,8 +143,10 @@ private struct PlaceMarkRow: ViewModifier {
         }
         .accessibilityFocused($focused)
         .id(id)
-        .onChange(of: request?.pulseToken) { _, token in
-            guard let request, token != nil, request.target == id else { return }
+        // On a change, and on appearing: a row the list makes only once it scrolls in (a footer
+        // below the fold) may come after the pulse was asked for. Once per request.
+        .task(id: request?.pulseToken) {
+            guard let request, request.pulseToken > 0, request.target == id, request.marked == nil else { return }
             pulse(request)
         }
     }

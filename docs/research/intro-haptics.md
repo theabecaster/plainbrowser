@@ -627,7 +627,7 @@ before Skip; §6 follows it.
 | The glyph | The music's one glyph, `FeatureUI/Intro/MusicToggle.swift`; in the intro's top row (`IntroSteps.swift`) |
 | `Haptic.observe` | `DesignSystem/Haptic.swift` |
 | Values | `FixedChoices` `introHaptics…` |
-| Tests | `SoundtrackTests/HapticScoreTests`, `HapticCompanionRulesTests`, `HapticCompanionTests`, golden AHAP in `Fixtures/haptics`; `DesignSystemTests/HapticTests`; `PlainUITests/IntroTests` (`testHapticMusic…`) |
+| Tests | `SoundtrackTests/HapticScoreTests`, `HapticCompanionRulesTests`, `HapticCompanionTests`, golden AHAP in `Fixtures/haptics`; `DesignSystemTests/HapticTests`; `PlainUITests/Features/Launch/IntroTests` (`testHapticMusic…`) |
 
 **For the update intros and Passport (not built yet).** Start the music with
 `IntroMusic.begin(cue)` and keep the `IntroMusicRun`: `move(to:)` on a slide change,

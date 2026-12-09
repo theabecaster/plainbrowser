@@ -4,7 +4,7 @@ Plain follows the interface style of Pteron, the owner's iOS remote for Rex: few
 
 ## Settings
 
-- About five top-level rows, at most two levels deep, opened as a sheet with a single "Done" button.
+- As few top-level rows as possible (eleven today, listed below), at most two levels deep, opened as a sheet with a single "Done" button.
 - Each row shows its current value, for example "Google", "Left" or "After 1 day".
 - Every row is a choice the user understands and would want to make. Plain's rows are: Search Engine, Tab Layout, Archive Tabs, Appearance (System, Light, Dark; Plain's own colors), Page Appearance (Off, Dark, Light; how websites look), App Icon (only where the icon can change: not for an iPhone app on a Mac), Import from Another Browser, AutoFill (valued by what is saved: "1 address, 2 cards"), Privacy Report (a report, not a choice: what blocking did, valued "12 trackers", right above the button that erases it), Clear History and Data, and About.
 - Footers are one plain sentence that teaches, for example "Tabs you haven't opened in a day move to the archive."
@@ -34,7 +34,7 @@ Plain follows the interface style of Pteron, the owner's iOS remote for Rex: few
   change them. Never an alert, never a dead button, never a repeated nag; silent where nothing
   wanted is blocked (Spotlight, Handoff, Siri, Low Power Mode). Site Settings lists the
   permissions a site asked for with their value, "Off in Settings" included.
-- **Context menus on links, tabs and favorites:** Open in New Tab, Open in Private Tab (web links on a regular page), Open in Other Pane, Copy Link, Share, Close, Pin, Rename favorite.
+- **Context menus on links, tabs and favorites:** a link's menu (`LinkMenuRules`): Open in New Tab, Open in Private Tab (web links on a regular page), Open in Background, Open in Other Pane (with a second pane on screen), Open in New Window (where the system takes another window); Copy Link, Share; Download File (web links); and on an image, Save Image and Copy Image. A tab card's menu: Open in Other Pane where a split can show, Copy Link, Share, then the close items below. A favorite's long press: Edit Favorites (renaming and order are in the editor). No menu pins a tab.
 - **The close items, in one order on every tab menu:** Close Tab (or a split's Close for each half), then Close N Other Tabs, then (the tabs button only) Close All N Tabs, in the menu's last section, destructive. Close Other Tabs is on the tabs menu, a switcher card's, a strip tab's, a sidebar row's and a split entry's menu, and ⌥⌘W; it closes the rest of that tab's list (its mode and profile; a split partner and pinned tabs stay).
 - **The pill's lead word:** the resting pill says one quiet word before the host, in the
   security word's place and style: Private, then Reader or Translated, then Not Secure
@@ -386,6 +386,14 @@ Every text field's Return says what it does and does it, as iOS users expect:
 - Lists of pages with a time (History, Archived Tabs) put the time under the title from the
   first accessibility size, where beside it the title was cut to a word.
 - Text inside fixed-height chrome (the address pill) stops growing at the largest non-accessibility size, as Safari's field does; everything else grows The page sheet's grids of captioned cells (address row, tiles, chips, zoom) keep the default size, as a tab bar's items do, and show large on a long press. A page sheet row's words grow; its symbol keeps the grids' size, as Settings' row icons do.
+- The chrome's glyphs keep their size at every text size (the bars, the pill's glyphs, the
+  field's Copy Link, Dictate and Browse, the side pane's close and expand), so at the
+  accessibility sizes a long press shows each one large with its name (the Large Content
+  Viewer), as a tab bar's items do. Lifting on the glyph acts as a tap; sliding off cancels. A
+  glyph with a long-press menu (Back, Forward, Tabs, New Tab, Reload) shows the viewer first and
+  opens its menu if the hold goes on. A card's or the strip's close button has no viewer: a hold
+  there is the tab's, whose menu has Close Tab at the text size (docs/decisions.md, "Large
+  Content Viewer").
 - Corner radii of 6–10 pt for controls and chips. Grouped paper rows in sheets are exempt: they keep the system's inset-grouped radius (about 26 pt), the iOS look (lead's call, 2026-11-27). Liquid Glass only on floating controls, built with one shared helper.
 - **Messages wears the sheets' look** (`MessagesDesign`): a screen's title, a conversation's name included, in New York at the headline size; avatars a New York initial on the person's wash, the same wash in Messages and the Passport; one main button (Lagoon a step deeper, headline, capsule) for the one action of a screen, with Apple's own control for Continue with Apple; the search field the sheets' flat capsule; destructive rows in red.
 - **Sheet headers stay.** Every sheet's title and Done (and Back on a pushed screen) sit in a header pinned above the list (`sheetTitle` in `FeatureUI/Style.swift`), never in the system's bar, which hides on scroll at a compact height (the Duo's outer screen). Done sits in the trailing corner and Back in the leading one, lined up with the cards' edges (16 pt in, counting the safe area; the largest iPhones' lists take 20, so there the controls sit 4 pt nearer the edge); header controls are plain accent text or symbols, not glass, with Done in semibold. A list's search field is its first row and scrolls away with the rows; Search Tabs, whose field is the sheet's purpose, keeps it pinned under the header with the keyboard up. Over the private list Search Tabs is Night, drawn dark, as the private search sheet.
@@ -422,7 +430,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
   9. Reduce Motion keeps the haptics that report something: they play with the crossfade. Haptics scored to a motion (the splash's fold and dive taps) go with the motion (decisions.md, "Haptics under Reduce Motion").
   10. Nothing from the background: an outcome plays with its toast when the toast appears. Two haptics inside 60 ms are one event, and the first wins (`FixedChoices.hapticMinimumGap`).
   11. iOS mutes haptics while the microphone or camera records, and Plain keeps it that way.
-  12. A new haptic adds a row to the inventory in docs/research/haptics.md, and its check to docs/research/haptics-checklist.md.
+  12. A new haptic adds a row to the inventory in docs/research/haptics.md, and its check to docs/research/haptics-checklist.md (the lead's reference for the final device pass, not a list for the owner).
   13. The intro's haptic music (docs/research/intro-haptics.md) is not a UI haptic and never stands in for one: it is the soundtrack felt, always softer than the lightest UI haptic, quiet for 180 ms after any of them (`Haptic.observe`), and the one place with a control of Plain's: the music glyph (`MusicToggle`: `speaker.wave.2` or `speaker.slash`, VoiceOver "Music", On or Off) turns the music and the haptic music off and on together. It sits immediately before Skip on the intro and the update intros and in Passport's header. On at every launch, never saved, hidden where it cannot change what is heard or felt.
 
 ## Wording

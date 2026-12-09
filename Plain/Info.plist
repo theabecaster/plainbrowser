@@ -11,8 +11,9 @@
 		<key>NSAllowsArbitraryLoadsInWebContent</key>
 		<true/>
 	</dict>
-	<!-- Web links: Apple's first requirement for the default-browser entitlement. Until Apple grants
-	     it, iOS routes no http or https link here (docs/research/sign-in.md). -->
+	<!-- Web links: Apple's first requirement for the default-browser entitlement, granted
+	     2026-12-02 to the TestFlight app's id. Plain Dev lacks it, so iOS routes no http or https
+	     link to Plain Dev (docs/research/sign-in.md). -->
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

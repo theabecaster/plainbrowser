@@ -38,7 +38,7 @@ States (`SiteCommentsFixture`): `loaded`, `expanded`, `more-replies`, `loading`,
 | `SiteCommentsFixtures.swift` | Debug only: the states, the fake thread, the scripted client |
 | `ShellUI/SiteComments/` | The page sheet's row, presenting the sheet, the live client, the app's hooks |
 | `BrowserCore/SiteComments/`, `Messages/SiteComments/` | The key, links, ranking; the calls, the friends lookup, the liked hearts |
-| `PlainUITests/SiteCommentsCaptureTests.swift` | The captures (with `PLAIN_CAPTURE=1`) and the VoiceOver labels |
+| `PlainUITests/Features/Messages/SiteCommentsCaptureTests.swift` | The captures (with `PLAIN_CAPTURE=1`) and the VoiceOver labels |
 
 What was built beyond the design: `docs/decisions.md`, "Site Comments: the shipping feature".
 
@@ -93,7 +93,7 @@ What was built beyond the design: `docs/decisions.md`, "Site Comments: the shipp
 
 Simulators (the physical Duo was not available), iOS 27.2, 2026-12-04. Kept for the lead under
 `<scratch>` =
-`/private/tmp/claude-501/-Users-theabecaster-plainbrowser/98754455-8f3a-4208-af6d-6e628dbf83a5/scratchpad/comments-design/final`.
+`<scratchpad>/comments-design/final`.
 
 - **Contact sheets, one per screen:** `<scratch>/sheets/<name>.png`: that screen on iPhone 17,
   the Duo's outer screen, the Duo's inner screen and iPad mini.

@@ -128,8 +128,9 @@ public final class WebViewPool {
     let translator: (any PageTranslator)?
     /// A translation failed after it started (the page is back to its own text): the shell says so.
     public var onTranslationFailed: ((Tab) -> Void)?
-    /// False until Apple grants the web-browser entitlement: pages then get `SignInScripts`'
-    /// passkey fallback (`FixedChoices.passkeysEnabled`).
+    /// False without the web-browser entitlement (Plain Dev: Apple granted it to the TestFlight
+    /// app's id only, 2026-12-02): pages then get `SignInScripts`' passkey fallback
+    /// (`FixedChoices.passkeysEnabled`).
     let passkeysEnabled: Bool
     /// The passkey fallback and its relay, made once per pool (their event name is random).
     private let signInScripts: SignInScripts?

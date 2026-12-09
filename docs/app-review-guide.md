@@ -154,7 +154,7 @@ one line on it, so the reviewer knows what to expect.
 | Account | Handle | Who signs in | Credentials |
 |---|---|---|---|
 | Reviewer | `@plain.review` | App Review, on their phone | Keychain `plain-review-account`: the address is the account, the code is the password |
-| Plain Team | `@plain.team` | The bot, `tools/plain-friends -review`, a LaunchAgent on macdesk | Keychain `plain-review-team` |
+| Plain Team | `@plain.team` | The bot, `tools/plain-friends -review`, a LaunchAgent on test Mac 2 | Keychain `plain-review-team` |
 
 How it works:
 
@@ -189,14 +189,15 @@ The codes are already generated: `scripts/review-account.sh generate` stored
    `railway ssh -- plain-server check-config` must pass.
 3. **Create both accounts and make them friends:** `railway ssh -- plain-server review setup`.
    It prints `@plain.team … created`, `@plain.review … created`, `friends yes`.
-4. **Start Plain Team on macdesk:**
+4. **Start Plain Team on test Mac 2** (`<mac2>` below is its ssh host name: `mac2` in
+   `PLAIN_BUILD_HOSTS`, in the gitignored `scripts/local.env`):
    - Build: `cd tools/plain-friends && GOOS=darwin GOARCH=arm64 go build -o /tmp/plain-friends .`
-   - Copy the build to macdesk: `scp /tmp/plain-friends macdesk:/tmp/`
-   - Copy the bot's code to macdesk: `scripts/review-account.sh bot-keychain macdesk`
-   - Install it: `ssh macdesk 'sh -s -- --review install /tmp/plain-friends' < tools/plain-friends/launchagent.sh`
-   - Remove the copied binary: `ssh macdesk rm /tmp/plain-friends`; also delete the local
+   - Copy the build to test Mac 2: `scp /tmp/plain-friends <mac2>:/tmp/`
+   - Copy the bot's code to test Mac 2: `scripts/review-account.sh bot-keychain mac2`
+   - Install it: `ssh <mac2> 'sh -s -- --review install /tmp/plain-friends' < tools/plain-friends/launchagent.sh`
+   - Remove the copied binary: `ssh <mac2> rm /tmp/plain-friends`; also delete the local
      `/tmp/plain-friends`.
-   - `ssh macdesk 'sh -s -- --review logs' < tools/plain-friends/launchagent.sh` must show
+   - `ssh <mac2> 'sh -s -- --review logs' < tools/plain-friends/launchagent.sh` must show
      "ready as @plain.team" and "seeded 3 comments on plainbrowser.com".
 5. **Check from a phone:**
    - Sign in to the reviewer account with the code.
@@ -215,7 +216,7 @@ The codes are already generated: `scripts/review-account.sh generate` stored
    - The logs show `kind: review_sign_in` lines: each sign-in, wrong code and lockout.
    - A lockout ("review sign-in locked for the day") means someone guessed codes. Run
      `scripts/review-account.sh rotate` (new codes, same addresses), then step 2,
-     `bot-keychain macdesk`, `launchagent.sh --review install` again (it restarts), and
+     `bot-keychain mac2`, `launchagent.sh --review install` again (it restarts), and
      `railway ssh -- plain-server review unlock`. Update the Password and the notes' code in
      App Store Connect.
 8. **After approval:** leave everything in place for the next version's review. To turn the

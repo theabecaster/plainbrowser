@@ -592,7 +592,7 @@ slice is up (cut); reading one step for minutes (the loop holds); a second Passp
 
 | What | How |
 |---|---|
-| Audio files | `scripts/check-soundtrack.swift`: §4 on the shipped files. Peaks for the worst case that can sound: the full mix, plus two stingers 1.25 s apart, plus the stamp, at every eighth-note slot; and the ending plus the stamp over the fading mix |
+| Audio files | `scripts/check-soundtrack.sh`: §4 on the shipped files. Peaks for the worst case that can sound: the full mix, plus two stingers 1.25 s apart, plus the stamp, at every eighth-note slot; and the ending plus the stamp over the fading mix |
 | Masters are periodic | In the render script: pass 2 against pass 3 of each stem, sample by sample, before the cut. If a stem is not periodic the script crossfades the loop's last 30 ms into the samples before its start and says so |
 | Scheduler math | Unit tests: next eighth with the lead, loop position, the stinger gap, timeline round trips, ramp values and retargeting |
 | State machine | Unit tests: every condition in §6 alone and combined, in each phase; stale generations; `end` in every phase including during preparation |
@@ -639,7 +639,7 @@ courtesy, and nothing that is not in it (sfizz is a tool, the first render's sou
 | Timing | GuitarSet by Xi, Bittner, Pauwels, Ye and Bello · CC BY 4.0 | zenodo.org/records/3371780 |
 
 The list is `AboutInfo.introMusicCredits`. The same credits ship as text beside the clips
-(`Soundtrack/NOTICE.txt`); a unit test holds the two together. Recorded in `docs/decisions.md`.
+(`Soundtrack/Resources/Soundtrack/NOTICE.txt`); a unit test holds the two together. Recorded in `docs/decisions.md`.
 
 ## 10. As built (2026-12-04)
 
@@ -682,7 +682,7 @@ Measured (`scripts/check-soundtrack.sh`, on the shipped files):
 | Worst true peak while playing | -1.8 dBTP |
 | Worst true peak at the ending | -1.6 dBTP |
 
-Simulator (iPhone 17, m6desk, 2026-12-04; medians of 5 iterations per run; the host's load average
+Simulator (iPhone 17, test Mac 1, 2026-12-04; medians of 5 iterations per run; the host's load average
 was 4 to 33 while it ran):
 
 | | `messages` | with the soundtrack |

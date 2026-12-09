@@ -1,6 +1,10 @@
 # Messages: rich previews (video and music cards)
 
-Status: research and design, revision 4, 2026-12-05, branch `msg-rich-previews` (from
+**Partly built (2026-12-09):** video cards (a still picture with a play glyph, and the length
+where the source gives it: `Messages/CardBuilder.swift`, `isVideo`, `durationSeconds`). The
+Apple Music and Spotify players are not built; they wait on the lawyer's read, as below.
+
+Original status: research and design, revision 4, 2026-12-05, branch `msg-rich-previews` (from
 `messages`). No code. Companion to `docs/research/messages.md` (plan rev 3: §4 the card and
 opening a post, §6 platforms, §8 the app, §9 privacy, §10 the lawyer's read, §14 proofs) and
 `docs/research/messages-placement.md` (strings and motion inventories). Revisions 2 to 4 answer

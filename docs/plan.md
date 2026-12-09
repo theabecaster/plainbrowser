@@ -1,6 +1,6 @@
 # Plain Browser — build plan
 
-Status: approved 2026-11-26. Build in progress.
+Status: approved 2026-11-26; the original build plan, kept as written where it is history. Where it and the code or `docs/decisions.md` disagree, the code and `docs/decisions.md` win. Notes marked "Now:" (2026-12-09) correct statements that later work changed.
 Inputs: 7 research reports (WebKit performance, motion/feel, feature completeness + reference browsers, on-device AI, stack/build pipeline, iPhone Duo design, naming), plus the design audit against reference browsers (`docs/research/design-audit.md`).
 
 ## 1. Bottom line
@@ -17,8 +17,8 @@ Correction from research: Arc Search was not fully pulled from iOS. Its AI featu
 
 The build fails if a budget is broken. Budgets are measured on the Duo, never the simulator.
 
-The perf gate's budgets (target = the best realistic number, fail = a regression guard; reasons
-in `perf/budgets.json`, sources in `docs/research/perf-goals.md`). On top of `fail`, a device run
+The perf gate's budgets (target = the best realistic number, fail = a regression guard; the live
+values and reasons are in `perf/budgets.json`, sources in `docs/research/perf-goals.md`). On top of `fail`, a device run
 fails when a metric is more than 10% (or one frame) worse than its best in the last 5 passing
 device rows.
 
@@ -29,8 +29,8 @@ device rows.
 | Cold launch with the last tab on the first frame | 150 ms | 300 ms | `launch.firstFrame` signpost |
 | Hitch ratio, scrolling a page | 0 ms/s | 5 ms/s | `XCTHitchMetric` |
 | Hitch ratio, scrolling a large page with dark pages | 0 ms/s | 10 ms/s | `XCTHitchMetric` |
-| Tabs button to gallery settled | 610 ms | 750 ms | `gallery.show` signpost |
-| Gallery card tap to page settled | 610 ms | 750 ms | `gallery.openTab` signpost |
+| Tabs button to gallery settled | 330 ms | 410 ms | `gallery.show` signpost |
+| Gallery card tap to page settled | 315 ms | 390 ms | `gallery.openTab` signpost |
 | Bar swipe, finger lift to page settled | 320 ms | 600 ms | `tab.swipeSettle` signpost |
 | Address pill tap to keyboard at rest | 510 ms | 600 ms | `urlBar.ready` signpost (the system keyboard's 0.5 s rise inside) |
 | New Tab to keyboard at rest | 510 ms | 600 ms | `tab.newReady` signpost |
@@ -43,7 +43,7 @@ Other budgets, not yet in the gate:
 | Metric | Budget | How measured |
 |---|---|---|
 | Hitch ratio, tab gallery and transitions | < 5 ms/s, fail at 10 ms/s | `XCTOSSignpostMetric`, `xctrace` Animation Hitches |
-| Frame rate | 120 Hz on all native motion (WebKit holds page content near 60 Hz) | `CADisableMinimumFrameDurationOnPhone` is set. No `CAFrameRateRange` exists yet: add `CAFrameRateRange(80,120,120)` where a display link drives big motion, and verify 120 Hz on the Duo with the Animation Hitches trace. |
+| Frame rate | 120 Hz on all native motion (WebKit holds page content near 60 Hz) | `CADisableMinimumFrameDurationOnPhone` is set. `SpringDriver.frameRateRange` asks for `CAFrameRateRange(80,120,120)` where it drives big motion; verify 120 Hz on the Duo with the Animation Hitches trace. |
 | Omnibox query on 100k history rows | p95 < 16 ms | unit perf test |
 | Tap-to-visual-response | same frame | no async hop before the first visual change |
 | App memory per discarded tab | < 1 MB | `XCTMemoryMetric` |
@@ -66,6 +66,8 @@ Other budgets, not yet in the gate:
 Dependencies (whole list):
 - mozilla/readability.js (Apache-2.0), bundled as a resource.
 - duckduckgo/TrackerRadarKit (Apache-2.0) for tracker rules; EasyList compiled at build time.
+  Now: no remote package is left in `Package.swift`; the block lists are built by
+  `tools/blocklists`, and GRDB was replaced by PlainSQLite (2026-12-04).
 - duckduckgo/autoconsent (MPL-2.0) for cookie banners (P1).
 - No Nuke, no SwiftData, no AdGuard converter in the app (GPL), no SwiftUI WebView.
 
@@ -85,6 +87,10 @@ One local package, targets:
 - `PerfSignposts`: signpost names shared by the app and tests.
 - `AI` (later): Foundation Models wrapper behind `LanguageModelSession`.
 
+Now: the module list grew. It became `Intelligence` (the AI), and later work added
+BrowserImport, CloudSync, Messages, MessagesCore, Nearby, PlainShared, PlainSQLite, Soundtrack,
+SystemSync and WidgetUI. `docs/architecture.md` has the current map.
+
 ### Architecture rules (enforced, not aspirational)
 
 1. **Layering is one-way.** App → ShellUI/TabGalleryUI/FeatureUI → WebEngine/ContentBlocking/Reader → Storage → BrowserCore. Lower layers never import higher ones. `BrowserCore` and `Storage` never import UIKit or WebKit, so their tests run on macOS with `swift test`. Package targets enforce the direction: an illegal import does not compile.
@@ -93,7 +99,7 @@ One local package, targets:
 4. **Main thread is for UI only.** No disk, network, database, JSON or image decoding on the main thread. Storage calls are `async`, and heavy work is `@concurrent`. A debug-build check flags main-thread I/O.
 5. **Every user-visible interaction has a signpost** (`PerfSignposts`): launch, URL bar focus, keystroke → suggestions shown, tab switch, gallery open/close, fold/unfold settle, page commit and finish. If an interaction has no signpost, it is not done.
 6. **Performance is part of every change.**
-   - Every milestone and every later change runs the perf gate on the Duo before it merges. A budget breach blocks the merge, the same as a failing test.
+   - Every change to app sources gets the simulator perf A/B against the tag `perf-baseline`, alongside the merge. It never holds a release; a regression is fixed in a quick follow-up build, so nothing slower stays on `dev`. The device gate runs once at the end of a body of work (owner, 2026-12-09; was: the perf gate on the Duo blocks every merge).
    - Each merge records its numbers in `docs/perf-log.md`, so a slowdown can be traced to the exact merge.
    - Any new dependency, animation or background work states its perf cost in the merge notes.
 7. **No speculative abstraction.** No DI framework, no coordinator framework, no reactive framework. Plain Swift types, initializer injection, `@Observable` and `async/await`.
@@ -142,12 +148,16 @@ Plain is a fast, opinionated browser. It makes the decisions so users don't have
 - Archive tabs after: 12 hours, 1 day, 1 week (default), or never.
 - Clear history and website data.
 
+Now: Settings has eleven rows (docs/ui-reference.md, "Settings"): Search Engine, Tab Layout
+(Above, Left or Right), Archive Tabs, Appearance, Page Appearance, App Icon, Import from Another
+Browser, AutoFill, Privacy Report, Clear History and Data, About.
+
 **Decided for the user, with no setting:**
 - Ad, tracker and cookie-banner blocking is always on. The page menu has "Turn off on this site".
 - HTTPS upgrade, preconnect and tab memory tiers.
 - Desktop or mobile site: picked from the pane width. The page menu can override it, and the choice is remembered per site.
 - Page zoom: remembered per site, automatically.
-- Text size and dark mode follow the system.
+- Text size and dark mode follow the system. (Now: Appearance in Settings picks System, Light or Dark, starting on System.)
 - Haptics follow System Haptics; under Reduce Motion they play with the crossfade. Motion follows Reduce Motion.
 
 **Not built:** themes, toolbar customization, gesture remapping, per-feature toggles.
@@ -163,7 +173,7 @@ Model: Arc Search's loop plus Safari's best gestures, minus their known flaws.
 - Swipe along the expanded bar to switch tabs; swipe past the last tab shows a "new tab" card first (fixes Safari's no-warning behavior). Swipe up from the bar opens the gallery.
 - The collapsed pill takes taps only (tap expands). It sits in the home-indicator zone, where swipes belong to the system.
 - Tab gallery: cards, flick up to close, tap to zoom in.
-- Tabs auto-archive after a chosen time (12h / 1d / 3d / 7d / 30d / off), archive searchable.
+- Tabs auto-archive after a chosen time, archive searchable. (Now: 12 hours, 1 day, 1 week or never, `BrowserCore/Settings.swift`.)
 - Gesture start zones stay out of the bottom 20 pt (Home indicator fights, an Arc complaint).
 - Swipe back on a tab's first page goes back, never archives (an Arc complaint).
 
@@ -220,7 +230,7 @@ Facts that shape it:
 
 ### Tab layouts: side tabs (option) and regular tabs
 
-- **Setting:** Tabs > Layout: "Regular" or "Side tabs". Regular tabs work everywhere. Side tabs apply only where the window is big enough. Elsewhere the app uses regular tabs and keeps the choice, so side tabs come back on unfold.
+- **Setting:** Tabs > Layout: "Regular" or "Side tabs". (Now: Tab Layout is Above, Left or Right; "Side tabs" became Left and "Regular" takes the default, `BrowserCore/Settings.swift`.) Regular tabs work everywhere. Side tabs apply only where the window is big enough. Elsewhere the app uses regular tabs and keeps the choice, so side tabs come back on unfold.
 - **When side tabs are available:** horizontal AND vertical size class are both `.regular`. On phones that means the Duo's inner screen only, in landscape and portrait.
   - Outer screen: compact width, so no side tabs.
   - Inner screen in system Split View: compact width, so no side tabs.
@@ -291,9 +301,11 @@ Dropped: outer-screen "peek" (no API), hinge gestures (gimmick), tabletop video 
 - App Intents / Shortcuts, Spotlight, search widget, Control Center control, Handoff. Built 2026-11-27 (`Plain/Intents`, `PlainWidgets`, `SystemSync`).
 - Supporting pane, "Open in New Window".
 - On-device AI (section 8).
-- Web-browser entitlement (default browser, passkeys, service workers) once Apple grants it.
+- Web-browser entitlement (default browser, passkeys, service workers) once Apple grants it. (Now: granted 2026-12-02 for the TestFlight app's id.)
 
 ## 8. On-device AI (later, optional)
+
+Now: built as Summarize Page and Browse for Me (`Intelligence`, docs/research/browse-for-me.md). The rest of this section is the original plan.
 
 - Engine: Apple Foundation Models. On this class of device it runs Apple's 20B sparse model at ~70–86 tok/s with no download. Not frontier for knowledge, strong for summarize/extract/structure.
 - Features: summarize page (Readability first, map-reduce over chunks, streamed bullets, prewarm on page load), ask the page (chunk + embed + retrieve), smart tab titles, translation via Apple's Translation framework (not an LLM).
@@ -303,16 +315,15 @@ Dropped: outer-screen "peek" (no API), hinge gestures (gimmick), tabletop video 
 ## 9. How the overnight build runs
 
 - I orchestrate from this Mac, one implementation agent per milestone, in order (M0 to M4). I review each milestone's diff before it merges.
-- Machines: the Mac paired with the Duo does all device installs and on-device perf tests. Other build Macs only add simulator and build capacity. They are shared with other work, so check load and running simulators before using one, work in your own build folder, and never touch other simulators or folders.
+- Machines: the owner's Mac has the spare test iPhone for device installs and on-device perf tests, once at the end of a body of work; the owner's Duo only when he says it is free. The test Macs run every build, simulator test and perf job through the shared job queue. They are shared with other work, so check load and running simulators before using one, work in your own build folder, and never touch other simulators or folders.
 - UI framework choice (reviewed 2026-11-26): no TCA, because its per-event store actions add overhead on scroll and gesture paths. Not all-SwiftUI, because the web view is UIKit anyway and the hot paths need direct control. Optional proof: in M2, build the tab gallery in both UIKit and SwiftUI and keep whichever passes the hitch budget.
-- Every milestone must pass: `swift test`, simulator UI smoke tests (outer + inner + regular iPhone sizes), perf gate on the Duo, then install on the Duo and take screenshots of both screens.
-- Each passing milestone gets installed, so the Duo always holds the newest working build.
+- Every milestone must pass: `swift test` and simulator UI smoke tests (outer + inner + regular iPhone sizes), with screenshots of both Duo screens on the simulator. The perf A/B runs alongside; the device checks come once at the end (owner, 2026-12-09; was: the perf gate and an install on the Duo for every milestone).
 - If a milestone fails its gate after a few fix attempts, I stop at the last good build and write down exactly what failed.
 - Morning: a short report with what shipped, budget numbers per milestone, screenshots, and known issues.
 
 ## 10. Risks
 
-- **Web-browser entitlement**: Apple grants it by hand; unclear for non-App-Store apps. Without it: no default-browser setting, passkeys only on owned domains, no AutoFill Passwords button on web login fields, no service workers. Everything else works. See `docs/research/sign-in.md`.
+- **Web-browser entitlement**: Apple grants it by hand; unclear for non-App-Store apps. (Now: granted 2026-12-02 for the TestFlight app's id; Plain Dev signs without it.) Without it: no default-browser setting, passkeys only on owned domains, no AutoFill Passwords button on web login fields, no service workers. Everything else works. See `docs/research/sign-in.md`.
 - **Password AutoFill**: needs the entitlement in practice (measured on the simulator); no third-party browser can trigger "Save password?". Test on device.
 - **Web Push**: not available in WKWebView.
 - **Extensions**: `WKWebExtension` exists, but there is no store access. Deferred.
@@ -325,4 +336,4 @@ Dropped: outer-screen "peek" (no API), hinge gestures (gimmick), tabletop video 
 2. **Default search engine.** DECIDED: a Settings option, like Arc. Google is the first-launch default.
 3. **Go for overnight scope M0–M4** as written.
 4. **Tonight, on the Duo:** plug it in, stay on home Wi-Fi, set Auto-Lock to Never (Settings > Display & Brightness > Auto-Lock). Perf tests need it awake and unlocked.
-5. **Later:** file the web-browser entitlement request (I prepare it, you submit).
+5. **Later:** file the web-browser entitlement request (I prepare it, you submit). (Done: granted 2026-12-02.)

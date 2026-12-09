@@ -233,7 +233,7 @@ indicator), 13 mini (375x812), 17 (402x874) and 18 Pro Max (440x956). The pages 
 (`developer.apple.com`, a long host on purpose), plus the local test server for Forward ("Not
 Secure — localhost"). Dark is Plain's Appearance and Page Appearance set to Dark, so the pill also
 carries the moon: its narrowest case. They are kept in the session scratchpad, not committed
-(`$PB` = `/private/tmp/claude-501/-Users-theabecaster-plainbrowser/98754455-8f3a-4208-af6d-6e628dbf83a5/scratchpad/phonebar`):
+(`$PB` = `<scratchpad>/phonebar`):
 
 | What | Path |
 |---|---|
@@ -328,5 +328,5 @@ refinements, all now in the prototype:
   (`appearanceYields`), and a private page keeps the word and cuts the host at its head, or drops
   the word under ten host characters (`fitPrivateHost`). The page sheet's New Tab chip is
   `newTabItemForMore`.
-- Captures: `PlainUITests/PhoneBarCaptureTests` (skipped unless `PLAIN_CAPTURE=1`), run with
+- Captures: `PlainUITests/PhoneBarCaptureTests` (removed 2026-12-06 in the UI test prune, 2f1dcba9; skipped unless `PLAIN_CAPTURE=1`), run with
   `scripts/matrix.sh --rows 17,se,mini,max -only-testing:PlainUITests/PhoneBarCaptureTests`.

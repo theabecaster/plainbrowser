@@ -2363,16 +2363,37 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         Signposts.signposter.emitEvent(Signposts.share)
         // The page's title heads the sheet, as in Safari; a failed page has only the address tried.
         let title = currentTab.flatMap { $0.loadError == nil && !$0.title.isEmpty ? $0.title : nil }
-        // Without its tracking parameters (`LinkTracking`).
-        let item = PageShareItem(url: LinkTracking.cleanedNoting(url, for: .sharing, at: "share"), title: title)
+        // Without its tracking parameters (`LinkTracking`): one address for the link and the
+        // Home Screen item.
+        let shared = LinkTracking.cleanedNoting(url, for: .sharing, at: "share")
+        let item = PageShareItem(url: shared, title: title)
+        var items: [Any] = [item]
+        if let homeScreen = homeScreenItem(url: shared, title: title) { items.append(homeScreen) }
         // Print and Save as PDF live here, where Safari and Chrome keep them (state rules §4).
-        let sheet = UIActivityViewController(activityItems: [item], applicationActivities: exportActivities(currentRules()))
+        let sheet = UIActivityViewController(activityItems: items, applicationActivities: exportActivities(currentRules()))
         sheet.completionWithItemsHandler = { [weak self, weak sheet] type, completed, _, _ in
             guard completed, let type, let sheet else { return }
             self?.runExportActivity(type, after: sheet)
         }
         sheet.popoverPresentationController?.sourceItem = source ?? pill
         present(sheet, animated: true)
+    }
+
+    /// Add to Home Screen for the page on screen (`HomeScreenItem`): its title, else its site, and
+    /// the site's icon from Plain's own store (its apple-touch-icon where it has one, at the largest
+    /// size Plain keeps), read only once the sheet asks for it.
+    private func homeScreenItem(url: URL, title: String?) -> HomeScreenItem? {
+        // No tab yet (the launch's placeholder): not offered until the tab says what it is.
+        let isPrivate = currentTab?.isPrivate ?? true
+        let scope = currentTab.map { session.tabs.iconScope(of: $0.id) } ?? .profile(session.tabs.activeProfile)
+        var icon: (@MainActor @Sendable () async -> UIImage?)?
+        if let site = FaviconService.site(of: url) {
+            let favicons = session.pool.favicons
+            icon = { @MainActor [weak favicons] () async -> UIImage? in
+                await favicons?.icon(site: site, scope: scope, pixelSize: FixedChoices.faviconStoredPixelSize)?.image
+            }
+        }
+        return HomeScreenItem.make(url: url, title: title, isPrivate: isPrivate, icon: icon)
     }
 }
 #endif

@@ -224,6 +224,9 @@ public enum Signposts {
     public static let readingListSave: StaticString = "readingList.save"
     /// Event: Remove from Reading List in the page menu.
     public static let readingListRemove: StaticString = "readingList.remove"
+    /// Event: Read Later or Add to Favorites in the Share extension (another app's share sheet).
+    /// Message: "reading_list" or "favorites".
+    public static let shareSave: StaticString = "share.save"
     /// Event: the Reading List sheet opened from the page menu.
     public static let readingListShow: StaticString = "readingList.show"
     /// Interval: the Reading List screen reading its rows (opening or a search), until they show.

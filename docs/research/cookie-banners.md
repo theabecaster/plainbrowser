@@ -50,7 +50,7 @@ DDG's apple-browsers repo pins **18.12.0**.
   same-origin iframes, for example `["#usercentrics-root", "[data-testid=uc-deny-all-button]"]`.
   https://github.com/duckduckgo/autoconsent/blob/main/docs/rule-syntax.md
 
-**Flow** (docs/api.md):
+**Flow** (autoconsent's own `docs/api.md`, https://github.com/duckduckgo/autoconsent/blob/main/docs/api.md):
 1. The content script sends `init` and the host replies `initResp {rules, config}`. The host may
    instead pass the config to the constructor.
 2. The script prehides known selectors (opacity / z-index), waits for DOMContentLoaded, detects a CMP and

@@ -14335,6 +14335,15 @@ decides D1 after one device check.
   itself in an entitled browser, and whether the system's save works when Plain calls it.
   Steps and pass/fail: docs/research/passwords-probe.md. The probe saves one throwaway login
   (`plain-probe` at `example.com`, reserved for examples) and only on a person's tap.
+- **The probe over the owner's own Plain (owner, 2026-12-09), and its guard.** He chose to run
+  it on his phone over the TestFlight app (`install --over`), on his real data. So a Debug
+  build with the production bundle id on a device is guarded (`TestBuildGuard`): it runs only
+  with both `-PlainPasswordSaveProbe` and `-PlainInMemoryStore`, isolated and in memory; opened
+  any other way it shows "Test build. Open it from the Mac." and none of the app (no store, no
+  migration, no iCloud sync, no Messages, no push, no App Group), decided in `main.swift` and
+  again in the scene delegate and at `AppServices.shared`. Its share and notification
+  extensions do nothing. The script refuses to uninstall after `--over`: the way back is the
+  TestFlight update. docs/research/passwords-probe.md, "The guard".
 - **Reviews:** Codex and Neon, adversarial, in parallel, on the design and on the code
   (docs/research/passwords-design.md §8).
 - **Seen on the way, not this lane's:** AutoFill's addresses and card summaries are added with

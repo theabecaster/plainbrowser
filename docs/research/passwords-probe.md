@@ -32,9 +32,86 @@ Read the report off the phone afterwards, and remove everything:
 ~/.claude/scripts/plain-remote.zsh device passwords 'scripts/password-probe.sh uninstall'
 ```
 
-From the `passwords` worktree. `uninstall` removes the app and its data from the phone and the
-build from this Mac. One thing is left for a person: the entry `plain-probe` at `example.com`
+From the `passwords` worktree. `relaunch` launches the installed probe again without building.
+`uninstall` removes the app and its data from the phone and the build from this Mac; after an
+`install --over` it refuses (below). One thing is left for a person: the entry `plain-probe` at `example.com`
 in the phone's Passwords app, if a save went through (Passwords > search "example" > Delete).
+
+## Over the owner's own Plain (owner, 2026-12-09)
+
+The owner chose to run the probe on his own phone, over his TestFlight Plain: same bundle id,
+so the probe build sits on his real data container until he updates from TestFlight again.
+
+```
+~/.claude/scripts/plain-remote.zsh duo passwords 'PLAIN_DEVICE=<his phone's id> scripts/password-probe.sh install --over'
+```
+
+(`duo` is the queue's lock for his phone; the id comes from `xcrun devicectl list devices` and
+goes in the command, since `scripts/local.env` names the spare phone. `relaunch` and `report`
+take the same `PLAIN_DEVICE`.)
+
+- **Never uninstall it.** Removing the app deletes his real Plain data. `install --over` leaves
+  a mark (in `build/password-probe/` and in the repository's shared git folder, per phone), and
+  `uninstall` refuses while either is there. The way back is **updating Plain from TestFlight**
+  on the phone: that replaces the build and keeps the data.
+- **The tree must be current.** Merge `origin/dev` first: an older tree must never be the code
+  in front of a newer database. (The probe launch opens none of his stores; this is for the
+  case every guard below fails.)
+
+### The guard (`TestBuildGuard`)
+
+A Debug build with the production bundle id on a device is a guarded build. It runs in one of
+two ways and no other:
+
+| How it was opened | What runs |
+|---|---|
+| With both `-PlainPasswordSaveProbe` and `-PlainInMemoryStore` (the script's launch) | The app, in an isolated in-memory launch, with the probe over it |
+| Any other way: its icon, a link from another app, a notification, a widget, a Shortcut, a background launch, a silent push, one argument without the other, `-PlainTestStore` | One screen, "Test build. Open it from the Mac.", and none of the app |
+
+- **Where:** `Plain/main.swift`, before anything of the app's exists, picks `StoppedAppDelegate`
+  for a stopped launch. UIKit makes the real `SceneDelegate` for a scene session it restores
+  whatever the app delegate says, so every scene callback there returns first too, and the
+  delegate no longer reaches the app's services when it is made. `AppServices.shared`, the one
+  door to the database, the stores, Messages, iCloud sync and the share inbox, ends the process
+  if a stopped launch ever reaches it: a crash touches nothing.
+- **A stopped launch does not:** open a database or run a migration; read or write the App
+  Group; start iCloud sync (a development-signed build would talk to CloudKit's Development
+  environment with production change tokens); start Messages or call its server; register for
+  push or set a notification delegate; read or write the Keychain, the defaults or the scene
+  sessions (his windows restore as they were); index Spotlight or reload widgets. It registers
+  one thing: an empty handler for the background task the Info.plist names, which iOS insists
+  on, and which ends at once.
+- **The probe launch** is test isolation's in-memory mode, the mode UI tests already run in on
+  the owner's phone (`scripts/lib/check-isolation.zsh` enforces it file by file). The database
+  is in memory; tab state, thumbnails, downloads, tips, the App Group stand-in and Messages'
+  files go to a new folder in the app's temporary directory; defaults go to a separate suite,
+  emptied at launch; website data goes to a separate store; the Keychain stores are in-memory
+  stand-ins; iCloud sync, push, Spotlight, widgets, Handoff and Shortcuts are off; the scene
+  session is read from the test defaults, never written.
+- **What it does write, none of it his:** that temporary folder and the probe's report
+  (`tmp/`), the test defaults suite, the separate website data store (cookies of the test
+  sign-in in step 3), and the system's URL cache. All in the same container, beside his files,
+  not in them; they stay after the TestFlight update until iOS clears `tmp` (the website data
+  store and the suite stay for good: a few hundred kilobytes).
+- **The one thing it writes outside:** the login `plain-probe` at `example.com` in his real
+  password manager, on his tap on Call Save. That is the test.
+- **The extensions in the build** run on their own, without launch arguments, so they have no
+  probe mode: in a guarded build the share extension shows "Test build. Sharing is off." and
+  Close (no session, no Keychain, no App Group, nothing sent or saved), and the notification
+  extension passes a push through as it came (no key read, nothing fetched). The widgets are
+  left as they are: they only read the favorites file and write nothing; a tap on one opens
+  the stopped screen.
+- **While the probe build is installed:** Plain on that phone does not browse, sync, receive
+  messages or show message previews, and Share to Plain is off. Messages sent to him wait on
+  the server. Everything comes back with the TestFlight update.
+- **Not guarded, by nature:** what iOS itself does when a development-signed build replaces a
+  TestFlight one (the push token changes; the next TestFlight launch registers again, as every
+  launch does), and whether the TestFlight update keeps the container. An update over the same
+  bundle id from the same team keeps it; nobody here has done this exact round trip.
+- **Side effect elsewhere:** any Debug build with the production id on a device is guarded,
+  so a build run straight from Xcode onto a phone without the `.dev` suffix now shows the
+  stopped screen. That build had the same danger. Plain Dev, Release builds and simulators are
+  not guarded.
 
 ## What gets installed, and how it is signed
 
@@ -62,8 +139,8 @@ in the phone's Passwords app, if a save went through (Passwords > search "exampl
   another container, App Group and Keychain group. Its data is not touched. The probe shows as
   "Plain Probe" on the Home Screen.
 - **It would replace a TestFlight install of Plain** on that phone (same bundle id). The script
-  lists the phone's apps first and stops if that id is there; `install --over` is the override.
-  The spare phone has had Plain Dev only.
+  lists the phone's apps first and stops if that id is there; `install --over` is the override
+  ("Over the owner's own Plain", above).
 - **It touches nothing of Plain's own.** It launches with `-PlainInMemoryStore` (test
   isolation): an empty in-memory profile, no iCloud sync, no Messages, nothing written to disk
   but the probe's report in the app's temporary folder. The build names the production Messages
@@ -188,6 +265,11 @@ test, §1.1, rests on the bar's fill arriving with no `inputType`). To see it, s
 in step 4, open the Sign-in Form again, fill it from the keyboard's bar, and read the line.
 
 ## What was checked without a phone
+
+- `TestBuildGuardTests` (BrowserCoreTests): every combination of build, bundle id, arguments
+  and override; the extensions' rule. `TestBuildGuardTests` (UI test, simulator, the guard
+  switched on by `PLAIN_TEST_BUILD_GUARD=1`): a launch without the probe shows only the
+  stopped screen; with both arguments the probe runs.
 
 - `PasswordProbeTests` (UI test, simulator): the probe comes up with `-PlainPasswordSaveProbe`,
   its form loads at `https://example.com/` and reports a send, Use Browser and Probe switch.

@@ -7,7 +7,10 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 - **Listen to Page (2026-12-09, branch `listen-to-page`):** built and pushed, not merged. Left for
   the device pass (the simulator has no real voice output or lock screen): the voice's rate at
   0.75× (measured only on the Mac's voice, which would not slow below 0.91×), the lock screen and
-  AirPods controls, a call pausing and resuming it, and the soundtrack handing over.
+  AirPods controls, a call pausing and resuming it, and the soundtrack handing over. Also on the
+  Duo: on the simulator a keyboard shows under any menu opened on the outer and inner screens (the
+  Listen glyph's, and the image menu in `web-content-fixes` proof alike) while the search field
+  stays closed (`ListenUITests` checks it); see whether the device does the same.
 
 - **Hidden messages, open items from the last review (2026-12-08, branch `hidden-media`):**
   - The Share sheet says signed out while the trust snapshot is gone (Plain removes it when it

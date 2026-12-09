@@ -50,7 +50,7 @@ re-checked against the code by a second set of auditors. Section 13 lists what w
 | 6 | Inline completion in the address field | Safari, Chrome, Firefox, Edge, Brave | medium | Deferred, not rejected (`docs/decisions.md:2093-2095`). |
 | 7 | Default page zoom for all sites | Safari, Chrome Android, Samsung, Edge | small | Per site only; falls back to 100% (`WebEngine/WebViewPool.swift:1280-1300`). |
 | 8 | Calendar, contact and AR files | Safari, Chrome | small each | `.ics`, `.vcf` and `.usdz` land in Downloads and open in Quick Look. No Calendar, Contacts or AR hand-off. Wallet passes are done. |
-| 9 | Phone numbers and addresses are not tappable | Safari | one line | `dataDetectorTypes` is not set (`WebEngine/WebViewPool.swift:366`). |
+| 9 | Phone numbers and addresses are not tappable | Safari | one line | Done (2026-12-09, web-content-fixes): phone numbers, addresses, dates and flights (docs/decisions.md, "Phone numbers and addresses in pages"). |
 | 10 | Image long-press menu | Safari, Chrome | small | Save Image and Copy Image only (`WebEngine/LinkMenuRules.swift:5-9`). No Share, Open Image in New Tab, Look Up, Copy Subject or search by image. |
 | 11 | Silent popup blocking | Chrome, Firefox, Edge | medium | No notice and no per-site allow (`WebEngine/WebViewPool.swift:388`, `:1928-1931`). |
 | 12 | Save-password offer | Safari, Chrome, Firefox, Edge | large | Deliberately out (`docs/decisions.md:922-927`, `FixedChoices.swift:400-406`). iOS gives no public way to write a password into the Passwords app for an arbitrary site. It needs Plain's own password store and a credential provider extension. Plain's AutoFill script already sees sent forms. |

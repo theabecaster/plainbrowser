@@ -13409,3 +13409,23 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; wording and motion: doc
 - **Left out on purpose:** a per-message exception inside a Hide Media chat (turn it off, then
   Hide what matters); covering one shown message alone (Hide Again covers all, in one place); an
   intro or tip (owner: "no update intro needed").
+
+## Phone numbers and addresses in pages (2026-12-09, web-content-fixes)
+
+Owner: make phone numbers and addresses tappable, as Safari does, without turning plain numbers
+into links (feature-gap audit, section 3, row 9).
+
+- **What becomes tappable:** phone numbers, addresses, dates and times, and flight numbers
+  (`EngineChoices.dataDetectorTypes`). A tap or a long press shows the system's own menu (Call,
+  Message, Add to Contacts; Maps; Create Event; the flight's status). Plain's link menu is
+  untouched: WebKit gives a detected item its own menu, and real links still get Plain's (checked
+  in `WebContentTests`).
+- **Left out:** shipment tracking numbers. Their all-digit forms (FedEx's 12 and 15 digits,
+  USPS's 20 to 22) are what order, invoice and account numbers look like, so those would turn into
+  links. Also left out: bare web addresses in text (a site links its own, and a detected one can
+  split a page's own link) and Look Up suggestions (they underline ordinary words).
+- **A page decides for itself:** `<meta name="format-detection" content="telephone=no">` turns it
+  off there, as in Safari.
+- **Cost:** WebKit runs detection in the web content process after the page loads, off Plain's
+  main thread; the setting adds no work to Plain's own code. The lead's simulator A/B measures
+  page loads. The link preview's web view sets no detectors (nothing in a preview is tapped).

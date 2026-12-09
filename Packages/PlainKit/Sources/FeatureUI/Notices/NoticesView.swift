@@ -123,6 +123,7 @@ struct NoticeEntryView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("notice.title")
 
             if notice.isUnderstood {
                 details

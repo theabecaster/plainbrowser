@@ -24,7 +24,7 @@ final class NoticesTests: XCTestCase {
         XCTAssertTrue(notices(app).waitFor(timeout: 10), "Show opens Notices")
         let entry = noticeEntry(NoticeID.removed, in: app)
         XCTAssertTrue(entry.waitFor(timeout: 5), "the entry is listed")
-        XCTAssertTrue(entry.staticTexts["Comment Removed"].exists, "its title")
+        XCTAssertTrue(title(of: entry).label.hasPrefix("Comment Removed"), "its title and date")
         XCTAssertTrue(entry.staticTexts["Spam and scams"].exists, "the rule by its name")
         XCTAssertTrue(entry.staticTexts["A person at Plain decided this."].exists, "who decided")
         XCTAssertTrue(entry.buttons["notice.appeal"].exists, "Appeal is offered")
@@ -47,7 +47,7 @@ final class NoticesTests: XCTestCase {
         openNotices(passport)
         let entry = noticeEntry(NoticeID.hidden, in: passport)
         XCTAssertTrue(entry.waitFor(timeout: 5), "the hold is listed")
-        XCTAssertTrue(entry.staticTexts["Comment Hidden"].exists)
+        XCTAssertTrue(title(of: entry).label.hasPrefix("Comment Hidden"))
         XCTAssertTrue(entry.staticTexts["Hidden after reports. A person will decide."].exists)
         XCTAssertTrue(entry.buttons["notice.appeal"].waitFor(timeout: 5), "a hold can be appealed once shown")
     }
@@ -118,7 +118,7 @@ final class NoticesTests: XCTestCase {
         let entry = noticeEntry(NoticeID.hidden, in: app)
         type("This was a fair point about the story.", into: entry, in: app)
         entry.buttons["notice.send"].tap()
-        XCTAssertTrue(entry.staticTexts["Comment Removed"].waitFor(timeout: 10), "the removal shows in the hold's place")
+        XCTAssertTrue(waitUntil(timeout: 10) { title(of: entry).label.hasPrefix("Comment Removed") }, "the removal shows in the hold's place")
         XCTAssertTrue(entry.staticTexts["Spam and scams"].exists)
         entry.buttons["notice.send"].tap()
         XCTAssertTrue(entry.descendants(matching: .any)["notice.waiting"].waitFor(timeout: 10), "sent against the removal")
@@ -194,6 +194,10 @@ final class NoticesTests: XCTestCase {
 
     private func noticeEntry(_ id: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any)["notice.\(id)"].firstMatch
+    }
+
+    private func title(of entry: XCUIElement) -> XCUIElement {
+        entry.descendants(matching: .any)["notice.title"].firstMatch
     }
 
     private func openNotices(_ app: XCUIApplication) {

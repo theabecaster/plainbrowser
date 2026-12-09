@@ -118,6 +118,8 @@ actor MessagesEngine: MessagesBackend {
     /// Drafts whose last write failed, by conversation, written again after a rest
     /// (`messagesWriteRetryDelay`) unless a newer draft lands first.
     var unsavedDrafts: [String: String] = [:]
+    /// Counts each conversation's draft writes, so a failed one never comes back over a newer one.
+    var draftWrites: [String: Int] = [:]
     var draftRetryScheduled = false
     /// The prekeys last fetched for an account's devices, and when.
     var offered: [ID16: (at: UInt64, devices: [ID16: AudiencePlanner.Offered])] = [:]

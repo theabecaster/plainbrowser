@@ -837,6 +837,8 @@ extension MessagesEngine {
         let now = nowMs
         // A newer draft replaces one still waiting to be written.
         unsavedDrafts[conversationID] = nil
+        let write = (draftWrites[conversationID] ?? 0) + 1
+        draftWrites[conversationID] = write
         // Not stored: written again after a rest, unless a newer draft comes first.
         let saved = await store.attempt("messages.setDraft") { db -> Void in
             guard let id = try db.int("SELECT id FROM conversation WHERE server_id = ?", [conversationID]) else { return }
@@ -849,7 +851,7 @@ extension MessagesEngine {
                 )
             }
         }
-        if saved == nil {
+        if saved == nil, draftWrites[conversationID] == write {
             unsavedDrafts[conversationID] = text
             retryDraftsLater()
         }

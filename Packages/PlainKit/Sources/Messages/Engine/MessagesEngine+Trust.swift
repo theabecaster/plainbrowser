@@ -529,6 +529,10 @@ extension MessagesEngine {
             return
         }
         if key == pinned {
+            // Verified here and not yet on the account (its note was not stored, or the run
+            // ended first): the account hears it now. A verification is never taken back for
+            // the same key, so the record can only be behind.
+            if !verified, t.state == .verified { await noteTrustChoice(account) }
             if verified, t.state == .tofu {
                 t.markVerified()
                 await saveTrust(t)

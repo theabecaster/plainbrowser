@@ -128,7 +128,7 @@ import Testing
         try await eventually("the quote is the words") {
             await ben.engine.messages(conversationID: group, limit: 200).items.first { $0.text == "same" }?.reply?.text == "I'm on"
         }
-        try await ana.engine.edit(messageID: id, conversationID: group, text: "I'm on now\n⏱ 10 min")
+        try await ana.engine.edit(messageID: id, conversationID: group, text: "I'm on now")
         try await eventually("the new words") { await ben.engine.messages(conversationID: group, limit: 200).items.first { $0.id == id }?.text == "I'm on now" }
         #expect(await countdown(ben, id, in: group)?.end == end)
         await stop([ana, ben])

@@ -509,15 +509,18 @@ extension MessagesEngine {
             else { return .notAllowed }
             // The rules of plan §5: 15 minutes, 5 edits.
             guard now - min(now, ref.sentAt) <= MessagesRules.editWindowMs, ref.editCount < MessagesRules.maxEdits else { return .tooLate }
+            // A countdown's words keep the line old builds read: the edit field shows them without
+            // it, and the edit puts the same line back (chat-timer-plan §14 T16).
+            let edited = try Self.keepingCountdownLine(cleaned, of: ref.rowID, body: ref.body, in: db)
             try db.execute(
                 sql: "INSERT OR REPLACE INTO message_edit (message_id, edit_index, body, edited_at, seq) VALUES (?, ?, ?, ?, 0)",
                 arguments: [ref.rowID, ref.editCount, ref.body, Int64(now)]
             )
-            try db.execute(sql: "UPDATE message SET body = ?, edit_count = edit_count + 1, edited_at = ? WHERE id = ?", arguments: [cleaned, Int64(now), ref.rowID])
-            let content = OutboxContent(body: BodyEncoder.editText(target: ref.clientID, text: cleaned), envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
+            try db.execute(sql: "UPDATE message SET body = ?, edit_count = edit_count + 1, edited_at = ? WHERE id = ?", arguments: [edited, Int64(now), ref.rowID])
+            let content = OutboxContent(body: BodyEncoder.editText(target: ref.clientID, text: edited), envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
             try Self.enqueue(content, kind: .edit, clientID: client, conversationRow: ref.conversationRow, messageID: ref.rowID, nowMs: now, in: db)
-            try Self.followCopies(of: ref.rowID, conversationRow: ref.conversationRow, kind: .edit, editedText: cleaned, nowMs: now, in: db) { copy, _ in
-                (BodyEncoder.editText(target: copy, text: cleaned), nil)
+            try Self.followCopies(of: ref.rowID, conversationRow: ref.conversationRow, kind: .edit, editedText: edited, nowMs: now, in: db) { copy, _ in
+                (BodyEncoder.editText(target: copy, text: edited), nil)
             }
             return nil
         }

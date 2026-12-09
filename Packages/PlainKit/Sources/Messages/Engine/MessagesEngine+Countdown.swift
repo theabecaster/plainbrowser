@@ -115,6 +115,19 @@ extension MessagesEngine {
         )
     }
 
+    /// `text` with the countdown's compatibility line put back when the message had one and the
+    /// new words lack it (§14 T16, T25).
+    nonisolated static func keepingCountdownLine(_ text: String, of messageID: Int64, body: String?, in db: Database) throws -> String {
+        guard let line = try db.int("SELECT line FROM countdown WHERE message_id = ?", [messageID]), let body else { return text }
+        let units = Array(body.utf16)
+        let count = Int(line)
+        guard count < units.count else { return text }
+        let tail = Array(units[(units.count - count)...])
+        let suffix = String(utf16CodeUnits: tail, count: tail.count)
+        guard suffix.hasPrefix("\n⏱"), !text.hasSuffix(suffix) else { return text }
+        return text + suffix
+    }
+
     // MARK: Reading
 
     /// One countdown's facts for the fold, read from the store.

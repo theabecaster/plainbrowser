@@ -14307,7 +14307,8 @@ with the page's tab strip, and its content started at 126 pt instead of 78.
      items, as the bar's own buttons do. Landscape Half (476 pt) and wider beside the page.
   3. Room for the two buttons only (landscape Narrow, 285 pt; upright, 250 pt): Full Width and ×
      on the status line just before the items, the picker on the row under them across the
-     header's whole width (it shows its selected word at Narrow now).
+     header's whole width (233 pt: the selected word now shows at Narrow for Reader, Find and
+     History; "Messages" is too long and keeps the glyph).
   4. Not even that: under the items, as before. 5. The bar over the column (the whole width, a
      drag past the page's minimum): under the bar's row, as before.
 - **Why expand and × stay at the trailing end, just before the items,** rather than moving to the
@@ -14317,6 +14318,9 @@ with the page's tab strip, and its content started at 126 pt instead of 78.
   and the picker keeps starting on the pane's margin. Rejected: hiding the status items while the
   pane is open (the time and battery matter more than 48 pt), and a pull-down for the sections at
   Narrow (one tap more to a place, against "the pane's places, one tap apart").
+- **Cost:** at Half the header is 328 pt instead of 459, so "Messages", the longest word, no
+  longer fits beside the other glyphs and its segment shows the glyph alone, selected (the
+  picker's rule: a word shows whole or not at all). Reader, Find and History keep their word.
 - **The status items' ground** is the pane's paper (the pane runs from the top edge): nothing new
   is drawn behind them. Their style now follows that paper wherever they sit over the open pane
   (`SidePaneUIState.holdsStatusItems`): over a private start screen the window asked for light

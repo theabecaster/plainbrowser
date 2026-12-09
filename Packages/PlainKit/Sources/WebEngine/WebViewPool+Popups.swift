@@ -70,6 +70,12 @@ extension WebViewPool {
         return !siteChoices(for: tab).popups.popupsAllowed(forSite: site)
     }
 
+    /// The page whose pop-ups the tab is judging now: the one that committed last, which may not
+    /// be `tab.url` while another page loads in its place. The notice speaks for this page.
+    public func popupPage(in tab: Tab) -> URL? {
+        slot(for: tab)?.popups.pageURL
+    }
+
     /// How many pop-ups the tab's page held back (Site Settings shows Pop-ups once one was).
     public func heldPopups(in tab: Tab) -> Int {
         slot(for: tab)?.popups.page.held ?? 0

@@ -102,12 +102,28 @@ enum PopupWatch {
             if (!text.trim()) return null;
             try { return new URLType(text, document.baseURI).href; } catch (e) { return null; }
           };
-          // `noopener` or `noreferrer` as window.open reads them: a name alone or with any value
-          // but 0, no or false, between commas or spaces.
-          const severs = (features) => features.split(/[\\s,]+/).some((part) => {
-            const [name, value = ''] = part.toLowerCase().split('=');
-            return (name === 'noopener' || name === 'noreferrer') && !['0', 'no', 'false'].includes(value);
-          });
+          // `noopener` or `noreferrer` as window.open reads them (the HTML standard's tokenizer:
+          // separators are ASCII whitespace, = and ,; a boolean is on when empty, yes, true or a
+          // nonzero integer), as HeldPopup.protections reads them too.
+          const severs = (features) => {
+            const sep = (c) => c === '=' || c === ',' || c === ' ' || c === '\\t' || c === '\\n' || c === '\\f' || c === '\\r';
+            const tokens = {};
+            let i = 0;
+            while (i < features.length) {
+              while (i < features.length && sep(features[i])) i++;
+              let name = '';
+              while (i < features.length && !sep(features[i])) name += features[i++];
+              while (i < features.length && features[i] !== '=') { if (features[i] === ',' || !sep(features[i])) break; i++; }
+              let value = '';
+              if (i < features.length && sep(features[i])) {
+                while (i < features.length && sep(features[i])) { if (features[i] === ',') break; i++; }
+                while (i < features.length && !sep(features[i])) value += features[i++];
+              }
+              if (name) tokens[name.toLowerCase()] = value.toLowerCase();
+            }
+            const on = (v) => v === undefined ? false : (v === '' || v === 'yes' || v === 'true' || (parseInt(v, 10) || 0) !== 0);
+            return on(tokens.noopener) || on(tokens.noreferrer);
+          };
           const wrapped = { open(...args) {
             const active = tapped();
             // Read once, before the call, as the browser reads them.
@@ -152,23 +168,58 @@ struct HeldPopup {
         return "\(origin.protocol)://\(host)" + (origin.port == 0 ? "" : ":\(origin.port)")
     }
 
-    /// `noopener` and/or `noreferrer`, as `window.open` would read them from `features`: a name
-    /// alone, or with a value other than `0`, `no` or `false` (case aside).
+    /// `noopener` and/or `noreferrer`, as `window.open` reads them from `features`: the HTML
+    /// standard's "tokenize the features argument" (separators are ASCII whitespace, `=` and
+    /// `,`), each read as a boolean feature (empty, `yes`, `true` or a nonzero integer is on),
+    /// as WebKit's `WindowFeatures.cpp` does.
     static func protections(in features: String) -> String {
         guard features.utf16.count <= featuresReadLimit else { return "noopener,noreferrer" }
-        var opener = false, referrer = false
-        let separators = CharacterSet(charactersIn: ",").union(.whitespacesAndNewlines)
-        for part in features.components(separatedBy: separators) where !part.isEmpty {
-            let pair = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map { $0.lowercased() }
-            guard let name = pair.first else { continue }
-            let value = pair.count > 1 ? pair[1] : ""
-            guard !["0", "no", "false"].contains(value) else { continue }
-            if name == "noopener" { opener = true }
-            if name == "noreferrer" { referrer = true }
-        }
+        let tokens = tokenized(features)
+        let opener = tokens["noopener"].map(isOn) ?? false
+        let referrer = tokens["noreferrer"].map(isOn) ?? false
         // `noreferrer` implies `noopener`, as in the HTML standard.
         return [opener || referrer ? "noopener" : nil, referrer ? "noreferrer" : nil].compactMap(\.self).joined(separator: ",")
     }
+
+    /// The standard's tokenizer: name to value, ASCII-lowercased; a later name wins.
+    static func tokenized(_ features: String) -> [String: String] {
+        let text = Array(features.unicodeScalars)
+        func isSeparator(_ c: Unicode.Scalar) -> Bool { c == "=" || c == "," || [" ", "\t", "\n", "\u{0C}", "\r"].contains(c) }
+        var tokens: [String: String] = [:]
+        var i = 0
+        while i < text.count {
+            while i < text.count, isSeparator(text[i]) { i += 1 }
+            var name = ""
+            while i < text.count, !isSeparator(text[i]) { name.unicodeScalars.append(text[i]); i += 1 }
+            while i < text.count, text[i] != "=" {
+                if text[i] == "," || !isSeparator(text[i]) { break }
+                i += 1
+            }
+            var value = ""
+            if i < text.count, isSeparator(text[i]) {
+                while i < text.count, isSeparator(text[i]) {
+                    if text[i] == "," { break }
+                    i += 1
+                }
+                while i < text.count, !isSeparator(text[i]) { value.unicodeScalars.append(text[i]); i += 1 }
+            }
+            if !name.isEmpty { tokens[name.lowercased()] = value.lowercased() }
+        }
+        return tokens
+    }
+
+    /// The standard's boolean feature: empty, `yes` or `true`, else the integer it starts with
+    /// is not zero.
+    static func isOn(_ value: String) -> Bool {
+        if value.isEmpty || value == "yes" || value == "true" { return true }
+        var rest = Substring(value).drop { [" ", "\t", "\n", "\u{0C}", "\r"].contains($0.unicodeScalars.first!) }
+        var sign = ""
+        if let first = rest.first, first == "-" || first == "+" { sign = String(first); rest = rest.dropFirst() }
+        let digits = rest.prefix { $0.isASCII && $0.isNumber }
+        guard !digits.isEmpty else { return false }
+        return Int(sign + String(digits.prefix(18))) != 0
+    }
+
     /// The frame that asked: the pop-up opens from it, so `window.opener` is the frame's window.
     let frame: WKFrameInfo
 

@@ -20,8 +20,9 @@ extension BrowserViewController {
         guard !isShowingGallery, root.presentedViewController == nil, !isEditingAddress, !isShowingReader,
               !isPrivateLocked, tab === currentTab || isShownInOtherPane(tab.id) else { return false }
         Signposts.signposter.emitEvent(Signposts.popupNotice, "\(count)")
-        // The page the notice speaks for: once the tab has left its site, Allow changes nothing.
-        let shown = tab.url
+        // The page the notice speaks for, the one that committed (not one loading in its place):
+        // once the tab has left its site, or while another site loads, Allow changes nothing.
+        let shown = session.pool.popupPage(in: tab)
         // Only for a pop-up of the page's own site, on a site not allowed yet: an ad's frame
         // must not buy the site an allow.
         var choices: [UIMenuElement] = []

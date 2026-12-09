@@ -259,6 +259,12 @@ struct PopupTests {
     @Test func aPopupKeepsItsNoOpenerAndNoReferrerWhereverTheyAre() {
         #expect(HeldPopup.protections(in: "") == "")
         #expect(HeldPopup.protections(in: "=") == "")
+        #expect(HeldPopup.protections(in: "=noreferrer") == "noopener,noreferrer", "leading separators are skipped")
+        #expect(HeldPopup.protections(in: "noopener==1") == "noopener")
+        #expect(HeldPopup.protections(in: "noopener = yes") == "noopener")
+        #expect(HeldPopup.protections(in: "noopener=abc") == "", "not a number: off, as in WebKit")
+        #expect(HeldPopup.protections(in: "noopener=2x") == "noopener")
+        #expect(HeldPopup.protections(in: "noopener noreferrer=-0") == "noopener")
         #expect(HeldPopup.protections(in: "=,noopener,==") == "noopener")
         #expect(HeldPopup.protections(in: "width=200,height=100") == "")
         #expect(HeldPopup.protections(in: "noopener") == "noopener")

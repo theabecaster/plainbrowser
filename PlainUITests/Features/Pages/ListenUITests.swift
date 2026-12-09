@@ -52,6 +52,8 @@ final class ListenUITests: XCTestCase {
         glyph.tap()
         let pause = app.buttons["Pause"].firstMatch
         XCTAssertTrue(pause.waitFor(timeout: 3), "the menu has Pause")
+        let field = app.textFields["searchField"]
+        XCTAssertFalse(field.exists && field.hasKeyboardFocus, "the glyph's tap is its own, never the pill's search")
         XCTAssertTrue(app.buttons["Stop Listening"].firstMatch.exists)
         XCTAssertTrue(app.buttons["Back a Paragraph"].firstMatch.exists || app.buttons["Back"].firstMatch.exists)
         pause.tap()
@@ -95,74 +97,83 @@ final class ListenUITests: XCTestCase {
     /// while it reads, a private tab. Skips itself unless `PLAIN_CAPTURE=1` reaches the runner;
     /// `PLAIN_CAPTURE_TAG` names the shots.
     func testCaptureListen() throws {
-        try capture(frames: false)
+        try captureShots()
     }
 
-    /// A frame strip of the glyph arriving and leaving at a tenth of its speed
-    /// (`-PlainAnimationSpeed 0.1`), for design review. Skips itself unless `PLAIN_CAPTURE=1`.
+    /// A frame strip of the glyph arriving and leaving at a tenth of its speed: Listen started and
+    /// stopped by the app itself at 25 s and 31 s (`-PlainListenAfter`, `-PlainAnimationSpeed
+    /// 0.1`). Skips itself unless `PLAIN_CAPTURE=1`.
     func testCaptureListenFrames() throws {
-        try capture(frames: true)
-    }
-
-    private func capture(frames: Bool) throws {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         tag = environment["PLAIN_CAPTURE_TAG"] ?? "shot"
-        let app = try launch(frames ? ["-PlainAnimationSpeed", "0.1"] : [])
+        if server == nil { server = try startTestServer() }
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainAnimationSpeed", "0.1", "-PlainListenAfter", "25"]
+        app.launch()
+        let started = Date()
+        app.go(to: server.address("/article"), heading: "The Quiet Page", timeout: 20)
+        let wait = 24 - Date().timeIntervalSince(started)
+        if wait > 0 { RunLoop.current.run(until: Date().addingTimeInterval(wait)) }
+        strip("in", seconds: 5)
+        RunLoop.current.run(until: started.addingTimeInterval(30.5))
+        strip("out", seconds: 5)
+    }
+
+    private func captureShots() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        tag = environment["PLAIN_CAPTURE_TAG"] ?? "shot"
+        let app = try launch()
         if environment["PLAIN_CAPTURE_ORIENTATION"] == "landscape" { XCUIDevice.shared.orientation = .landscapeLeft }
-        if !frames {
-            // The page sheet's tallest page state (Reader and Translate, a foreign article) with
-            // the Listen row: it still fits the Duo's outer screen.
-            app.go(to: server.address("/french-article"), heading: "La page tranquille", timeout: 20)
-            pause(1.5)
-            openPageSheet(app)
-            XCTAssertTrue(app.buttons["menu.listen"].waitFor(timeout: 3))
-            pause(1)
-            shot("0-sheet-tallest")
-            closePageSheet(app)
-        }
+        // The page sheet's tallest page state (Reader and Translate, a foreign article) with
+        // the Listen row: it still fits the Duo's outer screen.
+        app.go(to: server.address("/french-article"), heading: "La page tranquille", timeout: 20)
+        pause(1.5)
+        openPageSheet(app)
+        XCTAssertTrue(app.buttons["menu.listen"].waitFor(timeout: 3))
+        pause(1)
+        shot("0-sheet-tallest")
+        closePageSheet(app)
         app.go(to: server.address("/article"), heading: "The Quiet Page", timeout: 20)
         pause(1.5)
         openPageSheet(app)
         let row = app.buttons["menu.listen"]
-        XCTAssertTrue(row.waitFor(timeout: frames ? 15 : 3))
-        pause(frames ? 8 : 1)
+        XCTAssertTrue(row.waitFor(timeout: 3))
+        pause(1)
         shot("1-sheet-row")
         row.tap()
-        if frames { strip("in") }
         let glyph = glyph(app)
         XCTAssertTrue(glyph.waitFor(timeout: 10))
-        pause(frames ? 8 : 1.5)
+        pause(1.5)
         shot("2-playing")
         glyph.tap()
-        XCTAssertTrue(app.buttons["Pause"].firstMatch.waitFor(timeout: frames ? 15 : 3))
-        pause(frames ? 8 : 1)
+        XCTAssertTrue(app.buttons["Pause"].firstMatch.waitFor(timeout: 3))
+        pause(1)
         shot("3-menu")
         app.buttons["Pause"].firstMatch.tap()
-        pause(frames ? 4 : 0.6)
+        pause(0.6)
         shot("4-menu-paused")
         app.tapOutsideOverlay()
-        pause(frames ? 8 : 1)
+        pause(1)
         shot("5-paused")
         openPageSheet(app)
-        pause(frames ? 8 : 1)
+        pause(1)
         shot("6-sheet-controls")
         app.buttons["menu.listenControls"].tap()
-        pause(frames ? 8 : 1)
+        pause(1)
         shot("7-sheet-controls-open")
         app.tapOutsideOverlay()
-        pause(frames ? 4 : 0.5)
+        pause(0.5)
         closePageSheet(app)
-        pause(frames ? 8 : 1)
+        pause(1)
         glyph.tap()
         let stop = app.buttons["Stop Listening"].firstMatch
-        XCTAssertTrue(stop.waitFor(timeout: frames ? 15 : 3))
-        pause(frames ? 8 : 0.5)
+        XCTAssertTrue(stop.waitFor(timeout: 3))
+        pause(0.5)
         stop.tap()
-        if frames { strip("out") }
-        pause(frames ? 8 : 1)
+        pause(1)
         shot("8-stopped")
-        guard !frames else { return }
 
         // A private tab: the glyph in the private chrome's warm light.
         app.terminate()
@@ -175,11 +186,11 @@ final class ListenUITests: XCTestCase {
         shot("9-private")
     }
 
-    /// Frames as fast as the simulator gives them, for about 6 s (0.6 s of motion at a tenth).
-    private func strip(_ name: String) {
+    /// Frames as fast as the simulator gives them, for `seconds`.
+    private func strip(_ name: String, seconds: TimeInterval) {
         let start = Date()
         var index = 0
-        while Date().timeIntervalSince(start) < 6 {
+        while Date().timeIntervalSince(start) < seconds {
             let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
             attachment.name = String(format: "\(tag)-frame-\(name)-%02d-%04dms", index, Int(Date().timeIntervalSince(start) * 1000))
             attachment.lifetime = .keepAlways

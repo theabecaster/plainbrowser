@@ -226,6 +226,22 @@ extension BrowserViewController {
         return [controls, UIMenu(options: .displayInline, children: [speed, stop])]
     }
 
+    #if DEBUG
+    /// `-PlainListenAfter <seconds>`: Debug builds only; Listen starts on the page on screen by the
+    /// app itself, then stops 6 s later, the window slowed (`-PlainAnimationSpeed`), so a UI
+    /// test's screenshots run through the glyph arriving and leaving (XCUITest waits for the app
+    /// to settle after its own taps).
+    public func debugListen(after delay: Double) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            if let speed = Self.debugAnimationSpeed { self?.view.window?.layer.speed = speed }
+            self?.startListening()
+            try? await Task.sleep(for: .seconds(6))
+            ListenPlayer.ifMade?.stop()
+        }
+    }
+    #endif
+
     /// "1.25×": the multiple, as Podcasts writes it.
     static func speedLabel(_ speed: Double) -> String {
         speed.formatted(.number.precision(.fractionLength(0...2))) + "×"

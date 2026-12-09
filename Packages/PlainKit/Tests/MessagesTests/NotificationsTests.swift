@@ -524,7 +524,10 @@ import Testing
         #expect(!String(decoding: record.json, as: UTF8.self).contains("picture"))
         try store.publish(record)
         try store.publish(HandoffRecord(clientID: .random(), generation: 2, conversationID: w.dm, content: content, createdAt: Self.now))
-        try store.publishSaved(content, nowMs: Self.now)
+        // A shipped build's Save for Later record (signed out): the app's share-saves import owns it.
+        let saved = store.directory.appending(path: "saved-1", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: saved, withIntermediateDirectories: true)
+        try Data(#"{"created_at":1,"url":"https://example.com/a","v":1}"#.utf8).write(to: saved.appending(path: "record.json"))
         #expect(store.waitingCount == 2)
         // Nothing temporary is left behind.
         #expect(try FileManager.default.contentsOfDirectory(atPath: store.directory.path).allSatisfy { !$0.hasPrefix(".tmp-") })
@@ -543,16 +546,12 @@ import Testing
         #expect(await store.importAll(generation: 3, nowMs: Self.now) { await seen.add($0); return true } == 0)
         #expect(await seen.records == [record] && store.waitingCount == 0)
 
-        // Save for Later stays for the composer, and expires after 7 days.
-        var kept = content
-        kept.picture = nil
-        #expect(store.saved(nowMs: Self.now + 1).map(\.content) == [kept])
-        #expect(store.saved(nowMs: Self.now + 8 * MessagesRules.dayMs).isEmpty)
-
         // A record over 30 days old is dropped, not sent.
         try store.publish(HandoffRecord(clientID: .random(), generation: 3, conversationID: w.dm, content: content, createdAt: Self.now))
         #expect(await store.importAll(generation: 3, nowMs: Self.now + 31 * MessagesRules.dayMs) { await seen.add($0); return true } == 0)
         #expect(store.waitingCount == 0)
+        // The Save for Later record is never this import's, however old: the reading list takes it.
+        #expect(FileManager.default.fileExists(atPath: saved.appending(path: "record.json").path))
     }
 
     @Test func shareSessionWritesOneRecordPerRecipientAndStopsWhenSignedOut() async throws {
@@ -578,8 +577,7 @@ import Testing
         try MessagesSessionFile(signedIn: false, generation: 6, accountID: nil, deviceID: nil).write(to: w.files.session)
         #expect(session.state() == .signedOut)
         #expect(await session.write(.init(url: nil, text: "x"), to: targets).isSignedOut)
-        try session.saveForLater(.init(url: nil, text: "x"))
-        #expect(HandoffStore(files: w.files).saved(nowMs: UInt64(Date().timeIntervalSince1970 * 1000)).count == 1)
+        #expect(HandoffStore(files: w.files).waitingCount == 2)
     }
 }
 
@@ -650,7 +648,6 @@ extension NotificationsTests {
         #expect(none.sent.isEmpty && none.failed.map(\.reason) == [.notSaved, .notSaved])
         #expect(try fm.contentsOfDirectory(atPath: store.directory.path).count == 1)
         #expect(ShareTargets.outcome(none) == "Couldn't send to Ana and Trip. Free up space on your iPhone, then try again.")
-        #expect(throws: (any Error).self) { try session.saveForLater(.init(url: nil, text: "z")) }
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: store.directory.path)
     }
 }

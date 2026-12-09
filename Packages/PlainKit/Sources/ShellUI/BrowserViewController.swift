@@ -93,6 +93,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// Messages on this window: its full-screen surface and the post tabs' ways back (`Messages/`).
     let messagesUI = MessagesShellState()
     let summaryUI = SummaryUIState()
+    /// Listen to Page in this window: the tab it reads and the pill's menu (`+Listen`).
+    let listenUI = ListenUIState()
     /// Site Comments in this window: the app's hooks, drafts and the open sheet (`SiteComments/`).
     let siteCommentsUI = SiteCommentsUIState()
     /// The gallery, the bar swipe, neighbour previews and the toast.
@@ -267,6 +269,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         pill.onBrowse = { [weak self] in self?.toggleBrowseArmed() }
         pill.onMic = { [weak self] in self?.toggleDictation() }
         pill.onEscape = { [weak self] in self?.dismissSearchSheet(.escape) }
+        installInlineCompletion()
         pill.onDisplay = { [weak self] url, lead, isPrivate in self?.duo.top.band.display(url: url, lead: lead, isPrivate: isPrivate) }
         pill.searchQuery = { [weak self] url in self?.data.searchEngine.query(inResults: url) }
         pill.onLongPress = { [weak self] in
@@ -349,6 +352,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Which private sites were told a feature is off ends with the private session.
         session.privateSessionDidEnd = { [weak self] in self?.engineUI.privateAccessNotices = SystemAccessNoticeMemory() }
         session.summaries.onAvailabilityChange = { [weak self] in self?.summaryAvailabilityChanged() }
+        wireListen()
         session.pool.onTranslationFailed = { [weak self] tab in
             guard let self, tab === self.currentTab else { return }
             // The user waited for the translation: the warning, with its toast (haptics plan, §4.2).
@@ -951,6 +955,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     public func textFieldDidEndEditing(_ textField: UITextField) {
+        focusUI.completion?.reset()
         suggestionTask?.cancel()
         data.cancelSuggestions()
         sheet.session += 1
@@ -989,6 +994,13 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             browseForMe(query)
             return false
         }
+        // An inline completion goes where the field and the row nearest it say.
+        if let completion = focusUI.completion?.returnTarget {
+            signposter.endInterval(Signposts.addressSubmit, state, "completed")
+            signposter.emitEvent(Signposts.inlineCompletion, "return")
+            openCompletion(completion)
+            return false
+        }
         let text = textField.text ?? ""
         guard let input = AddressBarInput(text),
               let url = input.destination(searchingWith: data.searchEngine)
@@ -999,7 +1011,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         // An address the person typed: corrected if its site can't be found. A search is not.
         let typed: String? = if case .url = input { text.trimmingCharacters(in: .whitespacesAndNewlines) } else { nil }
-        load(url, kind: .typed, typed: typed)
+        // A pasted or typed address loads without its click identifiers (`LinkTracking`); a
+        // search is the engine's own address and stays as it is.
+        let destination = typed == nil ? url : LinkTracking.cleanedNoting(url, for: .navigation, at: "open")
+        load(destination, kind: .typed, typed: typed)
         signposter.endInterval(Signposts.addressSubmit, state, "loaded")
         return false
     }
@@ -1010,6 +1025,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     public func textField(
         _ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String
     ) -> Bool {
+        focusUI.completion?.willChange(textField.text ?? "", range: range, replacement: string, isKeystroke: pill.isKeystroke)
         if let opened = focusUI.pendingSelection {
             focusUI.pendingSelection = nil
             if textField.text == opened, textField.markedTextRange == nil {
@@ -1036,6 +1052,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     public func textFieldDidChangeSelection(_ textField: UITextField) {
+        focusUI.completion?.selectionDidChange()
         // The user put the caret somewhere during the open: their choice, not the selection
         // Plain was about to make. (Opening leaves the caret at the end; only a move counts.)
         guard focusUI.pendingSelection != nil, let range = textField.selectedTextRange else { return }
@@ -1046,6 +1063,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     public func textFieldShouldClear(_ textField: UITextField) -> Bool {
+        focusUI.completion?.reset()
         // Cleared: a new query.
         if focusUI.intent != nil { setFieldIntent(.newQuery) }
         return true
@@ -1053,6 +1071,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     @objc func queryChanged() {
         let query = pill.textField.text ?? ""
+        // Narrowed at once by a character typed along it, or gone (`InlineCompletionController`).
+        let completion = focusUI.completion
+        completion?.textDidChange()
         suggestionTask?.cancel()
         // Emptied without a keystroke the delegate saw: a new query too.
         if query.isEmpty, focusUI.intent != nil { setFieldIntent(.newQuery) }
@@ -1065,6 +1086,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         updateFieldAccessory()
         updateBrowseForMe(query: isCurrentAddress ? "" : query)
         guard !isCurrentAddress, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            completion?.reset()
             // Before typing: never empty (docs/decisions.md, "Address focus").
             focusUI.shownTabMatches = nil
             let items = focusItems()
@@ -1082,6 +1104,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Open tabs that match ("Switch to Tab"), from memory on this keystroke; they lead the
         // rows and take page rows' places (`OpenTabSuggestions`).
         let tabs = openTabMatches(for: query, isPrivate: isPrivate)
+        // The inline completion's sources besides the page rows: the open tabs, never a private
+        // field's (a page seen only in a private tab is never completed), and never a search.
+        let completes = completion != nil && !focusUI.browseArmed
+        let tabPages = isPrivate ? [] : tabs.map(\.candidate.url)
+        let engines = data.completionEngines
         // Immediate: the body runs now, inside this keystroke's handling, up to the database
         // read, so the read overlaps the rest of UIKit's work on the keystroke instead of waiting
         // for it in the main queue first. Only the rows' arrival waits for the main thread.
@@ -1089,7 +1116,26 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             var shown = false
             await data.suggestions(for: query, isPrivate: isPrivate) { suggestions in
                 guard let self, !Task.isCancelled else { return }
-                self.sheet.show(items: Self.rows(tabs: tabs, suggestions: suggestions))
+                // The completion comes from these rows, and its row goes nearest the field, so
+                // the two always agree and Return opens what both show.
+                var candidate: InlineCompletion?
+                if completes {
+                    let pages = suggestions.compactMap { if case .page(let url, _, _, _) = $0 { url } else { nil } }
+                    candidate = InlineCompletion.make(typed: query, pages: pages, tabs: tabPages, engines: engines)
+                }
+                // One pass over the rows on a keystroke: a second only when the completion fell.
+                var items = Self.rows(tabs: tabs, suggestions: suggestions, leading: candidate?.key)
+                if let found = candidate {
+                    // The row nearest the field must open the very page Return opens: a tab kept
+                    // in its place (another scheme, `www.`) is not that page.
+                    let agrees = items.first?.pageURL.map(Self.withoutFragment) == Self.withoutFragment(found.url)
+                    if completion?.offer(agrees ? found : nil, for: query) == nil {
+                        items = Self.rows(tabs: tabs, suggestions: suggestions)
+                    }
+                } else if completes {
+                    completion?.offer(nil, for: query)
+                }
+                self.sheet.show(items: items)
                 if !shown {
                     shown = true
                     signposter.endInterval(Signposts.suggestionsShown, interval)
@@ -1101,6 +1147,53 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     func loadFavorites() {
         refreshFocusContent()
+    }
+
+    /// The field's inline completion (docs/decisions.md, "Inline completion"): drawn by the pill's
+    /// field, decided by `InlineCompletionController`, its keys and Backspace caught by the field.
+    private func installInlineCompletion() {
+        let completion = InlineCompletionController(field: pill.completionField) { text in
+            // VoiceOver hears the address once per new completion, after what it is already
+            // saying (the typed letter), and never over it.
+            guard UIAccessibility.isVoiceOverRunning else { return }
+            UIAccessibility.post(notification: .announcement, argument: NSAttributedString(string: text, attributes: [
+                .accessibilitySpeechAnnouncementPriority: UIAccessibilityPriority.low,
+            ]))
+        }
+        focusUI.completion = completion
+        pill.onCompletionUndrawable = { completion.drawingLost() }
+        pill.onDeleteBackward = {
+            guard completion.deleteBackward() else { return false }
+            Signposts.signposter.emitEvent(Signposts.inlineCompletion, "backspace")
+            return true
+        }
+        pill.onCompletionKey = { [weak self] key in
+            guard completion.handle(key) else { return false }
+            if key == .accept {
+                Signposts.signposter.emitEvent(Signposts.inlineCompletion, "accept")
+            } else {
+                Signposts.signposter.emitEvent(Signposts.inlineCompletion, "dismiss")
+            }
+            // Taken: the rows follow the whole address, as if it had been typed.
+            if key == .accept { self?.queryChanged() }
+            return true
+        }
+    }
+
+    /// `url` as the field shows a page: no fragment.
+    static func withoutFragment(_ url: URL) -> URL {
+        var page = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        page?.fragment = nil
+        return page?.url ?? url
+    }
+
+    /// Return on an inline completion: the page its row names, in this tab, learned for the text
+    /// typed (as a picked row is).
+    private func openCompletion(_ completion: InlineCompletion) {
+        if currentTab?.isPrivate != true {
+            data.suggestionPicked(input: completion.typed, url: completion.url)
+        }
+        load(completion.url, kind: .typed)
     }
 
     private func open(_ pick: SearchPick) {
@@ -2224,6 +2317,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         var rows: [PageSheetModel.Row] = []
         // Send in Plain: the page to a conversation, above what keeps the page.
         if let send = sendInPlainMenuItem(rules) { rows.append(.action(send)) }
+        // Listen to Page, or its controls while this page is read (`+Listen`).
+        if let listen = listenSheetRow(for: tab, rules: rules) { rows.append(listen) }
         switch keep.count {
         case 0: break
         case 1:
@@ -2360,15 +2455,37 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         Signposts.signposter.emitEvent(Signposts.share)
         // The page's title heads the sheet, as in Safari; a failed page has only the address tried.
         let title = currentTab.flatMap { $0.loadError == nil && !$0.title.isEmpty ? $0.title : nil }
-        let item = PageShareItem(url: url, title: title)
+        // Without its tracking parameters (`LinkTracking`): one address for the link and the
+        // Home Screen item.
+        let shared = LinkTracking.cleanedNoting(url, for: .sharing, at: "share")
+        let item = PageShareItem(url: shared, title: title)
+        var items: [Any] = [item]
+        if let homeScreen = homeScreenItem(url: shared, title: title) { items.append(homeScreen) }
         // Print and Save as PDF live here, where Safari and Chrome keep them (state rules §4).
-        let sheet = UIActivityViewController(activityItems: [item], applicationActivities: exportActivities(currentRules()))
+        let sheet = UIActivityViewController(activityItems: items, applicationActivities: exportActivities(currentRules()))
         sheet.completionWithItemsHandler = { [weak self, weak sheet] type, completed, _, _ in
             guard completed, let type, let sheet else { return }
             self?.runExportActivity(type, after: sheet)
         }
         sheet.popoverPresentationController?.sourceItem = source ?? pill
         present(sheet, animated: true)
+    }
+
+    /// Add to Home Screen for the page on screen (`HomeScreenItem`): its title, else its site, and
+    /// the site's icon from Plain's own store (its apple-touch-icon where it has one, at the largest
+    /// size Plain keeps), read only once the sheet asks for it.
+    private func homeScreenItem(url: URL, title: String?) -> HomeScreenItem? {
+        // No tab yet (the launch's placeholder): not offered until the tab says what it is.
+        let isPrivate = currentTab?.isPrivate ?? true
+        let scope = currentTab.map { session.tabs.iconScope(of: $0.id) } ?? .profile(session.tabs.activeProfile)
+        var icon: (@MainActor @Sendable () async -> UIImage?)?
+        if let site = FaviconService.site(of: url) {
+            let favicons = session.pool.favicons
+            icon = { @MainActor [weak favicons] () async -> UIImage? in
+                await favicons?.icon(site: site, scope: scope, pixelSize: FixedChoices.faviconStoredPixelSize)?.image
+            }
+        }
+        return HomeScreenItem.make(url: url, title: title, isPrivate: isPrivate, icon: icon)
     }
 }
 #endif

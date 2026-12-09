@@ -59,6 +59,13 @@ import Testing
         #expect(NavigationRules.responseDecision(
             isMainFrame: false, canShowMIMEType: true, contentDisposition: "attachment"
         ) == .download)
+        // A calendar file shown as text by WebKit still goes to its sheet; never from an iframe.
+        #expect(NavigationRules.responseDecision(
+            isMainFrame: true, canShowMIMEType: true, contentDisposition: nil, isSystemFile: true
+        ) == .download)
+        #expect(NavigationRules.responseDecision(
+            isMainFrame: false, canShowMIMEType: true, contentDisposition: nil, isSystemFile: true
+        ) == .allow)
     }
 
     @Test func sitesAndUniversalLinks() {

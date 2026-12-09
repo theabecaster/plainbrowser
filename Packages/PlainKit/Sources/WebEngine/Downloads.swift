@@ -18,6 +18,9 @@ public final class Download: Identifiable {
         case cancelled
         /// A Wallet pass, handed to the system's Add to Wallet sheet: no file was kept.
         case inWallet
+        /// A calendar event, a contact card or a 3D model, handed to the system's sheet for it
+        /// (`SystemFileKind`): no file was kept.
+        case handedOff
     }
 
     public let id: UUID
@@ -35,6 +38,10 @@ public final class Download: Identifiable {
     /// A Wallet pass that Wallet couldn't take (PassKit couldn't read it): saved as a download
     /// instead, and its toast says so.
     public internal(set) var isUnreadablePass = false
+    /// A calendar file, contact card or 3D model (`SystemFileRules`), known once WebKit has the
+    /// response: it goes to the system's sheet when it ends, and is no row in Downloads. Nil again
+    /// when the sheet can't take it: it is then saved as a download like any file.
+    public internal(set) var systemFile: SystemFileKind?
     /// When it finished, for the kept list's order.
     @ObservationIgnored var finishedAt: Date?
     /// WebKit's progress, updated many times a second, so it is not observed: bind it with
@@ -85,7 +92,7 @@ public final class Download: Identifiable {
     public var canRetry: Bool {
         switch state {
         case .failed, .cancelled: break
-        case .inProgress, .finished, .inWallet: return false
+        case .inProgress, .finished, .inWallet, .handedOff: return false
         }
         guard let scheme = sourceURL?.scheme?.lowercased(), ["http", "https", "data"].contains(scheme) else { return false }
         // A closed tab keeps no pool (`WebViewPool.close`).
@@ -136,6 +143,8 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
     @ObservationIgnored private let store: (any DownloadListStore)?
     /// Reads Wallet passes off the main thread; tests stand in for PassKit.
     @ObservationIgnored public var walletPasses = WalletPassReader.passKit
+    /// Reads calendar files, contact cards and models off the main thread; tests stand in.
+    @ObservationIgnored public var systemFiles = SystemFileReader.system
     @ObservationIgnored private var active: [ObjectIdentifier: Download] = [:]
     @ObservationIgnored private var frames: [ObjectIdentifier: WKFrameInfo] = [:]
     /// Blob fallbacks in progress (they no longer have a `WKDownload`).
@@ -324,6 +333,15 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
             item.isWalletPass = true
             downloads.removeAll { $0 === item }
         }
+        // A calendar file, contact card or model goes to its system sheet the same way.
+        if !isPass, let kind = SystemFileRules.kind(mimeType: response.mimeType, filename: suggestedFilename, url: response.url ?? item.sourceURL) {
+            name = SystemFileRules.filename(name, kind: kind, mimeType: response.mimeType)
+            item.filename = name
+            if item.pool?.host != nil, active[ObjectIdentifier(download)] === item {
+                item.systemFile = kind
+                downloads.removeAll { $0 === item }
+            }
+        }
         let staging = stagingDirectory.appending(path: item.id.uuidString, directoryHint: .isDirectory).appending(path: name)
         guard (try? await Self.makeFolder(staging.deletingLastPathComponent())) != nil else { return nil }
         // Cancelled while the folder was being made.
@@ -348,6 +366,12 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
                     // one too) never stays on disk.
                     await Self.delete(staging.deletingLastPathComponent())
                     end(item, .inWallet)
+                    return
+                }
+            }
+            if let kind = item.systemFile {
+                if await offerToSystem(kind, file: staging, from: item) {
+                    end(item, .handedOff)
                     return
                 }
             }
@@ -389,6 +413,34 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         }
         item.isWalletPass = false
         item.isUnreadablePass = true
+        if !downloads.contains(where: { $0 === item }) { downloads.append(item) }
+        return false
+    }
+
+    // MARK: Calendar files, contact cards and models
+
+    /// Reads `file` (off the main thread) and shows its system sheet. True when the sheet is up:
+    /// the file goes now (an event or a card was read into memory), or when the sheet closes (a
+    /// model, which Quick Look reads from disk). False when it can't be read or shown: the row is
+    /// back in Downloads and the caller saves the file, as any download.
+    private func offerToSystem(_ kind: SystemFileKind, file: URL, from item: Download) async -> Bool {
+        if let content = await systemFiles.read(kind, file), let host = item.pool?.host {
+            let folder = file.deletingLastPathComponent()
+            let keepsFile: Bool = if case .arModel = content { true } else { false }
+            let shown = host.download(item, show: content) { [weak self, weak tab = item.tab, weak pool = item.pool] in
+                if keepsFile { Task { await Self.delete(folder) } }
+                guard let tab, let pool else { return }
+                self?.closeBlankPopup(tab, in: pool)
+            }
+            if shown {
+                downloads.removeAll { $0 === item }
+                // Deleted before the end, which ends the background task: an event or a card (a
+                // private one too) never stays on disk.
+                if !keepsFile { await Self.delete(folder) }
+                return true
+            }
+        }
+        item.systemFile = nil
         if !downloads.contains(where: { $0 === item }) { downloads.append(item) }
         return false
     }
@@ -456,6 +508,10 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
                     end(item, .inWallet)
                     return
                 }
+                // A page's own blob of a calendar file or card is rare: it is saved as a download,
+                // with the row its detection took away.
+                if item.systemFile != nil, !downloads.contains(where: { $0 === item }) { downloads.append(item) }
+                item.systemFile = nil
                 guard let destination = await reserveDestination(for: item.filename) else {
                     throw URLError(.cannotCreateFile)
                 }
@@ -498,7 +554,8 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
             backgroundTask = nil
         }
         // A pass that failed on its way gets its row back, so the toast's Show finds it (and Retry).
-        if item.isWalletPass, state != .inWallet, !downloads.contains(where: { $0 === item }) { downloads.append(item) }
+        if item.isWalletPass || item.systemFile != nil, state != .inWallet, state != .handedOff,
+           !downloads.contains(where: { $0 === item }) { downloads.append(item) }
         item.state = state
         if case .finished(let file) = state {
             item.finishedAt = Date()
@@ -552,6 +609,7 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         case .failed: "failed"
         case .cancelled: "cancelled"
         case .inWallet: "inWallet"
+        case .handedOff: "handedOff"
         }
     }
 

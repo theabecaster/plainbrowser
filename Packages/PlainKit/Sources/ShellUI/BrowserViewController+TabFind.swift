@@ -103,15 +103,20 @@ extension BrowserViewController {
     }
 
     /// The sheet's rows while typing: the open tabs first, then the suggestions left once the
-    /// tabs took their places (`OpenTabSuggestions`).
-    static func rows(tabs: [OpenTabSearch.Match], suggestions: [AddressBarSuggestion]) -> [SheetItem] {
+    /// tabs took their places (`OpenTabSuggestions`). `leading`: the address key of the field's
+    /// inline completion, whose row (a page or a tab) goes nearest the field.
+    static func rows(tabs: [OpenTabSearch.Match], suggestions: [AddressBarSuggestion], leading: String? = nil) -> [SheetItem] {
         let merged = OpenTabSuggestions.merge(tabs: tabs, suggestions: suggestions)
-        return merged.tabs.map { match in
+        var items = merged.tabs.map { match in
             SheetItem.openTab(
                 id: match.candidate.id, url: match.candidate.url, title: match.candidate.title,
                 isInOtherWindow: match.candidate.isInOtherWindow
             )
         } + merged.rest.map(SheetItem.suggestion)
+        if let leading, let index = items.firstIndex(where: { $0.pageKey == leading }), index > 0 {
+            items.insert(items.remove(at: index), at: 0)
+        }
+        return items
     }
 
     /// A "Switch to Tab" row picked: the tab shows, in this window (as a strip or sidebar tap

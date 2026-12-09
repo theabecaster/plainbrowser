@@ -1476,7 +1476,8 @@ The record's files and the app's import transaction are storage S6.20 to S6.22. 
    committed (the dedup key includes the device), so the app treats the message as sent with the
    answer's `seq` and logs it.
 6. An unsent item expires when its client id is 30 days old (410 `expired`, "Not Delivered").
-   Save for Later records (signed out) are a different record and last 7 days (storage S6.22).
+   Save for Later records (signed out, older builds) are a different record, read into the
+   reading list by the app (storage S6.22).
 
 ## 15. Test vectors
 

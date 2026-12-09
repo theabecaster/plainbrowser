@@ -12,7 +12,7 @@ public enum PageLanguage {
     }
 
     /// The language and, for Chinese, the script: "zh-TW" and "zh-Hant-HK" are both "zh-Hant".
-    static func key(_ code: String) -> String {
+    public static func key(_ code: String) -> String {
         let parts = code.replacingOccurrences(of: "_", with: "-").lowercased().split(separator: "-").map(String.init)
         guard let language = parts.first, !language.isEmpty else { return "" }
         guard language == "zh" else { return language }

@@ -297,12 +297,21 @@ nonisolated public protocol DownloadListStore: Sendable {
 /// Download progress for the shell's downloads list.
 public protocol DownloadPresenter: AnyObject {
     func downloadDidStart(_ download: Download)
-    /// `download.state` is `.finished`, `.failed`, `.cancelled` or `.inWallet`.
+    /// `download.state` is `.finished`, `.failed`, `.cancelled`, `.inWallet` or `.handedOff`.
     func downloadDidEnd(_ download: Download)
     /// A download was a Wallet pass that PassKit read: show the system's Add to Wallet sheet over
     /// whatever is on screen. False when it can't be shown (the window is going away); the pass is
     /// then saved as a download. `done` runs once the sheet is gone.
     func download(_ download: Download, addToWallet passes: WalletPasses, done: @escaping () -> Void) -> Bool
+    /// A download was a calendar event, a contact card or a 3D model: show its system sheet (Add to
+    /// Calendar, New Contact, AR Quick Look) over whatever is on screen. False when it can't be
+    /// shown; the file is then saved as a download. `done` runs once the sheet is gone. Default:
+    /// false.
+    func download(_ download: Download, show content: SystemFileContent, done: @escaping () -> Void) -> Bool
+}
+
+extension DownloadPresenter {
+    public func download(_ download: Download, show content: SystemFileContent, done: @escaping () -> Void) -> Bool { false }
 }
 
 /// Where a link from the link context menu opens.

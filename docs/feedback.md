@@ -4,6 +4,72 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Inline completion: Browse for Me above the completed row (2026-12-09, branch
+  `inline-completion`), owner's call, later.** While the field shows a completed address the
+  Browse for Me row still sits first, above the completed page's row (the design round's minor:
+  it weakens "the completed page is nearest the field"). Kept as is for now; one option is to
+  fade Browse for Me while a completion shows, keeping its space.
+- **Listen to Page (2026-12-09, branch `listen-to-page`):** built and pushed, not merged. Left for
+  the device pass (the simulator has no real voice output or lock screen): the voice's rate at
+  0.75× (measured only on the Mac's voice, which would not slow below 0.91×), the lock screen and
+  AirPods controls, a call pausing and resuming it, and the soundtrack handing over. Also on the
+  Duo: on the simulator a keyboard shows under any menu opened on the outer and inner screens (the
+  Listen glyph's, and the image menu in `web-content-fixes` proof alike) while the search field
+  stays closed (`ListenUITests` checks it); see whether the device does the same.
+  - Device pass: start a page's video at the instant Listen stops; the video should keep
+    playing (a known small window, docs/decisions.md, "A page's sound takes the session").
+  - Open (owner's call): on the SE at the accessibility text sizes the host's head fades while
+    Listen reads (Reload has already yielded; the headphones never do, as the one way to the voice
+    in the window). Making Listen yield would hide the controls mid-playback on other tabs (the
+    page sheet row is the controls only on the page being read), so it was left. Options: accept
+    the cut host there, or let Listen yield only on the tab being read, where More's page sheet
+    still has the controls.
+- **Calendar, contact and AR files, what review left (2026-12-09, web-content-fixes):** on
+  branch `web-content-fixes`, one line each (docs/decisions.md, "Calendar, contact and AR files"):
+  - A contact card with thousands of fields (5 MB of `EMAIL:` lines) passes the size limit and
+    lays out slowly in the New Contact sheet; a cap on fields per card would bound it.
+  - Plain sets itself as the Add to Calendar sheet's presentation delegate, which may skip
+    EventKitUI's own "discard changes?" question on a swipe down; check on a device.
+  - Quick Look's 3D and AR views are untested: the simulator shows the model's file card.
+  - A file's own VTIMEZONE is checked by its offsets and whether it keeps daylight time, not by
+    its transition dates: a zone named `America/New_York` whose file moves the change to April
+    still shows by the system's dates. Running the file's own rules is past this lane's size.
+  - A `.reality` name served with a `.usdz` type skips the USD first-file check; Quick Look then
+    shows any zip's file card (no harm, but not a model).
+
+- **Large Content Viewer on the bar (2026-12-09):** built on branch `shell-fixes`, for the next
+  TestFlight once merged. From the feature gap audit, section 2: at the accessibility text sizes a
+  long press on any glyph in the bars and the address pill (Back, Forward, Messages, Tabs, New
+  Tab, More, the sidebar toggle, Reload or Stop, Page Appearance, Site Comments, Copy Link,
+  Dictate, Browse) and the side pane's close and expand shows it large with its name. Lifting on
+  it acts as a tap; sliding off cancels. Back, Forward, Tabs, New Tab and Reload still open their
+  menus if the hold goes on. A card's close button keeps opening the card's menu, which has
+  Close Tab. docs/decisions.md, "Large Content Viewer".
+- **Add to Home Screen (2026-12-09):** built on branch `shell-fixes`, for the next TestFlight once
+  merged. From the feature gap audit, row 3: the share sheet of a page offers it, as in Safari and
+  Chrome, with the page's title and the site's icon. iOS opens the icon as a web app of its own
+  (its default) or in the default browser. Not in private tabs. docs/decisions.md, "Add to Home
+  Screen".
+- **Sharing to Plain signed out lost the page; it could not keep pages (2026-12-09):** built on
+  branch `share-saves`, for the next TestFlight once merged. From the feature gap audit: signed
+  out, "Plain" in another app's share sheet offered Save for Later, which nothing ever read. Now
+  the sheet offers Read Later and Add to Favorites under any shared link, signed in or not; Plain
+  puts them in the reading list and favorites the next time it runs (at once when it is running),
+  and iCloud syncs them. Save for Later records from earlier builds land in the reading list.
+  docs/decisions.md, "Share sheet: Read Later and Add to Favorites".
+- **Share saves, open items on old Save for Later notes (2026-12-09, lead's Codex review of
+  `share-saves`):** each concerns only the notes earlier builds kept with Save for Later, which
+  become a reading list item's excerpt; left for their own change.
+  - An in-app Read Later of the same page whose article extraction finishes after the note was
+    imported replaces the note with the article's excerpt (`saveForLater` sets `excerpt`). Fix:
+    keep share notes apart from the extracted excerpt, or merge in `saveForLater` too.
+  - A note (or merged notes) longer than 1,000 characters is cut by iCloud sync, which exports
+    the excerpt's first 1,000; a newer record from another device then brings the cut text back
+    over the whole one (`Sync.swift`). Fix: sync notes in full, or never let a synced excerpt
+    replace a longer local one that starts with it.
+  - Note order across partial imports: a note that becomes readable only after a newer one was
+    imported goes before all of the item's text, not between (no per-note dates are kept).
+    Nothing is lost.
 - **Hidden messages, open items from the last review (2026-12-08, branch `hidden-media`):**
   - The Share sheet says signed out while the trust snapshot is gone (Plain removes it when it
     cannot write a new one, so notifications fail closed), and an open sheet does not load again
@@ -64,6 +130,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   quiet line in the chat. No server change. Phones on an older build show no group photo and keep
   the old name when a member who is no admin renames. (docs/decisions.md, "Messages: group
   photos")
+- **Default page zoom for all sites (2026-12-09, branch `shell-fixes`):** left as it is (feature
+  gap audit, row 7). A site starts at 100% and keeps the zoom you set for it. Following the
+  phone's text size would zoom the whole layout, so pages at the accessibility sizes would run off
+  the side, and pages that already follow the text size would grow twice. Why, with captures:
+  docs/decisions.md, "Default page zoom".
 - **The swipe up into the switcher "feels like an Android app" (2026-12-08):** fixed in
   TestFlight 2612082318 (branch `tab-gallery-feel`). Owner, on the Duo: "animation of the cards when I
   swipe up to go the switcher still isn't smooth, I'd describe feeling like an Android app, it

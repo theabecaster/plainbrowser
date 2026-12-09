@@ -831,7 +831,8 @@ Reserved list (compared after the rule-6 mapping too): `about`, `abuse`, `accoun
   used (§7.6), and never while storage's `session` file says signed out: a Sign Out or Delete
   Account in progress owns the token until its last step (storage S11.6). Otherwise it
   shows "Sign in again to get messages." (UX plan). The extensions fail closed:
-  the Share extension uses Save for Later, the Notification Service Extension shows "New message".
+  the Share extension offers only Read Later and Add to Favorites, the Notification Service
+  Extension shows "New message".
 
 ### 7.4 Sign-out
 
@@ -1030,7 +1031,7 @@ not by `created`: a sign-up can commit and lose its answer.
 | `passkey_limit` | 409 | 10 passkeys | "You can't add more passkeys." |
 | `invite_required` | 403 | Gate on, no code (Apple: with `signup_ticket`) | Show the invite field |
 | `invite_invalid` | 403 | Wrong, used, expired or reserved code | "That invite code doesn't work." |
-| `no_account` | 404 | `allow_create: false` and unknown | Share extension: Save for Later |
+| `no_account` | 404 | `allow_create: false` and unknown | Share extension: the signed-out sheet (Read Later, Add to Favorites) |
 | `account_banned` | 403 | Banned or tombstoned | Moderation's notice screen |
 | `session_invalid` | 401 | Missing, unknown or expired token | "Sign in again to get messages." |
 | `device_required`, `handle_required` | 403 | Session not bound, or no handle | Resume enrollment or the handle step |
@@ -1109,20 +1110,20 @@ with `PLAIN_TRUST_CLOUDFLARE=1`, and only when that address is in Cloudflare's p
 ## 12. Share extension and the other processes
 
 - **Signed in in the app:** the extension reads the shared session token (§7.1). No sign-in.
-- **Signed out:** the extension shows "Open Plain and sign in to Messages to send this." with
-  Save for Later (UX plan §4; `PlainShare/ShareViewController.swift`). This is phase 1's
-  behaviour.
+- **Signed out:** the extension shows "Open Plain and sign in to Messages to send this." under
+  Read Later and Add to Favorites (docs/decisions.md, "Share sheet: Read Later and Add to
+  Favorites"; `PlainShare/ShareViewController.swift`). This is phase 1's behaviour.
 - **After the §14 proof passes**, the extension may offer "Continue with Apple" and "Use a
   Passkey" for an **existing** account only:
   - Apple with `allow_create: false`; passkey sign-in only (never registration). An unknown
-    account answers `no_account` and the extension falls back to Save for Later. Account
+    account answers `no_account` and the extension falls back to the signed-out sheet. Account
     creation, the invite field, the handle step and the Passport print happen only in the app.
   - The extension's bundle id must then be in the Apple audience list if the proof shows tokens
     carry it as `aud`, and the extension App ID is grouped with the app's primary App ID for Sign
     in with Apple. It would also need a `webcredentials:` associated domain and an AASA entry
     (§3): `PlainShare/PlainShare.entitlements` has no associated domains today.
   - The resulting session is unbound. The extension never enrolls: the account key is readable
-    by the app only (protocol §4). It writes the share as Save for Later and leaves the unbound
+    by the app only (protocol §4). It offers the share to Read Later and leaves the unbound
     session for the app, which finishes enrollment at its next launch within the session's 24
     hours.
   - The token is written to the shared Keychain item under §7.6's lock, only if no token exists,

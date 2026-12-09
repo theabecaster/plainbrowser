@@ -192,6 +192,8 @@ extension BrowserViewController {
         // start screen's count.
         pill.setComments(onPage && rules.pillComments)
         applyMessagesEntry()
+        // Listen's glyph while the voice reads; a tab it read that closed stops it (`+Listen`).
+        applyListen()
         // The suggestion gives way to the gallery, the reader, Find and the search field.
         if darkPagesUI.suggestion?.isShowing == true || darkPagesUI.pending != nil,
            isShowingGallery || isShowingReader || isFindOpen || isEditingAddress {

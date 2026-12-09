@@ -57,6 +57,13 @@ final class FocusCaptureTests: XCTestCase {
         pause(1.5)
         shot("5-page-typing")
 
+        // The inline completion: the start of the visited page's host, the rest drawn selected
+        // after it. One Backspace takes the completion, three more the letters.
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "loc")
+        pause(1.2)
+        shot("5b-inline-completion")
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
+
         // The empty field's options: Browse for Me armed, then dictation (scripted).
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3))
         let browse = app.buttons["field.browse"]

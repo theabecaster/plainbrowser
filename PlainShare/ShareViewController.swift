@@ -3,6 +3,7 @@ import ImageIO
 import Messages
 import MessagesCore
 import PerfSignposts
+import PlainShared
 import SwiftUI
 import os
 import UIKit
@@ -18,6 +19,10 @@ import UniformTypeIdentifiers
 /// button shows the wait, then a check, and the sheet goes back to the app it came from. Plain
 /// never opens. What could not go says why in one line, with Try Again and Send Later from
 /// Plain (the app's outbox). It holds no database and no web view.
+///
+/// A link can also be kept, signed in or not: Read Later and Add to Favorites under the link
+/// (docs/decisions.md, "Share sheet: Read Later and Add to Favorites"). Each leaves a record in
+/// the App Group (`ShareSaveInbox`) that Plain puts in its reading list or favorites.
 final class ShareViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UISearchBarDelegate, UITextFieldDelegate {
     private enum Phase: Equatable { case loading, signedOut, ended(MessagesSessionFile.Ended), ready, done }
 
@@ -26,6 +31,9 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     var source: (any ShareSource)? = MessagesSharedEnvironment.current().map {
         ShareSession(environment: $0, secrets: KeychainSecretStore.make(configuration: $0.keychain, process: .appExtension))
     }
+    /// Where Read Later and Add to Favorites go: the App Group's inbox, which needs no sign-in.
+    /// Nil when the extension is not signed with the group: the two are not offered.
+    var saves: (any ShareSaving)? = ShareSaveInbox.shared
     /// What was shared; nil reads the host app's items.
     var input: HandoffRecord.Content?
     /// Closes the sheet: `true` after a send or a save, `false` on Cancel.
@@ -74,8 +82,14 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     let notice = NoticeView()
     /// Under the note when it was cut to fit beside the link or the shared text (review M7).
     let noteLine = UILabel()
-    /// Save for Later failed: the signed-out state says so and offers it again.
-    private(set) var saveFailed = false
+    /// Read Later and Add to Favorites, under the link, whenever a web link was shared.
+    let savesRow = UIStackView()
+    let readLaterButton = UIButton(configuration: .filled())
+    let favoriteButton = UIButton(configuration: .filled())
+    /// Why there is no one to send to (signed out, the session ended, nobody listed yet), under
+    /// the two, while they are the sheet's choices.
+    let hint = UILabel()
+    private let searchHolder = UIView()
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -165,7 +179,6 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         // keyboard up Cancel and Send stay reachable.
         // The search bar draws its field 8 pt inside its own edges: a holder pulls it out, so the
         // field lines up with the card above it and the faces under it.
-        let searchHolder = UIView()
         search.translatesAutoresizingMaskIntoConstraints = false
         searchHolder.addSubview(search)
         NSLayoutConstraint.activate([
@@ -175,12 +188,22 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             search.trailingAnchor.constraint(equalTo: searchHolder.trailingAnchor, constant: Spacing.s),
         ])
         notice.isHidden = true
+        buildSaves()
+        hint.font = .preferredFont(forTextStyle: .subheadline)
+        hint.adjustsFontForContentSizeCategory = true
+        hint.textColor = Palette.textSecondary
+        hint.numberOfLines = 0
+        hint.isHidden = true
+        hint.accessibilityIdentifier = "share.hint"
         top.addArrangedSubview(notice)
         top.addArrangedSubview(preview)
+        top.addArrangedSubview(savesRow)
+        top.addArrangedSubview(hint)
         top.addArrangedSubview(searchHolder)
         top.addArrangedSubview(noMatch)
         top.axis = .vertical
         top.spacing = Spacing.s
+        top.setCustomSpacing(Spacing.l, after: savesRow)
         top.setCustomSpacing(Spacing.l, after: noMatch)
         top.isLayoutMarginsRelativeArrangement = true
         top.directionalLayoutMargins = .init(top: Spacing.m, leading: Spacing.l, bottom: 0, trailing: Spacing.l)
@@ -210,6 +233,57 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             status.trailingAnchor.constraint(equalTo: view.readableContentGuide.trailingAnchor),
             status.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
         ])
+    }
+
+    /// Two tiles side by side, each its symbol over its name (stacked rows at the accessibility
+    /// sizes): the page actions people know from Safari's share sheet, in Plain's own words (the
+    /// page sheet's "Read Later", the keyboard's "Add to Favorites").
+    private func buildSaves() {
+        for (button, place) in [(readLaterButton, ShareSave.Place.readingList), (favoriteButton, .favorites)] {
+            var tile = UIButton.Configuration.filled()
+            tile.baseBackgroundColor = Palette.paperCard
+            tile.baseForegroundColor = Palette.textPrimary
+            tile.background.cornerRadius = Radius.large
+            tile.cornerStyle = .fixed
+            tile.title = Self.saveTitle(place)
+            tile.image = UIImage(systemName: place == .readingList ? "eyeglasses" : "star")
+            tile.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .title3)
+            tile.imagePadding = Spacing.xs
+            tile.titleLineBreakMode = .byWordWrapping
+            tile.titleAlignment = .center
+            tile.contentInsets = .init(top: Spacing.m, leading: Spacing.s, bottom: Spacing.m, trailing: Spacing.s)
+            tile.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+                var attributes = attributes
+                attributes.font = UIFont.preferredFont(forTextStyle: .subheadline)
+                return attributes
+            }
+            button.configuration = tile
+            // Off (someone picked): the symbol greys with the name, so the tile never looks half on.
+            button.configurationUpdateHandler = { button in
+                let enabled = button.isEnabled
+                button.configuration?.imageColorTransformer = UIConfigurationColorTransformer { _ in
+                    enabled ? Palette.accentOnPaper : Palette.textSecondary
+                }
+            }
+            button.accessibilityIdentifier = place == .readingList ? "share.readLater" : "share.favorite"
+            button.addAction(UIAction { [weak self] _ in self?.save(to: place) }, for: .primaryActionTriggered)
+            savesRow.addArrangedSubview(button)
+        }
+        savesRow.spacing = Spacing.s
+        savesRow.distribution = .fillEqually
+        savesRow.isHidden = true
+    }
+
+    /// Side by side with the symbol above the name; one under the other, symbol leading, where
+    /// two would not fit the width.
+    private func layoutSaves() {
+        let stacked = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        savesRow.axis = stacked ? .vertical : .horizontal
+        for button in [readLaterButton, favoriteButton] where button.configuration?.imagePlacement != (stacked ? .leading : .top) {
+            button.configuration?.imagePlacement = stacked ? .leading : .top
+            button.configuration?.imagePadding = stacked ? Spacing.s : Spacing.xs
+            button.contentHorizontalAlignment = stacked ? .leading : .center
+        }
     }
 
     /// The note and Send: hidden until someone is picked, then pinned over the grid's foot, above
@@ -359,16 +433,33 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             shown = all
             phase = .ready
             // The link's card is built while the person picks, so Send rarely waits for it.
-            if content.url != nil, let source {
+            if content.url != nil, !all.isEmpty, let source {
                 let content = content
                 Task.detached(priority: .userInitiated) { await source.warm(content) }
             }
-            grid.reloadData()
         }
+        grid.reloadData()
         render()
         if let openInterval { Signposts.signposter.endInterval(Signposts.messagesShareOpen, openInterval) }
         openInterval = nil
         // With no recents there is nothing to tap: nothing takes focus either, the empty state says why.
+    }
+
+    /// A web link can be kept (Read Later, Add to Favorites), signed in or not.
+    private var canSave: Bool { saves != nil && content.url.map(ShareSaveInbox.canHold) == true }
+    /// There is someone to send to: the faces, the search field and Send.
+    private var hasPicker: Bool { phase == .ready && !targets.isEmpty && !content.isEmpty }
+
+    /// Why there is nobody to send to, under Read Later and Add to Favorites; nil with the picker,
+    /// or when the line above the link already says it.
+    private var hintText: String? {
+        switch phase {
+        case .signedOut: Self.signedOutLine
+        case .ended(.signInAgain): Self.signInAgain
+        case .ended(.banned): ShareSession.bannedLine
+        case .ready where targets.isEmpty && notice.isHidden: Self.noOneYet
+        case .loading, .ready, .done: nil
+        }
     }
 
     /// Each control shows only in the state it works in (docs/state-rules.md).
@@ -376,16 +467,28 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         let empty = content.isEmpty
         // At accessibility text sizes the header holds Cancel only.
         titleLabel.isHidden = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        layoutSaves()
         // The outcome is on screen (the check on the button, or the line): nothing redraws it.
         if phase == .done { return }
-        grid.isHidden = phase != .ready || targets.isEmpty || empty
+        let picker = hasPicker
+        // The link and its choices: the faces when there is someone to send to, and Read Later and
+        // Add to Favorites for a link, whatever Messages' state.
+        grid.isHidden = phase == .loading || empty || !(picker || canSave)
+        let topBefore = [savesRow.isHidden, hint.isHidden, searchHolder.isHidden]
+        savesRow.isHidden = !canSave
+        let hintText = picker ? nil : hintText
+        hint.text = hintText
+        hint.isHidden = hintText == nil || !canSave
+        searchHolder.isHidden = !picker
+        if !picker { noMatch.isHidden = true }
+        if topBefore != [savesRow.isHidden, hint.isHidden, searchHolder.isHidden] { grid.collectionViewLayout.invalidateLayout() }
         let picked = picked
-        sendButton.isHidden = grid.isHidden
+        sendButton.isHidden = !picker
         // One button, one meaning per state: Send, the wait, or what to do about what did not go.
         var send = sendButton.configuration
-        send?.showsActivityIndicator = sending
+        send?.showsActivityIndicator = sending && !saving
         send?.image = nil
-        if sending {
+        if sending, !saving {
             send?.title = "Sending"
         } else if let notSent {
             send?.title = notSent.retry ? "Try Again" : Self.sendLaterTitle
@@ -400,6 +503,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         cancelButton.isEnabled = !sending
         // While sending, and while something waits for Try Again, the picks are what was sent.
         let fixed = sending || notSent != nil
+        // Keeping the page closes the sheet: never while picks or a send would be dropped by it.
+        for button in [readLaterButton, favoriteButton] { button.isEnabled = !fixed && picked.isEmpty }
         grid.allowsSelection = !fixed
         search.isUserInteractionEnabled = !fixed
         search.alpha = fixed ? Self.fixedAlpha : 1
@@ -411,42 +516,30 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         for case let cell as TargetCell in grid.visibleCells { cell.setLocked(fixed) }
         // The full names, which the button's short title may cut.
         sendButton.accessibilityLabel = sending || notSent != nil ? nil : ShareTargets.sendLabel(picked.map(\.title))
-        showComposer(!grid.isHidden && !picked.isEmpty)
+        showComposer(picker && !picked.isEmpty)
+        // The states with no link card to stand on: one line in the middle, and Cancel.
+        guard grid.isHidden else { return status.show(nil) }
         switch phase {
         case .loading:
             status.show(nil)
-        case .signedOut where saveFailed, .ended(.signInAgain) where saveFailed:
-            status.show(.init(
-                symbol: "exclamationmark.circle", text: "Couldn't save this. Free up space on your iPhone, then try again.",
-                action: ("Save for Later", { [weak self] in self?.saveForLater() })
-            ))
-        case .signedOut:
-            status.show(.init(
-                symbol: "person.crop.circle", text: "Open Plain and sign in to Messages to send this.",
-                action: empty ? nil : ("Save for Later", { [weak self] in self?.saveForLater() })
-            ))
-        case .ended(.signInAgain):
-            // The session ended on the server: Plain's Passport has Sign In Again. What was
-            // shared can wait there for it (the sheet cannot open Plain).
-            status.show(.init(
-                symbol: "person.crop.circle.badge.exclamationmark", text: Self.signInAgain,
-                action: empty ? nil : ("Save for Later", { [weak self] in self?.saveForLater() })
-            ))
-        case .ended(.banned):
-            // Nothing to wait for: no Save for Later, Cancel only.
-            status.show(.init(symbol: "nosign", text: ShareSession.bannedLine, action: nil))
         case .ready where empty:
             status.show(.init(symbol: "link", text: "Plain can send links and text.", action: nil))
+        case .signedOut:
+            // Shared text: nothing to keep it in, only a chat.
+            status.show(.init(symbol: "person.crop.circle", text: Self.signedOutLine, action: nil))
+        case .ended(.signInAgain):
+            // The session ended on the server: Plain's Passport has Sign In Again.
+            status.show(.init(symbol: "person.crop.circle.badge.exclamationmark", text: Self.signInAgain, action: nil))
+        case .ended(.banned):
+            status.show(.init(symbol: "nosign", text: ShareSession.bannedLine, action: nil))
         case .ready where targets.isEmpty && !notice.isHidden:
             // Every chat left the list: the failure is the whole story, with Cancel to leave.
             status.show(.init(symbol: "exclamationmark.circle", text: notice.label.text ?? "", action: nil))
-        case .ready where targets.isEmpty:
+        case .ready:
             // Nobody to list: Plain has not written its list here since the person's friends
             // came, or they have none yet. Opening Plain covers both, and never tells someone
             // with friends that they have none (TestFlight 2612070846).
             status.show(.init(symbol: Glyph.messages.rawValue, text: Self.noOneYet, action: nil))
-        case .ready:
-            status.show(nil)
         case .done:
             break
         }
@@ -515,11 +608,15 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             picks = SharePicks()
             notSent = nil
             notice.show(nil)
+            // Nobody to send to under this session: the faces go (a link keeps its two choices).
+            targets = []
+            shown = []
             if case .ended(let ended) = state {
                 phase = .ended(ended)
             } else {
                 phase = result.failed.contains { $0.reason == .banned } ? .ended(.banned) : .signedOut
             }
+            grid.reloadData()
             return render()
         }
         let text = ShareTargets.outcome(result)
@@ -599,28 +696,57 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         }
     }
 
-    /// The send in flight, for a test to wait on.
+    /// The send or save in flight, for a test to wait on.
     private(set) var sendTask: Task<Void, Never>?
+    /// A send or a save is under way: nothing else starts, Cancel waits.
     private var sending = false
+    /// What is under way is a save: Send keeps its title.
+    private var saving = false
 
-    func saveForLater() {
-        guard let source, !sending else { return }
+    /// Read Later or Add to Favorites: the record is written durably, Plain is told, and the
+    /// sheet says where the page went and closes. A record that could not be written leaves
+    /// nothing: the line above the link says so and both stay to try again.
+    func save(to place: ShareSave.Place) {
+        guard let saves, let url = content.url, canSave, !sending, notSent == nil, picks.isEmpty else { return }
+        Signposts.signposter.emitEvent(Signposts.shareSave, "\(place.rawValue)")
         sending = true
-        let content = content
+        saving = true
+        view.endEditing(true)
+        notice.show(nil)
+        render()
+        let save = ShareSave(place: place, url: url, title: content.title, savedAt: Date())
         sendTask = Task { [weak self] in
-            let saved = await Task.detached(priority: .userInitiated) { (try? source.saveForLater(content)) != nil }.value
+            let failure: String? = await Task.detached(priority: .userInitiated) {
+                do {
+                    try saves.save(save)
+                    return nil
+                } catch {
+                    return Self.notSavedLine(error)
+                }
+            }.value
             guard let self else { return }
             self.sending = false
-            if saved { return self.finish(symbol: "tray.and.arrow.down.fill", text: "Saved for later") }
-            // The record could not be written; nothing of it is left. Say so, and offer it again.
-            self.saveFailed = true
-            self.render()
-            UIAccessibility.post(notification: .announcement, argument: "Couldn't save this. Free up space on your iPhone, then try again.")
+            self.saving = false
+            if let failure {
+                // Nothing of it is left. Say so above the link, where the eye is, and keep both.
+                self.notice.show(failure)
+                Haptic.failed.playOutcome(in: self.view)
+                self.grid.scrollToItem(at: IndexPath(item: 0, section: 0), at: .top, animated: !UIAccessibility.isReduceMotionEnabled)
+                self.render()
+                self.grid.collectionViewLayout.invalidateLayout()
+                UIAccessibility.post(notification: .announcement, argument: failure)
+                return
+            }
+            self.finish(
+                symbol: place == .readingList ? "eyeglasses" : "star.fill", text: Self.savedLine(place),
+                hold: (ShareChoices.savedHoldMs, ShareChoices.doneHoldVoiceOverMs)
+            )
         }
     }
 
     /// Says what happened, once, and closes. It never promises a delivery time.
-    private func finish(symbol: String, text: String, tinted: Bool = true, quiet: Bool = false) {
+    /// `hold`: how long it stays (ms), and under VoiceOver; nil by the length of what it says.
+    private func finish(symbol: String, text: String, tinted: Bool = true, quiet: Bool = false, hold custom: (Int, Int)? = nil) {
         phase = .done
         view.endEditing(true)
         grid.isHidden = true
@@ -639,8 +765,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             // One sentence (saved, or handed to Plain) or the two of a send that reached only some.
             let short = tinted || quiet
             let hold = UIAccessibility.isVoiceOverRunning
-                ? short ? ShareChoices.doneHoldVoiceOverMs : ShareChoices.outcomeHoldVoiceOverMs
-                : short ? ShareChoices.doneHoldMs : ShareChoices.outcomeHoldMs
+                ? custom?.1 ?? (short ? ShareChoices.doneHoldVoiceOverMs : ShareChoices.outcomeHoldVoiceOverMs)
+                : custom?.0 ?? (short ? ShareChoices.doneHoldMs : ShareChoices.outcomeHoldMs)
             try? await Task.sleep(for: .milliseconds(hold))
             self?.close(true)
         }
@@ -690,7 +816,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     func numberOfSections(in collectionView: UICollectionView) -> Int { 2 }
 
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        section == Self.targetsSection ? shown.count : 1
+        section == Self.targetsSection ? (hasPicker ? shown.count : 0) : 1
     }
 
     func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt indexPath: IndexPath) -> Bool {
@@ -760,6 +886,17 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         Signposts.signposter.emitEvent(Signposts.messagesSharePick, "\(now ? "pick" : "unpick")")
         (collectionView.cellForItem(at: indexPath) as? TargetCell)?.setPicked(now, animated: true)
         render()
+        if now { reveal(indexPath) }
+    }
+
+    /// A face the rising composer would cover scrolls up above it, so the pick stays in sight
+    /// (the accessibility sizes, where the save tiles push the faces low).
+    private func reveal(_ indexPath: IndexPath) {
+        view.layoutIfNeeded()
+        guard let frame = grid.layoutAttributesForItem(at: indexPath)?.frame else { return }
+        let bottom = grid.contentOffset.y + grid.bounds.height - grid.adjustedContentInset.bottom
+        guard frame.maxY > bottom else { return }
+        grid.scrollToItem(at: indexPath, at: .bottom, animated: !UIAccessibility.isReduceMotionEnabled)
     }
 
     func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
@@ -805,8 +942,25 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     static let sendLaterTitle = "Send Later from Plain"
     /// The search field while the picks are fixed: there, and plainly not in use.
     static let fixedAlpha: CGFloat = 0.4
+    /// Signed out of Messages: what sending needs (an extension cannot open Plain).
+    static let signedOutLine = "Open Plain and sign in to Messages to send this."
     /// The session ended on the server.
     static let signInAgain = "Open Plain and sign in again to send this."
+    /// A save that could not be written.
+    /// Space is named only when the system said it ran out; otherwise just try again.
+    nonisolated static func notSavedLine(_ error: any Error) -> String {
+        let full = (error as? CocoaError)?.code == .fileWriteOutOfSpace
+            || (error as NSError).domain == NSPOSIXErrorDomain && [Int(ENOSPC), Int(EDQUOT)].contains((error as NSError).code)
+        return full ? "Couldn't save this. Free up space on your iPhone, then try again." : "Couldn't save this. Try again."
+    }
+    /// The tiles' names: the page sheet's "Read Later", the keyboard's "Add to Favorites".
+    static func saveTitle(_ place: ShareSave.Place) -> String {
+        place == .readingList ? "Read Later" : "Add to Favorites"
+    }
+    /// Where the page went, as the app's own toasts say it.
+    static func savedLine(_ place: ShareSave.Place) -> String {
+        place == .readingList ? "Added to Reading List" : "Added to Favorites"
+    }
     /// The sheet with nobody to list.
     static let noOneYet = "Open Plain to load your friends, then share this again."
     /// The note was cut once: the line under it stays while the note shows.
@@ -850,7 +1004,6 @@ protocol ShareSource: Sendable {
     func sendLater()
     /// Drops what was kept: it is never sent.
     func discardKept()
-    func saveForLater(_ content: HandoffRecord.Content) throws
     func avatar(named name: String) -> Data?
     /// Starts building the shared link's card ahead of Send.
     func warm(_ content: HandoffRecord.Content) async
@@ -863,6 +1016,19 @@ extension ShareSource {
 extension ShareSession: ShareSource {
     func avatar(named name: String) -> Data? { environment.files.avatar(named: name) }
     func warm(_ content: HandoffRecord.Content) async { _ = await prepare(content) }
+}
+
+/// Where Read Later and Add to Favorites write: `ShareSaveInbox` in the extension, a fake in tests.
+protocol ShareSaving: Sendable {
+    /// Writes the record durably and tells a running Plain; throws when nothing was written.
+    func save(_ save: ShareSave) throws
+}
+
+extension ShareSaveInbox: ShareSaving {
+    func save(_ save: ShareSave) throws {
+        try write(save)
+        Self.notifyApp()
+    }
 }
 
 /// The values the Share extension fixes.
@@ -881,6 +1047,9 @@ enum ShareChoices {
     static let outcomeHoldVoiceOverMs = 9000
     /// Under VoiceOver: long enough for the announcement to be heard in full.
     static let doneHoldVoiceOverMs = 4500
+    /// "Added to Reading List": four words and the mark, read at a glance; the 0.9 s of "Sent"
+    /// cut it off, the 2.2 s of a sentence held the person back from the app they came from.
+    static let savedHoldMs = 1500
     /// A shared text is cut here (the protocol's text limit is 4,000 scalars; a note may join it).
     static let maxTextScalars = 3000
     /// Decoded faces kept at once: about a hundred at the grid's size (64 pt at 3x, 147 KB each),

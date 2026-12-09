@@ -149,6 +149,30 @@ final class MoreMenuCaptureTests: XCTestCase {
         capture(side, "mm15-side-pane")
     }
 
+    /// The tabs menu at the row's text size (the matrix's se-ax3 row: the largest), held as long as
+    /// a person would: New Private Tab is in it. Logs every item (`MM|mm17-tabs-menu|…`).
+    func testCaptureTabsMenuHeld() throws {
+        let app = launch([])
+        app.go(to: server.address("/a"), heading: "Page A")
+        pause(1)
+        app.buttons["tabs"].firstMatch.press(forDuration: 2.5)
+        pause(1)
+        attachEveryScreen("mm17-tabs-menu")
+        for (index, item) in app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'menu.'")).allElementsBoundByIndex.enumerated() {
+            let f = item.frame
+            print("MM|mm17-tabs-menu|\(index)|\(item.identifier)|\(item.label)|\(Int(f.minX)),\(Int(f.minY)),\(Int(f.width)),\(Int(f.height))|hittable=\(item.isHittable)")
+        }
+        let item = app.buttons["menu.newPrivateTab"].firstMatch
+        XCTAssertTrue(item.waitFor(timeout: 3), "New Private Tab is in the tabs menu at every text size")
+        if !item.isHittable { app.swipeDown() }
+        item.tap()
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 3), "the private tab's field")
+        app.closeSearchSheet()
+        let pill = app.buttons["addressPill"].firstMatch
+        XCTAssertTrue(pill.waitFor(timeout: 3))
+        XCTAssertTrue(pill.label.hasPrefix("Private"), "a private tab opened: \(pill.label)")
+    }
+
     /// More's open, ten times on an ordinary page: `pageSheet.show` (the tap to the sheet at rest)
     /// and the clock, for the before/after numbers of the redesign. Run alone, on one simulator,
     /// for the base and the branch in turn.
@@ -185,7 +209,8 @@ final class MoreMenuCaptureTests: XCTestCase {
     /// Picks `identifier` in the tabs menu, or closes the menu when it isn't there (a capture
     /// walk goes on).
     private func tabsMenu(_ app: XCUIApplication, _ identifier: String) {
-        app.buttons["tabs"].firstMatch.press(forDuration: 1)
+        // At the accessibility sizes the large content viewer shows first, then the menu.
+        app.buttons["tabs"].firstMatch.press(forDuration: 2.5)
         let item = app.buttons[identifier].firstMatch
         if item.waitFor(timeout: 3) { item.tap() } else { app.tapOutsideOverlay() }
         pause(0.8)

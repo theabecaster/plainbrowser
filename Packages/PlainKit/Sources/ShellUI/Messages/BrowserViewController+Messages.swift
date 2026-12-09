@@ -112,6 +112,10 @@ final class MessagesShellState {
     /// How the next draw moves it. `.animated` except inside `setMessagesOpen(_:motion:)`.
     var surfaceMotion = MessagesSurfaceMotion.animated
     var surfaceInterval: OSSignpostIntervalState?
+    /// Over the surface while it arrives: it takes the touches, so a second fast tap meant for
+    /// the bar's button (now under the rising surface) never lands on whatever row or button of
+    /// Messages is passing under the finger. Gone once it rests.
+    let surfaceShield = UIView()
     /// The card-to-tab zoom running now.
     var zoom: TabGalleryTransition?
     var zoomSource: MessagesZoomSource?
@@ -390,6 +394,16 @@ extension BrowserViewController {
         state.surfaceGeneration += 1
         let generation = state.surfaceGeneration
         let target: CGFloat = wanted ? 1 : 0
+        // Only while it arrives on its spring (`messagesSurfaceCameToRest` takes it off).
+        let shield = state.surfaceShield
+        if wanted, motion == .animated, view.window != nil {
+            shield.frame = surface.view.bounds
+            shield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            shield.isAccessibilityElement = false
+            surface.view.addSubview(shield)
+        } else {
+            shield.removeFromSuperview()
+        }
         if motion == .placed {
             // The zoom has the views (and the bar) where they belong.
             state.surfaceDriver.jump(to: target)
@@ -483,6 +497,7 @@ extension BrowserViewController {
             Signposts.signposter.endInterval(Signposts.messagesOpen, interval)
             state.surfaceInterval = nil
         }
+        state.surfaceShield.removeFromSuperview()
         surface.view.transform = .identity
         surface.view.alpha = 1
         surface.view.isHidden = !state.surfaceTarget

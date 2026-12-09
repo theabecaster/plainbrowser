@@ -966,6 +966,11 @@ public enum FixedChoices {
     /// rides out a passing lock without holding later saves for long.
     public static let tabWriteAttempts = 3
     public static let tabWriteRetryDelay = Duration.milliseconds(100)
+    /// A write that failed (a full disk, an I/O error) and must not be lost (a per-site choice,
+    /// iCloud's copy after a reset) goes again after this rest, until it lands: long enough not
+    /// to spin while the disk stays full, short enough that a freed disk keeps it before most
+    /// people quit.
+    public static let storeWriteRetryDelay = Duration.seconds(15)
     /// How long a tab stays in the archive before it clears itself, with its state file; the page
     /// stays in History. One archive that tidies itself, not a second place for stale tabs to
     /// learn (docs/decisions.md, "The archive clears itself after 30 days"). With the week

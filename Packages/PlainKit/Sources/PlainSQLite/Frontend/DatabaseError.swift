@@ -42,6 +42,14 @@ package struct DatabaseError: Error, CustomStringConvertible, Sendable {
     }
 }
 
+/// Bridged to `NSError` as the "SQLite" domain with the extended result code, so diagnostics can
+/// report what failed (`WriteFailures`) without the message or the statement's text.
+extension DatabaseError: CustomNSError {
+    package static var errorDomain: String { "SQLite" }
+    package var errorCode: Int { Int(extendedResultCode) }
+    package var errorUserInfo: [String: Any] { [:] }
+}
+
 /// `update` changed no row: the record's primary key is not in its table.
 package struct RecordNotFound: Error, CustomStringConvertible, Sendable {
     package var table: String

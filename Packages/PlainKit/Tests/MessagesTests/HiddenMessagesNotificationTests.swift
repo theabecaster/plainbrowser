@@ -115,6 +115,34 @@ import Testing
         }
     }
 
+    /// Codex code round 8: a row the extension built from the snapshot before a Hide and
+    /// delivered after the app's sweep is not kept for good. It says what it was made with, so
+    /// the next sweep (the extension's next run, Plain's return) judges it against the snapshot
+    /// as it is then and takes it; no clock, no stored sweep.
+    @Test func aRowBuiltBeforeAHideGoesAtTheNextSweep() async throws {
+        let w = try World()
+        let text = try await plan(w, Data(NotificationsTests.text("just between us").utf8))
+        let photo = try await plan(w, BodyEncoder.media([Pictures.ref()], text: "the view"))
+        let rows = [text, photo].enumerated().map { i, plan in
+            NotificationRows.Shown(
+                identifier: "row\(i)", conversation: plan.conversation,
+                made: NotificationRows.Made(userInfo: [NotificationRows.Made.key: NotificationRows.Made(plan).userInfo])
+            )
+        }
+        func sweep() throws -> Set<String> {
+            let session = try #require(MessagesSessionFile.read(w.files.session))
+            let snapshot = try #require(w.files.snapshot(secrets: w.secrets, session: session))
+            let chats = Dictionary(uniqueKeysWithValues: snapshot.conversations.map { ($0.id, NotificationRows.Hiding($0)) })
+            return Set(NotificationRows.revealing(rows, chats: chats))
+        }
+        #expect(try sweep().isEmpty)
+        let id = try #require(text.messageID)
+        try w.change(w.dm) { $0.hiddenMessages.insert(id) }
+        #expect(try sweep() == ["row0"])
+        try w.change(w.dm) { $0.hidesMedia = true }
+        #expect(try sweep() == ["row0", "row1"])
+    }
+
     @Test func theSnapshotCarriesBothFlags() throws {
         let w = try World(dmHidesMedia: true, dmHasHidden: true)
         let session = try #require(MessagesSessionFile.read(w.files.session))

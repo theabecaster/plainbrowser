@@ -20,6 +20,9 @@ public enum NotificationPresenter {
         NotificationPictureLoad.sweep(NotificationPictureLoad.folder)
         // The session the push is judged under; the picture's wait is checked against it.
         let session = MessagesSessionFile.read(environment.files.session)
+        // Rows an earlier push left that show what their chat hides now (a Hide or Hide Media
+        // from any device, here or synced): judged on every run, before this push's own work.
+        await removeRevealing(files: environment.files, secrets: secrets, session: session)
         let processor = NotificationProcessor(
             secrets: secrets, files: environment.files, fetch: QueueRowFetch.live(api: environment.api, secrets: secrets)
         )
@@ -172,6 +175,28 @@ public enum NotificationPresenter {
         return c
     }
 
+    /// Removes the delivered rows that show what their chat hides now, by the snapshot as it
+    /// reads at this moment (`NotificationRows.revealing`), and those of a chat the snapshot
+    /// leaves out. No snapshot, no sweep: the app's sweeps judge them by its own list.
+    static func removeRevealing(files: MessagesSharedFiles, secrets: any SecretStore, session: MessagesSessionFile?) async {
+        guard let session, let snapshot = files.snapshot(secrets: secrets, session: session) else { return }
+        let chats = Dictionary(snapshot.conversations.map { ($0.id, NotificationRows.Hiding($0)) }, uniquingKeysWith: { a, _ in a })
+        let center = UNUserNotificationCenter.current()
+        let gone = NotificationRows.revealing(await center.deliveredNotifications().compactMap(shown), chats: chats, complete: true)
+        if !gone.isEmpty { center.removeDeliveredNotifications(withIdentifiers: gone) }
+    }
+
+    /// A delivered message row as a sweep reads it; nil for any other row (a friend request's).
+    public static func shown(_ n: UNNotification) -> NotificationRows.Shown? {
+        let content = n.request.content
+        guard content.categoryIdentifier == NotificationChoices.category else { return nil }
+        return NotificationRows.Shown(
+            identifier: n.request.identifier,
+            conversation: (content.userInfo[NotificationChoices.conversationKey] as? String).flatMap { ID16(uuidString: $0.lowercased()) },
+            made: NotificationRows.Made(userInfo: content.userInfo)
+        )
+    }
+
     static func rows(_ center: UNUserNotificationCenter) async -> [DeliveredRow] {
         await center.deliveredNotifications().map(row)
     }
@@ -195,6 +220,8 @@ public enum NotificationPresenter {
         c.categoryIdentifier = NotificationChoices.category
         if let conversation = plan.conversation {
             c.userInfo[NotificationChoices.conversationKey] = conversation.uuidString
+            // What the row was made with: every later sweep judges it against the chat's hiding.
+            c.userInfo[NotificationRows.Made.key] = NotificationRows.Made(plan).userInfo
         }
         // A rebuilt row says which message it now shows, so a later read or unsend finds it.
         if let seq = plan.shownSeq, var p = c.userInfo["p"] as? [String: Any] {

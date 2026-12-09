@@ -208,10 +208,13 @@ extension MessagesEngine: HandoffOutbox {
             generation: UInt64(max(0, read.generation)), generatedAt: nowMs, accountID: own.account, deviceID: own.device,
             selfHandle: read.handle, contacts: contacts, conversations: conversations, selfList: selfList
         )
-        guard let key, let bytes = snapshot.file(key: key) else { return }
         // Signed out, or another sign-in, while this was read: the sign-out deleted the snapshot,
         // and nothing of the old session is put back.
         guard self.own?.account == own.account, self.own?.device == own.device, session?.enrolled == true else { return }
+        guard let key, let bytes = snapshot.file(key: key) else {
+            failClosed(inputs, files: files)
+            return
+        }
         do {
             try DurableFile.publish(bytes, at: files.trustSnapshot)
             snapshotInputs = inputs
@@ -220,6 +223,23 @@ extension MessagesEngine: HandoffOutbox {
             }
         } catch {
             Self.log.error("trust snapshot write failed: \(String(describing: error), privacy: .public)")
+            failClosed(inputs, files: files)
+        }
+    }
+
+    /// A snapshot that could not be written while a chat hides more than the one on disk says:
+    /// the file on disk goes, so the extension shows "New message" for every push (it fails
+    /// closed without a snapshot) rather than a caption or a hidden message the old file lets
+    /// through. The next write puts it back (Codex code round 9).
+    private func failClosed(_ inputs: SnapshotInputs, files: MessagesSharedFiles) {
+        guard inputs.hidesMore(than: snapshotInputs) else { return }
+        snapshotInputs = nil
+        do {
+            if FileManager.default.fileExists(atPath: files.trustSnapshot.path) {
+                try FileManager.default.removeItem(at: files.trustSnapshot)
+            }
+        } catch {
+            Self.log.error("stale trust snapshot not removed: \(String(describing: error), privacy: .public)")
         }
     }
 
@@ -308,4 +328,11 @@ struct SnapshotInputs: Equatable, Sendable {
     /// read them, so a change writes the snapshot again.
     var hidden: Set<String> = []
     var marked: [String: Set<String>] = [:]
+
+    /// A chat hides something `written` does not: Hide Media on, or a mark it lacks. Nothing known
+    /// written counts as hiding nothing.
+    func hidesMore(than written: SnapshotInputs?) -> Bool {
+        let was = written ?? SnapshotInputs(generation: 0, order: [], blocked: [])
+        return !hidden.isSubset(of: was.hidden) || marked.contains { chat, marks in !marks.isSubset(of: was.marked[chat] ?? []) }
+    }
 }

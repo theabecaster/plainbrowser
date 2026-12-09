@@ -1,4 +1,3 @@
-import BrowserCore
 import Foundation
 import MessagesCore
 
@@ -155,13 +154,9 @@ extension NotificationProcessor {
               session.signedIn, let before, session == before, let snapshot = files.snapshot(secrets: secrets, session: session),
               let chat = snapshot.conversation(conversation), let contact = snapshot.contact(sender.accountID), !contact.blocked
         else { return false }
-        // Hide Media turned on meanwhile: the row falls back to "New message".
-        if chat.hidesMedia, plan.carriesMedia, !plan.madeHidingMedia { return false }
-        // This message was hidden meanwhile.
-        if let id = plan.messageID, chat.hiddenMessages.contains(id), !plan.madeHidden { return false }
-        // A rebuilt row's message may be hidden now: the row goes instead.
-        if plan.shownSeq != nil, chat.hidesMedia || chat.hasHidden { return false }
-        return true
+        // Hide Media turned on meanwhile, this message hidden meanwhile, or a rebuilt row whose
+        // message may be a hidden one: the row falls back to "New message" (the sweeps' rule).
+        return !NotificationRows.reveals(NotificationRows.Made(plan), under: NotificationRows.Hiding(chat))
     }
 }
 
@@ -220,88 +215,108 @@ public enum NotificationRows {
         return !asking.contains(requester.lowercased())
     }
 
-    /// What a chat hides: Hide Media, and the ids of its marked messages.
-    public struct Hiding: Equatable, Codable, Sendable {
+    /// What a chat hides now: Hide Media, and its messages marked hidden (client ids).
+    public struct Hiding: Equatable, Sendable {
         public var media: Bool
-        public var marks: Set<String>
-        public init(media: Bool, marks: Set<String>) {
+        public var marks: Set<ID16>
+        /// A message here is marked hidden, even when `marks` cannot name it (a snapshot from
+        /// before the ids were written).
+        public var marked: Bool
+        public init(media: Bool, marks: Set<ID16>, marked: Bool = false) {
             self.media = media
             self.marks = marks
+            self.marked = marked || !marks.isEmpty
         }
+        public init(_ chat: TrustSnapshot.Conversation) {
+            self.init(media: chat.hidesMedia, marks: chat.hiddenMessages, marked: chat.hasHidden)
+        }
+        /// Anything at all: a row that cannot say what it shows goes only from such a chat.
+        public var any: Bool { media || marked }
     }
 
-    /// Chats that hide more than they did (Hide Media turned on, a message newly marked), here or
-    /// from another phone: their delivered rows go, as one may show what is now hidden (Codex
-    /// code rounds 5 and 6). A chat never seen counts as hiding nothing: what it hides may be
-    /// newer than a row delivered before Plain saw it.
-    public static func hidingMore(before: [String: Hiding], now: [String: Hiding]) -> [String] {
-        now.compactMap { id, hiding in
-            let was = before[id] ?? Hiding(media: false, marks: [])
-            return (hiding.media && !was.media) || !hiding.marks.isSubset(of: was.marks) ? id : nil
+    /// What a shown row was made with, kept in its `userInfo` under `key`: enough to judge again,
+    /// with no clock and nothing stored elsewhere, whether it shows what its chat hides now
+    /// (docs/decisions.md, "Hidden messages: delivered notifications").
+    public struct Made: Equatable, Sendable {
+        public static let key = "h"
+        public var messageID: ID16?
+        public var carriesMedia = false
+        public var hidingMedia = false
+        public var hidden = false
+        public var rebuilt = false
+
+        public init(messageID: ID16? = nil, carriesMedia: Bool = false, hidingMedia: Bool = false, hidden: Bool = false, rebuilt: Bool = false) {
+            self.messageID = messageID
+            self.carriesMedia = carriesMedia
+            self.hidingMedia = hidingMedia
+            self.hidden = hidden
+            self.rebuilt = rebuilt
         }
-    }
 
-    /// A chat's delivered rows owed a sweep: what it began to hide, when, and when the
-    /// extension's snapshot was first seen to hold that (nil: not yet).
-    public struct Sweep: Equatable, Codable, Sendable {
-        public var hiding: Hiding
-        public var gained: Date
-        public var confirmed: Date?
-
-        /// Rows delivered up to this go: all of them until the snapshot holds the change, then
-        /// those up to `messagesHiddenSweepSeconds` after.
-        public func cutoff(now: Date) -> Date {
-            confirmed.map { $0.addingTimeInterval(FixedChoices.messagesHiddenSweepSeconds) } ?? now
+        public init(_ plan: NotificationPlan) {
+            self.init(
+                messageID: plan.messageID, carriesMedia: plan.carriesMedia, hidingMedia: plan.madeHidingMedia,
+                hidden: plan.madeHidden, rebuilt: plan.shownSeq != nil
+            )
         }
-    }
 
-    /// What each chat hid at the last look and the sweeps still owed: one record, saved whole.
-    public struct Tracking: Equatable, Codable, Sendable {
-        public var hiding: [String: Hiding] = [:]
-        public var sweeps: [String: Sweep] = [:]
-        public init() {}
+        /// Property-list values only, as `userInfo` must hold.
+        public var userInfo: [String: Any] {
+            var d: [String: Any] = ["c": carriesMedia, "hm": hidingMedia, "hd": hidden, "rb": rebuilt]
+            if let messageID { d["m"] = messageID.uuidString }
+            return d
+        }
 
-        /// Takes the list's look; true when anything changed. A chat hiding more is owed a sweep
-        /// (a newer gain restarts one still owed). Chats missing from `now` keep their state.
-        public mutating func follow(_ now: [String: Hiding], at date: Date) -> Bool {
-            guard now.contains(where: { hiding[$0.key] != $0.value }) else { return false }
-            for id in NotificationRows.hidingMore(before: hiding, now: now) {
-                sweeps[id] = Sweep(hiding: now[id]!, gained: date)
+        /// Nil when the row carries none (a row from before this build) or it does not parse.
+        public init?(userInfo: [AnyHashable: Any]) {
+            guard let d = userInfo[Self.key] as? [String: Any], let c = d["c"] as? Bool, let hm = d["hm"] as? Bool,
+                  let hd = d["hd"] as? Bool, let rb = d["rb"] as? Bool
+            else { return nil }
+            var id: ID16?
+            if let m = d["m"] {
+                guard let s = m as? String, let parsed = ID16(uuidString: s.lowercased()) else { return nil }
+                id = parsed
             }
-            hiding.merge(now) { $1 }
-            return true
-        }
-
-        /// A sweep that ran: chats the snapshot holds now are confirmed as of its start; a chat
-        /// confirmed and past its window when it started is done, unless it gained again since.
-        public mutating func swept(_ ran: [String: Sweep], held: Set<String>, started: Date) {
-            for (id, sweep) in ran where sweeps[id] == sweep {
-                if sweep.confirmed == nil, held.contains(id) {
-                    sweeps[id]?.confirmed = started
-                } else if let confirmed = sweep.confirmed, confirmed.addingTimeInterval(FixedChoices.messagesHiddenSweepSeconds) < started {
-                    sweeps[id] = nil
-                }
-            }
-        }
-
-        /// When to sweep again: soon while a sweep could not run or a snapshot is not seen yet,
-        /// else just after the earliest window ends; nil when none is owed.
-        public func nextSweep(after started: Date, ran: Bool) -> Date? {
-            guard !sweeps.isEmpty else { return nil }
-            if !ran || sweeps.values.contains(where: { $0.confirmed == nil }) {
-                return started.addingTimeInterval(FixedChoices.messagesHiddenSweepRetrySeconds)
-            }
-            return sweeps.values.compactMap(\.confirmed).map { $0.addingTimeInterval(FixedChoices.messagesHiddenSweepSeconds + 1) }.min()
+            self.init(messageID: id, carriesMedia: c, hidingMedia: hm, hidden: hd, rebuilt: rb)
         }
     }
 
-    /// The extension's view of a chat holds `hiding`: Hide Media as on, every mark among its
-    /// hidden messages. A chat the snapshot leaves out holds it too: its pushes show nothing.
-    public static func holds(_ chat: TrustSnapshot.Conversation?, _ hiding: Hiding) -> Bool {
-        guard let chat else { return true }
-        if hiding.media, !chat.hidesMedia { return false }
-        let marks = Set(hiding.marks.compactMap(ID16.init(uuidString:)))
-        return marks.isSubset(of: chat.hiddenMessages)
+    /// The row shows something its chat hides now: media made before Hide Media went on, a
+    /// message made before its Hide, a row rebuilt from a message that may be a hidden one. A row
+    /// that cannot say what it shows (`made` nil) counts as showing it in a chat that hides
+    /// anything. One rule for the extension's last check and for every sweep.
+    public static func reveals(_ made: Made?, under hiding: Hiding) -> Bool {
+        guard let made else { return hiding.any }
+        if hiding.media, made.carriesMedia, !made.hidingMedia { return true }
+        if let id = made.messageID, hiding.marks.contains(id), !made.hidden { return true }
+        if made.rebuilt, hiding.any { return true }
+        return false
+    }
+
+    /// A delivered message row, read for a sweep: its chat (`userInfo`, set by the extension)
+    /// and what it was made with.
+    public struct Shown: Sendable {
+        public var identifier: String
+        public var conversation: ID16?
+        public var made: Made?
+        public init(identifier: String, conversation: ID16?, made: Made?) {
+            self.identifier = identifier
+            self.conversation = conversation
+            self.made = made
+        }
+    }
+
+    /// The rows to remove: each row of a chat in `chats` that shows what the chat hides now. A
+    /// chat missing from `chats` is left alone when `complete` is false (the app's list may still
+    /// be loading); when `chats` is the whole truth (`complete`: the extension's snapshot, which
+    /// leaves out chats past its size limit and shows nothing of them), a row of a missing chat
+    /// that shows a message goes too (Codex code round 9).
+    public static func revealing(_ rows: [Shown], chats: [ID16: Hiding], complete: Bool = false) -> [String] {
+        rows.compactMap { row in
+            guard let c = row.conversation else { return nil }
+            if let hiding = chats[c] { return reveals(row.made, under: hiding) ? row.identifier : nil }
+            return complete && (row.made.map { $0.messageID != nil || $0.rebuilt } ?? true) ? row.identifier : nil
+        }
     }
 
     /// Rows of `thread` that show exactly `seq`.

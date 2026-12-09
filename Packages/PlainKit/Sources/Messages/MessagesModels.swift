@@ -178,8 +178,8 @@ public struct ConversationSummary: Identifiable, Hashable, Sendable {
     /// Hide made here knows the list has it (`MessagesService.settle`).
     public var previewMessageID: String?
     public var previewIsHidden = false
-    /// The chat's marked messages (client ids): delivered notifications of a chat that gains one
-    /// go (`NotificationRows.hidingMore`).
+    /// The chat's marked messages (client ids): a delivered notification of one goes
+    /// (`NotificationRows.revealing`), and a Hide made here knows the list has it.
     public var hiddenMessageIDs: Set<String> = []
     /// Why nothing can be sent here, when `isReadOnly`.
     public var readOnlyReason: ReadOnlyReason?

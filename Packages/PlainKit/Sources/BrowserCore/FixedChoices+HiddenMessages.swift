@@ -30,11 +30,4 @@ extension FixedChoices {
     /// Unhide another phone undid meanwhile must not keep showing here. A Hide has no limit: it
     /// stays covered until the published state shows it.
     public static let messagesHiddenUnhideWaits = 20
-    /// After the extension's snapshot is seen to hold a chat's new hiding, delivered rows of it up
-    /// to this long after go too: the extension may have been building a push with the snapshot
-    /// from before (it has 30 s), and the sweep sees the snapshot a moment after it is written.
-    public static let messagesHiddenSweepSeconds: TimeInterval = 60
-    /// How soon a sweep runs again while the extension's snapshot is not yet seen to hold the
-    /// change, or the sweep could not run: short, as rows keep going until then.
-    public static let messagesHiddenSweepRetrySeconds: TimeInterval = 5
 }

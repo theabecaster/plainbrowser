@@ -13340,13 +13340,26 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; wording and motion: doc
   falls back to the store at once (round 4, round 5: fail closed). A quote is judged by its target as
   it is now whenever the target is loaded. The notification extension's snapshot
   carries each chat's hidden message ids, so a push is judged by its own message (round 3). New messages carry no mark, and reaction rows never quote ("your message").
-  Delivered rows of a chat go when it is read, and when it hides more than before (Hide Media on,
-  a new mark, here or synced from another phone): a row may show what is now hidden, so the
-  chat's rows all go rather than judging each (round 5). What each chat hides is kept across
-  launches, so a change that landed while Plain was away is still seen to; rows delivered up to
-  `messagesHiddenSweepSeconds` after the change go too, as the extension may have been building
-  one with the snapshot from before, and the snapshot is written before the list announces the
-  change (round 6). A value set ahead ends only by the change that set it (a token per change,
+  Delivered rows of a chat go when it is read. A row that shows what its chat hides now goes too,
+  by one rule and no clock: each row the extension shows carries what it was made with (its
+  message id, media or not, made as "Hidden message" or kind-only, rebuilt or not), and every
+  sweep judges it against what the chat hides at that moment (`NotificationRows.reveals`, the
+  same rule as the extension's last check before a row shows). Sweeps run when Plain sees a
+  chat's hiding change (at the tap, then again when the published list shows it, which comes
+  after the extension's snapshot is written), each time Plain becomes active, and at every run
+  of the extension. Plain also sweeps after each snapshot the engine writes (the Darwin
+  notification it posts), so a write that ends after the list was published is seen to. The
+  extension's sweep also takes message rows of a chat its snapshot leaves out (past the size
+  limit, where it shows nothing). A snapshot that cannot be written while a chat hides more than
+  the file on disk takes that file away: the extension then shows "New message" for every push
+  until the next write (round 9). A row without that record (an older build's) goes from any
+  chat that hides something. This replaced a sweep protocol with a stored confirmation time, a retry timer and a
+  60-second window, where each review round found a new race (code rounds 6 to 8). What it
+  cannot close: a row whose last check read the snapshot just before the write and that iOS
+  delivers just after the app's sweep stays until the next sweep (the next push, Plain's next
+  return or the next hiding change). Nothing runs at that moment without a timer: iOS tells no
+  process when another delivers a row, except Plain in the foreground, where rows never show.
+  A value set ahead ends only by the change that set it (a token per change,
   never the value), and a mark counts as published once the list's marks hold it (round 6). A Hide Again over a reply shown with its
   quote covers the quote in that frame too (round 5).
   A covered cell decodes nothing (no thumbnail, no picture), so it is cheaper than a shown one.

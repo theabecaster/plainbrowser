@@ -157,4 +157,24 @@ import Testing
         #expect(ended)
         await pair.stop()
     }
+
+    /// Codex code round 8 (minor): the preview backend's list carries the marks, so a Hide or
+    /// Hide Media made in a fixtures run ends its ahead value instead of checking for ever.
+    @MainActor @Test func aHideInThePreviewEnds() async throws {
+        let service = MessagesService.preview()
+        try await eventually("the list") { await MainActor.run { !service.conversations.isEmpty } }
+        let c = try #require(service.conversations.first).id
+        let thread = service.thread(for: c)
+        try await eventually("the thread") { await MainActor.run { thread.isLoaded && !thread.messages.isEmpty } }
+        let target = try #require(thread.messages.last { item in
+            if case .text = item.content { return true }
+            return false
+        })
+        service.setHidden(true, messageID: target.id, conversationID: c)
+        service.setHidesMedia(true, conversationID: c)
+        try await eventually("both end") {
+            await MainActor.run { service.hiddenAhead.isEmpty && service.hidesMediaAhead.isEmpty }
+        }
+        #expect(service.conversations.first { $0.id == c }?.hiddenMessageIDs.contains(target.id) == true)
+    }
 }

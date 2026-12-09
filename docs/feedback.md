@@ -4,6 +4,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **The swipe up into the switcher "feels like an Android app" (2026-12-08, branch
+  `tab-gallery-feel`):** fixed, not merged. Owner, on the Duo: "animation of the cards when I
+  swipe up to go the switcher still isn't smooth, I'd describe feeling like an Android app, it
+  just moves weird." Measured on an iPhone 14 Pro: the finger's page moved at 60 Hz on the 120 Hz
+  screen, 27 ms behind the finger, and its release ran at 60 Hz too, because each update and the
+  release went through `UIView.animate(Animation)`. Now the page is set under the finger with no
+  animation and the release is three springs set once a frame: 120 Hz in every frame, 0 ms
+  behind, no still frames at the release. Proof: `docs/research/tab-gallery-feel.md`. The Duo was
+  not touched: the owner's swipe on it is the last check.
+
 - **Launch splash: the shape inside the P changed as the dawn cleared (2026-12-08, branch
   `intro-p-shape`):** fixed, not merged. As the dawn left the P's counter, its cut edge rolled
   back unevenly: fully on the left and bottom, tapering to nothing over thirty-four degrees on

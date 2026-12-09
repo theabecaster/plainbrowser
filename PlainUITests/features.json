@@ -134,6 +134,7 @@
         "Packages/PlainKit/Sources/TabGalleryUI/TabCardView.swift",
         "Packages/PlainKit/Sources/TabGalleryUI/TabGalleryDataSource.swift",
         "Packages/PlainKit/Sources/TabGalleryUI/TabGalleryDemoData.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/SwitcherSettle.swift",
         "Packages/PlainKit/Sources/TabGalleryUI/TabGalleryLayout.swift",
         "Packages/PlainKit/Sources/TabGalleryUI/TabGalleryReorder.swift",
         "Packages/PlainKit/Sources/TabGalleryUI/TabGalleryTransition.swift",

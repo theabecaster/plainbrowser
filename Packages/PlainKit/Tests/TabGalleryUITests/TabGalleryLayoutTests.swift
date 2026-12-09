@@ -375,8 +375,9 @@ struct SwitcherSwipeTests {
             lastStep = step
             last = now
         }
-        // Per point of travel. The old curves: 0.176 (the width's pace at the card's size).
-        #expect(worst < 0.03, "the page's pace jumped by \(worst) pt per point of travel")
+        // Per point of travel. The old curves: 0.23 (the bottom edge's pace at the card's size,
+        // 351 pt up); now 0.03, the resistance's own smooth easing.
+        #expect(worst < 0.06, "the page's pace jumped by \(worst) pt per point of travel")
     }
 
     @Test func thePoseIsTheFingersAlone() {

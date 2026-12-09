@@ -1451,7 +1451,9 @@ import Testing
         try await eventually("ana1 has both") { await ana1.texts(in: chat) == ["keep", "gone"] }
         let keys = try #require(await ana1.engine.accountDataKeys())
 
-        await ana2.engine.setActive(false)
+        // Away: closed, with a read or upload it had begun ended, so nothing of it reads the
+        // deletion before it is back.
+        try await ana2.engine.closeForTest()
         await ana1.engine.deleteLocally(messageID: gone, conversationID: chat)
         try await eventually("the log forgot it") { await logHolds("gone", of: "ana", keys: keys) == false }
         try await eventually("the deletion is in the log") { await deletions(of: "ana", keys: keys) == 1 }
@@ -1497,7 +1499,8 @@ import Testing
         let keys = try #require(await ana.engine.accountDataKeys())
         try await eventually("the log has one") { await logHolds("one", of: "ana", keys: keys) }
         try await eventually("the log has two") { await logHolds("two", of: "ana", keys: keys) }
-        await ana.engine.setActive(false)
+        // Closed, with its own work ended: the only flushes are the two below, and no read runs.
+        try await ana.engine.closeForTest()
         let store = try #require(await ana.engine.store)
         @Sendable func seed(_ body: String) async throws {
             _ = try await store.write { db in
@@ -1514,16 +1517,51 @@ import Testing
         await server.hold("/v1/history/records", of: "ana")
         try await seed("one")
         let first = Task { await ana.engine.flushHistory() }
-        try await eventually("a pass waits on the server") { await server.waitingCount("/v1/history/records") > 0 }
-        // Asked meanwhile: the second call waits for its own pass.
+        try await eventually("the pass waits on the server") { await server.waitingCount("/v1/history/records") == 1 }
+        // Asked meanwhile: what waits is read the moment the call returns.
         try await seed("two")
-        let second = Task { await ana.engine.flushHistory() }
-        try await eventually("asked for one more pass") { await ana.engine.historyFlushAgain }
+        let second = Task { () -> Int in
+            await ana.engine.flushHistory()
+            return await waiting()
+        }
+        try await eventually("the second call waits for its pass") { await ana.engine.historyFlushWaiters.count == 1 }
         await server.release("/v1/history/records")
-        await second.value
-        #expect(await waiting() == 0)
+        #expect(await second.value == 0)
         await first.value
         await stop(ana, ben)
+    }
+
+    /// Sign Out while a history upload hangs: it still goes on after `messagesSignOutFlushWait`.
+    /// Its flush joins the pass that hangs (`flushHistory` waits for its own pass), and the wait
+    /// for the flush ends at the deadline, not with the flush.
+    @Test func aSignOutNeverHangsOnARunningHistoryUpload() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("hi", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["hi"] }
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 has it") { await ana2.texts(in: chat) == ["hi"] }
+        let store = try #require(await ana2.engine.store)
+        await server.hold("/v1/history/records", of: "ana")
+        _ = try await store.write { db in
+            try db.execute(sql: "INSERT OR IGNORE INTO history_seed (message_id) SELECT id FROM message WHERE seq IS NOT NULL")
+        }
+        let running = Task { await ana2.engine.flushHistory() }
+        try await eventually("an upload hangs") {
+            let flushing = await ana2.engine.historyFlushing
+            let held = await server.waitingCount("/v1/history/records")
+            return flushing && held > 0
+        }
+        let started = ContinuousClock.now
+        await ana2.engine.signOut()
+        #expect(ContinuousClock.now - started < .seconds(5), "the flush is bounded (3 s)")
+        try await eventually("signed out") { await ana2.probe.account == .signedOut }
+        await server.release("/v1/history/records")
+        await running.value
+        await ana2.engine.retryPendingSignOut()
+        try await eventually("the sign-out completed") { await ana2.engine.pendingSignOutIDs().isEmpty }
+        await stop(ana1, ana2, ben)
     }
 
     /// A phone that read the log with a build before deletion records skipped them as an unknown

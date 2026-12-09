@@ -13283,7 +13283,7 @@ marked Ben a friend and sent him her name and photo. Bytes and rules: protocol Â
 
 - **Found:** the owner said the swipe up into the switcher "feels like an Android app". On an
   iPhone 14 Pro the finger's page changed in every other 120 Hz frame (58 Hz in a half-second
-  swipe), 27 ms behind the finger, and its release ran at 60 Hz too. No hitch: the render server
+  swipe), 18 ms behind the finger, and its release ran at 60 Hz too. No hitch: the render server
   drew every frame. Numbers and method: `docs/research/tab-gallery-feel.md`.
 - **Cause:** each gesture update started `UIView.animate(Motion.tracking)`, and the release ran
   `UIView.animate(Motion.galleryZoom)`. UIKit steps a spring given as a SwiftUI `Animation`

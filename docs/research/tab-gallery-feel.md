@@ -13,6 +13,10 @@ spring with no hitch, and nothing pops.
   finger's translation, the page as asked (model) and as shown (presentation layer), the card under
   the page as shown, and the cost of the gesture update on the main thread. Each run's table
   becomes the value of a hidden accessibility element; nothing is written on the phone.
+- **"Behind the finger".** What shows is read as a frame starts, so it is the page as drawn in
+  the last frame. With nothing animating it equals the page as asked in that row or the row
+  before (the finger's update falls on either side of the read). The gap is taken to the nearer
+  of the two, before and after alike, and divided by the finger's pace.
 - **Scripted fingers.** `GalleryFeelCaptureTests.testTraceTheSwipeUp` (runs with `PLAIN_FEEL=1`)
   swipes up from the pill six ways, twice each: slow (150 pt/s), medium (500 pt/s), a flick
   (1800 pt/s over 200 pt), a drag to half way held 0.5 s, a long drag past the card's size, and a
@@ -52,16 +56,16 @@ the system, Plain's own taps) ran at 120 Hz and this one gesture at 60: the "And
 `CADisableMinimumFrameDurationOnPhone` is set, and the transition's display link already asked
 for 80-120 Hz; neither reaches UIKit's own stepping of these springs.
 
-**2. The page chased the finger.** With that spring between them the page was 27 ms behind a
-moving finger on the 14 Pro (median; 37 ms at the 95th percentile; 45 ms in a flick, where the
-page was 112 pt short when the finger lifted) and 42 ms on the simulators. The 2026-11-28 audit
+**2. The page chased the finger.** With that spring between them the page was 18 ms behind a
+moving finger on the 14 Pro (median; 27 ms at the 95th percentile; in a flick the page was
+100 pt short when the finger lifted) and 24-26 ms on the simulators. The 2026-11-28 audit
 had modelled 16 ms (2ζ/ω of the spring); the model left out UIKit's own one to two frames before
 a new spring moves.
 
 **3. The release ran at 60 Hz too, and started late after a rest.** The release was
 `UIView.animate(Motion.galleryZoom)`, the same bridge: 60 Hz for a flick (17 of 34 frames
-unchanged), 87-92 Hz for a medium swipe. After a rest, the page stood still for two more frames
-on the phone and three on the simulator (50 ms) before the spring moved. Release to rest:
+unchanged), 87-92 Hz for a medium swipe. After a rest, the page stood still for up to four more
+frames on the phone and three on the simulator (50 ms) before the spring moved. Release to rest:
 267-334 ms.
 
 **4. Layers moved on frames of their own.** Each animated property had its own spring. On the
@@ -88,7 +92,7 @@ at 320 pt/s. It also decided the landing from that speed.
 
 **Not the cause.** Hitches: 0 ms/s, 0 hitches, in all ten runs before the fix (the render server
 drew every frame; half of them were the same picture). Set-up at the start:
-`gallery.showFirstFrame` 20-34 ms on the phone. Main-thread work per update: 0.48 ms median.
+`gallery.showFirstFrame` 20-42 ms on the phone (after the fix; not taken before). Main-thread work per update: 0.48 ms median.
 The choreography itself (a tap's zoom is smooth and monotone at 120 Hz). The Info.plist key (it
 is there).
 
@@ -130,19 +134,22 @@ scale or place changed while the finger moved (or the release ran).
 
 | | Before | After |
 |---|---|---|
-| Frames with a change, medium swipe | 27 of 56 (58 Hz) | 63 of 63 (120 Hz) |
-| Frames with a change, flick | 40-60 Hz | 120 Hz |
-| Frames with a change, slow drag | 181 of 241 (90 Hz) | 246 of 246 (120 Hz) |
+| Frames with a change, medium swipe | 28 of 56 (60 Hz) | 62 of 62 (120 Hz) |
+| Frames with a change, flick | 40-60 Hz | 100-120 Hz (5 of 6, 8 of 8) |
+| Frames with a change, slow drag | 181 of 241 (90 Hz) | 244 of 245 (119 Hz) |
 | Frames with a change, release (flick / medium / after a rest) | 60 / 87 / 120 Hz | 120 / 120 / 120 Hz |
-| Page behind the finger, median (95th) | 27 ms (37 ms) | 0 (0) |
-| Largest gap, page as shown to page as asked | 117 pt (flick) | 0 |
+| Page behind the finger, median (95th) | 18 ms (27 ms) | 0 (0) |
+| Largest gap, page as shown to page as asked | 100 pt (flick) | 0.00 pt |
 | Page to the card under it, largest | 0.42 pt | 0.00 pt |
-| Still frames after a rest's release | 2 | 0 |
-| Release to rest | 267-334 ms | 234-267 ms |
-| Gesture update on the main thread, median (95th) | 0.48 (0.99) ms | 0.17 (0.40) ms |
+| Still frames at a release, most | 4 | 0 |
+| Release to rest | 267-334 ms | 234-275 ms |
+| Gesture update on the main thread, median (95th) | 0.48 (0.99) ms | 0.17 (0.34) ms |
 | Hitch time ratio, swipe and settle | 0 ms/s | 0 ms/s |
-| `gallery.showFirstFrame`, swipe | not measured | 20-34 ms |
-| `gallery.show`, medium swipe (the finger's 0.56 s inside) | not measured | 811-833 ms |
+| `gallery.showFirstFrame`, swipe | not measured | 22-42 ms |
+| `gallery.show`, medium swipe (the finger's 0.56 s inside) | not measured | 809-834 ms |
+
+Both columns read the presentation layers. (A first after run read the model in a finger's run
+and so proved nothing; the review caught it, and the numbers above are from the run after.)
 
 Simulators (60 Hz; iPhone 17 and Duo closed, light and dark give the same numbers within a
 frame): behind the finger 41-42 ms before, 0 after; page to card under it 0.6-2.8 pt before, 0
@@ -153,7 +160,14 @@ The release, medium swipe on the phone (points per 120 Hz frame, bottom edge):
 
 ```
 before   0.00 -5.88  0.00 | -5.48  0.00  3.00  0.00  9.71  0.00 11.98  0.00 12.04
-after   -2.67 -2.67 -2.00 | -1.56  2.41  4.24  5.46  6.21  6.59  6.70  6.61  6.37
+after   -2.67 -2.67 -2.67 | -2.00 -1.48  2.47  4.27  5.48  6.22
+```
+
+After a rest of half a second (the page starts from rest; before, it stood still for two to four
+frames, then jumped):
+
+```
+after    0.00  0.00  0.00 |  0.00 -0.42 -1.07 -1.52 -1.80 -1.97
 ```
 
 ## 5. What could not be measured
@@ -174,6 +188,7 @@ after   -2.67 -2.67 -2.00 | -1.56  2.41  4.24  5.46  6.21  6.59  6.70  6.61  6.3
 - `SwitcherSwipeTests` (TabGalleryLayoutTests): the pace never jumps under a steady finger; the
   pose is the finger's alone; the release starts at the finger's pace; a turn-around keeps the
   place and the pace; a hard flick lands without a wobble.
-- `TabGalleryFeelTests`: under a finger the page shows where it was asked to be on every frame
-  and the card under it with it; a release animates no layer and reports its progress every
-  frame; a rest before lifting hands on no pace.
+- `TabGalleryFeelTests`: under a finger the page shows (presentation layer) where it was asked
+  to be on every frame and the card under it with it; a release animates no layer and reports
+  its progress every frame; a turn-around moves nothing itself; only a finger that moved the
+  page drives the chrome; a rest before lifting hands on no pace.

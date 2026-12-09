@@ -225,12 +225,12 @@ says what the operator believes the target is, and the server refuses when it is
 |---|---|
 | `appeals list [--json]` | Appeals waiting, oldest first: "waiting N h", `overdue` past 14 days. Works whatever the flag of §12 says |
 | `appeals show <event_id> [--json]` | The event (kind, phase, rule, when, silent, revision, shown or not), the account, the comment's host, text and present state, the appeal's words, earlier appeals of the event, the account's earlier events and sanctions, the reports it rests on. Logs `appeals show` |
-| `appeals uphold <event_id> --account <@handle\|id> --rev <n> [--answer <code>] [--note <text>] [--rule <n>]` | The decision stands. For a hidden comment it is the removal (`--rule` needed): the event moves to `removed`, and that new decision can be appealed once (§8) |
+| `appeals uphold <event_id> --account <@handle\|id> --rev <n> [--answer <code>] [--note <text>] [--rule <n>]` | The decision stands. For a hidden comment it is the removal: `--rule` is needed, `--answer` and `--note` are refused (the removal and its rule are the answer, told as a removal), the event moves to `removed`, and that new decision can be appealed once (§8) |
 | `appeals reverse <event_id> --account <…> --rev <n> [--note <text>]` | A comment: back to `visible`, or, when its row is gone (the thread expired), the decision alone is reversed. A ban: `unban`'s procedure. The person is told what is true |
 | `comments hold <id> --account <…>`, the automatic hold | Record the event (`comment`, phase `hidden`) |
-| `comments remove <id> --account <…> --rule n [--silent --reason <text>]` | Records the event, or moves a hidden one to `removed` (then `--rev` too). Refused on a comment already removed, and while an appeal waits (use `appeals uphold`) |
+| `comments remove <id> --account <…> --rule n [--silent --reason <text>]` | Records the event, or moves a hidden one to `removed` (then `--rev` too). Refused on a comment already removed, and while an appeal waits (use `appeals uphold`). `--silent` only on a visible comment with no event: never on one whose hold the author may have seen |
 | `comments restore <id> --account <…> [--rev <n>] [--mistake]` | Takes `held` and now `removed`. Reverses the event; a waiting appeal is answered `reversed` in the same transaction. `--rev` is needed when the comment has an event. A comment restricted before this shipped, or whose event has aged out, has none: it is restored with nothing to tell |
-| `ban <account> …` | Records the event. On an account already banned it changes nothing and says "already banned (rule n)"; it only writes the `banned/` object again if it is missing. A different rule needs `unban` first |
+| `ban <account> …` | Records the event, with what it was for from the evidence given (`--report`: messages; `--comment-report`: comments; `--reason`: the account's use). On an account already banned it changes nothing and says "already banned (rule n)"; it only writes the `banned/` object again if it is missing. A different rule needs `unban` first |
 | `unban <account_id> [--rev <n>] [--mistake]` | Reverses the standing ban event (`--rev` needed when there is one); a waiting appeal is answered `reversed`. For a deleted account there is no event: it lifts the surviving ban record exactly as today |
 | `comments unsilence <id> --account <…> --rev <n>` | A silent removal becomes an ordinary one: listed, appealable |
 
@@ -285,6 +285,8 @@ mod_events
   reversed_at   timestamptz
   decided_by    text
   rev           integer NOT NULL           -- +1 at each change the person should hear of
+  toast_rev     integer NOT NULL DEFAULT 0 -- the last revision that deserves a toast (not a
+                                           -- quiet change, not a backfilled entry)
   seen_rev      integer NOT NULL DEFAULT 0 -- the highest revision an app said it showed
   shown_at      timestamptz                -- when the current decision was first shown
   appeal_until  timestamptz                -- shown_at + 90 days
@@ -298,11 +300,12 @@ mod_appeals                                -- one per decision: PRIMARY KEY (eve
 
 report_holds (report_id uuid, owner text, at timestamptz, PRIMARY KEY (report_id, owner))
   -- owner 'event:<id>'. One row per report the decision rests on (every report that counted
-  -- toward an automatic hold). expire_reports skips a report with any row. The existing hold
+  -- toward an automatic hold); none for a silent removal. Deleted when the event is
+  -- reversed, retracted, closed or deleted. expire_reports skips a report with any row. The existing hold
   -- flag (safety, legal) is never touched by this lane.
 
 mod_outbox (id bigserial, event_id uuid, rev integer, channel 'push' | 'email',
-            destination bytea,              -- a device id; for email nothing (the address is
+            destination bytea NOT NULL,     -- a device id; for email empty (the address is
                                             -- read from email_identities at send time)
             not_before timestamptz, state 'pending' | 'sent' | 'failed' | 'cancelled',
             tries integer, UNIQUE (event_id, rev, channel, destination))          -- step 4
@@ -316,7 +319,8 @@ inserts only what is missing): a ban event for every banned account that has non
 banned_at`); a `hidden` event for every held comment whose author exists; a `removed` event for
 every comment removed in the last 90 days whose author exists, with the rule from that
 removal's `ops_log` row. All arrive unshown, so each has its whole appeal window when its owner
-first sees it, and `seen_rev = rev`, so none raises a toast.
+first sees it, and `toast_rev = 0`, so none raises a toast. A backfilled ban's `basis` comes
+from the kind of report its `sanctions` row names, or is null.
 
 **Events are always recorded** once the migration is in; the flag of §12 only opens the app's
 routes. So no action is ever without its event, whatever the flag says.
@@ -348,8 +352,8 @@ not_found` while the flag is off):
 |---|---|
 | `GET /v1/account/notices[?before=<cursor>]` | `{"notices": [Notice], "unseen": n, "next": cursor \| null}`. Never silent or retracted ones. Order: the standing ban; then entries with a waiting appeal; then unseen ones; then the rest; inside each group by `changed_at`, newest first. 50 a page; the cursor walks the whole order without repeats. Reading changes nothing |
 | `GET /v1/account/notices/{id}` | `{"notice": Notice}`; `404` for another's, a silent or a retracted one |
-| `POST /v1/account/notices/seen` `{"seen": [{"id", "rev"}]}` (at most 50) | `200 {"seen": [{"id", "rev"}]}`: the ones accepted. Sets `seen_rev` where the given revision is higher and not above the event's own; the first acknowledgment of a decision sets `shown_at` and `appeal_until`. A retracted or missing id is left out of the answer |
-| `POST /v1/account/notices/{id}/appeal` `{"text": "…"}` | `200 {"notice": Notice}`. `404 not_found`; `409 appeal_exists` (with the notice); `409 appeal_closed` (not active, not yet acknowledged as shown, past the window); `400 bad_request`; `429 rate_limited` |
+| `POST /v1/account/notices/seen` `{"seen": [{"id", "rev"}]}` (at most 50) | `200 {"notices": [Notice]}`: each named entry as it now stands. Only a revision equal to the event's current one counts: it sets `seen_rev`, and, when `shown_at` is null, `shown_at` and `appeal_until` for the current decision. An older revision changes nothing (the answer carries the newer entry, which the app shows and acknowledges in turn); a higher one is refused. A retracted or missing id is left out |
+| `POST /v1/account/notices/{id}/appeal` `{"text": "…", "phase": "removed", "rev": 3}` | `200 {"notice": Notice}`. `404 not_found`; `409 changed` (with the notice) when the phase or revision is not the current one: the app shows the new decision and keeps the draft; `409 appeal_exists` (with the notice); `409 appeal_closed` (not active, not yet acknowledged as shown, past the window); `400 bad_request`; `429 rate_limited` |
 
 The app acknowledges an entry before it draws it (the toast, or the entry on Notices): the
 window starts when the person could first read it, never at a background fetch, and a toast is
@@ -364,26 +368,30 @@ Notice = {"id", "rev": 3, "kind": "comment" | "ban", "phase": "hidden" | "remove
           "appeal": null | {"state": "waiting" | "upheld" | "reversed" | "withdrawn", "at": <ms>,
                             "answered_at": <ms> | null, "answer": "kept" | "rule" | "context" | null,
                             "note": "…" | null},      // of the current decision only
-          "appeal_until": <ms> | null,     // null: no appeal open to the person
-          "seen": true}
+          "can_appeal": true,              // active, no appeal of this decision yet, window not over
+          "appeal_until": <ms> | null,     // null until the decision has been shown
+          "seen": true, "toast": false}    // toast: this revision deserves a toast and had none
 ```
 
 An app that meets a `kind`, `phase` or `answer` it does not know shows the entry's date and
 "Questions: plainbrowser.com/support". A `404` from the list means the server has no Notices: the
 app shows no Notices row and keeps the support link on the ban notice. No field carries a
-reporter, a report's text or a count; `auto` alone says that reports led to an automatic hold.
+reporter, a report's text or a count; `auto` alone says that reports led to an automatic hold,
+and it is sent only while the comment is still `hidden` (a removal by hand says nothing of
+reports).
 
 **Push and email (step 4), through `mod_outbox`.** The action's transaction inserts the rows
-with `not_before` 10 minutes ahead. The job takes a due row and the event's row lock together,
+with `not_before` 10 minutes ahead. The job reads a due row without a lock, then locks the
+event's row and the outbox row in that order (§6's order),
 drops the row if the event has moved on (a newer `rev`, a retraction, a deleted account), sends
 with a 10-second limit while it holds the lock, marks it and commits; a reversal therefore waits
 for a send in flight and is then told as a reversal. A crash between the send and the commit can
 send one notice twice: the email carries an idempotency key (event and revision) and the push a
 collapse id, which the providers honour within their own windows; beyond that one duplicate is
 accepted. Retries back off for 24 hours. Pushes over the day's limit are cancelled, not queued:
-the app's toast covers them. Pushes go for a ban, an unban, and any change to an entry the
-person has already been shown in the app; never for a comment entry no app has shown (an old
-build could do nothing with it). The push is a plain alert, not the message pipeline (a ban
+the app's toast covers them. Pushes go for exactly four things, as in §3: a ban, an unban, an
+appeal's answer, and the reversal of a removal the person has been shown; never for a hold, a
+removal, or a comment entry no app has shown (an old build could do nothing with it). The push is a plain alert, not the message pipeline (a ban
 deletes that pipeline's jobs; this type is exempt by design): `{"aps": {"alert": {"body": "An
 update about your account"}}}`; no rule, host or handle on the lock screen; a tap opens the
 Passport. The email is text only, to the account's `email_identities.email`, for a ban, an unban
@@ -501,7 +509,9 @@ Rejected by the server, with nothing changed: a second active event for one comm
 account's ban; E2 on a removed, deleted or missing comment; E6 on a banned account; any change
 to a ban event's rule; reversed, retracted or closed to anything but gone; E8 once told (it runs
 as E4, E5 or E7); E3 by plain `comments remove` while an appeal waits; `--silent` on a hold, a
-ban, or without rule 6 and a reason; any mutation with a wrong `--account` or `--rev`.
+ban, on a comment that already has an event, or without rule 6 and a reason; `--answer` or
+`--note` when upholding a hidden comment's appeal; an acknowledgment or an appeal that names a
+revision or phase other than the current one; any mutation with a wrong `--account` or `--rev`.
 
 Without an event (a comment restricted before the backfill could reach it, or whose event aged
 out): `comments restore` restores and tells nobody; `comments remove` on a held one is E2;
@@ -559,16 +569,16 @@ the handle in plain text. Either the sentence or the object should change (owner
 **Privacy policy** (both copies). New bullet after "Messages: reports and blocks". With R0
 (the server starts keeping the note):
 
-> - **When Plain hides or removes a comment, or closes an account:** Plain keeps a note of it for your account: what it did, when, which rule, and for a comment the site and your text. Nobody else sees it. A note is kept while the comment is hidden or the account is closed, while you can still appeal, and while an appeal waits; otherwise it is deleted 90 days after it last changed, or after a year if you never opened Plain to see it. A note about deceptive bulk spam is not shown to its author and is deleted after 90 days. A report that a decision rests on is kept until the time to appeal has passed, at most 180 days after the decision. All notes go when you delete your account; a ban's record stays, as described under Delete Account.
+> - **When Plain hides or removes a comment, or closes an account:** Plain keeps a note of it for your account: what it did, when, which rule, and for a comment the site and your text. Nobody else sees it. A note is kept while the comment is hidden or the account is closed, while you can still appeal, and while an appeal waits; otherwise it is deleted 90 days after it last changed, or after a year if you never opened Plain to see it. A note about deceptive bulk spam is not shown to its author and is deleted after 90 days. A report that a decision rests on is kept until the time to appeal has passed and any appeal is answered, at most 180 days after the decision. All notes go when you delete your account; a ban's record stays, as described under Delete Account.
 
 With R3 (the app shows it), after "Nobody else sees it.":
 
-> You see it in the Passport under Notices and can appeal there once for each decision; Plain's owner reads your appeal and answers in the same place.
+> You see it in the Passport under Notices and can appeal there once for each decision; Plain's owner reads your appeal and answers in the same place. An older version of Plain shows only a closed account; update Plain to see the rest. Your time to appeal starts when Plain first shows you the note.
 
 With R0 too, three existing sentences change. In "Delete Account", "reports you filed or that
 name you, for 90 days (longer only while Plain holds one for a safety or legal reason)" becomes:
 
-> reports you filed or that name you, for 90 days (longer only while Plain holds one for a safety or legal reason, or while a decision that rests on one can still be appealed, at most 180 days after that decision)
+> reports you filed or that name you, for 90 days (longer only while Plain holds one for a safety or legal reason, or while a decision that rests on one can still be appealed or an appeal waits for its answer, at most 180 days after that decision)
 
 In "Messages: reports and blocks", "and are deleted after 90 days" gains the same parenthesis,
 and so does Site Comments' "A report keeps a copy of the reported comment for 90 days".
@@ -581,7 +591,7 @@ in, and nothing else." with:
 **Terms** (both copies), with R3. Replace "Plain may remove content and
 suspend or end accounts that break these terms or the law." with:
 
-> - Plain may hide or remove content and close accounts that break these terms or the law. A person decides; a comment that several people report is hidden until that person has looked. Plain tells you in the app what it did and under which rule; only deceptive bulk spam is removed without a notice. You can appeal each decision once, in the Passport under Notices, within 90 days of seeing it. Plain is run by one person, who also reads appeals, and answers within 14 days.
+> - Plain may hide or remove content and close accounts that break these terms or the law. A person decides; a comment that several people report is hidden until that person has looked. Plain tells you in the app what it did and under which rule; only deceptive bulk spam is removed without a notice. An older version of Plain shows only a closed account: update Plain to see the rest. You can appeal each decision once, in the Passport under Notices, within 90 days of first seeing it there, or at the address below. Plain is run by one person, who also reads appeals, and aims to answer within 14 days.
 
 "Questions, reports and appeals: the address on https://plainbrowser.com/support." stays.
 
@@ -737,7 +747,20 @@ Raw: `build/mod-notices-proof/reviews/design-2-*.md`.
 | The seen route and the author's delete were outside the lock order | Fixed (§6) |
 | Minor: page order, future revisions, batch size, the single-notice filter, push overflow, all triggering reports held, trimming before the minimum, a `404` list, `restored` under a ban, the reversal after an uphold, pushes old builds cannot use | Fixed in §6 to §8 |
 
-Round 3 (the last the lane's rules allow): see below.
+Round 3, the last the lane's rules allow. Codex: 4 blocking, 2 minor. Neon: 5 blocking, 5
+minor. Raw: `build/mod-notices-proof/reviews/design-3-*.md`. All were gaps in the written
+contract, none in the approach. **The fixes below have not been reviewed again.**
+
+| Finding | Handling |
+|---|---|
+| An acknowledgment of an old revision could start the new decision's window; backfilled and quiet entries could never be acknowledged; the app could not learn `appeal_until` | Fixed: only the current revision counts; toasts have their own `toast_rev`; the seen route returns the entries; `can_appeal` (§6) |
+| An appeal drafted against a hold could be spent on the removal | Fixed: the appeal names its phase and revision; `409 changed` keeps the draft (§6) |
+| Privacy sentences left out "while an appeal waits" | Fixed (§10) |
+| Terms and privacy at R3 promised an in-app notice that old builds lack; "answers within 14 days" was a target | Fixed: the sentences say so; "aims to" (§10) |
+| §3 and §6 listed different pushes | Fixed: §6 follows §3 |
+| `--silent` could hide a hold the author had seen | Fixed: only on a visible comment without an event (§5, §8) |
+| Upholding a hidden comment's appeal dropped the operator's answer | Fixed: no answer or note there; the removal is the answer (§5) |
+| Minor: outbox lock order, lingering `report_holds`, where a ban's `basis` comes from, the email row's key, `auto` after a removal | Fixed (§5, §6) |
 
 ## 15. Sources
 

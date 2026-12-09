@@ -431,17 +431,25 @@ extension MessagesEngine {
     /// again when a conversation arrives.
     func applySettings(_ record: [String: Any]) async {
         guard let store else { return }
-        let receipts = (record["read_receipts"] as? Bool) ?? true
-        let pins = (record["pins"] as? [String]) ?? []
-        let marks = Set((record["unread_marks"] as? [String]) ?? [])
-        let cleared = ((record["cleared"] as? [String: Any]) ?? [:]).compactMapValues { ($0 as? NSNumber)?.uint64Value }
-        let hidesMedia = Set((record["hide_media"] as? [String]) ?? [])
-        let hiddenMarks = ((record["hidden"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? [String] }
+        let recordData = Self.settingsData(record)
         let wasOn = await readReceiptsOn()
         let keys = accountDataKeys()
         // One transaction with the words' removal from the log and the `read` receipts that may
         // no longer go. Lost, the record applies again at the next settings sync.
-        let applied = await store.attempt("messages.applySettings") { db -> (forgot: Bool, hidden: Set<String>) in
+        let applied = await store.attempt("messages.applySettings") { db -> (forgot: Bool, hidden: Set<String>, receipts: Bool, cleared: Bool) in
+            // The operations still pending go on top here, in the same transaction. The callers
+            // put them on top too, but read them earlier: a change noted since (Hide Media turned
+            // on while a sync or an arriving conversation applied the record) was written over,
+            // and stayed so until the next sync (lane flaky-load). Each operation is idempotent.
+            var record = Self.settingsJSON(recordData)
+            let pending = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
+            for op in pending { Self.apply(op, to: &record) }
+            let receipts = (record["read_receipts"] as? Bool) ?? true
+            let pins = (record["pins"] as? [String]) ?? []
+            let marks = Set((record["unread_marks"] as? [String]) ?? [])
+            let cleared = ((record["cleared"] as? [String: Any]) ?? [:]).compactMapValues { ($0 as? NSNumber)?.uint64Value }
+            let hidesMedia = Set((record["hide_media"] as? [String]) ?? [])
+            let hiddenMarks = ((record["hidden"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? [String] }
             var forget = [ForgetTarget]()
             try db.execute(sql: "UPDATE account SET read_receipts = ? WHERE id = 1", arguments: [receipts])
             if !receipts { try Self.dropReadReceipts(in: db) }
@@ -459,12 +467,13 @@ extension MessagesEngine {
                 forget += try Self.applyClear(id, server: server, through: through, in: db)
             }
             try Self.noteForget(forget, keys: keys, in: db)
-            return (!forget.isEmpty, hiddenChanged)
+            return (!forget.isEmpty, hiddenChanged, receipts, !cleared.isEmpty)
         }
+        let receipts = applied?.receipts ?? ((record["read_receipts"] as? Bool) ?? true)
         if applied?.forgot == true { Task { await self.flushHistory() } }
         // A chat whose Hide Media or marks changed: its open thread reads its messages again.
         for conversation in applied?.hidden ?? [] { emit(.messagesChanged(conversationID: conversation)) }
-        if !cleared.isEmpty {
+        if applied?.cleared ?? !((record["cleared"] as? [String: Any]) ?? [:]).isEmpty {
             await cancelOrphanedUploads()
             await pruneGroupPhotoUploads()
             await sweepAttachmentFiles()

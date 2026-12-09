@@ -375,6 +375,28 @@ extension MessagesEngine {
         return .notFinished
     }
 
+    // MARK: This device's own copy of the key (key-recovery-design §7.3)
+
+    /// True when this device holds the key a scan brought (Sign Out asks first: it forgets it).
+    func holdsJoinedKey() -> Bool {
+        guard let session, let account = ID16(uuidString: session.accountID),
+              let local = try? config.secrets.localAccountKey(account) else { return false }
+        return local.provenance == .joined
+    }
+
+    /// The key a Start Fresh on this device replaced came back through iCloud Keychain (a late
+    /// copy, J12): this device writes its own key back there, only if it still signs the head.
+    func repairSyncedAccountKey() async {
+        guard let token, let session, session.enrolled, let account = ID16(uuidString: session.accountID),
+              let local = try? config.secrets.localAccountKey(account), case .made(let replaced) = local.provenance,
+              let synced = try? config.secrets.accountKey(account), synced.publicKey == replaced
+        else { return }
+        guard let current: Wire.DevicesResponse = try? await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token),
+              let head = try? current.list?.parsed(), head.list.accountKey == local.key.publicKey
+        else { return }
+        try? config.secrets.store(local.key, account: account)
+    }
+
     /// This device's account key that signs `wanted`: the iCloud Keychain copy or this device's
     /// own (a joined or made key).
     func accountKeyMatching(_ wanted: Bytes32, account: ID16) throws -> AccountKey? {

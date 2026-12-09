@@ -1,0 +1,308 @@
+import Foundation
+
+// The help's place catalog (docs/research/team-friend-design.md §6.2): every place in Plain that a
+// Plain Team answer may open, defined by the app. Ids, titles and availability live here (no UIKit);
+// the routes and the arrival mark live in the UI layer (ShellUI, `HelpPlaceRouter`). An id not in
+// this list is never shown as a card, whoever sent it.
+
+/// One place the help can open. The raw value is the wire id (`team.place`) and the help
+/// articles' `place:`; it never changes once shipped.
+public enum HelpPlace: String, CaseIterable, Sendable, Codable, Hashable {
+    // Settings, scrolled to the row.
+    case settingsSearchEngine = "settings.searchEngine"
+    case settingsTabLayout = "settings.tabLayout"
+    case settingsArchiveTabs = "settings.archiveTabs"
+    case settingsAppearance = "settings.appearance"
+    case settingsPageAppearance = "settings.pageAppearance"
+    case settingsAppIcon = "settings.appIcon"
+    case settingsImport = "settings.import"
+    case settingsAutofill = "settings.autofill"
+    case settingsPrivacyReport = "settings.privacyReport"
+    case settingsClearHistory = "settings.clearHistory"
+    case settingsAbout = "settings.about"
+
+    // The page sheet (More), with the item marked.
+    case pageMenu = "page.menu"
+    case pageReader = "page.reader"
+    case pageTranslate = "page.translate"
+    case pageSummarize = "page.summarize"
+    case pageFind = "page.find"
+    case pageShare = "page.share"
+    case pageFavorite = "page.favorite"
+    case pageReadLater = "page.readLater"
+    case pageSend = "page.send"
+    case pageComments = "page.comments"
+    case pageListen = "page.listen"
+
+    // Site Settings, with the item marked.
+    case pageSiteSettings = "page.siteSettings"
+    case pageContentBlocking = "page.contentBlocking"
+    case pageCookieBanners = "page.cookieBanners"
+    case pageZoom = "page.zoom"
+    case pagePopups = "page.popups"
+    case pageDesktopSite = "page.desktopSite"
+    case pagePermissions = "page.permissions"
+    /// The pill glyph's Appearance menu, else Site Settings › Appearance.
+    case pageAppearance = "page.appearance"
+
+    // Tabs.
+    case tabsSwitcher = "tabs.switcher"
+    case tabsPrivate = "tabs.private"
+    case tabsArchived = "tabs.archived"
+    /// The tabs button's menu, Reopen Closed Tab marked.
+    case tabsMenu = "tabs.menu"
+
+    // Places.
+    case history = "history"
+    case readingList = "readingList"
+    case favorites = "favorites"
+    case downloads = "downloads"
+
+    // Messages and the Passport.
+    case messages = "messages"
+    case messagesNew = "messages.new"
+    case messagesAddFriends = "messages.addFriends"
+    case passport = "passport"
+    case passportReadReceipts = "passport.readReceipts"
+    case passportNotifications = "passport.notifications"
+    case passportSignOut = "passport.signOut"
+    case passportDeleteAccount = "passport.deleteAccount"
+
+    /// The id as written on the wire and in the help; nil for an id this build does not know.
+    public init?(id: String) { self.init(rawValue: id) }
+    public var id: String { rawValue }
+
+    /// Where the place lives, which decides how it opens and what it needs.
+    public enum Area: Sendable, Equatable {
+        case settings, pageSheet, siteSettings, pageAppearance, tabs, places, messages
+    }
+
+    public var area: Area {
+        switch self {
+        case .settingsSearchEngine, .settingsTabLayout, .settingsArchiveTabs, .settingsAppearance,
+             .settingsPageAppearance, .settingsAppIcon, .settingsImport, .settingsAutofill,
+             .settingsPrivacyReport, .settingsClearHistory, .settingsAbout:
+            .settings
+        case .pageMenu, .pageReader, .pageTranslate, .pageSummarize, .pageFind, .pageShare,
+             .pageFavorite, .pageReadLater, .pageSend, .pageComments, .pageListen:
+            .pageSheet
+        case .pageSiteSettings, .pageContentBlocking, .pageCookieBanners, .pageZoom, .pagePopups,
+             .pageDesktopSite, .pagePermissions:
+            .siteSettings
+        case .pageAppearance: .pageAppearance
+        case .tabsSwitcher, .tabsPrivate, .tabsArchived, .tabsMenu: .tabs
+        case .history, .readingList, .favorites, .downloads: .places
+        case .messages, .messagesNew, .messagesAddFriends, .passport, .passportReadReceipts,
+             .passportNotifications, .passportSignOut, .passportDeleteAccount:
+            .messages
+        }
+    }
+
+    /// The card's title: the place's name exactly as the app shows it (§5.4 checks articles
+    /// against these and the app's other strings).
+    public var title: String {
+        switch self {
+        case .settingsSearchEngine: "Search Engine"
+        case .settingsTabLayout: "Tab Layout"
+        case .settingsArchiveTabs: "Archive Tabs"
+        case .settingsAppearance: "Appearance"
+        case .settingsPageAppearance: "Page Appearance"
+        case .settingsAppIcon: "App Icon"
+        case .settingsImport: "Import from Another Browser"
+        case .settingsAutofill: AutoFillRules.settingsTitle
+        case .settingsPrivacyReport: "Privacy Report"
+        case .settingsClearHistory: "Clear History and Data"
+        case .settingsAbout: "About"
+        case .pageMenu: "More"
+        case .pageReader: "Reader"
+        case .pageTranslate: "Translate"
+        case .pageSummarize: "Summarize"
+        case .pageFind: "Find on Page"
+        case .pageShare: "Share"
+        case .pageFavorite: "Add to Favorites"
+        case .pageReadLater: "Read Later"
+        case .pageSend: "Send"
+        case .pageComments: "Comments"
+        case .pageListen: "Listen to Page"
+        case .pageSiteSettings: "Site Settings"
+        case .pageContentBlocking: "Content Blocking"
+        case .pageCookieBanners: "Cookie Banner Blocking"
+        case .pageZoom: "Zoom"
+        case .pagePopups: "Pop-ups"
+        case .pageDesktopSite: "Desktop Site"
+        case .pagePermissions: "Site Settings"
+        case .pageAppearance: "Appearance"
+        case .tabsSwitcher: "Tabs"
+        case .tabsPrivate: "Private"
+        case .tabsArchived: "Archived Tabs"
+        case .tabsMenu: "Reopen Closed Tab"
+        case .history: "History"
+        case .readingList: "Reading List"
+        case .favorites: "Favorites"
+        case .downloads: "Downloads"
+        case .messages: "Messages"
+        case .messagesNew: "New Message"
+        case .messagesAddFriends: "Add Friends"
+        case .passport: "Passport"
+        case .passportReadReceipts: "Read Receipts"
+        case .passportNotifications: "Notifications"
+        case .passportSignOut: "Sign Out"
+        case .passportDeleteAccount: "Delete Account"
+        }
+    }
+
+    /// The card's second line: where the place is, in the app's words ("Settings", "Site
+    /// Settings"); nil when the title says it all.
+    public var whereLine: String? {
+        switch area {
+        case .settings: "Settings"
+        case .pageSheet: self == .pageMenu ? nil : "More"
+        case .siteSettings: self == .pageSiteSettings || self == .pagePermissions ? "More" : "Site Settings"
+        case .pageAppearance: "Site Settings"
+        case .tabs: self == .tabsSwitcher ? nil : "Tabs"
+        case .places: "More"
+        case .messages:
+            switch self {
+            case .messages, .passport: nil
+            case .messagesNew, .messagesAddFriends: "Messages"
+            default: "Passport"
+            }
+        }
+    }
+
+    /// The SF Symbol on the card, the one the place itself shows.
+    public var glyph: String {
+        switch self {
+        case .settingsSearchEngine: "magnifyingglass"
+        case .settingsTabLayout: "sidebar.left"
+        case .settingsArchiveTabs: "archivebox"
+        case .settingsAppearance: "paintpalette"
+        case .settingsPageAppearance, .pageAppearance: "circle.lefthalf.filled"
+        case .settingsAppIcon: "apps.iphone"
+        case .settingsImport: "square.and.arrow.down"
+        case .settingsAutofill: "rectangle.and.pencil.and.ellipsis"
+        case .settingsPrivacyReport: "shield.lefthalf.filled"
+        case .settingsClearHistory: "trash"
+        case .settingsAbout: "info.circle"
+        case .pageMenu: "ellipsis"
+        case .pageReader: "doc.plaintext"
+        case .pageTranslate: "translate"
+        case .pageSummarize: "text.append"
+        case .pageFind: "doc.text.magnifyingglass"
+        case .pageShare: "square.and.arrow.up"
+        case .pageFavorite: "star"
+        case .pageReadLater: "eyeglasses"
+        case .pageSend: "paperplane"
+        case .pageComments: "bubble.left.and.bubble.right"
+        case .pageListen: "headphones"
+        case .pageSiteSettings, .pagePermissions: "slider.horizontal.3"
+        case .pageContentBlocking: "hand.raised"
+        case .pageCookieBanners: "checkmark.shield"
+        case .pageZoom: "textformat.size"
+        case .pagePopups: "macwindow.on.rectangle"
+        case .pageDesktopSite: "desktopcomputer"
+        case .tabsSwitcher: "square.on.square"
+        case .tabsPrivate: "hand.raised.square"
+        case .tabsArchived: "archivebox"
+        case .tabsMenu: "arrow.uturn.backward"
+        case .history: "clock"
+        case .readingList: "eyeglasses"
+        case .favorites: "star"
+        case .downloads: "arrow.down.circle"
+        case .messages: "bubble.left"
+        case .messagesNew: "square.and.pencil"
+        case .messagesAddFriends: "person.badge.plus"
+        case .passport: "person.crop.circle"
+        case .passportReadReceipts: "checkmark.message"
+        case .passportNotifications: "bell"
+        case .passportSignOut: "rectangle.portrait.and.arrow.right"
+        case .passportDeleteAccount: "person.crop.circle.badge.minus"
+        }
+    }
+
+    /// The first build that has the place (`since`, §6.2). Every place in this list shipped by
+    /// the build that brought the catalog; a later place gets its own build number here.
+    public var since: Int { HelpPlace.catalogSince }
+    public static let catalogSince = 2612091530
+}
+
+/// What the app knows about the moment a card is drawn or tapped, for availability.
+public struct HelpPlaceContext: Sendable, Equatable {
+    /// A page is on screen in the window the place would open in.
+    public var pageOpen: Bool
+    /// The page is a regular web page (http or https, loaded or loading), not an error page, a
+    /// PDF or the reader.
+    public var regularPage: Bool
+    /// Signed in to Messages.
+    public var signedIn: Bool
+    /// The page sheet items that show in the current state (`docs/state-rules.md` §4), by place.
+    public var pageSheetItems: Set<HelpPlace>
+    /// The Downloads list has a row.
+    public var downloadsListed: Bool
+    /// The app icon can change on this device.
+    public var appIconChangeable: Bool
+    /// The tab layout setting applies (a wide screen).
+    public var tabLayoutApplies: Bool
+
+    public init(pageOpen: Bool = false, regularPage: Bool = false, signedIn: Bool = false,
+                pageSheetItems: Set<HelpPlace> = [], downloadsListed: Bool = false,
+                appIconChangeable: Bool = true, tabLayoutApplies: Bool = true) {
+        self.pageOpen = pageOpen
+        self.regularPage = regularPage
+        self.signedIn = signedIn
+        self.pageSheetItems = pageSheetItems
+        self.downloadsListed = downloadsListed
+        self.appIconChangeable = appIconChangeable
+        self.tabLayoutApplies = tabLayoutApplies
+    }
+}
+
+/// Whether a card's Open works now, and if not, the one line said in its place (§2.4).
+public enum HelpPlaceAvailability: Sendable, Equatable {
+    case available
+    /// Needs a page on screen: "Open a page first."
+    case needsPage
+    /// Needs this kind of page (the control does not show on the page on screen).
+    case notOnThisPage
+    /// Needs Messages: "Sign in to Messages first."
+    case needsSignIn
+    /// Not on this device or screen (an app icon that cannot change, Tab Layout on a phone).
+    case notHere
+
+    /// The line shown in place of Open; nil when it opens.
+    public var line: String? {
+        switch self {
+        case .available: nil
+        case .needsPage: "Open a page first."
+        case .notOnThisPage: "Not on this page."
+        case .needsSignIn: "Sign in to Messages first."
+        case .notHere: "Not available here."
+        }
+    }
+}
+
+extension HelpPlace {
+    /// The rule of §6.2's last column, checked when the card shows and again at the tap.
+    public func availability(in context: HelpPlaceContext) -> HelpPlaceAvailability {
+        switch area {
+        case .settings:
+            if self == .settingsAppIcon, !context.appIconChangeable { return .notHere }
+            if self == .settingsTabLayout, !context.tabLayoutApplies { return .notHere }
+            return .available
+        case .pageSheet:
+            guard context.pageOpen else { return .needsPage }
+            if self == .pageMenu { return .available }
+            return context.pageSheetItems.contains(self) ? .available : .notOnThisPage
+        case .siteSettings, .pageAppearance:
+            guard context.pageOpen else { return .needsPage }
+            return context.regularPage ? .available : .notOnThisPage
+        case .tabs:
+            return .available
+        case .places:
+            if self == .downloads, !context.downloadsListed { return .notHere }
+            return .available
+        case .messages:
+            return context.signedIn ? .available : .needsSignIn
+        }
+    }
+}

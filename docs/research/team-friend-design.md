@@ -7,6 +7,33 @@ asks, in his words, are in §1. The measured runs are in §12. The questions are
 it). Reviewed adversarially by Codex and Gemini 4 Neon (§17). Layer 1 and the first friend are
 ready to build; layer 2 (§4.5, §10.5) is a design to build only after its own review round.
 
+## Owner decisions, 2026-12-09 (decided; they change the order below)
+
+1. **Cloud model from the start.** "Fluid, person-like answers in v1, not a help search." Layer 2
+   ships in v1, but only if it passes the eval's quality bar (§12.2); cap $10 a month; one
+   permission card (§10.5); the policy names the provider; the owner creates the API key himself.
+   Layer 1 (articles, "Open …" cards, search on the phone) is still built first: it is the model's
+   knowledge and its fallback (no consent, budget reached, provider down, kill switch). v1 is not
+   done until cloud answers work. The eval decides between the three cheap candidates priced in
+   §4.4 (OpenAI's cheapest tier, Claude Haiku 5.5, Gemini's cheapest paid tier).
+2. **Welcome text, option 2, with his short name** (owner: "name me Abe in the chat feature, seems
+   friendlier"): "Hi, I'm Abe, I made Plain. Questions here get an automatic answer. If
+   something's broken, tap Send to Abe and I'll read it myself."
+3. **"Abe" everywhere this feature names him:** the action is "Send to Abe", the assistant says
+   "I'll pass it to Abe" and "Not sure. I'll ask Abe.", his own replies are marked "Abe", and the
+   bug email, help articles, strings, eval and sample exchanges say Abe. Legal text (privacy
+   policy, terms) keeps "Plain's owner", as today. Where this document still says "Abraham" for
+   something the person sees, read "Abe". On the wire his messages carry `"by": "owner"`.
+4. **Existing accounts get Plain Team too,** after a week of new sign-ups without problems (§7.4).
+5. **People who reported a bug get one quiet "fixed" line when it ships,** only if they agreed to
+   be contacted (§9.4).
+6. **Standing words:** cheap, fast, good answers; Plain help only; knows only what a user should
+   know; navigates by showing screens; premium feel; simple UI, Plain decides; feels like
+   chatting with a person in the normal Messages UI without faking anything; bug reports by email
+   to an address held in a host variable, never in the repository; no pushes on his phone; all
+   pending work is tested on TestFlight before the 1.0 submission.
+7. **Migrations:** this lane's server migrations take 0036 and up (lead, 2026-12-09).
+
 ## 0. Bottom line
 
 1. **Can a small on-device model do it? Measured: no, not at Plain's standard.** Apple's on-device

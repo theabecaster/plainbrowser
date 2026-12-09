@@ -99,7 +99,11 @@ final class SidePaneDividerTests: XCTestCase {
                 XCTAssertLessThan(picker.frame.maxX, pane.frame.maxX - 8, "\(what): the picker starts on the pane's margin", file: file, line: line)
                 XCTAssertLessThan(picker.frame.minX - expand.frame.maxX, 8, "\(what): no wide gap after the picker", file: file, line: line)
             } else {
-                XCTAssertGreaterThan(close.frame.maxX, pane.frame.maxX - 8, "\(what): close sits at the trailing edge", file: file, line: line)
+                // At the trailing edge, or on the status line just before the status items
+                // where they sit over the pane (the Duo's inner screen; owner, 2026-12-09).
+                let besideStatusItems = close.frame.minY < pane.frame.minY + 82 && close.frame.maxX > pane.frame.maxX - 160
+                XCTAssertTrue(close.frame.maxX > pane.frame.maxX - 8 || besideStatusItems,
+                              "\(what): close sits at the trailing edge or just before the status items (\(close.frame))", file: file, line: line)
                 XCTAssertLessThan(expand.frame.midX, close.frame.midX, "\(what): expand before close", file: file, line: line)
                 XCTAssertGreaterThan(picker.frame.minX, pane.frame.minX + 8, "\(what): the picker starts on the pane's margin", file: file, line: line)
                 XCTAssertLessThan(expand.frame.minX - picker.frame.maxX, 8, "\(what): no wide gap after the picker", file: file, line: line)
@@ -114,6 +118,13 @@ final class SidePaneDividerTests: XCTestCase {
         wait({ self.isWidth(pane, 0.5, of: window, rightToLeft: rightToLeft) }, "the pane rests at Half (\(pane.frame))")
         checkHeader("Half")
         XCTAssertGreaterThan(picker.frame.width, narrowPicker + 50, "the picker grew with the pane")
+        // At Half the header is on the address bar's row, beside the status items where they sit
+        // over the pane (owner, 2026-12-09: "it should be on the same line as the address bar").
+        let pill = app.buttons["addressPill"].firstMatch
+        if pill.exists {
+            XCTAssertEqual(picker.frame.midY, pill.frame.midY, accuracy: 2, "the picker is on the address bar's row (\(picker.frame), \(pill.frame))")
+            XCTAssertEqual(close.frame.midY, pill.frame.midY, accuracy: 2, "close is on the address bar's row")
+        }
         drag(divider, by: -wider * (window.width * 0.5 - max(250, (window.width * 0.3).rounded())))
         wait({ self.isWidth(pane, 0.3, of: window, rightToLeft: rightToLeft) }, "the pane rests at Narrow again (\(pane.frame))")
         checkHeader("Narrow again")

@@ -21,8 +21,14 @@ public final class PlaceMarkRequest {
     fileprivate(set) var marked: String?
     @ObservationIgnored fileprivate var hasReported = false
 
-    public init(target: String) {
+    /// The row the list scrolls to: the target, or a row next to it when the target is not a
+    /// row of its own (a footer's words, made only once in view: scrolled to with the row's top
+    /// at the list's top).
+    public let scrollTarget: String?
+
+    public init(target: String, scrollTo row: String? = nil) {
         self.target = target
+        self.scrollTarget = row
     }
 
     /// The screen is up: the row comes into view, then pulses.
@@ -82,12 +88,14 @@ private struct PlaceMarkScrolling: ViewModifier {
                     // put. A row the list had not made yet (below the fold) is made as it scrolls
                     // in, so the pulse goes out after the scroll, and under Reduce Motion a moment
                     // later, once the list has laid it out.
+                    let row = request.scrollTarget ?? request.target
+                    let anchor: UnitPoint? = request.scrollTarget == nil ? nil : .top
                     if reduceMotion {
-                        proxy.scrollTo(request.target)
+                        proxy.scrollTo(row, anchor: anchor)
                         DispatchQueue.main.async { Self.pulse(request) }
                     } else {
                         withAnimation(PlaceMark.slowed(Motion.content)) {
-                            proxy.scrollTo(request.target)
+                            proxy.scrollTo(row, anchor: anchor)
                         } completion: {
                             Self.pulse(request)
                         }

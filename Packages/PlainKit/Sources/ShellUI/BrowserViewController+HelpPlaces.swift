@@ -201,7 +201,9 @@ extension BrowserViewController: HelpPlaceOpening {
             }
             return
         }
-        let mark = PlaceMarkRequest(target: place.id)
+        // Delete Account is the footer under Sign Out: the list scrolls to Sign Out's row, top
+        // first, and the words under it come into view with it.
+        let mark = PlaceMarkRequest(target: place.id, scrollTo: place == .passportDeleteAccount ? HelpPlace.passportSignOut.id : nil)
         mark.onMarked = { [weak self] found in self?.finishPlace(found ? .marked : .missing, generation: generation) }
         coordinator.placeMark = mark
         host.whenShown { mark.fire() }
@@ -380,7 +382,10 @@ extension BrowserViewController: HelpPlaceOpening {
             guard let self, self.helpPlacesUI.generation == generation, let sheet = self.pageSheet else { return }
             body(sheet)
         }
-        showPageSheet()
+        // From More where it is on screen (the bar's button, the top bar's item), else the pill,
+        // as its long press opens it: a popover needs a source in the window.
+        let more = Self.findView("more", in: view).flatMap { Self.isOnScreen($0) ? $0 : nil }
+        showPageSheet(from: more ?? pill)
         // The sheet reads the page's marks first (off the main thread), so it comes a moment
         // later. One that never came (a sheet still going, the switcher up): the place says so.
         Task { [weak self] in

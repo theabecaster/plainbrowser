@@ -13546,6 +13546,21 @@ it, along with the name."
 - **Only its own upload is taken from its own file.** The phone that set a photo keeps the
   picture under its name and does not download its own upload when the change comes back: only
   for that upload id and that picture together. Any other ref is downloaded and opened.
+- **The last review round (one Codex, one Neon, on the new rules).** Fixed: (1) someone removed
+  gets no answer to an ask, made just before or already queued: the answer is checked against
+  the members when it is made and again when it is sealed (it carried the photo's key). (2)
+  The name has the photo's tie rule: at the same order the greater name stands, so a false
+  `of` can't split phones. (3) The asks are spaced by time whatever triggers them (second
+  after 30 s, third past the answerers' hour), are not made for each record of a history read,
+  and start again when another picture is named. (4) The group's name goes to people added
+  when the add comes back in the queue, like the photo, so a name given just before the add
+  is the one they get. (5) An account's own new phone gets its groups' names from its other
+  phones (a name learned from a repeat is not in the history log). (6) A refusal that came
+  before the picture's file was written, and a fetch whose store write failed, leave no file.
+  (7) Deleting a chat forgets its records up to the newest row held, not only up to the last
+  message (a photo change read from the log sat above it). (8) The extensions' snapshot is
+  written again when a name or a photo changes, so a photo that left does not stay in the App
+  Group. Not fixed, see `messages-followups.md`.
 - **A refused change says so at once.** The outbox drops a refused control and tells the change
   that waits, which is registered before its row can go out, so Info says "Couldn't change the
   photo." and never "still on its way" (final review, Neon 8).

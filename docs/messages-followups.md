@@ -39,6 +39,13 @@ then. Read this before every Messages release; remove an entry only when its fix
   server deleted its last copy shows it once any member who holds it is online (it asks, they
   send it again). A group whose only other member is that phone loses the photo. Closing it
   means keeping group photos in the account's own sealed data.
+- **Group photo and name, left open by the last review (2026-12-09):** (a) a word that won at an
+  order only through a false `of` is not in the history log, so a restored phone can show the
+  honest word of that order until a repeat comes; (b) a friend's new phone gets a group's name
+  only from an admin (as before this lane) or its own account's phones, there is no ask for
+  the name; (c) an add that waited for its actor's key (a held commit) sends no photo or name
+  when it is applied: the people added ask; (d) Info keeps "The photo changes once it's sent."
+  after the photo landed, until Info is opened again.
 - **A group with no photo is asked about 3 times by each phone:** a phone can't tell "no photo
   yet" from "I missed it", so each phone asks such a group up to 3 times, ever (after a history
   read or a connect check), and nobody answers. Small, once.

@@ -1161,6 +1161,121 @@ import Testing
         await stop(ana, ben, cy)
     }
 
+    // MARK: The last review round's cases
+
+    /// Last round, Neon 1. Someone removed gets no answer to an ask: not one made just before
+    /// the removal, and not one already queued (it is sealed only to a member).
+    @Test func final_neon1_aRemovedMemberGetsNoAnswer() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben"), cy = try await signUp("cy")
+        let group = try await group(ana, ben, cy)
+        try await ana.engine.setGroupPhoto(conversationID: group, jpeg: ProfilePhotoTests.photo(red: 0.2, green: 0.8))
+        try await eventually("cy has it", seconds: 30) { await photo(cy, of: group) != nil }
+        let conversation = try #require(ID16(uuidString: group)), benID = try #require(ID16(uuidString: await ben.accountID))
+        try await ana.engine.changeGroup(conversationID: group, change: .remove([await ben.accountID]))
+        try await eventually("cy knows ben is out", seconds: 30) { await cy.engine.chain(of: conversation)?.sendState.role(of: benID) == nil }
+        clock.advance(2 * 3_600)
+        await server.holdBundles(of: "cy", true)
+        // Ben's ask, as if it had come just before he was removed.
+        await cy.engine.answerGroupPhotoWanted(conversation, asker: benID, seq: 3)
+        #expect(await cy.engine.repeatGroupPhoto(conversation, to: benID) == false)
+        let store = try #require(await cy.engine.store)
+        let queued = try await store.read { db in try Data.fetchAll(db, sql: "SELECT content FROM outbox") }
+            .compactMap { try? JSONDecoder().decode(OutboxContent.self, from: $0) }
+            .filter { $0.toAccount?.lowercased() == benID.uuidString.lowercased() }
+        #expect(queued.isEmpty)
+        await server.holdBundles(of: "cy", false)
+        await stop(ana, ben, cy)
+    }
+
+    /// Last round, Neon 2 and Codex 1. Two names said "again" for the same order (only a false
+    /// `of` makes that): the greater one stands on every phone, whichever came first.
+    @Test func final_neon2_twoNamesAtOneOrderEndTheSameEverywhere() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben"), cy = try await signUp("cy")
+        let group = try await group(ana, ben, cy)
+        let store = try #require(await ana.engine.store)
+        try await eventually("the name has its order", seconds: 30) {
+            ((try? await store.read { db in try db.int("SELECT title_seq FROM conversation WHERE server_id = ?", [group]) }) ?? 0) ?? 0 > 0
+        }
+        let order = UInt64(try await store.read { db in try db.int("SELECT title_seq FROM conversation WHERE server_id = ?", [group]) } ?? 0)
+        func say(_ d: TestDevice, _ name: String) async throws {
+            let conversation = try #require(ID16(uuidString: group))
+            let chain = try #require(await d.engine.chain(of: conversation))
+            let own = try #require(await d.engine.store)
+            let now = clock.now
+            try await own.write { db in
+                let row = try #require(try db.conversationRowID(conversation))
+                let content = OutboxContent(
+                    body: BodyEncoder.groupMeta(commit: chain.sendState.hash, name: name, of: order), envelopeClass: EnvelopeClass.control.rawValue,
+                    audience: .members
+                )
+                try MessagesEngine.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row, messageID: nil, nowMs: now, in: db)
+            }
+            await d.engine.wakeOutbox()
+        }
+        try await say(ben, "Zebra")
+        try await eventually("everyone has the greater name", seconds: 30) {
+            let a = await title(ana, group), b = await title(ben, group), c = await title(cy, group)
+            return a == "Zebra" && b == "Zebra" && c == "Zebra"
+        }
+        // A lesser one for the same order, later: nothing changes anywhere.
+        try await say(cy, "Apple")
+        try await ana.engine.setGroupPhoto(conversationID: group, jpeg: ProfilePhotoTests.photo(red: 0.6, green: 0.6))
+        try await eventually("what came after it is applied", seconds: 30) {
+            let b = await photo(ben, of: group), c = await photo(cy, of: group)
+            return b != nil && c != nil
+        }
+        #expect(await title(ana, group) == "Zebra")
+        #expect(await title(ben, group) == "Zebra")
+        #expect(await title(cy, group) == "Zebra")
+        await stop(ana, ben, cy)
+    }
+
+    /// Last round, Neon 3 and 4, Codex minor 2. The three asks are spaced whatever makes the
+    /// phone want to ask: the second half a minute after the first, the third past the hour in
+    /// which a member answers one asker once. Another picture named starts the count again.
+    @Test func final_neon4_asksAreSpacedAndStartAgainForAnotherPicture() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben")
+        let group = try await group(ana, ben)
+        try await ana.engine.setGroupPhoto(conversationID: group, jpeg: ProfilePhotoTests.photo(red: 0.4, blue: 0.9))
+        try await eventually("ben has it", seconds: 30) { await photo(ben, of: group) != nil }
+        // Nobody will answer: Ana is gone.
+        await ana.engine.setActive(false)
+        let store = try #require(await ben.engine.store)
+        try await store.write { db in
+            try db.execute(sql: "UPDATE conversation SET avatar_attachment_id = NULL, photo_pending_id = NULL, photo_asked = 0, photo_asked_at = 0")
+            try db.execute(sql: "DELETE FROM attachment WHERE kind = 3")
+        }
+        let conversation = try #require(ID16(uuidString: group))
+        @Sendable func asked() async -> Int64 {
+            ((try? await store.read { db in try db.int("SELECT photo_asked FROM conversation WHERE server_id = ?", [group]) }) ?? 0) ?? 0
+        }
+        for _ in 0..<5 { await ben.engine.askForGroupPhotos([conversation]) }
+        await ben.engine.askForMissingGroupPhotos()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await asked() == 1)
+        clock.advance(31)
+        for _ in 0..<5 { await ben.engine.askForGroupPhotos([conversation]) }
+        #expect(await asked() == 2)
+        clock.advance(3_600)
+        await ben.engine.askForGroupPhotos([conversation])
+        #expect(await asked() == 2)
+        clock.advance(400)
+        for _ in 0..<5 { await ben.engine.askForGroupPhotos([conversation]) }
+        #expect(await asked() == 3)
+        clock.advance(86_400)
+        await ben.engine.askForGroupPhotos([conversation])
+        #expect(await asked() == 3)
+        // Another picture is named, with a ref that is gone: asked for afresh.
+        try await say(ben, group, try made(7, expires: 1), seq: 5_000, of: nil)
+        #expect(await asked() == 0)
+        await ben.engine.askForGroupPhotos([conversation])
+        #expect(await asked() == 1)
+        await stop(ana, ben)
+    }
+
     /// The notification's and the share sheet's picture of the group: its photo is in the App
     /// Group under the name the trust snapshot gives the conversation (protocol §14), and leaves
     /// with the photo.

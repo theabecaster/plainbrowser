@@ -2,6 +2,12 @@ import Foundation
 
 // Use Another Device (docs/research/key-recovery-design.md §2, §4): what the interface is told.
 
+/// Why setting up is not moving: the card's line (key-recovery-design §2).
+public enum SetupProblem: Hashable, Sendable {
+    case offline
+    case unreachable
+}
+
 /// Whether a scan can bring this phone the account key (`GET /v1/account/joins/status`).
 public enum JoinAvailability: Hashable, Sendable {
     /// Another device of the account is signed in and can scan.
@@ -46,9 +52,9 @@ public struct PendingJoin: Hashable, Sendable, Identifiable {
 public struct JoinRequest: Hashable, Sendable {
     public let joinID: String
     public let isPad: Bool
-    let text: String
+    public let text: String
 
-    init(joinID: String, isPad: Bool, text: String) {
+    public init(joinID: String, isPad: Bool, text: String) {
         self.joinID = joinID
         self.isPad = isPad
         self.text = text

@@ -797,7 +797,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     /// picker, or when the line above the link already says it.
     private var hintLine: (text: String, symbol: String)? {
         switch phase {
-        case .signedOut: (Self.signedOutLine, Glyph.passport.rawValue)
+        case .signedOut: (Self.isSettingUp ? Self.settingUpLine : Self.signedOutLine, Glyph.passport.rawValue)
         case .ended(.signInAgain): (Self.signInAgain, Self.signInAgainSymbol)
         case .ended(.banned): (ShareSession.bannedLine, Glyph.block.rawValue)
         case .ready where targets.isEmpty && notice.isHidden: (Self.noOneYet, Glyph.messages.rawValue)
@@ -894,7 +894,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             status.show(.init(symbol: Glyph.copyLink.rawValue, text: "Plain can send links and text.", action: nil))
         case .signedOut:
             // Shared text: nothing to keep it in, only a chat.
-            status.show(.init(symbol: Glyph.passport.rawValue, text: Self.signedOutLine, action: nil))
+            status.show(.init(symbol: Glyph.passport.rawValue, text: Self.isSettingUp ? Self.settingUpLine : Self.signedOutLine, action: nil))
         case .ended(.signInAgain):
             // The session ended on the server: Plain's Passport has Sign In Again.
             status.show(.init(symbol: Self.signInAgainSymbol, text: Self.signInAgain, action: nil))
@@ -1332,6 +1332,13 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     /// In the fewest words that still say what to do and where: the extension cannot sign in or
     /// open Plain (owner, 2026-12-09: no explanatory hints).
     static let signedOutLine = "Sign in to Messages in Plain to send."
+    /// Signed in, Messages still setting up on this phone (key-recovery-design §3, J19).
+    static let settingUpLine = "Finish setting up Messages in Plain."
+    /// Plain leaves this mark while the phone is signed in and setting up.
+    static var isSettingUp: Bool {
+        guard let files = MessagesSharedEnvironment.current()?.files else { return false }
+        return FileManager.default.fileExists(atPath: files.settingUp.path)
+    }
     /// The session ended on the server.
     static let signInAgain = "Sign in again in Plain to send."
     static let signInAgainSymbol = "person.crop.circle.badge.exclamationmark"

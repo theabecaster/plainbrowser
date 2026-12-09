@@ -29,6 +29,10 @@ public enum MessagesEntry {
     public static var showPassport: ((UIViewController) -> Void)?
     /// Start Fresh from the Messages list: the Passport, with its confirmation up.
     public static var startFresh: ((UIViewController) -> Void)?
+    /// Use Another Device from the Messages list: the Passport, with the code up.
+    public static var useAnotherDevice: ((UIViewController) -> Void)?
+    /// The list's Scan Code row: the Passport's scanner.
+    public static var scanJoinCode: ((UIViewController) -> Void)?
     /// Add Friends (the Passport's flow): the list's header, the empty list, New Message, Add People.
     public static var addFriend: ((UIViewController) -> Void)?
     /// Add Friends with a username found: New Message's "Add @ben".
@@ -242,6 +246,18 @@ extension BrowserViewController {
             controller.onStartFresh = { [weak controller] in
                 guard let controller else { return }
                 MessagesEntry.startFresh?(controller)
+            }
+        }
+        if MessagesEntry.useAnotherDevice != nil {
+            controller.onUseAnotherDevice = { [weak controller] in
+                guard let controller else { return }
+                MessagesEntry.useAnotherDevice?(controller)
+            }
+        }
+        if MessagesEntry.scanJoinCode != nil {
+            controller.onScanJoinCode = { [weak controller] in
+                guard let controller else { return }
+                MessagesEntry.scanJoinCode?(controller)
             }
         }
         #if DEBUG
@@ -920,6 +936,8 @@ extension BrowserViewController {
         let passport: (UIViewController) -> Void = { _ in _ = PassportHost.shared.present() }
         if MessagesEntry.showPassport == nil { MessagesEntry.showPassport = passport }
         if MessagesEntry.startFresh == nil { MessagesEntry.startFresh = { _ in PassportHost.shared.present()?.askStartFresh() } }
+        if MessagesEntry.useAnotherDevice == nil { MessagesEntry.useAnotherDevice = { _ in PassportHost.shared.present()?.showJoinCode() } }
+        if MessagesEntry.scanJoinCode == nil { MessagesEntry.scanJoinCode = { _ in PassportHost.shared.present()?.scanJoinCode() } }
         // Each row opens the screen it names, not the Passport's home (review M27).
         if MessagesEntry.addFriend == nil { MessagesEntry.addFriend = { _ in _ = PassportHost.shared.present(route: .addFriends) } }
         if MessagesEntry.find == nil { MessagesEntry.find = { _, handle in _ = PassportHost.shared.present(route: .find(handle)) } }

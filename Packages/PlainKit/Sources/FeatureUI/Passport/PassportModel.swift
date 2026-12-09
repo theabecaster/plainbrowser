@@ -263,6 +263,19 @@ public protocol PassportService: AnyObject, Observable {
     /// "Sign in again" reached another account (`.differentAccount`): use it, or keep the device.
     func confirmAccountSwitch() async throws
     func cancelAccountSwitch() async
+
+    /// Use Another Device (docs/research/key-recovery-design.md §4).
+    var joinAvailability: JoinAvailability { get }
+    var joinCode: JoinCodeState { get }
+    var pendingJoins: [PendingJoin] { get }
+    var setupProblem: SetupProblem? { get }
+    var holdsJoinedKey: Bool { get }
+    func refreshJoinAvailability()
+    func startJoinCode(isPad: Bool)
+    func stopJoinCode()
+    func refreshLiveJoins()
+    func inspectJoin(text: String) async throws(JoinRefusal) -> JoinRequest
+    func allowJoin(_ request: JoinRequest) async throws(JoinRefusal) -> JoinOutcome
 }
 
 // MARK: - The fixture
@@ -312,6 +325,62 @@ public final class PassportFixtureService: PassportService {
 
     public var setupStep: MessagesSetupStep = .publishing
     public var sessionEnd: MessagesSessionEnd?
+
+    // Use Another Device, scripted (key-recovery-design §4): set these for the captures.
+    public var joinAvailability: JoinAvailability = .none
+    public var joinCode: JoinCodeState = .idle
+    public var pendingJoins: [PendingJoin] = []
+    public var setupProblem: SetupProblem?
+    public var holdsJoinedKey = false
+    /// The scan lands this long after the code shows (nil: never), then Messages is ready.
+    public var joinLandsAfter: Duration?
+    /// What a scanned code answers (nil: the question).
+    public var joinRefusal: JoinRefusal?
+    /// What Allow ends in.
+    public var joinOutcome: JoinOutcome = .done
+    @ObservationIgnored private var joinTask: Task<Void, Never>?
+
+    /// The same fixed code in every capture.
+    public static let sampleJoinCode = DeviceJoinSample.text
+
+    public func refreshJoinAvailability() { calls.append("refreshJoinAvailability") }
+
+    public func startJoinCode(isPad: Bool) {
+        calls.append("startJoinCode")
+        joinCode = .code(text: Self.sampleJoinCode, generation: 1, didFail: false)
+        guard let delay = joinLandsAfter, let account = account.account else { return }
+        joinTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, !Task.isCancelled else { return }
+            self.joinCode = .bringing
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled else { return }
+            self.joinCode = .idle
+            self.setupStep = .publishing
+            self.publish([.ready(account)])
+        }
+    }
+
+    public func stopJoinCode() {
+        calls.append("stopJoinCode")
+        joinTask?.cancel()
+        if joinCode != .bringing { joinCode = .idle }
+    }
+
+    public func refreshLiveJoins() { calls.append("refreshLiveJoins") }
+
+    public func inspectJoin(text: String) async throws(JoinRefusal) -> JoinRequest {
+        calls.append("inspectJoin")
+        if let joinRefusal { throw joinRefusal }
+        return JoinRequest(joinID: "fixture-join", isPad: false, text: text)
+    }
+
+    public func allowJoin(_ request: JoinRequest) async throws(JoinRefusal) -> JoinOutcome {
+        calls.append("allowJoin")
+        try? await Task.sleep(for: .seconds(1.5))
+        pendingJoins = []
+        return joinOutcome
+    }
 
     public func replaceAccountKey() async throws {
         try await step("replaceAccountKey")

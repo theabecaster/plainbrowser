@@ -115,6 +115,7 @@ struct PassportSignInForm: View {
     @State private var width: CGFloat = 0
     @State private var confirmsNewAccount = false
     @State private var confirmsStartFresh = false
+    @State private var showsJoinCode = false
     private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
     @State private var fit = PassportFormFit()
     /// Room under the form so the open field can sit at the top of the room (`keepInView`).
@@ -177,6 +178,21 @@ struct PassportSignInForm: View {
                             .padding(.bottom, Spacing.s)
                             .transition(arrival)
                             .accessibilityIdentifier("introMessagesSetup")
+                        if setup == .keyMissing, flow.service.joinAvailability != .none {
+                            // A scan can work (key-recovery-design §2): offered here too.
+                            Button { showsJoinCode = true } label: {
+                                Text(JoinWording.useAnotherDevice)
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(Style.accent)
+                                    .frame(maxWidth: .infinity, minHeight: MessagesButtons.height)
+                                    .contentShape(.rect)
+                            }
+                            .accessibilityIdentifier("introMessagesUseAnotherDevice")
+                            .transition(arrival)
+                            .sheet(isPresented: $showsJoinCode) {
+                                JoinCodeView(service: flow.service) { showsJoinCode = false }
+                            }
+                        }
                         if setup == .keyMissing {
                             // The same action as everywhere (docs/research/new-device-keys.md
                             // §3.2); Continue stays the step's main button.
@@ -193,6 +209,20 @@ struct PassportSignInForm: View {
                             .disabled(flow.isStartingFresh)
                             .accessibilityIdentifier("introMessagesStartFresh")
                             .transition(arrival)
+                            .onAppear { flow.service.refreshJoinAvailability() }
+                            .alert(
+                                "Enter the code we just emailed you",
+                                isPresented: Binding(get: { flow.introAsksCode }, set: { if !$0, flow.introAsksCode { flow.answerIntroCode(nil) } })
+                            ) {
+                                TextField("6-digit code", text: Binding(get: { flow.introCodeText }, set: { flow.introCodeText = $0 }))
+                                    .textContentType(.oneTimeCode)
+                                    .keyboardType(.numberPad)
+                                    .accessibilityIdentifier("introEmailCode")
+                                Button("Continue") { flow.answerIntroCode(flow.introCodeText) }
+                                Button("Cancel", role: .cancel) { flow.answerIntroCode(nil) }
+                            } message: {
+                                Text("To start fresh on this \(isPad ? "iPad" : "iPhone"), confirm it's you.")
+                            }
                             .confirmationDialog(MessagesWording.startFreshTitle(isPad: isPad), isPresented: $confirmsStartFresh, titleVisibility: .visible) {
                                 Button(MessagesWording.startFresh, role: .destructive) { Task { await flow.startFresh() } }
                                 Button("Cancel", role: .cancel) {}

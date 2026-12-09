@@ -35,6 +35,8 @@ struct JoinEngineState: Sendable {
     /// Joins this device answered, by id, and how each ended (`join_ended`).
     var answered: [String: String] = [:]
     var reportedCapable = false
+    /// Why setup is not moving, for the card's line.
+    var problem: SetupProblem?
 }
 
 extension MessagesEngine {
@@ -57,6 +59,12 @@ extension MessagesEngine {
             // An older server (404) or no answer: nothing is offered that may not work.
             if error.status == 404 || error.status == 403 { setJoinAvailability(.none) }
         }
+    }
+
+    func setSetupProblem(_ value: SetupProblem?) {
+        guard joins.problem != value else { return }
+        joins.problem = value
+        emit(.setupProblem(value))
     }
 
     func setJoinAvailability(_ value: JoinAvailability) {
@@ -373,6 +381,22 @@ extension MessagesEngine {
             await config.sleep(FixedChoices.messagesJoinPoll)
         }
         return .notFinished
+    }
+
+    // MARK: The Share sheet's line (key-recovery-design §3, J19)
+
+    /// The extensions learn that this phone is setting up: a file whose presence says it.
+    func noteSettingUpForExtensions(_ state: MessagesAccountState) {
+        guard let files = config.shared else { return }
+        let settingUp: Bool
+        if case .settingUp = state { settingUp = true } else { settingUp = false }
+        let exists = FileManager.default.fileExists(atPath: files.settingUp.path)
+        if settingUp, !exists {
+            try? FileManager.default.createDirectory(at: files.root, withIntermediateDirectories: true)
+            try? Data().write(to: files.settingUp)
+        } else if !settingUp, exists, state != .loading {
+            try? FileManager.default.removeItem(at: files.settingUp)
+        }
     }
 
     // MARK: This device's own copy of the key (key-recovery-design §7.3)

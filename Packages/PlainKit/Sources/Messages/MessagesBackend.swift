@@ -36,6 +36,10 @@ enum MessagesBackendEvent: Sendable {
     case joinAvailability(JoinAvailability)
     case joinCode(JoinCodeState)
     case pendingJoins([PendingJoin])
+    /// Why setup is not moving (offline, the server unreachable); nil once it moves.
+    case setupProblem(SetupProblem?)
+    /// This device holds the account key a scan brought (Sign Out asks before it forgets it).
+    case joinedKey(Bool)
 }
 
 /// The engine behind `MessagesService`: the real one (store, network, sync) or the fixtures.

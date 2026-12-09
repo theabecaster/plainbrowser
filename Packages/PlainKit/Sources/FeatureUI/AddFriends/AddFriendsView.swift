@@ -362,7 +362,9 @@ struct AddFriendsView: View {
         Section {
             VStack(alignment: .leading, spacing: Spacing.xs) {
                 Text(MessagesWording.setupTitle(setup)).foregroundStyle(Style.ink)
-                Text(MessagesWording.setupDetail(setup)).font(.footnote).foregroundStyle(Style.inkSecondary)
+                if let detail = MessagesWording.setupDetail(setup) {
+                    Text(detail).font(.footnote).foregroundStyle(Style.inkSecondary)
+                }
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.vertical, Spacing.xs)

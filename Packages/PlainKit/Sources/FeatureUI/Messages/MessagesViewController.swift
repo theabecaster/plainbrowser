@@ -43,6 +43,10 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     public var onShowPassport: (() -> Void)?
     /// Start Fresh on the list of a phone without the account key; without it, the Passport.
     public var onStartFresh: (() -> Void)?
+    /// Use Another Device and the Scan Code row (key-recovery-design §4): the Passport's code and
+    /// its scanner.
+    public var onUseAnotherDevice: (() -> Void)?
+    public var onScanJoinCode: (() -> Void)?
     /// A message sent from the conversation on screen has left (the moment for the one
     /// notification ask, `messages-placement.md` §8).
     public var onSendDelivered: (() -> Void)?
@@ -271,6 +275,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     func listShowRequests() { onShowRequests?() }
     func listShowPassport() { onShowPassport?() }
     func listStartFresh() { (onStartFresh ?? onShowPassport)?() }
+    func listUseAnotherDevice() { (onUseAnotherDevice ?? onShowPassport)?() }
+    func listScanJoinCode() { (onScanJoinCode ?? onShowPassport)?() }
     var listShowsDone: Bool { style == .fullScreen }
     var listCanAddFriend: Bool { true }
     var listCanShowPassport: Bool { onShowPassport != nil }

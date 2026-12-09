@@ -60,6 +60,10 @@ public final class MessagesService {
     public private(set) var joinAvailability: JoinAvailability = .none
     public private(set) var joinCode: JoinCodeState = .idle
     public private(set) var pendingJoins: [PendingJoin] = []
+    /// Why setup is not moving, for the card's line; nil while it moves.
+    public private(set) var setupProblem: SetupProblem?
+    /// This device holds the account key a scan brought: Sign Out says it forgets it.
+    public private(set) var holdsJoinedKey = false
 
     @ObservationIgnored let backend: any MessagesBackend
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
@@ -136,6 +140,10 @@ public final class MessagesService {
             if joinCode != value { joinCode = value }
         case .pendingJoins(let list):
             if pendingJoins != list { pendingJoins = list }
+        case .setupProblem(let value):
+            if setupProblem != value { setupProblem = value }
+        case .joinedKey(let value):
+            if holdsJoinedKey != value { holdsJoinedKey = value }
         }
     }
 

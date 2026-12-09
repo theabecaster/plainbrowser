@@ -70,7 +70,7 @@ import UIKit
 /// The new device's code (§4.2): Cancel, the title, the code, one line. The code is live while
 /// the screen shows; it changes by a crossfade only. Leaving the screen ends it.
 struct JoinCodeView: View {
-    let service: MessagesService
+    let service: any PassportService
     let onDone: () -> Void
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -207,6 +207,12 @@ struct JoinCodeView: View {
     }
 }
 
+/// The question a scan opens, as the Passport presents it.
+struct JoinAllowSheet: Identifiable {
+    let id = UUID()
+    let phase: JoinAllowView.Phase
+}
+
 /// The old device's question after a scan (§4.2), and what follows Allow: sending, then done or
 /// not finished. A refusal is one line with OK.
 struct JoinAllowView: View {
@@ -218,7 +224,7 @@ struct JoinAllowView: View {
         case refused(JoinRefusal)
     }
 
-    let service: MessagesService
+    let service: any PassportService
     @State var phase: Phase
     let onDone: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

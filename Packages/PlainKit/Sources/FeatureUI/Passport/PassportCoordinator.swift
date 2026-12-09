@@ -188,6 +188,10 @@ public final class PassportCoordinator {
     var found: PassportFoundModel?
     var showsScanner = false
     var showsMyCode = false
+    /// Use Another Device (key-recovery-design §4.2): the new device's code, and the old
+    /// device's question after a scan.
+    var showsJoinCode = false
+    var joinAllow: JoinAllowSheet?
     var entry: PassportEntry?
     var toast: PassportToast?
     var notifications = PassportNotifications.State.on
@@ -242,6 +246,34 @@ public final class PassportCoordinator {
         root = .home
         path = []
         home.askStartFresh()
+    }
+
+    /// Use Another Device from outside the Passport (the Messages list, the intro): the code.
+    public func showJoinCode() {
+        root = .home
+        path = []
+        showsJoinCode = true
+    }
+
+    /// The Scan Code row (the list's, or the Passport's): the scanner.
+    public func scanJoinCode() {
+        root = .home
+        path = []
+        scanTapped()
+    }
+
+    /// A join code came to the scanner: the scanner closes and the question opens, or why not.
+    func scannedJoin(_ text: String) {
+        Signposts.signposter.emitEvent(Signposts.joinScanned)
+        showsScanner = false
+        Task {
+            do {
+                let request = try await service.inspectJoin(text: text)
+                joinAllow = JoinAllowSheet(phase: .ask(request))
+            } catch {
+                joinAllow = JoinAllowSheet(phase: .refused(error))
+            }
+        }
     }
 
     public func open(_ route: PassportRoute) {

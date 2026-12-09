@@ -27,12 +27,21 @@ nonisolated enum MessagesWording {
         }
     }
 
-    static func setupDetail(_ setup: ChatSetup) -> String {
+    /// The card's one line (key-recovery-design §0.1, the tightened words): none while setup
+    /// works, the one fact that decides what to do otherwise.
+    static func setupDetail(_ setup: ChatSetup) -> String? {
         switch setup {
-        case .publishing: String(localized: "This takes a moment.")
-        case .waitingForKey: String(localized: "This takes a moment.")
-        case .keyMissing: String(localized: "They arrive on their own from a device that shares your iCloud Keychain.")
-        case .tooManyDevices: String(localized: "Sign out of Messages on a device you don't use, then try again.")
+        case .publishing, .waitingForKey: nil
+        case .keyMissing: String(localized: "They arrive on their own with iCloud Keychain.")
+        case .tooManyDevices: String(localized: "Sign out on one you don't use.")
+        }
+    }
+
+    /// Why setup is not moving; it resumes by itself.
+    static func setupProblem(_ problem: SetupProblem) -> String {
+        switch problem {
+        case .offline: String(localized: "You're offline.")
+        case .unreachable: String(localized: "Can't reach Plain.")
         }
     }
 
@@ -45,9 +54,7 @@ nonisolated enum MessagesWording {
         isPad ? String(localized: "Start fresh on this iPad?") : String(localized: "Start fresh on this iPhone?")
     }
     static func startFreshWarning(isPad: Bool) -> String {
-        isPad
-            ? String(localized: "This iPad won't get your earlier messages. Your other devices are signed out of Messages. Friends see that your key changed.")
-            : String(localized: "This iPhone won't get your earlier messages. Your other devices are signed out of Messages. Friends see that your key changed.")
+        String(localized: "Earlier messages stay on your other devices, which are signed out. Friends see a new key.")
     }
     static let startFreshFailed = String(localized: "Couldn't set up Messages. Try again.")
     /// The intro's Start Fresh met a sign-in too old to prove itself there.

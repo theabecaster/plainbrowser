@@ -38,16 +38,22 @@ nonisolated enum PreviewJoin {
         }
     }
 
-    /// A code with fixed bytes: the same picture in every capture.
-    static let sampleCode: String = {
+    static var sampleCode: String { DeviceJoinSample.text }
+
+    static func finish(_ backend: PreviewBackend) {
+        Task { await backend.finishPreviewJoin() }
+    }
+}
+
+/// A join code with fixed bytes: the same picture in every capture and preview.
+public nonisolated enum DeviceJoinSample {
+    /// A join code's text starts so (protocol §6A); Plain's scanner tells it from a friend's code.
+    public static let prefix = DeviceJoin.prefix
+    public static let text: String = {
         func bytes(_ r: Range<Int>) -> Data { Data(r.map { UInt8($0) }) }
         return DeviceJoin.Code(
             account: ID16(bytes(0..<16))!, join: ID16(bytes(16..<32))!, secret: Bytes32(bytes(32..<64))!,
             recipient: Bytes32(bytes(64..<96))!, deviceKey: Bytes32(bytes(96..<128))!, kind: .phone
         ).text
     }()
-
-    static func finish(_ backend: PreviewBackend) {
-        Task { await backend.finishPreviewJoin() }
-    }
 }

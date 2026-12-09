@@ -476,6 +476,11 @@ struct PassportScannerView: View {
     /// A decoded string, once while it stays in view.
     private func read(_ string: String, _ rect: CGRect?) {
         guard found == nil, !showsMyCode else { return }
+        // A new device's code (Use Another Device): its own question, not a person card.
+        if string.hasPrefix(DeviceJoinSample.prefix) {
+            coordinator.scannedJoin(string)
+            return
+        }
         guard let code = PassportCode.parse(string, environment: coordinator.environment) else {
             // Plain opens no other links here; the system camera already does that.
             say("Not a Plain code.")

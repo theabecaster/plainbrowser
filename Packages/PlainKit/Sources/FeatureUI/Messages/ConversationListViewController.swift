@@ -234,6 +234,11 @@ protocol ConversationListHost: AnyObject {
     /// Start Fresh, tapped on the list of a phone without the account key: the Passport opens
     /// with the confirmation up (docs/research/new-device-keys.md §3.2).
     func listStartFresh()
+    /// Use Another Device on the list of a phone without the account key: the Passport opens
+    /// with the code (key-recovery-design §4.2).
+    func listUseAnotherDevice()
+    /// The Scan Code row of a signed-in device while another shows a code: the scanner.
+    func listScanJoinCode()
     func listShowRequests()
     /// More items for a conversation's menu (Report, Block).
     func listMenuItems(for conversation: UUID) -> [UIMenuElement]
@@ -261,12 +266,16 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     /// The Passport's picture in the header: the user's own avatar.
     private var passportAvatar: ChatAvatarView?
     private var setup: ChatSetup?
+    private var joinAvailable = false
+    private var pendingJoin: PendingJoin?
     private var requestCount = 0
 
     nonisolated enum Item: Hashable, Sendable {
         case search
         /// This phone is still setting up (review N4): one line over the history it has.
         case setup
+        /// Another device of the account shows a code: "Scan Code for New iPhone".
+        case joinScan
         case banner
         case requests
         case pinned
@@ -369,6 +378,9 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
             case .requests:
                 cell.show(symbol: Glyph.requests.rawValue, text: MessagesWording.requests(self.requestCount), isAction: true,
                           identifier: "messages.requests")
+            case .joinScan:
+                cell.show(symbol: Glyph.scanCode.rawValue, text: JoinWording.scanRow(isPad: self.pendingJoin?.isPad == true), isAction: true,
+                          identifier: "messages.joinScan")
             case .noMatches: cell.show(symbol: nil, text: MessagesWording.noMatches, isAction: false, identifier: "messages.noMatches")
             default: break
             }
@@ -382,14 +394,21 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
             case .conversation(let id): collectionView.dequeueConfiguredReusableCell(using: row, for: indexPath, item: id)
             case .search: collectionView.dequeueConfiguredReusableCell(using: search, for: indexPath, item: 0)
             case .pinned: collectionView.dequeueConfiguredReusableCell(using: pinnedCell, for: indexPath, item: 0)
-            case .banner, .setup, .requests, .noMatches: collectionView.dequeueConfiguredReusableCell(using: line, for: indexPath, item: item)
+            case .banner, .setup, .joinScan, .requests, .noMatches: collectionView.dequeueConfiguredReusableCell(using: line, for: indexPath, item: item)
             }
         }
 
         emptyState.onAction = { [weak self] in self?.host?.listAddFriend() }
+        emptyState.onStartFresh = { [weak self] in
+            Signposts.signposter.emitEvent(Signposts.messagesSetupBanner, "startFresh")
+            self?.host?.listStartFresh()
+        }
         emptyState.onSetupAction = { [weak self] in
             guard let self else { return }
-            if self.setup == .keyMissing {
+            if self.setup == .keyMissing, self.joinAvailable {
+                Signposts.signposter.emitEvent(Signposts.joinOpen, "list")
+                self.host?.listUseAnotherDevice()
+            } else if self.setup == .keyMissing {
                 Signposts.signposter.emitEvent(Signposts.messagesSetupBanner, "startFresh")
                 self.host?.listStartFresh()
             } else {
@@ -450,6 +469,8 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         let waiting = all.filter(\.isWaitingToSend).count
         banner = MessagesWording.connection(connection).map { waiting > 0 ? "\($0) \(MessagesWording.waiting(waiting))" : $0 }
         setup = model.setup
+        joinAvailable = model.joinAvailable
+        pendingJoin = model.pendingJoin
         let old = summaries
         summaries = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let searching = !query.isEmpty
@@ -469,18 +490,19 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         let isEmpty = all.isEmpty && requestCount == 0
         emptyState.isHidden = !isEmpty
         emptyState.showsAction = host?.listCanAddFriend ?? false
-        emptyState.show(setup: setup)
+        emptyState.show(setup: setup, joinAvailable: joinAvailable)
         collectionView.isHidden = isEmpty
         if !isEmpty {
             snapshot.appendItems([.search])
             if setup != nil, !searching { snapshot.appendItems([.setup]) }
+            if setup == nil, pendingJoin != nil, !searching { snapshot.appendItems([.joinScan]) }
             if banner != nil { snapshot.appendItems([.banner]) }
             if requestCount > 0, !searching { snapshot.appendItems([.requests]) }
             if !pinned.isEmpty { snapshot.appendItems([.pinned]) }
             snapshot.appendItems(rows.map { .conversation($0.id) })
             if searching, rows.isEmpty { snapshot.appendItems([.noMatches]) }
             var changed: [Item] = rows.filter { old[$0.id] != nil && old[$0.id] != $0 }.map { .conversation($0.id) }
-            for fixed in [Item.setup, .banner, .requests, .pinned] where snapshot.indexOfItem(fixed) != nil
+            for fixed in [Item.setup, .joinScan, .banner, .requests, .pinned] where snapshot.indexOfItem(fixed) != nil
                 && dataSource.snapshot().indexOfItem(fixed) != nil { changed.append(fixed) }
             snapshot.reconfigureItems(changed)
         }
@@ -511,13 +533,16 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         case .conversation(let id): host?.listOpen(id)
         case .requests: host?.listShowRequests()
         case .setup: showSetup()
+        case .joinScan:
+            Signposts.signposter.emitEvent(Signposts.joinScanned, "row")
+            host?.listScanJoinCode()
         default: break
         }
     }
 
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
         switch dataSource.itemIdentifier(for: indexPath) {
-        case .conversation, .requests: true
+        case .conversation, .requests, .joinScan: true
         case .setup: setup == .keyMissing || setup == .tooManyDevices
         default: false
         }
@@ -1094,7 +1119,11 @@ final class ListEmptyView: UIView {
     var onAction: () -> Void = {}
     /// The setup's button: Start Fresh (the Passport, its confirmation up), or the Passport.
     var onSetupAction: () -> Void = {}
+    /// Start Fresh as the plain choice under Use Another Device (key-recovery-design §2).
+    var onStartFresh: () -> Void = {}
     private let button = UIButton(type: .system)
+    private let secondary = UIButton(type: .system)
+    private var joinAvailable = false
     private let symbol = UIImageView(image: UIImage(systemName: "bubble.left.and.bubble.right"))
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let title = UILabel()
@@ -1145,7 +1174,19 @@ final class ListEmptyView: UIView {
             guard let self else { return }
             if self.setup != nil { self.onSetupAction() } else { self.onAction() }
         }, for: .primaryActionTriggered)
-        let stack = UIStackView(arrangedSubviews: [symbol, spinner, title, label, button])
+        var plain = UIButton.Configuration.plain()
+        plain.title = MessagesWording.startFresh
+        plain.baseForegroundColor = Palette.accentOnPaper
+        plain.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var attributes = attributes
+            attributes.font = UIFont.preferredFont(forTextStyle: .body)
+            return attributes
+        }
+        secondary.configuration = plain
+        secondary.isHidden = true
+        secondary.accessibilityIdentifier = "messages.setup.startFresh"
+        secondary.addAction(UIAction { [weak self] _ in self?.onStartFresh() }, for: .primaryActionTriggered)
+        let stack = UIStackView(arrangedSubviews: [symbol, spinner, title, label, button, secondary])
         stack.axis = .vertical
         stack.alignment = .center
         stack.spacing = Spacing.m
@@ -1165,10 +1206,11 @@ final class ListEmptyView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     /// The setup's words in place of the empty list's, or the empty list again (nil).
-    func show(setup: ChatSetup?) {
-        guard setup != self.setup else { return }
-        let announce = setup != nil
+    func show(setup: ChatSetup?, joinAvailable: Bool = false) {
+        guard setup != self.setup || joinAvailable != self.joinAvailable else { return }
+        let announce = setup != nil && setup != self.setup
         self.setup = setup
+        self.joinAvailable = joinAvailable
         // A wait turns the spinner, and so does the ask of a phone without the account key: it
         // is still looking for the key while it offers Start Fresh.
         let busy = setup == .publishing || setup == .waitingForKey || setup == .keyMissing
@@ -1178,7 +1220,8 @@ final class ListEmptyView: UIView {
         if busy { spinner.startAnimating() } else { spinner.stopAnimating() }
         title.isHidden = setup == nil
         title.text = setup.map(MessagesWording.setupTitle)
-        label.text = setup.map(MessagesWording.setupDetail) ?? MessagesWording.emptyList
+        label.text = setup == nil ? MessagesWording.emptyList : setup.flatMap(MessagesWording.setupDetail)
+        label.isHidden = label.text == nil
         label.accessibilityIdentifier = setup == nil ? "messages.empty" : "messages.setup"
         layoutButton()
         // VoiceOver hears the new state where it shows.
@@ -1189,10 +1232,16 @@ final class ListEmptyView: UIView {
         if let setup {
             // Only a choice to make has a button; a wait has nothing to tap.
             button.isHidden = setup == .publishing || setup == .waitingForKey
-            // Start Fresh is said where it is offered; too many devices leads to the Passport.
-            button.configuration?.title = setup == .keyMissing ? MessagesWording.startFresh : MessagesWording.setupOptions
-            button.accessibilityIdentifier = setup == .keyMissing ? "messages.setup.startFresh" : "messages.setup.options"
+            // A scan that can work is the main way; Start Fresh the plain choice under it. Too
+            // many devices leads to the Passport.
+            let scan = setup == .keyMissing && joinAvailable
+            button.configuration?.title = scan ? JoinWording.useAnotherDevice
+                : setup == .keyMissing ? MessagesWording.startFresh : MessagesWording.setupOptions
+            button.accessibilityIdentifier = scan ? "messages.setup.useAnotherDevice"
+                : setup == .keyMissing ? "messages.setup.startFresh" : "messages.setup.options"
+            secondary.isHidden = !scan
         } else {
+            secondary.isHidden = true
             button.isHidden = !showsAction
             button.configuration?.title = MessagesWording.addFriend
             button.accessibilityIdentifier = "messages.addFriend"

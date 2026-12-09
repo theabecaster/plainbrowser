@@ -134,6 +134,9 @@ final class MessagesServiceModel: MessagesUIModel {
         }
     }
 
+    var joinAvailable: Bool { service.joinAvailability != .none }
+    var pendingJoin: PendingJoin? { service.account.isReady ? service.pendingJoins.first : nil }
+
     /// Whether this phone has a network at all, for the line above (`MessagesNetwork`).
     @ObservationIgnored private let network = MessagesNetwork()
 

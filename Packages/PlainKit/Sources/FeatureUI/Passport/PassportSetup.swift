@@ -30,6 +30,8 @@ import SwiftUI
 /// the title, and the line under it.
 struct PassportSetupStatus: View {
     let setup: ChatSetup
+    /// Why setup is not moving: its line replaces the step's (key-recovery-design §2).
+    var problem: SetupProblem?
     /// Centered, for the intro's step; leading, for a list row.
     var centered = false
 
@@ -39,7 +41,9 @@ struct PassportSetupStatus: View {
             : AnyLayout(HStackLayout(alignment: .top, spacing: Spacing.m))
         layout {
             Group {
-                if setup.isBusy {
+                if problem == .offline {
+                    Image(systemName: Glyph.offline.rawValue).foregroundStyle(Style.inkSecondary).font(.title3)
+                } else if setup.isBusy {
                     ProgressView()
                 } else {
                     Image(systemName: "exclamationmark.icloud").foregroundStyle(Style.accent).font(.title3)
@@ -48,7 +52,10 @@ struct PassportSetupStatus: View {
             .frame(minWidth: 24, minHeight: 24)
             VStack(alignment: centered ? .center : .leading, spacing: Spacing.xs) {
                 Text(MessagesWording.setupTitle(setup)).font(.body.weight(.semibold)).foregroundStyle(Style.ink)
-                Text(MessagesWording.setupDetail(setup)).font(.footnote).foregroundStyle(Style.inkSecondary)
+                if let detail = problem.map(MessagesWording.setupProblem) ?? MessagesWording.setupDetail(setup) {
+                    Text(detail).font(.footnote).foregroundStyle(Style.inkSecondary)
+                        .contentTransition(.opacity)
+                }
             }
             .multilineTextAlignment(centered ? .center : .leading)
             .fixedSize(horizontal: false, vertical: true)

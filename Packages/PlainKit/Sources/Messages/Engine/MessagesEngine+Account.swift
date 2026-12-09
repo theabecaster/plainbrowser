@@ -409,6 +409,14 @@ extension MessagesEngine {
         saveSession()
 
         var accountKey = try config.secrets.accountKey(account)
+        // This device's own copy (a key a scan brought, or one it made by Start Fresh) serves when
+        // it is the one the server's list is signed by (key-recovery-design §7.3).
+        let local = try? config.secrets.localAccountKey(account)
+        if let local, let serverHead, local.key.publicKey == serverHead.list.accountKey,
+           accountKey?.publicKey != serverHead.list.accountKey
+        {
+            accountKey = local.key
+        }
         let pendingKey = try config.secrets.read(.pendingAccountKey(account)).map { try AccountKey(seed: $0) }
         let signed: SignedDeviceList
         var prekeys: [SignedPrekey]
@@ -482,8 +490,11 @@ extension MessagesEngine {
                         idempotencyKey: idempotency
                     )
                 }
-                // Only now, with the server's yes, does the key reach iCloud Keychain.
+                // Only now, with the server's yes, does the key reach iCloud Keychain. This device
+                // keeps its own copy too, with the key it replaced (§7.3): a late copy of that key
+                // in iCloud Keychain is written over again, and a joined key is forgotten.
                 try promoteAccountKey(newKey, account: account)
+                try? config.secrets.storeMade(newKey, replacing: serverHead.list.accountKey, account: account)
                 accountKey = newKey
             }
         } else {
@@ -520,6 +531,9 @@ extension MessagesEngine {
         let head = signed
         let ownPrekeys = prekeys
         let reseedFrom = Int64(now) - Int64(FixedChoices.messagesHistoryReseedWindow * 1000)
+        // History stays with its key (§4.4 rule 5): under a key a scan brought, this phone's
+        // earlier messages stay its own and none go up to the account's log.
+        let joinedKey = local.map { $0.provenance == .joined && $0.key == accountKey } ?? false
         try await store.write { db in
             let contact = try db.contactID(account, nowMs: now)
             try db.execute(
@@ -552,13 +566,17 @@ extension MessagesEngine {
             try db.setEngineValue("history.resend-deletions", Data([1]))
             // The restored log has its own trim point: it is learned again from 0.
             try db.setEngineValue("history.floor", nil)
-            try db.execute(
-                sql: """
-                    INSERT OR IGNORE INTO history_seed (message_id)
-                    SELECT id FROM message WHERE seq IS NOT NULL AND kind IN (0, 2, 5) AND server_at >= ?
-                    """,
-                arguments: [reseedFrom]
-            )
+            if joinedKey {
+                try db.execute(sql: "DELETE FROM history_seed")
+            } else {
+                try db.execute(
+                    sql: """
+                        INSERT OR IGNORE INTO history_seed (message_id)
+                        SELECT id FROM message WHERE seq IS NOT NULL AND kind IN (0, 2, 5) AND server_at >= ?
+                        """,
+                    arguments: [reseedFrom]
+                )
+            }
             for p in ownPrekeys {
                 try db.execute(
                     sql: "INSERT OR REPLACE INTO own_prekey (prekey_id, public_key, not_before, not_after, state, delete_by) VALUES (?, ?, ?, ?, 0, ?)",
@@ -1434,8 +1452,16 @@ extension MessagesEngine {
             try? config.secrets.deleteEverything(account: account)
         } else {
             try? config.secrets.deleteDeviceItems()
-            if let account { try? config.secrets.delete(.pendingAccountKey(account)) }
+            if let account {
+                try? config.secrets.delete(.pendingAccountKey(account))
+                // This device's own copy goes with it (a key a scan brought leaves a borrowed
+                // phone with nothing; a key made here stays in iCloud Keychain), §7.3.
+                try? config.secrets.deleteLocalAccountKey(account)
+            }
         }
+        joins.task?.cancel()
+        joins = JoinEngineState()
+        emit(.joinedKey(false))
         try? config.secrets.delete(.endedSession)
         session = nil
         storePhoto(nil)

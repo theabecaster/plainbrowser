@@ -383,6 +383,19 @@ public final class PassportFlow {
     /// The failure was a sign-in too old for an emailed-code account: the Passport's Start Fresh
     /// asks for the code, so the line sends the person on instead of to the same button.
     public private(set) var startFreshNeedsPassport = false
+    /// The intro's own code alert for an emailed-code account (key-recovery-design §8.1 f): the
+    /// sign-in is proved again in place, never "go to the Passport".
+    public var introAsksCode = false
+    public var introCodeText = ""
+    @ObservationIgnored private var introCodeAnswer: CheckedContinuation<String?, Never>?
+
+    /// The intro's code alert answered: the code, or nil for Cancel.
+    public func answerIntroCode(_ code: String?) {
+        introAsksCode = false
+        let answer = introCodeAnswer
+        introCodeAnswer = nil
+        answer?.resume(returning: code.map { String($0.filter(\.isASCII).filter(\.isNumber)) })
+    }
 
     /// Start Fresh, confirmed, from the intro's Messages step: a new account key. The sign-in
     /// that led here is its fresh proof; when it is not (the step sat open), the line says to
@@ -395,20 +408,32 @@ public final class PassportFlow {
         let interval = Signposts.signposter.beginInterval(Signposts.passportSetUp, "startFresh")
         do {
             do { try await service.replaceAccountKey() } catch MessagesError.reauthRequired {
-                // The step sat open past the sign-in's five minutes. Apple's sheet proves it
-                // again here; an emailed code is the Passport's to ask for.
-                guard service.signInMethod == .apple || service.signInMethod == .passkey else { throw MessagesError.reauthRequired }
-                // The choice was made for this account: one that changed under Apple's sheet
-                // is never started fresh on its behalf.
+                // The step sat open past the sign-in's five minutes: Apple's sheet, or an emailed
+                // code in the intro's own alert, proves it again here.
+                // The choice was made for this account: one that changed meanwhile is never
+                // started fresh on its behalf.
                 let chosen = service.account.account?.id
-                let nonce = try await service.appleNonce(.reauth)
-                try await service.reauthenticateWithApple(try await authorizer.apple(nonce: nonce))
+                switch service.signInMethod {
+                case .apple?, .passkey?:
+                    let nonce = try await service.appleNonce(.reauth)
+                    try await service.reauthenticateWithApple(try await authorizer.apple(nonce: nonce))
+                case .email?:
+                    try await service.emailReauthStart()
+                    introCodeText = ""
+                    introAsksCode = true
+                    let code = await withCheckedContinuation { introCodeAnswer = $0 }
+                    guard let code, !code.isEmpty else { throw PassportFailure.cancelled }
+                    try await service.emailReauthFinish(code: code)
+                default: throw MessagesError.reauthRequired
+                }
                 guard let chosen, service.account.account?.id == chosen, setup == .keyMissing else { throw MessagesError.notSignedIn }
                 try await service.replaceAccountKey()
             }
+        } catch PassportFailure.cancelled {
+            // Cancel on the code: nothing failed, the choice is still there.
         } catch {
             startFreshFailed = true
-            startFreshNeedsPassport = (error as? MessagesError) == .reauthRequired
+            startFreshNeedsPassport = false
             Haptic.failed.play()
         }
         Signposts.signposter.endInterval(Signposts.passportSetUp, interval)
@@ -427,7 +452,7 @@ public final class PassportFlow {
     /// The offer's own line: the session ended, or what Messages is.
     public var offerLine: String {
         switch (service.account, service.sessionEnd) {
-        case (.signInAgain, .replaced?): "Messages was set up on another device. Sign in again to use it here."
+        case (.signInAgain, .replaced?): "Messages started fresh on another device."
         case (.signInAgain, .removed?): "This device was removed from your account. Sign in again to use Messages here."
         case (.signInAgain, _): "Sign in again to use Messages."
         case (.signedOut, .accountDeleted?): "Your account was deleted from another device."

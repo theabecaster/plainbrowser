@@ -440,6 +440,7 @@ actor MessagesEngine: MessagesBackend {
 
     func emit(_ event: MessagesBackendEvent) {
         for c in continuations.values { c.yield(event) }
+        if case .account(let state) = event { noteSettingUpForExtensions(state) }
     }
 
     var accountState: MessagesAccountState {
@@ -615,8 +616,25 @@ actor MessagesEngine: MessagesBackend {
                 Self.logFailure("messages.enroll", error)
                 handleSessionError(error, token: token)
                 scheduleEnrollRetry(after: error)
+                // The card's line says why setup is not moving (key-recovery-design §2), and
+                // whether a scan can bring the key.
+                if let error = error as? APIError, error.isUnknownOutcome {
+                    setSetupProblem(error.status == nil ? .offline : .unreachable)
+                } else {
+                    setSetupProblem(nil)
+                }
+                if setupStep == .keyMissing || setupStep == .tooManyDevices { await refreshJoinAvailability() }
                 return
             }
+        }
+        setSetupProblem(nil)
+        emit(.joinedKey(holdsJoinedKey()))
+        // A device that can scan says so; the codes other devices show now; a late copy of a key
+        // this device replaced is written over (key-recovery-design §4.1, §7.3).
+        Task {
+            await self.reportJoinCapable()
+            await self.refreshLiveJoins()
+            await self.repairSyncedAccountKey()
         }
         // The account's profile and settings, and history this device holds that the log does not
         // have yet (docs/messages-account-data.md): at every activation, beside the loops, and

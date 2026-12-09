@@ -92,6 +92,12 @@ public struct PassportView: View {
             FoundCardView(model: model, coordinator: coordinator, n: nil)
         }
         .sheet(isPresented: $coordinator.showsMyCode) { MyCodeView(coordinator: coordinator) }
+        .sheet(isPresented: $coordinator.showsJoinCode) {
+            JoinCodeView(service: coordinator.service) { coordinator.showsJoinCode = false }
+        }
+        .sheet(item: $coordinator.joinAllow) { sheet in
+            JoinAllowView(service: coordinator.service, phase: sheet.phase) { coordinator.joinAllow = nil }
+        }
         .sheet(item: $coordinator.entry) { entry in
             PassportEntryHost(entry: entry).ignoresSafeArea()
         }
@@ -99,6 +105,8 @@ public struct PassportView: View {
         .onAppear {
             coordinator.flow.opened()
             coordinator.home.opened()
+            // The codes other devices show now (a device opening Plain after the event).
+            coordinator.service.refreshLiveJoins()
         }
         .onDisappear { coordinator.flow.closing() }
         .onChange(of: coordinator.flow.isBanned, initial: true) { _, banned in
@@ -188,6 +196,19 @@ struct PassportHomeView: View {
                 }
                 .paperRows()
                 .animation(reduceMotion ? IntroMotion.crossfade : Motion.reflow, value: setup)
+            }
+
+            // Another device of the account shows a code (key-recovery-design §4.1): one row, the
+            // way to the scanner, for as long as the code is live.
+            if home.setup == nil, home.account != nil, let join = coordinator.service.pendingJoins.first {
+                Section {
+                    Button { coordinator.scanJoinCode() } label: {
+                        row(JoinWording.scanRow(isPad: join.isPad), Glyph.scanCode.rawValue)
+                    }
+                    .accessibilityIdentifier("passportJoinScan")
+                }
+                .paperRows()
+                .transition(.opacity)
             }
 
             Section {
@@ -435,24 +456,58 @@ struct PassportHomeView: View {
     /// first-time person follows; Start Fresh, the one filled button, when the key is not here;
     /// or Try Again with too many devices.
     @ViewBuilder private func setupRows(_ setup: ChatSetup) -> some View {
-        PassportSetupStatus(setup: setup)
+        let service = coordinator.service
+        PassportSetupStatus(setup: setup, problem: service.setupProblem)
             .accessibilityIdentifier(Self.setupIdentifier(setup))
-            .listRowSeparator(setup == .keyMissing ? .hidden : .automatic, edges: .bottom)
+            .listRowSeparator(setup == .keyMissing || setup == .tooManyDevices ? .hidden : .automatic, edges: .bottom)
+            .onAppear { if setup == .keyMissing { service.refreshJoinAvailability() } }
+        // The buttons wait while setup cannot reach the server; it resumes by itself.
+        let stalled = service.setupProblem != nil
         switch setup {
         case .publishing, .waitingForKey:
             EmptyView()
+        case .keyMissing where service.joinAvailability != .none:
+            // A scan can work (key-recovery-design §2): it is the main way; Start Fresh is the
+            // plain choice under it.
+            Button { coordinator.showsJoinCode = true } label: { PassportButtonLabel(title: JoinWording.useAnotherDevice) }
+                .passportMainButton()
+                .accessibilityIdentifier("passportUseAnotherDevice")
+                .disabled(home.isSettingUpAgain || home.leaving != nil || stalled)
+                .listRowSeparator(.hidden, edges: .all)
+            startFreshPlain(stalled: stalled)
         case .keyMissing:
             Button { home.startFreshTapped(othersAsk: confirming != nil) } label: {
                 PassportButtonLabel(title: MessagesWording.startFresh, isBusy: home.isSettingUpAgain)
             }
             .passportMainButton()
             .accessibilityIdentifier("passportStartFresh")
-            .disabled(home.isSettingUpAgain || home.leaving != nil)
+            .disabled(home.isSettingUpAgain || home.leaving != nil || stalled)
             .listRowSeparator(.hidden, edges: .all)
         case .tooManyDevices:
-            Button { home.keepWaiting() } label: { row(MessagesWording.tryAgain, "arrow.clockwise") }
+            Button { home.keepWaiting() } label: { PassportButtonLabel(title: MessagesWording.tryAgain) }
+                .passportMainButton()
                 .accessibilityIdentifier("passportSetupTryAgain")
+                .disabled(stalled)
+                .listRowSeparator(.hidden, edges: .all)
+            // Start Fresh makes a one-device list, so the cap never stops it: no dead end.
+            startFreshPlain(stalled: stalled)
         }
+    }
+
+    /// Start Fresh as the quiet choice under the main button.
+    private func startFreshPlain(stalled: Bool) -> some View {
+        Button { home.startFreshTapped(othersAsk: confirming != nil) } label: {
+            HStack(spacing: Spacing.s) {
+                if home.isSettingUpAgain { ProgressView().controlSize(.small) }
+                Text(MessagesWording.startFresh)
+            }
+            .frame(maxWidth: .infinity, minHeight: Metrics.tapTarget)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Style.accent)
+        .accessibilityIdentifier("passportStartFresh")
+        .disabled(home.isSettingUpAgain || home.leaving != nil || stalled)
+        .listRowSeparator(.hidden, edges: .all)
     }
 
     private static func setupIdentifier(_ setup: ChatSetup) -> String {

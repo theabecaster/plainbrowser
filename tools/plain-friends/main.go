@@ -36,9 +36,58 @@ type Config struct {
 	Server string
 	Names  []string
 	Host   string // the friend who starts the group
-	// Review, when set, is review mode (review.go): Plain Team for App Review.
-	Review *Review
+	// Hooks change how the friends behave, for a mode built on top of them
+	// (Mode). Zero for the test friends.
+	Hooks Hooks
 }
+
+// Hooks let a mode built on top of the test friends replace their sign-in,
+// choose whom they answer, keep them from accepting anything and from the
+// test friends' tricks, and run work on each pass of the loop. Every hook
+// is per run (on that run's Config), so two configurations never share one.
+// A mode keeps its own state per friend in Friend.Mode.
+type Hooks struct {
+	// SignIn gets a session for a friend with none. Nil: the dev sign-in.
+	SignIn func(ctx context.Context, f *Friend) (*api.SignedIn, error)
+	// Answers reports whether a text, card or media from this account is
+	// answered. Nil: every sender is.
+	Answers func(ctx context.Context, f *Friend, from proto.ID) bool
+	// NoAccept: never accept a request, a DM or a group the friend was
+	// added to (onCommit and conversation_state rows).
+	NoAccept bool
+	// PlainAnswers: answer with plain replies only: no edits, cards,
+	// unsends, groups or group answers.
+	PlainAnswers bool
+	// Tick runs after the due jobs on each pass of the receive loop (not
+	// for an observer).
+	Tick func(ctx context.Context, f *Friend)
+}
+
+// Mode is a mode built on top of the test friends, registered by its own
+// files' init (RegisterMode): flags of its own, defined before the
+// command line is parsed, and a step after it that may set the server, the
+// state directory, the names and the hooks, and allow the production
+// server.
+type Mode struct {
+	// Flags defines the mode's flags on the command line's flag set.
+	Flags func(fs *flag.FlagSet)
+	// Setup runs after flag.Parse. It returns false when the mode is off.
+	Setup func(s *Setup) (bool, error)
+}
+
+// Setup is what a mode's Setup may change, before any friend starts.
+type Setup struct {
+	Config   *Config
+	StateDir string
+	Explicit map[string]bool // the flags set on the command line
+	// Production allows the production server (only a mode sets it).
+	Production bool
+}
+
+var modes []Mode
+
+// RegisterMode adds a mode; call it from an init function.
+func RegisterMode(m Mode) { modes = append(modes, m) }
 
 // Secret reads the dev sign-in secret.
 func (c *Config) Secret() (string, error) {
@@ -66,11 +115,9 @@ type Friend struct {
 	// observe, when set, sees every opened envelope and turns the
 	// friend's own behaviour off (the e2e test's person).
 	observe func(*Incoming)
-	// Review mode (review.go): the reviewer's account and when it and its
-	// devices were last looked up, and the last comment seeding try.
-	reviewID                    proto.ID
-	reviewLooked, devicesLooked time.Time
-	seedTried                   time.Time
+	// Mode is a mode's own state for this friend (Hooks); nil for the test
+	// friends.
+	Mode any
 	// Receiving (stream.go): the stream's state, its clock, and the
 	// heartbeat file.
 	rx            receiver
@@ -90,24 +137,19 @@ func main() {
 	stateDir := flag.String("state", filepath.Join(home, "Library", "Application Support", "plain-friends"), "state directory")
 	names := flag.String("names", "ana,robin,kai", "friend names (handles are plain.<name>)")
 	host := flag.String("host", "ana", "the friend who starts the group")
-	review := flag.Bool("review", false, "review mode: Plain Team for App Review, on the production server by default (review.go)")
 	newDevice := flag.Bool("new-device", false, "forget each friend's session, so the next start signs in as a new device (after a server database restore), then exit")
+	for _, m := range modes {
+		m.Flags(flag.CommandLine)
+	}
 	flag.Parse()
 	set := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	cfg := &Config{Server: strings.TrimRight(*server, "/"), Names: strings.Split(*names, ","), Host: *host}
-	if *review {
-		if !set["server"] {
-			cfg.Server = "https://api.plainbrowser.com"
-		}
-		if !set["state"] {
-			*stateDir = filepath.Join(home, "Library", "Application Support", "plain-review-friend")
-		}
-		cfg.Names, cfg.Host = []string{reviewTeamName}, reviewTeamName
-		cfg.Review = &Review{Handle: reviewHandle, CommentsHost: "plainbrowser.com"}
-	} else if strings.Contains(*server, "api.plainbrowser.com") {
-		log.Fatal("plain-friends runs against the dev server only (or -review)")
+	s, err := setup(cfg, *stateDir, set)
+	if err != nil {
+		log.Fatal(err)
 	}
+	*stateDir = s.StateDir
 	if err := os.MkdirAll(*stateDir, 0o700); err != nil {
 		log.Fatal(err)
 	}
@@ -144,20 +186,43 @@ func main() {
 	if halted.Load() > 0 {
 		// Exit 2: health says NOT OK. The LaunchAgent starts it again every
 		// 30 s, and a halted start makes no request at all.
-		log.Print("stopped: halted after a database restore; run launchagent.sh new-device (docs/app-review-guide.md)")
+		log.Print("stopped: halted after a database restore; run new-device with the launch script that runs this bot")
 		os.Exit(2)
 	}
 	if replaced.Load() == int64(len(cfg.Names)) {
 		// Exit 0, the only clean exit: the LaunchAgent restarts every other
 		// one (launchagent.sh), so two instances never take turns.
 		log.Print("stopped: another instance of this bot opened the event stream with the same state; " +
-			"stop the other one, then restart this one (docs/app-review-guide.md)")
+			"stop the other one, then restart this one with the launch script that runs it")
 		os.Exit(0)
 	}
 	// A signal: exit 1, so the LaunchAgent starts the bot again unless it
 	// was unloaded (launchctl bootout, launchagent.sh install or uninstall).
 	log.Print("stopped by a signal")
 	os.Exit(1)
+}
+
+// setup runs every registered mode's Setup (at most one may be on), then
+// keeps the test friends off the production server unless a mode allowed it.
+func setup(cfg *Config, stateDir string, explicit map[string]bool) (*Setup, error) {
+	s := &Setup{Config: cfg, StateDir: stateDir, Explicit: explicit}
+	on := 0
+	for _, m := range modes {
+		ok, err := m.Setup(s)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			on++
+		}
+	}
+	if on > 1 {
+		return nil, errors.New("plain-friends: more than one mode is on")
+	}
+	if !s.Production && strings.Contains(cfg.Server, "api.plainbrowser.com") {
+		return nil, errors.New("plain-friends runs against the dev server only")
+	}
+	return s, nil
 }
 
 // forgetSessions is -new-device: each friend's session and halt go, the

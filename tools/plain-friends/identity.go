@@ -17,7 +17,7 @@ const (
 	prekeyHardDelete   = 30*24*time.Hour + time.Hour
 )
 
-var errWaitHandle = errors.New("waiting for the handle: run plain-server testers on the dev server (review mode: plain-server review setup)")
+var errWaitHandle = errors.New("waiting for the handle: run plain-server testers on the dev server")
 
 // signIn gets a session from the dev sign-in when the friend has none.
 func (f *Friend) signIn(ctx context.Context) error {
@@ -25,10 +25,10 @@ func (f *Friend) signIn(ctx context.Context) error {
 		return nil
 	}
 	var out *api.SignedIn
-	if f.cfg.Review != nil {
+	if signIn := f.cfg.Hooks.SignIn; signIn != nil {
 		var err error
-		if out, err = f.reviewSignIn(ctx); err != nil {
-			return fmt.Errorf("review sign-in: %w", err)
+		if out, err = signIn(ctx, f); err != nil {
+			return fmt.Errorf("sign-in: %w", err)
 		}
 	} else {
 		secret, err := f.cfg.Secret()

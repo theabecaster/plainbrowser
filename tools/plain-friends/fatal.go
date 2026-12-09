@@ -89,7 +89,7 @@ func (f *Friend) park(ctx context.Context) error {
 
 func exitOnSaveFailure(f *Friend, err error) {
 	f.logf("FATAL: cannot save the state, so the bot stops (exit 1) and the LaunchAgent starts it "+
-		"again in 30 s, until the disk is fixed: %v (docs/app-review-guide.md, \"Keeping Plain Team up\")", err)
+		"again in 30 s, until the disk is fixed: %v (the launch script's health)", err)
 	deadline := fatal.begin()
 	f.drainDue(deadline)
 	// Wait for the other friends' due replies, then exit.

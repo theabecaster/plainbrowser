@@ -94,8 +94,8 @@ type State struct {
 	Convs          map[proto.ID]*ConvState
 	Replay         map[string]int64 // sender|device|client -> ms seen
 	GroupWith      map[string]bool  // the people the host made a group with (account id)
-	Welcomed       map[string]bool  // review mode: the review accounts greeted (account id)
-	CommentsSeeded bool             // review mode: the comments were posted
+	Welcomed       map[string]bool  // a mode's: the accounts it greeted (account id); kept for a mode built on top
+	CommentsSeeded bool             // a mode's: its comments were posted; kept for a mode built on top
 	// Halted: why receiving stopped (a database restore, stream.go); the
 	// friend makes no requests until new-device clears it.
 	Halted string `json:",omitempty"`

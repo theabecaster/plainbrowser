@@ -10,7 +10,7 @@ package ops
 //
 // setup makes sure both exist and are friends, and is safe to run again:
 //   - the reviewer's account: PLAIN_REVIEW_EMAIL, handle plain.review;
-//   - the Plain Team account the bot (tools/plain-friends -review) signs in
+//   - the Plain Team account the review bot (operator repository) signs in
 //     to: PLAIN_REVIEW_TEAM_EMAIL, handle plain.team;
 //   - accepted both ways (wire §8), so the bot's DM is a conversation, not
 //     a request.
@@ -25,7 +25,7 @@ package ops
 //
 // A fresh reviewer account (for the next submission, or after the
 // reviewer deleted it) is Delete Account through the API, which
-// scripts/review-account.sh reset does with the review code, then setup
+// the operator's reset does with the review code, then setup
 // again. This command does not delete: deletion needs the running
 // service's devices layer.
 
@@ -235,7 +235,7 @@ func (e *Env) reviewAccount(ctx context.Context, email, handle string, now time.
 			return err
 		}
 		if banned {
-			return errors.New("the account is banned: run plain-server unban first, or scripts/review-account.sh reset")
+			return errors.New("the account is banned: run plain-server unban first, or delete the account through the API (Delete Account with the review code)")
 		}
 		if current != nil && *current == handle {
 			return nil

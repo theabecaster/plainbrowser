@@ -165,9 +165,7 @@ func (f *Friend) serve(ctx context.Context) error {
 			return err
 		}
 		f.runJobs(ctx)
-		if f.cfg.Review != nil && f.observe == nil {
-			f.reviewTick(ctx)
-		}
+		f.tick(ctx)
 		if time.Since(lastTopUp) > 6*time.Hour {
 			lastTopUp = time.Now()
 			if err := f.topUp(ctx); err != nil {
@@ -547,9 +545,17 @@ func (f *Friend) take(ctx context.Context, rows []api.Row) error {
 	return stop
 }
 
+// tick runs the mode's Tick hook on each pass of the loop, never for an
+// observer.
+func (f *Friend) tick(ctx context.Context) {
+	if t := f.cfg.Hooks.Tick; t != nil && f.observe == nil {
+		t(ctx, f)
+	}
+}
+
 // halt stops receiving after the server's queue fell behind the cursor:
 // a database restore. The bot does not recover by itself; an operator
-// moves it to a new device (docs/app-review-guide.md).
+// moves it to a new device (its launch script's new-device).
 func (f *Friend) halt(err error) {
 	f.rx.halted = true
 	f.st.Halted = "ack_ahead at row " + fmt.Sprint(f.st.LastQ)
@@ -557,7 +563,7 @@ func (f *Friend) halt(err error) {
 		f.saveFailed(serr)
 	}
 	f.failed("queue", fmt.Errorf("%w: the server's queue is behind row %d (a database restore?); "+
-		"stopped; run launchagent.sh new-device (docs/app-review-guide.md)", err, f.st.LastQ))
+		"stopped; run new-device with the launch script that runs this bot", err, f.st.LastQ))
 }
 
 // ackPending acknowledges through the cursor if the server has not

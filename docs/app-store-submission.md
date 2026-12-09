@@ -89,28 +89,19 @@ Checked in App Store Connect on 2026-12-08: items 3 (App Privacy, published with
    accepts with the Program License Agreement. The API cannot read agreements: check Business >
    Agreements shows no pending agreement (an updated agreement blocks submission until accepted).
    No paid agreement, tax or banking is needed.
-6. **Demo account for App Review** (built on `review-ready`; the lead runs the steps in
-   `docs/app-review-guide.md`, "Steps for the lead"). Review Information then takes the address
-   and the code (below).
+6. **Demo account for App Review** (built on `review-ready`; the lead runs the operator
+   runbook's steps, in the private operator repository). Review Information then takes the
+   address and the code (below).
 7. **Accessibility Nutrition Labels** (optional, voluntary today). Two drafts exist (iPhone, iPad);
    check and publish them, or delete them. See below.
 8. **Moderation gates (Guideline 1.2, block submission):**
-   - **Word filter: on production.** Production runs `server-prod` 4984374b (deployed
-     2026-12-09), whose binary embeds the 249-word list (`go:embed`, `comments/service.go`);
-     comments mode is `on`. Read-only proof only: a live refusal needs a post. The lead's check,
-     in the app as `@plain.review` on plainbrowser.com's comments: post a word from
-     `server/internal/wordlist/blocked-words.txt`; the composer must refuse it (`blocked_text`)
-     and nothing must appear.
-   - **Reports reach nobody yet: blocker.** A report queues a push to every device of an
-     account in `moderators`; production has **no moderator** (read 2026-12-09: 0 rows, so 0
-     devices). The lead adds the owner's production account, with the owner signed in to Plain
-     (App Store or TestFlight build) on his phone with notifications allowed:
-     `railway ssh -- ./plain-server moderators add @<owner's handle>` (linked to
-     `plainbrowser-prod`, service `plain-server`). Then one test report from another account
-     must push "New report" to the owner's phone. The hourly `report_reminder` job (running)
-     sends "Report waiting" for a report still open after 20 hours.
-   - Someone reads reports within 24 hours during review and after, as the review notes
-     promise: `railway ssh -- ./plain-server reports list`.
+   - **Word filter:** production refuses `blocked_text` from its private word list
+     (`PLAIN_BLOCKED_WORDS`, `docs/messages-prod-deploy.md` section 10). The lead proves one live
+     refusal before Submit.
+   - **Reports reach a person:** a report pushes "New report" to every device of an account in
+     `moderators`; the owner's account must be one, and someone reads reports within 24 hours
+     during review and after, as the review notes promise.
+   - Production's current state and the operator's commands for both: the operator runbook.
 9. **Earlier owner items still open** (`docs/app-store-readiness.md`, "Owner to-dos"): the Sign in
    with Apple server notification URL on the production App ID; data processing agreements with
    Railway, Cloudflare and Resend; the lawyer's read (terms, GPL, Texas); the production word
@@ -228,8 +219,8 @@ Set in App Store Connect when the build is chosen. The review accounts and why t
 |---|---|
 | Contact (name, phone, email) | Copied from the app's TestFlight beta review contact (not printed here) |
 | Sign-in required | **Yes** |
-| User name | The reviewer's address: `scripts/review-account.sh address` (Keychain `plain-review-account`). It is never written in the repo |
-| Password | The reviewer's fixed 6-digit code: `scripts/review-account.sh code` copies it to the clipboard |
+| User name | The reviewer's address (operator runbook). It is never written in the repo |
+| Password | The reviewer's fixed 6-digit code (operator runbook); never written in the repo |
 | Attachment | `~/plainbrowser/build/review-video/plain-review-demo-v3.mp4` on the owner's Mac, 103 seconds, recorded 2026-12-08 (guide, Gap 3): the bar's Messages button, the sign-in with the address and code blurred, Plain Team's hello and reply, a YouTube post in Post View sent to Plain Team with Send in Plain as a link card, Site Comments on plainbrowser.com, and Settings > AutoFill. Gitignored, so it stays outside the repo; the lead attaches it |
 | Notes | Below (3719 bytes of 4,000 with the placeholder; the pasted code is shorter) |
 
@@ -506,9 +497,9 @@ one Codex design round:
 2. Export compliance: no question appears (`ITSAppUsesNonExemptEncryption = NO`). If it does
    appear: "Uses encryption: Yes, only encryption within Apple's operating system; exempt", no documents.
 3. **App Review Information** (lead, by API or in the web UI): the notes below with the code
-   pasted, the Password, and the demo video as the attachment (`docs/app-review-guide.md`,
-   "Steps for the lead", step 6). Then the review accounts: `scripts/review-account.sh reset`
-   and `plain-server review setup`, last, so the reviewer starts with no keys.
+   pasted, the Password, and the demo video as the attachment. Then the review accounts' reset
+   and `plain-server review setup`, last, so the reviewer starts with no keys (operator
+   runbook).
 4. **Owner:** App Store Connect > Plain > iOS App 1.0. Check the build is the new one, then
    **Add for Review** and **Submit to App Review**. Release is manual: after approval, press
    **Release This Version**. Nobody but the owner presses these.
@@ -527,18 +518,9 @@ None of these can be done from the repo. Each is read-only unless it says otherw
      `development`, and `diff` (needs a CloudKit management token: `xcrun cktool save-token`).
    - Two TestFlight installs on one Apple Account: a new favorite on one appears on the other
      within a minute (TestFlight uses Production).
-2. **Production for review** (state read on 2026-12-09: `docs/app-review-guide.md`, "Steps for
-   the lead"). From a directory linked to `plainbrowser-prod` / `plain-server`:
-   - `railway ssh -- ./plain-server review status`: both accounts, `friends true`.
-   - `railway ssh -- ./plain-server status`: `readyz: ok`, every job recent.
-   - `railway ssh -- ./plain-server moderators add @<owner's handle>` (a write; item 8), then a
-     test report from another account must push the owner's phone.
-   - The bot: `ssh <mac2> 'sh -s -- --review status' < tools/plain-friends/launchagent.sh` says
-     running; `--review logs` shows "ready as @plain.team".
-   - Last, after the build is attached: `scripts/review-account.sh reset`, then
-     `railway ssh -- ./plain-server review setup` (writes; the reviewer then starts with no key).
-   - The word filter: as `@plain.review` before that reset, post a word from
-     `server/internal/wordlist/blocked-words.txt` on plainbrowser.com's comments: refused.
+2. **Production for review:** both review accounts, the server's jobs, a moderator, the bot,
+   the reviewer's reset last, and one live word-filter refusal. The commands and production's
+   state: the operator runbook (private operator repository).
 3. **A fresh install of the 1.0 Release build**, on an iPhone and an iPad simulator (through the
    job queue) or the test iPhone, each from a deleted app:
    - Airplane mode: launch, the intro, Skip, type an address (the error page, no crash); turn the
@@ -580,8 +562,8 @@ App Store Connect > Plain > iOS App 1.0. The API set the text fields on 2026-12-
 | Version page | Screenshots | iPhone 6.9" 8, iPad 13" 7, iPhone Duo 8, replaced 2026-12-09 from `dev` (see "Audit of 2026-12-09") |
 | Version page | Build | The 1.0 build `scripts/testflight.sh --app-store` attached; never `2612070846` |
 | App Review Information | Sign-in required | On |
-| App Review Information | User name | `scripts/review-account.sh address` (already set; check it) |
-| App Review Information | Password | `scripts/review-account.sh code` copies it; paste. **Empty today** |
+| App Review Information | User name | The reviewer's address (operator runbook; already set; check it) |
+| App Review Information | Password | The reviewer's code (operator runbook); paste |
 | App Review Information | Contact | Already set (4 of 4) |
 | App Review Information | Notes | The block in "App Review information"; set by API with the placeholder. Replace `<paste at submission>` with the same code |
 | App Review Information | Attachment | `~/plainbrowser/build/review-video/plain-review-demo-v3.mp4` (none attached today). It does not show Listen to Page on the lock screen; a v4 with that clip would answer a 2.5.4 question before it is asked |

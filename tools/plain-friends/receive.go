@@ -59,7 +59,7 @@ func (f *Friend) process(ctx context.Context, r api.Row) error {
 			}
 		}
 	case "conversation_state":
-		if r.State == "request" && f.cfg.Review == nil { // review mode never accepts a request
+		if r.State == "request" && f.accepts() {
 			f.accept(ctx, r.ConversationID)
 		}
 	}
@@ -163,6 +163,11 @@ func (f *Friend) pruneReplay() {
 		}
 	}
 }
+
+// accepts reports whether the friend accepts requests and conversations it
+// was added to (every path that accepts asks it): the test friends do, a
+// mode with Hooks.NoAccept never does.
+func (f *Friend) accepts() bool { return !f.cfg.Hooks.NoAccept }
 
 func (f *Friend) accept(ctx context.Context, conv proto.ID) {
 	if err := f.c.Accept(ctx, conv); err != nil && !errors.Is(err, context.Canceled) {

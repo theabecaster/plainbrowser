@@ -1,25 +1,22 @@
 #!/bin/sh
 # Runs the test friends on this Mac under a LaunchAgent (docs/decisions.md,
 # "Messages: test friends on the dev server"). Run it on the always-on Mac:
-#   launchagent.sh [--review] install <plain-friends binary>   copy it to ~/.local/bin, (re)start the agent
-#   launchagent.sh [--review] uninstall                         stop it and remove the agent and binary (state kept)
-#   launchagent.sh [--review] status | logs [n] | restart
-#   launchagent.sh [--review] new-device   after a server database restore: stop, forget the
-#                                          session (keys kept), start; it enrolls a new device
-#   launchagent.sh [--review] health    is it up? agent loaded, process alive, heartbeat fresh,
-#                                       event stream connected, Mac set never to sleep; exit 1 if not
+#   launchagent.sh install <plain-friends binary>   copy it to ~/.local/bin, (re)start the agent
+#   launchagent.sh uninstall                         stop it and remove the agent and binary (state kept)
+#   launchagent.sh status | logs [n] | restart
+#   launchagent.sh new-device   after a server database restore: stop, forget the
+#                               session (keys kept), start; it enrolls a new device
+#   launchagent.sh health    is it up? agent loaded, process alive, heartbeat fresh,
+#                            event stream connected, Mac set never to sleep; exit 1 if not
 # The dev sign-in secret must be in this Mac's login Keychain, service
 # plain-dev-auth-secret. State: ~/Library/Application Support/plain-friends.
-# --review runs Plain Team for App Review on production instead (review.go;
-# docs/app-review-guide.md): its own agent, binary, log and state
-# (plain-review-friend), and the Keychain item plain-review-team.
+# It acts only on the dev friends' agent (com.plainbrowser.plain-friends).
 set -eu
 NAME=plain-friends
 ARGS=""
 if [ "${1:-}" = "--review" ]; then
-  NAME=plain-review-friend
-  ARGS="<string>-review</string>"
-  shift
+  echo "$0: --review is not here: the review bot has its own launch script (operator repository)" >&2
+  exit 2
 fi
 STATE="$HOME/Library/Application Support/$NAME"
 LABEL=com.plainbrowser.$NAME
@@ -99,9 +96,9 @@ health)
   if [ "${sleep_min:-}" = "0" ]; then
     echo "sleep: never"
   else
-    echo "sleep: after ${sleep_min:-?} min; App Review needs it never to sleep (sudo pmset -a sleep 0)"; bad=1
+    echo "sleep: after ${sleep_min:-?} min; the bot needs it never to sleep (sudo pmset -a sleep 0)"; bad=1
   fi
   [ "$bad" = 0 ] && echo "OK" || echo "NOT OK"
   exit "$bad" ;;
-*) echo "usage: $0 [--review] install <binary> | uninstall | status | logs [n] | restart | new-device | health" >&2; exit 2 ;;
+*) echo "usage: $0 install <binary> | uninstall | status | logs [n] | restart | new-device | health" >&2; exit 2 ;;
 esac

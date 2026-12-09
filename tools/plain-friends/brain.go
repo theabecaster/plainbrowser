@@ -65,7 +65,7 @@ func (f *Friend) onCommit(ctx context.Context, r rowCommit) {
 	if f.observe != nil {
 		return
 	}
-	if head == nil || !head.IsMember(f.st.AccountID) || c.ActorAccount == f.st.AccountID || cs.Accepted || f.cfg.Review != nil {
+	if head == nil || !head.IsMember(f.st.AccountID) || c.ActorAccount == f.st.AccountID || cs.Accepted || !f.accepts() {
 		return
 	}
 	f.logf("joined %s %s, accepting", map[uint8]string{1: "dm", 2: "group"}[c.Kind], r.conv)
@@ -99,8 +99,8 @@ func (f *Friend) onEnvelope(ctx context.Context, in *Incoming) {
 		f.logf("got %s in %s", b.T, h.ConversationID)
 		return
 	}
-	if f.cfg.Review != nil && !f.isReviewer(ctx, from) {
-		f.logf("ignored a %s from %s (not @%s)", b.T, from, f.cfg.Review.Handle)
+	if answers := f.cfg.Hooks.Answers; answers != nil && !answers(ctx, f, from) {
+		f.logf("ignored a %s from %s", b.T, from)
 		return
 	}
 	cs.Seen++
@@ -110,7 +110,7 @@ func (f *Friend) onEnvelope(ctx context.Context, in *Incoming) {
 	}
 	link := b.T == "card" || strings.Contains(text, "https://")
 	f.logf("got %s in %s", b.T, h.ConversationID)
-	if f.isFriend(from) && f.cfg.Review == nil {
+	if f.isFriend(from) && !f.cfg.Hooks.PlainAnswers {
 		if cs.Kind == proto.KindGroup && cs.Seen == 1 && cs.Replies == 0 {
 			cs.Replies++ // counted now: a second friend's line arriving meanwhile is not answered too
 			line := pick(persona(f.st.Name).Group)
@@ -175,8 +175,8 @@ func (f *Friend) onEnvelope(ctx context.Context, in *Incoming) {
 func (f *Friend) reply(ctx context.Context, conv, person proto.ID, text string, link bool, quote *proto.Reply) error {
 	cs := f.conv(conv)
 	answer := replyTo(f.st.Name, text, link)
-	if f.cfg.Review != nil {
-		// Review mode: a plain answer, nothing that could read as a glitch.
+	if f.cfg.Hooks.PlainAnswers {
+		// A plain answer, nothing that could read as a glitch.
 		cs.Replies++
 		return f.say(ctx, conv, answer, quote)
 	}

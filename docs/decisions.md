@@ -14564,3 +14564,23 @@ tuning moves private (owner, 2026-12-09). Design and reviews: `docs/research/pri
 - **No threshold moves**: no automatic hold, reporter weight or eligibility exists; every
   other limit is stated in the server's own answers. A new automatic action is added as a
   private variable with a public default.
+
+## The review bot and the operator runbook are private (2026-12-09, private-tuning)
+
+- **Moved to the private operator repository (`plain-ops`):** the review mode of the test
+  friends (Plain Team for App Review), `review-account.sh`, `review-bot-status.sh`, the review
+  bot's launch script, and the operator's steps (the review accounts' deployment, codes,
+  rotation and lockout, keeping the bot up, production's current state for a submission). It
+  holds no secret; what it hides is how App Review's contact behaves and where it runs.
+- **What stays public:** the review sign-in on the server (`auth/review.go`, `ops/review.go`,
+  the `PLAIN_REVIEW_*` settings and their tests): a sign-in path that anyone checking the code
+  must be able to read. `docs/app-review-guide.md` keeps how it works and its tests.
+- **An overlay, not a copy or a library.** Public `tools/plain-friends` gets `Hooks` on
+  `Config` (sign-in, whom to answer, never accept, plain answers, a tick), `Mode` registration
+  (flags and a setup step after the parse, which alone may allow the production server) and
+  `Friend.Mode` for a mode's state. The private files are `package main` files copied into the
+  public tree at a pinned commit and built there. `hooks_test.go` drives every hook with fakes
+  and round-trips the state's `Welcomed` and `CommentsSeeded`, so a public change cannot break
+  the private build unseen. The public `launchagent.sh` now runs only the dev friends.
+- The running bot is untouched: its binary and LaunchAgent on the test Mac do not depend on the
+  source.

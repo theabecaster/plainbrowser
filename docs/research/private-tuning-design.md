@@ -5,7 +5,7 @@ claim. The abuse-tuning parts move private, and nothing may break. Accepted dire
 list and thresholds become private configuration on Railway; the review bot and the
 review-account scripts move to a private repository.
 
-Evidence is against `origin/dev` 0e2eb38b. Status: design only. No code yet.
+Evidence is against `origin/dev` 0e2eb38b. Status: built on branch `private-tuning` (2026-12-09).
 
 ## 1. Inventory: what moves, what stays
 
@@ -142,82 +142,16 @@ worth it: it breaks every clone and lane, and the forks keep the list anyway.
 
 ## 4. Review bot and review tooling: a private repository
 
-**One new private repository, `plain-ops`**, apart from `plain-mod` (a Rust app with its own
-release and install line). It holds:
-
-- `review/`: the review-mode Go files and their tests (the overlay below);
-- `scripts/`: `review-account.sh`, `review-bot-status.sh`, `launchagent.sh`, `build-bot.sh`,
-  `test.sh`, `set-words.sh`;
-- `docs/`: the operator runbook;
-- `tuning/blocked-words.txt`.
-
-No GitHub Actions; `scripts/test.sh` runs on a test Mac. License: the owner's own code,
-unpublished, as `plain-mod`.
-
-**The split of `tools/plain-friends`.** The engine (protocol client, stream, state) stays
-public: `TestE2E` and the dev friends use it. Review mode is about 400 lines on top. Options:
-a full **copy** in `plain-ops` (every protocol fix made twice; the `messages` lane changes it
-often); a **library** (renames the public package, moves its command, exports about 15 methods
-for one user); or an **overlay**, recommended:
-
-- Public `plain-friends` gets a `Hooks` struct on `Config` (zero for the test friends) in place
-  of every `cfg.Review != nil` branch: sign-in; "is this sender answered"; "accept requests";
-  "plain answers only" (`brain.go:68,102,113,178`, `receive.go:62`); a tick (`stream.go:168`).
-  `Friend` gets one `mode any` field for a mode's own state, per friend, never a global. `main.go`
-  gets two registration lists: extra flags, and a step after `flag.Parse` that may set the
-  server, state directory, names and hooks and lift the production guard (`main.go:99-110`).
-  `talk.go`'s voices become a map a mode can add to.
-- `plain-ops/review/*.go` are `package main` files. Their `init` only registers the `-review`
-  flag and the after-parse step. Hooks are set on that run's `Config`, so tests stay isolated.
-- `State` keeps `Welcomed` and `CommentsSeeded` under the same JSON names, so a rebuilt bot does
-  not greet or seed twice.
-- **A public test keeps the hooks alive:** it drives every hook with fakes and round-trips a
-  state file with both fields. Without it a public refactor could break the private build
-  unseen.
-- `build-bot.sh` and `test.sh` export, at the commit in `PUBLIC_SHA` and with the same layout,
-  `tools/plain-friends`, `docs/messages-fixtures` (`proto/conformance_test.go:22` reads it) and
-  `server/` (for the local server), copy the overlay in, and run `go vet ./...`,
-  `go test ./...` and `go build`.
-- **Private tests:** the flag sets the production server, the state directory and the one
-  friend, and an explicit `-server` wins; `TestReviewE2E` against a local server with made-up
-  codes, where the stranger check is required, not optional, the DM is `accepted`, a request is
-  never accepted, and the seeded reply is counted; a restart with the saved state greets and
-  seeds nothing.
-
-**Scripts in `plain-ops`.** `review-bot-status.sh` streams `plain-ops/scripts/launchagent.sh`.
-That script keeps today's interface, **including the `-review` argument in the plist and in
-`new-device`**: the installed binary and a rolled-back one need it. It always acts on
-`plain-review-friend`, with or without `--review`, so it can never touch the dev friends' agent. Host aliases (`mac2`) resolve through the public
-repository's `scripts/lib/plain-remote.zsh`, found by `PLAIN_REPO` (default `~/plainbrowser`); an
-alias that does not resolve is an error, never a silent `ssh mac2`. `install` keeps the replaced
-binary under a dated name (the last 3; nothing to keep on a first install); `rollback` stops the
-agent, restores a named one and starts it.
-
-**What stays public and why.** `auth/review.go`, `ops/review.go`, the `PLAIN_REVIEW_*` settings
-and their tests: a sign-in path, which "check the code" must cover. The handles are visible in
-the app. `app-review-guide.md` keeps its checklist, how the review sign-in works on the server,
-and the notes on the server's own tests (`TestReview…`, `TestReviewSignIns`). What moves is the
-operator's part: production's current state, where the bot runs, the Keychain item names, the
-rotation and lockout steps. The same facts elsewhere move too: `docs/app-store-submission.md`
-states production's state (`:98-105`, "no moderator"); the lead decides whether that whole
-document moves. After P2 this design's section 4 moves to `plain-ops` as well.
-
-**The running bot keeps working.** Its binary and LaunchAgent on the test Mac do not depend on
-the source. **Do not reinstall it while the app is in App Review.**
-
-**Order.** P1, public: the hooks, with review mode still in the tree but already in the overlay's
-form (its own files, owning the `-review` flag and the `team` voice through `init`), so the same
-files copy to `plain-ops` unchanged; the hook test; all tests pass. Then `plain-ops` is prepared from P1 and its `test.sh` passes (it starts the local server itself and fails if `TestReviewE2E` is skipped;
-it runs again with `PUBLIC_SHA` at P2); status and
-`bot-keychain` routing are smoke-tested from `plain-ops` (read-only `health`). Only then P2,
-public: remove review mode, the two scripts, the `--review` branch and the runbook sections, and
-fix every reference: `docs/app-store-submission.md:231-232,510,536-541,583-584`,
-`docs/messages-prod-deploy.md:70`, `server/.env.example:80-81`,
-`server/internal/ops/review.go:13,28,238`, `tools/plain-friends/state.go:97-98`,
-`identity.go:20`, `main.go:109`. The friends' recovery messages (`main.go:147,154`,
-`fatal.go:92`, `stream.go:552,560`) point at `tools/plain-friends/launchagent.sh`, which the dev
-friends still use. Old entries of `docs/decisions.md` stay as written; a new entry records the
-move.
+Built (2026-12-09): one new private repository, `plain-ops`, holds the review bot as an overlay
+on the public `tools/plain-friends`, the review scripts, the operator runbook and the private
+word list. The public side keeps the hooks the overlay needs (`Hooks`, `Mode`, `Friend.Mode` in
+`tools/plain-friends/main.go`) and a test that drives each of them with fakes
+(`hooks_test.go`), so a public refactor cannot break the private build unseen. The state file
+keeps `Welcomed` and `CommentsSeeded` under the same names, so a rebuilt bot greets and seeds
+nothing twice. What stays public, and why: `auth/review.go`, `ops/review.go`, the
+`PLAIN_REVIEW_*` settings and their tests, a sign-in path that "check the code" must cover. The
+rest of this section (the overlay's layout, its tests, the scripts, the order) moved to
+`plain-ops` with it.
 
 ## 5. What breaks if this is done wrong, and the test for each
 

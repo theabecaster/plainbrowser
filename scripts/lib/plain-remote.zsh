@@ -116,9 +116,10 @@ hosts=()
 if [[ $host == auto:* ]]; then
   pref=${host#auto:}
   if (( ! ${#build_alias} )); then
-    # No PLAIN_BUILD_HOSTS anywhere yet: auto:<ssh host> tries that host only; fold can't be found.
-    [[ $pref == fold ]] && { echo $no_hosts >&2; exit 2; }
-    hosts=($pref)
+    # No PLAIN_BUILD_HOSTS anywhere yet: auto:<ssh host> tries that host only; fold, this Mac's
+    # slot only (it can't tell which test Mac has Device Hub).
+    if [[ $pref == fold ]]; then echo "plain-remote: no PLAIN_BUILD_HOSTS: fold waits for this Mac's slot only" >&2
+    else hosts=($pref); fi
   else
     if [[ $pref == fold ]]; then i=${build_alias[(Ie)mac1]}; (( i )) || i=1; else i=$(build_index "$pref"); fi
     (( i )) || { echo "plain-remote: that host is not a test Mac (${build_alias[*]})" >&2; exit 2; }
@@ -135,6 +136,7 @@ fi
 for h in $hosts; do i=$(build_index "$h"); label[$h]=${${build_alias[i]:-}:-remote}; done
 case $host in
   local|device|duo) shown=$host ;;
+  auto:fold) shown=fold ;;
   auto:*) shown=auto:${label[${hosts[1]}]} ;;
   *) shown=${label[${hosts[1]}]} ;;
 esac

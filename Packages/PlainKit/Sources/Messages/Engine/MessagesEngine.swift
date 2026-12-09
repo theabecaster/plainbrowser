@@ -163,6 +163,9 @@ actor MessagesEngine: MessagesBackend {
     var visibleConversation: ID16?
     var connection: MessagesConnection = .offline
     var pushToken: (token: Data, sandbox: Bool)?
+    /// The Live Activities push-to-start token as the app last read it (countdowns tier B): nil
+    /// until read, `.clear` while Live Activities are off.
+    var activityToken: Wire.PushRegistration.ActivityToken?
     /// What the last snapshot written for the extensions was made from (its trust generation,
     /// the conversations' order, the blocks); nil writes the next one whatever it holds.
     var snapshotInputs: SnapshotInputs?

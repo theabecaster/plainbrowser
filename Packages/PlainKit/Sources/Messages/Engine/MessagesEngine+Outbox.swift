@@ -222,6 +222,9 @@ extension MessagesEngine {
                     case .waitForKey(let accounts): return .waitForKey(accounts)
                     }
                 } catch { return .failed("seal") }
+                // Countdowns tier B: the metadata rides beside the envelopes, outside the hash.
+                bundle?.countdown = item.content.countdownStart
+                bundle?.countdownChange = item.content.countdownChange
                 // The item is marked sealed before anything is posted; one removed meanwhile
                 // (an unsend before it left) is not sent.
                 guard let bundle, let data = try? Wire.encode(bundle) else { return .gone }

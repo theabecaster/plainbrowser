@@ -872,6 +872,15 @@ extension MessagesEngine {
     /// (docs/messages-storage.md, engine state; review M13).
     static let prekeyPending: Int64 = 3
 
+    /// The Live Activities push-to-start token (nil: Live Activities off): sent with the push
+    /// token, now if that is known (countdowns tier B, chat-timer-plan §14 S16).
+    func registerActivityToken(_ token: Data?) async {
+        let new: Wire.PushRegistration.ActivityToken = token.map { .set(Hex.encode($0)) } ?? .clear
+        guard new != activityToken else { return }
+        activityToken = new
+        if let pushToken { await registerPushToken(pushToken.token, sandbox: pushToken.sandbox) }
+    }
+
     func registerPushToken(_ pushToken: Data, sandbox: Bool) async {
         self.pushToken = (pushToken, sandbox)
         guard session?.enrolled == true, let token else { return }
@@ -882,7 +891,8 @@ extension MessagesEngine {
             try await api.run(
                 "PUT", "/v1/devices/me/push", token: token,
                 body: Wire.PushRegistration(
-                    token: Hex.encode(pushToken), environment: sandbox ? .sandbox : .production, pushSecret: secret, filtering: false
+                    token: Hex.encode(pushToken), environment: sandbox ? .sandbox : .production, pushSecret: secret, filtering: false,
+                    activityToken: activityToken
                 )
             )
             pushSentKey = key

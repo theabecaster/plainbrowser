@@ -44,7 +44,12 @@ extension MessagesEngine {
     /// What `pushSentKey` holds for a token: the device, the token and its environment.
     func pushKey(_ token: Data, sandbox: Bool) -> String? {
         guard let own else { return nil }
-        return "\(own.device.uuidString):\(Hex.encode(token)):\(sandbox)"
+        let activity: String = switch activityToken {
+        case nil: "-"
+        case .clear: "off"
+        case .set(let hex): hex
+        }
+        return "\(own.device.uuidString):\(Hex.encode(token)):\(sandbox):\(activity)"
     }
 
     /// Read positions the server has not confirmed (a read while offline, a failed send) go again.

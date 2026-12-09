@@ -328,13 +328,19 @@ extension MessagesEngine {
         let mentioned = pings
         // A picture this device still has to upload.
         let hasPicture = card != nil && message.cardImage != nil && keptPicture == nil
+        // Tier B: the server learns the countdown's key and length from the bundle, never words.
+        let countdownStart = countdownMember.map {
+            Wire.BundleRequest.CountdownStart(key: CountdownBody.key(conversation: conversation, sender: own.account, clientID: client), durationS: $0.durationS)
+        }
         @Sendable func content(_ card: BodyEncoder.Card?, reply: (ID16, ID16)?) -> OutboxContent {
-            OutboxContent(
+            var c = OutboxContent(
                 body: card.map { BodyEncoder.card($0, text: text, countdown: countdownMember) }
                     ?? BodyEncoder.text(text, mentions: mentioned, countdown: countdownMember),
                 envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone, replyClientID: reply?.0.uuidString,
                 replyAuthor: reply?.1.uuidString, pingAccounts: mentioned.map(\.uuidString)
             )
+            c.countdownStart = countdownStart
+            return c
         }
 
         enum Stored { case unknownConversation, exists, new(conversationRow: Int64, messageID: Int64, reply: (ID16, ID16)?) }
@@ -538,6 +544,9 @@ extension MessagesEngine {
             guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return .notFound }
             guard ref.author == own.account, ref.state != .unsent else { return .notAllowed }
             guard Self.canUnsend(age: now - min(now, ref.sentAt), confirmed: ref.seq != nil) else { return .tooLate }
+            // Tier B: Undo Send of a countdown ends its Lock Screen cards on the server too.
+            let unsendCountdown: Wire.BundleRequest.CountdownChange? = try db.int("SELECT 1 FROM countdown WHERE message_id = ? AND void = 0", [ref.rowID]) != nil
+                ? .init(key: CountdownBody.key(conversation: conversation, sender: own.account, clientID: ref.clientID), unsend: true) : nil
             guard let seq = ref.seq else {
                 // A sealed bundle may have reached the server, or be on its way: kept, so the
                 // identical bundle goes again and gets the message's `seq`. That includes one that
@@ -563,10 +572,11 @@ extension MessagesEngine {
             }
             try Self.eraseMessage(ref.rowID, in: db)
             try db.execute(sql: "DELETE FROM outbox WHERE message_id = ? AND kind IN (1, 3)", arguments: [ref.rowID])
-            let content = OutboxContent(
+            var content = OutboxContent(
                 body: BodyEncoder.unsend(target: ref.clientID, targetSeq: seq), envelopeClass: EnvelopeClass.control.rawValue,
                 audience: .members, retractSeq: seq
             )
+            content.countdownChange = unsendCountdown
             try Self.enqueue(content, kind: .unsend, clientID: client, conversationRow: ref.conversationRow, messageID: ref.rowID, nowMs: now, in: db)
             try Self.followCopies(of: ref.rowID, conversationRow: ref.conversationRow, kind: .unsend, nowMs: now, in: db) { copy, copySeq in
                 (BodyEncoder.unsend(target: copy, targetSeq: copySeq), copySeq)

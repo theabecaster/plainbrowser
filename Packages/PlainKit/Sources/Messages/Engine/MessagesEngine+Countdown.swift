@@ -328,10 +328,13 @@ extension MessagesEngine {
                 body, reply: ReplyTarget(clientID: ref.clientID, senderAccount: me), conversationRow: ref.conversationRow, sender: me, client: client,
                 seq: nil, at: nil, in: db
             )
-            let content = OutboxContent(
+            var content = OutboxContent(
                 body: body, envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone, replyClientID: ref.clientID.uuidString,
                 replyAuthor: me.uuidString
             )
+            // Tier B: the server moves or ends the Lock Screen cards with the change message.
+            content.countdownChange = change == .extend
+                ? .init(key: read.key, addS: MessagesRules.countdownExtendSeconds) : .init(key: read.key, cancel: true)
             try Self.enqueue(content, kind: .message, clientID: client, conversationRow: ref.conversationRow, messageID: row, nowMs: now, in: db)
             return nil
         }

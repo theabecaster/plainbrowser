@@ -24,8 +24,35 @@ enum CountdownActivities {
     /// The next moment a card changes by itself (zero, settle): a pass runs then, Plain open.
     private static var boundary: Task<Void, Never>?
 
+    /// Cards this process started itself; any other live card came by push (tier B).
+    private static var localIDs: Set<String> = []
+    /// When this process first saw a pushed card it cannot match yet: kept a while, its message
+    /// may still be on its way (§14 L9).
+    private static var firstSeen: [String: Date] = [:]
+
     static func install(service: MessagesService) {
         self.service = service
+        // Tier B: the push-to-start token goes to the server with the push token; Live
+        // Activities turned off clear it (§14 S2, S16).
+        Task { @MainActor in
+            for await token in Activity<CountdownActivityAttributes>.pushToStartTokenUpdates { service.registerActivityToken(token) }
+        }
+        Task { @MainActor in
+            for await enabled in ActivityAuthorizationInfo().activityEnablementUpdates {
+                if !enabled {
+                    service.registerActivityToken(nil)
+                } else if let token = Activity<CountdownActivityAttributes>.pushToStartToken {
+                    service.registerActivityToken(token)
+                }
+            }
+        }
+        Task { @MainActor in
+            for await activity in Activity<CountdownActivityAttributes>.activityUpdates {
+                watch(activity)
+                Signposts.signposter.emitEvent(Signposts.messagesCountdownActivityStart, "push")
+                schedule()
+            }
+        }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             Task { @MainActor in schedule() }
         }
@@ -78,7 +105,12 @@ enum CountdownActivities {
         let serverNow = ServerTime.shared.now(wallMs: wall)
         let foreground = UIApplication.shared.applicationState == .active
         let enabled = ActivityAuthorizationInfo().areActivitiesEnabled
-        let plan = CountdownActivityPlanner.plan(inputs, serverNowMs: serverNow, live: live, canStart: foreground && enabled)
+        let pushed = Set(activities.filter { !localIDs.contains($0.id) }.map(\.attributes.c))
+        let plan = CountdownActivityPlanner.plan(inputs, serverNowMs: serverNow, live: live, canStart: foreground && enabled, pushed: pushed)
+        // A pushed card whose countdown this phone cannot open yet stays two minutes (L9).
+        let known = Set(inputs.map(\.key))
+        let now = Date()
+        for key in pushed where !known.contains(key) && firstSeen[key] == nil { firstSeen[key] = now }
         // Words only where the Lock Screen may show them (§14.8 R17).
         let previewsAlways = await UNUserNotificationCenter.current().notificationSettings().showPreviewsSetting == .always
         var records: [String: CountdownActivityRecord] = [:]
@@ -96,7 +128,7 @@ enum CountdownActivities {
         // they changed (code review 15).
         await write(records)
         var shown: [String: CountdownActivityRecord] = [:]
-        for key in plan.end {
+        for key in plan.end where known.contains(key) || now.timeIntervalSince(firstSeen[key] ?? .distantPast) > 120 {
             for activity in activities where activity.attributes.c == key {
                 ending.insert(activity.id)
                 Signposts.signposter.emitEvent(Signposts.messagesCountdownActivityEnd, "plan")
@@ -119,6 +151,7 @@ enum CountdownActivities {
                     let activity = try Activity.request(
                         attributes: CountdownActivityAttributes(c: i.key), content: ActivityContent(state: state, staleDate: staleDate), pushType: nil
                     )
+                    localIDs.insert(activity.id)
                     watch(activity)
                     shown[i.key] = records[i.key]
                     await service.noteCountdownActivity(key: i.key, activityID: activity.id, dismissed: false)

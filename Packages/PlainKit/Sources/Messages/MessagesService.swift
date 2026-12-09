@@ -441,6 +441,11 @@ public final class MessagesService {
         await backend.ownCountdownCounts(conversationID: conversationID)
     }
 
+    /// The Live Activities push-to-start token, nil while they are off (countdowns tier B).
+    public func registerActivityToken(_ token: Data?) {
+        Task { await backend.registerActivityToken(token) }
+    }
+
     public func countdownNudgeHandles(key: String, conversationID: String) async -> [String] {
         await backend.countdownNudgeHandles(key: key, conversationID: conversationID)
     }

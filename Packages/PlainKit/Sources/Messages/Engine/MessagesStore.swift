@@ -472,6 +472,9 @@ struct OutboxContent: Codable, Sendable, Equatable {
     /// A `profile` that goes with a message of this account's: it may go to a DM that still
     /// waits for its accept (`MessagesEngine.mayPost`).
     var withMessage: Bool?
+    /// Countdowns tier B: what the bundle tells the server (messages-api.md "Countdowns").
+    var countdownStart: Wire.BundleRequest.CountdownStart?
+    var countdownChange: Wire.BundleRequest.CountdownChange?
 }
 
 /// The card members a message row keeps beside its indexed text columns (`message.card_data`).

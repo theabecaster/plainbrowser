@@ -204,10 +204,15 @@ public enum CountdownActivityPlanner {
     /// - Parameters:
     ///   - live: the keys that have a card now (local or pushed).
     ///   - canStart: Plain is in the foreground and Live Activities are on (a card starts only then).
-    public static func plan(_ inputs: [CountdownReminderInput], serverNowMs now: UInt64, live: Set<String>, canStart: Bool) -> (show: [Card], end: [String]) {
+    ///   - pushed: the live keys a push started (tier B): kept for any answer but Can't (§14.8 R18).
+    public static func plan(
+        _ inputs: [CountdownReminderInput], serverNowMs now: UInt64, live: Set<String>, canStart: Bool, pushed: Set<String> = []
+    ) -> (show: [Card], end: [String]) {
         let settle = UInt64(CountdownChoices.settleSeconds) * 1000
         var candidates: [Card] = []
-        for input in inputs where input.allowed && input.asked && input.phase != .stopped && !input.dismissed {
+        for input in inputs where input.allowed && input.phase != .stopped && !input.dismissed {
+            let wanted = input.asked || (pushed.contains(input.key) && input.myAnswer != .out)
+            guard wanted else { continue }
             let running = input.phase == .running && input.endServerMs > now
             let beforeSettle = input.endServerMs + settle > now
             guard running || beforeSettle else { continue }

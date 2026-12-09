@@ -437,6 +437,23 @@ private final class FakeField: InlineCompletionField {
         #expect(pill.textField.tintColor != .clear)
     }
 
+    /// Over the glass, the label is outside the morph's counter-scale: it steps out while the sheet
+    /// morphs the pill and comes back at rest, still the completion.
+    @Test func stepsOutWhileThePillMorphs() throws {
+        let (pill, window) = editingPill(text: "git")
+        defer { window.isHidden = true }
+        pill.completionField.drawCompletion("hub.com")
+        pill.layoutIfNeeded()
+        let label = try #require(pill.subviews.compactMap { $0 as? UILabel }.first { $0.text == "hub.com" })
+        #expect(!label.isHidden)
+        pill.setMorphScale(x: 0.8, y: 0.9, restWidth: nil)
+        #expect(label.isHidden)
+        pill.setMorphScale(x: 1, y: 1, restWidth: nil)
+        #expect(!label.isHidden)
+        pill.completionField.drawCompletion(nil)
+        #expect(label.isHidden)
+    }
+
     @Test func theCaretStaysHiddenWhileTheSheetHoldsItEvenAfterTheCompletionGoes() {
         let (pill, window) = editingPill(text: "git")
         defer { window.isHidden = true }

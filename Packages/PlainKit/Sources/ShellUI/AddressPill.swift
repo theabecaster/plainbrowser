@@ -1859,6 +1859,9 @@ final class AddressPill: UIView {
         let morphing = abs(sx - 1) > 0.001 || abs(sy - 1) > 0.001 || (landing && restWidth != nil)
         let content = glass.contentView
         if content.clipsToBounds != morphing { content.clipsToBounds = morphing }
+        // The completion sits over the glass, outside the content's counter-scale and clip: it
+        // steps out while the sheet morphs the pill and is back at rest (the field keeps it).
+        if addressField.completionPaused != morphing { addressField.completionPaused = morphing }
         // The glyphs yield as they will at rest, from the morph's first frame (a quick fade).
         let restAt = morphing ? restWidth : nil
         if restAt != morphRestWidth {
@@ -2270,6 +2273,15 @@ private final class AddressField: UITextField, InlineCompletionField {
     /// itself without one.
     weak var completionHost: UIView?
     var showsCompletion: Bool { completion != nil }
+    /// Not drawn for now (the pill morphing with the sheet), still the completion.
+    var completionPaused = false {
+        didSet {
+            guard completion != nil else { return }
+            completionLabel.isHidden = completionPaused
+            // Back at rest: placed again after the text, wherever the field now is.
+            if !completionPaused { setNeedsLayout() }
+        }
+    }
     private lazy var completionLabel: UILabel = {
         let label = UILabel()
         label.isAccessibilityElement = false
@@ -2366,7 +2378,7 @@ private final class AddressField: UITextField, InlineCompletionField {
         completion = suffix
         if let suffix {
             completionLabel.text = suffix
-            completionLabel.isHidden = false
+            completionLabel.isHidden = completionPaused
             layoutCompletion()
         } else if completionLabel.superview != nil {
             completionLabel.isHidden = true

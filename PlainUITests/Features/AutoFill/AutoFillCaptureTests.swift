@@ -213,11 +213,18 @@ final class AutoFillCaptureTests: XCTestCase {
         XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
         app.buttons["menu.settings"].tap()
         let row = app.buttons["settings.autoFill"]
-        for _ in 0..<5 where !(row.exists && row.isHittable) {
-            app.otherElements["settingsSheet"].swipeUp()
-        }
+        let sheet = app.otherElements["settingsSheet"]
+        for _ in 0..<5 where !(row.exists && row.isHittable) { sheet.swipeUp() }
         XCTAssertTrue(row.waitFor(timeout: 2))
-        row.tap()
+        // At the accessibility sizes the row can rest half under the pinned header: its lower
+        // edge takes the tap, and a tap the header took is tried again lower on the screen.
+        let opened = app.buttons["autoFill.addAddress"]
+        for _ in 0..<3 {
+            row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
+            if opened.waitFor(timeout: 2) { break }
+            sheet.swipeDown()
+        }
+        XCTAssertTrue(opened.exists, "Settings > AutoFill did not open")
         return app
     }
 

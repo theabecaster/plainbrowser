@@ -43,4 +43,5 @@ final class SilentListenSession: ListenAudioSession {
     var onCommand: ((ListenRemoteCommand) -> Void)?
     func show(_ info: ListenNowPlayingInfo) {}
     func clear() {}
+    func release() {}
 }

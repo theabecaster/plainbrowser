@@ -1629,6 +1629,7 @@ final class AddressPill: UIView {
     /// A name `width` wide fits between the leading glyphs the page wants and Reload's slot.
     private func fitsBesideReload(_ width: CGFloat) -> Bool {
         let glyphs = (messagesFace != .hidden ? 1 : 0) + (commentsWanted ? 1 : 0) + (darkPagesIndicator != .hidden ? 1 : 0)
+            + (listenFace != .off ? 1 : 0)
         let leading = glyphs > 0 ? Spacing.xxs + CGFloat(glyphs) * Metrics.tapTarget : hostLeading.constant
         return width <= yieldWidth - leading - Self.reloadReserve
     }
@@ -1711,11 +1712,11 @@ final class AddressPill: UIView {
         let fade = max(0, 1 - min(max(progress, 0), 1) * 3)
         guard fade != reloadFade else { return }
         let wasShown = reloadShown
-        let glyphsWereShown = (messagesShown, commentsShown)
+        let glyphsWereShown = (messagesShown, listenShown, commentsShown)
         reloadFade = fade
         applyReloadShown()
         applyGlyphFades()
-        if wasShown != reloadShown || glyphsWereShown != (messagesShown, commentsShown) { updateAccessibilityElements() }
+        if wasShown != reloadShown || glyphsWereShown != (messagesShown, listenShown, commentsShown) { updateAccessibilityElements() }
     }
 
     /// The width the host may take: the capsule less its ends (the leading glyphs' room at the

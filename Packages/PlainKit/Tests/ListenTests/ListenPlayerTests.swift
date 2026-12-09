@@ -34,6 +34,8 @@ import Testing
         var cleared = 0
         func show(_ info: ListenNowPlayingInfo) { shown.append(info) }
         func clear() { cleared += 1 }
+        var released = 0
+        func release() { released += 1 }
     }
 
     let speech = FakeSpeech()
@@ -50,7 +52,7 @@ import Testing
     func player() -> ListenPlayer {
         let speech = speech, session = session, nowPlaying = nowPlaying
         return ListenPlayer(makeParts: {
-            ListenPlayer.Parts(speech: speech, session: session, nowPlaying: nowPlaying) { language in "voice.\(language ?? "none")" }
+            ListenPlayer.Parts(speech: speech, session: session, nowPlaying: nowPlaying, pickVoice: { language in "voice.\(language ?? "none")" })
         }, defaults: defaults)
     }
 
@@ -58,7 +60,9 @@ import Testing
     let page = ListenPlayer.Page(tabID: UUID(), url: URL(string: "https://example.com/trains"), title: "Night Trains", site: "Example", isPrivate: false)
 
     /// Lets the player's tasks (the text, the session) run.
-    func settle() async {
+    func settle(_ player: ListenPlayer) async {
+        // The text, the script and the voice: however long the machine takes.
+        await player.prepareForTests?.value
         for _ in 0..<20 { await Task.yield() }
         try? await Task.sleep(for: .milliseconds(20))
         for _ in 0..<20 { await Task.yield() }
@@ -68,7 +72,7 @@ import Testing
         let made = Counter()
         let player = ListenPlayer(makeParts: {
             made.value += 1
-            return ListenPlayer.Parts(speech: FakeSpeech(), session: FakeSession(), nowPlaying: FakeNowPlaying()) { _ in nil }
+            return ListenPlayer.Parts(speech: FakeSpeech(), session: FakeSession(), nowPlaying: FakeNowPlaying(), pickVoice: { _ in nil })
         }, defaults: defaults)
         #expect(made.value == 0 && player.face == .off)
         player.toggle(from: "test")
@@ -87,7 +91,7 @@ import Testing
         player.start(page, pageLanguage: "fr") { Self.article }
         #expect(player.face == .playing, "the glyph shows at once, while the text is read")
         #expect(PageAudio.isSpeaking)
-        await settle()
+        await settle(player)
         #expect(session.calls == ["activate"])
         #expect(speech.calls == ["speak 0"])
         #expect(speech.lastVoice == "voice.en-GB", "recognized as English, with the page's own region")
@@ -97,7 +101,7 @@ import Testing
         #expect(nowPlaying.shown.last?.artist == "Example")
         #expect(nowPlaying.shown.last?.rate == 1)
         player.stop()
-        await settle()
+        await settle(player)
         #expect(session.calls == ["activate", "deactivate"])
         #expect(nowPlaying.cleared == 1)
         #expect(player.face == .off && player.page == nil && !PageAudio.isSpeaking)
@@ -107,12 +111,12 @@ import Testing
         let player = player()
         let secret = ListenPlayer.Page(tabID: UUID(), url: URL(string: "https://example.com/secret"), title: "Secret", site: "Example", isPrivate: true)
         player.start(secret, pageLanguage: nil) { Self.article }
-        await settle()
+        await settle(player)
         speech.onEvent?(.began(2))
         #expect(nowPlaying.shown.allSatisfy { $0.title == FixedChoices.listenPrivateTitle && $0.artist == nil })
         player.stop()
         player.start(secret, pageLanguage: nil) { Self.article }
-        await settle()
+        await settle(player)
         #expect(speech.calls.last == "speak 0", "a private page's place is never kept")
         player.stop()
     }
@@ -120,24 +124,24 @@ import Testing
     @Test func aPageReadAgainGoesOnWhereItWasLeft() async {
         let player = player()
         player.start(page, pageLanguage: nil) { Self.article }
-        await settle()
+        await settle(player)
         speech.onEvent?(.began(2))
         player.stop()
         player.start(page, pageLanguage: nil) { Self.article }
-        await settle()
+        await settle(player)
         #expect(speech.calls.last == "speak 2")
         // The page changed: its sentence is found where it is now.
         player.stop()
         player.start(page, pageLanguage: nil) {
             ListenPlayer.Text(title: "Night Trains", text: "New intro.\n\nThey are back.\n\nTickets sell out. Fast.", language: nil)
         }
-        await settle()
+        await settle(player)
         #expect(speech.calls.last == "speak 3")
         // Read to the end: next time from the top.
         speech.onEvent?(.reachedEnd)
         #expect(player.face == .off)
         player.start(page, pageLanguage: nil) { Self.article }
-        await settle()
+        await settle(player)
         #expect(speech.calls.last == "speak 0")
         player.stop()
     }
@@ -145,21 +149,21 @@ import Testing
     @Test func aCallPausesAndTheSystemsResumePlaysAgain() async {
         let player = player()
         player.start(page, pageLanguage: nil) { Self.article }
-        await settle()
+        await settle(player)
         speech.onEvent?(.began(1))
         session.handler?(.interruptionBegan)
         #expect(player.face == .paused)
         #expect(speech.calls.last == "silence")
         #expect(nowPlaying.shown.last?.rate == 0)
         session.handler?(.interruptionEnded(shouldResume: true))
-        await settle()
+        await settle(player)
         #expect(player.face == .playing)
         #expect(speech.calls.last == "speak 1", "the sentence starts over")
         #expect(session.calls == ["activate", "activate"])
         session.handler?(.routeLost)
         #expect(player.face == .paused)
         session.handler?(.interruptionEnded(shouldResume: true))
-        await settle()
+        await settle(player)
         #expect(player.face == .paused, "headphones pulled: only the user plays again")
         player.stop()
     }
@@ -167,9 +171,9 @@ import Testing
     @Test func aPageThatPlaysSoundTakesOver() async {
         let player = player()
         player.start(page, pageLanguage: nil) { Self.article }
-        await settle()
+        await settle(player)
         NotificationCenter.default.post(name: PageAudio.began, object: nil)
-        await settle()
+        await settle(player)
         #expect(player.face == .paused)
         player.stop()
     }
@@ -177,15 +181,15 @@ import Testing
     @Test func theLockScreensCommandsActAsPlainsOwn() async {
         let player = player()
         player.start(page, pageLanguage: nil) { Self.article }
-        await settle()
+        await settle(player)
         nowPlaying.onCommand?(.pause)
         #expect(player.face == .paused)
         nowPlaying.onCommand?(.skipForward)
         nowPlaying.onCommand?(.play)
-        await settle()
+        await settle(player)
         #expect(speech.calls.last == "speak 1")
         nowPlaying.onCommand?(.speed(1.5))
-        await settle()
+        await settle(player)
         #expect(player.speed == 1.5)
         #expect(speech.lastRate == FixedChoices.listenRates[1.5])
         #expect(defaults.double(forKey: "ListenSpeed") == 1.5, "the pace is kept for the next page")
@@ -196,11 +200,65 @@ import Testing
         #expect(next.speed == 1.5)
     }
 
+    @Test func aPauseWhileTheTextIsReadIsKept() async {
+        let player = player()
+        player.start(page, pageLanguage: nil) {
+            try? await Task.sleep(for: .milliseconds(40))
+            return Self.article
+        }
+        player.toggle(from: "test")
+        #expect(player.face == .paused)
+        try? await Task.sleep(for: .milliseconds(100))
+        await settle(player)
+        #expect(session.calls.isEmpty && !speech.calls.contains { $0.hasPrefix("speak") }, "nothing heard, nothing taken")
+        #expect(player.face == .paused)
+        player.toggle(from: "test")
+        await settle(player)
+        #expect(speech.calls.last == "speak 0")
+        player.stop()
+    }
+
+    @Test func aPagesSoundKeepsItsSessionWhenListenStops() async {
+        let player = player()
+        player.start(page, pageLanguage: nil) { Self.article }
+        await settle(player)
+        NotificationCenter.default.post(name: PageAudio.began, object: nil)
+        await settle(player)
+        #expect(nowPlaying.released == 1)
+        player.stop()
+        await settle(player)
+        #expect(session.calls == ["activate"], "never deactivated under the page's sound")
+    }
+
+    @Test func aMediaResetGetsANewVoice() async {
+        var made: [FakeSpeech] = []
+        let session = session, nowPlaying = nowPlaying
+        let first = FakeSpeech()
+        let player = ListenPlayer(makeParts: {
+            ListenPlayer.Parts(
+                speech: first, session: session, nowPlaying: nowPlaying, pickVoice: { _ in nil },
+                remakeSpeech: { let fresh = FakeSpeech(); made.append(fresh); return fresh }
+            )
+        }, defaults: defaults)
+        player.start(page, pageLanguage: nil) { Self.article }
+        await settle(player)
+        session.handler?(.reset)
+        await settle(player)
+        #expect(player.face == .off, "it ends; the user plays again")
+        #expect(made.count == 1)
+        player.start(page, pageLanguage: nil) { Self.article }
+        await settle(player)
+        #expect(made.first?.calls.contains { $0.hasPrefix("speak") } == true, "the new voice reads")
+        session.handler?(.reset)
+        #expect(made.count == 2, "a reset while idle too")
+        player.stop()
+    }
+
     @Test func noSessionMeansNoVoice() async {
         session.allows = false
         let player = player()
         player.start(page, pageLanguage: nil) { Self.article }
-        await settle()
+        await settle(player)
         #expect(!speech.calls.contains { $0.hasPrefix("speak") })
         #expect(player.face == .off)
     }
@@ -208,7 +266,7 @@ import Testing
     @Test func aPageWithNoTextEndsQuietly() async {
         let player = player()
         player.start(page, pageLanguage: nil) { nil }
-        await settle()
+        await settle(player)
         #expect(player.face == .off)
         #expect(session.calls.isEmpty, "the session was never taken")
     }
@@ -222,7 +280,7 @@ import Testing
         }
         player.start(other, pageLanguage: nil) { ListenPlayer.Text(title: "B", text: "Only this.", language: nil) }
         try? await Task.sleep(for: .milliseconds(120))
-        await settle()
+        await settle(player)
         #expect(player.page?.title == "B")
         #expect(speech.calls.filter { $0.hasPrefix("speak") } == ["speak 0"], "the first page's text came too late")
         player.stop(tab: page.tabID, "closed")

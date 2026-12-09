@@ -91,16 +91,35 @@ final class ListenUITests: XCTestCase {
     // MARK: Captures
 
     /// Screenshots for design review: the row, the glyph playing and paused, its menu, the sheet
-    /// while it reads. With `PLAIN_CAPTURE_FRAMES=1`, a frame strip of the glyph arriving and
-    /// leaving at a tenth of its speed (`-PlainAnimationSpeed 0.1`). Skips itself unless
-    /// `PLAIN_CAPTURE=1` reaches the runner; `PLAIN_CAPTURE_TAG` names the shots.
+    /// while it reads, a private tab. Skips itself unless `PLAIN_CAPTURE=1` reaches the runner;
+    /// `PLAIN_CAPTURE_TAG` names the shots.
     func testCaptureListen() throws {
+        try capture(frames: false)
+    }
+
+    /// A frame strip of the glyph arriving and leaving at a tenth of its speed
+    /// (`-PlainAnimationSpeed 0.1`), for design review. Skips itself unless `PLAIN_CAPTURE=1`.
+    func testCaptureListenFrames() throws {
+        try capture(frames: true)
+    }
+
+    private func capture(frames: Bool) throws {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         tag = environment["PLAIN_CAPTURE_TAG"] ?? "shot"
-        let frames = environment["PLAIN_CAPTURE_FRAMES"] == "1"
         let app = try launch(frames ? ["-PlainAnimationSpeed", "0.1"] : [])
         if environment["PLAIN_CAPTURE_ORIENTATION"] == "landscape" { XCUIDevice.shared.orientation = .landscapeLeft }
+        if !frames {
+            // The page sheet's tallest page state (Reader and Translate, a foreign article) with
+            // the Listen row: it still fits the Duo's outer screen.
+            app.go(to: server.address("/french-article"), heading: "La page tranquille", timeout: 20)
+            pause(1.5)
+            openPageSheet(app)
+            XCTAssertTrue(app.buttons["menu.listen"].waitFor(timeout: 3))
+            pause(1)
+            shot("0-sheet-tallest")
+            closePageSheet(app)
+        }
         app.go(to: server.address("/article"), heading: "The Quiet Page", timeout: 20)
         pause(1.5)
         openPageSheet(app)
@@ -142,6 +161,17 @@ final class ListenUITests: XCTestCase {
         if frames { strip("out") }
         pause(frames ? 8 : 1)
         shot("8-stopped")
+        guard !frames else { return }
+
+        // A private tab: the glyph in the private chrome's warm light.
+        app.terminate()
+        let privateApp = try launch(["-PlainPrivate"])
+        privateApp.go(to: server.address("/article"), heading: "The Quiet Page", timeout: 20)
+        openPageSheet(privateApp)
+        privateApp.buttons["menu.listen"].tap()
+        XCTAssertTrue(self.glyph(privateApp).waitFor(timeout: 5))
+        pause(1.5)
+        shot("9-private")
     }
 
     /// Frames as fast as the simulator gives them, for about 6 s (0.6 s of motion at a tenth).

@@ -65,6 +65,9 @@ import PerfSignposts
         var nowPlaying: any ListenNowPlaying
         /// The voice for a language (`SystemVoices.pick`).
         var pickVoice: @Sendable (String?) async -> String?
+        /// A new voice after the system's media services were reset (the old synthesizer is
+        /// dead); nil keeps the one there is.
+        var remakeSpeech: (@MainActor () -> any ListenSpeaking)? = nil
     }
 
     private let makeParts: @MainActor () -> Parts
@@ -92,7 +95,8 @@ import PerfSignposts
     public var face: ListenFace {
         switch rules.phase {
         case .idle: .off
-        case .preparing, .playing: .playing
+        case .preparing: rules.pendingPause == nil ? .playing : .paused
+        case .playing: .playing
         case .paused: .paused
         }
     }
@@ -115,11 +119,13 @@ import PerfSignposts
     private static func systemParts() -> Parts {
         let arguments = ProcessInfo.processInfo.arguments
         if TestIsolation.mode(for: arguments) != .off || arguments.contains("-PlainTestListen") {
-            return Parts(speech: ScriptedSpeech(), session: SilentListenSession(), nowPlaying: SilentNowPlaying()) { _ in nil }
+            return Parts(speech: ScriptedSpeech(), session: SilentListenSession(), nowPlaying: SilentNowPlaying(), pickVoice: { _ in nil })
         }
-        return Parts(speech: SystemSpeech(), session: SystemListenSession(), nowPlaying: SystemNowPlaying()) { language in
-            await SystemVoices.pick(language: language)
-        }
+        return Parts(
+            speech: SystemSpeech(), session: SystemListenSession(), nowPlaying: SystemNowPlaying(),
+            pickVoice: { language in await SystemVoices.pick(language: language) },
+            remakeSpeech: { SystemSpeech() }
+        )
     }
 
     // MARK: Starting and stopping
@@ -221,7 +227,7 @@ import PerfSignposts
         if let parts { return parts }
         let parts = makeParts()
         self.parts = parts
-        parts.speech.onEvent = { [weak self] event in self?.speechEvent(event) }
+        connectSpeech(parts.speech)
         parts.session.setEventHandler { [weak self] event in self?.audioEvent(event) }
         parts.nowPlaying.onCommand = { [weak self] command in self?.remote(command) }
         observers.append(NotificationCenter.default.addObserver(forName: PageAudio.began, object: nil, queue: .main) { [weak self] note in
@@ -230,6 +236,10 @@ import PerfSignposts
             MainActor.assumeIsolated { self?.audioEvent(nil) }
         })
         return parts
+    }
+
+    private func connectSpeech(_ speech: any ListenSpeaking) {
+        speech.onEvent = { [weak self] event in self?.speechEvent(event) }
     }
 
     private func apply(_ commands: [ListenRules.Command]) {
@@ -274,6 +284,8 @@ import PerfSignposts
                 publish()
             case .clearNowPlaying:
                 parts.nowPlaying.clear()
+            case .releaseSession:
+                parts.nowPlaying.release()
             }
         }
     }
@@ -309,10 +321,21 @@ import PerfSignposts
         case .reset: (ruleEvent, name) = (.failed, "reset")
         case nil: (ruleEvent, name) = (.pageAudioBegan, "pageAudio")
         }
+        if event == .reset { remakeSpeech() }
         guard rules.isActive else { return }
         Signposts.signposter.emitEvent(Signposts.listenAudio, "\(name, privacy: .public)")
         apply(rules.handle(ruleEvent))
         if !rules.isActive { finished("failed") }
+    }
+
+    /// The media services restarted: every audio object made before is dead. The next sentence
+    /// goes to a new synthesizer; what was reading ends, and plays again only when the user asks.
+    private func remakeSpeech() {
+        guard var parts, let make = parts.remakeSpeech else { return }
+        parts.speech.onEvent = nil
+        parts.speech = make()
+        connectSpeech(parts.speech)
+        self.parts = parts
     }
 
     private func remote(_ command: ListenRemoteCommand) {
@@ -367,4 +390,6 @@ import PerfSignposts
 
     var phaseForTests: ListenRules.Phase { rules.phase }
     var indexForTests: Int { rules.index }
+    /// The page's text being read and prepared, for tests to wait on.
+    var prepareForTests: Task<Void, Never>? { prepare }
 }

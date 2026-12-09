@@ -202,11 +202,55 @@ import Testing
         #expect(rules.handle(.routeLost) == [.silence, .publish])
         #expect(rules.phase == .paused(.user))
         var page = playing()
-        #expect(page.handle(.pageAudioBegan) == [.silence, .publish])
+        #expect(page.handle(.pageAudioBegan) == [.silence, .releaseSession, .publish], "the page has the session now")
+        #expect(!page.holdsSession)
+        #expect(page.handle(.stop) == [.silence, .publish], "stopping never deactivates the page's session")
+        var resumed = playing()
+        _ = resumed.handle(.pageAudioBegan)
+        #expect(resumed.handle(.play) == [.activateSession, .speak(from: 0, speed: 1), .publish], "Play takes it back")
         var interrupted = playing()
         _ = interrupted.handle(.interruptionBegan)
         #expect(interrupted.handle(.routeLost) == [.publish])
         #expect(interrupted.handle(.interruptionEnded(shouldResume: true)) == [])
+    }
+
+    @Test func aPauseBeforeTheFirstWordIsKept() {
+        var rules = ListenRules()
+        _ = rules.handle(.request)
+        #expect(rules.handle(.pause) == [.publish])
+        #expect(rules.pendingPause == .user && !rules.isPlaying)
+        #expect(rules.handle(.prepared(script, at: 2)) == [.publish], "the text arrives; nothing is taken or spoken")
+        #expect(rules.phase == .paused(.user) && rules.index == 2 && !rules.holdsSession)
+        #expect(rules.handle(.play) == [.activateSession, .speak(from: 2, speed: 1), .publish])
+
+        var toggled = ListenRules()
+        _ = toggled.handle(.request)
+        #expect(toggled.handle(.toggle) == [.publish])
+        #expect(toggled.handle(.toggle) == [.publish], "Play again before the text: it speaks when it comes")
+        #expect(toggled.handle(.prepared(script, at: 0)) == [.activateSession, .speak(from: 0, speed: 1), .publish])
+
+        var unplugged = ListenRules()
+        _ = unplugged.handle(.request)
+        #expect(unplugged.handle(.routeLost) == [.publish])
+        _ = unplugged.handle(.prepared(script, at: 0))
+        #expect(unplugged.phase == .paused(.user), "headphones pulled while it prepared: never on to the speaker")
+
+        var called = ListenRules()
+        _ = called.handle(.request)
+        #expect(called.handle(.interruptionBegan) == [.publish])
+        #expect(called.handle(.interruptionEnded(shouldResume: true)) == [.publish])
+        #expect(called.pendingPause == nil)
+        var missed = ListenRules()
+        _ = missed.handle(.request)
+        _ = missed.handle(.interruptionBegan)
+        _ = missed.handle(.prepared(script, at: 0))
+        #expect(missed.phase == .paused(.interruption))
+        #expect(missed.handle(.interruptionEnded(shouldResume: true)) == [.activateSession, .speak(from: 0, speed: 1), .publish])
+        var replaced = ListenRules()
+        _ = replaced.handle(.request)
+        _ = replaced.handle(.pause)
+        _ = replaced.handle(.request)
+        #expect(replaced.pendingPause == nil, "a new Listen starts playing")
     }
 
     @Test func theEndAndStopGiveEverythingBack() {
@@ -237,5 +281,68 @@ import Testing
             #expect(rules.handle(event) == [], "\(event)")
         }
         #expect(rules.handle(.setSpeed(1.25)) == [.publish], "the speed is kept for the next page")
+    }
+}
+
+/// Where Listen to Page is offered, and where the pill shows its glyph.
+@Suite struct ListenControlRulesTests {
+    static func article() -> ChromeState {
+        var state = ChromeState()
+        state.hasTab = true
+        state.hasPage = true
+        state.isWebPage = true
+        state.condition = .loaded
+        state.isReaderAvailable = true
+        return state
+    }
+
+    @Test func offeredOnTheArticlesReaderCanRead() {
+        #expect(ControlRules(Self.article()).listenToPage)
+        var reader = Self.article()
+        reader.isReaderOpen = true
+        reader.isReaderAvailable = false
+        #expect(ControlRules(reader).listenToPage, "the reader's own article")
+        var priv = Self.article()
+        priv.isPrivate = true
+        #expect(ControlRules(priv).listenToPage, "private tabs too: nothing leaves the phone")
+    }
+
+    @Test func notOfferedWhereThereIsNoArticleToRead() {
+        var start = Self.article()
+        start.hasPage = false
+        #expect(!ControlRules(start).listenToPage)
+        var plain = Self.article()
+        plain.isReaderAvailable = false
+        #expect(!ControlRules(plain).listenToPage, "a page Reader can't read")
+        var loading = Self.article()
+        loading.condition = .loading
+        #expect(!ControlRules(loading).listenToPage, "the text is not all there")
+        var failed = Self.article()
+        failed.condition = .failed
+        #expect(!ControlRules(failed).listenToPage)
+        var pdf = Self.article()
+        pdf.isPDF = true
+        #expect(!ControlRules(pdf).listenToPage)
+        var post = Self.article()
+        post.isPostFrame = true
+        #expect(!ControlRules(post).listenToPage)
+    }
+
+    @Test func theGlyphShowsOnEveryPageWhileItReads() {
+        var other = Self.article()
+        other.isReaderAvailable = false
+        other.condition = .failed
+        #expect(ControlRules(other).pillListen(.playing) == .playing, "any page of the window, an error page too")
+        #expect(ControlRules(other).pillListen(.paused) == .paused)
+        #expect(ControlRules(other).pillListen(.off) == .off)
+        var start = Self.article()
+        start.hasPage = false
+        #expect(ControlRules(start).pillListen(.playing) == .off, "the start screen's pill is the field's")
+        var editing = Self.article()
+        editing.isEditing = true
+        #expect(ControlRules(editing).pillListen(.playing) == .off)
+        var picking = Self.article()
+        picking.isHidingItems = true
+        #expect(ControlRules(picking).pillListen(.playing) == .off)
     }
 }

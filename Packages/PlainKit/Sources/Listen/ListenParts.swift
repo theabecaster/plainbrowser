@@ -73,4 +73,7 @@ public enum ListenRemoteCommand: Sendable, Equatable {
     func show(_ info: ListenNowPlayingInfo)
     /// Nothing about the page is left, and the commands stop answering.
     func clear()
+    /// Another player (a page's sound) has the lock screen: the commands stop answering, and
+    /// what it shows is left alone.
+    func release()
 }

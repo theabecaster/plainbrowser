@@ -56,6 +56,9 @@ public struct ListenRules: Sendable, Equatable {
         case activateSession
         /// Give it back, telling other apps they may play again.
         case deactivateSession
+        /// A page's sound took the session: forget it without deactivating it (that would stop
+        /// the page), and let go of the lock screen's commands (the page's player has them now).
+        case releaseSession
         /// Speak from sentence `from` at `speed` (whatever was speaking stops first).
         case speak(from: Int, speed: Double)
         /// Stop the voice where it is; playing again starts that sentence over.
@@ -73,13 +76,16 @@ public struct ListenRules: Sendable, Equatable {
     public private(set) var speed: Double
     /// The session was taken and not yet given back (it outlives a page replaced by another).
     public private(set) var holdsSession = false
+    /// A pause asked for before the first word (the user's, a call, headphones pulled): the text
+    /// still arrives, and the voice then waits instead of speaking.
+    public private(set) var pendingPause: PauseReason?
 
     public init(speed: Double = FixedChoices.listenDefaultSpeed) {
         self.speed = FixedChoices.listenSpeeds.contains(speed) ? speed : FixedChoices.listenDefaultSpeed
     }
 
     public var isActive: Bool { phase != .idle }
-    public var isPlaying: Bool { phase == .playing || phase == .preparing }
+    public var isPlaying: Bool { phase == .playing || (phase == .preparing && pendingPause == nil) }
 
     public mutating func handle(_ event: Event) -> [Command] {
         switch event {
@@ -89,6 +95,7 @@ public struct ListenRules: Sendable, Equatable {
             phase = .preparing
             script = nil
             index = 0
+            pendingPause = nil
             return wasSpeaking ? [.silence, .publish] : [.publish]
 
         case let .prepared(script, at):
@@ -96,6 +103,12 @@ public struct ListenRules: Sendable, Equatable {
             guard !script.isEmpty else { return end() }
             self.script = script
             index = script.sentences.indices.contains(at) ? at : 0
+            if let pause = pendingPause {
+                // Paused before the first word: nothing is taken until the user plays.
+                pendingPause = nil
+                phase = .paused(pause)
+                return [.publish]
+            }
             phase = .playing
             holdsSession = true
             return [.activateSession, .speak(from: index, speed: speed), .publish]
@@ -113,6 +126,10 @@ public struct ListenRules: Sendable, Equatable {
             return end()
 
         case .play:
+            if phase == .preparing, pendingPause != nil {
+                pendingPause = nil
+                return [.publish]
+            }
             guard case .paused = phase, script != nil else { return [] }
             phase = .playing
             holdsSession = true
@@ -127,7 +144,11 @@ public struct ListenRules: Sendable, Equatable {
                 // The user's pause wins over the system's later "resume".
                 phase = .paused(.user)
                 return [.publish]
-            case .preparing, .idle, .paused(.user):
+            case .preparing:
+                guard pendingPause != .user else { return [] }
+                pendingPause = .user
+                return [.publish]
+            case .idle, .paused(.user):
                 return []
             }
 
@@ -135,7 +156,10 @@ public struct ListenRules: Sendable, Equatable {
             switch phase {
             case .playing: return handle(.pause)
             case .paused: return handle(.play)
-            case .preparing, .idle: return []
+            case .preparing:
+                guard pendingPause == nil else { pendingPause = nil; return [.publish] }
+                return handle(.pause)
+            case .idle: return []
             }
 
         case .skipForward:
@@ -159,11 +183,20 @@ public struct ListenRules: Sendable, Equatable {
             return phase == .playing ? [.speak(from: index, speed: speed), .publish] : [.publish]
 
         case .interruptionBegan:
+            if phase == .preparing {
+                guard pendingPause == nil else { return [] }
+                pendingPause = .interruption
+                return [.publish]
+            }
             guard phase == .playing else { return [] }
             phase = .paused(.interruption)
             return [.silence, .publish]
 
         case let .interruptionEnded(shouldResume):
+            if phase == .preparing, pendingPause == .interruption {
+                pendingPause = shouldResume ? nil : .user
+                return [.publish]
+            }
             guard phase == .paused(.interruption) else { return [] }
             guard shouldResume else {
                 phase = .paused(.user)
@@ -172,13 +205,25 @@ public struct ListenRules: Sendable, Equatable {
             return handle(.play)
 
         case .routeLost, .pageAudioBegan:
-            guard phase == .playing else {
+            // A page's sound has the session now: Listen lets go of it, and takes it again on Play.
+            let release: [Command] = event == .pageAudioBegan && holdsSession ? [.releaseSession] : []
+            if event == .pageAudioBegan { holdsSession = false }
+            switch phase {
+            case .playing:
+                phase = .paused(.user)
+                return [.silence] + release + [.publish]
+            case .preparing:
+                pendingPause = .user
+                return [.publish]
+            case .paused(.interruption):
                 // A pause the system made becomes the user's: it never resumes by itself now.
-                if phase == .paused(.interruption) { phase = .paused(.user); return [.publish] }
+                phase = .paused(.user)
+                return release + [.publish]
+            case .paused(.user):
+                return release.isEmpty ? [] : release + [.publish]
+            case .idle:
                 return []
             }
-            phase = .paused(.user)
-            return [.silence, .publish]
 
         case .failed, .stop:
             return phase == .idle ? [] : end()
@@ -198,6 +243,7 @@ public struct ListenRules: Sendable, Equatable {
         script = nil
         index = 0
         holdsSession = false
+        pendingPause = nil
         return hadSession ? [.silence, .deactivateSession, .clearNowPlaying, .publish] : [.silence, .publish]
     }
 }

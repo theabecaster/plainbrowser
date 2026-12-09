@@ -35,10 +35,15 @@ import MediaPlayer
     func clear() {
         #if os(iOS)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-        for (command, target) in targets {
-            command.removeTarget(target)
-            command.isEnabled = false
-        }
+        for (command, _) in targets { command.isEnabled = false }
+        release()
+        #endif
+    }
+
+    func release() {
+        #if os(iOS)
+        // Only Listen's own targets go; whether a command is on is left to whoever plays now.
+        for (command, target) in targets { command.removeTarget(target) }
         targets = []
         isConnected = false
         #endif
@@ -49,14 +54,15 @@ import MediaPlayer
         guard !isConnected else { return }
         isConnected = true
         let center = MPRemoteCommandCenter.shared()
-        func on(_ command: MPRemoteCommand, _ answer: @escaping @MainActor (MPRemoteCommandEvent) -> ListenRemoteCommand?) {
+        func on(_ command: MPRemoteCommand, _ answer: @escaping @Sendable (MPRemoteCommandEvent) -> ListenRemoteCommand?) {
             command.isEnabled = true
+            // MediaPlayer calls handlers on the main thread, but does not promise it: the command
+            // is read where it arrives and carried to the main actor.
             let target = command.addTarget { [weak self] event in
-                MainActor.assumeIsolated {
-                    guard let self, let command = answer(event) else { return .commandFailed }
-                    self.onCommand?(command)
-                    return .success
-                }
+                guard let command = answer(event) else { return .commandFailed }
+                let send = { @MainActor @Sendable in self?.onCommand?(command) }
+                if Thread.isMainThread { MainActor.assumeIsolated { send() } } else { DispatchQueue.main.async { MainActor.assumeIsolated { send() } } }
+                return .success
             }
             targets.append((command, target))
         }

@@ -68,6 +68,8 @@ extension BrowserViewController {
     /// The pill's glyph shows at once; the text is read and cut off the main thread.
     func startListening() {
         guard let tab = currentTab, let page = session.pool.webView(for: tab), let url = pageAddress else { return }
+        // The reader's article when it is open: it may be a saved copy over a page that failed.
+        let readerPage = isShowingReader ? engineUI.reader.webView : nil
         // A page Screen Time covers has no text to give.
         guard pageContentIsReadable(tab) else { return Haptic.nothingThere.play() }
         let title = tab.title.isEmpty ? BrowseForMe.siteName(url) : tab.title
@@ -76,11 +78,13 @@ extension BrowserViewController {
         let listened = ListenPlayer.Page(
             tabID: tab.id, url: url, title: title, site: url.host().map(Self.siteName), isPrivate: tab.isPrivate
         )
-        ListenPlayer.shared.start(listened, pageLanguage: language) { [weak self, weak page, weak tab] in
+        ListenPlayer.shared.start(listened, pageLanguage: language) { [weak self, weak page, weak readerPage, weak tab] in
             // Weak: a page closed meanwhile has no text to give.
-            guard let page, let tab, self?.pageContentIsReadable(tab) == true,
-                  let text = try? await ReaderExtractor.text(in: page, limit: FixedChoices.listenMaxPageText)
-            else { return nil }
+            guard let page, let tab, self?.pageContentIsReadable(tab) == true else { return nil }
+            var text: ReaderText?
+            if let readerPage { text = try? await ReaderExtractor.text(in: readerPage, limit: FixedChoices.listenMaxPageText) }
+            if text == nil { text = try? await ReaderExtractor.text(in: page, limit: FixedChoices.listenMaxPageText) }
+            guard let text else { return nil }
             return ListenPlayer.Text(title: text.title, text: text.text, language: text.lang)
         }
         watchListenedTab(tab, url: url)
@@ -100,8 +104,9 @@ extension BrowserViewController {
 
     private func trackListenedAddress(_ watch: Int) {
         guard listenUI.watch == watch, let tab = listenUI.tab else { return }
-        let address = withObservationTracking { tab.url } onChange: {
-            Task { @MainActor [weak self] in self?.trackListenedAddress(watch) }
+        // Weak here, not only in the task: the tab keeps this closure until its address changes.
+        let address = withObservationTracking { tab.url } onChange: { [weak self] in
+            Task { @MainActor in self?.trackListenedAddress(watch) }
         }
         guard !Self.isSamePage(address, listenUI.url) else { return }
         forgetListenedTab()
@@ -196,9 +201,11 @@ extension BrowserViewController {
         }
         forward.accessibilityLabel = String(localized: "Forward a Paragraph")
         forward.accessibilityIdentifier = "listen.forward"
-        let controls = UIMenu(
-            title: player.page?.title ?? "", options: [.displayInline, .displayAsPalette], children: [back, toggle, forward]
-        )
+        // A private page is "Private Page" here as on the lock screen: the glyph shows in every
+        // window, regular ones and a locked private list's too.
+        // The page sheet is the page's own: its row already says "Listen to Page" over it.
+        let title = staysOpen ? player.page.map { $0.isPrivate ? FixedChoices.listenPrivateTitle : $0.title } ?? "" : ""
+        let controls = UIMenu(title: title, options: [.displayInline, .displayAsPalette], children: [back, toggle, forward])
         let speeds = FixedChoices.listenSpeeds.map { speed in
             let action = UIAction(title: Self.speedLabel(speed), state: speed == player.speed ? .on : .off) { _ in
                 player.setSpeed(speed, from: source)

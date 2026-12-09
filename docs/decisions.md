@@ -14301,8 +14301,18 @@ the owner chose not to be the test.
   navigation Plain or a redirect starts in it (`PostViewRules.Navigation.isFromOutside`), so a
   share link's hop to the post is covered too. All eight platforms.
 - **Inside, unchanged:** a link in a chat or a comment, a card, a link tapped on a page, a typed
-  or pasted address. A link the user taps on the page an outside link opened is inside again;
-  so is anything after the user navigates in that tab (an address, Back, Forward).
+  or pasted address, a link dragged into the tab strip or sidebar (the person puts it there by
+  hand, as a paste). A link the user really taps on the page an outside link opened is inside
+  again (a touch on the page within the tap window: a script's `click()` does not count); so is
+  anything after the user navigates in that tab (an address, Back, Forward). A certificate
+  question's retry keeps the mark.
+- **Errs toward the page:** what the outside page does by itself (a script's redirect or
+  click, a button whose script sets the address) stays "outside", and so does a
+  `plainbrowser://open` link met on a page or in a chat, which takes the outside path. Each
+  shows the real page where Post View might have shown: the safe side of the rule.
+- **Not covered by a test:** the mark's travel through the held-for-app path, a redirecting
+  share link, a private window and a cold launch are read from the code (Codex round 3), not
+  exercised; the UI test covers a warm arrival through Plain's link scheme.
 - **Nothing is lost that was offered:** no page offers Post View by hand (there is no "Show
   Post"), so the post's page is simply the page. An offer in the pill, as Reader's, is the way
   to bring it back for outside links (docs/feedback.md, Open).

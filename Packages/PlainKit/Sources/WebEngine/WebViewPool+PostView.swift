@@ -39,8 +39,14 @@ extension WebViewPool {
             return action.navigationType == .other
         }()
         if isHop { return }
-        // A link the user taps in the page an outside link opened is met inside Plain.
-        if action.navigationType == .linkActivated { slot.tab?.arrivedFromOutside = false }
+        // A link the user taps in the page an outside link opened is met inside Plain. A real
+        // tap only: WebKit calls a script's `click()` a link activation too, and a page an
+        // outside link opened must not click its way into Post View.
+        if let tab = slot.tab, tab.arrivedFromOutside,
+           action.navigationType == .linkActivated || action.navigationType == .formSubmitted,
+           isTapped(tab, isLinkActivation: true) {
+            tab.arrivedFromOutside = false
+        }
         guard let link = SocialLink(url), FixedChoices.postFramePlatforms.contains(link.platform) else {
             slot.postView.pending = nil
             return
@@ -54,9 +60,9 @@ extension WebViewPool {
             // chat), which made such a post look like a tap inside its own site.
             isFormSubmission: isForm, isRestoring: slot.isRestoring, from: webView.backForwardList.currentItem?.url,
             websiteWanted: slot.tab?.postViewWebsiteWanted ?? [],
-            // The load Plain started for a link from outside, and its redirects; a tap in the
-            // page it shows is a link met inside Plain again.
-            isFromOutside: slot.tab?.arrivedFromOutside == true && action.navigationType == .other
+            // The load Plain started for a link from outside, its redirects and whatever the
+            // page it shows does by itself; a real tap in that page is a link met inside Plain.
+            isFromOutside: slot.tab?.arrivedFromOutside == true
         ), action.mainFrameNavigation)
     }
 

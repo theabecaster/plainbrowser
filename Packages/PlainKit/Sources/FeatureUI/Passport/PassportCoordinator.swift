@@ -236,6 +236,14 @@ public final class PassportCoordinator {
 
     /// Opens Add Friends as the sheet's first screen (review M27). Signed out, the sign-up comes
     /// first and Add Friends after it; while this phone sets up, Add Friends says so itself.
+    /// Start Fresh from outside the Passport: its home, whatever screen the Passport was on, with
+    /// the confirmation up.
+    public func askStartFresh() {
+        root = .home
+        path = []
+        home.askStartFresh()
+    }
+
     public func open(_ route: PassportRoute) {
         guard service.account.account?.handle != nil else {
             pendingRoute = route

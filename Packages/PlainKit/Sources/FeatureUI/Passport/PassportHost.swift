@@ -291,8 +291,10 @@ public final class PassportHost {
     /// `nearby-looking`, `nearby-found`, `nearby-denied`, `nearby-off`, `nearby-offline`, and
     /// Delete Account's fresh sign-in: `delete-email` (code 123456), `delete-review` (an App
     /// Review account: no email, its fixed code 731942), `delete-apple`, `delete-slow` (every call
-    /// takes 5 s), `delete-offline` (the code can't be sent).
+    /// takes 5 s), `delete-offline` (the code can't be sent). `setup-list`: a phone without the
+    /// account key, installed but not shown, for the Messages list's Start Fresh to open.
     public static let debugArgument = "-PlainPassport"
+    public static let listDebugScenario = "setup-list"
 
     public static var debugScenario: String? {
         let arguments = ProcessInfo.processInfo.arguments
@@ -347,6 +349,8 @@ public final class PassportHost {
             nearby = Self.debugNearby(name == "add-live" ? "nearby-found" : name.hasPrefix("nearby-") ? name : "nearby-ask")
             TestIsolation.defaults.removeObject(forKey: AddFriendsModel.nearbyOffKey)
         }
+        // The Messages list opens it (its Start Fresh).
+        if name == Self.listDebugScenario { return }
         guard let coordinator = present() else { return }
         // The request menu's items, as the engine's Passport has them (they open nothing here).
         coordinator.onReportRequest = { _ in }

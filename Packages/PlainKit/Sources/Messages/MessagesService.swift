@@ -203,7 +203,7 @@ public final class MessagesService {
     /// reauthenticate, then call again.
     public func replaceAccountKey() async throws { try await backend.replaceAccountKey() }
 
-    /// Keep Waiting: setup waits for the account key from iCloud Keychain once more.
+    /// Try Again: setup runs once more.
     public func retrySetup() { Task { await backend.retrySetup() } }
 
     // MARK: Use Another Device (key-recovery-design §4)

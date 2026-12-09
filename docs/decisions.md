@@ -14939,3 +14939,47 @@ in the root list; history, bookmarks and downloads are never in Settings.
   the last message of someone's run in a group, with their face and the seen faces, and reads
   the face's color from the screen under the menu and after it; a direct conversation's two
   sides land in rows that look as they did. It fails on dev's code.
+
+## A new device without the account key: the ask, Start Fresh, and a phone that keeps looking (2026-12-09, new-device-keys lane)
+
+The owner signed in to an existing account on a phone whose iCloud Keychain does not hold the
+account's key, and read the phone as stuck: "it seemed kind of stuck; this whole experience needs
+to be improved, I think it'll be a common use case". The way out existed (Set Up on This iPhone)
+but showed after a minute's spinner, again at every return to Plain, three taps deep in the
+Passport, and Site Comments had a sentence with nothing to tap. Research, the flow, the threat
+model and the later steps: `docs/research/new-device-keys.md`. This replaces the wait and the
+wording of "A phone without the account key waits, then asks" (2026-12-05); the replacement
+itself, its re-authentication and the trust policy are unchanged.
+
+- **Ten seconds, then the ask; the phone keeps looking.** `messagesAccountKeyWait` 60 → 10. After
+  it the phone asks and goes on polling the Keychain every 2 s while Plain is in front; a key
+  that comes late finishes setup with no tap. Rejected: a longer spinner (it hides the action
+  and cannot tell a slow key from none); the action at once (it would flash at a person whose
+  key lands a moment after sign-in).
+- **The ask stays.** `StoredSession.keyAsked` keeps it across returns and launches: no spinner
+  takes the choice away again. A new sign-in starts over.
+- **One action, one name, everywhere: Start Fresh.** A filled button on the Passport (above the
+  card, so never under the fold) and on the empty Messages list; a text button in the intro's
+  step; in Site Comments the composer's place holds "Finish Setting Up to Comment", which opens
+  the Passport. From the list, the Passport opens with the confirmation up. The Passport runs
+  it, since it owns the re-authentication. Check Again is gone: the phone is already checking.
+  "Set Up on This iPhone" said what the phone does, not what the person gets or gives up.
+- **One honest line before it runs:** "This iPhone won't get your earlier messages. Your other
+  devices are signed out of Messages. Friends see that your key changed." True on a new phone
+  and on a returning one. What it leaves out (pins, verified marks, the same-Apple-ID case) is
+  in the research doc, §3.3.
+- **A ready phone never replaces.** `runEnrollment` returns when the phone became ready while a
+  Start Fresh waited its turn (the key came during the confirmation); before, it enrolled a
+  second device under a bound session and left the session naming a device the server refused.
+- **Setup retries by itself** every 10 s (`messagesEnrollRetryDelay`) when the server could not
+  be reached, while Plain is in front. Before, "Setting up Messages" sat until the next return.
+- **Plain Team greets per account key**, and in review mode takes a new key by itself for
+  `@plain.review` only. A second reviewer who starts fresh gets an empty chat and the hello.
+- **Left for later, in order:** comments with the session alone, the replacement ending every
+  other session, and 3 replacements a day (server, step 1b); Use My Other Device, a QR scan that
+  moves the key sealed (step 2); the share extension's line and Start Fresh at the device cap
+  (step 3).
+- **Accepted limits, said in the research doc:** a person on the same Apple ID who starts fresh
+  before iCloud Keychain delivers loses the account's synced history; two Apple IDs cannot share
+  one account until step 2; a friend who never verified moves to the new key with the quiet row
+  only (owner, 2026-12-06).

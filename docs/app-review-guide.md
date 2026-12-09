@@ -377,11 +377,12 @@ or install again (step 4), which also restarts it. Logs: `ssh <mac2> 'sh -s -- -
    tighter, a neutral line for everyone ("Enter the 6-digit code.") would do it, never a special
    case for one address.
 9. **A second reviewer on another Apple Account.** The first reviewer's phone made the account's
-   Messages key, which sits in their iCloud Keychain. A second reviewer's phone waits 60 seconds,
-   then asks "Your Messages key hasn't arrived…" with Set Up on This iPhone, which replaces the
-   key (protocol §6). The notes tell them to tap it. Not tested: Plain Team answering after
-   the key change (the bot accepts an unverified friend's new key, as the app does, but no test
-   covers it). Recommendations: run the reset before each submission; test a key replacement
+   Messages key, which sits in their iCloud Keychain. A second reviewer's phone waits 10 seconds,
+   then shows "Looking for your messages" with Start Fresh, which replaces the key (protocol §6;
+   docs/research/new-device-keys.md). The notes tell them to tap it: "If Messages says 'Looking
+   for your messages', tap Start Fresh." Plain Team takes the review account's new key by itself
+   and says hello again under each new key (`tools/plain-friends`, `reviewTick`). Not tested end
+   to end: that hello after a key change on the dev server (`PLAIN_FRIENDS_REVIEW_E2E`). Recommendations: run the reset before each submission; test a key replacement
    against the bot on the dev server once; if a rejection names it, add a second review account.
 
 ## Sources

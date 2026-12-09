@@ -58,6 +58,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   plays the lift's haptic and crossfades under Reduce Motion; Plain adds nothing to those. The
   menu's items and order did not change (docs/state-rules.md). docs/decisions.md, "A held
   message lifts by itself".
+
+- **Signing in on another phone read as stuck (owner, 2026-12-09: "I must be able to log in
+  from another device like this and the keys thing needs to fix itself… we can't release like
+  this"; later "it seemed kind of stuck; this whole experience needs to be improved"):** step 1
+  built on branch `new-device-keys`, for the next TestFlight once merged. Ten seconds, then
+  "Looking for your messages" with one button, Start Fresh, on the Passport, the Messages list
+  and the intro, and a way to it from Site Comments; the phone keeps looking for the key and
+  finishes by itself if it comes. Still open: letting another device in with a scan (step 2),
+  comments before setup is finished (step 1b). docs/research/new-device-keys.md; decision "A new
+  device without the account key".
 - **Open Copied Link has a cut piece of a circle at its right end (owner, 2026-12-09, Duo outer
   screen, "still"):** built on branch `copied-link-row`, for the next TestFlight once merged. It
   was the system Paste button, shown when another app copied the link: the row sized its slot

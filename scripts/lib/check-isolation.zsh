@@ -129,7 +129,8 @@ typeset -A allowed=(
   # Messages' notifications: the permission prompt, the badge, delivered rows and the device token
   # only through MessagesNotifications (which does nothing in an isolated run) and the Notification
   # Service Extension's presenter (which no test launches, and which donates nothing in one).
-  'UNUserNotificationCenter\.current\(\)' 'Messages/Notifications/MessagesNotifications.swift|Messages/Notifications/NotificationPresenter.swift|FeatureUI/MessagesSafety/SafetyViews.swift|FeatureUI/Passport/PassportCoordinator.swift'
+  # Countdowns' Live Activities read the preview setting only outside an isolated run.
+  'UNUserNotificationCenter\.current\(\)' 'Messages/Notifications/MessagesNotifications.swift|Messages/Notifications/NotificationPresenter.swift|FeatureUI/MessagesSafety/SafetyViews.swift|FeatureUI/Passport/PassportCoordinator.swift|Plain/CountdownActivities.swift'
   'registerForRemoteNotifications\(' 'Plain/MessagesPushWiring.swift|FeatureUI/Passport/PassportCoordinator.swift'
   # Profiles: each profile's website data store, and its history database, through the isolated run.
   'WKWebsiteDataStore\(forIdentifier|WKWebsiteDataStore\.remove\(forIdentifier|DataStoreIdentifiers' 'WebEngine/AppWebsiteData.swift'
@@ -153,7 +154,7 @@ for file in Packages/PlainKit/Sources/SystemSync/SpotlightIndex.swift Packages/P
     Packages/PlainKit/Sources/CloudSync/CloudKitSync.swift Packages/PlainKit/Sources/MessagesCore/Keychain.swift \
     Packages/PlainKit/Sources/Messages/Notifications/MessagesSharedEnvironment.swift \
     Packages/PlainKit/Sources/Messages/Notifications/MessagesNotifications.swift \
-    Packages/PlainKit/Sources/Messages/Notifications/NotificationPresenter.swift; do
+    Packages/PlainKit/Sources/Messages/Notifications/NotificationPresenter.swift Plain/CountdownActivities.swift; do
   [[ -f $file ]] || continue
   code_grep 'TestIsolation\.isActive' $file | grep -q . \
     || problems+="$file reaches the system without checking TestIsolation.isActive"

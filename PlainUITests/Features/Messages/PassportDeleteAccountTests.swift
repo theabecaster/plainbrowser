@@ -1,7 +1,8 @@
 import XCTest
 
-/// Delete Account on the signed-in Passport, never in a menu (App Store 5.1.1(v)). It asks first
-/// with the sentence that names the loss, then the fresh sign-in the account's kind needs. Every step
+/// Delete Account on the signed-in Passport (owner, 2026-12-09): a quiet red text button, last on
+/// the screen and set apart from Sign Out, never in a menu (App Store 5.1.1(v)). It asks first with
+/// the sentence that names the loss, then the fresh sign-in the account's kind needs. Every step
 /// has a way out: the code alert's Cancel and Delete Account always work (they were dead while
 /// the row was disabled, release blocker 2026-12-09), and a slow or failed step leaves the screen
 /// usable. Scenes: `-PlainPassport delete-*` (`PassportHost.startDebug`).
@@ -70,7 +71,7 @@ final class PassportDeleteAccountTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["passportContinueWithApple"].firstMatch.waitFor(timeout: 10), why)
     }
 
-    func testDeleteAccountIsOnTheScreenAndAsksFirst() {
+    func testDeleteAccountIsLastApartAndAsksFirst() {
         let app = launch("home")
         let delete = app.buttons["passportDelete"]
         let signOut = app.buttons["passportSignOut"]
@@ -79,6 +80,10 @@ final class PassportDeleteAccountTests: XCTestCase {
         XCTAssertEqual(delete.label, "Delete Account")
         XCTAssertGreaterThanOrEqual(delete.frame.height, 44, "Delete Account's target is under 44 pt")
         XCTAssertTrue(signOut.exists)
+        // Apart from Sign Out, so a tap meant for one never lands on the other.
+        XCTAssertGreaterThanOrEqual(delete.frame.minY - signOut.frame.maxY, 24, "Delete Account sits against Sign Out")
+        // Its target is the words and a margin, never the screen's width.
+        XCTAssertLessThan(delete.frame.width, app.windows.firstMatch.frame.width * 0.8, "Delete Account's target spans the screen")
 
         delete.tap()
         let message = app.staticTexts[Self.loss].firstMatch

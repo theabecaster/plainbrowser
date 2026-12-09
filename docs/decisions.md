@@ -14321,3 +14321,31 @@ nothing."
   `-PlainPassport delete-*` scenes: an email account, App Review's (no email, its fixed code),
   Sign in with Apple, a slow network, offline (`PassportDeleteAccountTests`).
 
+## Delete Account as quiet red words (2026-12-09, delete-account-style lane)
+
+Owner, 2026-12-09, on the Passport: "see if there's a more elegant way, maybe Delete Account
+becomes a text-only button… the text can be red to keep the same overall idea portrayed in a
+better style; don't change the rest of the buttons."
+
+- **Was:** a second row in Sign Out's card, red text in a white row with a hairline between them,
+  so the two read as one pair and sat a row's height apart.
+- **Now:** Sign Out keeps its card, alone. Delete Account is red words in the body's regular
+  weight under it, with no fill, border or card (`QuietDestructiveButtonStyle`), the last thing
+  on the screen. A rule for the rest of the app: docs/ui-reference.md, "Quiet destructive actions".
+- **Centered, not leading.** Leading words under the last card sit where a section's footer sits
+  and read as a note, not a button; centered they read as the screen's closing action. The
+  screen's own objects (the card, the scan row) are centered, and the banned Passport's Delete
+  Account is already centered red words.
+- **Apart, so it is never hit by mistake:** the gap between sections plus 24 pt above the words
+  (at least 24 pt between Sign Out's row and the target, checked by `PassportDeleteAccountTests`),
+  and a target of the words plus 16 pt each side, at least 44 pt tall, never the full width, so a
+  tap beside it does nothing. A press dims the words on `Motion.quick`, as the sheet header's
+  controls do.
+- **Still findable:** never in a menu or behind a disclosure; App Store 5.1.1(v) asks for account
+  deletion in the app. It is one scroll below Sign Out wherever Sign Out is.
+- **Unchanged:** the confirmation ("Your Passport, username and messages are deleted. Friends keep
+  their copies." with Delete Account), the code alert and fresh sign-in ("Delete Account: the code
+  step could not be answered", above), the identifier
+  `passportDelete`, the progress (now beside the words, so they never move) and the failure line
+  (now under the words, centered). Sign Out and every other control are as they were. The banned
+  Passport's buttons are untouched.

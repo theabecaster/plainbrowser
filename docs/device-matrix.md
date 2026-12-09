@@ -7,7 +7,8 @@ machine allows. See steps 2, 3 and 6 of "The loop" in `docs/workflow.md`; the wi
 
 ## What Plain supports
 
-The deployment target is iOS 27.2. Apple's list of iPhones that run it (support.apple.com, "iPhone
+The deployment target is iOS 27.0 (no 27.0 simulator runtime is installed on the test Macs, so
+the rows below run on 27.2). Apple's list of iPhones that run it (support.apple.com, "iPhone
 models compatible with iOS 27", read 2026-11-27): iPhone 11, 11 Pro, 11 Pro Max; 12 mini, 12, 12
 Pro, 12 Pro Max; 13 mini, 13, 13 Pro, 13 Pro Max; 14, 14 Plus, 14 Pro, 14 Pro Max; 15, 15 Plus, 15
 Pro, 15 Pro Max; 16, 16 Plus, 16 Pro, 16 Pro Max, 16e; 17, 17 Pro, 17 Pro Max, 17e; iPhone Air;

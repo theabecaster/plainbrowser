@@ -200,7 +200,7 @@ Set in App Store Connect when the build is chosen. The review accounts and why t
 | Notes | Below (about 3,000 bytes of 4,000, with the code pasted) |
 
 ```
-Plain is a web browser for iPhone and iPad (iOS 27.2 or later), free, with no purchases or ads. Browsing needs no account. Messages (end-to-end encrypted chat) and posting Site Comments need a free account: please use the demo account.
+Plain is a web browser for iPhone and iPad (iOS 27.0 or later), free, with no purchases or ads. Browsing needs no account. Messages (end-to-end encrypted chat) and posting Site Comments need a free account: please use the demo account.
 
 SIGN IN (no email is sent)
 1. Tap Messages (two speech bubbles) in the address bar. It is there on every screen.

@@ -61,7 +61,7 @@ Other budgets, not yet in the gate:
 | Storage | SQLite + FTS5 through PlainSQLite, Plain's own layer (GRDB 7 until 2026-12; see docs/decisions.md) | Full-text omnibox search, async off-main writes, Sendable. SwiftData has no full-text search and degrades past ~100k rows. |
 | Concurrency | Swift 6, default MainActor in UI modules only; storage/core nonisolated, `@concurrent` for heavy work | Keeps database work off the main thread. |
 | Project | XcodeGen spec + one local SPM package with many targets | Agent-friendly, fast incremental builds, no `.pbxproj` merge pain (same as Rex DUO). |
-| Deployment target | iOS 27.2 | Duo APIs start at 27.1, but `UIView.LayoutRegion.bar(onEdge:)` needs 27.2. Duo runs 27.3. |
+| Deployment target | iOS 27.0 | The Duo APIs (27.1) sit behind `#available`; 27.1 shipped for the Duo only, so 27.0 phones never fold (docs/decisions.md, 2026-12-09). Duo runs 27.3. |
 
 Dependencies (whole list):
 - mozilla/readability.js (Apache-2.0), bundled as a resource.

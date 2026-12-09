@@ -279,6 +279,8 @@ Each entry: what was chosen, and why. Newest last.
 
 ## Deployment target iOS 27.2 (2026-11-26)
 
+Superseded by "Deployment target iOS 27.0 (2026-12-09)".
+
 - **Chosen:** iOS 27.2, up from 27.1, because `UIView.LayoutRegion.bar(onEdge:)` (Duo vertical bar layout) needs 27.2.
 
 ## Reader: Mozilla Readability 0.6.0, own content world, no reader settings (2026-11-26)
@@ -13427,3 +13429,25 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; wording and motion: doc
 - **Left out on purpose:** a per-message exception inside a Hide Media chat (turn it off, then
   Hide what matters); covering one shown message alone (Hide Again covers all, in one place); an
   intro or tip (owner: "no update intro needed").
+
+## Deployment target iOS 27.0 (2026-12-09)
+
+- **Chosen:** iOS 27.0 for the app, its three extensions, the tests and PlainKit (`project.yml`,
+  `Package.swift`), down from 27.2, so iPhones still on 27.0 can install Plain (owner, a TestFlight
+  tester on 27.0).
+- **Why it is safe:** the 27.2 reason is gone (`UIView.LayoutRegion.bar(onEdge:)` is no longer
+  used), and Plain uses no other 27.2 API. Every API newer than 27.0 is a foldable one from 27.1:
+  the vertical bar (`verticalBarEdge`, `preferredVerticalBarBehavior`, bar item `axisBehavior`),
+  `reservedRegions` (fold and occlusions), `UIHingeInteraction` and `UIArrangementViewController`.
+  Apple shipped 27.1 for the iPhone Duo only; every other iPhone went from 27.0 to 27.2, and the
+  Duo shipped on 27.1. So a phone on 27.0 never folds and has no vertical bar.
+- **How:** `DesignSystem/FoldTraits.swift` reads the fold, the occlusions and the bar's edge as
+  plain values (`foldRegion`, `occlusionRegions`, `verticalBarSide`): UIKit's own answer on 27.1
+  and later, "none" on 27.0, which is what UIKit reports on 27.2 for a phone that doesn't fold.
+  The rest sits behind `#available(iOS 27.1, *)`; the partly folded split falls back to halves
+  side by side on 27.0 (never reached: no fold is reported there). On 27.2 nothing changes.
+- **Not checked on 27.0:** the test Macs have only the 27.2 runtimes (and the Duo's 27.2); runtimes
+  are not downloaded for this. The app compiles for 27.0 with no availability errors (simulator
+  and device), and the package tests pass on 27.2. WebKit and FoundationModels APIs Plain uses are
+  all 27.0 or older. Web pages on a 27.0 phone get that release's WebKit (Safari 27.0's engine).
+- **What 27.0 users lose:** nothing Plain has: every 27.1 feature is the Duo's.

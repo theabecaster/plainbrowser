@@ -1,6 +1,6 @@
 # Plain
 
-Plain is an iOS web browser built for speed and feel. It has a UIKit shell, uses `WKWebView`, and is designed for iPhone Duo first while working on every iPhone. Swift 6, iOS 27.2+.
+Plain is an iOS web browser built for speed and feel. It has a UIKit shell, uses `WKWebView`, and is designed for iPhone Duo first while working on every iPhone. Swift 6, iOS 27.0+.
 
 ## Layout
 

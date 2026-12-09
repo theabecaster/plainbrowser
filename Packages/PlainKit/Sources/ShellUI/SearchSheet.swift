@@ -972,7 +972,7 @@ final class SuggestionRow: UIControl {
             // Another app's link: the system Paste button opens it with no alert. A tap on the
             // row reads it too, after the system asks. Isolated runs copy to a private
             // pasteboard, which the Paste button can't read.
-            if url == nil, !TestIsolation.isActive || Self.showsPasteInIsolatedRuns { kind = .paste }
+            if url == nil, !TestIsolation.isActive || CopiedLinkWatcher.fixtureForeignLink { kind = .paste }
         case .closed(let batch, let url, let closedTitle, let count):
             let name = closedTitle.flatMap { $0.isEmpty ? nil : $0 } ?? url.map(Self.displayAddress) ?? String(localized: "Closed Tab")
             var secondLine = url.map(Self.displayAddress)
@@ -1051,7 +1051,10 @@ final class SuggestionRow: UIControl {
             control.translatesAutoresizingMaskIntoConstraints = false
             // The button keeps its whole size; the title truncates beside it.
             control.setContentCompressionResistancePriority(.required, for: .horizontal)
-            control.setContentHuggingPriority(.required, for: .horizontal)
+            control.setContentHuggingPriority(.required - 1, for: .horizontal)
+            // An isolated run (the captures' fixture) draws it but never lets it read the
+            // general pasteboard.
+            control.isUserInteractionEnabled = !TestIsolation.isActive
             // At the accessibility sizes the button stops growing (130 pt wide at AX3 left the
             // title "Open Co…"); the title keeps the room, and a tap on it opens the link too.
             control.maximumContentSizeCategory = .extraExtraExtraLarge
@@ -1083,6 +1086,8 @@ final class SuggestionRow: UIControl {
 
     /// The Paste button's link: a URL, or text that is one web address.
     override func paste(itemProviders: [NSItemProvider]) {
+        // An isolated run never takes what is on the general pasteboard.
+        guard !TestIsolation.isActive else { return }
         // The field this Paste was for: a result that comes back after it closed is dropped.
         let session = sessionProvider()
         let deliver: @Sendable (URL?) -> Void = { [weak self] url in
@@ -1118,15 +1123,6 @@ final class SuggestionRow: UIControl {
         if let port = url.port { host += ":\(port)" }
         let path = url.path()
         return path.isEmpty || path == "/" ? host : host + path
-    }
-
-    /// `-PlainFixtureForeignLink` (Debug captures): the Paste button shows in an isolated run too.
-    private static var showsPasteInIsolatedRuns: Bool {
-        #if DEBUG
-        CopiedLinkWatcher.fixtureForeignLink
-        #else
-        false
-        #endif
     }
 
     /// The Paste button while it shows, and the text column, for the geometry tests.

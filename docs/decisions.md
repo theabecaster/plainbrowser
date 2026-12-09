@@ -14306,6 +14306,8 @@ before and after contact sheets, counts.md).
 - **Tests:** `CopiedLinkRowTests` stands in for the system's late size and checks the button is
   whole, inside its slot and the row, and clear of the text, at five row widths and four sizes,
   and that a reused row gives the slot back. `FocusCaptureTests.testCaptureCopiedLink` captures
-  the row (alone, first above recents, over a page, typing, a long known link) with the Debug-only
-  `-PlainFixtureForeignLink`, which shows the Paste button in isolated runs, and checks the pixels
-  of both of the capsule's ends against the paper.
+  the row (alone, first above recents, over a page, typing, a long known link) with
+  `-PlainFixtureForeignLink` (Debug builds in the simulator only), which shows the Paste button in
+  isolated runs, and checks the pixels of both of the capsule's ends against the paper. There the
+  button is drawn but takes no touch, and an isolated run refuses any paste, so a test never reads
+  the general pasteboard.

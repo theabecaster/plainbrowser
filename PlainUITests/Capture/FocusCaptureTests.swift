@@ -120,7 +120,11 @@ final class FocusCaptureTests: XCTestCase {
             // The frame says nothing of a clip: the pixels do. The capsule's left cap is drawn
             // (it differs from the row's paper just left of the button), as its right cap is.
             let frame = paste.frame
-            let shot = XCUIScreen.main.screenshot().image
+            // The screen that shows the app (the Duo's other screen is dark): the brightest paper.
+            let shot = XCUIScreen.screens.map { $0.screenshot().image }.max { a, b in
+                color(a, CGPoint(x: frame.minX - 3, y: frame.midY)).reduce(0, +)
+                    < color(b, CGPoint(x: frame.minX - 3, y: frame.midY)).reduce(0, +)
+            } ?? XCUIScreen.main.screenshot().image
             let paper = color(shot, CGPoint(x: frame.minX - 3, y: frame.midY))
             // 4 pt inside each end, on the capsule's middle line: its fill, clear of the label.
             let leftCap = color(shot, CGPoint(x: frame.minX + 4, y: frame.midY))

@@ -55,6 +55,17 @@ final class PassportDeleteAccountTests: XCTestCase {
         button.tap()
     }
 
+    /// Taps the alert's Cancel until the alert has gone (a tap as it arrives can miss), and
+    /// says whether it went.
+    private func cancel(_ alert: XCUIElement) -> Bool {
+        let button = alert.buttons["Cancel"]
+        for _ in 0..<3 where alert.exists {
+            if button.waitFor(timeout: 2), button.isHittable { button.tap() }
+            if alert.waitForNonExistence(timeout: 3) { return true }
+        }
+        return !alert.exists
+    }
+
     private func assertSignedOut(_ app: XCUIApplication, _ why: String) {
         XCTAssertTrue(app.descendants(matching: .any)["passportContinueWithApple"].firstMatch.waitFor(timeout: 10), why)
     }
@@ -90,10 +101,8 @@ final class PassportDeleteAccountTests: XCTestCase {
         let alert = codeAlert(app)
         XCTAssertTrue(alert.textFields.firstMatch.isEnabled, "the code field is disabled")
         XCTAssertTrue(alert.buttons["Delete Account"].isEnabled, "the code alert's Delete Account is disabled")
-        let cancel = alert.buttons["Cancel"]
-        XCTAssertTrue(cancel.isEnabled, "the code alert's Cancel is disabled")
-        cancel.tap()
-        XCTAssertTrue(alert.waitForNonExistence(timeout: 5), "Cancel did not close the code alert")
+        XCTAssertTrue(alert.buttons["Cancel"].isEnabled, "the code alert's Cancel is disabled")
+        XCTAssertTrue(cancel(alert), "Cancel did not close the code alert")
         let delete = app.buttons["passportDelete"]
         XCTAssertTrue(delete.waitFor(timeout: 3))
         XCTAssertTrue(delete.isEnabled, "Delete Account stayed disabled after Cancel")
@@ -134,8 +143,7 @@ final class PassportDeleteAccountTests: XCTestCase {
         confirmDelete(app)
         // Every call takes 3 s: Cancel at the code once it comes.
         let alert = codeAlert(app, timeout: 15)
-        alert.buttons["Cancel"].tap()
-        XCTAssertTrue(alert.waitForNonExistence(timeout: 5), "Cancel did not close the code alert")
+        XCTAssertTrue(cancel(alert), "Cancel did not close the code alert")
         XCTAssertTrue(app.buttons["passportDelete"].isEnabled)
         // Again, and close the Passport while the code is on its way.
         confirmDelete(app)
@@ -150,8 +158,13 @@ final class PassportDeleteAccountTests: XCTestCase {
     func testOfflineSaysSoAndStaysUsable() {
         let app = launch("delete-offline")
         confirmDelete(app)
+        // The line is under Delete Account, at the foot of the list.
         let line = app.descendants(matching: .any)["passportLeaveLine"].firstMatch
-        XCTAssertTrue(line.waitFor(timeout: 8), "no line after the code could not be sent")
+        for _ in 0..<8 where !line.exists {
+            app.swipeUp()
+            _ = line.waitFor(timeout: 1)
+        }
+        XCTAssertTrue(line.exists, "no line after the code could not be sent")
         let delete = app.buttons["passportDelete"]
         XCTAssertTrue(delete.isEnabled, "Delete Account stayed disabled after a failure")
         confirmDelete(app)

@@ -386,6 +386,14 @@ Every text field's Return says what it does and does it, as iOS users expect:
 - Lists of pages with a time (History, Archived Tabs) put the time under the title from the
   first accessibility size, where beside it the title was cut to a word.
 - Text inside fixed-height chrome (the address pill) stops growing at the largest non-accessibility size, as Safari's field does; everything else grows The page sheet's grids of captioned cells (address row, tiles, chips, zoom) keep the default size, as a tab bar's items do, and show large on a long press. A page sheet row's words grow; its symbol keeps the grids' size, as Settings' row icons do.
+- The chrome's glyphs keep their size at every text size (the bars, the pill's glyphs, the
+  field's Copy Link, Dictate and Browse, the side pane's close and expand), so at the
+  accessibility sizes a long press shows each one large with its name (the Large Content
+  Viewer), as a tab bar's items do. Lifting on the glyph acts as a tap; sliding off cancels. A
+  glyph with a long-press menu (Back, Forward, Tabs, New Tab, Reload) shows the viewer first and
+  opens its menu if the hold goes on. A card's or the strip's close button has no viewer: a hold
+  there is the tab's, whose menu has Close Tab at the text size (docs/decisions.md, "Large
+  Content Viewer").
 - Corner radii of 6–10 pt for controls and chips. Grouped paper rows in sheets are exempt: they keep the system's inset-grouped radius (about 26 pt), the iOS look (lead's call, 2026-11-27). Liquid Glass only on floating controls, built with one shared helper.
 - **Messages wears the sheets' look** (`MessagesDesign`): a screen's title, a conversation's name included, in New York at the headline size; avatars a New York initial on the person's wash, the same wash in Messages and the Passport; one main button (Lagoon a step deeper, headline, capsule) for the one action of a screen, with Apple's own control for Continue with Apple; the search field the sheets' flat capsule; destructive rows in red.
 - **Sheet headers stay.** Every sheet's title and Done (and Back on a pushed screen) sit in a header pinned above the list (`sheetTitle` in `FeatureUI/Style.swift`), never in the system's bar, which hides on scroll at a compact height (the Duo's outer screen). Done sits in the trailing corner and Back in the leading one, lined up with the cards' edges (16 pt in, counting the safe area; the largest iPhones' lists take 20, so there the controls sit 4 pt nearer the edge); header controls are plain accent text or symbols, not glass, with Done in semibold. A list's search field is its first row and scrolls away with the rows; Search Tabs, whose field is the sheet's purpose, keeps it pinned under the header with the keyboard up. Over the private list Search Tabs is Night, drawn dark, as the private search sheet.

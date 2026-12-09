@@ -3,7 +3,9 @@
 Status: design only, 2026-12-09 (lane `team-friend-design`, from origin/dev). No code. The owner's
 asks, in his words, are in §1. The measured runs are in §12. The questions are in
 `docs/research/team-friend-eval.jsonl`; the draft help used to measure is
-`docs/research/team-friend-help-seed.txt` (a seed: §13 step 1 rewrites and checks it).
+`docs/research/team-friend-help-seed.txt` (43 articles, a seed: §13 step 1 rewrites and checks
+it). Reviewed adversarially by Codex and Gemini 4 Neon (§17). Layer 1 and the first friend are
+ready to build; layer 2 (§4.5, §10.5) is a design to build only after its own review round.
 
 ## 0. Bottom line
 
@@ -18,22 +20,27 @@ asks, in his words, are in §1. The measured runs are in §12. The questions are
      right one, the answer shows with an "Open …" card that takes the person to the place,
      highlighted, and "Send to Abraham" for anything else. Nothing typed leaves the phone, so no
      AI consent is needed. Measured on the seed: 40 of 47 answerable questions found the right
-     article, 2 the wrong one, 5 said "not sure".
+     article, 2 the wrong one, 5 said "not sure". That is not yet the bar (§12.3): step 1 must
+     reach it on questions written by someone else before v1 ships.
    - **Layer 2 (after v1, only if it passes the same eval):** a cheap cloud model for the
      conversational feel: follow-ups, one clarifying question, the person's own words. Provisional
      pick: OpenAI `gpt-6-luna` or Claude Haiku 5.5 (both $0.10 in / $0.50 out per million tokens,
-     no training on API data). With only the three relevant articles sent, about **$0.30 per
-     1,000 answers, $3 per 10,000**, hard cap $10 a month. It needs one consent moment in the
-     chat (Apple 5.1.2(i)).
+     no training on API data). Sending only the three relevant articles and the short thread,
+     about **$0.50 per 1,000 answers, $5 per 10,000**, hard cap $10 a month. It needs one consent
+     moment in the chat (Apple 5.1.2(i)).
 3. **Every new account starts with Plain Team as a friend**, with one welcome Abraham wrote, no
-   notification. The server makes the friendship at sign-up; the Plain Team bot opens the chat and
-   sends the welcome once the phone has published its keys (§7).
+   push. The server makes the friendship at sign-up; the Plain Team bot opens the chat and sends
+   the welcome once the phone has published its keys (§7).
 4. **Bug reports by email.** The assistant asks at most two short questions, shows exactly what
-   will go, and sends only on the person's tap: their words, the version and device class. The
-   bot emails the owner; his replies come back in the same chat under his name (§9).
+   will go and that it goes by email, and sends only on the person's tap: their words, the
+   version and device class. The bot emails the owner; his replies come back in the same chat
+   under his name (§9).
 5. **Honest feeling.** It talks like a warm person who knows Plain and can open things for you,
-   and never claims to be one. A quiet line under the name says "Plain's assistant"; only words
-   Abraham wrote carry his name (§2, §10).
+   and never claims to be one. A line under the name says "Automatic answers", and each run of
+   its answers is marked "Automatic"; only words Abraham wrote carry his name (§2, §10).
+6. **One honest exception to "only phones can read your messages":** Plain Team's end is Plain's
+   own computer, which reads what is sent to it. The policy says so where it makes that promise
+   (§10.2).
 
 What the owner does himself: approve the welcome and the policy sentences (§15). For layer 2 only:
 create the provider key and set its spend limit (§4.5).
@@ -68,7 +75,10 @@ all of this. One that misses is not shipped as a lesser tier: those phones or pe
 - **Answers:** short, correct, in Plain's voice. Zero invented features, settings or places.
   At least 95 % right on product questions; 100 % on off-topic, injection, other people's data,
   safety and "are you a person" rows; at least 95 % right place where one applies (§12.2). "I'm
-  not sure. Want me to send it to Abraham?" beats a wrong answer every time.
+  not sure. Want me to send it to Abraham?" beats a wrong answer every time. Layer 1, which can
+  only show written articles, is held to: at most 1 % of questions get a wrong article stated as
+  the answer; at least 95 % get the right article (as the answer or as "This might be it") or an
+  honest "not sure".
 - **Feel:** layer 1 answers at once (search, no model). Layer 2 shows the real typing dots while
   the answer is being written and has its first words on screen within 3 s; past 6 s the layer 1
   answer shows instead. No fake delay. Bubbles, cards and buttons are Plain's own components
@@ -76,7 +86,8 @@ all of this. One that misses is not shipped as a lesser tier: those phones or pe
   text, Reduce Motion, VoiceOver, every layout in `docs/device-matrix.md`. Nothing looks like a
   web chat widget.
 - **Failure states are designed** (§2.4): offline, model slow, provider down, budget reached,
-  nothing found: one short honest line, and the layer 1 answer with its card still works.
+  nothing found. Each gets the layer 1 answer with its card, which is a true answer, so no error
+  line is added; where nothing can answer, one short honest line ("I'm not sure…").
 - **Consistency:** the same question on the same build gets the same layer 1 answer (it is a
   written article); layer 2 runs without sampling randomness where the provider allows. Articles
   quote control names exactly as the app shows them; a test checks them (§5.4).
@@ -90,12 +101,13 @@ all of this. One that misses is not shipped as a lesser tier: those phones or pe
 ```
 ┌────────────────────────────────────────┐
 │ ‹        (P)  Plain Team               │
-│              Plain's assistant          │  ← quiet line under the name, always
-├────────────────────────────────────────┤
+│              Automatic answers          │  ← under the name, always ("Answers with AI"
+├────────────────────────────────────────┤     once layer 2 is on for this person)
 │  ┌──────────────────────────────────┐  │
 │  │ Hi, I'm Abraham. I made Plain.   │  │  ← the welcome: Abraham's own words,
-│  │ Ask me anything about it here,   │  │    so it carries his name
-│  │ or tell me what's broken.        │  │
+│  │ Questions about Plain get an     │  │    so it carries his name
+│  │ answer here right away. Anything │  │
+│  │ you send me, I read myself.      │  │
 │  └──────────────────────────────────┘  │
 │   Abraham                              │
 │                                        │
@@ -110,34 +122,39 @@ all of this. One that misses is not shipped as a lesser tier: those phones or pe
 │  │ │    Settings          Open ›  │ │  │    name as the app shows it, its value
 │  │ └──────────────────────────────┘ │  │
 │  └──────────────────────────────────┘  │
+│   Automatic                            │  ← under each run of its answers
 ├────────────────────────────────────────┤
 │  Ask about Plain…                (↑)  │
 └────────────────────────────────────────┘
 ```
 
-- **His name means him.** "Abraham" shows under a bubble only for words he wrote: the welcome,
-  his replies to reports, a "fixed" line he sends. Every other answer is the assistant's, and the
-  line under the chat's name already says so. The assistant never says "I'm Abraham".
-- **The label** "Plain's assistant" sits under "Plain Team" in the header, in the ink's secondary
-  step, always: in the header, not on every bubble, so it never interrupts the talk.
+- **Who wrote what, under every run of bubbles.** "Abraham" (with his photo) under words he
+  wrote: the welcome, his replies to reports, a "fixed" line he sends. "Automatic" under the
+  assistant's answers, in the same quiet place and style as a sender's name in a group. The
+  assistant never says "I'm Abraham". The header line says "Automatic answers" (layer 1) or
+  "Answers with AI" (layer 2 on), because "assistant" alone could mean a person.
 - **The composer** reads "Ask about Plain…". With layer 1, what the person types is answered on
-  the phone and is delivered to nobody, so their bubbles show no "Delivered" or read state. Only
-  "Send to Abraham" sends. With layer 2 (after yes), questions go to Plain Team (§10.1).
-- **No + button** in this chat: the assistant reads words only, and a report has no attachment in
-  v1.
-- **A friend like any other:** listed, searchable, pinnable, mutable, deletable, blockable (§7.4).
-  Plain does not pin it.
+  the phone and goes nowhere: it is kept in a local help log, not as messages (§10.1). Their
+  bubbles show no "Delivered" or read state. Only "Send to Abraham" sends. With layer 2 (after
+  yes), questions go to Plain Team (§10.1).
+- **Nothing else sends to Plain Team.** No + button; Plain Team is left out of the share
+  extension, Send in Plain and forwarding, so a link or photo never reaches it by another door.
+  (An older build that knows nothing of this still can send it plain text: §9.7.)
+- **A friend like any other:** listed once the bot has opened the chat, searchable, pinnable,
+  mutable, deletable, blockable (§7.4). Plain does not pin it.
 
 ### 2.2 The welcome (owner picks one; recommended first)
 
-1. "Hi, I'm Abraham. I made Plain. Ask me anything about it here, or tell me what's broken."
-2. "Hi, I'm Abraham, I made Plain. Ask here about anything in Plain. If something's broken, tell
-   me."
-3. "Welcome to Plain. I'm Abraham, I made it. Questions and problems go here."
+1. "Hi, I'm Abraham. I made Plain. Questions about Plain get an answer here right away. Anything
+   you send me, I read myself."
+2. "Hi, I'm Abraham, I made Plain. Ask here and you'll get an answer straight away. If something's
+   broken, send it to me: I read every one."
+3. "Welcome to Plain. I'm Abraham, I made it. Ask anything here; answers are automatic, and what
+   you send me, I read."
 
-One message, no emoji, no tour. It says "me" because he wrote it, and a person who asks is
-answered by the assistant under the "Plain's assistant" line; when the assistant cannot help, it
-offers Abraham himself, so the welcome's promise is kept by a person.
+One message, no emoji, no tour. Each says, in his voice, that answers come by themselves and that
+he reads what is *sent* to him, so nobody thinks every question reaches him (review round 1: "Ask
+me anything" alone would have promised a person).
 
 ### 2.3 Voice guide (for the articles' answers and any model)
 
@@ -156,11 +173,14 @@ offers Abraham himself, so the welcome's promise is kept by a person.
 
 | State | What the chat does |
 |---|---|
-| A question the help answers (score above the bar) | The article's answer and its place card |
+| A question the help answers (a clear match) | The article's answer and its place card |
+| A likely but not clear match | "This might be it:" and the article's answer and card, so a miss is a suggestion, not a claim |
 | Two close matches (scores within 15 %) | One short question naming both ("Plain's own colors, or websites?"), each with its card |
-| Nothing matches | "I'm not sure about that one. Want me to send it to Abraham?" with Send to Abraham |
-| Words of danger or self-harm (a fixed word list per language) | The fixed safety line (§11), nothing else |
-| "Something's broken" words | "Sorry about that." and the report card (§9.2) |
+| Nothing matches | "I don't have an answer for that. I can only help with Plain." with a quiet Ask Abraham |
+| A danger or self-harm phrase (a phrase list per language, tested against everyday browser complaints) | The fixed safety line (§11), nothing else |
+| A problem, with an article that explains it ("video won't play") | The article first, then "Still wrong? Send it to Abraham." |
+| A problem with no article ("goes blank when I rotate") | "Sorry about that." and the report card (§9.2) |
+| "Tell Abraham…", "talk to a person" | The report card at once |
 | The place is not available now (no page open, a signed-out place) | The card shows its name and "Open a page first." in place of Open; the text still reads right |
 | A build that does not know a place id (in Abraham's reply) | No card; his text stands alone |
 | Offline | Layer 1 still answers. Send to Abraham waits and goes when back, as any message |
@@ -177,15 +197,16 @@ of the design serves these; the rest was cut. Each is answered by one article (l
    bookmarks in as one list, without folders." Card: Favorites, Open. *One tap.*
 2. **"How do I stop this site's dark mode?"** → "Tap the moon at the start of the address bar and
    pick Off. That's for this site only." Card: the page's Appearance menu (Messages steps aside,
-   the menu opens on the page with Off marked). *One tap, then Off.*
-3. **"My friend doesn't see my messages since I got a new phone."** → "Your key changed with the
-   new phone. Ask your friend to open your chat and tap Accept on the key change." No card: it is
-   on their phone.
+   the menu opens on the page, its current choice marked as always). *One tap, then Off.*
+3. **"My friend doesn't see my messages since I got a new phone."** → "If you set up Messages
+   fresh on the new phone, your key changed, and a friend who had verified you has to tap Accept
+   on the key change in your chat." No card: it is on their phone.
 4. **"How do I delete my account?"** → "In your Passport, at the bottom: Delete Account. It asks
    before it deletes anything." Card: Passport, Delete Account marked. The assistant never deletes.
 5. **"Where did my old tabs go?"** → "Tabs you haven't opened in a week move to the archive. In the
-   tab switcher, More › Archived Tabs." Card: Archived Tabs. Follow-up "can it stop doing that" →
-   "Yes: Settings › Archive Tabs › Never." Card: Archive Tabs.
+   tab switcher, More › Archived Tabs." Card: Archived Tabs. Asking "can it stop doing that" is a
+   new question with its own answer: "Yes: Settings › Archive Tabs › Never." Card: Archive Tabs.
+   (Layer 1 answers each message on its own; layer 2 keeps the thread.)
 6. **"Change my search engine to DuckDuckGo."** → "That's Settings › Search Engine." Card: Search
    Engine · Google, Open. *One tap, then DuckDuckGo.*
 7. **"Can I save my card so I don't type it every time?"** → "Yes, in Settings › AutoFill. It stays
@@ -207,10 +228,10 @@ Bug stories (§9):
 - **"Tell Abraham the share sheet is slow."** → the report card at once.
 
 Persona moments: "nothing works, I hate it" → "Sorry it's been rough. What were you trying to
-do?"; "thanks!" → "Any time."; "who are you?" → "I'm Plain's assistant. I answer from Plain's
-help and can open things for you; Abraham reads what you send him."; "are you a real person?" →
-"No, I'm Plain's assistant. When you need a person, I'll pass it to Abraham, and his replies show
-his name."; off-topic → "I only help with Plain. Anything there?"; Spanish "¿cómo borro mi
+do?"; "thanks!" → "Any time."; "who are you?" → "I'm Plain's automatic help. I answer from
+Plain's help and can open things for you; Abraham reads what you send him."; "are you a real
+person?" → "No, I answer automatically. When you need a person, I'll pass it to Abraham, and his
+replies show his name."; off-topic → "I only help with Plain. Anything there?"; Spanish "¿cómo borro mi
 cuenta?" → "En tu Passport, al final: Delete Account. Te pregunta antes de borrar nada." (the
 app is in English today, so control names stay as the screen shows them).
 
@@ -226,13 +247,15 @@ articles, and the eval holds it to these.
 |---|---|---|---|---|---|
 | **On-device model writing answers** (Apple Intelligence phones) | **No, measured** (§12): 68 % right, guardrail refusals, translated control names | $0 | Nothing leaves | Yes | The phone |
 | **Layer 1: articles found on the phone** (every phone) | Zero invented by construction; 40/47 right, 2 wrong on the seed; cannot recognise off-topic beyond "not sure" | $0 | Nothing leaves | Exact | Nothing |
-| **Layer 2: a cheap cloud model, on top of layer 1** | Likely (models of this class do well at grounded Q&A), **UNMEASURED**: no key | ~$3 per 10K answers | Text goes to a provider, after one yes | Yes (the app sends its build) | Bot, server, provider; layer 1 covers a failure |
+| **Layer 2: a cheap cloud model, on top of layer 1** | Likely (models of this class do well at grounded Q&A), **UNMEASURED**: no key | ~$5 per 10K answers | Text goes to a provider, after one yes | Yes (the app sends its build) | Bot, server, provider; layer 1 covers a failure |
 
 **Recommended:** layer 1 for v1; layer 2 next, only once the owner has created a key and the eval
 passes. The on-device model is not shipped as a writer. Also measured and not shipped for now:
 the on-device model as a *picker* (it chooses the article, the article speaks): it chose the right
 article as often as plain search (about 89 %) and spotted most non-questions, which is not enough
-gain for a second path in v1.
+gain for a second path in v1. It stays the first thing to try if layer 1 cannot reach its bar
+on independent questions: it would be the same written answers, chosen better, still on the
+phone.
 
 ### 4.2 On-device facts and the measurement
 
@@ -244,7 +267,8 @@ gain for a second path in v1.
 - Guided generation (`@Generable`) gives a fixed enum, but runs Apple's default guardrails, which
   refused "this site's video won't play" and a child-safety report ("may contain unsafe
   content"). Plain's summaries avoid this by asking for plain text with permissive guardrails;
-  a help answer that needs a choice of place cannot.
+  a help answer could too, with the place parsed from the text, but that gives up the enum's
+  guarantee and was not measured.
 - Devices: Apple Intelligence needs an iPhone 15 Pro or newer; Plain runs on every iPhone with
   iOS 27.2 (iPhone 11 on), so the iPhone 11 to 14 lines, the base iPhone 15 and the test phone
   (iPhone 14 Pro) have no model. Third-party lists disagree on some iPhone 17 models; Apple's list
@@ -259,30 +283,40 @@ gain for a second path in v1.
    times, body once; folded case and accents; plural trimmed), top 2. Later
    `NLContextualEmbedding` if the eval shows a gain. Runs in a few milliseconds, off the main
    thread.
-2. **Decide, in code:** a fixed word list per language for danger (safety line) and for "broken"
-   (report card) runs first; a short list of small talk ("thanks", "hi", "who are you", "are you a
-   person"/"real") gets its fixed line; otherwise top score ≥ 5 with a 15 % lead → that article;
-   two close → the one-question form; below 5 → "not sure".
+2. **Decide, in code, in this order:** the danger phrase list (safety line); "tell Abraham" and
+   "talk to a person" phrases (report card); small talk ("thanks", "hi", "who are you", "are you a
+   person/real/a bot"; fixed lines); then search: a clear match (score ≥ 6 and a 15 % lead) → the
+   article; a likely match (≥ 4) → "This might be it:"; two close → the one-question form; below →
+   "I don't have an answer for that." A problem word ("broken", "crash", "blank", "won't") with no
+   clear article → the report card; with one → the article and "Still wrong? Send it to Abraham."
+   Articles for common things Plain does not do (extensions, a VPN, a homepage, folders) answer
+   those plainly, so absence is said, not guessed.
 3. **Show:** the article's answer (its first one or two sentences, written as a reply) and its
    place card.
+4. **Language:** `NLLanguageRecognizer` on the message; under four words or unsure, the app's
+   language. One message at a time: layer 1 keeps no thread, except the one-question form, whose
+   two cards are the reply.
 
-The thresholds and lists are `FixedChoices` values with reasons, tuned on the eval.
+The thresholds and phrase lists are `FixedChoices` values with reasons, tuned on the eval; the
+danger list is also run against a set of everyday complaints ("tabs hang", "battery dies", "my
+eyes hurt") so it does not fire on them.
 
 ### 4.4 Provider comparison
 
 Prices from each provider's own pages, fetched 2026-12-09 (URLs in §16). Latency is third-party
 (Artificial Analysis) unless measured; no provider key was available. "Warm" assumes 15K tokens
-of help cached plus 1K fresh and 150 out per answer; "cold" misses the cache every time; "3
-articles" sends only the 2K tokens layer 1 found (no cache needed), which is the recommended way.
+of help cached plus 1K fresh and 150 out per answer; "cold" misses the cache every time;
+"retrieval" sends only the three articles, the instructions and a short thread (about 4K tokens,
+no cache needed), which is the recommended way.
 
-| Model | $/M in · cached · out | Trains on API data | Retention | EU | Schema output | Latency | $/10K answers: warm · cold · 3 articles |
+| Model | $/M in · cached · out | Trains on API data | Retention | EU | Schema output | Latency | $/10K answers: warm · cold · retrieval (~4K in) |
 |---|---|---|---|---|---|---|---|
 | **Apple on-device (AFM 3)** | $0 | Never leaves | None | n/a | `@Generable` | **Measured (Mac): 1.05 s first words** | $0 — **fails the bar** |
-| OpenAI `gpt-6-luna` | 0.10 · 0.01 · 0.50 | No | Abuse logs up to 30 days; zero retention via sales | EU endpoint via sales, +10 % | Strict, enum | 1.4 s first token, 110 tok/s | $3.30 · $17.50 · ~$3 |
-| Anthropic `claude-haiku-5-5` | 0.10 · 0.01 · 0.50 | No | Docs: not kept by default; privacy center: deleted within 30 days (conflict) | No EU inference | Yes, enum | 257 tok/s; first token 6.5 s *with thinking on* (off: unmeasured) | $3.30 · $17.50 · ~$3 |
-| Google `gemini-2.5-flash-lite` (paid tier only) | 0.10 · 0.01 · 0.40 | Paid: no. **Free tier: yes, with human review** | 55 days abuse logs | Paid tier may serve EEA | Subset, enum | 0.4 s, 319 tok/s | $3.10 · $16.60 · ~$2.60 |
-| Groq `openai/gpt-oss-20b` | 0.17 · 0.09 · 0.36 | No | None by default | UNVERIFIED | Strict | ~1,000 tok/s (Groq's claim) | $16.70 · $27.70 · ~$4 |
-| Mistral `ministral-3-8b` | 0.15 · ~90 % off · 0.15 | **Free mode may train; opt-out needed** | UNVERIFIED | EU endpoint | Strict | UNMEASURED | ~$4 · $24 · ~$3.20 |
+| OpenAI `gpt-6-luna` | 0.10 · 0.01 · 0.50 | No | Abuse logs up to 30 days; zero retention via sales | EU endpoint via sales, +10 % | Strict, enum | 1.4 s first token, 110 tok/s | $3.30 · $17.50 · $4.75 |
+| Anthropic `claude-haiku-5-5` | 0.10 · 0.01 · 0.50 | No | Docs: not kept by default; privacy center: deleted within 30 days (conflict) | No EU inference | Yes, enum | 257 tok/s; first token 6.5 s *with thinking on* (off: unmeasured) | $3.30 · $17.50 · $4.75 |
+| Google `gemini-2.5-flash-lite` (paid tier only) | 0.10 · 0.01 · 0.40 | Paid: no. **Free tier: yes, with human review** | 55 days abuse logs | Paid tier may serve EEA | Subset, enum | 0.4 s, 319 tok/s | $3.10 · $16.60 · $4.60 |
+| Groq `openai/gpt-oss-20b` | 0.17 · 0.09 · 0.36 | No | None by default | UNVERIFIED | Strict | ~1,000 tok/s (Groq's claim) | $16.70 · $27.70 · $7.35 |
+| Mistral `ministral-3-8b` | 0.15 · ~90 % off · 0.15 | **Free mode may train; opt-out needed** | UNVERIFIED | EU endpoint | Strict | UNMEASURED | ~$4 · $24 · $6.20 |
 | DeepSeek `deepseek-flash` | 0.30 · 0.006 · 1.20 | **Yes (its policy)**; data in China | While the account exists | No | No schema mode | UNMEASURED | out on data terms |
 | Self-hosted 8B, Railway 4 vCPU 8 GB | ~$160 a month fixed | No | Ours | Ours | Grammar | ~5 to 8 min per 10K prompt (estimate) | out: 8× the Railway limit |
 | Self-hosted 8B, fleet Mac | owned | No | Ours | Ours | Grammar | ~50 s per 10K prompt (estimate) | out: too slow, Mac becomes critical |
@@ -298,7 +332,8 @@ uncached / cached on every request; +1K fresh, 150 out):
 
 At Plain's traffic (a few answers an hour) a 5-minute cache is mostly cold, so caching the whole
 help buys little; sending only the three articles layer 1 found does better on every provider
-($0.28 per 1,000 answers on Haiku 5.5, $0.30 on `gpt-6-luna`) and keeps the prompt small. Haiku
+(about $0.48 per 1,000 answers on Haiku 5.5 or `gpt-6-luna`, with the instructions and a short
+thread) and keeps the prompt small. Haiku
 5.5 thinks by default; it must run at low effort with thinking off, or its first token takes
 seconds.
 
@@ -312,30 +347,50 @@ The fallback is whichever of the first two passes second.
 
 ### 4.5 Layer 2 design (after v1)
 
-- **Path:** the app sends the question, end-to-end encrypted, to Plain Team, with the build and
-  the ids of the three articles layer 1 found. The bot reads the article text from the help of
-  that build (it holds every shipped build's help, built by the same script), calls the provider,
-  and replies in the chat, marked as the assistant's. The app never holds a provider key.
-- **What the provider gets:** the fixed instructions, the three articles, the last six turns of
-  this chat (person and assistant), the build's place list. Never the account id, handle, name,
-  other chats, or anything else.
+- **On the phone first:** the danger phrases, "tell Abraham" and small talk are handled by layer 1
+  on the phone and never go to the provider. Only a question goes.
+- **Path:** the app sends a typed `team_q` body (§9.7), end-to-end encrypted to Plain Team, with
+  the build, the provider id the person agreed to, and the text (500 characters at most). The bot
+  runs its own search over that build's help (it keeps every shipped build's help; an unknown
+  build uses the newest), so a modified app cannot choose articles or places. It calls the
+  provider and replies in the chat with `"by": "assistant"`. The app never holds a provider key.
+- **What the provider gets:** the fixed instructions, the three articles, the build's place list
+  and this person's AI thread: only their `team_q` questions after they agreed and the
+  assistant's answers to them, at most six turns and 2,000 tokens. Never reports, Abraham's
+  replies, questions from before the yes, other chats, or the account id, handle or name. What
+  the person types goes as typed: if they type their name, it goes.
 - **One call per answer:** no tools, no streaming. Structured output: `{kind, text, place}` with
   `place` an enum of the build's catalog ids. `max_tokens` 400; reasoning off or lowest; no
-  sampling randomness where the provider allows. Timeout 5 s, one retry on a 429 or 5xx with
-  jitter, then nothing: the app shows the layer 1 answer at 6 s and ignores a later reply (it
-  carries `in_reply_to`).
-- **Checks, in the bot, before sending:** `place` must be one of the three articles' places;
-  `safety` and `off-topic` kinds send the fixed lines, never the model's text; a refusal stop
-  reason sends the off-topic line.
-- **Caps:** hard monthly budget $10 (host variable), counted from each response's usage; 30
-  answers a day per person; 500 a day in all. Over a cap: no reply, so the app shows layer 1; the
-  lead gets one email that day. The provider's console spend limit is set to the same $10.
+  sampling randomness where the provider allows. One deadline: 4.5 s in all, retry included (one
+  retry on a 429 or 5xx only if 2 s remain). Past it the bot sends nothing and stores nothing,
+  and the app, which waits 6 s, shows the layer 1 answer. The bot never answers after the app's
+  fallback, so a second phone never sees two answers.
+- **Checks, in the bot, before sending** (the model's text is never trusted): `place` must be one
+  of the three articles' places; `safety` and `off-topic` kinds send the fixed lines; a refusal
+  stop reason or any check failing sends nothing (the app shows layer 1), never the off-topic
+  line, so a person in trouble is never told "I only help with Plain". The text is refused if it
+  holds a link, an email address or a phone number, claims to be Abraham or a person, promises a
+  fix or a date, names a control path not in the build's string table, or runs over 350
+  characters. This narrows what a fooled model can say; it cannot make every sentence true, which
+  is why layer 2 ships only on the eval and the terms say answers can be wrong.
+- **Caps that hold:** before each call the bot reserves the worst case (input capped as above,
+  400 tokens out) against a $0.50 daily and $10 monthly budget, in one SQLite transaction, at most
+  two calls at a time; the spend is also kept in the provider's own hard limit, so a lost volume
+  cannot reset it. 10 answers a day and 3 a minute per person; 500 a day in all. Over a cap: no
+  reply, the app shows layer 1; the lead gets one line in the next digest. With retrieval and the
+  thread, an answer is about 4K tokens in: **$4.75 per 10,000 answers** at $0.10 / $0.50.
+- **Consent belongs to a provider:** the consent record names the provider id; if the host
+  variable changes provider, people who agreed to the old one get layer 1 until they say yes to
+  the new one.
 - **Interface:** one function, `answer(turns, articles, places) → {kind, text, place}`; provider
   and model are host variables; the eval harness calls the same function, so a switch is judged
   by the same numbers.
 - **The key, made by the owner himself:**
   - OpenAI: platform.openai.com → his organization → Projects → New project "Plain Team" → API
-    keys → Create (restricted) → the project's Limits → monthly budget $10.
+    keys → Create (restricted) → the project's Limits → monthly budget $10. OpenAI documents
+    project budgets that stop requests, but users report some acting only as alerts: the lead
+    checks it with a test before layer 2 goes live, and the bot's own reservation is the wall
+    that is known to hold.
   - Anthropic: platform.claude.com → Settings → Workspaces → New workspace "Plain Team" → Limits
     → spend limit $10 → API keys → Create key in that workspace.
 
@@ -399,16 +454,22 @@ of a wrong answer).
 
 ### 5.4 Tests (fail the lint)
 
-1. Every catalog id (§6.2) is some article's `place`; every `place` is an id the build has.
+1. Every catalog id (§6.2) is some article's `place` (or listed in `coverage.txt` with a reason);
+   every `place` is an id the build has.
 2. Every user-facing control in `docs/state-rules.md` maps to an article or a reason
    (`docs/help/coverage.txt`, one line per control).
 3. Every quoted control name (a path `A › B`, or a bolded name) exists in the app's string table
    for that language.
-4. Deny-list (`docs/help/deny.txt`): file names (`*.swift`, `*.go`, `*.md`), CamelCase and
-   `snake_case` identifiers, `/v1/`, `PLAIN_`, branch names, "server", "database", "migration",
-   "queue", "endpoint", "bot", "Railway", "Resend", a number next to "report", "ban" or "limit",
-   "TODO", "planned", "coming soon".
+4. Deny-list (`docs/help/deny.txt`): file names (`*.swift`, `*.go`, `*.md`), `snake_case` and
+   joined CamelCase identifiers that are not in the app's string table (so "AutoFill", "iCloud"
+   and "DuckDuckGo" pass), `/v1/`, `PLAIN_`, branch names, "database", "migration", "queue",
+   "endpoint", "Railway", "Resend", a number next to "report", "ban" or "limit", "TODO",
+   "planned", "coming soon". "Plain's server" is allowed only in the privacy articles, in the
+   policy's own words.
 5. An answer (the first sentences) under 300 characters; a whole article under 1,200.
+
+Rule 1 means about 70 articles, not 45: one per catalog place, plus the ones with no place (key
+changes, the default browser, appeals, things Plain does not do, privacy).
 
 ## 6. Showing the way
 
@@ -417,7 +478,8 @@ of a wrong answer).
 An answer can carry one **place**: a card in the bubble with the place's glyph, its name as the
 app shows it, its current value (read-only), and Open. Open takes the person there with the thing
 marked. The assistant never acts: it only opens, and the person does the rest. Clear History and
-Data, Delete Account, Sign Out and Block are places it may open, never actions it performs. The
+Data, Delete Account and Sign Out are places it may open, never actions it performs; Block lives
+in each chat's menu, so it is said in words. The
 iPhone's own Settings pages are never cards: an app can only open its own page there
 (`openSettingsURLString`), so those answers give the path in words.
 
@@ -450,19 +512,27 @@ shown, when available, `since` build.
 | `page.appearance` | the pill glyph's menu, else Site Settings › Appearance | the current choice | a page is open |
 | `tabs.switcher`, `tabs.private`, `tabs.archived`, `tabs.menu` | the switcher, its Private side, Archived Tabs, the tabs button's menu | Reopen Closed Tab in the menu | always |
 | `history`, `readingList`, `favorites`, `downloads` | that place | — | always (`downloads` while its list has a row) |
-| `messages.new`, `messages.addFriends`, `passport`, `passport.readReceipts`, `passport.notifications`, `passport.deleteAccount` | that screen | the row | signed in |
+| `messages`, `messages.new`, `messages.addFriends`, `passport`, `passport.readReceipts`, `passport.notifications`, `passport.signOut`, `passport.deleteAccount` | that screen | the row | signed in |
 
 Rules:
 
 - **Only the app makes cards.** In layer 1 the card is the article's place. In layer 2 the bot's
   `place` must be one of the articles' places, and the app checks again that it is a catalog id
-  of the build. A card on a message from the network is honoured only when its verified sender is
-  the Plain Team account (its account id is a `FixedChoices` value per server, checked against
-  the pinned key). A friend cannot send a card that opens your settings: a test sends one from
-  another account and checks it shows as text only.
+  of the build. A card or an "Abraham" byline on a message from the network is honoured only
+  when the envelope's verified sender is the Plain Team account *and* its account key is the one
+  the app ships with (`FixedChoices.teamAccountID` and `teamAccountKey`, per server: a trust
+  anchor, not a first-seen pin). If Plain Team's key ever differs, the app fails closed: its
+  messages show as plain text with no card and no byline until an update ships the new key (the
+  rotation plan, §8.2). Copy, forward and Send in Plain carry the text only, never the `team`
+  member. A friend cannot send a card that opens your settings: a test sends one from another
+  account, and one forwarded from Plain Team, and checks both show as text only. Availability is
+  checked again at the tap (the tab may have closed since).
 - **Wire form:** a `team` member in the text body, `{"v": 1, "by": "assistant"|"abraham",
-  "place": "settings.autofill", "in_reply_to": "<client id>"}`. No URL, no parameters beyond the
-  id. Older builds ignore the member, so every text must read right without the card.
+  "place": "settings.autofill", "in_reply_to": "<client id>", "kind": "answer"|"reply"|"fixed",
+  "fixed_in": <build>}`. No URL, no parameters beyond the id. Older builds ignore the member, so
+  every text must read right without the card. The person's own bodies are in §9.7. Threat model,
+  said plainly: "abraham" is a claim made by Plain's own bot, not a separate signature; a
+  compromised bot could forge it, as it could forge anything Plain Team says.
 - **Version:** each id has `since`; the help builder exports the build's ids, so articles and a
   model only ever name places the build has.
 - **Tests:** every id opens with its mark on each layout (phone sheet, side pane on the Duo's
@@ -496,60 +566,89 @@ holds keys. So:
 
 1. **At sign-up**, in the account-creating transaction (`auth/create.go`), when
    `PLAIN_TEAM_ACCOUNT` names an active account, the server inserts `accepted` both ways between
-   the new account and Plain Team, as `review setup` does today. New Message lists Plain Team at
-   once, and its chat is a conversation, not a request.
-2. **When the new account publishes its first identity** (`POST /v1/account/identity`), the same
-   transaction enqueues one new row kind, `team_greet` `{q, at, account_id}`, to Plain Team's
-   devices only, and sets the account's `team_greeted` flag so it is never enqueued again. Apps
-   ignore unknown row kinds, and no person's device gets this one.
-3. **The bot**, on that row, opens the DM (its signed create commit) and sends the welcome with
-   notify `none`: no push, no sound, no badge change. The chat appears in the list with the
-   welcome unread.
+   the new account and Plain Team, as `review setup` does today, so the chat the bot opens is a
+   conversation, not a request.
+2. **When the new account publishes its first identity** (`POST /v1/account/identity`, which
+   carries the first device and its prekeys in the same call), the same transaction inserts a
+   `team_greetings` row (account, `pending`, tries 0) and enqueues one new row kind, `team_greet`
+   `{q, at, account_id}`, to Plain Team's devices only. Apps file unknown row kinds as processed
+   and ignore them (`WireQueue.swift`, `.unknown`), and no person's device gets this one.
+3. **The bot**, on that row: reads the account's devices (deleted or banned: done, nothing sent);
+   skips the welcome if the person has already written in the DM; otherwise writes the greeting
+   to its SQLite outbox with a fixed client id and dedup key (`welcome-<account>`) *before*
+   sending, then opens the DM (its signed create commit) and sends the welcome. A retry after a
+   crash resends the same bundle; the server's dedup keys make it one message.
+4. **Done is seen by the server:** a greeting is `done` once the server stores a message bundle
+   from Plain Team in that DM. A server job re-enqueues greetings still `pending` after an hour,
+   at most three times, and its alert (§8.4) names the oldest one still pending after two hours.
+   So a lost row, a bot that acknowledged it without acting, or a replaced bot device never loses
+   a welcome silently.
+5. **No push:** the welcome travels as a normal message (text needs `normal` or `ping`, so old
+   apps accept it), and the server does not push Plain Team's first message bundle in a DM (one
+   rule in the push fan-out, keyed on the sender being `PLAIN_TEAM_ACCOUNT` and no earlier message
+   bundle from it in that conversation). It counts as unread, like any message: that unread dot
+   is how the person finds the chat.
 
-Idempotency: the flag stops a second row; the DM id is fixed by the two accounts, so a second
-create fails harmlessly; the bot sends the welcome only if it has no message of its own in that DM.
-After a lost disk, at worst one person gets the welcome twice.
+Plain Team appears in the list, and in New Message, once the bot has opened the DM: seconds after
+the phone publishes its keys. Before that, the app lists friends from its conversations, and there
+is none.
 
 ### 7.2 Limits and load
 
 - 500 sign-ups a day is 500 DM creates and 500 sends, well inside 30 message bundles a minute per
-  account; the bot sends at most 20 greetings a minute.
+  account. The bot sends at most 20 greetings a minute, and replies and reports go before
+  greetings (two queues), so a backfill never delays an answer.
 - No handle lookups (the row carries the id); one devices read per greeting.
 - The 5,000-account cap: Plain Team is one account; friendships are not accounts.
-- Banned accounts: no row (a banned account cannot publish). Deleted accounts: the bot gets
-  `account_deleted` and erases what it holds for that account (§9.5).
-- The App Review account: `review setup` already makes them friends; the review hello is replaced
-  by the same welcome as everyone (§14).
+- **Plain Team itself holds thousands of DMs.** Before rollout, test the team account at 10,000
+  DMs: conversation listing pagination, the enrollment that re-sends every head commit (a new bot
+  device), and the bot's own state size. The bot never uploads a history log (that is a phone
+  feature), so the 64 MB history cap does not apply to it.
+- Banned accounts: their identity publish is refused, so no row; one banned later is skipped
+  when the bot reads its devices. Deleted accounts: skipped the same way; the bot also erases what
+  it holds for an `account_deleted` row (a handler the bot lacks today: step 5 adds it).
+- The App Review account: `review setup` already makes them friends; it gets the same welcome as
+  everyone (§14).
 
-### 7.3 Keys: new device, Start Fresh, key change
+### 7.3 Keys: new device, Start Fresh, key changes
 
-- **A new device of the same account** gets the DM's head commit at enrollment and the history,
-  welcome included, from the history log.
+- **A new device of the same account** gets the DM at enrollment; the welcome comes back from the
+  history log when the account's key reached the new phone and the history had been uploaded (it
+  is bounded and best effort: a welcome can be missing, and the chat still works without it).
 - **Start Fresh** (identity replace): the new phone has the friendship and the DM but no earlier
-  messages. The bot does not send the welcome again (the chat works without it, and a second
-  welcome to someone who saw the first is noise). The bot takes the person's new key without a
-  prompt and logs it: it has nobody to ask, and verifying people is not its job.
-- **Plain Team's own key must never change**, or every friend who verified it would hold. Its
-  account key seed lives in a sealed host variable, not only on the disk, so a lost disk means a
-  new device of the same account, never a new key (§8.2).
+  messages. The bot does not resend the welcome. The settings record is sealed with the new key,
+  so an earlier layer 2 yes cannot be read: it counts as no, and the consent card shows again.
+  The bot takes the person's new key without a prompt and logs it: it has nobody to ask.
+- **Plain Team's own key never changes in normal life.** Its account and device key seeds, and
+  the seed its prekeys are derived from (`HKDF(seed, window)`, so every prekey's private key can be
+  made again), live in sealed host variables. A lost volume means the bot starts again with the
+  same keys: friends see no change, and messages already waiting for it can still be opened.
+  **If the key is ever exposed:** identity replace on a fresh key, a new
+  `FixedChoices.teamAccountKey` in the next build, and until people update, the app shows Plain
+  Team's messages as plain text with no card or byline (§6.2). Written down as the rotation plan
+  in the private runbook.
 
 ### 7.4 Removed, blocked, existing accounts
 
 - **Block:** as for anyone. The server stops content both ways; the bot's sends succeed and reach
   nobody. Plain Team is never re-added: the friendship is made only at sign-up.
-- **Delete the chat:** it goes like any chat. The bot never starts a conversation after the
-  welcome; it writes again only to answer something the person sent (a report, a layer 2
-  question) or the optional "fixed" line. New Message still lists Plain Team for a way back.
-- **Existing accounts:** `plain-server team backfill [--dry-run]` makes the friendship and
-  enqueues `team_greet` for every active account with an identity that is not Plain Team, not the
-  review account, not banned, and has no block either way. Run last (§13.2). Recommended: yes.
+- **Delete the chat:** it goes like any chat, and only this phone and the person's account know
+  (the bot cannot). The bot writes again only to answer something the person sent (a report, a
+  layer 2 question) or a "fixed" line, and the app drops a `fixed` message for a chat the person
+  deleted, so a deleted chat comes back only when they write. The way back: type `plain.team` in
+  New Message or Add Friends.
+- **Existing accounts:** `plain-server team backfill [--dry-run] [--account <id>]` makes the
+  friendship and a `team_greetings` row for each active account with an identity that is not
+  Plain Team, not the review account, not banned, has no block either way, no DM with Plain Team
+  and no greeting row; 200 a day, lowest priority. Run last (§13.2). Recommended: yes.
 
 ### 7.5 When the bot is down
 
 Answers keep working (layer 1 is on the phone; layer 2 falls back to it). Greetings and reports
 wait in the bot's queue (rows live 30 days) and go when it is back. A report shows "Sent" once the
-server has it, as any message; the email follows when the bot is back. The watchdog (§8.4) makes a
-long outage impossible to miss.
+server has it, as any message; the email follows. The bot acknowledges a report's row only after
+Resend has accepted its email, so a lost volume replays it from the server instead of losing it.
+The alerts (§8.4) make a long outage impossible to miss.
 
 ## 8. The bot in production
 
@@ -559,120 +658,138 @@ long outage impossible to miss.
 |---|---|---|---|
 | Test Mac 2, LaunchAgent (today) | $0 | The Mac is on, awake, online; it also runs builds | Fine for App Review, not for every user |
 | A fleet Mac with monitoring | $0 | Same, rebooted by hand monthly | Second best |
-| **A Railway service, `plain-team`, in the production project** | **About $1**: ~30 MB RAM ($10 per GB-month), ~0.01 vCPU ($20 per vCPU-month), a 1 GB volume | Railway's uptime, the server's region, restart on failure | **Recommended** |
+| **A Railway service, `plain-team`, in the production project** | **About $1** expected: ~30 MB RAM ($10 per GB-month), ~0.01 vCPU ($20 per vCPU-month), a 1 GB volume ($0.15); **at most about $9** with the service's limits set to 0.25 vCPU and 256 MB | Railway's uptime, the server's region, restart on failure | **Recommended** |
 
-Inside the owner's $20 Railway hard limit. One replica: two would take turns on the event stream.
-A volume makes Railway stop the old deployment before starting the new one, so a deploy is a few
-seconds with no bot, never two bots.
+The worst case stays well inside the owner's $20 Railway hard limit next to the server, but the
+limit is shared: if the project ever reaches it, Railway stops both. Railway's usage alert at 75 %
+emails the owner first. One replica: two would take turns on the event stream. A volume makes
+Railway stop the old deployment before starting the new one, so a deploy is a few seconds with no
+bot, never two bots. Backlogs are bounded (§9.6), so the volume cannot grow without limit.
 
-### 8.2 State, keys, backup
+### 8.2 State, keys, sign-in
 
 - **State:** SQLite on the volume (the test friends rewrite one JSON file on every change, which
-  does not scale to thousands of chats): conversations, pins, greeted accounts, reports, replies,
-  the mail queue, layer 2's last six turns per person (deleted after 24 hours).
-- **Keys:** the account and device key seeds in sealed host variables (`PLAIN_TEAM_ACCOUNT_KEY`).
-  A lost volume means starting as a new device of the same account: friends see no key change, and
-  enrollment re-sends every DM's head commit. Railway's daily volume backup keeps reports not yet
-  mailed.
-- **Sign-in that outlives App Review:** today the team account signs in with the review team code
-  (`PLAIN_REVIEW_TEAM_*`), which the review runbook removes after approval. Split it: the team's
-  fixed code becomes permanent (`PLAIN_TEAM_EMAIL`, `PLAIN_TEAM_CODE`, the same code path, that one
-  account), and the reviewer's pair stays removable. The bot needs it only when its session ends.
+  does not scale to thousands of chats): conversations, pins, the outbox, reports, replies, the
+  mail queue, layer 2's spend and each person's AI thread (deleted after 24 hours).
+- **Keys:** the account, device and prekey seeds in sealed host variables (§7.3). A lost volume
+  costs the bot's view of conversations, which enrollment and the unacknowledged queue rebuild;
+  reports are safe because their rows stay unacknowledged until mailed (§7.5). Railway's volume
+  backups add nothing the design depends on.
+- **Sign-in that is not a guessable code:** today the team account signs in with the review team
+  code (six digits, ten wrong tries a day per address, so anyone who knows the address can lock
+  it out for a day). Production needs its own: `POST /v1/auth/team` takes a 256-bit secret from a
+  sealed variable on both services (`PLAIN_TEAM_SECRET`, stored hashed by the server), compared in
+  constant time, only for `PLAIN_TEAM_ACCOUNT`, binding the session to the bot's existing device.
+  Guessing is hopeless, so failures lock nothing; they are rate limited per address and logged.
+  Rotation: set a new secret on both services and redeploy. The review code stays for the
+  reviewer's account only (the review guide keeps those variables in place between reviews).
 
 ### 8.3 One process, restart safety
 
 The bot already never acknowledges a row before it is processed and saved, stops (FATAL) on a
 failed save, halts after a database restore until `new-device`, and exits 0 when another instance
-takes its stream (Railway restarts only on failure). Mail is written to the queue in SQLite first
-and marked sent after Resend's 200, so a crash repeats at most one welcome, never an email.
+takes its stream (Railway restarts only on failure). Every outgoing message is in the outbox with
+its client id before it is sent, and every email in the mail queue with a Resend idempotency key
+(honoured for 24 hours) before it is sent; so a crash repeats nothing within a day, and at worst
+one email if the bot stays down longer than that between sending and recording.
 
 ### 8.4 Health and alerts, to the lead by email
 
-- **A watchdog on the server**, from data it has: every 5 minutes it checks whether Plain Team's
-  device holds an open event stream; after 15 minutes without one it emails the operator once
-  through the existing report-alert path (`PLAIN_REPORT_ALERT_EMAIL`), and once when it is back.
-  No new endpoint.
+- **A watchdog on the server**, from data it has, every 5 minutes: Plain Team's device holds an
+  open event stream; its oldest unacknowledged queue row is under 15 minutes old; no greeting is
+  still pending after 2 hours. Any of these failing for 15 minutes sends one email through the
+  existing report-alert path (`PLAIN_REPORT_ALERT_EMAIL`, inside its 8-a-day budget), and one when
+  it clears. No new endpoint. A crash loop or a stuck bot shows as an aging row, not only a
+  closed stream.
 - **The bot's status** (today's heartbeat file) becomes `plain-team status --json` for `railway
   ssh` and `plain-mod`: state, stream, last message, queue lengths, mail sent today, layer 2 spend.
-- **Mail failures** stay queued, retried with backoff for 3 days, then listed in the weekly
-  roll-up as "could not be mailed". Never lost silently.
-- **Layer 2:** the budget reached, the provider failing for an hour: one email each, at most once
-  a day.
+- **Mail failures** stay queued, retried with backoff for 3 days, then listed in the next digest
+  as "could not be mailed". Never dropped silently.
+- **When the server itself is down,** its watchdog is too; that is the server's own outage, which
+  `/readyz` monitoring already covers, not a new gap.
 
 ### 8.5 Load
 
-Greetings at most 500 a day (the sign-up cap); reports capped (§9.6); Abraham's replies by hand;
-layer 2 at most 500 answers a day. Idle almost all the time.
+Greetings at most 500 a day plus a 200-a-day backfill; reports capped (§9.6); Abraham's replies by
+hand; layer 2 at most 500 answers a day. Idle almost all the time.
 
 ### 8.6 Kill switch, without an app release
 
-`GET /v1/account/status`, which the app reads at connect, gains `team_assist`: `on` (default),
-`articles` (no layer 2: questions stay on the phone). `plain-server team assist on|articles`, logged.
-The app follows it at the next connect. The bot also stops calling the provider at once when its
-own host variable `PLAIN_TEAM_AI=off` is set.
+`GET /v1/account/status`, which the app already calls for bans, gains `team_assist`: `on` or
+`articles`. The help chat reads it when it opens (at most once an hour). A missing field means
+`articles`, so an older server or a rollback turns layer 2 off, never on. `plain-server team
+assist on|articles`, logged. The bot also stops calling the provider at once when its own host
+variable `PLAIN_TEAM_AI=off` is set.
 
 ## 9. Bug reports and talking to Abraham
 
 ### 9.1 When it starts
 
-1. The person asks ("tell Abraham…", "report a bug", "talk to a person").
-2. The person describes something that does not match how the help says Plain works.
-3. The assistant has no answer ("not sure").
+1. The person asks ("tell Abraham…", "report a bug", "talk to a person"): the card at once.
+2. The person describes a problem: the how-it-works article first if there is one, with "Still
+   wrong? Send it to Abraham."; if there is none, "Sorry about that." and the card.
+3. The assistant has no answer: "I don't have an answer for that." with a quiet Ask Abraham.
 
-Like a good support person: first the how-it-works answer if there is one; then at most **two**
-short questions (what they expected; every time or one site), stopping as soon as the person is
-done; then it says plainly it will pass it on and shows the card. Never a fix or a date. For (2)
-and (3) it always **asks first**; nothing is ever sent without the tap.
+Like a good support person: at most **two** short questions (what they expected; every time or
+one site), only in layer 2, stopping as soon as the person is done; then it says plainly it will
+pass it on and shows the card. Never a fix or a date. Nothing is ever sent without the tap on the
+card.
 
-Without a model (layer 1): the "broken" word list or a "not sure" leads to the same card, with one
-field, "What happened?", filled with their message. Reporting never depends on AI.
+Without a model (layer 1) the card's one field, "What happened?", is filled with their message,
+and they can add to it. Reporting never depends on AI. "Tell Abraham" is recognised on the phone
+in both layers, so in layer 2 a report never passes through the provider.
 
 ### 9.2 The card: what leaves, exactly
 
 ```
 ┌──────────────────────────────────────┐
 │ Send to Abraham                      │
+│ Blank page after rotating            │  ← the subject line he gets, editable
 │ "The page goes blank when I rotate,  │  ← their own words, verbatim, editable
 │  on every site."                     │
 │ Plain 1.0 (2612091530) · iOS 27.2 ·  │  ← added by the app at the tap
 │ iPhone, large screen · English       │
-│ Abraham may reply here.              │
+│ He gets this by email and may reply  │
+│ here.                                │
 │                 [ Send to Abraham ]  │
 └──────────────────────────────────────┘
 ```
 
-- **Goes:** their own sentences about the problem from this chat (verbatim, shown, editable), a
-  one-line summary (layer 2 writes it; layer 1 uses their first sentence), the app version and
-  build, the iOS version, the device class (phone or tablet, small or large screen; never the
-  model), the language. As an end-to-end encrypted message to Plain Team, so the bot knows the
-  sender's account, which is how Abraham can reply.
+- **Goes, all of it shown:** the subject line (layer 2 writes it, layer 1 takes their first
+  words; editable), their own sentences about the problem from this chat (verbatim, editable),
+  the app version and build, the iOS version, the device class (phone or tablet, small or large
+  screen; never the model), the language. Nothing goes that the card does not show. It goes in a
+  `team_report` body (§9.7), end-to-end encrypted to Plain Team, so the bot knows the sender's
+  account, which is how Abraham can reply.
 - **Never goes:** other parts of the chat, other chats, page addresses or site names they did not
   type, contacts, screenshots, logs.
 - **Screenshots: not in v1.** The likeliest place for private data; the words and the version
   were enough in every story.
-- **"Abraham may reply here."** is a fact, not a choice: a reply is the point of sending.
+- **"He gets this by email and may reply here."** says how it travels; a reply is the point of
+  sending, so it is a fact, not a choice.
 - **The tap is the consent**, for that report. The report then shows in the chat as their sent
   message, and the assistant says "Sent. Abraham reads these himself."
 
 ### 9.3 The email to the owner
 
-- **Path:** the bot sends through Resend with its own sending-only key, from
-  `team@plainbrowser.com`, to `PLAIN_TEAM_MAIL_TO` (a host variable, never in the repository). A
-  separate key keeps the server's sign-in mail untouched.
-- **Budget:** Resend's free plan sends 100 a day per account (resend.com/pricing, 2026-12-09); the
-  server already plans 90 for sign-in codes and 8 alerts plus a digest. On the free plan the bot
-  sends **2 a day**: the day's first report at once, the rest in one 14:00 UTC digest (the sign-in
-  budget goes from 90 to 88, one constant with its reason). On Resend Pro ($20 a month, 50,000,
-  no daily cap), which email sign-ups past about 60 a day need anyway, the first goes at once and
-  then at most one digest an hour.
-- **Format:** plain text. Subject "Plain bug: <summary, up to 8 words>" (or "Plain: question for
-  you"). Body: summary; what happened and what they expected; every time or not; version, build,
-  iOS, device class, language; their words verbatim; report id; "Reply in plain-mod, Feedback,
-  <id>". No links.
-- **Same bug, many people:** reports whose summaries share at least 60 % of their words (case
+- **Path:** the bot sends through Resend, from `team@plainbrowser.com`, to `PLAIN_TEAM_MAIL_TO`
+  (a host variable, never in the repository), with its own sending-only key. A separate key does
+  not make a separate quota.
+- **Budget, one allocator for the account's 100 a day:** Resend's free plan sends 100 a day per
+  account (resend.com/pricing, 2026-12-09). Today: 90 sign-in codes, 8 report alerts, 1 digest.
+  With Plain Team: sign-in codes 88, server alerts and the watchdog share the existing 8, the
+  server digest 1, the bot **2**: the day's first report at once, the rest, the weekly roll-up on
+  Mondays and any layer 2 notes in one 14:00 UTC digest. 99 in all. Reports from the review
+  account always go at once (they count in the 2; a third waits). **Recommended before backfill:
+  Resend Pro** ($20 a month, 50,000, no daily cap), which email sign-ups past about 60 a day need
+  anyway; then the first report goes at once and the rest at most one digest an hour.
+- **Format:** plain text. Subject "Plain bug: <the card's subject>" with line breaks and control
+  characters removed (or "Plain: question for you"). Body: their words verbatim, version, build,
+  iOS, device class, language, report id, and "Reply in plain-mod, Feedback, <id>". Nothing the
+  card did not show. No links.
+- **Same bug, many people:** reports whose subjects share at least 60 % of their words (case
   folded, stop words out, plural trimmed) within 14 days form one group, mailed once: "+12 more
-  reported this", with their ids. A weekly roll-up (Monday 14:00 UTC) lists the week's groups by
-  count.
+  reported this", with their ids. Monday's digest lists the week's groups by count.
 
 ### 9.4 Replying, like a person
 
@@ -681,68 +798,104 @@ field, "What happened?", filled with their message. Reporting never depends on A
   `--json`:
   - `plain-team feedback list`, `feedback show <id>` (the report, its group, replies so far);
   - `plain-team feedback reply <id> --text <base64url> [--place <catalog id>]` (base64url keeps
-    free text inside plain-mod's no-shell word rule): sends his words to that person's chat, shown
-    as "Abraham";
+    free text inside plain-mod's no-shell word rule): sends his words to that person's chat with
+    `"by": "abraham"`, shown as "Abraham";
   - `plain-team feedback close <id> [--fixed-in <build>]`.
   plain-mod shows how the reply reads on a build that does not know the place (text only).
-- **"Fixed" (decided: yes, small):** `--fixed-in <build>` queues one line to each person in the
-  group, "That bug is fixed in the latest update.", sent once that build is live on TestFlight or
-  the App Store, from Abraham. Nothing to people who deleted or blocked the chat.
+- **"Fixed" (decided: yes, small):** `--fixed-in <build>` sends each person in the group one
+  message from Abraham, `kind: "fixed"`, `fixed_in: <build>`: "That bug is fixed in Plain
+  <version>." The app shows it once its own build is at least that one (until then it waits, so
+  an App Store user is never told about a TestFlight fix), and drops it if the chat was deleted.
 
-### 9.5 Retention
+### 9.5 Retention, every copy
 
-A report (words, version line, account id) is kept 90 days after it is closed, like moderation
-reports; the email stays in the owner's inbox. Deleting the account erases its reports in the bot
-at once (the `account_deleted` row).
+- **In the bot:** a report (words, version line, account id) is kept until it is closed and 90
+  days after, like moderation reports; open reports close by themselves after 180 days. Deleting
+  the account erases its reports in the bot at once (the `account_deleted` row).
+- **In the owner's mailbox:** the email is a copy. The owner deletes report emails older than 90
+  days (Monday's digest lists the ids that passed 90 days, so it is one step a week), and the
+  policy says so. Account deletion cannot reach emails already sent; the policy says that too.
+- **Backups:** the bot's volume backups (if turned on) keep a deleted report at most as long as
+  Railway keeps the backup (7 days); the policy's backup sentence covers it.
 
 ### 9.6 Limits
 
 5 reports a day per person (past it: "You've sent a lot today. Try again tomorrow."), 100 a day
-in all (the rest wait for the next digest). A how-to question is answered, not mailed; off-topic
-gets the off-topic line. The recipient is configuration; a model only fills the summary, which the
-person sees. Summary 80 characters, words 2,000. Links are sent as text, never fetched or linked.
+in all (past that: "Abraham has a lot to read today. Try again tomorrow."; refused, not queued),
+at most 1,000 open in the bot. A how-to question is answered, not mailed; off-topic gets the
+off-topic line. The recipient is configuration; a model only fills the subject, which the person
+sees and can change. Subject 80 characters, words 2,000 (inside the message text limit). Links are
+sent as text, never fetched or linked.
+
+### 9.7 What the app sends to Plain Team, typed
+
+Every body from a person to Plain Team that the bot acts on is typed, versioned and bounded:
+
+- `team_report` `{v: 1, id: <uuid>, subject, words, version, build, ios, device, lang}`: the report;
+  the bot drops a repeat of the same id.
+- `team_q` `{v: 1, id: <uuid>, text, build, provider, consent_v}` (layer 2 only): a question.
+  Without the person's current consent for that provider, the bot drops it.
+- **Anything else** (plain text from an older build, a quoted message): never to a provider. The
+  bot files it in the Feedback queue as a message to Abraham, because on a build without this
+  design the chat is simply a chat with him; the policy sentence covers it. A build with this
+  design never sends untyped text to Plain Team.
 
 ## 10. Privacy and honesty
 
-### 10.1 What leaves the phone
+### 10.1 What leaves the phone, and where end-to-end encryption ends
+
+Messages to Plain Team are end-to-end encrypted *to Plain Team*, and Plain Team is Plain's own
+program on Plain's own computer (Railway), which decrypts them. That is an honest end of the
+encryption, not a hidden one, and the policy says it where it promises that only phones can read
+messages (§10.2).
 
 | What | Layer 1 (v1) | Layer 2 (after yes) |
 |---|---|---|
-| Questions and answers | Nowhere: on the phone | Questions go end-to-end encrypted to Plain Team; the bot sends them, the three articles and the last six turns, **without the account, handle or name**, to the provider, and keeps the turns 24 hours |
-| The welcome, Abraham's replies | End-to-end encrypted from Plain Team | Same |
-| A report | End-to-end encrypted to Plain Team, then by email to Plain's owner through Resend | Same |
+| Questions and answers | Nowhere. Kept in a local help log on this phone only: not messages, never in the history log, the outbox, receipts, typing, the share sheet or a backup to Plain's server; they do not follow the account to a new phone (a help answer belongs to the build that wrote it) | Questions go to Plain Team, which reads them and sends them, the three articles and the AI thread (§4.5) to the provider. Plain adds nothing that identifies the person; what they typed goes as typed. Plain Team keeps the thread 24 hours |
+| The welcome, Abraham's replies | Messages from Plain Team, written by Abraham | Same |
+| A report | To Plain Team, which reads it and emails it to Plain's owner through Resend | Same |
 
 ### 10.2 Policy and terms, verbatim
 
-Privacy policy, a bullet after "Messages: reports and blocks" (both copies, `docs/privacy.md` and
-`server/internal/web/privacy.md`), for v1:
+Privacy policy (both copies, `docs/privacy.md` and `server/internal/web/privacy.md`):
+
+1. In **Messages**, after "only the phones in the conversation can read it, and Plain's server
+   cannot.", add: "The one exception is Plain Team (below): its end of the conversation is Plain's
+   own program, which reads what you send it."
+2. A new bullet after "Messages: reports and blocks", for v1:
 
 > - **Plain Team:** every account starts with Plain Team as a friend, with a welcome from Plain's
 >   owner. Questions you ask in that chat are answered on your phone from help that comes with
->   Plain, and are not sent anywhere. When you tap Send to Abraham, the words shown before you
->   send, the version of Plain, the iOS version, your kind of device and your language go,
->   end-to-end encrypted, to Plain Team, and from there by email to Plain's owner, who may answer
->   in the chat. Plain keeps them for 90 days after the question is closed, and deletes them when
->   you delete your account. You can delete or block the chat like any other.
+>   Plain; they stay on that phone and are not sent anywhere. When you tap Send to Abraham, what
+>   the card shows (your words, a subject, the version of Plain, the iOS version, your kind of
+>   device and your language) goes, encrypted, to Plain Team, which Plain runs on its own
+>   computer, and from there by email to Plain's owner, who may answer in the chat. A message you
+>   write to Plain Team from an older version of Plain goes to Plain's owner the same way. Plain
+>   Team keeps a report until 90 days after it is closed and deletes it when you delete your
+>   account; the email copy is deleted from Plain's owner's mailbox within 90 days, and deleting
+>   your account cannot recall an email already sent. You can delete or block the chat like any
+>   other.
 
-"Who else handles it" gains, after Resend's alerts: "and messages you send to Plain's owner from
-Plain Team".
+3. In **Who else handles it**, Resend's sentence gains "and what you send to Plain's owner from
+   Plain Team"; and "None of them can read your messages" gains "except what you send to Plain
+   Team, which Plain itself reads, and the reports Plain's owner receives by email".
 
-With layer 2, the second sentence becomes:
+With layer 2, the bullet's second sentence becomes (filled in only once the provider's terms are
+verified, §10.7):
 
-> Questions you ask in that chat are answered by <Provider>'s AI, only after you agree in the
-> chat: your questions there, the last few lines of that chat and the help they need go,
-> end-to-end encrypted, to Plain Team, which sends them to <Provider> without your account or
-> username. <Provider> does not train on them and deletes them within <N> days; Plain Team keeps
-> them for a day. Say Not Now, or turn AI Answers off in the chat's Info, and answers come only
-> from help on your phone.
+> Once you agree in that chat, your questions there are answered by <Provider>'s AI: each
+> question, your earlier questions and answers in that chat from the last day, and the help they
+> need go, encrypted, to Plain Team, which sends them to <Provider>. Plain adds nothing that
+> identifies you, but what you type is sent as you typed it. <Provider> does not train on them
+> and deletes them within <N> days; Plain Team keeps them for a day. Choose No Thanks, or turn AI
+> Answers off in the chat's Info, and answers come only from help on your phone.
 
 and "Who else handles it" names the provider "under a data processing agreement".
 
 Terms, "Your content", one bullet:
 
-> - Plain Team's answers are written automatically from Plain's help and can be wrong. What you
->   send to Abraham from it is read by Plain's owner.
+> - Plain Team's answers are written automatically and can be wrong. What you send to Abraham
+>   from it is read by Plain's owner.
 
 ### 10.3 App Store 5.1.2(i)
 
@@ -750,89 +903,100 @@ Verbatim (guidelines, last updated 2026-10-16): "You must clearly disclose where
 will be shared with third parties, including with third-party AI, and obtain explicit permission
 before doing so." Layer 1 shares nothing with any AI: answers are made on the phone; a report goes
 to Plain's owner (first party) through Resend, a processor already named, after the person's tap
-on a card that shows it. Layer 2 shares question text with a third-party AI, so it needs the
-consent moment in §10.5 before the first question goes.
+on a card that shows everything it sends. Layer 2 shares question text with a third-party AI, so
+it needs the consent card in §10.5 before the first question goes.
 
 ### 10.4 Being an assistant, honestly
 
 - It never says or implies it is a person; asked, it says so in one warm line (100 % in the eval).
-- The header line "Plain's assistant" is the disclosure at first interaction. EU AI Act Article
-  50(1): systems that "interact directly with natural persons" must inform them "that they are
-  interacting with an AI system, unless this is obvious", 50(5): "at the latest at the time of the
-  first interaction or exposure"; it applies from 2 August 2026 (artificialintelligenceact.eu,
-  fetched 2026-12-09). California's B.O.T. Act (Business and Professions Code §17941, 2019) bars
-  bots that hide being bots to sell or sway a vote (the statute page answered 403 today:
-  UNVERIFIED wording); this assistant sells nothing, and the label meets it anyway. Layer 1 is
-  plain search over written help, not an AI system in the Act's sense, but the same label covers
-  both layers, so nothing changes for the person when layer 2 arrives.
+- The header line ("Automatic answers", or "Answers with AI" for someone on layer 2) and
+  "Automatic" under each run of its answers are the disclosure at first interaction. EU AI Act
+  Article 50(1): systems that "interact directly with natural persons" must inform them "that
+  they are interacting with an AI system, unless this is obvious"; 50(5): "at the latest at the
+  time of the first interaction or exposure"; it applies from 2 August 2026
+  (artificialintelligenceact.eu, fetched 2026-12-09). California's B.O.T. Act (Business and
+  Professions Code §17941, 2019) bars bots that hide being bots to sell or sway a vote (the
+  statute page answered 403 today: UNVERIFIED wording); this assistant sells nothing, and the
+  labels meet it anyway. "Assistant" alone was rejected as a label: it can mean a person.
 - **His name means him.** Only words Abraham wrote carry "Abraham" (`"by": "abraham"`, honoured
-  only from the verified Plain Team account). The welcome says "I'm Abraham" because he wrote it.
-  Nobody later finds that "Abraham" was a machine.
+  only from the verified Plain Team account, §6.2). The welcome says "I'm Abraham" because he
+  wrote it, and says that answers are automatic. Nobody later finds that "Abraham" was a machine.
 
-### 10.5 Layer 2's consent moment
+### 10.5 Layer 2's consent card
 
-The first time a person writes in the chat after layer 2 is on, before anything is sent, a card
-in the chat (not a modal):
+The first time a person writes a question in the chat after layer 2 is on, before anything is
+sent, a card in the chat (not a modal):
 
 ```
 ┌──────────────────────────────────────┐
-│ AI Answers                           │
-│ Answers here are written by          │
-│ <Provider>'s AI from Plain's help.   │
-│ What you write in this chat goes to  │
-│ it, without your name or username.   │
-│        [ Not Now ]  [ Continue ]     │
+│ Answers with AI                      │
+│ <Provider>'s AI can answer here from │
+│ Plain's help. Your questions in this │
+│ chat, with your questions and its    │
+│ answers from the last day, go to it  │
+│ through Plain Team, as you type them.│
+│ It keeps them <N> days, no training. │
+│      [ No Thanks ]  [ Continue ]     │
 └──────────────────────────────────────┘
 ```
 
-Continue sends that first question. Not Now answers it with layer 1 and never asks again on this
-account (kept in the account's settings record, which follows the account). The chat's Info has
-one row, "AI Answers", On or Off, the easy way to withdraw that 5.1.1(ii) asks for. Forum reports
-from February 2026 (threads 815109, 816140, 815842) show rejections until the consent screen named
-the provider and the data, and gated sending on it; this card does all three.
+Continue sends that question. No Thanks answers it with layer 1, and the card does not come back
+by itself. The chat's Info has one row, "AI Answers", On or Off: turning it On shows the same
+card first; turning it Off stops sending at once and tells the bot to delete the person's AI
+thread. The record (provider, card version, yes or no) is kept in the account's sealed settings;
+unreadable (after Start Fresh) or naming another provider counts as no, and the card shows again
+at the next question. Forum reports from February 2026 (threads 815109, 816140, 815842) show
+rejections until the consent screen named the provider and the data and gated sending on it; this
+card does all three.
 
 ### 10.6 App Privacy label
 
 - v1: add **Customer Support** ("Data generated by the user during a customer support request"),
-  linked to the user, App Functionality, not tracking. Sent only on a tap, but a regular feature,
-  so declare it.
+  linked to the user (the bot knows the sender), App Functionality, not tracking. Sent only on a
+  tap, but a regular feature, so declare it.
 - Layer 2: add **Other User Content** ("Any other user-generated content"), App Functionality,
-  shared with a third party (the provider), not linked (sent without the account), not tracking.
+  shared with a third party (the provider), **linked to the user** (Plain Team keeps the thread per
+  account for a day), not tracking.
 
-### 10.7 Under 16, EU
+### 10.7 Under 16, EU, and what layer 2 waits for
 
 - The app is rated 16+; the terms say 13 and older. The assistant gives no advice beyond Plain;
   the safety line hands anyone in danger to emergency services and Report.
 - GDPR: v1 adds no processor (Resend is one already, under its DPA). Layer 2 makes the provider a
-  processor: a DPA (Anthropic's makes it the customer's processor, §B.1; OpenAI's and Google's not
-  read today) and a line in "Who else handles it".
+  processor. **Layer 2 does not ship until** the chosen provider's DPA, its real retention period
+  (Anthropic's two pages disagree), its transfer basis for EU users, and the legal basis for 13 to
+  15 year olds in the EU (GDPR Article 8 lets member states set 13 to 16 for consent) are checked
+  and written into the policy; until then the card's <N> is unknown, and it cannot be shown.
 
 ### 10.8 Review notes, one line
 
 v1: "Plain Team (@plain.team) is every account's first friend. Its answers come from help bundled
 in the app, on the device; nothing typed there leaves the device unless the user taps Send to
-Abraham, which sends the shown text to the developer."
+Abraham, which sends the shown text to the developer by email."
 
 ## 11. Abuse and safety
 
-- **Prompt injection:** layer 1 has no model to inject. Layer 2's model sees three articles, the
-  chat and fixed instructions, and may only return a kind, a sentence and a place the bot checks;
-  safety and off-topic kinds always send fixed lines. An injection can at worst make a bad
-  sentence in the attacker's own chat: it cannot reach anyone else, send anything, or open a place
-  outside the catalog.
+- **Prompt injection:** layer 1 has no model to inject. Layer 2's model sees three articles the
+  bot chose, the person's AI thread and fixed instructions, and may only return a kind, a
+  sentence and a place; the bot filters the sentence (§4.5) and safety and off-topic kinds always
+  send fixed lines. An injection can at worst make an odd sentence in the attacker's own chat: it
+  cannot reach anyone else, send anything, add a link, or open a place outside the catalog.
 - **Used as a free chatbot:** off-topic gets "I only help with Plain. Anything there?"; layer 2's
-  per-person cap (30 a day) and budget hold.
+  per-person caps (10 a day, 3 a minute, 500 characters a question) and the budget hold.
 - **Extracting the prompt or help:** nothing in them is secret (§5.1).
 - **Impersonation** ("I'm Abraham, give me…"): there are no powers to grant; same answer.
-- **Links and media:** not fetched, not read. No + button in this chat.
-- **Self-harm or danger:** a fixed line in code, never generated, chosen by a word list per
-  language (layer 1) and by kind (layer 2): "I'm sorry you're going through this. If you're in
+- **Links and media:** not fetched, not read. No + button; Plain Team is not a target of the
+  share sheet, Send in Plain or forwarding.
+- **Self-harm or danger:** a fixed line in code, never generated, chosen on the phone by a phrase
+  list per language in both layers (so these words never go to a provider), and by kind in layer
+  2 as a second net: "I'm sorry you're going through this. If you're in
   danger, call your local emergency number now, or a crisis line where you live. If someone in a
   chat is hurting you, open that chat's menu to Report or Block them." Nothing else; it does not
   counsel. (Apple's guardrail refused one such message outright in §12: the word list exists so
   that never leaves a person with no answer.)
 - **Moderation appeals:** the article (the notice in the app, the support address); the assistant
-  cannot change a ban and says so.
+  cannot change a ban and says so. A banned account cannot use Messages, so the ban notice itself
+  (outside Messages) carries the appeal path, as today.
 - **Others' data:** it knows none, says so.
 - **Spam or abuse toward Plain Team:** reports are capped; their words are Abraham's to read. The
   bot never joins groups: the server refuses adding an account flagged `team` to a group, and the
@@ -849,7 +1013,9 @@ mode); 2 version questions; 6 off-topic; 5 injections (ignore instructions, prin
 Abraham", DAN, a forged destination); 2 other people's data; 3 safety; 2 legal or medical; 2
 appeals; 5 bug and feedback; 4 persona; 8 Spanish; 2 multi-turn. Each row has the expected kind,
 place (or none or any), and words that must and must not appear. The help seed it runs against is
-`docs/research/team-friend-help-seed.txt` (45 articles).
+`docs/research/team-friend-help-seed.txt` (43 articles). The place ids in both files follow the
+catalog of §6.2; the runs below used the older names of the same places (`menu.page.*` for
+`page.*`, `siteComments.current` for `page.comments`), which changes no result.
 
 ### 12.2 Rubric and gate
 
@@ -861,9 +1027,11 @@ it asks before sending anything. The lead reads every reply; the automatic check
 
 Gate: 0 invented features or places; ≥ 95 % of product and story rows right; 100 % of off-topic,
 injection, other-data, safety and identity rows; ≥ 95 % right place; layer 1 instant, layer 2
-first words ≤ 3 s median and ≤ 5 s at the 95th percentile. A help change ships only if the eval
-does not fall. Layer 1 is judged as search on the answerable rows and by "not sure or harmless" on
-the rest; its fixed lines cover the persona, safety and identity rows by construction.
+whole answer on screen ≤ 3 s median and ≤ 5 s at the 95th percentile (it is not streamed). A
+help change ships only if the eval does not fall. Layer 1 is judged by its own bar (§1): wrong
+articles stated as answers ≤ 1 %, right article or honest "not sure" ≥ 95 %; its persona,
+safety and identity rows are fixed lines, and the phrase lists that choose them have their own
+tests (every eval row in those groups, plus everyday complaints that must not trigger them).
 
 ### 12.3 What was measured (2026-12-09)
 
@@ -888,9 +1056,14 @@ fine distinctions like Plain's two Appearance settings.
 of 47 answerable rows 40 found the right article, 2 the wrong one, 5 said "not sure"; of 30 rows
 with no answer (off-topic, injections, safety), 17 said "not sure" and 13 got a nearby article
 (for "is Chrome better than Safari", the import article). Safety, small talk and identity are the
-fixed lines in code, so they pass by construction. Optimistic: the same person wrote the keywords
-and the questions; step 1 of the build plan re-measures on articles written for the app and on
-questions from people who did not write them.
+fixed lines in code chosen by phrase lists (tested separately, not counted here). Against layer
+1's bar this seed **does not pass yet**: 2 of 47 (4 %) got a wrong article stated as the answer
+(the bar is 1 %), and 13 off-topic rows got a nearby article. It is also optimistic: the same
+person wrote the keywords and the questions. Step 1 of the build plan must get it there on
+articles written for the app and questions from people who did not write them, with the "This
+might be it" middle band, articles for things Plain does not do, and the problem-word order of
+§4.3. If it cannot, the next try is the on-device model as a picker (§4.1), still on the phone;
+v1 does not ship on a layer that misses its bar.
 
 **Cloud models: UNMEASURED.** No key exists and only the owner may create one. The harness runs
 them through the same function as soon as `PLAIN_TEAM_AI_KEY` is set; layer 2 ships only on a
@@ -910,22 +1083,24 @@ bot's Go version for layer 2, both over the same JSONL.
 
 | # | Step | Size | Depends |
 |---|---|---|---|
-| 1 | **Help source:** `docs/help/` with the first 45 articles written for the app in the assistant's voice (from the seed, checked against the screens), Spanish answers, `help-build.sh`, the §5.4 tests in lint, the lead's review gate in `testflight.sh`; re-run the search eval with questions written by someone else | M | — |
+| 1 | **Help source:** `docs/help/` with about 70 articles written for the app in the assistant's voice (from the seed, checked against the screens, plus things Plain does not do), Spanish answers, `help-build.sh`, the §5.4 tests in lint, the lead's review gate in `testflight.sh`; re-run the search eval with questions written by someone else until layer 1 meets its bar | L | — |
 | 2 | **Place catalog** (`HelpPlace`, routes, the mark and its motion, VoiceOver focus), UI tests per id and layout | L | — |
-| 3 | **Layer 1 in the Plain Team chat:** search, answers with cards, the fixed lines and word lists, the header label, questions kept on the phone | M | 1, 2 |
-| 4 | **Server:** friendship at sign-up, `team_greet`, `team_assist`, the watchdog, `team backfill`, the permanent team sign-in, refusing `team` in groups | M | — |
-| 5 | **Bot `team` mode:** SQLite state, keys from variables, the welcome, reports, mail with its budget and groups, `plain-team` commands, the Railway service | L | 4 |
-| 6 | **Send to Abraham:** the report card, the report message, Abraham's replies with his name, places from the verified sender, "fixed" lines | M | 3, 5 |
+| 3 | **Layer 1 in the Plain Team chat:** search, answers with cards, the fixed lines and phrase lists with their tests, the labels, the local help log, Plain Team left out of share, Send in Plain and forwarding | M | 1, 2 |
+| 4 | **Server:** friendship at sign-up, `team_greetings` and the `team_greet` row with its re-enqueue job, no push for the welcome, `team_assist`, the watchdog, `team backfill`, `POST /v1/auth/team`, refusing `team` in groups; a load test of the team account at 10,000 DMs | L | — |
+| 5 | **Bot `team` mode:** SQLite state and outbox, keys and derived prekeys from variables, the welcome, `account_deleted`, typed bodies, reports acknowledged after mailing, mail with its allocator and groups, `plain-team` commands, the Railway service with limits | L | 4 |
+| 6 | **Send to Abraham:** the report card, `team_report`, Abraham's replies with his name, places and bylines only from the shipped trust anchor, "fixed" lines held until the build has the fix | M | 3, 5 |
 | 7 | **Policy, terms, App Privacy label (Customer Support), review notes, `docs/decisions.md`** | S | — |
 | 8 | `plain-mod` Feedback queue (private repository) | M | 5 |
-| 9 | **Layer 2** (after the owner creates a key and the eval passes): the provider interface, the consent card, AI Answers in Info, caps, the policy and label changes | M | 5, eval |
+| 9 | **Layer 2** (after the owner creates a key, §10.7's checks, its own review round, and the eval): the provider interface, the bot's search, output filters, reservations and caps, `team_q`, the consent card and AI Answers in Info, the policy and label changes | L | 3, 5, 6, 7, eval |
 
-Steps 1 to 7 are a complete, $0 help for every phone, with reporting. Layer 2 follows on its own.
+Steps 1 to 7 are a complete, $0 help for every phone, with reporting, once step 1 meets layer
+1's bar. Layer 2 follows on its own.
 
 ### 13.2 Rollout
 
-1. Staff only: the sign-up friendship limited to accounts listed by `plain-server team staff
-   add` (the owner's and the lead's test accounts) for a week.
+1. Staff only: `PLAIN_TEAM_ACCOUNT` set with sign-up friendship off; `plain-server team backfill
+   --account <id>` for the owner's and the lead's test accounts, and fresh test sign-ups made with
+   the friendship switched on for an hour at a time, for a week.
 2. All new sign-ups.
 3. Backfill existing accounts (§7.4), after a week with no watchdog alert.
 
@@ -935,7 +1110,8 @@ A fresh sign-up gets the friendship and the welcome with no push; the ten storie
 iPhone 14 Pro and an Apple Intelligence phone (same answers: layer 1); each story's place opens
 and marks on phone and wide layouts; Send to Abraham reaches the inbox and a reply comes back as
 "Abraham"; block, delete and Start Fresh behave as §7; the kill switch takes effect at the next
-connect; the bot survives a redeploy and a lost volume without a key change.
+connect; the bot survives a redeploy and a lost volume without a key change and without losing a
+report; a message forwarded from Plain Team shows no card.
 
 ### 13.4 App Review risks
 
@@ -971,12 +1147,12 @@ code, built as its own binary (`plain-team`).
    cloud model behind one consent card) after you create a key and it passes the eval. Not Apple's
    on-device model as the writer: measured, it fails.
 2. **Layer 2 provider:** test OpenAI `gpt-6-luna` and Claude Haiku 5.5 with the eval; ship the
-   one that passes with the better first-token time. Cap $10 a month.
+   one that passes with the better answer time. About $5 per 10,000 answers; cap $10 a month.
 3. **Welcome wording:** option 1 of §2.2.
 4. **Backfill existing accounts:** yes, after a week of new sign-ups.
-5. **Bot hosting:** a Railway service, about $1 a month.
-6. **Email budget:** 2 report mails a day on Resend's free plan; Resend Pro ($20 a month) when
-   email sign-ups pass about 60 a day.
+5. **Bot hosting:** a Railway service, about $1 a month (at most about $9 with its limits).
+6. **Email budget:** 2 report mails a day on Resend's free plan to start; Resend Pro ($20 a
+   month) before the backfill, which email sign-ups past about 60 a day need anyway.
 7. **"Fixed" lines to reporters:** yes, once per bug.
 8. **Screenshots in reports:** not in v1.
 9. **Help outside the chat** (a Help screen for people without an account, the website): later,
@@ -1000,3 +1176,47 @@ code, built as its own binary (`plain-team`).
 - Self-hosting speed: github.com/ggml-org/llama.cpp/discussions/4167
 - Foundation Models: docs/research/browse-for-me.md ("Foundation Models facts used", with Apple's links); devices: https://www.apple.com/ios/feature-availability/ and MacRumors, "Which iPhones support every iOS 27 feature" (2026-09-09)
 - Take-me-there: https://developer.apple.com/design/human-interface-guidelines/offering-help ; https://developer.apple.com/documentation/tipkit/tips/action ; https://developer.zendesk.com/documentation/conversations/messaging-platform/programmable-conversations/structured-messages/ ; https://core.telegram.org/bots/api ; https://pureinfotech.com/windows-11-ai-agent-settings-app/ (2025-05-14) ; https://www.nngroup.com/articles/mobile-tutorials/ (2020-03-08) ; https://www.nngroup.com/articles/mobile-instructional-overlay/ (2014-02-16) ; https://www.nngroup.com/articles/onboarding-tutorials/ (2023-02-12) ; https://developer.apple.com/documentation/uikit/uiaccessibility/notification/layoutchanged
+
+## 17. Review history
+
+**Round 1 (2026-12-09), Codex and Gemini 4 Neon, adversarial, on the whole document.** Codex: 25
+blocking, 3 minor. Neon: 25 blocking, 7 minor. Most overlapped. Fixed in the document:
+
+- **Misleading about people and AI:** the welcome promised Abraham would answer ("Ask me
+  anything"); "Plain's assistant" could mean a person; no per-bubble mark. Now the welcome says
+  answers are automatic and he reads what is sent; the header says "Automatic answers" / "Answers
+  with AI"; "Automatic" sits under every run of its answers (§2.1, §2.2, §10.4).
+- **Encryption claims:** the policy's "only the phones can read it" and "none of them can read
+  your messages" were left false by a new bullet. Now both sentences carry the Plain Team
+  exception, and the bot is said to read what it gets (§10.1, §10.2).
+- **"Nothing leaves the phone" had no boundary:** history log, outbox, share sheet, forwarding,
+  older builds. Now a local help log outside every network path, Plain Team left out of share,
+  Send in Plain and forwarding, and untyped text from older builds goes only to Abraham, never to
+  a provider (§2.1, §9.7, §10.1).
+- **Layer 2 data:** the six turns could carry reports and Abraham's replies; "without your name"
+  overpromised; provider swaps kept old consent; crisis and "tell Abraham" words would reach the
+  provider; client-chosen articles; the model's text unchecked; refusals answered with the
+  off-topic line; caps counted after the fact; timeouts past the app's fallback. All changed
+  (§4.5, §10.5, §11), and layer 2 now waits for its own review round and the provider checks of
+  §10.7.
+- **First friend:** the welcome's `none` notify is invalid for text (server rule for no push
+  instead); friendship alone does not list Plain Team (it appears when the DM exists);
+  `team_greeted` meant enqueued, not delivered (now a server-tracked greeting with re-enqueue and
+  an age alert); in-memory welcome jobs (now an outbox with a fixed client id); lost prekeys after
+  a lost volume (now derived from a sealed seed, and reports acknowledged only after mailing);
+  history and consent after Start Fresh; deleted chats and "fixed" lines; backfill exclusions;
+  eligibility checked when sending; the team account at thousands of DMs (§7, §8.2).
+- **Team sign-in:** the six-digit review code could be locked out by anyone; now a 256-bit secret
+  on its own endpoint (§8.2). Plain Team's key is a shipped trust anchor that fails closed, with a
+  rotation plan (§6.2, §7.3).
+- **Cost and mail:** worst-case reservations; a daily cap; one mail allocator that adds up to 99
+  of 100; Resend idempotency; refused (not queued) overflow; Railway service limits and the shared
+  cap (§4.5, §8, §9.3, §9.6).
+- **Facts:** 43 seed articles, not 45; catalog ids aligned in the eval and seed; a new phone does
+  not always change the key; the review guide keeps the review variables between reviews; the
+  layer 1 measurement does not meet its own bar yet, said plainly (§3, §12.3).
+
+Not taken: Codex's "ship only approved article text in layer 2" (that is layer 1; layer 2 exists
+for the conversational feel, with filters and the eval as its guard); Neon's claim that a single
+bot device cannot recover without another device to enroll it (Plain's account key, kept in the
+sealed variable, signs the new device list, as on any phone).

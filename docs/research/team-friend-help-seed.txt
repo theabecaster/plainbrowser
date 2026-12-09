@@ -4,7 +4,7 @@ Settings › Import from Another Browser brings in your bookmarks, history and r
 === favorites | Favorites | favorites, bookmarks, bookmark, save site, star, saved sites, folders, favoritos, guardar sitio | favorites
 Favorites are Plain's bookmarks. To add one, open the page, tap More (the page menu), then Favorite. To see them, open More, then Favorites at the bottom. To rename or reorder, touch and hold a favorite, then Edit Favorites. Favorites have no folders. Imported bookmarks are here too.
 
-=== page-appearance | Dark or light websites (Page Appearance) | dark mode, dark website, light website, page dark, night mode, site too dark, stop dark, page appearance, modo oscuro, página oscura | menu.page.siteSettings
+=== page-appearance | Dark or light websites (Page Appearance) | dark mode, dark website, light website, page dark, night mode, site too dark, stop dark, page appearance, modo oscuro, página oscura | page.siteSettings
 Page Appearance changes how websites look: Dark shows every site dark, Light shows every site light, Off shows each site as it was made. For one site, tap the moon or sun at the start of the address bar and pick Off, Dark or Light; the same choice is in More › Site Settings › Appearance. For every site, Settings › Page Appearance. Photos and videos are never inverted.
 
 === appearance | Plain's own colors (Appearance) | appearance, dark mode app, app dark, light mode, theme, colors, apariencia, tema oscuro de la app | settings.appearance
@@ -22,34 +22,34 @@ Touch and hold the tabs button, then New Private Tab, or open the tab switcher a
 === reopen | Reopen a closed tab | reopen, closed tab, undo close, closed by mistake, recover tab, reabrir pestaña | tabs.menu
 Right after you close a tab, the toast offers Reopen. Later, touch and hold the tabs button, then Reopen Closed Tab.
 
-=== archive | Archived tabs | archive, archived, tabs disappeared, old tabs, tabs gone, lost tabs, archivar, pestañas desaparecieron | settings.archiveTabs
+=== archive | Archived tabs | archive, archived, tabs disappeared, old tabs, tabs gone, lost tabs, archivar, pestañas desaparecieron | tabs.archived
 Tabs you have not opened for a while move to the archive so the switcher stays tidy. Settings › Archive Tabs sets when: After 1 Day, After 1 Week (the default), After 1 Month, or Never. Open the switcher, then More › Archived Tabs to find one. Archived tabs leave after 30 days.
 
-=== reader | Reader | reader, reading mode, clean page, no ads, article view, lector, modo lectura | menu.page.reader
+=== reader | Reader | reader, reading mode, clean page, no ads, article view, lector, modo lectura | page.reader
 On an article, open More and tap Reader. It shows the text without clutter. Tap Reader again to go back.
 
-=== translate | Translate a page | translate, translation, language, foreign, traducir, traducción | menu.page.translate
+=== translate | Translate a page | translate, translation, language, foreign, traducir, traducción | page.translate
 On a page in another language, open More and tap Translate. Translation runs on your iPhone. Tap Translated to see the original again.
 
-=== summarize | Summarize a page | summarize, summary, tldr, short version, apple intelligence, resumir, resumen | menu.page.summarize
+=== summarize | Summarize a page | summarize, summary, tldr, short version, apple intelligence, resumir, resumen | page.summarize
 On an article, open More and tap Summarize, or pinch in on the page when it is at its smallest zoom. Apple Intelligence writes the summary on your iPhone. It needs an iPhone with Apple Intelligence turned on.
 
-=== listen | Listen to a page | listen, read aloud, speak, audio, text to speech, escuchar, leer en voz alta | menu.page.listen
+=== listen | Listen to a page | listen, read aloud, speak, audio, text to speech, escuchar, leer en voz alta | page.listen
 On an article, open More and tap Listen to Page. The same row then shows Playing or Paused, with Pause, Speed, Previous and Next Paragraph and Stop Listening.
 
-=== find | Find on page | find, search in page, find text, ctrl f, buscar en la página | menu.page.find
+=== find | Find on page | find, search in page, find text, ctrl f, buscar en la página | page.find
 Open More and tap Find to search the words on the page.
 
-=== site-settings | Site Settings | site settings, zoom, text size, desktop site, permissions, camera, microphone, location, hide items, ajustes del sitio, tamaño de texto | menu.page.siteSettings
+=== site-settings | Site Settings | site settings, zoom, text size, desktop site, permissions, camera, microphone, location, hide items, ajustes del sitio, tamaño de texto | page.siteSettings
 Open More, then Site Settings, for everything Plain remembers for that site: Zoom, Hide Distracting Items, Desktop Site, Content Blocking, Cookie Banner Blocking, Appearance, Pop-ups, and the permissions the site asked for, like camera or location.
 
-=== blocking | Ad and tracker blocking | ads, adblock, ad blocker, trackers, blocking, site broken, page not working, disable blocking, bloqueo de anuncios, rastreadores | menu.page.siteSettings
+=== blocking | Ad and tracker blocking | ads, adblock, ad blocker, trackers, blocking, site broken, page not working, disable blocking, bloqueo de anuncios, rastreadores | page.siteSettings
 Plain blocks ads and known trackers on every site, always. If a site does not work, open More › Site Settings and turn off Content Blocking for that site only.
 
-=== cookies | Cookie banners | cookie, cookies, cookie banner, consent popup, gdpr popup, banner de cookies | menu.page.siteSettings
+=== cookies | Cookie banners | cookie, cookies, cookie banner, consent popup, gdpr popup, banner de cookies | page.siteSettings
 Plain answers cookie banners for you, and rejects them where the banner allows. To see a site's banner, turn off Cookie Banner Blocking in More › Site Settings.
 
-=== popups | Pop-ups | popup, pop-up, new window, blocked window, ventana emergente | menu.page.siteSettings
+=== popups | Pop-ups | popup, pop-up, new window, blocked window, ventana emergente | page.siteSettings
 A page opens a new window only when you tap. When Plain stops one, a toast says Pop-up blocked with Open. Touch and hold Open to allow pop-ups for that site, or use More › Site Settings › Pop-ups.
 
 === privacy-report | Privacy Report | privacy report, trackers blocked, how many trackers, informe de privacidad | settings.privacyReport
@@ -115,7 +115,7 @@ If Plain's notifications are off, your Passport shows a Notifications row that o
 === groups | Group chats | group, group chat, new group, add people, grupo | messages.new
 In Messages, tap New Message, then New Group. Pick two or more people and give the group a name if you like. In the group's info, its admin can add or remove people.
 
-=== site-comments | Site Comments | comments, site comments, discuss, talk about site, comentarios | siteComments.current
+=== site-comments | Site Comments | comments, site comments, discuss, talk about site, comentarios | page.comments
 Every website has one public comment thread in Plain. Tap the comment bubble in the address bar, or open More, then Comments. Comments are public with your username. Touch and hold a comment to like it, reply, report it or block its author.
 
 === appeal | If your account or comment was removed | banned, ban, appeal, account closed, comment removed, suspended, apelar, cuenta cerrada | none

@@ -3,6 +3,7 @@
 package api
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -14,6 +15,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"plainbrowser.com/plain-friends/proto"
@@ -24,6 +26,8 @@ type Client struct {
 	Base  string // e.g. https://api.dev.plainbrowser.com
 	Token string
 	HTTP  *http.Client
+	// Requests counts the requests sent, for the heartbeat.
+	Requests atomic.Int64
 }
 
 // Error is a non-2xx answer (messages-api §3 "Errors").
@@ -31,6 +35,9 @@ type Error struct {
 	Status int
 	Code   string
 	Body   []byte
+	// RetryAfter is the answer's Retry-After (a 503 from the event
+	// stream), or 0.
+	RetryAfter time.Duration
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("%d %s", e.Status, e.Code) }
@@ -91,6 +98,7 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any, idem 
 	if hc == nil {
 		hc = http.DefaultClient
 	}
+	c.Requests.Add(1)
 	res, err := hc.Do(req)
 	if err != nil {
 		return err
@@ -101,16 +109,25 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any, idem 
 		return transportError{err}
 	}
 	if res.StatusCode/100 != 2 {
-		var e struct {
-			Error string `json:"error"`
-		}
-		json.Unmarshal(raw, &e)
-		return &Error{Status: res.StatusCode, Code: e.Error, Body: raw}
+		return answerError(res, raw)
 	}
 	if out != nil && len(raw) > 0 {
 		return json.Unmarshal(raw, out)
 	}
 	return nil
+}
+
+// answerError is the Error of a non-2xx answer whose body is raw.
+func answerError(res *http.Response, raw []byte) *Error {
+	var e struct {
+		Error string `json:"error"`
+	}
+	json.Unmarshal(raw, &e)
+	out := &Error{Status: res.StatusCode, Code: e.Error, Body: raw}
+	if n, err := strconv.Atoi(res.Header.Get("Retry-After")); err == nil && n > 0 {
+		out.RetryAfter = time.Duration(n) * time.Second
+	}
+	return out
 }
 
 // Account is auth's account object.
@@ -242,6 +259,90 @@ func (c *Client) Queue(ctx context.Context, after int64) (*Page, error) {
 func (c *Client) Ack(ctx context.Context, through int64) error {
 	return c.do(ctx, "POST", "/v1/queue/ack", map[string]int64{"through": through}, nil, false)
 }
+
+// Event is one server-sent event of GET /v1/events (messages-api §6
+// "Event stream"). A comment, the server's heartbeat, has no Name.
+type Event struct {
+	Name string
+	ID   string
+	Data []byte
+}
+
+// Stream is an open GET /v1/events. Close it when done.
+type Stream struct {
+	body io.ReadCloser
+	sc   *bufio.Scanner
+}
+
+// Events opens the event stream with the cursor after: rows after it,
+// then live ones. hc must have no overall timeout (a stream lasts up to
+// 14 minutes); cancel ctx to end it. A refused connect is an *Error (401
+// session_invalid, 400 ack_ahead, 503 unavailable with RetryAfter).
+func (c *Client) Events(ctx context.Context, hc *http.Client, after int64) (*Stream, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", c.Base+"/v1/events", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Plain-Client", "ios/1/1")
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Last-Event-ID", strconv.FormatInt(after, 10))
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	c.Requests.Add(1)
+	res, err := hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+		res.Body.Close()
+		return nil, answerError(res, raw)
+	}
+	sc := bufio.NewScanner(res.Body)
+	// A row is at most a queue row; the same cap as a queue page.
+	sc.Buffer(make([]byte, 0, 64<<10), 8<<20)
+	return &Stream{body: res.Body, sc: sc}, nil
+}
+
+// Next reads the next event or comment. At the end of the stream it
+// returns io.EOF, or the read error.
+func (s *Stream) Next() (Event, error) {
+	var ev Event
+	var data [][]byte
+	started := false
+	for s.sc.Scan() {
+		line := s.sc.Bytes()
+		if len(line) == 0 {
+			if !started {
+				continue
+			}
+			ev.Data = bytes.Join(data, []byte("\n"))
+			return ev, nil
+		}
+		started = true
+		if line[0] == ':' {
+			continue // a comment: the heartbeat
+		}
+		field, value, _ := bytes.Cut(line, []byte(":"))
+		value = bytes.TrimPrefix(value, []byte(" "))
+		switch string(field) {
+		case "event":
+			ev.Name = string(value)
+		case "id":
+			ev.ID = string(value)
+		case "data":
+			data = append(data, bytes.Clone(value))
+		}
+	}
+	if err := s.sc.Err(); err != nil {
+		return Event{}, err
+	}
+	return Event{}, io.EOF
+}
+
+// Close ends the stream.
+func (s *Stream) Close() error { return s.body.Close() }
 
 // CommitEntry is one commit of GET …/commits and of 409 membership_stale.
 type CommitEntry struct {

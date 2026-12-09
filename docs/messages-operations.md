@@ -168,6 +168,8 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 | `report_reminder` | 1 h | Nothing. Moderation 6.1's one "Report waiting" push per report |
 | `expire_history` | 1 day | Conversations (with their commits and counting rows) for which no account that was ever a member exists (every account in its member list, where deleted accounts stay, and every former member); then the list history, device rows and identity row of a deleted account that signed no remaining commit, is named in no remaining report, and was deleted more than 90 days ago. Built 2026-12-05 (M19, `devices/history.go`); attachment rows stay for section 8 |
 | `sweep` | 1 day | Bucket objects by age (8.2) |
+| `team_greetings` | 10 min | Nothing. A Plain Team greeting still pending an hour after its last `team_greet` row gets another, at most 3 times; one whose account is gone or banned is cancelled (9.7) |
+| `team_watch` | 5 min | Nothing. Plain Team's watchdog (9.7) |
 
 ## 6. The deletion list
 
@@ -554,6 +556,7 @@ HTTP. `--database <url>` points a read-only subcommand at another database (7.6 
 | `status` | Prints `/readyz`'s codes; each job's `last_ok_at` and `last_error`; `server_state` and the `restores` rows; counts of accounts, open reports, held reports, `failed` attachment rows; every `banned/` object whose account is not banned, every banned account without an object, and every tombstone whose account id has no object (a deleted account's half-finished unban) |
 | `accounts cap [<n>]` | With no number, prints `max_accounts` and the count of active accounts. With a whole number from 1 to 1,000,000, sets `max_accounts` (refused below the active count), prints old -> new and writes an `ops_log` row (`accounts cap`, note `old -> new`) |
 | Moderation's subcommands | Moderation 6.2 |
+| `team status`, `team assist on --provider <id>\|articles`, `team backfill [--dry-run] [--account <id>]` | Plain Team (9.7). `team status` takes `--database` |
 | `comments show\|hold\|remove\|restore <id>`, `comments host <host> open\|slow\|off`, `comments optout <host> add\|remove`, `comments mode on\|read-only\|off` | Site Comments (`research/site-comments.md` §10; moderation 6.2). `comments show` takes `--database` |
 
 ### 9.6 Deploys, rollbacks and fixing forward
@@ -574,6 +577,43 @@ never undone: a binary older than the database's newest migration refuses to sta
   rolled back either.) A rollback is safe only to a build with the same migrations.
 - **A broken migration:** never edit an applied one (the server refuses a changed checksum).
   Add the next migration that repairs it.
+
+### 9.7 Plain Team
+
+Plain Team is everyone's first friend, an account the `plain-team` bot runs
+(`research/team-friend-design.md` §7, §8; wire `messages-api.md` §3B). Its variables, on the
+`plain-server` service:
+
+| Variable | Meaning |
+|---|---|
+| `PLAIN_TEAM_ACCOUNT` | Plain Team's account id. Unset: no Plain Team: nothing befriends, greets, watches or signs in as it |
+| `PLAIN_TEAM_SIGNUP` | `on`: every new account starts friends with Plain Team. `off` or unset (the default): the staff-only rollout, where only `team backfill --account` makes friends (§13.2) |
+| `PLAIN_TEAM_SECRET` | 32 random bytes, base64url (`openssl rand -base64 32 \| tr '+/' '-_' \| tr -d '='`), the same value on the bot's service. The bot's sign-in, `POST /v1/auth/team`. The server keeps only its hash. Rotation: a new value on both services, then redeploy both. Needs `PLAIN_TEAM_ACCOUNT` |
+
+Commands:
+
+- `plain-server team status`: the account, the switch, the team's devices and its oldest unread
+  queue row, greetings by state with the oldest pending and today's backfill count, the watchdog.
+- `plain-server team assist on --provider openai|anthropic|gemini` and `team assist articles`: the
+  kill switch the app reads from `GET /v1/account/status` (at most once an hour). `on` needs the
+  provider the consent card names. Each change writes an `ops_log` row (`team assist`).
+- `plain-server team backfill [--dry-run] [--account <id>]`: the friendship and a greeting for each
+  eligible existing account (active, with keys, not Plain Team, not a review account, not banned, no
+  block either way, no DM with Plain Team, never greeted), oldest first, at most 200 a UTC day
+  across runs, counted under one lock inside each account's own short transaction, so runs at
+  once never pass it. An account that blocked Plain Team, even before any greeting, is never
+  greeted. `--dry-run` lists and writes nothing;
+  `--account` limits it to one. Each run writes an `ops_log` row (`team backfill`).
+
+**Watchdog** (`team_watch`, every 5 minutes, from the server's own data): Plain Team's device holds
+an open event stream in this process (the service runs one replica), its oldest unacknowledged
+queue row is under 15 minutes old, and no greeting is still pending after 2 hours. A failure that
+lasts 15 minutes sends one email to `PLAIN_REPORT_ALERT_EMAIL`, and its end one more; both count
+against the report alerts' 8 a day, and with those used the mail waits for the next run. Every
+alert mail, report or watchdog, takes its place in that budget before it is sent and gives it
+back if the send fails. Each watchdog mail carries a Resend idempotency key per failure, so a
+crash between the send and its record never mails it twice. No
+address: nothing is mailed; `team status` shows the state.
 
 ## 10. Failure handling
 

@@ -425,7 +425,8 @@ names the rule, not the report. In a three-person group the reporter is easy to 
 ### 7.4 The ban notice and the away switch
 
 - `GET /v1/account/status` answers `{"state": "active"}` or `{"state": "banned", "rule": n,
-  "since": <ms>}`. Any session of the account may call it. On `403 account_banned` from any
+  "since": <ms>}`. The active answer also carries Plain Team's `team_assist` (and
+  `team_ai_provider` while it is `on`; `messages-api.md` §3B). Any session of the account may call it. On `403 account_banned` from any
   call, and at each open of Messages, the app calls it and, when banned, shows only: "Your
   account was ended for breaking rule n.", the rule's title from section 3, the support
   address, Sign Out and Delete Account. There is no other notice in phase 1. The notice is the

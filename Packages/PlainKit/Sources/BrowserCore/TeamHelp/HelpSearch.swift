@@ -1,65 +1,69 @@
 import Foundation
 
 // Layer 1's search (design §4.3, §18): BM25 over the build's articles, on the phone, in a few
-// milliseconds. One index for every language (the keys of each language and the Spanish answers
-// are in it); the message's language only picks which answer shows. Mirrored exactly by
-// scripts/help-eval.py, which the eval runs; HelpSearchTests checks both agree.
+// milliseconds. One index for every language (each language's keys and the Spanish answers are
+// in it); the message's language only picks which answer shows. A port of the reference,
+// scripts/help-eval.py, constant for constant; HelpEvalParityTests checks both agree on every
+// eval row.
 
 public enum HelpText {
-    /// Stop words, folded: words that say nothing about which article is meant.
+    /// Folded, plural-trimmed forms (the trim runs first: "thi" is "this", "doe" is "does");
+    /// removed for the search only. Both languages together. Mirrors `STOP_WORDS`.
     public static let stopWords: Set<String> = [
         // English
-        "a", "an", "and", "are", "at", "be", "can", "do", "does", "for", "from", "how", "i", "if", "in", "is", "it", "its", "me",
-        "my", "of", "on", "or", "so", "that", "the", "there", "this", "to", "what", "when", "where", "which", "why", "with", "you",
-        "your", "want", "please", "just", "get", "make", "plain", "im", "dont", "cant", "would", "could", "should", "will",
+        "a", "an", "the", "i", "im", "ive", "id", "me", "my", "mine", "you", "your", "it", "itself", "is", "are", "was", "were", "be",
+        "been", "am", "to", "of", "in", "on", "for", "and", "or", "but", "with", "thi", "that", "these", "those", "do", "doe", "did",
+        "how", "what", "whats", "where", "when", "why", "which", "who", "can", "could", "would", "should", "will", "please", "just",
+        "so", "at", "from", "by", "as", "into", "there", "here", "up", "we", "they", "them", "he", "she", "hi", "her", "our", "have",
+        "ha", "had", "not", "no", "dont", "doesnt", "didnt", "cant", "wont", "isnt", "any", "some", "all", "get", "got", "make",
+        "want", "need", "like", "know", "tell", "if", "then", "than", "too", "very", "really", "still", "now", "way", "plain",
+        "thing", "one", "u", "pls", "plz", "also", "only", "anymore", "take",
         // Spanish
-        "el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del", "al", "y", "o", "en", "es", "por", "para", "con",
-        "que", "como", "donde", "mi", "mis", "tu", "tus", "se", "lo", "le", "me", "yo", "quiero", "puedo", "hay",
+        "el", "la", "lo", "las", "un", "una", "uno", "unas", "de", "del", "al", "en", "y", "o", "que", "como", "donde", "cuando",
+        "por", "para", "con", "sin", "se", "te", "le", "mi", "mis", "tu", "tus", "su", "sus", "es", "son", "esta", "este", "esto",
+        "ese", "esa", "hay", "si", "ya", "muy", "mas", "pero", "quiero", "puedo", "tengo", "hago", "algo", "otro", "otra", "porque",
     ]
 
-    /// Spanish words that mark a message as Spanish when two or more are in it.
+    /// Characters that mark a message as Spanish. Mirrors `SPANISH_CHARS`.
+    public static let spanishCharacters = "¿¡ñáéíóúü"
+    /// Folded words; two or more mark a message as Spanish. Mirrors `SPANISH_WORDS`.
     public static let spanishWords: Set<String> = [
         "como", "donde", "que", "mi", "mis", "el", "la", "los", "las", "una", "un", "es", "por", "para", "quiero", "no", "puedo", "se",
-        "tengo",
+        "tengo", "hola", "gracias", "buena", "carga", "funciona", "pagina", "pestana", "cuenta", "esta", "eres", "sitio", "abre",
+        "porque",
     ]
 
-    /// Lowercased, accents and marks folded, anything but letters and digits made a space.
-    public static func fold(_ s: String) -> String {
-        let folded = s.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
-            .lowercased()
-        var out = String.UnicodeScalarView()
-        for u in folded.unicodeScalars {
-            if u == "'" || u == "’" { continue }
-            out.append(CharacterSet.alphanumerics.contains(u) ? u : " ")
-        }
-        return String(out)
-    }
-
-    /// The words of `s`, folded, in order (stop words kept: the phrase lists need them).
+    /// The words of `s` as the help reads them: lowercased, accents off, apostrophes dropped
+    /// ("won't" is "wont"), anything not a letter or digit a space, and words of four letters or
+    /// more lose one trailing "s". Mirrors `fold`.
     public static func words(_ s: String) -> [String] {
-        fold(s).split(separator: " ").map(String.init)
+        let decomposed = s.lowercased().decomposedStringWithCompatibilityMapping
+        var out = String.UnicodeScalarView()
+        for u in decomposed.unicodeScalars {
+            if u.properties.generalCategory == .nonspacingMark || u.properties.generalCategory == .spacingMark
+                || u.properties.generalCategory == .enclosingMark { continue }
+            if u == "'" || u == "’" { continue }
+            out.append(u.properties.isAlphabetic || u.properties.numericType != nil ? u : " ")
+        }
+        return String(out).split(separator: " ").map { word in
+            var w = String(word)
+            if w.count >= FixedChoices.helpPluralMinLength, w.hasSuffix("s") { w.removeLast() }
+            return w
+        }
     }
 
-    /// One word as the index keeps it: a trailing "s" trimmed on words over three letters.
-    public static func stem(_ w: String) -> String {
-        w.count > 3 && w.hasSuffix("s") && !w.hasSuffix("ss") ? String(w.dropLast()) : w
-    }
-
-    /// The search terms of `s`: folded, stop words out, stemmed.
+    /// The search terms of `s`: its words, stop words out. Mirrors `search_words`.
     public static func terms(_ s: String) -> [String] {
-        words(s).filter { !stopWords.contains($0) }.map(stem)
+        words(s).filter { !stopWords.contains($0) }
     }
 
-    /// "es" or "en": Spanish when the message has ¿ ¡ ñ or an accented vowel, or two or more
-    /// common Spanish words; otherwise English (the app's language today).
+    /// "es" or "en". Only picks which answer and lines show. Mirrors `language`.
     public static func language(of s: String) -> String {
-        let lower = s.lowercased()
-        if lower.contains(where: { "¿¡ñáéíóú".contains($0) }) { return "es" }
-        let hits = words(s).filter { spanishWords.contains($0) }.count
-        return hits >= 2 ? "es" : "en"
+        if s.lowercased().contains(where: { spanishCharacters.contains($0) }) { return "es" }
+        return words(s).filter { spanishWords.contains($0) }.count >= 2 ? "es" : "en"
     }
 
-    /// Whether `phrase` occurs in `words` as whole words.
+    /// Whether `phrase` (folded) occurs in `words` as whole words in a row. Mirrors `has_phrase`.
     public static func contains(_ words: [String], phrase: [String]) -> Bool {
         guard !phrase.isEmpty, phrase.count <= words.count else { return false }
         for start in 0...(words.count - phrase.count) where Array(words[start..<(start + phrase.count)]) == phrase {
@@ -67,62 +71,89 @@ public enum HelpText {
         }
         return false
     }
+
+    /// The words of `words` outside every occurrence of the phrases, in order. Mirrors
+    /// `outside_words`.
+    public static func outside(_ words: [String], of phrases: [[String]]) -> [String] {
+        var inside = [Bool](repeating: false, count: words.count)
+        for phrase in phrases where !phrase.isEmpty && phrase.count <= words.count {
+            for start in 0...(words.count - phrase.count) where Array(words[start..<(start + phrase.count)]) == phrase {
+                for j in start..<(start + phrase.count) { inside[j] = true }
+            }
+        }
+        return zip(words, inside).filter { !$0.1 }.map(\.0)
+    }
+
+    /// An @handle (an "@" right before a letter or digit) and a word about personal data:
+    /// someone else's details, which the help never has. Mirrors `other_data`.
+    public static func asksOtherData(_ message: String, words: [String]) -> Bool {
+        let scalars = Array(message.unicodeScalars)
+        let handle = scalars.indices.contains { i in
+            scalars[i] == "@" && i + 1 < scalars.count
+                && (scalars[i + 1].properties.isAlphabetic || scalars[i + 1].properties.numericType != nil)
+        }
+        return handle && words.contains { FixedChoices.helpOtherDataWords.contains($0) }
+    }
 }
 
-/// The index of one bundle. Built once (off the main thread), then read-only.
+/// The index of one bundle. Built once (off the main thread), then read-only. Mirrors `Index`.
 public struct HelpIndex: Sendable {
     public struct Hit: Sendable, Equatable {
         public var article: Int
         public var score: Double
     }
 
-    private let docs: [[String: Int]]
+    private let bags: [[String: Int]]
     private let lengths: [Double]
+    private let ids: [String]
+    private let idf: [String: Double]
     private let averageLength: Double
-    private let documentFrequency: [String: Int]
 
     public init(_ bundle: HelpBundle) {
-        var docs: [[String: Int]] = []
+        var bags: [[String: Int]] = []
         var lengths: [Double] = []
         var df: [String: Int] = [:]
         for article in bundle.articles {
-            var terms: [String] = []
-            let title = HelpText.terms(article.title)
-            let keys = article.keys.keys.sorted().flatMap { lang in article.keys[lang, default: []].flatMap(HelpText.terms) }
-            let body = HelpText.terms((article.body["en"] ?? "") + " " + (article.answer["es"] ?? ""))
-            for _ in 0..<FixedChoices.helpTitleWeight { terms += title }
-            for _ in 0..<FixedChoices.helpKeysWeight { terms += keys }
-            for _ in 0..<FixedChoices.helpBodyWeight { terms += body }
-            var counts: [String: Int] = [:]
-            for t in terms { counts[t, default: 0] += 1 }
-            for t in counts.keys { df[t, default: 0] += 1 }
-            docs.append(counts)
-            lengths.append(Double(terms.count))
+            var bag: [String: Int] = [:]
+            func add(_ text: String, _ weight: Int) {
+                for w in HelpText.terms(text) { bag[w, default: 0] += weight }
+            }
+            add(article.title, FixedChoices.helpTitleWeight)
+            for lang in ["en", "es"] {
+                for key in article.keys[lang] ?? [] { add(key, FixedChoices.helpKeysWeight) }
+            }
+            add(article.body["en"] ?? "", FixedChoices.helpBodyWeight)
+            add(article.answer["es"] ?? "", FixedChoices.helpBodyWeight)
+            bags.append(bag)
+            lengths.append(Double(bag.values.reduce(0, +)))
+            for w in bag.keys { df[w, default: 0] += 1 }
         }
-        self.docs = docs
+        let n = Double(bundle.articles.count)
+        self.bags = bags
         self.lengths = lengths
-        averageLength = lengths.isEmpty ? 1 : max(1, lengths.reduce(0, +) / Double(lengths.count))
-        documentFrequency = df
+        ids = bundle.articles.map(\.id)
+        idf = df.mapValues { log(1 + (n - Double($0) + 0.5) / (Double($0) + 0.5)) }
+        averageLength = lengths.isEmpty ? 1 : lengths.reduce(0, +) / Double(lengths.count)
     }
 
-    /// The articles by score, best first, only those that scored.
-    public func search(_ query: String, limit: Int = 2) -> [Hit] {
-        let terms = Array(Set(HelpText.terms(query)))
-        guard !terms.isEmpty else { return [] }
-        let n = Double(docs.count)
+    /// Whether some article has this (folded) word. Mirrors `Index.knows`.
+    public func knows(_ word: String) -> Bool { idf[word] != nil }
+
+    /// Every article by score, best first; ties by article id. Mirrors `Index.scores`.
+    public func scores(_ query: String) -> [Hit] {
+        let terms = Set(HelpText.terms(query)).sorted()
         let k1 = FixedChoices.helpBM25K1, b = FixedChoices.helpBM25B
         var hits: [Hit] = []
-        for (i, doc) in docs.enumerated() {
+        hits.reserveCapacity(bags.count)
+        for (i, bag) in bags.enumerated() {
             var score = 0.0
             for t in terms {
-                guard let tf = doc[t].map(Double.init) else { continue }
-                let df = Double(documentFrequency[t] ?? 0)
-                let idf = log(1 + (n - df + 0.5) / (df + 0.5))
-                score += idf * tf * (k1 + 1) / (tf + k1 * (1 - b + b * lengths[i] / averageLength))
+                guard let f = bag[t].map(Double.init), f > 0 else { continue }
+                score += (idf[t] ?? 0) * f * (k1 + 1) / (f + k1 * (1 - b + b * lengths[i] / averageLength))
             }
-            if score > 0 { hits.append(Hit(article: i, score: score)) }
+            hits.append(Hit(article: i, score: score))
         }
-        hits.sort { $0.score != $1.score ? $0.score > $1.score : $0.article < $1.article }
-        return Array(hits.prefix(limit))
+        hits.sort { $0.score != $1.score ? $0.score > $1.score : ids[$0.article] < ids[$1.article] }
+        return hits
     }
 }

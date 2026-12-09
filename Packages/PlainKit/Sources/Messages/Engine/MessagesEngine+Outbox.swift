@@ -333,6 +333,9 @@ extension MessagesEngine {
     func settle(_ item: OutboxItem, _ outcome: SendOutcome) async -> Bool {
         guard let store else { return true }
         let now = nowMs
+        // A body to Plain Team (design §18): how it ended, for the help chat's "Sent".
+        let toPlainTeam = item.kind == .control && item.content.audience == .account
+            && config.plainTeam.map { item.content.toAccount == $0.uuidString } == true
         var changed = true
         let needsProof = acceptNeedsProof()
         switch outcome {
@@ -425,6 +428,9 @@ extension MessagesEngine {
                     )
                 }
                 try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
+                if toPlainTeam {
+                    try db.execute(sql: "INSERT OR REPLACE INTO team_send (client_id, state, at) VALUES (?, 1, ?)", arguments: [item.clientID.bytes, Int64(now)])
+                }
             }) != nil else { return false }
             // The first message of a new DM is the request the other side sees.
         case .retry(let after):
@@ -482,6 +488,9 @@ extension MessagesEngine {
             if item.kind == .receipt || item.kind == .control {
                 guard await store.attempt("messages.dropRefusedControl", { db -> Void in
                     try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
+                    if toPlainTeam {
+                        try db.execute(sql: "INSERT OR REPLACE INTO team_send (client_id, state, at) VALUES (?, 2, ?)", arguments: [item.clientID.bytes, Int64(now)])
+                    }
                 }) != nil else { return false }
                 // A refused change to a group's photo or name: whoever waits hears, and
                 // nothing of the photo stays.
@@ -587,6 +596,11 @@ extension MessagesEngine {
                     if account == own.account { throw SealRefusal.cannotSend(error.code ?? "own_list") }
                 }
             }
+        }
+        // Plain Team only under the key the app ships (design §6.2): a body queued before its key
+        // changed never goes to the new one, on any try.
+        if let team = config.plainTeam, members.contains(team) {
+            guard let anchor = config.plainTeamKey, trust[team]?.pinnedKey.raw == anchor else { throw SealRefusal.cannotSend("plain_team_key") }
         }
         var plan = AudiencePlanner.plan(
             members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },

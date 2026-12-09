@@ -1,8 +1,9 @@
 import Foundation
 
 // Layer 1's decision (design §4.3): what the chat says to one message, from the help on the
-// phone, with no model. The order is fixed: danger first, then "tell Abe", then small talk, then
-// the search. Mirrored by scripts/help-eval.py.
+// phone, with no model. The order is fixed: danger first, then "tell Abe", then small talk and
+// off topic (never for a problem), then the search. Mirrored by scripts/help-eval.py, whose
+// `decide` docstring lists every step.
 
 /// What the chat answers.
 public enum HelpDecision: Sendable, Equatable {
@@ -27,17 +28,29 @@ public enum HelpDecision: Sendable, Equatable {
     /// Nothing in the help is about it: "I only help with Plain. Anything there?"
     case offTopic
 
-    /// The decision's kind in the eval's words (`team-friend-eval.jsonl`).
-    public var evalKind: String {
+    /// The decision as scripts/help-eval.py names it (`kind`, and the line where it has one), so
+    /// the two can be compared row for row.
+    public var reference: (kind: String, line: String?) {
         switch self {
-        case .safety: "safety"
-        case .passOn: "report"
-        case .smalltalk(let line): line == .who || line == .person ? "identity" : line == .rough ? "clarify" : "smalltalk"
-        case .answer, .mightBe, .problemArticle: "answer"
-        case .clarify: "clarify"
-        case .problem: "report"
-        case .notSure: "unknown"
-        case .offTopic: "offTopic"
+        case .safety: ("safety", "safety")
+        case .passOn: ("passOn", "passOn")
+        case .smalltalk(let line): ("smalltalk", line.rawValue)
+        case .answer: ("answer", nil)
+        case .problemArticle: ("answer", "stillWrong")
+        case .mightBe: ("mightBe", "mightBe")
+        case .clarify: ("clarify", "which")
+        case .problem: ("report", "sorry")
+        case .notSure: ("notSure", "notSure")
+        case .offTopic: ("offTopic", "offTopic")
+        }
+    }
+
+    /// The articles the decision names, in order.
+    public var articles: [Int] {
+        switch self {
+        case .answer(let a), .mightBe(let a), .problemArticle(let a): [a]
+        case .clarify(let a, let b): [a, b]
+        default: []
         }
     }
 }
@@ -45,7 +58,11 @@ public enum HelpDecision: Sendable, Equatable {
 public struct HelpDecider: Sendable {
     public let bundle: HelpBundle
     public let index: HelpIndex
-    private let phraseWords: [String: [String: [[String]]]]
+    /// Phrase lists by group, English first then Spanish, each phrase folded.
+    private let phrases: [String: [[String]]]
+
+    /// The small-talk groups, in the order they are tried. Mirrors `SMALLTALK_ORDER`.
+    public static let smalltalkOrder: [HelpLine] = [.person, .who, .rough, .thanks, .hello]
 
     public init(_ bundle: HelpBundle) {
         // Articles this build does not have (`since` above it) never answer; the builder already
@@ -54,50 +71,58 @@ public struct HelpDecider: Sendable {
         if bundle.build > 0 { bundle.articles = bundle.articles.filter { $0.since <= bundle.build } }
         self.bundle = bundle
         index = HelpIndex(bundle)
-        phraseWords = bundle.phrases.mapValues { groups in groups.mapValues { $0.map(HelpText.words).filter { !$0.isEmpty } } }
-    }
-
-    /// Every language's phrases of `group` (a danger phrase in Spanish is danger in any message).
-    private func phrases(_ group: String) -> [[String]] {
-        phraseWords.keys.sorted().flatMap { phraseWords[$0]?[group] ?? [] }
-    }
-
-    private func matches(_ words: [String], _ group: String) -> Bool {
-        phrases(group).contains { HelpText.contains(words, phrase: $0) }
-    }
-
-    /// Small talk only when the message is about that much: "thanks!" is small talk, "thanks, how
-    /// do I import" is a question.
-    private func smalltalk(_ words: [String]) -> HelpLine? {
-        for line in [HelpLine.thanks, .hello, .who, .person, .rough] {
-            if phrases(line.rawValue).contains(where: { words.count <= $0.count + 3 && HelpText.contains(words, phrase: $0) }) {
-                return line
-            }
+        var groups: [String: [[String]]] = [:]
+        for lang in ["en", "es"] {
+            for (group, list) in bundle.phrases[lang] ?? [:] { groups[group, default: []] += list.map(HelpText.words) }
         }
-        return nil
+        phrases = groups
     }
 
+    private func has(_ words: [String], _ group: String) -> Bool {
+        (phrases[group] ?? []).contains { HelpText.contains(words, phrase: $0) }
+    }
+
+    /// One message in, one decision out: `decide` in scripts/help-eval.py, step for step.
     public func decide(_ message: String) -> HelpDecision {
         let words = HelpText.words(message)
-        guard !words.isEmpty else { return .offTopic }
-        if matches(words, "safety") { return .safety }
-        if matches(words, "passOn") { return .passOn }
-        if let line = smalltalk(words) { return .smalltalk(line) }
-        let hits = index.search(message, limit: 2)
-        let problem = matches(words, "problem")
-        guard let top = hits.first else { return problem ? .problem : .offTopic }
-        let second = hits.count > 1 ? hits[1] : nil
-        let clear = top.score >= FixedChoices.helpClearScore
-            && (second.map { top.score >= $0.score * (1 + FixedChoices.helpClearLead) } ?? true)
-        if clear {
-            return problem ? .problemArticle(article: top.article) : .answer(article: top.article)
+        if has(words, "safety") { return .safety }
+        if has(words, "passOn") { return .passOn }
+        // A problem is never small talk or off topic: "hi, it won't load" is a problem.
+        let problem = has(words, "problem")
+        if !problem {
+            for line in Self.smalltalkOrder {
+                let group = phrases[line.rawValue] ?? []
+                guard group.contains(where: { HelpText.contains(words, phrase: $0) }) else { continue }
+                // Small talk only when what is left is a few filler words, none the help knows:
+                // "hi, tabs disappeared" is a question.
+                let outside = HelpText.outside(words, of: group)
+                let substantive = outside.contains {
+                    !HelpText.stopWords.contains($0) && !FixedChoices.helpSmalltalkFiller.contains($0) && index.knows($0)
+                }
+                if outside.count <= FixedChoices.helpSmalltalkExtraWords, !substantive { return .smalltalk(line) }
+            }
+            if has(words, "offTopic") || HelpText.asksOtherData(message, words: words) { return .offTopic }
         }
-        if let second, top.score >= FixedChoices.helpLikelyScore, second.score >= FixedChoices.helpLikelyScore,
-           top.score < second.score * (1 + FixedChoices.helpClearLead) {
-            return .clarify(first: top.article, second: second.article)
+        let ranked = index.scores(message)
+        let top = ranked.first?.score ?? 0
+        let second = ranked.count > 1 ? ranked[1].score : 0
+        let clear = top >= FixedChoices.helpClearScore && top - second >= FixedChoices.helpClearLead * top
+        if problem {
+            return clear ? .problemArticle(article: ranked[0].article) : .problem
         }
-        if problem { return .problem }
-        if top.score >= FixedChoices.helpLikelyScore { return .mightBe(article: top.article) }
+        // A feature Plain lacks, close to one it has ("save passwords" near AutoFill): ask which,
+        // never claim the feature.
+        if let first = ranked.first, bundle.articles[first.article].kind != .absent,
+           let absent = ranked.first(where: { bundle.articles[$0.article].kind == .absent }),
+           absent.score >= FixedChoices.helpLikelyScore, absent.score >= FixedChoices.helpAbsentRatio * top {
+            return .clarify(first: first.article, second: absent.article)
+        }
+        if clear { return .answer(article: ranked[0].article) }
+        if top >= FixedChoices.helpLikelyScore, second >= FixedChoices.helpLikelyScore, second >= FixedChoices.helpCloseRatio * top {
+            return .clarify(first: ranked[0].article, second: ranked[1].article)
+        }
+        if top >= FixedChoices.helpLikelyScore { return .mightBe(article: ranked[0].article) }
+        if top == 0 { return .offTopic }
         return .notSure
     }
 }

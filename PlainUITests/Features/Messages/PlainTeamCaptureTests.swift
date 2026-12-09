@@ -1,0 +1,105 @@
+import XCTest
+
+/// Captures of Plain Team's chat (docs/research/team-friend-design.md §2): the chat with every
+/// answer state, the report editor, the consent card, Info's AI Answers, and the frame strip of an
+/// answer and its card arriving. Debug builds; skips itself unless `PLAIN_CAPTURE=1`. Run it with
+/// `scripts/matrix.sh --rows se,17,max,duo-outer,duo-inner,ipad-mini,17-dark,17-ax3
+/// -only-testing:PlainUITests/PlainTeamCaptureTests`.
+@MainActor
+final class PlainTeamCaptureTests: XCTestCase {
+    override func setUp() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        continueAfterFailure = true
+    }
+
+    /// The chat at its newest, its top (the welcome), and the report editor.
+    func testCapture1Chat() throws {
+        let app = launch("team")
+        openPlainTeam(app)
+        pause(1.5)
+        shot("team-chat")
+        app.descendants(matching: .any)["chat.messages"].firstMatch.swipeDown(velocity: .fast)
+        pause(1)
+        shot("team-chat-top")
+        app.descendants(matching: .any)["chat.messages"].firstMatch.swipeUp(velocity: .fast)
+        pause(1)
+        let edit = app.buttons["team.report.edit"].firstMatch
+        if edit.waitFor(timeout: 5), edit.isHittable {
+            edit.tap()
+            pause(1.5)
+            shot("team-report-edit")
+        }
+        app.terminate()
+    }
+
+    /// The consent card, then the cloud's answer and Info with AI Answers.
+    func testCapture2Consent() throws {
+        let app = launch("team-ai")
+        openPlainTeam(app)
+        let field = app.textViews["chat.composer.field"].firstMatch
+        XCTAssertTrue(field.waitFor(timeout: 5))
+        field.tap()
+        field.typeText("where do I keep my cards")
+        app.buttons["chat.composer.send"].firstMatch.tap()
+        pause(1.5)
+        shot("team-consent")
+        let yes = app.buttons["team.consent.yes"].firstMatch
+        if yes.waitFor(timeout: 5) {
+            yes.tap()
+            pause(3)
+            shot("team-cloud-answer")
+        }
+        let title = app.descendants(matching: .any).matching(identifier: "chat.title").firstMatch
+        if title.waitFor(timeout: 5) {
+            title.tap()
+            pause(1.5)
+            shot("team-info")
+        }
+        app.terminate()
+    }
+
+    /// The frame strip: a question, then its answer and card arriving together, at a quarter speed.
+    func testCapture3AnswerArriving() throws {
+        let app = launch("team", extra: ["-PlainAnimationSpeed", "0.25"])
+        openPlainTeam(app)
+        let field = app.textViews["chat.composer.field"].firstMatch
+        XCTAssertTrue(field.waitFor(timeout: 5))
+        field.tap()
+        field.typeText("can I save my credit card")
+        pause(0.5)
+        app.buttons["chat.composer.send"].firstMatch.tap()
+        let start = Date()
+        var index = 0
+        while Date().timeIntervalSince(start) < 3 {
+            shot(String(format: "team-arrive-%02d", index))
+            index += 1
+        }
+        app.terminate()
+    }
+
+    private func launch(_ scenario: String, extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list"] + extra
+        app.launch()
+        let cancel = app.buttons["search.cancel"].firstMatch
+        if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }
+        return app
+    }
+
+    private func openPlainTeam(_ app: XCUIApplication) {
+        let rows = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "(identifier == 'messages.pinned' OR identifier == 'messages.row') AND label BEGINSWITH 'Plain Team'"))
+        XCTAssertTrue(rows.firstMatch.waitFor(timeout: 15), "Plain Team is in the list")
+        for _ in 0..<10 {
+            if let row = rows.allElementsBoundByIndex.first(where: { $0.isHittable }) {
+                row.tap()
+                break
+            }
+            app.descendants(matching: .any)["messages.list"].firstMatch.swipeUp()
+            pause(0.5)
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10), "the chat opens")
+    }
+
+    private func shot(_ name: String) { attachEveryScreen(name) }
+}

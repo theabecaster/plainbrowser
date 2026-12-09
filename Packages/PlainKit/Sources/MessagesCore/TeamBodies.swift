@@ -8,7 +8,8 @@ import Foundation
 /// The `team` member of a `text` body from Plain Team.
 public struct TeamMark: Sendable, Hashable, Codable {
     public enum By: String, Sendable, Codable { case assistant, owner }
-    public enum Kind: String, Sendable, Codable { case welcome, answer, reply, fixed }
+    /// `notice`: a fixed line from Plain Team itself (a daily limit reached), shown as automatic.
+    public enum Kind: String, Sendable, Codable { case welcome, answer, reply, fixed, notice }
 
     public var by: By
     public var kind: Kind
@@ -82,6 +83,16 @@ public struct TeamAnswer: Sendable, Equatable {
             offer: TeamBodies.shortString(o, "offer", max: 16)
         )
     }
+}
+
+/// Where a body sent to Plain Team stands on this device.
+public enum TeamSendState: Sendable, Equatable {
+    /// In the outbox: offline, or not tried yet.
+    case pending
+    /// The server took it.
+    case taken
+    /// The server refused it, or it could not be sealed to Plain Team's shipped key.
+    case refused
 }
 
 /// A report, as the card showed it (§9.2): exactly what goes.

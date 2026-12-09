@@ -12,7 +12,7 @@ extension ConversationViewController {
 
     /// The history as this screen shows it: covered messages as their covers.
     func shownMessages() -> [ChatMessage] {
-        hiddenVisit.apply(model.messages(in: conversationID), hidesMedia: hidesMedia)
+        hiddenVisit.apply(chatMessages(), hidesMedia: hidesMedia)
     }
 
     var hidesMedia: Bool { summary?.hidesMedia ?? false }
@@ -20,7 +20,7 @@ extension ConversationViewController {
     /// The model moved: the visit catches up (a Hide or Unhide arrived, the last hidden message
     /// went), Hide Again follows, and the history to show comes back.
     func hiddenModelChanged() -> [ChatMessage] {
-        let raw = model.messages(in: conversationID)
+        let raw = chatMessages()
         // Nothing hidden here, nothing shown or covered before (most chats): as it is.
         if lastCovered.isEmpty, !hiddenVisit.mayShow, !hiddenVisit.showsAny, !hiddenVisit.touches(raw, hidesMedia: hidesMedia) {
             updateHideAgain(raw)
@@ -98,7 +98,7 @@ extension ConversationViewController {
 
     func updateHideAgain(_ raw: [ChatMessage]? = nil) {
         guard isViewLoaded else { return }
-        let messages = raw ?? model.messages(in: conversationID)
+        let messages = raw ?? chatMessages()
         header.setTrailingShown(hiddenVisit.offersHideAgain(messages, hidesMedia: hidesMedia), animated: view.window != nil)
     }
 
@@ -114,7 +114,7 @@ extension ConversationViewController {
     /// comes covered.
     func showAllHidden() {
         Signposts.signposter.emitEvent(Signposts.messagesHiddenShowAll)
-        let ids = model.messages(in: conversationID).filter { hiddenVisit.isHidden($0, hidesMedia: hidesMedia) }.map(\.id)
+        let ids = chatMessages().filter { hiddenVisit.isHidden($0, hidesMedia: hidesMedia) }.map(\.id)
         withOwner(always: false) { [weak self] in self?.reveal(ids) }
     }
 
@@ -154,7 +154,7 @@ extension ConversationViewController {
     }
 
     private func reveal(_ ids: [UUID]) {
-        let raw = model.messages(in: conversationID)
+        let raw = chatMessages()
         let covered = Set(raw.filter { hiddenVisit.isCovered($0, hidesMedia: hidesMedia) }.map(\.id)).intersection(ids)
         guard !covered.isEmpty else { return }
         hiddenVisit.show(covered, in: raw, hidesMedia: hidesMedia)
@@ -206,7 +206,7 @@ extension ConversationViewController {
         guard hiddenVisit.mayShow || !shown.isEmpty || hiddenAsking else { return }
         Signposts.signposter.emitEvent(Signposts.messagesHiddenCover, "\(why)")
         hiddenVisit.end()
-        let raw = model.messages(in: conversationID)
+        let raw = chatMessages()
         // Every hidden message covers: what is open of them closes, and their rows cover now. On
         // screen (Hide Again) the covers then close over their messages; off it, at once.
         let hidden = Set(raw.lazy.filter { self.hiddenVisit.isHidden($0, hidesMedia: self.hidesMedia) }.map(\.id))
@@ -309,7 +309,7 @@ extension ConversationViewController {
 
     private func unhideAction(for message: ChatMessage) -> UIAction? {
         // A cover holds nothing of its media: whether the chat hides it is read from the model.
-        let source = message.isCovered ? model.messages(in: conversationID).first { $0.id == message.id } ?? message : message
+        let source = message.isCovered ? chatMessages().first { $0.id == message.id } ?? message : message
         guard message.isHidden, !HiddenMessages.isHiddenByChat(source, hidesMedia: hidesMedia) else { return nil }
         let unhide = UIAction(title: MessagesWording.unhide, image: UIImage(systemName: "eye")) { [weak self] _ in
             self?.unhide(message)

@@ -1,0 +1,27 @@
+# Names iOS shows, not Plain, that help articles may quote in a › path (scripts/help-lint.py,
+# rule 3). Only screens a person opens in the iPhone's own Settings app or system sheets.
+Settings
+Apps
+Default Apps
+Browser App
+Plain
+Apple Account
+iCloud
+Saved to iCloud
+See All
+Show All
+Passwords
+Notifications
+Face ID & Passcode
+Touch ID & Passcode
+Privacy & Security
+Location Services
+Camera
+Microphone
+Local Network
+General
+iPhone Storage
+Screen Time
+Files
+On My iPhone
+Downloads

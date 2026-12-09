@@ -27,6 +27,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     /// Done on the list.
     public var onDone: (() -> Void)?
+    /// Where Plain Team's cards open their places: the window's shell (design §6).
+    public weak var helpPlaces: (any HelpPlaceOpening)?
     /// A card was tapped.
     public var onOpenPost: ((MessagesPost) -> Void)?
     /// A conversation's hidden messages covered again (`ConversationHost`): a post opened from
@@ -55,9 +57,6 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     /// Check Code on a key change row: the Passport's scanner, whose match accepts the new key
     /// as verified. Nil: the row offers Accept only.
     public var onCheckCode: ((ChatPerson) -> Void)?
-    /// The window's places, for Plain Team's cards (docs/research/team-friend-design.md §6): what
-    /// a card shows and where its Open goes. Set by the shell; the conversation reads it here.
-    public weak var helpPlaces: (any HelpPlaceOpening)?
 
     private let model: any MessagesUIModel
     private let style: Style
@@ -181,6 +180,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         guard model.summary(id) != nil else { return }
         if conversation?.conversationID == id { return }
         let controller = ConversationViewController(conversation: id, model: model, host: self)
+        controller.helpPlaces = helpPlaces
         controller.isSurfaceShown = isShown
         navigation.setViewControllers([list, controller], animated: animated && !Motion.prefersCrossfade)
     }
@@ -351,6 +351,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         }
         if conversation?.conversationID != id {
             let controller = ConversationViewController(conversation: id, model: model, host: self)
+            controller.helpPlaces = helpPlaces
             controller.isSurfaceShown = isShown
             navigation.setViewControllers([list, controller], animated: false)
         }

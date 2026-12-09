@@ -236,3 +236,116 @@ missing is a rule that delivers an address somewhere. The lead, in the Cloudflar
 
 Forwarded alerts pass DMARC on Resend's DKIM signature (`d=plainbrowser.com`); if one lands in
 spam, mark it not spam once.
+
+## Plain Team: `plain-team` (2026-12-09, team-friend-bot)
+
+The Feedback queue lives in the Plain Team bot's own service, not in `plain-server`: reports and
+messages to Abe arrive end-to-end encrypted, so only the bot can read them
+(`docs/research/team-friend-design.md` §9). The commands run on the bot's service, next to the
+running bot, over `railway ssh --service plain-team -- plain-team …`. They read and write the
+bot's SQLite file; anything they send (a reply, a "fixed" line) is queued, and the running bot
+sends it on its next pass (within a second).
+
+The rules above hold: `--json` anywhere, one object with `"v": 1` and `now`, nothing on stdout
+on failure and one line `plain-team: <reason>` on stderr (exit 1), RFC 3339 UTC times, and text
+a person wrote escaped the same way (`\u{XXXX}`). `<num>` is the report number the email gives.
+
+Shared shape:
+
+```
+Report = {"num": 12, "id": "<uuid>", "account": "<uuid>", "legacy": false,
+          "subject": "Blank page after rotating", "words": "…",      // words: show only
+          "version": "1.0", "build": 2612091530, "ios": "27.2", "device": "phone-large",
+          "lang": "en", "contact": true, "created_at": "…", "state": "open" | "closed",
+          "closed_at": "…" | null, "fixed_in": 0, "group": 0}
+```
+
+`legacy` is a plain message from a build without the help design (subject "question for you").
+`contact` is the person's yes to being contacted; only then does a "fixed" line go. `group` is
+a confirmed group's id, 0 for none.
+
+### `plain-team feedback list [--all] --json`
+
+Open reports (every report with `--all`), oldest first, without `words`, and the suggested
+groups: open reports not in a confirmed group whose subjects share at least 60 % of their words,
+filed within 14 days of each other (from the last 28 days). A suggestion is only that.
+
+```json
+{"v": 1, "now": "…", "ok": true, "reports": [Report…], "suggested_groups": [[3, 7, 9]]}
+```
+
+### `plain-team feedback show <num> --json`
+
+```json
+{"v": 1, "now": "…", "ok": true,
+ "report": Report + {"replies": [{"id": 4, "kind": "reply" | "fixed", "text": "…", "place": "",
+                                   "created_at": "…", "state": "pending" | "sent" | "failed" | "skipped" | "gone",
+                                   "sent_at": "…" | null}],
+                     "group_members": [12, 15],
+                     "mail": "ready" | "queued" | "digested" | "sent" | "failed" | ""}}
+```
+
+### `plain-team feedback reply <num> --text <base64url> [--place <id>] --json`
+
+Sends the text (1 to 4,000 characters, base64url so it passes a no-shell word rule) to the
+person who filed the report, as Abe's own words (`"by": "owner"`, `kind` `reply`, `in_reply_to`
+the report's id). `--place` is a help catalog id (`settings.autofill`); the app shows its card
+only if its build knows the id, and the text alone must read right without it. The reply is
+committed to the bot's file at once (`queued`: true). `accepted` is true only once Litestream's
+replica holds it (the command waits up to 30 s; at once without replication); the bot sends it
+only then. `accepted` false means it is saved here and goes once the replica catches up: do not
+send it again (`status` shows the replica).
+
+```json
+{"v": 1, "now": "…", "ok": true, "accepted": true, "queued": true, "report": 12, "outbox": "reply-4"}
+```
+
+### `plain-team feedback close <num> [--fixed-in <build>] [--version <name>] --json`
+
+Closes the report. With `--fixed-in`, it closes every report of its confirmed group (or the
+report alone, if none) and queues one message from Abe to each person in it with `contact`
+true, once per person and build: "That bug is fixed in Plain <version>." (`--version`, e.g.
+`1.0.1`; without it, the build number), `kind` `fixed`, `fixed_in` the build. The app shows it
+only once its own build is at least that one. Running it again sends nothing new.
+
+```json
+{"v": 1, "now": "…", "ok": true, "accepted": true, "closed": [12, 15], "fixed_messages": ["fixed-2612150900-<account>"]}
+```
+
+### `plain-team feedback group confirm <num> <num>… --json`
+
+Puts open reports in one confirmed group (a report already in a group moves). Only a confirmed
+group gets one "fixed" line per person.
+
+```json
+{"v": 1, "now": "…", "ok": true, "group": 3, "reports": [12, 15]}
+```
+
+### `plain-team status --json`
+
+```json
+{"v": 1, "now": "…", "healthy": true,
+ "state": "connected" | "catching up" | "reconnecting" | "halted: restore, run new-device" | "no heartbeat" | …,
+ "heartbeat_at": "…", "connected_since": "…", "last_row_at": "…",
+ "last_error": "…", "last_error_at": "…",
+ "last_sent_at": "…", "last_report_at": "…",
+ "queues": {"outbox_now": 0, "outbox_welcomes": 0, "outbox_failed": 0, "mail_ready": 0,
+            "mail_waiting_digest": 1, "mail_failed": 0, "reports_open": 4},
+ "mail_sent_today": 1, "mail_daily": 2, "ai_off": false, "ai": {…} | null,
+ "replica": {"in_step": true, "error": null} | null}
+```
+
+`replica` is null without replication; `in_step` false (the replica has not taken what was
+committed 5 s before the command, or Litestream's metrics cannot be read) also makes `healthy`
+false. `mail_sent_today` counts attempts, including ones that may or may not have gone.
+
+`healthy` is a heartbeat under 3 minutes old with the event stream connected. `outbox_now` is
+answers, replies and "fixed" lines waiting; `outbox_welcomes` the welcomes (20 a minute at
+most). `ai` is the assistant's own status (its spend), or null in a build without it.
+
+### `plain-team new-device`
+
+After a server database restore the bot halts (exit 2) and makes no request. This forgets its
+session, the halt and its queue position; its keys and device stay, since they come from the
+sealed seeds. The next start signs in and reads the queue from the server's position. No
+`--json`.

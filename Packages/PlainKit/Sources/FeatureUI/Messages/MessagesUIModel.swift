@@ -76,6 +76,8 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     /// Hide Media: every photo, video, file and link here is covered until shown
     /// (docs/state-rules.md, "Messages: hidden messages").
     public var hidesMedia = false
+    /// The chat with Plain Team (design §2.1): never a target of Send in Plain or a share.
+    public var isHelpChat = false
 
     public init(
         id: UUID, title: String, isGroup: Bool, people: [ChatPerson], memberCount: Int? = nil, preview: String, date: Date,
@@ -330,6 +332,9 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     /// A group: the people whose last read message this is, a face each under it (group-seen,
     /// docs/research/group-seen.md). Never the user, never the message's author.
     public var seenBy: [ChatPerson] = []
+    /// Plain Team's chat (docs/research/team-friend-design.md §2.1): who wrote it, the places it
+    /// opens and its card. Nil everywhere else.
+    public var team: ChatTeamMark?
 
     public init(
         id: UUID, kind: Kind = .message, sender: ChatPerson, isOwn: Bool, text: String, card: PostCard? = nil,
@@ -352,6 +357,39 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
         self.reactions = reactions
         self.isEdited = isEdited
     }
+}
+
+/// What Plain Team's chat adds to a message (design §2.1, §6, §9.2, §10.5).
+nonisolated public struct ChatTeamMark: Hashable, Sendable {
+    /// The quiet line under a run: "Automatic" under automatic answers, "Abe" under words he
+    /// wrote; nil under the person's own questions.
+    public enum Byline: Hashable, Sendable { case automatic, abe }
+
+    public var byline: Byline?
+    /// The places the answer opens (none, one, or two for the one-question form).
+    public var places: [HelpPlace]
+    /// The report card under it, and where the report stands.
+    public var report: TeamReportDraft?
+    public var reportState: TeamEntry.ReportState?
+    /// What the report card says goes besides the words: "Plain 1.0 (…) · iOS 27.2 · …".
+    public var reportLine: String?
+    /// The consent card under it.
+    public var consent: TeamConsentCard?
+    /// An entry of the help log on this phone, not a message: no menu, no reply, no reactions.
+    public var isLocal: Bool
+
+    public init(byline: Byline?, places: [HelpPlace] = [], report: TeamReportDraft? = nil, reportState: TeamEntry.ReportState? = nil,
+                reportLine: String? = nil, consent: TeamConsentCard? = nil, isLocal: Bool) {
+        self.byline = byline
+        self.places = places
+        self.report = report
+        self.reportState = reportState
+        self.reportLine = reportLine
+        self.consent = consent
+        self.isLocal = isLocal
+    }
+
+    public var hasCard: Bool { !places.isEmpty || report != nil || consent != nil }
 }
 
 /// Where someone's key change stands, for its row in the conversation.
@@ -521,6 +559,10 @@ public protocol MessagesUIModel: AnyObject {
     /// The card for a link in the composer: text first (`textReady`), the picture after. Nil when
     /// the address is no link Plain shows as a card.
     func card(for url: URL, textReady: @escaping @MainActor (PostCard) -> Void) async -> PostCard?
+
+    /// Plain Team's help chat when `conversation` is the chat with Plain Team (design §2), else
+    /// nil: then it is an ordinary conversation.
+    func team(in conversation: UUID) -> TeamChat?
 }
 
 extension ChatQuote {
@@ -547,6 +589,7 @@ extension ChatQuote {
 extension MessagesUIModel {
     public var setup: ChatSetup? { nil }
     public var requested: [ChatPerson] { [] }
+    public func team(in conversation: UUID) -> TeamChat? { nil }
 
     public func summary(_ conversation: UUID) -> ChatSummary? {
         conversations.first { $0.id == conversation }

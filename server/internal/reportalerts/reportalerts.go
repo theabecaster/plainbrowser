@@ -134,23 +134,51 @@ func (s *Service) Alert(ctx context.Context) error {
 	if err != nil || len(list) == 0 {
 		return err
 	}
-	last := s.Rules.PerDay > 0 && count == s.Rules.PerDay-1
+	// The mail's place in the day's budget is taken before it is sent and
+	// given back if the send fails: the Plain Team watchdog (team.go)
+	// spends from the same budget, so the two never pass it together.
+	n, ok, err := s.reserve(ctx, today)
+	if err != nil || !ok {
+		return err
+	}
+	last := s.Rules.PerDay > 0 && n == s.Rules.PerDay
 	msg := AlertMessage(s.To, list, now, last, s.Rules.Every)
 	sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	sendErr := s.Mail.Send(sctx, msg)
 	cancel()
 	wctx := context.WithoutCancel(ctx)
 	if sendErr != nil {
-		n := st.Failures + 1
-		s.Log.Error("report alert not sent", slog.String("kind", "report_alert"), slog.Int("failures", n))
-		_, err := s.Pool.Exec(wctx, `UPDATE report_alert_state SET failures = $1, next_try_at = $2`, n, now.Add(backoff(n)))
-		return errors.Join(sendErr, err)
+		f := st.Failures + 1
+		s.Log.Error("report alert not sent", slog.String("kind", "report_alert"), slog.Int("failures", f))
+		rerr := s.release(wctx, today)
+		_, err := s.Pool.Exec(wctx, `UPDATE report_alert_state SET failures = $1, next_try_at = $2`, f, now.Add(backoff(f)))
+		return errors.Join(sendErr, rerr, err)
 	}
 	if err := markAlerted(wctx, s.Pool, list, now); err != nil {
 		return err
 	}
-	_, err = s.Pool.Exec(wctx, `UPDATE report_alert_state SET sent_at = $1, day = $2, day_count = $3, failures = 0, next_try_at = NULL`,
-		now, today, count+1)
+	_, err = s.Pool.Exec(wctx, `UPDATE report_alert_state SET sent_at = $1, failures = 0, next_try_at = NULL`, now)
+	return err
+}
+
+// reserve takes one place in today's alert budget, atomically: n is the
+// day's count with it. ok false: the day's places are used.
+func (s *Service) reserve(ctx context.Context, today time.Time) (n int, ok bool, err error) {
+	limit := s.Rules.PerDay
+	if limit <= 0 {
+		limit = 1 << 30
+	}
+	err = s.Pool.QueryRow(ctx, `UPDATE report_alert_state SET day = $1, day_count = CASE WHEN day = $1 THEN day_count + 1 ELSE 1 END
+		WHERE day IS DISTINCT FROM $1 OR day_count < $2 RETURNING day_count`, today, limit).Scan(&n)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	return n, err == nil, err
+}
+
+// release gives back a place reserve took, after a failed send.
+func (s *Service) release(ctx context.Context, today time.Time) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE report_alert_state SET day_count = day_count - 1 WHERE day = $1 AND day_count > 0`, today)
 	return err
 }
 

@@ -14,6 +14,7 @@ import (
 )
 
 func (f *Friend) conv(id proto.ID) *ConvState {
+	f.st.touchConv(id)
 	c := f.st.Convs[id]
 	if c == nil {
 		c = &ConvState{Names: map[string]string{}}
@@ -102,6 +103,7 @@ type Send struct {
 	SelfCopy   bool  // also seal a self envelope to this account's devices
 	Notify     func(account proto.ID) uint8
 	To         func(account proto.ID) bool // nil: every member
+	Device     *proto.ID                   // set: only this device of the To accounts (team_a)
 	Reply      *proto.Reply
 	RetractSeq *int64
 }
@@ -109,8 +111,12 @@ type Send struct {
 // send seals and posts one bundle, resealing with the same client id
 // after a refusal that proves nothing was accepted (messages-api §14).
 func (f *Friend) send(ctx context.Context, s Send) (proto.ID, int64, error) {
+	return f.sendAs(ctx, s, proto.NewV7(time.Now()))
+}
+
+// sendAs is send with a given client id.
+func (f *Friend) sendAs(ctx context.Context, s Send, client proto.ID) (proto.ID, int64, error) {
 	cs := f.conv(s.Conv)
-	client := proto.NewV7(time.Now())
 	var last error
 	for attempt := 0; attempt < 4; attempt++ {
 		b, err := f.seal(ctx, cs, client, s)
@@ -173,6 +179,9 @@ func (f *Friend) seal(ctx context.Context, cs *ConvState, client proto.ID, s Sen
 			return nil, fmt.Errorf("devices of %s: %w", m.Account, err)
 		}
 		for _, r := range rs {
+			if s.Device != nil && !own && r.Device != *s.Device {
+				continue
+			}
 			class, notify := s.Class, uint8(proto.NotifyNone)
 			if own {
 				class = proto.ClassSelf
@@ -261,12 +270,12 @@ func (f *Friend) createGroup(ctx context.Context, name string, others []proto.ID
 	meta, _ := json.Marshal(map[string]any{"t": "group_meta", "commit": proto.B64(next.Hash), "name": name})
 	b, err := f.seal(ctx, cs, proto.NewV7(time.Now()), Send{Conv: id, Body: meta, Class: proto.ClassControl, SelfCopy: true})
 	if err != nil {
-		delete(f.st.Convs, id)
+		f.st.dropConv(id)
 		return id, err
 	}
 	seq, err := f.c.PostCommit(ctx, id, cb, sig, b)
 	if err != nil {
-		delete(f.st.Convs, id)
+		f.st.dropConv(id)
 		return id, err
 	}
 	cs.Seqs[0] = seq

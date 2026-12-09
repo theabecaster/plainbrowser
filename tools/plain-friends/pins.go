@@ -25,6 +25,7 @@ type Recipient struct {
 // identity change or a fork by itself, as a person would tap Accept
 // (protocol §6), and logs it.
 func (f *Friend) pinList(ctx context.Context, account proto.ID, list proto.SignedList) (*proto.Pin, error) {
+	defer f.st.touchPin(account)
 	pin := f.st.Pins[account]
 	if pin == nil {
 		p, err := proto.NewPin(list)
@@ -83,7 +84,11 @@ func (f *Friend) remember(account proto.ID, l *proto.DeviceList) {
 		f.st.Keys = map[string][]byte{}
 	}
 	for _, d := range l.Devices {
-		f.st.Keys[account.String()+"/"+d.ID.String()] = d.Key
+		k := account.String() + "/" + d.ID.String()
+		if old, ok := f.st.Keys[k]; !ok || !bytes.Equal(old, d.Key) {
+			f.st.Keys[k] = d.Key
+			f.st.touchKey(k)
+		}
 	}
 }
 

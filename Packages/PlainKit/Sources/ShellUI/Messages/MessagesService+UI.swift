@@ -29,6 +29,9 @@ final class MessagesServiceModel: MessagesUIModel {
     @ObservationIgnored private var memberLoads: Set<UUID> = []
     @ObservationIgnored private var drafts: [UUID: String] = [:]
     private(set) var failure: ChatFailure?
+    /// Plain Team's help chats by conversation and the account they belong to (design §2), made
+    /// the first time one opens.
+    @ObservationIgnored var teamChats: [UUID: (account: String, chat: TeamChat)] = [:]
 
     /// Where pins lived before they belonged to the account: moved to the account once.
     private static let pinnedKey = "messages.pinned"
@@ -36,6 +39,12 @@ final class MessagesServiceModel: MessagesUIModel {
     init(service: MessagesService, defaults: UserDefaults = TestIsolation.defaults) {
         self.service = service
         self.defaults = defaults
+        // Plain Team's help chats end with their account: sign-out, a deleted account, another
+        // account (design §10.1), not only when a chat is next opened.
+        service.onAccountChange = { [weak self] state in
+            guard let self else { return }
+            if !state.isReady || self.teamChats.values.contains(where: { $0.account != state.account?.id.lowercased() }) { self.closeTeamChats() }
+        }
     }
 
     /// Pins this device kept before they belonged to the account go to the account, once it is
@@ -71,6 +80,7 @@ final class MessagesServiceModel: MessagesUIModel {
             )
             row.isReadOnly = summary.isReadOnly
             row.hidesMedia = service.hidesMediaAhead[summary.id.lowercased()] ?? summary.hidesMedia
+            row.isHelpChat = summary.kind == .dm && summary.peer.map { service.isPlainTeam($0.id) } == true
             // A Hide set here that the line may not know of yet: no line until it does, rather
             // than the words the Hide was for (its search reads the same).
             if service.hidesAhead(in: summary.id, published: summary.hidesMedia) { row.preview = "" }
@@ -197,7 +207,8 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     func messages(in conversation: UUID) -> [ChatMessage] {
-        let messages = thread(conversation).messages.compactMap(Self.message)
+        var messages = thread(conversation).messages.compactMap(Self.message)
+        if team(in: conversation) != nil { messages = plainTeamMessages(messages, items: thread(conversation).messages) }
         let chat = Self.string(conversation)
         let marks = service.hiddenAhead
         // Hide Media set here, until every publication has it: a quote of a message outside the
@@ -446,6 +457,14 @@ final class MessagesServiceModel: MessagesUIModel {
     func delete(_ conversation: UUID) {
         threads[conversation] = nil
         drafts[conversation] = nil
+        // Plain Team's help log goes with its chat (design §7.4), opened this launch or not.
+        if let held = teamChats.removeValue(forKey: conversation) {
+            held.chat.close()
+        } else if let row = service.conversations.first(where: { $0.id == Self.string(conversation) }), row.kind == .dm,
+                  let peer = row.peer, service.isPlainTeam(peer.id), let account = service.account.account?.id.lowercased(),
+                  let url = teamLogURL(account: account) {
+            Task.detached(priority: .utility) { TeamLogWriter.erase(url) }
+        }
         setPinned(false, for: conversation)
         run { try await self.service.deleteConversation(Self.string(conversation)) }
     }

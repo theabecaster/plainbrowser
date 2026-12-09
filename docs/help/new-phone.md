@@ -1,0 +1,14 @@
+---
+title: Messages on a new iPhone
+title_es: Messages en un iPhone nuevo
+keys: { en: [new phone, new iphone, setting up, looking for your messages, messages missing, lost messages, start fresh, restore messages, reinstall], es: [teléfono nuevo, iphone nuevo, mensajes perdidos, empezar de cero, reinstalar] }
+place: passport
+kind: howto
+since: 2612091530
+changed: {}
+---
+Sign in on the new iPhone. With the same Apple Account and iCloud Keychain on, your messages arrive on their own (Looking for your messages).
+
+If they can't, Start Fresh sets up this iPhone without your earlier messages: your other devices are signed out of Messages, and friends see that your key changed. Plain asks before it does that.
+<!-- es -->
+Inicia sesión en el iPhone nuevo. Con la misma Apple Account y el iCloud Keychain activado, tus mensajes llegan solos. Si no, Start Fresh empieza sin los mensajes anteriores.

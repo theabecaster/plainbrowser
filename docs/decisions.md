@@ -14984,6 +14984,138 @@ itself, its re-authentication and the trust policy are unchanged.
   one account until step 2; a friend who never verified moves to the new key with the quiet row
   only (owner, 2026-12-06).
 
+## Plain Team on the server: friendship, greeting, watchdog, sign-in (2026-12-09, team-friend-server)
+
+- **Chosen:** the server parts of `research/team-friend-design.md` §7, §8.2, §8.4, §8.6, §11 and
+  §18, in migration 0036 (`team_greetings`, `team_dms`, `team_state`) and `PLAIN_TEAM_ACCOUNT`,
+  `PLAIN_TEAM_SIGNUP` (default off: staff only, §13.2) and `PLAIN_TEAM_SECRET`. The friendship is
+  made only in the account-creating transaction or by `team backfill`; the greeting row is made in
+  the first identity's transaction and any row of any state means "never again", so Start Fresh,
+  a new device, an unblock or a second backfill never greet twice.
+- **Why a `team_dms` table for "no push for the first message":** `sent_bundles` (the obvious
+  "has Plain Team sent here before") is deleted after 37 days, so a later reply from Abe would
+  lose its push. One row per DM Plain Team has written in, kept for the conversation's life.
+- **Why the bot's sign-in binds its existing device:** a sign-in normally gives an unbound session
+  and the bot would enroll a new device each time, which re-sends every conversation's head at
+  thousands of DMs. `POST /v1/auth/team` with a live device id binds the new session to it and
+  ends that device's earlier session (not the device). A device id never seen gets an unbound
+  session, the way back after a lost volume and bucket. The secret is 32 random bytes, kept only
+  as a hash and compared in constant time; failures count per source address (the shared finish
+  limits), so a guesser is slowed and the bot is never locked out.
+- **Why the watchdog spends the report alerts' budget:** one operator mailbox and one daily cap
+  (8); the alert job's day count now increments in place so the two jobs never lose a count. Its
+  stream check reads this process's hub, which holds every stream while the service runs one
+  replica (operations §14).
+- **Refusals reuse `not_allowed`:** a group create or add naming Plain Team and Plain Team's DM
+  create toward a banned account answer what the app already shows as "Couldn't add".
+- **`team_ai_provider`:** stored with the kill switch (`team assist on --provider`), sent only while
+  `team_assist` is `on`, so the consent card can name the provider (added at the lead lane's
+  request, 2026-12-09).
+- **Review round 1 (Codex):** a cancel now voids the queued `team_greet` rows and a block leaves a
+  cancelled row even before any greeting; Plain Team cannot open a DM toward a cancelled account;
+  the first identity takes the ban's account-level locks; the backfill's day cap is counted
+  under one advisory lock in each greeting's transaction; report alerts reserve their budget place
+  before sending, as the watchdog does; watchdog mails carry an idempotency key.
+- **Not done here:** `GET /v1/conversations` has no pagination; at 10,000 DMs it answers one list
+  (measured in `TestTeamAtManyDMs`). The bot reads it rarely; paging is a later change if it grows.
+
+## Plain Team in the app: help on the phone first, cloud answers after one yes (2026-12-09, team-friend-design)
+
+Design: `docs/research/team-friend-design.md` (owner decisions at its top, the build contract in §18).
+
+- **Chosen:** the chat with Plain Team is the normal conversation screen with a help chat in it
+  (`FeatureUI/Messages/Team/TeamChat.swift`). What the person types there is a question, not a
+  message: it is answered at once from the help bundled with the build (`help.json`, BM25 and the
+  decision of §4.3, ported from `scripts/help-eval.py` and checked row for row against it), kept
+  in a help log on this phone only (Application Support, never in the history log or a backup),
+  and nothing leaves until Send to Abe. After one yes on the in-chat consent card, questions go to
+  Plain Team as `team_q` and the cloud's answer (`team_a`, a control body to the asking device
+  only, never a message) shows if it comes within 6 s; otherwise the phone's answer shows, with no
+  error line.
+- **Why a help log, not messages:** a question answered on the phone must not travel (§10.1), and
+  an answer belongs to the build that wrote it. Merging the log into the real messages by time
+  keeps one chat that feels like talking to a person, without faking messages.
+- **Cards inside the bubble** (`TeamCardView`): a place card (Open ›, or why it can't open now),
+  the Send to Abe card (exactly what goes, Edit, Send to Abe) and the consent card. Measured off
+  the main thread with the bubble (`TeamCardMetrics`), so the answer and its card arrive as one
+  and nothing jumps when a value is read.
+- **Who wrote what:** "Automatic" under runs of automatic answers, "Abe" under his own words,
+  "Automatic answers" (or "Answers with AI") under the name. Marks, places and bylines on Plain
+  Team's messages are honoured only while its pinned account key is the shipped one
+  (`FixedChoices.plainTeam`); otherwise its messages are plain text and nothing is sent to it.
+- **Nothing reaches Plain Team by another door:** no + button, no link cards, no typing signal,
+  Copy only in the menu (no reply, reaction or swipe), left out of Send in Plain and the share
+  sheet.
+- **Consent per device for now:** the yes, the no and AI Answers live in the help log on this
+  phone, and the bot holds the current epoch. Design §10.5 keeps it in the account's sealed
+  settings so a new phone follows; not built in this lane (a new phone asks again, which errs on
+  the side of asking).
+- **The safety line's path** is the real one: "tap their name at the top of the chat to Report or
+  Block them" (§11 named a chat menu that does not exist).
+
+## Plain Team's bot: its own binary, SQLite state, derived keys, Resend mail (2026-12-09, team-friend-bot)
+
+The production bot for Plain Team (`docs/research/team-friend-design.md` §7 to §9, §18) is team
+mode of `tools/plain-friends`, built as its own binary (`go build -tags plainteam,assist -o
+plain-team .`), because the `private-tuning` hooks have not landed on dev (§14). It shares the
+test friends' protocol code; only its `main` differs (`team_main.go`, build tag).
+
+- **SQLite, through `database/sql` with `modernc.org/sqlite`** (new dependency, BSD-3-Clause,
+  pure Go): the test friends rewrite one JSON file on every change, which does not scale to
+  thousands of chats; the bot needs transactions for its outbox, reports, mail queue and
+  limits; and pure Go means no cgo in the container. The assist package shares the same
+  `*sql.DB`. The protocol state is written by what changed (each touched conversation, pin,
+  device key and replay record), with a FATAL stop on a failed save, as before.
+- **Litestream 0.3.13** (Apache-2.0), in the container only, not linked: the smallest way to
+  make one SQLite file survive a lost volume. Version 0.3 because 0.5 removed `age` encryption
+  (it refuses the block at start). Litestream 0.3 keeps no file with the replica's position but
+  serves it as metrics (`litestream_replica_wal_index`, `_offset`, `litestream_sync_count`) on a
+  local address; the bot reads those and the shadow WAL's end on the volume, and treats a commit
+  as replicated once the replica reaches the shadow WAL's end as of the second sync after the
+  commit (`team_replica.go`). Queue acknowledgements, welcomes, replies, "fixed" lines and the
+  operator's "accepted" wait for it (review round 1). Its limit: it trusts Litestream's gauges;
+  if the metrics cannot be read nothing is acknowledged.
+- **Keys from sealed seeds:** account key, device key and prekeys come from three 32-byte
+  variables; the device id is derived from the device seed, and each prekey from the prekey
+  seed and its 7-day window on a fixed grid (`HKDF-SHA256(seed, "plain.team.prekey.v1/<w>")`).
+  A lost volume signs in as the same device with the same keys, and rows sealed to an old
+  prekey still open (never past protocol §7 rule 6's hard limit). A prekey upload refused
+  because the server holds the window already (signed under an earlier list version) is kept
+  as the server's copy only when the devices read shows that window with the same key (the
+  current and next windows); later ones stay unconfirmed and are tried again at each upkeep.
+  Windows go one per request; any other refusal, an auth error above all, is returned.
+- **Outbox:** every message the bot sends is a row with a fixed dedup key and client id,
+  written before the first try; the sealed bundle is saved before it is posted, so a retry
+  after a crash posts the same bytes (`duplicate`); `id_reused` counts as sent. Answers,
+  replies and "fixed" lines go before welcomes; at most 20 welcomes a minute.
+- **Answers are `team_a` control bodies to the asking device only** (lead, 2026-12-09, §18).
+- **Refusals over the report limits** (5 a day per person, 100 a day, 1,000 open) are text
+  messages from the assistant, `team` member `{"v":1,"by":"assistant","kind":"notice",
+  "in_reply_to":<report id>}`, so older builds show them too. `kind: notice` is new: the app
+  lane must treat it as an automatic line. To confirm with the lead.
+- **Mail:** Resend's HTTP API with one Idempotency-Key per mail; the daily share
+  (`PLAIN_TEAM_MAIL_DAILY`, 2) sends the day's first report at once and keeps one for the 14:00
+  UTC digest. Every attempt is counted in the share before it is made. Resend keeps a key 24
+  hours and stores no refused request, so a refused attempt (4xx) gives its place back and is
+  retried for 3 days, then "could not be mailed"; an attempt with no clear answer (none, 5xx, a
+  409 while another runs, a crash mid-attempt) is retried only within 23 hours of the first,
+  then named in the next digest as "may have been sent". Both list the text. A digest records
+  which mails it holds; a deletion withdraws an unsent digest holding the person's words and the
+  next one is made under a new key (new bytes, new key).
+- **Work off the receive loop** (review round 1): the assistant's calls and the mail run in
+  workers with durable claims (questions `asking`, mail `sending`); the outbox needs the
+  protocol state, which has one owner, so it runs on the loop in slices of at most 2 s, yields
+  to any waiting queue row, and bounds each send (15 s, an answer by its question's deadline).
+  A question's one deadline is its expiry, never past the server's row time plus 5 s.
+- **A typed body's work comes first:** the envelope's replay record and seq are kept only after
+  its handler's work is saved, so a handler that must run again (a consent the assistant could
+  not save) sees the envelope again. Reports from
+  the review account are not sent at once (§9.3 asked for it): the bot does not know that
+  account; they wait for the digest like any other.
+- **Suggested groups:** subjects sharing at least 60 % of the longer subject's words (folded,
+  stop words out, plural trimmed), filed within 14 days of each other, linked transitively;
+  only `feedback group confirm` makes a group.
+
 ## Plain Team's places: the routes and the arrival mark (2026-12-09, team-friend-places)
 
 Part A's navigation for Plain Team (docs/research/team-friend-design.md §6.2, §6.3, §18). The
@@ -15028,3 +15160,4 @@ in `makeMessagesController`, so the chat reaches the browser only through it.
   `HelpPlaceTests` (phone) and `HelpPlaceWideTests` (Wide plan) open every id, one launch each,
   through `-PlainHelpPlace <id>` (Debug: Messages opens, then the place through Messages'
   `helpPlaces`), and read the probe each mark leaves (`helpPlace.mark`).
+||||||| 201181cd1

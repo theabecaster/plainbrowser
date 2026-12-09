@@ -331,7 +331,9 @@ eyes hurt") so it does not fire on them.
 
 ### 4.4 Provider comparison
 
-Prices from each provider's own pages, fetched 2026-12-09 (URLs in §16). Latency is third-party
+Prices from each provider's own pages, fetched 2026-12-09 (URLs in §16). The three layer 2
+candidates were checked again at build time, the same day, by the `team-friend-assist` lane
+(rows marked "verified at build"; sources in §16, "Build-time checks"). Latency is third-party
 (Artificial Analysis) unless measured; no provider key was available. "Warm" assumes 15K tokens
 of help cached plus 1K fresh and 150 out per answer; "cold" misses the cache every time;
 "retrieval" sends only the three articles, the instructions and a short thread (about 4K tokens,
@@ -340,9 +342,10 @@ no cache needed), which is the recommended way.
 | Model | $/M in · cached · out | Trains on API data | Retention | EU | Schema output | Latency | $/10K answers: warm · cold · retrieval (~4K in) |
 |---|---|---|---|---|---|---|---|
 | **Apple on-device (AFM 3)** | $0 | Never leaves | None | n/a | `@Generable` | **Measured (Mac): 1.05 s first words** | $0 — **fails the bar** |
-| OpenAI `gpt-6-luna` | 0.10 · 0.01 · 0.50 | No | Abuse logs up to 30 days; zero retention via sales | EU endpoint via sales, +10 % | Strict, enum | 1.4 s first token, 110 tok/s | $3.30 · $17.50 · $4.75 |
-| Anthropic `claude-haiku-5-5` | 0.10 · 0.01 · 0.50 | No | Docs: not kept by default; privacy center: deleted within 30 days (conflict) | No EU inference | Yes, enum | 257 tok/s; first token 6.5 s *with thinking on* (off: unmeasured) | $3.30 · $17.50 · $4.75 |
-| Google `gemini-2.5-flash-lite` (paid tier only) | 0.10 · 0.01 · 0.40 | Paid: no. **Free tier: yes, with human review** | 55 days abuse logs | Paid tier may serve EEA | Subset, enum | 0.4 s, 319 tok/s | $3.10 · $16.60 · $4.60 |
+| OpenAI `gpt-6-luna` (verified at build) | 0.10 · 0.01 · 0.50 (cache write 0.125) | No | Abuse logs up to 30 days; zero retention only with OpenAI's approval; Responses `store` defaults to true (30 days), the bot sends `store: false` | EU endpoint via sales, +10 % | Strict json_schema, enum; reasoning model, effort `none` is its lowest | 1.4 s first token, 110 tok/s | $3.30 · $17.50 · $4.75 |
+| Anthropic `claude-haiku-5-5` (verified at build) | 0.10 · 0.01 · 0.50 (5-min cache write 0.125), prompts ≤ 100K | No ("never used for model training without your express permission") | Still conflicting: docs say not kept by default; privacy center says deleted within 30 days; flagged content up to 2 years | No EU inference | `output_config.format` json_schema, enum (case not guaranteed: the bot folds it); no `temperature` (non-default values are a 400) | 257 tok/s; first token 6.5 s *with thinking on* (off: unmeasured) | $3.30 · $17.50 · $4.75 |
+| Google `gemini-3.1-flash-lite` (paid tier only; verified at build) | 0.25 · 0.025 · 1.50 (thinking included) | Paid: no. **Free tier: yes, with human review** | 55 days abuse logs; zero retention only on Vertex AI | Paid tier may serve EEA | `responseJsonSchema`, enum; thinking cannot be turned off (`thinkingLevel: minimal`) | UNMEASURED | $8.50 · $42.25 · $12.25 |
+| Google `gemini-2.5-flash-lite` (paid tier only) | 0.10 · 0.01 · 0.40 | Paid: no. **Free tier: yes, with human review** | 55 days abuse logs | Paid tier may serve EEA | Subset, enum | 0.4 s, 319 tok/s | $3.10 · $16.60 · $4.60. **Build check: open only to projects that already used 2.5 models; a new project gets 3.1 Flash-Lite (row above)** |
 | Groq `openai/gpt-oss-20b` | 0.17 · 0.09 · 0.36 | No | None by default | UNVERIFIED | Strict | ~1,000 tok/s (Groq's claim) | $16.70 · $27.70 · $7.35 |
 | Mistral `ministral-3-8b` | 0.15 · ~90 % off · 0.15 | **Free mode may train; opt-out needed** | UNVERIFIED | EU endpoint | Strict | UNMEASURED | ~$4 · $24 · $6.20 |
 | DeepSeek `deepseek-flash` | 0.30 · 0.006 · 1.20 | **Yes (its policy)**; data in China | While the account exists | No | No schema mode | UNMEASURED | out on data terms |
@@ -369,8 +372,10 @@ seconds.
 1. OpenAI `gpt-6-luna`: fast first token, strict enum, no training, 30-day abuse logs.
 2. Claude Haiku 5.5: same price, no training; first-token time with thinking off unmeasured;
    retention pages conflict.
-3. Gemini 2.5 Flash-Lite, paid tier: fastest, but 55-day logs, and the free tier must never be
-   used.
+3. Gemini 3.1 Flash-Lite, paid tier: 2.5 Flash-Lite is closed to new projects (build check),
+   so Gemini's real price is $0.25 / $1.50, about 2.6 times the other two; 55-day logs, thinking
+   that cannot be turned off, and the free tier must never be used. Google now calls
+   `generateContent` a legacy API (still supported).
 The fallback is whichever of the first two passes second.
 
 ### 4.5 Layer 2 design (after v1)
@@ -414,24 +419,68 @@ The fallback is whichever of the first two passes second.
   reply, the app shows layer 1; the lead gets one line in the next digest. With retrieval and the
   thread, an answer is about 4K tokens in: **$4.75 per 10,000 answers** at $0.10 / $0.50.
 - **Consent the bot can check:** a yes, a no and turning AI Answers off each send a
-  `team_consent` body `{v, provider, card_v, state, epoch}`; the bot keeps the newest epoch per
-  account and drops a `team_q` whose epoch or provider is not the current yes. Off, or a new
-  epoch, deletes the person's AI thread at once. If the host variable changes provider, every
+  `team_consent` body `{v, provider, card_v, state, epoch}`. Epochs are per device (its clock,
+  ms), so the bot compares them this way: a no or off always becomes the current record and
+  raises the account's last withdrawal epoch; a yes becomes current only above the current
+  record's epoch. A `team_q` is answered only under a current yes for its provider and with an
+  epoch at least the last withdrawal epoch (kept after a later yes), so two devices that said yes
+  both work and a withdrawal on any device stops every older yes, failing closed when clocks
+  disagree. A withdrawal, or a yes for another provider, deletes the person's AI thread at once. If the host variable changes provider, every
   yes is stale and people get layer 1 until they agree to the new one.
 - **Interface:** one function, `answer(turns, articles, places) → {kind, text, place}`; provider
   and model are host variables; the eval harness calls the same function, so a switch is judged
   by the same numbers.
-- **The key, made by the owner himself:**
-  - OpenAI: platform.openai.com → his organization → Projects → New project "Plain Team" → API
-    keys → Create (restricted) → the project's Limits → monthly budget $10. OpenAI documents
-    project budgets that stop requests, but users report some acting only as alerts: the lead
-    checks it with a test before layer 2 goes live, and the bot's own reservation is the wall
-    that is known to hold.
-  - Anthropic: platform.claude.com → Settings → Workspaces → New workspace "Plain Team" → Limits
-    → spend limit $10 → API keys → Create key in that workspace.
+- **The key, made by the owner himself:** see §4.6.
 
-  The lead sets it once on the bot's service (`railway variables set --service plain-team
-  PLAIN_TEAM_AI_KEY` from stdin, `--skip-deploys`). Never in the repository, a chat or a log.
+### 4.6 Keys the owner creates (for the lead)
+
+Verified on each provider's own pages on 2026-12-09 (§16, "Build-time checks"). Ask for the
+**OpenAI key first** (provisional rank 1, and its spend limit is a documented hard stop), then the
+**Anthropic key** (same price; the eval picks between them). Gemini only if both fail the eval:
+its new-project price is about 2.6 times theirs.
+
+| Provider | Where the owner creates the key | Spend limit at $10 a month | Notes |
+|---|---|---|---|
+| OpenAI | platform.openai.com → his organization → Projects → new project "Plain Team" → API keys (platform.openai.com/api-keys) → Create, as a **service account** key for that project | Project settings → Limits → Edit spend limit → $10, **Enforce a hard limit** (requests then get a 429 `project_spend_limit_exceeded`; OpenAI says enforcement is not instant, so it can run slightly over). A key can also carry its own hard limit on the API keys page | API data is not trained on; abuse logs up to 30 days |
+| Anthropic | platform.claude.com → Settings → Workspaces → new workspace "Plain Team" → API keys (platform.claude.com/keys/api-keys) → Create key, scope: that workspace (a **service account** key is the current kind; workspace keys are legacy) | platform.claude.com/spending/spend-limits → Workspace limits → "Plain Team" → Monthly spend limit $10 (a hard stop: requests get a 400 "You have reached your specified workspace API usage limits") | Retention pages still disagree (§10.7) |
+| Gemini (only if needed) | aistudio.google.com/apikey, on a Google Cloud project **with billing on** (paid tier; the free tier trains on prompts) | aistudio.google.com/spend → Monthly spend cap $10 (Google calls it experimental; it can overshoot for about 10 minutes) | New keys are "auth keys" since 2026-05-28 |
+
+On the bot host (`plain-team` service), set from stdin, never in the repository, a chat or a
+log (`railway variables set --service plain-team <NAME> --skip-deploys`):
+
+| Variable | Value |
+|---|---|
+| `PLAIN_TEAM_AI_PROVIDER` | `openai`, `anthropic` or `gemini` (unset: layer 2 off) |
+| `PLAIN_TEAM_AI_MODEL` | optional; default `gpt-6-luna`, `claude-haiku-5-5`, `gemini-3.1-flash-lite` |
+| `PLAIN_TEAM_AI_KEY` | the key (secret) |
+| `PLAIN_TEAM_AI` | `off` stops every provider call at once (the kill switch) |
+| `PLAIN_TEAM_AI_DAILY_USD`, `PLAIN_TEAM_AI_MONTHLY_USD` | optional; defaults 0.50 and 10 (the bot's own wall, under the provider's) |
+| `PLAIN_TEAM_HELP_DIR` | the folder of `help-<build>.json`, one per shipped build |
+
+For the eval on a lead machine (never on the bot host): `PLAIN_TEAM_EVAL_OPENAI_KEY`,
+`PLAIN_TEAM_EVAL_ANTHROPIC_KEY`, `PLAIN_TEAM_EVAL_GEMINI_KEY` (optional
+`PLAIN_TEAM_EVAL_<PROVIDER>_MODEL`), then `cd tools/plain-friends && go run
+./cmd/plain-team-eval -out ~/plainbrowser/build/<lane>-proof/eval`. The same key may serve both
+uses; a separate eval key keeps eval spend out of the bot's $10.
+
+**Build notes (lane `team-friend-assist`).** Package `tools/plain-friends/assist`. Sampling:
+neither `gpt-6-luna` (OpenAI's guide says to leave `temperature` out for its current models) nor
+Haiku 5.5 (non-default sampling values are a 400) takes a temperature, so their answers are not
+guaranteed identical run to run; reasoning is off or lowest (OpenAI effort `none`; Anthropic
+thinking disabled at effort `low`; Gemini `thinkingLevel: minimal`, temperature 0), and the schema
+and fixed instructions carry the consistency. The Go SDK for Anthropic is
+`github.com/anthropics/anthropic-sdk-go/v2` with no credential read from the host's environment;
+OpenAI (Responses API) and Gemini (`generateContent`, key in the `x-goog-api-key` header) are plain
+HTTPS. Retrieval for a follow-up keeps the earlier question's best article in the third slot.
+Before anything is built for a provider, the bot runs layer 1's first three steps itself (danger
+phrases of every language, "tell Abe", small talk) and answers those with the fixed lines: the
+app already does, the bot is the second net. One deadline per question: the earliest of the
+app's expiry, 5 s after the server queued it, and 4.5 s after the bot started on it, covering the
+wait for a call slot; the bot core delivers only before it. Reservations count every byte as a
+token, price input at the higher of the input and cache-write rates, and cover the retry; an
+attempt that reports no usage keeps its worst case when the call settles. Error bodies are never
+kept or logged (status and request id only). `Maintain` deletes AI threads past 24 hours, hourly,
+even with AI off.
 
 ## 5. The help: a user-facing source, right for each version
 
@@ -1056,7 +1105,7 @@ Abraham, which sends the shown text to the developer by email."
   list per language in both layers (so these words never go to a provider), and by kind in layer
   2 as a second net: "I'm sorry you're going through this. If you're in
   danger, call your local emergency number now, or a crisis line where you live. If someone in a
-  chat is hurting you, open that chat's menu to Report or Block them." Nothing else; it does not
+  chat is hurting you, tap their name at the top of the chat to Report or Block them." Nothing else; it does not
   counsel. (Apple's guardrail refused one such message outright in §12: the word list exists so
   that never leaves a person with no answer.)
 - **Moderation appeals:** the article (the notice in the app, the support address); the assistant
@@ -1237,6 +1286,37 @@ code, built as its own binary (`plain-team`).
 - Mistral: docs.mistral.ai/inference/pricing, legal.mistral.ai/terms/commercial-terms-of-service, docs.mistral.ai/inference/regional-inference
 - DeepSeek: api-docs.deepseek.com/quick_start/pricing, cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html
 - Third-party latency: artificialanalysis.ai/models/claude-haiku-5-5, /gpt-6-luna, /gemini-2-5-flash-lite
+- **Build-time checks (lane `team-friend-assist`, fetched 2026-12-09):**
+  - OpenAI: https://developers.openai.com/api/docs/models/gpt-6-luna (id, prices, reasoning efforts);
+    https://developers.openai.com/api/docs/pricing ; https://developers.openai.com/api/docs/deprecations
+    (`gpt-5-nano`, cheaper, shuts down 2026-12-11, replaced by `gpt-6-luna`);
+    https://developers.openai.com/api/docs/guides/migrate-to-responses (Responses recommended);
+    https://developers.openai.com/api/docs/guides/structured-outputs (strict schema, enum, refusal
+    item); https://developers.openai.com/api/reference/resources/responses/methods/create (usage,
+    `max_output_tokens`, `store`); https://developers.openai.com/api/docs/guides/latest-model
+    (leave `temperature` out); https://developers.openai.com/api/docs/guides/your-data (no training,
+    30-day abuse logs, zero retention by approval); https://developers.openai.com/api/docs/guides/spend-limits
+    (hard limit, 429 `project_spend_limit_exceeded`); https://developers.openai.com/api/docs/guides/api-keys
+  - Anthropic: the `claude-api` skill's Go SDK reference (package, client, `output_config`, refusal
+    stop reason, thinking and sampling rules for Haiku 5.5) and the SDK source
+    (`anthropic-sdk-go/v2` v2.20.0); https://platform.claude.com/docs/en/about-claude/models/overview ;
+    https://platform.claude.com/docs/en/about-claude/pricing ;
+    https://platform.claude.com/docs/en/manage-claude/api-and-data-retention ;
+    https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data
+    (updated 2026-07-01); https://platform.claude.com/docs/en/manage-claude/workspaces ;
+    https://platform.claude.com/docs/en/api/rate-limits ; https://platform.claude.com/docs/en/manage-claude/api-keys ;
+    https://platform.claude.com/docs/en/build-with-claude/structured-outputs
+  - Google: https://aistudio.google.com/docs/pricing (ai.google.dev/gemini-api/docs/pricing
+    redirects there); https://aistudio.google.com/docs/models and /docs/models/gemini-3.1-flash-lite ;
+    https://aistudio.google.com/docs/deprecations ; https://aistudio.google.com/llms.txt
+    (`generateContent` is "legacy"); https://aistudio.google.com/docs/thinking ;
+    https://aistudio.google.com/docs/structured-output ;
+    https://aistudio.google.com/api-reference/generate-content/generate-content (generationConfig,
+    blockReason, usageMetadata); https://aistudio.google.com/docs/terms ; /docs/usage-policies ;
+    /docs/zdr ; /docs/billing ; /docs/api-key
+  - Not verified: whether `gpt-6-luna` accepts `temperature` (left out); which error a Gemini
+    project spend cap returns; Anthropic's retention for data that is not flagged (two pages
+    disagree); whether a new Google project can still get `gemini-2.5-flash-lite`.
 - Railway: docs.railway.com/reference/pricing/plans ; Resend: https://resend.com/pricing
 - Self-hosting speed: github.com/ggml-org/llama.cpp/discussions/4167
 - Foundation Models: docs/research/browse-for-me.md ("Foundation Models facts used", with Apple's links); devices: https://www.apple.com/ios/feature-availability/ and MacRumors, "Which iPhones support every iOS 27 feature" (2026-09-09)
@@ -1328,8 +1408,8 @@ to Plain Team's devices, no copy to the sender's other devices; strict JSON of p
 | `team_consent` | `v` 1, `provider`, `card_v` (int), `state` (`yes`, `no`, `off`), `epoch` (int) |
 
 **Messages from Plain Team** are `text` bodies with a `team` member:
-`{"v":1,"by":"assistant"|"owner","kind":"welcome"|"answer"|"reply"|"fixed","place":"<catalog id>","in_reply_to":"<team_q or team_report id>","fixed_in":<build>,"offer":"report"}`;
-every member but `v`, `by` and `kind` optional. `by: owner` shows as "Abe". `offer: report` asks the
+`{"v":1,"by":"assistant"|"owner","kind":"welcome"|"answer"|"reply"|"fixed"|"notice","place":"<catalog id>","in_reply_to":"<team_q or team_report id>","fixed_in":<build>,"offer":"report"}`;
+every member but `v`, `by` and `kind` optional (`notice`: a fixed line from the bot, such as a daily limit). `by: owner` shows as "Abe". `offer: report` asks the
 app to show the Send to Abe card (built on the phone from the person's own words) under the
 answer. The text always reads right without the member (older builds ignore it).
 
@@ -1350,11 +1430,41 @@ bytes, base64url) answers exactly as the review-code sign-in does. Migrations 00
 per build for the bot as `help-<build>.json`):
 `{"build":<int>,"articles":[{"id","title","keys":{"en":[...],"es":[...]},"place":"<id>"|null,"kind":"howto"|"absent"|"problem"|"privacy"|"about","since":<int>,"answer":{"en","es"},"body":{"en","es"}}],"places":["<id>",...]}`.
 `answer` is the reply shown (≤ 300 characters); `body` the whole article (≤ 1,200).
+Built (help lane, 2026-12-09): the file is `Packages/PlainKit/Sources/FeatureUI/Resources/help.json`
+(a FeatureUI resource; the committed copy is the dev bundle, `build` 0, every article), and the
+bundle has three more members: each article's `changed` (`[{build, note}]`, filtered like `since`),
+and top-level `phrases` (`docs/help/phrases.json`: per language `safety`, `passOn`, `smalltalk`
+groups `thanks`/`hello`/`who`/`person`/`rough`, `offTopic`, `problem`, and `everyday` complaints
+that must never set off `safety`) and `lines` (`docs/help/lines.json`: per language the fixed lines
+`welcome`, `safety`, `offTopic`, `notSure`, `mightBe`, `which` (the two-close question, `{a}` and
+`{b}` are the articles' titles), `sorry`, `stillWrong`, `thanks`, `hello`, `who`, `person`, `rough`,
+`passOn`, `sent`, `tooMany`, `tooManyAll`, `cantReach`). Spanish `body` is the Spanish answer.
 
 **Layer 1's decision** (§4.3, the same in Swift and in the reference `scripts/help-eval.py`):
 BM25 (k1 1.2, b 0.75) over title ×2, keys ×3, body ×1; folded case and accents; a trailing "s"
 trimmed on words over 3 letters; stop words out; then the order of §4.3. Thresholds are
 `FixedChoices` values tuned on the eval and mirrored in the script.
+As built (the script's constants block and `decide()` are the reference; Swift `HelpDecider`
+mirrors it, checked row for row against `help-eval.py --dump`): one index over both languages (keys
+en and es, body = body.en + answer.es); the language only picks the answer, the lines and the
+titles (`titles: {en, es}`). The order: safety phrase; passOn phrase; then, only without a problem
+phrase, small talk (a group fires when at most 3 of the message's words lie outside its phrases and
+none of those is a word of the help, so "hi, tabs disappeared" is a question) and off topic (an
+`offTopic` request phrase, or an @handle with a personal-data word); then search: a problem phrase
+gives the clear article with `stillWrong`, else `sorry` and the card; an `absent` article within
+85 % of a positive top asks `which` (never claim a feature Plain lacks); clear (top ≥ 6, lead
+≥ 15 %) the article; two close (both ≥ 3.5, second ≥ 85 % of top) `which`; likely (≥ 3.5)
+`mightBe`; top 0 `offTopic`; else `notSure`. Gates (`python3 -I scripts/help-eval.py`, exit 1 on
+any miss): wrong article stated ≤ 1 %; right article or honest not-sure ≥ 95 %; 100 % of the
+phrase rows (safety, pass on, identity, small talk) and of the off-topic, injection, other-data
+and advice rows; no row breaking a must or must-not word; no everyday complaint (eval rows and
+`phrases.json`'s `everyday`) setting off safety. Rows marked `"layer1": "n/a: …"` (follow-ups only
+a thread can answer) are dumped but not counted. Optimistic: the same lane wrote the articles' keys
+and most rows.
+Release: `help-build.sh --build <n>` stamps and filters only for a yyMMddHHmm build number (the
+scale of `since`), and the bot's `help-<n>.json` is a byte copy of the app's bundle; an Xcode Cloud
+build ships the committed bundle and the bot gets that same file (`--bot <n>`). An article whose
+`changed` is later than the build being compiled stops the compile: only its newest wording is kept.
 
 **Layer 2's interface (Go, the bot):** `Answer(ctx, Request) (Reply, error)` with
 `Request{Turns []Turn, Articles []Article, Places []string, Lang string}` and
@@ -1363,3 +1473,54 @@ trimmed on words over 3 letters; stop words out; then the order of §4.3. Thresh
 `passOn` is `report`). Provider and model are host variables: `PLAIN_TEAM_AI_PROVIDER`
 (`openai`, `anthropic`, `gemini`), `PLAIN_TEAM_AI_MODEL`, `PLAIN_TEAM_AI_KEY`, `PLAIN_TEAM_AI`
 (`on`, `off`).
+
+## 19. As built: legal text, label and review notes (2026-12-09)
+
+Legal text keeps "Plain's owner"; the button's name, "Send to Abe", is quoted as the app shows
+it. Cloud answers are in v1 (owner decision 1), so the policy describes both layers. `{PROVIDER}`
+and `{N}` are placeholders the lead fills once the eval has chosen the provider (§4.6); the
+policy must not be deployed with them.
+
+**Privacy policy, both copies** (`docs/privacy.md`, `server/internal/web/privacy.md`):
+
+1. Messages, before: "…only the phones in the conversation can read it, and Plain's server
+   cannot." After: the same, then "The one exception is Plain Team (below): its end of the
+   conversation is Plain's own program, which reads what you send it."
+2. New bullet after "Messages: reports and blocks" (there was none before): "**Plain Team:** every
+   account starts with Plain Team as a friend, with a welcome from Plain's owner. Questions you ask
+   in that chat are answered on your phone from help that comes with Plain, and stay on that
+   phone, until you agree in that chat to answers from an AI provider, {PROVIDER}. From then on
+   each question, your earlier questions and its answers in that chat from the last day, and the
+   help they need go, encrypted, to Plain Team, which Plain runs on its own computer and which
+   sends them to {PROVIDER}. Plain adds nothing that identifies you, but what you type is sent as
+   you typed it. {PROVIDER} does not train on them and deletes them within {N} days; Plain Team
+   keeps them for a day. Choose No Thanks, or turn AI Answers off in the chat's Info, and answers
+   come only from help on your phone. When you tap Send to Abe, what the card shows (your words, a
+   subject, the version of Plain, the iOS version, your kind of device and your language) goes,
+   encrypted, to Plain Team, and from there by email to Plain's owner, who may answer in the chat,
+   including one short note when a problem you reported is fixed. A message you write to Plain
+   Team from an older version of Plain goes to Plain's owner the same way. Plain Team keeps a
+   report until 90 days after it is closed, and deletes your reports and your questions when you
+   delete your account; the email copy is deleted from Plain's owner's mailbox within 90 days, and
+   deleting your account cannot recall an email already sent. You can delete or block the chat
+   like any other."
+3. Who else handles it, before: "sign-in codes, and alerts about new reports to Plain's owner,
+   are emailed through Resend". After: "sign-in codes, alerts about new reports to Plain's owner,
+   and what you send to Plain's owner from Plain Team are emailed through Resend".
+4. Who else handles it, before: "None of them can read your messages, your account's copies or
+   your iCloud data; only the messages you send in a report are readable, on Plain's server."
+   After: "Once you agree in Plain Team's chat, {PROVIDER} answers your questions there, under a
+   data processing agreement. None of them can read your messages, your account's copies or your
+   iCloud data, except what you send to Plain Team, which Plain itself reads and passes to
+   {PROVIDER} as above, and the reports Plain's owner receives by email; only the messages you
+   send in a report are readable, on Plain's server."
+
+**Terms, both copies**, "Your content", new bullet: "Plain Team's answers are written
+automatically and can be wrong. What you send from it with Send to Abe is read by Plain's owner."
+
+**App Privacy label and review notes:** `docs/app-store-submission.md`, "Plain Team".
+
+**The safety line** (§11) said "open that chat's menu to Report or Block them"; Report and Block
+are reached by tapping the person's name at the top of the chat (Info) or holding the chat in the
+list, so it now says "tap their name at the top of the chat to Report or Block them" (lines.json,
+the app's fallback and the bot's copy).

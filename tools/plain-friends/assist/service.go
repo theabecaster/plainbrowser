@@ -1,0 +1,800 @@
+package assist
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+// Config is layer 2's configuration. Zero values mean the documented
+// defaults. Key is never logged (String redacts it).
+type Config struct {
+	Provider string // PLAIN_TEAM_AI_PROVIDER: openai, anthropic, gemini; "" means layer 2 is off
+	Model    string // PLAIN_TEAM_AI_MODEL; "" means the provider's default model (prices.go)
+	Key      string // PLAIN_TEAM_AI_KEY
+	Off      bool   // PLAIN_TEAM_AI=off: the kill switch
+	HelpDir  string // PLAIN_TEAM_HELP_DIR: help-<build>.json per shipped build
+
+	DailyUSD   float64 // PLAIN_TEAM_AI_DAILY_USD, default 0.50
+	MonthlyUSD float64 // PLAIN_TEAM_AI_MONTHLY_USD, default 10
+
+	// Caps from §4.5; zero means the default.
+	MaxConcurrent   int // 2
+	PerPersonDay    int // 10
+	PerPersonMinute int // 3
+	TotalDay        int // 500
+
+	// For tests, dry runs and the eval: a help source in place of HelpDir,
+	// an answerer in place of the provider, and the provider's base URL.
+	Help     HelpSource
+	Answerer Answerer
+	BaseURL  string
+	Logf     func(format string, args ...any)
+}
+
+// SlotWait is how long a question waits for one of the MaxConcurrent call
+// slots before falling back to layer 1.
+const SlotWait = time.Second
+
+// Defaults (§4.5).
+const (
+	DefaultDailyUSD        = 0.50
+	DefaultMonthlyUSD      = 10.0
+	DefaultMaxConcurrent   = 2
+	DefaultPerPersonDay    = 10
+	DefaultPerPersonMinute = 3
+	DefaultTotalDay        = 500
+)
+
+// ConfigFromEnv reads the host variables. A bad number is ignored (the
+// default holds), so a typo can only make the caps tighter, never looser.
+func ConfigFromEnv() Config {
+	c := Config{
+		Provider: strings.TrimSpace(os.Getenv("PLAIN_TEAM_AI_PROVIDER")),
+		Model:    strings.TrimSpace(os.Getenv("PLAIN_TEAM_AI_MODEL")),
+		Key:      strings.TrimSpace(os.Getenv("PLAIN_TEAM_AI_KEY")),
+		Off:      strings.EqualFold(strings.TrimSpace(os.Getenv("PLAIN_TEAM_AI")), "off"),
+		HelpDir:  strings.TrimSpace(os.Getenv("PLAIN_TEAM_HELP_DIR")),
+	}
+	if v, err := strconv.ParseFloat(os.Getenv("PLAIN_TEAM_AI_DAILY_USD"), 64); err == nil && v >= 0 {
+		c.DailyUSD = v
+		if v == 0 {
+			c.Off = true // a zero budget means no calls, not the default
+		}
+	}
+	if v, err := strconv.ParseFloat(os.Getenv("PLAIN_TEAM_AI_MONTHLY_USD"), 64); err == nil && v >= 0 {
+		c.MonthlyUSD = v
+		if v == 0 {
+			c.Off = true
+		}
+	}
+	return c
+}
+
+// String describes the configuration without the key.
+func (c Config) String() string {
+	key := "unset"
+	if c.Key != "" {
+		key = "set"
+	}
+	return fmt.Sprintf("provider=%q model=%q key=%s off=%v help=%q daily=$%.2f monthly=$%.2f",
+		c.Provider, c.Model, key, c.Off, c.HelpDir, c.DailyUSD, c.MonthlyUSD)
+}
+
+func (c *Config) fill() {
+	if c.DailyUSD == 0 {
+		c.DailyUSD = DefaultDailyUSD
+	}
+	if c.MonthlyUSD == 0 {
+		c.MonthlyUSD = DefaultMonthlyUSD
+	}
+	if c.MaxConcurrent <= 0 {
+		c.MaxConcurrent = DefaultMaxConcurrent
+	}
+	if c.PerPersonDay <= 0 {
+		c.PerPersonDay = DefaultPerPersonDay
+	}
+	if c.PerPersonMinute <= 0 {
+		c.PerPersonMinute = DefaultPerPersonMinute
+	}
+	if c.TotalDay <= 0 {
+		c.TotalDay = DefaultTotalDay
+	}
+	if c.Help == nil && c.HelpDir != "" {
+		c.Help = &DirSource{Dir: c.HelpDir}
+	}
+	if c.Logf == nil {
+		c.Logf = log.Printf
+	}
+}
+
+// Question is a team_q body after the bot core has decrypted and validated
+// its envelope (§18). Expires is the question's expiry (sent + 5 s), checked
+// against the server's time on the queue row by the bot core.
+type Question struct {
+	Account, Device, ID, Text, Lang, Provider string
+	Build, Epoch                              int64
+	Expires                                   time.Time // the app's expiry: sent + 5 s
+	Received                                  time.Time // the server's time on the queue row; zero if unknown
+}
+
+// QuestionLifetime is how long a question lives after the server queued it
+// (§18: expires is sent time + 5 s).
+const QuestionLifetime = 5 * time.Second
+
+// Outcome is what the bot core sends. Send false means send nothing: the app
+// shows layer 1 after its own 6 s wait.
+type Outcome struct {
+	Send                     bool
+	Kind, Text, Place, Offer string
+	Deadline                 time.Time // deliver only before this
+}
+
+// Consent is a team_consent body (§18).
+type Consent struct {
+	Provider, State string
+	CardV, Epoch    int64
+}
+
+// Consent states.
+const (
+	ConsentYes = "yes"
+	ConsentNo  = "no"
+	ConsentOff = "off"
+)
+
+// Status is for `plain-team status --json` (§8.4).
+type Status struct {
+	State           string `json:"state"` // "on", "off" (kill switch), "unset" (no provider)
+	Provider        string `json:"provider"`
+	Model           string `json:"model"`
+	SpendTodayCents int64  `json:"spend_today_cents"` // settled plus reserved, rounded up
+	SpendMonthCents int64  `json:"spend_month_cents"`
+	DailyCapCents   int64  `json:"daily_cap_cents"`
+	MonthlyCapCents int64  `json:"monthly_cap_cents"`
+	CallsToday      int    `json:"calls_today"`
+	InFlight        int    `json:"in_flight"`
+	DroppedToday    int    `json:"dropped_today"` // over a cap, for the digest
+	ThreadsHeld     int    `json:"threads_held"`
+	ConsentsYes     int    `json:"consents_yes"`
+}
+
+// Service is layer 2 in the bot: consent, the AI thread, caps and the call.
+type Service struct {
+	db    *sql.DB
+	cfg   Config
+	now   func() time.Time
+	ans   Answerer
+	price Price
+
+	mu    sync.Mutex // serialises reservations and settles (one process, §8.1)
+	slots chan struct{}
+
+	calls    sync.Mutex
+	running  map[string]map[int]context.CancelFunc // account → in-flight provider calls
+	nextRun  int
+	dropped  map[string]int // day → over-cap drops, in memory, for Status
+	droppedM sync.Mutex
+}
+
+// New creates the service and its tables (assist_*) in the shared SQLite
+// database (driver modernc.org/sqlite). Open the database with a busy timeout
+// (for example "?_pragma=busy_timeout(5000)"), so the service's write
+// transactions wait for the bot core's instead of failing. With no provider,
+// or the kill switch, Handle sends nothing.
+func New(db *sql.DB, cfg Config, now func() time.Time) (*Service, error) {
+	if now == nil {
+		now = time.Now
+	}
+	cfg.fill()
+	s := &Service{db: db, cfg: cfg, now: now, slots: make(chan struct{}, cfg.MaxConcurrent), dropped: map[string]int{},
+		running: map[string]map[int]context.CancelFunc{}}
+	if err := s.migrate(context.Background()); err != nil {
+		return nil, err
+	}
+	switch {
+	case cfg.Answerer != nil:
+		s.ans = cfg.Answerer
+	case cfg.Provider != "":
+		a, err := NewAnswerer(cfg.Provider, cfg.Model, cfg.Key, cfg.BaseURL)
+		if err != nil {
+			return nil, err
+		}
+		s.ans = a
+	}
+	if s.ans != nil {
+		p, ok := PriceOf(s.ans.Provider(), s.ans.Model())
+		if !ok {
+			return nil, fmt.Errorf("assist: no price for %s %s: add it to prices.go before using it", s.ans.Provider(), s.ans.Model())
+		}
+		s.price = p
+	}
+	return s, nil
+}
+
+// writeTx runs fn in a write transaction that takes SQLite's write lock at
+// BEGIN (BEGIN IMMEDIATE), so a read-then-write never fails with
+// SQLITE_BUSY when another writer (the bot core shares the file) commits in
+// between; the busy timeout set on the database waits for the lock instead.
+// Calls are also serialised in this process by s.mu.
+func (s *Service) writeTx(ctx context.Context, fn func(tx *sql.Conn) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return err
+	}
+	if err := fn(conn); err != nil {
+		conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+		return err
+	}
+	return nil
+}
+
+func (s *Service) migrate(ctx context.Context) error {
+	stmts := []string{
+		`CREATE TABLE IF NOT EXISTS assist_consent (
+			account TEXT PRIMARY KEY,
+			provider TEXT NOT NULL,
+			state TEXT NOT NULL,
+			card_v INTEGER NOT NULL,
+			epoch INTEGER NOT NULL,
+			at INTEGER NOT NULL,
+			withdrawn_epoch INTEGER NOT NULL DEFAULT 0)`,
+		`CREATE TABLE IF NOT EXISTS assist_turns (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			account TEXT NOT NULL,
+			epoch INTEGER NOT NULL,
+			role TEXT NOT NULL,
+			text TEXT NOT NULL,
+			at INTEGER NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS assist_turns_account ON assist_turns(account, at)`,
+		`CREATE TABLE IF NOT EXISTS assist_calls (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			account TEXT NOT NULL,
+			at INTEGER NOT NULL,
+			day TEXT NOT NULL,
+			month TEXT NOT NULL,
+			reserved_nusd INTEGER NOT NULL,
+			actual_nusd INTEGER,
+			model TEXT NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS assist_calls_day ON assist_calls(day)`,
+		`CREATE INDEX IF NOT EXISTS assist_calls_month ON assist_calls(month)`,
+		`CREATE INDEX IF NOT EXISTS assist_calls_account ON assist_calls(account, at)`,
+	}
+	for _, q := range stmts {
+		if _, err := s.db.ExecContext(ctx, q); err != nil {
+			return fmt.Errorf("assist: create tables: %w", err)
+		}
+	}
+	// A table made before withdrawals were kept gets the column.
+	var has int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('assist_consent') WHERE name = 'withdrawn_epoch'`).Scan(&has); err != nil {
+		return fmt.Errorf("assist: create tables: %w", err)
+	}
+	if has == 0 {
+		if _, err := s.db.ExecContext(ctx, `ALTER TABLE assist_consent ADD COLUMN withdrawn_epoch INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return fmt.Errorf("assist: create tables: %w", err)
+		}
+	}
+	return nil
+}
+
+// Handle answers one question, or decides to send nothing. An error means a
+// database failure; the bot core treats it like Send false and logs it. The
+// Outcome's Deadline is the one deadline of §4.5 for this question: the core
+// must not deliver an answer after it.
+func (s *Service) Handle(ctx context.Context, q Question) (Outcome, error) {
+	start := s.now()
+	if err := s.purge(ctx, start); err != nil {
+		return Outcome{}, err
+	}
+	deadline := questionDeadline(q, start)
+	if s.cfg.Off || s.ans == nil || !start.Before(deadline) {
+		return Outcome{}, nil
+	}
+	n := utf8.RuneCountInString(q.Text)
+	if q.Account == "" || n == 0 || n > MaxQuestionChars || q.Provider != s.ans.Provider() {
+		return Outcome{}, nil
+	}
+	ok, err := s.consented(ctx, q.Account, q.Provider, q.Epoch)
+	if err != nil || !ok {
+		return Outcome{}, err
+	}
+	if s.cfg.Help == nil {
+		return Outcome{}, nil
+	}
+	h, ok := s.cfg.Help.Help(q.Build)
+	if !ok {
+		return Outcome{}, nil
+	}
+	lang := q.Lang
+	if lang != "es" {
+		lang = "en"
+	}
+	// Danger, "tell Abe" and small talk are answered here and never reach the
+	// provider (§4.5): the app does this first, the bot is the second net.
+	if d := h.Classify(q.Text); d != "" {
+		o := h.localOutcome(d, lang)
+		o.Deadline = deadline
+		return o, nil
+	}
+
+	thread, err := s.thread(ctx, q.Account, q.Epoch, start)
+	if err != nil {
+		return Outcome{}, err
+	}
+	req := BuildRequest(h, q.Text, lang, thread)
+
+	// Everything from here, the wait for a call slot included, runs under the
+	// question's deadline.
+	dctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	slotTimer := time.NewTimer(SlotWait)
+	select {
+	case s.slots <- struct{}{}:
+		slotTimer.Stop()
+		defer func() { <-s.slots }()
+	case <-slotTimer.C:
+		s.drop(start)
+		return Outcome{}, nil
+	case <-dctx.Done():
+		slotTimer.Stop()
+		return Outcome{}, nil
+	}
+	now := s.now()
+	if !now.Before(deadline) {
+		return Outcome{}, nil
+	}
+	// Consent is checked again right before dispatch, in the reservation's
+	// own transaction, and the call can be cancelled by a revocation or a
+	// deletion while it runs.
+	cctx, done := s.track(dctx, q.Account)
+	defer done()
+	callID, perAttempt, err := s.reserve(ctx, q, req, now)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if callID == 0 {
+		s.drop(now)
+		return Outcome{}, nil
+	}
+	reply, callErr := s.ans.Answer(cctx, req)
+	// Settle what the attempts used; an attempt that reported nothing keeps
+	// its worst case, and a call nothing is known about keeps all of it.
+	actual := perAttempt * MaxAttempts
+	if u, unknown, ok := Spent(reply, callErr); ok {
+		actual = s.price.Cost(u) + int64(unknown)*perAttempt
+	}
+	if err := s.settle(context.WithoutCancel(ctx), callID, actual); err != nil {
+		return Outcome{}, err
+	}
+	if callErr != nil {
+		s.cfg.Logf("assist: no answer from %s: %v", s.ans.Provider(), callErr)
+		return Outcome{}, nil
+	}
+	if !s.now().Before(deadline) {
+		return Outcome{}, nil // past the deadline: send nothing, store nothing
+	}
+	c := Check(reply, req, h)
+	if !c.Send {
+		s.cfg.Logf("assist: reply refused by the checks: %s", category(c.Reason))
+		return Outcome{}, nil
+	}
+	stored, err := s.remember(ctx, q.Account, q.Provider, q.Epoch, q.Text, c.Text, start)
+	if err != nil || !stored {
+		return Outcome{}, err // consent withdrawn or account forgotten during the call
+	}
+	return Outcome{Send: true, Kind: c.Kind, Text: c.Text, Place: c.Place, Offer: c.Offer, Deadline: deadline}, nil
+}
+
+// questionDeadline is the earliest of the question's expiry (sent + 5 s, from
+// the app), QuestionLifetime after the server's time on its queue row, and
+// CallDeadline after the bot started on it. A client cannot stretch it: the
+// server time and the bot's own budget bound it whatever the app sends.
+func questionDeadline(q Question, start time.Time) time.Time {
+	d := start.Add(CallDeadline)
+	if !q.Received.IsZero() && q.Received.Add(QuestionLifetime).Before(d) {
+		d = q.Received.Add(QuestionLifetime)
+	}
+	if q.Expires.IsZero() {
+		return start // no expiry: already late
+	}
+	if q.Expires.Before(d) {
+		d = q.Expires
+	}
+	return d
+}
+
+// category is the part of a check's reason that is safe to log: never the
+// model's words, which can echo the person's.
+func category(reason string) string {
+	if i := strings.Index(reason, ":"); i >= 0 {
+		return reason[:i]
+	}
+	return reason
+}
+
+// track registers an in-flight call for account, so cancelCalls can stop it.
+func (s *Service) track(ctx context.Context, account string) (context.Context, func()) {
+	cctx, cancel := context.WithCancel(ctx)
+	s.calls.Lock()
+	s.nextRun++
+	id := s.nextRun
+	if s.running[account] == nil {
+		s.running[account] = map[int]context.CancelFunc{}
+	}
+	s.running[account][id] = cancel
+	s.calls.Unlock()
+	return cctx, func() {
+		s.calls.Lock()
+		delete(s.running[account], id)
+		if len(s.running[account]) == 0 {
+			delete(s.running, account)
+		}
+		s.calls.Unlock()
+		cancel()
+	}
+}
+
+// cancelCalls stops account's in-flight provider calls (a revocation or a
+// deletion).
+func (s *Service) cancelCalls(account string) {
+	s.calls.Lock()
+	defer s.calls.Unlock()
+	for _, cancel := range s.running[account] {
+		cancel()
+	}
+}
+
+func (s *Service) drop(now time.Time) {
+	s.droppedM.Lock()
+	defer s.droppedM.Unlock()
+	day := now.UTC().Format("2006-01-02")
+	for d := range s.dropped {
+		if d != day {
+			delete(s.dropped, d)
+		}
+	}
+	s.dropped[day]++
+}
+
+func (s *Service) consented(ctx context.Context, account, provider string, epoch int64) (bool, error) {
+	return ConsentCurrent(ctx, s.db, account, provider, epoch)
+}
+
+// SetConsent records a team_consent body. Epochs are per device (the
+// device's clock, ms), so they are compared only as follows:
+//   - a no or off always becomes the current record, whatever its epoch, and
+//     raises the account's last withdrawal epoch to at least its own; it
+//     deletes the AI thread and stops calls in flight;
+//   - a yes becomes current only when its epoch is above the current
+//     record's; a yes for another provider than the current one deletes the
+//     thread.
+//
+// A question is answered only under a current yes for its provider and when
+// its epoch is at least the last withdrawal epoch (ConsentCurrent): two
+// devices that said yes both work, and a withdrawal on any device stops every
+// older yes, failing closed when clocks disagree.
+func (s *Service) SetConsent(ctx context.Context, account string, c Consent) error {
+	if account == "" || c.Provider == "" || c.Epoch < 0 {
+		return fmt.Errorf("assist: bad consent")
+	}
+	switch c.State {
+	case ConsentYes, ConsentNo, ConsentOff:
+	default:
+		return fmt.Errorf("assist: bad consent state %q", c.State)
+	}
+	changed := false
+	err := s.writeTx(ctx, func(tx *sql.Conn) error {
+		var curProvider, curState string
+		var curEpoch, withdrawn int64
+		err := tx.QueryRowContext(ctx, `SELECT provider, state, epoch, withdrawn_epoch FROM assist_consent WHERE account = ?`, account).
+			Scan(&curProvider, &curState, &curEpoch, &withdrawn)
+		exists := err == nil
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if c.State == ConsentYes {
+			if exists && c.Epoch <= curEpoch {
+				return nil // an older yes than the current record
+			}
+			if exists && curState == ConsentYes && curProvider != c.Provider {
+				changed = true // another provider: the old thread goes
+			}
+		} else {
+			changed = true
+			if c.Epoch > withdrawn {
+				withdrawn = c.Epoch
+			}
+		}
+		if changed {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM assist_turns WHERE account = ?`, account); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO assist_consent (account, provider, state, card_v, epoch, at, withdrawn_epoch) VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(account) DO UPDATE SET provider = excluded.provider, state = excluded.state, card_v = excluded.card_v, epoch = excluded.epoch,
+			at = excluded.at, withdrawn_epoch = excluded.withdrawn_epoch`,
+			account, c.Provider, c.State, c.CardV, c.Epoch, s.now().Unix(), withdrawn); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err == nil && changed {
+		s.cancelCalls(account) // a call made under the old consent stops
+	}
+	return err
+}
+
+// ForgetAccount erases what layer 2 holds for an account (account_deleted,
+// §9.5): its consent and AI thread. Spend rows lose the account id but keep
+// their amounts, so the budget still holds.
+func (s *Service) ForgetAccount(ctx context.Context, account string) error {
+	err := s.writeTx(ctx, func(tx *sql.Conn) error {
+		for _, q := range []string{
+			`DELETE FROM assist_turns WHERE account = ?`,
+			`DELETE FROM assist_consent WHERE account = ?`,
+			`UPDATE assist_calls SET account = '' WHERE account = ?`,
+		} {
+			if _, err := tx.ExecContext(ctx, q, account); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	s.cancelCalls(account)
+	return err
+}
+
+// thread returns the person's AI thread since the last withdrawal, oldest first:
+// at most MaxThreadTurns turns and MaxThreadTokens estimated tokens, the
+// newest kept.
+func (s *Service) thread(ctx context.Context, account string, epoch int64, now time.Time) ([]Turn, error) {
+	// Every device's turns since the last withdrawal (a withdrawal deletes
+	// the thread), so epoch only bounds from below.
+	rows, err := s.db.QueryContext(ctx, `SELECT role, text FROM assist_turns WHERE account = ? AND epoch >= COALESCE((SELECT withdrawn_epoch FROM assist_consent WHERE account = ?), 0)
+		AND at > ? ORDER BY id DESC LIMIT ?`,
+		account, account, now.Add(-ThreadLifetime).Unix(), MaxThreadTurns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var turns []Turn
+	tokens := 0
+	for rows.Next() {
+		var t Turn
+		if err := rows.Scan(&t.Role, &t.Text); err != nil {
+			return nil, err
+		}
+		tokens += EstimateTokens(t.Text)
+		if tokens > MaxThreadTokens {
+			break
+		}
+		turns = append(turns, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Newest first → oldest first; start on a question, not an answer.
+	for i, j := 0, len(turns)-1; i < j; i, j = i+1, j-1 {
+		turns[i], turns[j] = turns[j], turns[i]
+	}
+	for len(turns) > 0 && turns[0].Role != "user" {
+		turns = turns[1:]
+	}
+	return turns, nil
+}
+
+// remember keeps the answered turn in the AI thread, only while the consent
+// that allowed the question still stands; it reports whether it did. A false
+// means the consent changed or the account was forgotten during the call, and
+// the answer must not be sent.
+func (s *Service) remember(ctx context.Context, account, provider string, epoch int64, question, answer string, now time.Time) (bool, error) {
+	stored := false
+	err := s.writeTx(ctx, func(tx *sql.Conn) error {
+		ok, err := ConsentCurrent(ctx, tx, account, provider, epoch)
+		if err != nil || !ok {
+			return err
+		}
+		for _, t := range []Turn{{"user", question}, {"assistant", answer}} {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO assist_turns (account, epoch, role, text, at) VALUES (?, ?, ?, ?, ?)`,
+				account, epoch, t.Role, t.Text, now.Unix()); err != nil {
+				return err
+			}
+		}
+		stored = true
+		return nil
+	})
+	return stored, err
+}
+
+// Querier is what ConsentCurrent reads through: a *sql.DB, *sql.Tx or
+// *sql.Conn.
+type Querier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// ConsentCurrent reports whether a question with this provider and epoch may
+// be answered: the account's current record is a yes for provider, and epoch
+// is at least the account's last withdrawal epoch (see SetConsent). A forgotten (deleted)
+// account has no consent row, so it is false. The bot core calls it inside
+// the transaction that writes the answer to its outbox, after that
+// transaction's first write, so a revocation or deletion committed during
+// the call stops the answer (see StillAuthorized).
+func ConsentCurrent(ctx context.Context, q Querier, account, provider string, epoch int64) (bool, error) {
+	var p, state string
+	var withdrawn int64
+	err := q.QueryRowContext(ctx, `SELECT provider, state, withdrawn_epoch FROM assist_consent WHERE account = ?`, account).Scan(&p, &state, &withdrawn)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return state == ConsentYes && p == provider && epoch >= withdrawn, nil
+}
+
+// StillAuthorized is ConsentCurrent for a Question.
+func (s *Service) StillAuthorized(ctx context.Context, q Querier, question Question) (bool, error) {
+	return ConsentCurrent(ctx, q, question.Account, question.Provider, question.Epoch)
+}
+
+// Maintain deletes what layer 2 must not keep: AI thread turns older than 24
+// hours, and spend rows older than two months. The bot core calls it at start
+// and every hour, whether or not layer 2 is on (Handle and Status also run it).
+func (s *Service) Maintain(ctx context.Context) error {
+	return s.purge(ctx, s.now())
+}
+
+// purge deletes AI thread turns older than 24 hours and spend rows older than
+// two months.
+func (s *Service) purge(ctx context.Context, now time.Time) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM assist_turns WHERE at <= ?`, now.Add(-ThreadLifetime).Unix()); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM assist_calls WHERE at < ?`, now.AddDate(0, -2, 0).Unix())
+	return err
+}
+
+// EstimateTokens is the token count used to keep the AI thread within
+// MaxThreadTokens: one token per two bytes, a little above what the
+// providers' tokenizers make for prose.
+func EstimateTokens(text string) int {
+	return len(text)/2 + 4
+}
+
+// MaxTokens is an upper bound on the tokens text can make: every token is at
+// least one byte, so the byte count bounds them under any tokenizer.
+func MaxTokens(text string) int {
+	return len(text) + 4
+}
+
+// attemptWorst is the most one attempt can cost: every input token at the
+// higher of the input and cache-write prices (the instructions are marked
+// for caching), plus MaxOutputTokens out, plus room for the request's own
+// framing.
+func (s *Service) attemptWorst(req Request) int64 {
+	in := int64(MaxTokens(Instructions) + MaxTokens(Prompt(req)) + MaxTokens(SchemaText(req.Places)) + 200)
+	inPrice := s.price.In
+	if s.price.CacheWrite > inPrice {
+		inPrice = s.price.CacheWrite
+	}
+	return in*inPrice + int64(MaxOutputTokens)*s.price.Out
+}
+
+// reserve checks every cap and records the worst case of every attempt (the
+// call and its one retry) in one transaction. It returns the row id, 0 when a
+// cap is reached, and the worst case of one attempt.
+func (s *Service) reserve(ctx context.Context, q Question, req Request, now time.Time) (int64, int64, error) {
+	account := q.Account
+	perAttempt := s.attemptWorst(req)
+	worst := perAttempt * MaxAttempts
+	var id int64
+	err := s.writeTx(ctx, func(tx *sql.Conn) error {
+		if ok, err := ConsentCurrent(ctx, tx, q.Account, q.Provider, q.Epoch); err != nil || !ok {
+			return err // withdrawn since the first check: no call
+		}
+		day, month := now.UTC().Format("2006-01-02"), now.UTC().Format("2006-01")
+		var daySpend, monthSpend int64
+		var dayCalls, personDay, personMinute int
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(COALESCE(actual_nusd, reserved_nusd)), 0), COUNT(*),
+		COALESCE(SUM(CASE WHEN account = ? THEN 1 ELSE 0 END), 0)
+		FROM assist_calls WHERE day = ?`, account, day).Scan(&daySpend, &dayCalls, &personDay); err != nil {
+			return err
+		}
+		// The minute is a sliding window, across midnight too.
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM assist_calls WHERE account = ? AND at > ?`,
+			account, now.Add(-time.Minute).Unix()).Scan(&personMinute); err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(COALESCE(actual_nusd, reserved_nusd)), 0) FROM assist_calls WHERE month = ?`, month).Scan(&monthSpend); err != nil {
+			return err
+		}
+		switch {
+		case daySpend+worst > usdToNano(s.cfg.DailyUSD),
+			monthSpend+worst > usdToNano(s.cfg.MonthlyUSD),
+			dayCalls >= s.cfg.TotalDay,
+			personDay >= s.cfg.PerPersonDay,
+			personMinute >= s.cfg.PerPersonMinute:
+			return nil
+		}
+		res, err := tx.ExecContext(ctx, `INSERT INTO assist_calls (account, at, day, month, reserved_nusd, model) VALUES (?, ?, ?, ?, ?, ?)`,
+			account, now.Unix(), day, month, worst, s.ans.Model())
+		if err != nil {
+			return err
+		}
+		id, err = res.LastInsertId()
+		return err
+	})
+	if err != nil || id == 0 {
+		return 0, 0, err
+	}
+	return id, perAttempt, nil
+}
+
+func (s *Service) settle(ctx context.Context, id, actual int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.ExecContext(ctx, `UPDATE assist_calls SET actual_nusd = ? WHERE id = ?`, actual, id)
+	return err
+}
+
+// Status reports spend, calls and state.
+func (s *Service) Status(ctx context.Context) (Status, error) {
+	now := s.now()
+	if err := s.purge(ctx, now); err != nil {
+		return Status{}, err
+	}
+	st := Status{State: "on", DailyCapCents: nanoToCents(usdToNano(s.cfg.DailyUSD)), MonthlyCapCents: nanoToCents(usdToNano(s.cfg.MonthlyUSD))}
+	switch {
+	case s.ans == nil:
+		st.State = "unset"
+	case s.cfg.Off:
+		st.State = "off"
+	}
+	if s.ans != nil {
+		st.Provider, st.Model = s.ans.Provider(), s.ans.Model()
+	}
+	day, month := now.UTC().Format("2006-01-02"), now.UTC().Format("2006-01")
+	var dayN, monthN int64
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(COALESCE(actual_nusd, reserved_nusd)), 0), COUNT(*), COALESCE(SUM(CASE WHEN actual_nusd IS NULL THEN 1 ELSE 0 END), 0) FROM assist_calls WHERE day = ?`, day).Scan(&dayN, &st.CallsToday, &st.InFlight); err != nil {
+		return Status{}, err
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(COALESCE(actual_nusd, reserved_nusd)), 0) FROM assist_calls WHERE month = ?`, month).Scan(&monthN); err != nil {
+		return Status{}, err
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT account) FROM assist_turns`).Scan(&st.ThreadsHeld); err != nil {
+		return Status{}, err
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM assist_consent WHERE state = ?`, ConsentYes).Scan(&st.ConsentsYes); err != nil {
+		return Status{}, err
+	}
+	st.SpendTodayCents, st.SpendMonthCents = nanoToCents(dayN), nanoToCents(monthN)
+	s.droppedM.Lock()
+	st.DroppedToday = s.dropped[day]
+	s.droppedM.Unlock()
+	return st, nil
+}
+
+// Money is kept in nano-dollars (1e-9 USD) as integers.
+func usdToNano(usd float64) int64 { return int64(usd*1e9 + 0.5) }
+
+// nanoToCents rounds up, so a status never shows less than was spent.
+func nanoToCents(n int64) int64 { return (n + 1e7 - 1) / 1e7 }

@@ -1,0 +1,14 @@
+---
+title: Reader: just the article
+title_es: Reader: solo el artículo
+keys: { en: [reader, reading mode, reader view, clean page, no clutter, article view, read article], es: [lector, modo lectura, vista de lectura] }
+place: page.reader
+kind: howto
+since: 2612091530
+changed: {}
+---
+On an article, open More and tap Reader. It shows just the text. Tap Reader again, or Back, to see the page.
+
+It shows only on pages Plain can read as an article. There are no reader settings: text size follows your iPhone's text size, and colors follow light and dark.
+<!-- es -->
+En un artículo, abre More y toca Reader. Muestra solo el texto. Toca Reader otra vez, o Back, para volver a la página.

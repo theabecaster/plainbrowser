@@ -1,0 +1,96 @@
+#if canImport(UIKit)
+import BrowserCore
+import FeatureUI
+import Foundation
+import Messages
+import MessagesCore
+import UIKit
+
+// Plain Team's chat as the Messages interface reads it (docs/research/team-friend-design.md §2,
+// §6.2, §18): which conversation it is, its help chat, and the marks on Plain Team's own messages,
+// honoured only while its key is the shipped one.
+extension MessagesServiceModel {
+    func team(in conversation: UUID) -> TeamChat? {
+        // Signed out, or another account now: every chat of the one before ends (design §10.1).
+        guard let account = service.account.account?.id.lowercased(), service.account.isReady else {
+            closeTeamChats()
+            return nil
+        }
+        if let held = teamChats[conversation] {
+            if held.account == account { return held.chat }
+            closeTeamChats()
+        }
+        let id = Self.string(conversation)
+        guard let row = service.conversations.first(where: { $0.id == id }), row.kind == .dm, let peer = row.peer,
+              service.isPlainTeam(peer.id)
+        else { return nil }
+        let transport = ServiceTeamTransport(service: service, conversationID: id)
+        let info = Bundle.main.infoDictionary
+        let facts = TeamDeviceFacts(
+            version: info?["CFBundleShortVersionString"] as? String ?? "1.0", build: Int(info?["CFBundleVersion"] as? String ?? "") ?? 0,
+            ios: UIDevice.current.systemVersion, device: "phone-large", lang: "en"
+        )
+        let chat = TeamChat(
+            conversation: conversation, transport: transport, facts: facts, logURL: teamLogURL(account: account),
+            helpData: { TeamHelpResource.data() }
+        )
+        teamChats[conversation] = (account, chat)
+        return chat
+    }
+
+    /// The help log's file for an account: inside Messages' folder, so leaving the account erases it.
+    func teamLogURL(account: String) -> URL? {
+        service.teamHelpDirectory?.appending(path: "\(account).json")
+    }
+
+    func closeTeamChats() {
+        for held in teamChats.values { held.chat.close() }
+        teamChats = [:]
+    }
+
+    /// Plain Team's own messages with their marks: "Abe" under his words, "Automatic" under the
+    /// rest, its place cards. Only while its key is the shipped one; otherwise plain text with no
+    /// card and no byline (fail closed, §6.2). A "fixed" line waits until this build has the fix.
+    func plainTeamMessages(_ messages: [ChatMessage], items: [MessageItem]) -> [ChatMessage] {
+        // A change in the chat reads the key again (at most every 2 s): a key that changed while
+        // the chat is open takes its cards and bylines away.
+        for held in teamChats.values { Task { _ = await held.chat.recheckTrust() } }
+        let build = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
+        let marks = Dictionary(items.compactMap { item in item.team.flatMap { mark in UUID(uuidString: item.id).map { ($0, mark) } } },
+                               uniquingKeysWith: { a, _ in a })
+        return messages.compactMap { message in
+            guard let mark = marks[message.id] else { return message }
+            if mark.kind == .fixed, let fixedIn = mark.fixedIn, build < fixedIn { return nil }
+            // Shown only while this chat has found Plain Team's key to be the shipped one; read
+            // again when the chat shows and whenever its messages change (`recheckTrust`).
+            guard teamChats.values.contains(where: { $0.chat.isTrusted }) else { return message }
+            var message = message
+            message.team = ChatTeamMark(
+                byline: mark.by == .owner ? .abe : .automatic, places: mark.place.flatMap(HelpPlace.init(id:)).map { [$0] } ?? [], isLocal: false
+            )
+            return message
+        }
+    }
+}
+
+/// The service as Plain Team's chat reaches it.
+@MainActor
+final class ServiceTeamTransport: TeamChatTransport {
+    private let service: MessagesService
+    private let conversationID: String
+    var onAnswer: (@MainActor (TeamAnswer) -> Void)?
+
+    init(service: MessagesService, conversationID: String) {
+        self.service = service
+        self.conversationID = conversationID
+        service.onTeamAnswer = { [weak self] answer in self?.onAnswer?(answer) }
+    }
+
+    func isTrusted() async -> Bool { await service.plainTeamTrusted() }
+    func assistProvider() async -> String? { await service.teamAssistProvider() }
+    func send(_ body: Data, clientID: String?, stillWanted: @escaping @MainActor () -> Bool) async throws -> String {
+        try await service.sendTeamBody(body, conversationID: conversationID, clientID: clientID, stillWanted: stillWanted)
+    }
+    func states(_ ids: [String]) async -> [String: TeamSendState] { await service.teamSendStates(ids) }
+}
+#endif

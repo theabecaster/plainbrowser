@@ -274,7 +274,14 @@ final class MessagesStore: Sendable {
             // Plain Team (docs/research/team-friend-design.md §6.2, §18): a text from Plain Team
             // keeps its `team` mark (JSON: who wrote it, the place, the report it answers), shown
             // only while Plain Team's key is the one the app ships.
-            try db.execute(sql: "ALTER TABLE message ADD COLUMN team TEXT")
+            try db.execute(sql: """
+                ALTER TABLE message ADD COLUMN team TEXT;
+                CREATE TABLE team_send (
+                  client_id BLOB PRIMARY KEY,
+                  state INTEGER NOT NULL,
+                  at INTEGER NOT NULL
+                ) WITHOUT ROWID;
+                """)
         }
         return m
     }

@@ -1,0 +1,320 @@
+# What each control in docs/state-rules.md is covered by (scripts/help-lint.py, rule 2), and any
+# HelpPlace without an article (rule 1). One line per control:
+#   control <section> | <control> = <article>[, <article>]
+#   control <section> | <control> - <why it needs no article>
+# A lane that adds or changes a control updates this file and the article in the same change.
+
+control Every bar control | Back - Back and Forward need no help article
+control Every bar control | Forward - Back and Forward need no help article
+control Every bar control | Back in special pages - Back works as a person expects; no question of its own
+control Every bar control | New Tab = new-tab
+control Every bar control | More = more-menu
+control Every bar control | Messages = messages
+control Every bar control | Tabs slot = tab-switcher
+control Every bar control | The skinny bar = tab-layout
+control Every bar control | Bar shape - how it looks or moves, not something a person asks about
+control Every bar control | Pill = new-tab
+control Every bar control | Page appearance control = page-appearance
+control Every bar control | Pill long press = more-menu
+control Every bar control | Messages glyph in the pill - gone from the app (history only)
+control Every bar control | Site Comments glyph in the pill = site-comments
+control Every bar control | Listen glyph in the pill = listen
+control Every bar control | Reload in the pill - Reload needs no help article
+control Every bar control | Progress bar - how it looks or moves, not something a person asks about
+control Every bar control | Start screen = new-tab
+control Every bar control | Default-browser card = default-browser
+control Every bar control | Start screen shortcuts = private-tabs, reopen-tab, archived-tabs, import
+control Every bar control | Pull to refresh - pull to refresh works as everywhere on iPhone
+control Every bar control | Bar swipe sideways = tab-switcher
+control Every bar control | New Tab card past the last tab = new-tab
+control Every bar control | Collapsed pill - how it looks or moves, not something a person asks about
+control The phone bar | Back - Back and Forward need no help article
+control The phone bar | Forward - Back and Forward need no help article
+control The phone bar | While a finger is on the bar - how it looks or moves, not something a person asks about
+control The phone bar | Tabs, More = tab-switcher, more-menu
+control The phone bar | New Tab = new-tab
+control The phone bar | The pill - how it looks or moves, not something a person asks about
+control The phone bar | A host too long for the pill - how it looks or moves, not something a person asks about
+control The phone bar | Gestures, haptics = tab-switcher
+control The phone bar | VoiceOver - VoiceOver and layout detail; no question of its own
+control The phone bar | Start - how it looks or moves, not something a person asks about
+control 4. The page sheet | Reload - Reload needs no help article
+control 4. The page sheet | Find on Page = find-on-page
+control 4. The page sheet | Show / Hide Reader = reader
+control 4. The page sheet | Summarize Page = summarize
+control 4. The page sheet | Listen to Page = listen
+control 4. The page sheet | Save PDF to Files = share
+control 4. The page sheet | Translate Page / Show Original = translate
+control 4. The page sheet | Print, Save as PDF = share
+control 4. The page sheet | Add to Home Screen = share
+control 4. The page sheet | Hide Distracting Items = hide-distracting
+control 4. The page sheet | Full Page - the system screenshot editor's Full Page, not Plain's control
+control 4. The page sheet | Share, Copy Link = share
+control 4. The page sheet | Zoom = zoom
+control 4. The page sheet | Desktop Site = desktop-site
+control 4. The page sheet | Content Blocking = content-blocking
+control 4. The page sheet | Open Blocked Pages = blocked-page
+control 4. The page sheet | Privacy Report = privacy-report
+control 4. The page sheet | Cookie Banner Blocking = cookie-banners
+control 4. The page sheet | Page Appearance = page-appearance
+control 4. The page sheet | Pop-ups = popups
+control 4. The page sheet | Site permissions = permissions
+control 4. The page sheet | Add to / Remove from Favorites = add-favorite
+control 4. The page sheet | Read Later / Remove from Reading List = read-later
+control 4. The page sheet | Saved copy = read-later
+control 4. The page sheet | Open in Other Pane - wide-screen layout detail (iPad); the articles name the controls a person uses
+control 4. The page sheet | Swap Panes, Close Pane - wide-screen layout detail (iPad); the articles name the controls a person uses
+control 4. The page sheet | Show / Hide Side Pane - wide-screen layout detail (iPad); the articles name the controls a person uses
+control 4. The page sheet | Leave Private = private-tabs
+control 4. The page sheet | New Private Tab, Reopen Closed Tab, Archived Tabs = private-tabs, reopen-tab, archived-tabs
+control 4. The page sheet | Downloads = downloads
+control 4. The page sheet | Reading List = reading-list
+control 4. The page sheet | History, Favorites, Settings = add-favorite
+control 5. The tabs menu | New Tab = new-tab
+control 5. The tabs menu | New Private Tab = private-tabs
+control 5. The tabs menu | Previous Tab / Next Tab = tab-switcher
+control 5. The tabs menu | Show All Tabs = tab-switcher
+control 5. The tabs menu | Reopen Closed Tab = reopen-tab
+control 5. The tabs menu | Archived Tabs = archived-tabs
+control 5. The tabs menu | New Window - wide-screen layout detail (iPad); the articles name the controls a person uses
+control 5. The tabs menu | The other windows - wide-screen layout detail (iPad); the articles name the controls a person uses
+control 5. The tabs menu | On Other Devices = icloud-sync
+control 5. The tabs menu | Close Tab = close-tabs
+control 5. The tabs menu | Close N Other Tabs / Close N Other Private Tabs = close-tabs
+control 5. The tabs menu | Close All N Private Tabs = close-tabs
+control 5. The tabs menu | Close All N Tabs = close-tabs
+control Side pane | The pane - wide-screen layout detail (iPad); the articles name the controls a person uses
+control Side pane | Reader / Find / History / Messages picker = history
+control Side pane | The header's place - wide-screen layout detail (iPad); the articles name the controls a person uses
+control Side pane | The status items over the pane - wide-screen layout detail (iPad); the articles name the controls a person uses
+control Side pane | Close - wide-screen layout detail (iPad); the articles name the controls a person uses
+control Side pane | Reader = reader
+control Side pane | Find = find-on-page
+control Side pane | History = history
+control Side pane | Edge swipe from the trailing edge - wide-screen layout detail (iPad); the articles name the controls a person uses
+control Side pane | Swipe toward the edge on the pane - wide-screen layout detail (iPad); the articles name the controls a person uses
+control Side pane | The divider's handle - wide-screen layout detail (iPad); the articles name the controls a person uses
+control Side pane | Drag the divider - wide-screen layout detail (iPad); the articles name the controls a person uses
+control Side pane | Expand button in the pane's header - wide-screen layout detail (iPad); the articles name the controls a person uses
+control Side pane | The handle's menu: the rests, Full Width, Hide Side Pane - wide-screen layout detail (iPad); the articles name the controls a person uses
+control Side pane | Double tap on the handle - wide-screen layout detail (iPad); the articles name the controls a person uses
+control Side pane | Control-Command-S / -] / -[ - wide-screen layout detail (iPad); the articles name the controls a person uses
+control Side pane | The page with the pane over the whole width - wide-screen layout detail (iPad); the articles name the controls a person uses
+control Search field | Button bar - the address bar works as in any browser; no question of its own
+control Search field | Bar gestures - the address bar works as in any browser; no question of its own
+control Search field | Favorites under the field = favorites
+control Search field | Rows before typing - the address bar works as in any browser; no question of its own
+control Search field | The sheet - the address bar works as in any browser; no question of its own
+control Search field | The field's options - the address bar works as in any browser; no question of its own
+control Search field | Browse for Me armed = browse-for-me
+control Search field | The way out - the address bar works as in any browser; no question of its own
+control Search field | Suggestions - the address bar works as in any browser; no question of its own
+control Search field | Inline completion - the address bar works as in any browser; no question of its own
+control Search field | Switch to Tab - the address bar works as in any browser; no question of its own
+control Search field | Start screen behind - the address bar works as in any browser; no question of its own
+control Search field | Start screen while typing - the address bar works as in any browser; no question of its own
+control Search field | A tap on the pill over a page - the address bar works as in any browser; no question of its own
+control Search field | Replace the address - the address bar works as in any browser; no question of its own
+control Search field | Edit the address - the address bar works as in any browser; no question of its own
+control Search field | The page sheet's host - the address bar works as in any browser; no question of its own
+control Search field | New tab, start screen, fresh search after time away - the address bar works as in any browser; no question of its own
+control Search field | On the search engine's results page = search-engine
+control Search field | Remote suggestions = search-engine
+control Search field | Browse for Me = browse-for-me
+control Search field | The handle, a tap on the dimmed page, or a swipe down on the - the address bar works as in any browser; no question of its own
+control Search field | Fresh search over a page - the address bar works as in any browser; no question of its own
+control Tab gallery | List shown first = tab-switcher
+control Tab gallery | Profile switcher = profiles
+control Tab gallery | Switcher menu = tab-switcher
+control Tab gallery | More → New Profile = profiles
+control Tab gallery | Delete Profile = profiles
+control Tab gallery | Empty profile list = profiles
+control Tab gallery | No tabs in the list = tab-switcher
+control Tab gallery | Cards = tab-switcher
+control Tab gallery | Lone card = tab-switcher
+control Tab gallery | Swipe a card up = tab-switcher
+control Tab gallery | Close button on a card = tab-switcher
+control Tab gallery | Closing the last card in the shown list = tab-switcher
+control Tab gallery | Private \ = private-tabs
+control Tab gallery | New Tab "+" = new-tab
+control Tab gallery | Done = tab-switcher
+control Tab gallery | More = tab-switcher
+control Tab gallery | More → Reopen Closed Tab = reopen-tab
+control Tab gallery | More → Search Tabs = tab-switcher
+control Tab gallery | More → Archived Tabs = archived-tabs
+control Tab gallery | More → Close All Tabs = close-tabs
+control Tab gallery | Empty private list = tab-switcher
+control Tab gallery | Empty regular list = tab-switcher
+control Tab gallery | Card menu = tab-switcher
+control Tab gallery | A split's card - wide-screen layout detail (iPad); the articles name the controls a person uses
+control Links that belong to an app | "Open this link in another app?" = post-view
+control Links that belong to an app | Toast "Couldn't open this link." = post-view
+control Links that belong to an app | Toast "No app opened this link." = post-view
+control Links that belong to an app | A new tab for a link from another app = post-view
+control Links that belong to an app | A tab Plain made for an outside link closes by itself = post-view
+control Messages: typing | Typing bubble - a passing state the screen explains in place
+control Messages: typing | "Typing…" / "Ana is typing…" - a passing state the screen explains in place
+control Messages: who has read a group message | Seen faces = read-receipts
+control Messages: who has read a group message | "Seen by" menu = read-receipts
+control The sidebar | The rail = tab-layout
+control The sidebar | A tab's plate = tab-layout
+control The sidebar | New Tab = tab-layout
+control The sidebar | The footer = tab-layout
+control The sidebar | Edge swipe from the sidebar's edge = tab-layout
+control The sidebar | A New Tab's row = tab-layout
+control The sidebar | Show Titles / Hide Titles = tab-layout
+control The sidebar | Titles and close buttons = tab-layout
+control The sidebar | A tab's menu = tab-layout
+control The sidebar | The mode = tab-layout
+control The sidebar | The mark on a tab = tab-layout
+control The sidebar | A split's row = tab-layout
+control The sidebar | Combine: a tab dragged onto another row = tab-layout
+control The sidebar | Separate: pinch apart on a split's row = tab-layout
+control The sidebar | Combine and separate in the strip = tab-layout
+control The sidebar | Expanded as a drawer = tab-layout
+control Passport | The card = passport
+control Passport | Signed in ⇄ signed out = sign-out
+control Passport | Continue with Apple = messages
+control Passport | Continue with Email = messages
+control Passport | Email field's arrow = messages
+control Passport | Code field, Open Mail, Resend Code = messages
+control Passport | "No email? Check your spam folder." = messages
+control Passport | Name, username, Continue = messages
+control Passport | Test Sign-In - not in a build people get
+control Passport | Music glyphs in the Passport's header - how it looks or moves, not something a person asks about
+control Passport | Invite field's Continue - invites are no longer needed to sign up
+control Passport | Username's Continue = messages
+control Passport | Add Friends row = add-friends
+control Passport | Notifications row = notifications
+control Passport | Turn On card = notifications
+control Passport | Invite a Friend - invites are no longer needed to sign up
+control Passport | "Ana scanned your code" row = add-friends
+control Passport | Person card's button = add-friends
+control Add Friends | Messages header's Add Friends = add-friends
+control Add Friends | Messages header's picture = passport
+control Add Friends | Username result row = add-friends
+control Add Friends | Result's button = add-friends
+control Add Friends | "No account found for @x." with Share My Link = add-friends
+control Add Friends | Friend Requests = add-friends
+control Add Friends | Show All = add-friends
+control Add Friends | Nearby = add-friends
+control Add Friends | Nearby's Turn On row = add-friends
+control Add Friends | Nearby's ••• and visibility footer = add-friends
+control Add Friends | "Looking…" with the pulse = add-friends
+control Add Friends | "No one nearby yet." / "Ask them to open Add Friends, on the = add-friends
+control Add Friends | People with Local Network off = add-friends
+control Add Friends | Scan Code tile, Scan Their Code = add-friends
+control Add Friends | Requested = add-friends
+control Add Friends | Setup line = new-phone
+control Add Friends | New Message's "Add @x" = new-message
+control Add Friends | Add People's requested people = groups
+control Add Friends | Site comment's Add @x / Message @x = site-comments
+control Add Friends | Share Plain = about-plain
+control The share sheet | The card = share-from-apps
+control The share sheet | The dim, the grabber, a swipe down = share-from-apps
+control The share sheet | Cancel = share-from-apps
+control The share sheet | The link = share-from-apps
+control The share sheet | Read Later and Add to Favorites = share-from-apps
+control The share sheet | Saved = share-from-apps
+control The share sheet | The line in the people's place = share-from-apps
+control The share sheet | Search = share-from-apps
+control The share sheet | The grid = share-from-apps
+control The share sheet | "Add a message…" and Send = share-from-apps
+control The share sheet | Send, sending = share-from-apps
+control The share sheet | Send, sent = share-from-apps
+control The share sheet | Try Again and "Send Later from Plain" = share-from-apps
+control The share sheet | "Open Plain to load your friends." = share-from-apps
+control The share sheet | "Plain can send links and text." = share-from-apps
+control The share sheet | "Sign in to Messages in Plain to send." = share-from-apps
+control The share sheet | The outcome with a line = share-from-apps
+control The share sheet | A failed pick's line = share-from-apps
+control The share sheet | A sign-out during Send = share-from-apps
+control The share sheet | "Couldn't save this. Try again." = share-from-apps
+control Messages: the interface | Messages button = messages
+control Messages: the interface | A link or card in a thread beside the page - wide-screen layout detail (iPad); the articles name the controls a person uses
+control Messages: the interface | Messages section - wide-screen layout detail (iPad); the articles name the controls a person uses
+control Messages: the interface | Send in Plain = send-page
+control Messages: the interface | Done - a chat works as in any messaging app; no question of its own
+control Messages: the interface | New Message = new-message
+control Messages: the interface | New Group = groups
+control Messages: the interface | Add a Friend = add-friends
+control Messages: the interface | Setup line and the empty list's setup = new-phone
+control Messages: the interface | Search row - a chat works as in any messaging app; no question of its own
+control Messages: the interface | Connection line = message-not-sent
+control Messages: the interface | Requests row = add-friends
+control Messages: the interface | Pinned avatars = chat-list
+control Messages: the interface | Row swipes and menu: Pin, Mark Unread = chat-list
+control Messages: the interface | Row swipes and menu: Mute, Delete = chat-list
+control Messages: the interface | Back - a chat works as in any messaging app; no question of its own
+control Messages: the interface | Title - a chat works as in any messaging app; no question of its own
+control Messages: the interface | Send - a chat works as in any messaging app; no question of its own
+control Messages: the interface | + = photos-files
+control Messages: the interface | Paste and a drop = photos-files
+control Messages: the interface | Tray = photos-files
+control Messages: the interface | Upload ring on a photo, video or file = photos-files
+control Messages: the interface | "↓ Tap to load" on a photo or video, "↓" before a file's siz = photos-files
+control Messages: the interface | "No longer available" = photos-files
+control Messages: the interface | A stack of photos = photos-files
+control Messages: the interface | Viewer: Close, title, Save, Share = photos-files
+control Messages: the interface | Viewer: Play = photos-files
+control Messages: the interface | Viewer: swipe down = photos-files
+control Messages: the interface | Quick Look = photos-files
+control Messages: the interface | Reply line, Editing line = edit-unsend
+control Messages: the interface | Card preview - a chat works as in any messaging app; no question of its own
+control Messages: the interface | Jump to latest - a chat works as in any messaging app; no question of its own
+control Messages: the interface | A hold on a message: the message lifts, its menu opens - a chat works as in any messaging app; no question of its own
+control Messages: the interface | Message menu: reactions, Reply - a chat works as in any messaging app; no question of its own
+control Messages: the interface | Message menu: Open, Open in <platform>, Copy Link - a chat works as in any messaging app; no question of its own
+control Messages: the interface | Message menu: Copy - a chat works as in any messaging app; no question of its own
+control Messages: the interface | Message menu: Save - a chat works as in any messaging app; no question of its own
+control Messages: the interface | Message menu: Edit = edit-unsend
+control Messages: the interface | Message menu: Undo Send = edit-unsend
+control Messages: the interface | "Edited" = edit-unsend
+control Messages: the interface | Double tap on a message's text - a chat works as in any messaging app; no question of its own
+control Messages: the interface | Message menu: Retry, Delete; "Not sent · Retry" line = message-not-sent
+control Messages: the interface | A tap on a failed message: Retry, Delete, on the message = message-not-sent
+control Messages: the interface | Clock under an own message; under the last such, "Sends when = message-not-sent
+control Messages: the interface | "Hasn't accepted yet" under the name in a conversation's hea = message-not-sent
+control Messages: the interface | "Not delivered to Leo · Review" line = key-changed
+control Messages: the interface | The composer in a read-only chat - a passing state the screen explains in place
+control Messages: the interface | Swipe a bubble toward the trailing edge - a chat works as in any messaging app; no question of its own
+control Messages: the interface | Pull the history toward the leading edge - a chat works as in any messaging app; no question of its own
+control Messages: the interface | A quote in a bubble - a chat works as in any messaging app; no question of its own
+control Messages: the interface | Info: group name, Add People, Remove, Leave Group = groups
+control Messages: the interface | Info: Mute, Delete Conversation = chat-list
+control Messages: the interface | Info's height when it opens - how it looks or moves, not something a person asks about
+control Messages: the interface | Back on a post tab's first page = post-view
+control The post viewer | The viewer, over all of Messages = post-view
+control The post viewer | The viewer, in the page area beside the chat = post-view
+control The post viewer | Close, a swipe down on the header = post-view
+control The post viewer | Back = post-view
+control The post viewer | The page's title over its host = post-view
+control The post viewer | The load's progress, along the header's edge = post-view
+control The post viewer | "Open as Tab" = post-view
+control The post viewer | The menu: Share…, Copy Link = post-view
+control The post viewer | Reader, Find on Page, Translate, Zoom, Page Appearance and t = post-view
+control The post viewer | The card's picture over the page's place = post-view
+control Post View: the post frame | A card's tap opens the platform's app = post-view
+control Post View: the post frame | Post View in a tab, in place of the page = post-view
+control Post View: the post frame | The frame: header over the embed = post-view
+control Post View: the post frame | The pill's lead "Post View" = post-view
+control Post View: the post frame | Show Website = post-view
+control Post View: the post frame | Show Website pulses = post-view
+control Post View: the post frame | A spinner in the stage, the bar's progress and Stop = post-view
+control Post View: the post frame | The post's real page in Post View's place = post-view
+control Post View: the post frame | The fallback: "<Platform> can't show this post here.", Show = post-view
+control Post View: the post frame | "Tap to reload" = post-view
+control Post View: the post frame | Reload = post-view
+control Post View: the post frame | Back = post-view
+control Post View: the post frame | Share, Copy Link, Send in Plain, Favorite, Read Later = post-view
+control Post View: the post frame | Reader, Find on Page, Translate, Zoom, Hide Distracting Item = post-view
+control Messages: Plain Team's chat | "Automatic answers" under the name = plain-team, ai-answers
+control Messages: Plain Team's chat | "Automatic" / "Abe" under a run = plain-team
+control Messages: Plain Team's chat | Composer = plain-team
+control Messages: Plain Team's chat | Place card = plain-team
+control Messages: Plain Team's chat | Send to Abe card = report-problem
+control Messages: Plain Team's chat | Consent card = ai-answers
+control Messages: Plain Team's chat | Message menu - Copy is the only item; nothing to explain
+control Messages: Plain Team's chat | Info: AI Answers = ai-answers
+control Messages: Plain Team's chat | Info: Hide Media - never in this chat
+control Messages: Plain Team's chat | Send in Plain, the share sheet - Plain Team is never listed there; nothing to do

@@ -377,6 +377,16 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 	if err != nil {
 		return 0, err
 	}
+	// Plain Team's greeting (team.go): the first identity only. Its queues
+	// join the change's lock set.
+	locked := audience
+	greet, greetTo := false, []ids.ID(nil)
+	if p.kind == publishIdentity {
+		if greet, greetTo, err = s.greetPlan(ctx, tx, account); err != nil {
+			return 0, err
+		}
+		locked = append(append([]ids.ID(nil), audience...), greetTo...)
+	}
 	if len(removed) > 0 {
 		sorted := append([]ids.ID(nil), removed...)
 		sortIDs(sorted)
@@ -384,7 +394,7 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 			return 0, err
 		}
 	}
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE device_id = ANY($1) ORDER BY device_id FOR UPDATE`, audience); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE device_id = ANY($1) ORDER BY device_id FOR UPDATE`, locked); err != nil {
 		return 0, err
 	}
 	// The change. Removed devices are revoked at once: sessions, push
@@ -493,6 +503,11 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 	// to the new device (protocol §10).
 	if p.kind != publishUpdate {
 		if err := s.enqueueHeads(ctx, tx, account, p.deviceID, now); err != nil {
+			return 0, err
+		}
+	}
+	if greet {
+		if _, err := s.greet(ctx, tx, account, greetTo, "identity", now); err != nil {
 			return 0, err
 		}
 	}
@@ -786,6 +801,10 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 		return err
 	}
 	if err := s.endDevices(ctx, tx, own, "signed_out_at", now); err != nil {
+		return err
+	}
+	// Plain Team never greets a deleted account (team.go).
+	if err := auth.CancelTeamGreeting(ctx, tx, s.team(), account, now); err != nil {
 		return err
 	}
 	// Withdraw what it sent: every envelope row it sent that still sits in

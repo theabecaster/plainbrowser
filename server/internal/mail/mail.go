@@ -24,6 +24,9 @@ type Message struct {
 	Text    string
 	// HTML is the same message as simple HTML; empty sends text only.
 	HTML string
+	// IdempotencyKey, when set, makes a resend of the same message within
+	// 24 hours a no-op at Resend (its Idempotency-Key header).
+	IdempotencyKey string
 }
 
 // Sender sends a message, or says why it could not.
@@ -85,6 +88,9 @@ func (r Resend) Send(ctx context.Context, m Message) error {
 	}
 	req.Header.Set("Authorization", "Bearer "+r.APIKey)
 	req.Header.Set("Content-Type", "application/json")
+	if m.IdempotencyKey != "" {
+		req.Header.Set("Idempotency-Key", m.IdempotencyKey)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

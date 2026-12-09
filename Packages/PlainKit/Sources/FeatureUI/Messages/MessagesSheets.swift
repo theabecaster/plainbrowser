@@ -111,12 +111,19 @@ struct ChatInfoView: View {
                 }
                 Section {
                     muteRow(summary)
-                    hideMediaRow(summary)
+                    // Plain Team's chat holds no photos or links (design §2.1): nothing to hide.
+                    if let team = model.team(in: conversation) {
+                        // Only once the person has been asked: the way to change their answer,
+                        // on the chat it acts on (design §10.5).
+                        if team.consent != nil { aiAnswersRow(team) }
+                    } else {
+                        hideMediaRow(summary)
+                    }
                 } footer: {
                     // What Hide Media covers is not in its name: the note says (design review 1).
                     VStack(alignment: .leading, spacing: Spacing.xs) {
                         if summary.isGroup { Text(MessagesWording.mutedGroupNote) }
-                        Text(MessagesWording.hideMediaNote)
+                        if model.team(in: conversation) == nil { Text(MessagesWording.hideMediaNote) }
                     }
                     .foregroundStyle(.secondary)
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { y in
@@ -273,6 +280,16 @@ struct ChatInfoView: View {
         .onChange(of: scenePhase) { _, phase in if phase == .background { hidesMediaAsk += 1 } }
         .onDisappear { hidesMediaAsk += 1 }
         .accessibilityIdentifier("chat.info.hideMedia")
+    }
+
+    /// AI Answers (design §10.5): On asks again at the next question; Off stops at once and has
+    /// Plain Team delete this person's AI thread.
+    private func aiAnswersRow(_ team: TeamChat) -> some View {
+        Toggle(isOn: Binding(get: { team.consent?.yes == true }, set: { team.setAIAnswers($0) })) {
+            Label(TeamWording.aiAnswers, systemImage: "sparkles").foregroundStyle(Style.ink)
+        }
+        .tint(Style.accent)
+        .accessibilityIdentifier("chat.info.aiAnswers")
     }
 
     private func setHidesMedia(_ on: Bool) {

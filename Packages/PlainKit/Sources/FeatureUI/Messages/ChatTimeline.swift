@@ -125,7 +125,8 @@ nonisolated struct ChatTimeline: Sendable {
     static func continues(_ message: ChatMessage?, _ next: ChatMessage?) -> Bool {
         guard let message, let next, message.kind != .notice, next.kind != .notice, message.kind != .keyChange, next.kind != .keyChange
         else { return false }
-        return message.sender.id == next.sender.id && message.isOwn == next.isOwn
+        // In Plain Team's chat, Abe's words and automatic answers are two runs, each with its line.
+        return message.sender.id == next.sender.id && message.isOwn == next.isOwn && message.team?.byline == next.team?.byline
             && next.date.timeIntervalSince(message.date) < FixedChoices.messagesGroupingSeconds
     }
 }

@@ -1,0 +1,14 @@
+---
+title: About Plain: version, support, privacy policy
+title_es: Acerca de Plain: versión, soporte, política de privacidad
+keys: { en: [about, version, which version, support, contact, privacy policy, terms of use, source code, share plain, open source, license], es: [versión, acerca de, soporte, contacto, código fuente] }
+place: settings.about
+kind: about
+since: 2612091530
+changed: {}
+---
+Settings › About shows your version of Plain, with Share Plain, Source Code, Privacy Policy, Terms of Use and Support.
+
+Plain is free software: its source code is public. For anything else, you can tell me here and I'll pass it to Abe.
+<!-- es -->
+Settings › About muestra tu versión de Plain, con Share Plain, Source Code, Privacy Policy, Terms of Use y Support.

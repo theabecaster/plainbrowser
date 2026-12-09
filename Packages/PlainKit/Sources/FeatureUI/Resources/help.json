@@ -1,0 +1,3485 @@
+{
+ "build": 0,
+ "articles": [
+  {
+   "id": "about-plain",
+   "title": "About Plain: version, support, privacy policy",
+   "titles": {
+    "en": "About Plain: version, support, privacy policy",
+    "es": "Acerca de Plain: versión, soporte, política de privacidad"
+   },
+   "keys": {
+    "en": [
+     "about",
+     "version",
+     "which version",
+     "support",
+     "contact",
+     "privacy policy",
+     "terms of use",
+     "source code",
+     "share plain",
+     "open source",
+     "license"
+    ],
+    "es": [
+     "versión",
+     "acerca de",
+     "soporte",
+     "contacto",
+     "código fuente"
+    ]
+   },
+   "place": "settings.about",
+   "kind": "about",
+   "since": 2612091530,
+   "answer": {
+    "en": "Settings › About shows your version of Plain, with Share Plain, Source Code, Privacy Policy, Terms of Use and Support.",
+    "es": "Settings › About muestra tu versión de Plain, con Share Plain, Source Code, Privacy Policy, Terms of Use y Support."
+   },
+   "body": {
+    "en": "Settings › About shows your version of Plain, with Share Plain, Source Code, Privacy Policy, Terms of Use and Support.\n\nPlain is free software: its source code is public. For anything else, you can tell me here and I'll pass it to Abe.",
+    "es": "Settings › About muestra tu versión de Plain, con Share Plain, Source Code, Privacy Policy, Terms of Use y Support."
+   },
+   "changed": []
+  },
+  {
+   "id": "add-favorite",
+   "title": "Add a page to Favorites",
+   "titles": {
+    "en": "Add a page to Favorites",
+    "es": "Añadir una página a Favorites"
+   },
+   "keys": {
+    "en": [
+     "add favorite",
+     "bookmark this",
+     "bookmark page",
+     "save site",
+     "star",
+     "favorite this page",
+     "add bookmark"
+    ],
+    "es": [
+     "añadir a favoritos",
+     "guardar sitio",
+     "marcador",
+     "marcar página"
+    ]
+   },
+   "place": "page.favorite",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Open More and tap Favorite. Tap it again to remove it.",
+    "es": "Abre More y toca Favorite. Tus favoritos están en More › Favorites."
+   },
+   "body": {
+    "en": "Open More and tap Favorite. Tap it again to remove it.\n\nYour favorites are in More › Favorites, and show when you tap the address bar. From another app, pick Plain in its share sheet, then Add to Favorites.",
+    "es": "Abre More y toca Favorite. Tus favoritos están en More › Favorites."
+   },
+   "changed": []
+  },
+  {
+   "id": "add-friends",
+   "title": "Add friends",
+   "titles": {
+    "en": "Add friends",
+    "es": "Añadir amigos"
+   },
+   "keys": {
+    "en": [
+     "add friend",
+     "add my friend",
+     "add a friend",
+     "find friends",
+     "friend",
+     "username",
+     "qr code",
+     "scan code",
+     "my code",
+     "invite",
+     "nearby",
+     "friend request"
+    ],
+    "es": [
+     "agregar amigos",
+     "añadir amigo",
+     "código qr",
+     "invitar",
+     "solicitud de amistad"
+    ]
+   },
+   "place": "messages.addFriends",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "In Messages, tap Add Friends. Type their username and tap Add, or show your code, scan theirs, or Share My Link.",
+    "es": "En Messages, toca Add Friends. Escribe su username y toca Add, o muestra tu código, escanea el suyo o usa Share My Link."
+   },
+   "body": {
+    "en": "In Messages, tap Add Friends. Type their username and tap Add, or show your code, scan theirs, or Share My Link.\n\nNearby, once you tap Turn On, finds people who have Add Friends open, on the same Wi-Fi or close by. Once they accept, you're friends. Requests you get show under Friend Requests.",
+    "es": "En Messages, toca Add Friends. Escribe su username y toca Add, o muestra tu código, escanea el suyo o usa Share My Link."
+   },
+   "changed": []
+  },
+  {
+   "id": "ai-answers",
+   "title": "AI Answers in this chat",
+   "titles": {
+    "en": "AI Answers in this chat",
+    "es": "AI Answers: respuestas con IA en este chat"
+   },
+   "keys": {
+    "en": [
+     "ai answers",
+     "turn off ai",
+     "ai",
+     "artificial intelligence",
+     "chatgpt answers",
+     "answers with ai",
+     "stop sending to ai",
+     "consent",
+     "no thanks",
+     "continue"
+    ],
+    "es": [
+     "respuestas con ia",
+     "apagar ia",
+     "inteligencia artificial",
+     "desactivar ia"
+    ]
+   },
+   "place": null,
+   "kind": "privacy",
+   "since": 2612091530,
+   "answer": {
+    "en": "To turn AI answers off, tap Plain Team at the top of this chat, then switch off AI Answers. Nothing more goes to the AI, and I answer from the help on your iPhone.",
+    "es": "Para apagarlas, toca Plain Team arriba en este chat y desactiva AI Answers. Ya no se envía nada a la IA y respondo con la ayuda de tu iPhone."
+   },
+   "body": {
+    "en": "To turn AI answers off, tap Plain Team at the top of this chat, then switch off AI Answers. Nothing more goes to the AI, and I answer from the help on your iPhone.\n\nThe first time a question could go to an AI, a card asks first, names the provider and says what goes: your questions here, with the last day of questions and answers. No Thanks keeps answers on your iPhone; Continue sends that question. Turning AI Answers back on shows the card again.",
+    "es": "Para apagarlas, toca Plain Team arriba en este chat y desactiva AI Answers. Ya no se envía nada a la IA y respondo con la ayuda de tu iPhone."
+   },
+   "changed": []
+  },
+  {
+   "id": "app-icon",
+   "title": "Change Plain's icon",
+   "titles": {
+    "en": "Change Plain's icon",
+    "es": "Cambiar el ícono de Plain"
+   },
+   "keys": {
+    "en": [
+     "app icon",
+     "change icon",
+     "icon color",
+     "home screen icon",
+     "dawn",
+     "coral"
+    ],
+    "es": [
+     "ícono",
+     "icono de la app",
+     "cambiar ícono"
+    ]
+   },
+   "place": "settings.appIcon",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "That's Settings › App Icon. Pick Dawn, Night, Coral or Paper, and your Home Screen changes at once.",
+    "es": "Es Settings › App Icon. Elige Dawn, Night, Coral o Paper y cambia en tu pantalla de inicio."
+   },
+   "body": {
+    "en": "That's Settings › App Icon. Pick Dawn, Night, Coral or Paper, and your Home Screen changes at once.",
+    "es": "Es Settings › App Icon. Elige Dawn, Night, Coral o Paper y cambia en tu pantalla de inicio."
+   },
+   "changed": []
+  },
+  {
+   "id": "appeal",
+   "title": "If your account was closed or a comment removed",
+   "titles": {
+    "en": "If your account was closed or a comment removed",
+    "es": "Si cerraron tu cuenta o borraron un comentario"
+   },
+   "keys": {
+    "en": [
+     "banned",
+     "ban",
+     "appeal",
+     "account closed",
+     "suspended",
+     "comment removed",
+     "unfair",
+     "who reported me",
+     "unban"
+    ],
+    "es": [
+     "baneado",
+     "apelar",
+     "cuenta cerrada",
+     "comentario borrado",
+     "quién me denunció"
+    ]
+   },
+   "place": null,
+   "kind": "about",
+   "since": 2612091530,
+   "answer": {
+    "en": "If Plain closed your account, the notice says which rule. Tap Ask for a Review there, or write to the address on plainbrowser.com/support: a person reads every appeal.",
+    "es": "Si Plain cerró tu cuenta, el aviso dice qué regla. Toca Ask for a Review o escribe a la dirección de plainbrowser.com/support: una persona lee cada apelación."
+   },
+   "body": {
+    "en": "If Plain closed your account, the notice says which rule. Tap Ask for a Review there, or write to the address on plainbrowser.com/support: a person reads every appeal.\n\nI can't change a ban, and I don't see reports or who made them. Only a person ends an account, never a machine.",
+    "es": "Si Plain cerró tu cuenta, el aviso dice qué regla. Toca Ask for a Review o escribe a la dirección de plainbrowser.com/support: una persona lee cada apelación."
+   },
+   "changed": []
+  },
+  {
+   "id": "appearance",
+   "title": "Plain's own colors: light or dark",
+   "titles": {
+    "en": "Plain's own colors: light or dark",
+    "es": "Los colores de Plain: claro u oscuro"
+   },
+   "keys": {
+    "en": [
+     "appearance",
+     "app dark mode",
+     "dark mode for plain",
+     "plain dark",
+     "light mode",
+     "theme",
+     "colors",
+     "dark app",
+     "night mode app"
+    ],
+    "es": [
+     "apariencia",
+     "modo oscuro de la app",
+     "tema",
+     "colores"
+    ]
+   },
+   "place": "settings.appearance",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "That's Settings › Appearance: System follows your iPhone, or pick Light or Dark. It changes Plain itself, not websites.",
+    "es": "Es Settings › Appearance: System sigue a tu iPhone, o elige Light o Dark. Cambia Plain, no las páginas web."
+   },
+   "body": {
+    "en": "That's Settings › Appearance: System follows your iPhone, or pick Light or Dark. It changes Plain itself, not websites.\n\nTo make websites dark, that's Page Appearance: Settings › Page Appearance for every site, or the moon at the start of the address bar for one site.",
+    "es": "Es Settings › Appearance: System sigue a tu iPhone, o elige Light o Dark. Cambia Plain, no las páginas web."
+   },
+   "changed": []
+  },
+  {
+   "id": "archive-tabs",
+   "title": "When tabs move to the archive",
+   "titles": {
+    "en": "When tabs move to the archive",
+    "es": "Cuándo pasan las pestañas al archivo"
+   },
+   "keys": {
+    "en": [
+     "archive tabs",
+     "auto archive",
+     "stop archiving",
+     "tabs disappear",
+     "keep tabs open",
+     "archive setting",
+     "close old tabs"
+    ],
+    "es": [
+     "archivar pestañas",
+     "dejar de archivar",
+     "pestañas se cierran solas"
+    ]
+   },
+   "place": "settings.archiveTabs",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day, After 1 Week (the default), or Never.",
+    "es": "Es Settings › Archive Tabs. Las pestañas que no abres en un tiempo pasan al archivo: After 12 Hours, After 1 Day, After 1 Week (por defecto) o Never."
+   },
+   "body": {
+    "en": "That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day, After 1 Week (the default), or Never.\n\nArchived tabs are deleted after 30 days. To find one, touch and hold Tabs, then Archived Tabs.",
+    "es": "Es Settings › Archive Tabs. Las pestañas que no abres en un tiempo pasan al archivo: After 12 Hours, After 1 Day, After 1 Week (por defecto) o Never."
+   },
+   "changed": []
+  },
+  {
+   "id": "archived-tabs",
+   "title": "Where your old tabs went",
+   "titles": {
+    "en": "Where your old tabs went",
+    "es": "Dónde están tus pestañas viejas"
+   },
+   "keys": {
+    "en": [
+     "old tabs",
+     "tabs disappeared",
+     "tabs gone",
+     "lost tabs",
+     "archived tabs",
+     "missing tabs",
+     "where did my tabs go",
+     "archive"
+    ],
+    "es": [
+     "pestañas desaparecieron",
+     "pestañas perdidas",
+     "pestañas archivadas",
+     "dónde están mis pestañas"
+    ]
+   },
+   "place": "tabs.archived",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Tabs you haven't opened in a week move to the archive. Touch and hold Tabs, then Archived Tabs, and tap one to open it again.",
+    "es": "Las pestañas que no abres en una semana pasan al archivo. Mantén pulsado Tabs y toca Archived Tabs para recuperarlas."
+   },
+   "body": {
+    "en": "Tabs you haven't opened in a week move to the archive. Touch and hold Tabs, then Archived Tabs, and tap one to open it again.\n\nThey're also in the tab switcher's More. Archived tabs are deleted after 30 days. To change when tabs move, or turn it off: Settings › Archive Tabs.",
+    "es": "Las pestañas que no abres en una semana pasan al archivo. Mantén pulsado Tabs y toca Archived Tabs para recuperarlas."
+   },
+   "changed": []
+  },
+  {
+   "id": "autofill",
+   "title": "AutoFill: addresses and cards",
+   "titles": {
+    "en": "AutoFill: addresses and cards",
+    "es": "AutoFill: direcciones y tarjetas"
+   },
+   "keys": {
+    "en": [
+     "autofill",
+     "credit card",
+     "save card",
+     "payment card",
+     "fill forms",
+     "address",
+     "shipping address",
+     "scan card",
+     "debit card"
+    ],
+    "es": [
+     "autocompletar",
+     "tarjeta",
+     "guardar tarjeta",
+     "dirección",
+     "rellenar formularios"
+    ]
+   },
+   "place": "settings.autofill",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Yes, in Settings › AutoFill. A card stays on this iPhone only and asks for Face ID, Touch ID or your passcode each time it fills.",
+    "es": "Sí, en Settings › AutoFill. Una tarjeta se queda solo en este iPhone y pide Face ID, Touch ID o tu código cada vez. El código de seguridad nunca se guarda."
+   },
+   "body": {
+    "en": "Yes, in Settings › AutoFill. A card stays on this iPhone only and asks for Face ID, Touch ID or your passcode each time it fills.\n\nAdd one with Add Card (or Scan Card), or tap Save when Plain offers after you fill a form by hand. The security code is never saved: you type it each time. Cards fill only on secure pages and need a passcode on your iPhone.\n\nAddresses work the same way and sync through your iCloud Keychain. Plain keeps no passwords: your iPhone's Passwords app fills those.",
+    "es": "Sí, en Settings › AutoFill. Una tarjeta se queda solo en este iPhone y pide Face ID, Touch ID o tu código cada vez. El código de seguridad nunca se guarda."
+   },
+   "changed": []
+  },
+  {
+   "id": "block-report",
+   "title": "Block or report someone",
+   "titles": {
+    "en": "Block or report someone",
+    "es": "Bloquear o denunciar a alguien"
+   },
+   "keys": {
+    "en": [
+     "block",
+     "report",
+     "harassment",
+     "spam",
+     "abuse",
+     "unwanted messages",
+     "stop messaging me",
+     "someone keeps messaging",
+     "creep",
+     "blocked list",
+     "unblock"
+    ],
+    "es": [
+     "bloquear",
+     "denunciar",
+     "reportar",
+     "acoso",
+     "spam",
+     "que deje de escribirme"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "In the chat, tap their name at the top, then Block. They can't message you or add you to groups, and they aren't told.",
+    "es": "En el chat, toca su nombre arriba y luego Block. No pueden escribirte ni añadirte a grupos, y no se les avisa."
+   },
+   "body": {
+    "en": "In the chat, tap their name at the top, then Block. They can't message you or add you to groups, and they aren't told.\n\nTo report a message, touch and hold it, then Report…; to report the person, it's in the same place as Block. Plain reads every report within 24 hours. People you blocked are in your Passport, under Blocked.",
+    "es": "En el chat, toca su nombre arriba y luego Block. No pueden escribirte ni añadirte a grupos, y no se les avisa."
+   },
+   "changed": []
+  },
+  {
+   "id": "blocked-page",
+   "title": "Plain blocked a page",
+   "titles": {
+    "en": "Plain blocked a page",
+    "es": "Plain bloqueó una página"
+   },
+   "keys": {
+    "en": [
+     "blocked page",
+     "page blocked",
+     "stopped this page",
+     "open anyway",
+     "can't open link",
+     "blocked link"
+    ],
+    "es": [
+     "página bloqueada",
+     "abrir de todos modos",
+     "enlace bloqueado"
+    ]
+   },
+   "place": "page.contentBlocking",
+   "kind": "problem",
+   "since": 2612091530,
+   "answer": {
+    "en": "Plain stops pages that only serve ads or tracking. If you need it, tap Open Anyway: Plain remembers that site, and ads and trackers stay blocked.",
+    "es": "Plain detiene páginas que solo sirven anuncios o rastreo. Si la necesitas, toca Open Anyway."
+   },
+   "body": {
+    "en": "Plain stops pages that only serve ads or tracking. If you need it, tap Open Anyway: Plain remembers that site, and ads and trackers stay blocked.\n\nTo undo it, open More › Site Settings and tap Open Blocked Pages.",
+    "es": "Plain detiene páginas que solo sirven anuncios o rastreo. Si la necesitas, toca Open Anyway."
+   },
+   "changed": []
+  },
+  {
+   "id": "browse-for-me",
+   "title": "Browse for Me: an answer from several sites",
+   "titles": {
+    "en": "Browse for Me: an answer from several sites",
+    "es": "Browse for Me: una respuesta de varios sitios"
+   },
+   "keys": {
+    "en": [
+     "browse for me",
+     "ask a question",
+     "answer from the web",
+     "research",
+     "binoculars",
+     "ai search",
+     "summarize search"
+    ],
+    "es": [
+     "buscar por mí",
+     "pregunta",
+     "respuesta de varios sitios"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Tap the address bar, tap the binoculars (Browse for Me), and type a question. Plain reads a few sites and writes an answer with its sources, on your iPhone.",
+    "es": "Toca la barra de direcciones, toca los binoculares (Browse for Me) y escribe una pregunta. Plain lee varios sitios y escribe una respuesta con sus fuentes."
+   },
+   "body": {
+    "en": "Tap the address bar, tap the binoculars (Browse for Me), and type a question. Plain reads a few sites and writes an answer with its sources, on your iPhone.\n\nIt's there only where Apple Intelligence is on. Every point links to the page it came from.",
+    "es": "Toca la barra de direcciones, toca los binoculares (Browse for Me) y escribe una pregunta. Plain lee varios sitios y escribe una respuesta con sus fuentes."
+   },
+   "changed": []
+  },
+  {
+   "id": "chat-list",
+   "title": "Pin, mute or delete a chat",
+   "titles": {
+    "en": "Pin, mute or delete a chat",
+    "es": "Fijar, silenciar o borrar un chat"
+   },
+   "keys": {
+    "en": [
+     "pin chat",
+     "mute",
+     "silence chat",
+     "delete chat",
+     "delete conversation",
+     "mark unread",
+     "archive chat"
+    ],
+    "es": [
+     "fijar chat",
+     "silenciar",
+     "borrar chat",
+     "marcar como no leído"
+    ]
+   },
+   "place": "messages",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Swipe a chat in Messages: right for Pin and Mark Unread, left for Mute and Delete. Mute asks how long: For 1 Hour, For 8 Hours, For 1 Week or Always.",
+    "es": "Desliza un chat en Messages: a la derecha para Pin y Mark Unread, a la izquierda para Mute y Delete."
+   },
+   "body": {
+    "en": "Swipe a chat in Messages: right for Pin and Mark Unread, left for Mute and Delete. Mute asks how long: For 1 Hour, For 8 Hours, For 1 Week or Always.\n\nDelete asks first; it removes the chat from your devices, and others keep their copies.",
+    "es": "Desliza un chat en Messages: a la derecha para Pin y Mark Unread, a la izquierda para Mute y Delete."
+   },
+   "changed": []
+  },
+  {
+   "id": "clear-history-data",
+   "title": "Clear history, cookies and website data",
+   "titles": {
+    "en": "Clear history, cookies and website data",
+    "es": "Borrar historial, cookies y datos de sitios"
+   },
+   "keys": {
+    "en": [
+     "clear history",
+     "clear cookies",
+     "delete cookies",
+     "clear cache",
+     "website data",
+     "delete history",
+     "erase browsing data",
+     "forget everything"
+    ],
+    "es": [
+     "borrar historial",
+     "borrar cookies",
+     "borrar caché",
+     "borrar datos"
+    ]
+   },
+   "place": "settings.clearHistory",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "That's Settings › Clear History and Data. It removes your history, the Downloads list, cookies and website data, so sites sign you out.",
+    "es": "Es Settings › Clear History and Data. Borra el historial, la lista de Downloads, las cookies y los datos de los sitios. Tus pestañas, favoritos y lista de lectura se quedan."
+   },
+   "body": {
+    "en": "That's Settings › Clear History and Data. It removes your history, the Downloads list, cookies and website data, so sites sign you out.\n\nDownloaded files, open tabs, favorites and your reading list stay. It also forgets each site's choices, like zoom. With iCloud on, history is cleared on your other devices too.\n\nTo clear only part of it, open More › History, then Clear…: Last Hour, Today or All History.",
+    "es": "Es Settings › Clear History and Data. Borra el historial, la lista de Downloads, las cookies y los datos de los sitios. Tus pestañas, favoritos y lista de lectura se quedan."
+   },
+   "changed": []
+  },
+  {
+   "id": "close-tabs",
+   "title": "Close all tabs",
+   "titles": {
+    "en": "Close all tabs",
+    "es": "Cerrar todas las pestañas"
+   },
+   "keys": {
+    "en": [
+     "close all tabs",
+     "close tabs",
+     "too many tabs",
+     "clear tabs",
+     "close other tabs"
+    ],
+    "es": [
+     "cerrar todas las pestañas",
+     "demasiadas pestañas"
+    ]
+   },
+   "place": "tabs.switcher",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Touch and hold Tabs, then Close All (it names the count, like Close All 5 Tabs). Plain asks first, and Reopen brings them back.",
+    "es": "Mantén pulsado Tabs y toca Close All (dice cuántas, como Close All 5 Tabs). Plain pregunta antes y Reopen las recupera."
+   },
+   "body": {
+    "en": "Touch and hold Tabs, then Close All (it names the count, like Close All 5 Tabs). Plain asks first, and Reopen brings them back.\n\nThe tab switcher's More has Close All Tabs too. To keep the tab you're on, pick the Close … Other Tabs item in the same menu.",
+    "es": "Mantén pulsado Tabs y toca Close All (dice cuántas, como Close All 5 Tabs). Plain pregunta antes y Reopen las recupera."
+   },
+   "changed": []
+  },
+  {
+   "id": "content-blocking",
+   "title": "A site doesn't work right",
+   "titles": {
+    "en": "A site doesn't work right",
+    "es": "Un sitio no funciona bien"
+   },
+   "keys": {
+    "en": [
+     "site broken",
+     "website broken",
+     "video won't play",
+     "page not working",
+     "button doesn't work",
+     "adblock",
+     "ad blocker",
+     "ads",
+     "turn off blocking",
+     "disable blocking",
+     "content blocking",
+     "trackers"
+    ],
+    "es": [
+     "sitio no funciona",
+     "video no se reproduce",
+     "bloqueo de anuncios",
+     "desactivar bloqueo",
+     "anuncios"
+    ]
+   },
+   "place": "page.contentBlocking",
+   "kind": "problem",
+   "since": 2612091530,
+   "answer": {
+    "en": "Plain's ad and tracker blocking can break a site now and then. Open More › Site Settings and turn off Content Blocking for this site; the page reloads.",
+    "es": "El bloqueo de anuncios de Plain a veces rompe un sitio. Abre More › Site Settings y desactiva Content Blocking para este sitio."
+   },
+   "body": {
+    "en": "Plain's ad and tracker blocking can break a site now and then. Open More › Site Settings and turn off Content Blocking for this site; the page reloads.\n\nBlocking is always on everywhere else; there's no switch for every site. If the site still doesn't work, tell me what happens and you can send it to Abe.",
+    "es": "El bloqueo de anuncios de Plain a veces rompe un sitio. Abre More › Site Settings y desactiva Content Blocking para este sitio."
+   },
+   "changed": []
+  },
+  {
+   "id": "cookie-banners",
+   "title": "Cookie banners",
+   "titles": {
+    "en": "Cookie banners",
+    "es": "Avisos de cookies"
+   },
+   "keys": {
+    "en": [
+     "cookie banner",
+     "cookie popup",
+     "consent popup",
+     "accept cookies",
+     "gdpr",
+     "cookie consent",
+     "cookie notice"
+    ],
+    "es": [
+     "banner de cookies",
+     "aviso de cookies",
+     "aceptar cookies"
+    ]
+   },
+   "place": "page.cookieBanners",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Plain answers cookie banners for you, and rejects them wherever the banner lets it. To see a site's banner, open More › Site Settings and turn off Cookie Banner Blocking; the page reloads.",
+    "es": "Plain responde a los avisos de cookies por ti y los rechaza cuando se puede. Para ver el aviso, desactiva Cookie Banner Blocking en More › Site Settings."
+   },
+   "body": {
+    "en": "Plain answers cookie banners for you, and rejects them wherever the banner lets it. To see a site's banner, open More › Site Settings and turn off Cookie Banner Blocking; the page reloads.",
+    "es": "Plain responde a los avisos de cookies por ti y los rechaza cuando se puede. Para ver el aviso, desactiva Cookie Banner Blocking en More › Site Settings."
+   },
+   "changed": []
+  },
+  {
+   "id": "default-browser",
+   "title": "Make Plain your default browser",
+   "titles": {
+    "en": "Make Plain your default browser",
+    "es": "Plain como navegador predeterminado"
+   },
+   "keys": {
+    "en": [
+     "default browser",
+     "open links in plain",
+     "set default",
+     "instead of safari",
+     "links open in safari",
+     "default app"
+    ],
+    "es": [
+     "navegador predeterminado",
+     "abrir enlaces en plain",
+     "en vez de safari"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "In your iPhone's Settings app: Apps › Default Apps › Browser App, then Plain. Links from other apps then open in Plain, with blocking on.",
+    "es": "En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain."
+   },
+   "body": {
+    "en": "In your iPhone's Settings app: Apps › Default Apps › Browser App, then Plain. Links from other apps then open in Plain, with blocking on.\n\nThe start screen may also offer Set as Default Browser, which goes to the same place.",
+    "es": "En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain."
+   },
+   "changed": []
+  },
+  {
+   "id": "delete-account",
+   "title": "Delete your account",
+   "titles": {
+    "en": "Delete your account",
+    "es": "Borrar tu cuenta"
+   },
+   "keys": {
+    "en": [
+     "delete account",
+     "close account",
+     "remove account",
+     "delete my data",
+     "delete passport",
+     "erase account"
+    ],
+    "es": [
+     "borrar cuenta",
+     "borro mi cuenta",
+     "eliminar cuenta",
+     "cerrar cuenta",
+     "borrar mis datos"
+    ]
+   },
+   "place": "passport.deleteAccount",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "In your Passport, at the bottom: Delete Account. It asks before it deletes anything, and checks it's you.",
+    "es": "En tu Passport, al final: Delete Account. Te pregunta antes de borrar nada."
+   },
+   "body": {
+    "en": "In your Passport, at the bottom: Delete Account. It asks before it deletes anything, and checks it's you.\n\nYour Passport, username and messages are deleted; friends keep their copies. Your browsing on this iPhone stays.",
+    "es": "En tu Passport, al final: Delete Account. Te pregunta antes de borrar nada."
+   },
+   "changed": []
+  },
+  {
+   "id": "desktop-site",
+   "title": "See the desktop version of a site",
+   "titles": {
+    "en": "See the desktop version of a site",
+    "es": "Ver la versión de escritorio de un sitio"
+   },
+   "keys": {
+    "en": [
+     "desktop site",
+     "desktop version",
+     "request desktop",
+     "full site",
+     "mobile site",
+     "computer version"
+    ],
+    "es": [
+     "versión de escritorio",
+     "sitio de escritorio",
+     "versión completa"
+    ]
+   },
+   "place": "page.desktopSite",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Open More › Site Settings and tap Desktop Site. Plain remembers it for that site; tap it again for the mobile site.",
+    "es": "Abre More › Site Settings y toca Desktop Site. Plain lo recuerda para ese sitio."
+   },
+   "body": {
+    "en": "Open More › Site Settings and tap Desktop Site. Plain remembers it for that site; tap it again for the mobile site.",
+    "es": "Abre More › Site Settings y toca Desktop Site. Plain lo recuerda para ese sitio."
+   },
+   "changed": []
+  },
+  {
+   "id": "downloads",
+   "title": "Downloads",
+   "titles": {
+    "en": "Downloads",
+    "es": "Descargas"
+   },
+   "keys": {
+    "en": [
+     "download",
+     "downloads",
+     "downloaded file",
+     "where is my file",
+     "files app",
+     "pdf download",
+     "saved file"
+    ],
+    "es": [
+     "descargas",
+     "archivo descargado",
+     "dónde está mi archivo"
+    ]
+   },
+   "place": "downloads",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Downloaded files go to the Files app: On My iPhone › Plain › Downloads. While a download is listed, More shows Downloads.",
+    "es": "Los archivos van a la app Files: On My iPhone › Plain › Downloads. Mientras hay una descarga en la lista, More muestra Downloads."
+   },
+   "body": {
+    "en": "Downloaded files go to the Files app: On My iPhone › Plain › Downloads. While a download is listed, More shows Downloads.\n\nClear empties the list and keeps the files. Swipe a row for Delete File.",
+    "es": "Los archivos van a la app Files: On My iPhone › Plain › Downloads. Mientras hay una descarga en la lista, More muestra Downloads."
+   },
+   "changed": []
+  },
+  {
+   "id": "edit-unsend",
+   "title": "Edit or unsend a message",
+   "titles": {
+    "en": "Edit or unsend a message",
+    "es": "Editar o deshacer el envío de un mensaje"
+   },
+   "keys": {
+    "en": [
+     "edit message",
+     "unsend",
+     "undo send",
+     "delete sent message",
+     "typo",
+     "fix message",
+     "take back message"
+    ],
+    "es": [
+     "editar mensaje",
+     "deshacer envío",
+     "borrar mensaje enviado",
+     "error al escribir"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Touch and hold your message. Edit works for 15 minutes after you send it; Undo Send works for 2 minutes and leaves \"You unsent a message.\" in its place.",
+    "es": "Mantén pulsado tu mensaje. Edit funciona 15 minutos después de enviarlo; Undo Send, 2 minutos."
+   },
+   "body": {
+    "en": "Touch and hold your message. Edit works for 15 minutes after you send it; Undo Send works for 2 minutes and leaves \"You unsent a message.\" in its place.",
+    "es": "Mantén pulsado tu mensaje. Edit funciona 15 minutos después de enviarlo; Undo Send, 2 minutos."
+   },
+   "changed": []
+  },
+  {
+   "id": "favorites",
+   "title": "Favorites, and bookmarks you imported",
+   "titles": {
+    "en": "Favorites, and bookmarks you imported",
+    "es": "Favorites y marcadores importados"
+   },
+   "keys": {
+    "en": [
+     "favorites",
+     "bookmarks",
+     "imported bookmarks",
+     "find bookmarks",
+     "saved sites",
+     "where are my bookmarks",
+     "safari bookmarks"
+    ],
+    "es": [
+     "favoritos",
+     "marcadores",
+     "marcadores importados",
+     "dónde están mis marcadores"
+    ]
+   },
+   "place": "favorites",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "They're in Favorites: open More, then Favorites. Plain brings bookmarks in as one list, without folders.",
+    "es": "Están en Favorites: abre More y luego Favorites. Plain trae los marcadores en una sola lista, sin carpetas."
+   },
+   "body": {
+    "en": "They're in Favorites: open More, then Favorites. Plain brings bookmarks in as one list, without folders.\n\nTap Edit to reorder or delete; swipe right on one to Rename. Favorites also show when you tap the address bar.",
+    "es": "Están en Favorites: abre More y luego Favorites. Plain trae los marcadores en una sola lista, sin carpetas."
+   },
+   "changed": []
+  },
+  {
+   "id": "find-on-page",
+   "title": "Find words on a page",
+   "titles": {
+    "en": "Find words on a page",
+    "es": "Buscar palabras en una página"
+   },
+   "keys": {
+    "en": [
+     "find",
+     "find on page",
+     "search in page",
+     "search this page",
+     "find text",
+     "ctrl f",
+     "find word"
+    ],
+    "es": [
+     "buscar en la página",
+     "buscar texto",
+     "encontrar palabra"
+    ]
+   },
+   "place": "page.find",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Open More and tap Find, then type. The arrows go from one match to the next. It works in Reader too.",
+    "es": "Abre More y toca Find y escribe. Las flechas van de una coincidencia a la siguiente."
+   },
+   "body": {
+    "en": "Open More and tap Find, then type. The arrows go from one match to the next. It works in Reader too.",
+    "es": "Abre More y toca Find y escribe. Las flechas van de una coincidencia a la siguiente."
+   },
+   "changed": []
+  },
+  {
+   "id": "groups",
+   "title": "Group chats",
+   "titles": {
+    "en": "Group chats",
+    "es": "Chats de grupo"
+   },
+   "keys": {
+    "en": [
+     "group",
+     "group chat",
+     "new group",
+     "add people",
+     "remove from group",
+     "leave group",
+     "group name",
+     "group photo"
+    ],
+    "es": [
+     "grupo",
+     "chat de grupo",
+     "nuevo grupo",
+     "salir del grupo"
+    ]
+   },
+   "place": "messages.new",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "In Messages, tap New Message, then New Group. Pick 2 or more people, add a name if you like, and tap Create.",
+    "es": "En Messages, toca New Message y luego New Group. Elige 2 o más personas y toca Create."
+   },
+   "body": {
+    "en": "In Messages, tap New Message, then New Group. Pick 2 or more people, add a name if you like, and tap Create.\n\nA group holds up to 32 people. Tap the group's name for its info: anyone can change the name and photo, its admin can Add People or Remove them, and Leave Group is there too.",
+    "es": "En Messages, toca New Message y luego New Group. Elige 2 o más personas y toca Create."
+   },
+   "changed": []
+  },
+  {
+   "id": "hide-distracting",
+   "title": "Hide distracting items on a site",
+   "titles": {
+    "en": "Hide distracting items on a site",
+    "es": "Ocultar elementos molestos de un sitio"
+   },
+   "keys": {
+    "en": [
+     "hide items",
+     "hide distracting",
+     "remove element",
+     "hide banner",
+     "annoying box",
+     "sticky header"
+    ],
+    "es": [
+     "ocultar elementos",
+     "quitar elementos molestos"
+    ]
+   },
+   "place": "page.siteSettings",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Open More › Site Settings › Hide Distracting Items, then tap what you want gone and Done. Plain remembers it for that site.",
+    "es": "Abre More › Site Settings › Hide Distracting Items, toca lo que quieras ocultar y luego Done."
+   },
+   "body": {
+    "en": "Open More › Site Settings › Hide Distracting Items, then tap what you want gone and Done. Plain remembers it for that site.\n\nTo bring them back, Site Settings › Hidden Items › Show Hidden Items.",
+    "es": "Abre More › Site Settings › Hide Distracting Items, toca lo que quieras ocultar y luego Done."
+   },
+   "changed": []
+  },
+  {
+   "id": "hide-messages",
+   "title": "Hide messages in a chat",
+   "titles": {
+    "en": "Hide messages in a chat",
+    "es": "Ocultar mensajes en un chat"
+   },
+   "keys": {
+    "en": [
+     "hide message",
+     "hidden message",
+     "hide photos",
+     "hide media",
+     "cover",
+     "secret message",
+     "private photos"
+    ],
+    "es": [
+     "ocultar mensaje",
+     "ocultar fotos",
+     "mensaje oculto"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Touch and hold a message, then Hide: it's covered until you tap it, and the first tap in a visit asks for Face ID, Touch ID or your passcode.",
+    "es": "Mantén pulsado un mensaje y toca Hide: queda tapado hasta que lo toques, y la primera vez pide Face ID, Touch ID o tu código."
+   },
+   "body": {
+    "en": "Touch and hold a message, then Hide: it's covered until you tap it, and the first tap in a visit asks for Face ID, Touch ID or your passcode.\n\nHide Media, in the chat's info, covers every photo, video, file and link there. Hide Again covers them all at once. Unhide takes a message's cover off on all your devices.",
+    "es": "Mantén pulsado un mensaje y toca Hide: queda tapado hasta que lo toques, y la primera vez pide Face ID, Touch ID o tu código."
+   },
+   "changed": []
+  },
+  {
+   "id": "history",
+   "title": "History",
+   "titles": {
+    "en": "History",
+    "es": "Historial"
+   },
+   "keys": {
+    "en": [
+     "history",
+     "visited",
+     "past pages",
+     "previous sites",
+     "browsing history",
+     "delete history entry",
+     "yesterday page"
+    ],
+    "es": [
+     "historial",
+     "páginas visitadas"
+    ]
+   },
+   "place": "history",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Open More and tap History. Search it at the top; swipe a row to delete it.",
+    "es": "Abre More y toca History. Busca arriba; desliza una fila para borrarla."
+   },
+   "body": {
+    "en": "Open More and tap History. Search it at the top; swipe a row to delete it.\n\nClear… removes the Last Hour, Today or All History.",
+    "es": "Abre More y toca History. Busca arriba; desliza una fila para borrarla."
+   },
+   "changed": []
+  },
+  {
+   "id": "icloud-sync",
+   "title": "iCloud sync between your devices",
+   "titles": {
+    "en": "iCloud sync between your devices",
+    "es": "Sincronizar con iCloud entre tus dispositivos"
+   },
+   "keys": {
+    "en": [
+     "sync",
+     "icloud",
+     "other devices",
+     "ipad",
+     "sync tabs",
+     "tabs from my ipad",
+     "on other devices",
+     "sync bookmarks"
+    ],
+    "es": [
+     "sincronizar",
+     "icloud",
+     "otros dispositivos",
+     "pestañas del ipad"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Yes, with iCloud on for Plain: your favorites, reading list, profiles, the last month of history and your open tabs sync through your own iCloud account.",
+    "es": "Sí, con iCloud activado para Plain: tus favoritos, lista de lectura, perfiles, el último mes de historial y tus pestañas abiertas se sincronizan."
+   },
+   "body": {
+    "en": "Yes, with iCloud on for Plain: your favorites, reading list, profiles, the last month of history and your open tabs sync through your own iCloud account.\n\nAnother device's tabs are under On Other Devices: touch and hold Tabs. Private tabs never sync. Plain has no switch for it: turn iCloud off for Plain in your iPhone's Settings app.",
+    "es": "Sí, con iCloud activado para Plain: tus favoritos, lista de lectura, perfiles, el último mes de historial y tus pestañas abiertas se sincronizan."
+   },
+   "changed": []
+  },
+  {
+   "id": "import",
+   "title": "Bring your bookmarks from another browser",
+   "titles": {
+    "en": "Bring your bookmarks from another browser",
+    "es": "Traer tus marcadores de otro navegador"
+   },
+   "keys": {
+    "en": [
+     "import",
+     "import bookmarks",
+     "safari bookmarks",
+     "chrome bookmarks",
+     "firefox",
+     "switch from safari",
+     "move from chrome",
+     "transfer bookmarks",
+     "bring history"
+    ],
+    "es": [
+     "importar",
+     "importar marcadores",
+     "pasar marcadores de safari",
+     "traer historial"
+    ]
+   },
+   "place": "settings.import",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "That's Settings › Import from Another Browser. Pick the browser or a file it exported, and Plain brings in your bookmarks, history and reading list.",
+    "es": "Es Settings › Import from Another Browser. Elige el navegador o un archivo exportado y Plain trae tus marcadores, historial y lista de lectura. Los marcadores pasan a Favorites, en una sola lista."
+   },
+   "body": {
+    "en": "That's Settings › Import from Another Browser. Pick the browser or a file it exported, and Plain brings in your bookmarks, history and reading list.\n\nBookmarks become Favorites, in one list: Plain's favorites have no folders. Safari's Reading List goes to your Reading List. History comes in for the last year.\n\nPasswords and payment cards are never imported. Nothing is sent anywhere: Plain reads the file on your iPhone.",
+    "es": "Es Settings › Import from Another Browser. Elige el navegador o un archivo exportado y Plain trae tus marcadores, historial y lista de lectura. Los marcadores pasan a Favorites, en una sola lista."
+   },
+   "changed": []
+  },
+  {
+   "id": "key-changed",
+   "title": "A friend's key changed",
+   "titles": {
+    "en": "A friend's key changed",
+    "es": "La clave de un amigo cambió"
+   },
+   "keys": {
+    "en": [
+     "key changed",
+     "identity changed",
+     "not delivered",
+     "accept key",
+     "friend new phone",
+     "friend can't see my messages",
+     "messages not going through",
+     "verify",
+     "check code",
+     "new key"
+    ],
+    "es": [
+     "la clave cambió",
+     "no entregado",
+     "aceptar clave",
+     "mi amigo no ve mis mensajes"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "A friend's key changes when they set up Messages fresh on a new phone. If you had checked their code, your chat shows the change with Accept, and messages to them wait (Not delivered, with Review) until you tap Accept.",
+    "es": "La clave de un amigo cambia cuando configura Messages de cero en un teléfono nuevo. Si habías comprobado su código, el chat muestra el cambio con Accept y tus mensajes esperan hasta que toques Accept; si no, la clave nueva se acepta sola."
+   },
+   "body": {
+    "en": "A friend's key changes when they set up Messages fresh on a new phone. If you had checked their code, your chat shows the change with Accept, and messages to them wait (Not delivered, with Review) until you tap Accept.\n\nOtherwise their new key is taken by itself, with a quiet line in your chat. If a friend who checked your code doesn't get your messages since your new phone, ask them to tap Accept in your chat. Check Code compares codes in person.",
+    "es": "La clave de un amigo cambia cuando configura Messages de cero en un teléfono nuevo. Si habías comprobado su código, el chat muestra el cambio con Accept y tus mensajes esperan hasta que toques Accept; si no, la clave nueva se acepta sola."
+   },
+   "changed": []
+  },
+  {
+   "id": "listen",
+   "title": "Listen to a page",
+   "titles": {
+    "en": "Listen to a page",
+    "es": "Escuchar una página"
+   },
+   "keys": {
+    "en": [
+     "listen",
+     "read aloud",
+     "read out loud",
+     "speak",
+     "text to speech",
+     "audio",
+     "listen to page",
+     "voice"
+    ],
+    "es": [
+     "escuchar",
+     "leer en voz alta",
+     "voz"
+    ]
+   },
+   "place": "page.listen",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "On an article, open More and tap Listen to Page. Plain reads it aloud, and keeps going if you leave Plain or lock your iPhone.",
+    "es": "En un artículo, abre More y toca Listen to Page. Plain lo lee en voz alta, incluso con el iPhone bloqueado."
+   },
+   "body": {
+    "en": "On an article, open More and tap Listen to Page. Plain reads it aloud, and keeps going if you leave Plain or lock your iPhone.\n\nWhile it reads, the headphones in the address bar have Pause, Previous Paragraph, Next Paragraph, Speed and Stop Listening. The lock screen has Play, Pause and the Previous and Next Paragraph buttons.",
+    "es": "En un artículo, abre More y toca Listen to Page. Plain lo lee en voz alta, incluso con el iPhone bloqueado."
+   },
+   "changed": []
+  },
+  {
+   "id": "message-not-sent",
+   "title": "A message didn't send",
+   "titles": {
+    "en": "A message didn't send",
+    "es": "Un mensaje no se envió"
+   },
+   "keys": {
+    "en": [
+     "not sent",
+     "message failed",
+     "won't send",
+     "retry",
+     "stuck sending",
+     "offline",
+     "sends when",
+     "hasn't accepted"
+    ],
+    "es": [
+     "no se envió",
+     "mensaje fallido",
+     "no se manda",
+     "reintentar"
+    ]
+   },
+   "place": null,
+   "kind": "problem",
+   "since": 2612091530,
+   "answer": {
+    "en": "A message that didn't go shows Not sent: tap it, then Retry. Offline, messages wait and go when you're back.",
+    "es": "Un mensaje que no salió muestra Not sent: tócalo y luego Retry. Sin conexión, los mensajes esperan y salen al volver."
+   },
+   "body": {
+    "en": "A message that didn't go shows Not sent: tap it, then Retry. Offline, messages wait and go when you're back.\n\nSends when Ana accepts means your friend request isn't accepted yet: it goes the moment they accept. Not delivered, with Review, means a key change is waiting for your Accept.",
+    "es": "Un mensaje que no salió muestra Not sent: tócalo y luego Retry. Sin conexión, los mensajes esperan y salen al volver."
+   },
+   "changed": []
+  },
+  {
+   "id": "messages-privacy",
+   "title": "Who can read my messages",
+   "titles": {
+    "en": "Who can read my messages",
+    "es": "Quién puede leer mis mensajes"
+   },
+   "keys": {
+    "en": [
+     "encrypted",
+     "end-to-end",
+     "who can read",
+     "can plain read",
+     "message privacy",
+     "secure messages",
+     "server"
+    ],
+    "es": [
+     "cifrado",
+     "quién puede leer",
+     "plain lee mis mensajes",
+     "seguridad"
+    ]
+   },
+   "place": null,
+   "kind": "privacy",
+   "since": 2612091530,
+   "answer": {
+    "en": "Messages are end-to-end encrypted: only the phones in the conversation can read them, and Plain's server can't. The exception is this chat: Plain Team is Plain's own program, which reads what you send it.",
+    "es": "Los mensajes están cifrados de extremo a extremo: solo los teléfonos de la conversación pueden leerlos. La excepción es este chat: Plain Team es un programa de Plain, que lee lo que le envías (Send to Abe, y tus preguntas si aceptaste Answers with AI)."
+   },
+   "body": {
+    "en": "Messages are end-to-end encrypted: only the phones in the conversation can read them, and Plain's server can't. The exception is this chat: Plain Team is Plain's own program, which reads what you send it.\n\nThat's what you Send to Abe, and your questions if you said yes to Answers with AI, which go on to an AI provider. The server sees your username, who is in which chat, and when messages move and how big they are.",
+    "es": "Los mensajes están cifrados de extremo a extremo: solo los teléfonos de la conversación pueden leerlos. La excepción es este chat: Plain Team es un programa de Plain, que lee lo que le envías (Send to Abe, y tus preguntas si aceptaste Answers with AI)."
+   },
+   "changed": []
+  },
+  {
+   "id": "messages",
+   "title": "Start using Messages",
+   "titles": {
+    "en": "Start using Messages",
+    "es": "Empezar a usar Messages"
+   },
+   "keys": {
+    "en": [
+     "messages",
+     "sign up",
+     "create account",
+     "account",
+     "chat",
+     "username",
+     "sign in",
+     "join messages"
+    ],
+    "es": [
+     "mensajes",
+     "crear cuenta",
+     "registrarse",
+     "iniciar sesión",
+     "nombre de usuario"
+    ]
+   },
+   "place": "messages",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Tap Messages in the bar. Continue with Apple or Continue with Email, then pick a username: 3 to 20 letters, numbers, periods or underscores.",
+    "es": "Toca Messages en la barra. Continue with Apple o Continue with Email, y elige un username."
+   },
+   "body": {
+    "en": "Tap Messages in the bar. Continue with Apple or Continue with Email, then pick a username: 3 to 20 letters, numbers, periods or underscores.\n\nYour name is optional. Messages are end-to-end encrypted: only the phones in the conversation can read them, except what you send Plain Team, which Plain reads. Browsing never needs an account.",
+    "es": "Toca Messages en la barra. Continue with Apple o Continue with Email, y elige un username."
+   },
+   "changed": []
+  },
+  {
+   "id": "more-menu",
+   "title": "The More menu",
+   "titles": {
+    "en": "The More menu",
+    "es": "El menú More"
+   },
+   "keys": {
+    "en": [
+     "more",
+     "menu",
+     "three dots",
+     "page menu",
+     "options",
+     "where is",
+     "toolbar"
+    ],
+    "es": [
+     "menú",
+     "tres puntos",
+     "opciones"
+    ]
+   },
+   "place": "page.menu",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Tap More (the three dots in the bar), or touch and hold the address bar. It has what you can do with the page, then your places.",
+    "es": "Toca More (los tres puntos de la barra) o mantén pulsada la barra de direcciones. Arriba están las acciones de la página y abajo History, Reading List, Favorites y Settings."
+   },
+   "body": {
+    "en": "Tap More (the three dots in the bar), or touch and hold the address bar. It has what you can do with the page, then your places.\n\nAt the top: Find, Reader, Summarize or Translate, and Share. Then Favorite, Read Later, Send and Comments; Listen to Page and Site Settings; and at the bottom History, Reading List, Favorites and Settings. Each item shows only where it works.",
+    "es": "Toca More (los tres puntos de la barra) o mantén pulsada la barra de direcciones. Arriba están las acciones de la página y abajo History, Reading List, Favorites y Settings."
+   },
+   "changed": []
+  },
+  {
+   "id": "new-message",
+   "title": "Start a chat",
+   "titles": {
+    "en": "Start a chat",
+    "es": "Empezar un chat"
+   },
+   "keys": {
+    "en": [
+     "new message",
+     "start chat",
+     "message someone",
+     "write to friend",
+     "new conversation",
+     "send message"
+    ],
+    "es": [
+     "nuevo mensaje",
+     "empezar chat",
+     "escribir a un amigo"
+    ]
+   },
+   "place": "messages.new",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "In Messages, tap New Message and pick a friend; your chat opens at once.",
+    "es": "En Messages, toca New Message y elige a un amigo."
+   },
+   "body": {
+    "en": "In Messages, tap New Message and pick a friend; your chat opens at once.\n\nOnly friends are listed. To add someone first, tap Add Friends.",
+    "es": "En Messages, toca New Message y elige a un amigo."
+   },
+   "changed": []
+  },
+  {
+   "id": "new-phone",
+   "title": "Messages on a new iPhone",
+   "titles": {
+    "en": "Messages on a new iPhone",
+    "es": "Messages en un iPhone nuevo"
+   },
+   "keys": {
+    "en": [
+     "new phone",
+     "new iphone",
+     "setting up",
+     "looking for your messages",
+     "messages missing",
+     "lost messages",
+     "start fresh",
+     "restore messages",
+     "reinstall"
+    ],
+    "es": [
+     "teléfono nuevo",
+     "iphone nuevo",
+     "mensajes perdidos",
+     "empezar de cero",
+     "reinstalar"
+    ]
+   },
+   "place": "passport",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Sign in on the new iPhone. With the same Apple Account and iCloud Keychain on, your messages arrive on their own (Looking for your messages).",
+    "es": "Inicia sesión en el iPhone nuevo. Con la misma Apple Account y el iCloud Keychain activado, tus mensajes llegan solos. Si no, Start Fresh empieza sin los mensajes anteriores."
+   },
+   "body": {
+    "en": "Sign in on the new iPhone. With the same Apple Account and iCloud Keychain on, your messages arrive on their own (Looking for your messages).\n\nIf they can't, Start Fresh sets up this iPhone without your earlier messages: your other devices are signed out of Messages, and friends see that your key changed. Plain asks before it does that.",
+    "es": "Inicia sesión en el iPhone nuevo. Con la misma Apple Account y el iCloud Keychain activado, tus mensajes llegan solos. Si no, Start Fresh empieza sin los mensajes anteriores."
+   },
+   "changed": []
+  },
+  {
+   "id": "new-tab",
+   "title": "Open a new tab",
+   "titles": {
+    "en": "Open a new tab",
+    "es": "Abrir una pestaña nueva"
+   },
+   "keys": {
+    "en": [
+     "new tab",
+     "open tab",
+     "another tab",
+     "add tab",
+     "plus button"
+    ],
+    "es": [
+     "nueva pestaña",
+     "abrir pestaña"
+    ]
+   },
+   "place": "page.menu",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Open More and tap New Tab, or touch and hold Tabs, then New Tab. You can also swipe the address bar left past your last tab.",
+    "es": "Abre More y toca New Tab, o mantén pulsado Tabs y toca New Tab."
+   },
+   "body": {
+    "en": "Open More and tap New Tab, or touch and hold Tabs, then New Tab. You can also swipe the address bar left past your last tab.\n\nTyping an address over a page opens it in the same tab.",
+    "es": "Abre More y toca New Tab, o mantén pulsado Tabs y toca New Tab."
+   },
+   "changed": []
+  },
+  {
+   "id": "no-bookmark-folders",
+   "title": "Bookmark folders",
+   "titles": {
+    "en": "Bookmark folders",
+    "es": "Carpetas de marcadores"
+   },
+   "keys": {
+    "en": [
+     "folders",
+     "bookmark folders",
+     "favorites folders",
+     "organize bookmarks",
+     "new folder",
+     "sort favorites"
+    ],
+    "es": [
+     "carpetas",
+     "carpetas de favoritos",
+     "organizar marcadores"
+    ]
+   },
+   "place": "favorites",
+   "kind": "absent",
+   "since": 2612091530,
+   "answer": {
+    "en": "Favorites have no folders: they're one list. Open More › Favorites and tap Edit to put them in the order you like.",
+    "es": "Favorites no tiene carpetas: es una sola lista. Abre More › Favorites y toca Edit para ordenarlos."
+   },
+   "body": {
+    "en": "Favorites have no folders: they're one list. Open More › Favorites and tap Edit to put them in the order you like.",
+    "es": "Favorites no tiene carpetas: es una sola lista. Abre More › Favorites y toca Edit para ordenarlos."
+   },
+   "changed": []
+  },
+  {
+   "id": "no-extensions",
+   "title": "Extensions",
+   "titles": {
+    "en": "Extensions",
+    "es": "Extensiones"
+   },
+   "keys": {
+    "en": [
+     "extensions",
+     "chrome extensions",
+     "add-ons",
+     "plugins",
+     "install extension",
+     "safari extensions",
+     "ublock"
+    ],
+    "es": [
+     "extensiones",
+     "complementos",
+     "instalar extensión"
+    ]
+   },
+   "place": null,
+   "kind": "absent",
+   "since": 2612091530,
+   "answer": {
+    "en": "Plain doesn't run extensions. It blocks ads and trackers and answers cookie banners by itself, on every site.",
+    "es": "Plain no usa extensiones. Bloquea anuncios y rastreadores y responde a los avisos de cookies por sí solo."
+   },
+   "body": {
+    "en": "Plain doesn't run extensions. It blocks ads and trackers and answers cookie banners by itself, on every site.",
+    "es": "Plain no usa extensiones. Bloquea anuncios y rastreadores y responde a los avisos de cookies por sí solo."
+   },
+   "changed": []
+  },
+  {
+   "id": "no-homepage",
+   "title": "Homepage",
+   "titles": {
+    "en": "Homepage",
+    "es": "Página de inicio"
+   },
+   "keys": {
+    "en": [
+     "homepage",
+     "home page",
+     "start page",
+     "set homepage",
+     "home button",
+     "startup page"
+    ],
+    "es": [
+     "página de inicio",
+     "poner página de inicio"
+    ]
+   },
+   "place": null,
+   "kind": "absent",
+   "since": 2612091530,
+   "answer": {
+    "en": "Plain has no homepage setting. A new tab opens on a search, with your favorites one tap away when you tap the address bar.",
+    "es": "Plain no tiene página de inicio. Una pestaña nueva abre la búsqueda, con tus favoritos a un toque."
+   },
+   "body": {
+    "en": "Plain has no homepage setting. A new tab opens on a search, with your favorites one tap away when you tap the address bar.",
+    "es": "Plain no tiene página de inicio. Una pestaña nueva abre la búsqueda, con tus favoritos a un toque."
+   },
+   "changed": []
+  },
+  {
+   "id": "no-mac-app",
+   "title": "Plain on a Mac",
+   "titles": {
+    "en": "Plain on a Mac",
+    "es": "Plain en una Mac"
+   },
+   "keys": {
+    "en": [
+     "mac",
+     "mac app",
+     "macbook",
+     "desktop app",
+     "computer",
+     "windows",
+     "android"
+    ],
+    "es": [
+     "mac",
+     "app para mac",
+     "computadora",
+     "android"
+    ]
+   },
+   "place": null,
+   "kind": "absent",
+   "since": 2612091530,
+   "answer": {
+    "en": "Plain is for iPhone and iPad. There's no Mac, Windows or Android app. With iCloud on, your favorites and reading list follow you to your iPad.",
+    "es": "Plain es para iPhone y iPad. No hay app para Mac, Windows ni Android."
+   },
+   "body": {
+    "en": "Plain is for iPhone and iPad. There's no Mac, Windows or Android app. With iCloud on, your favorites and reading list follow you to your iPad.",
+    "es": "Plain es para iPhone y iPad. No hay app para Mac, Windows ni Android."
+   },
+   "changed": []
+  },
+  {
+   "id": "no-scheduled-dark",
+   "title": "Dark mode on a schedule",
+   "titles": {
+    "en": "Dark mode on a schedule",
+    "es": "Modo oscuro con horario"
+   },
+   "keys": {
+    "en": [
+     "schedule dark mode",
+     "sunset",
+     "dark mode timer",
+     "automatic at night",
+     "switch by time"
+    ],
+    "es": [
+     "programar",
+     "horario",
+     "al atardecer",
+     "automático de noche"
+    ]
+   },
+   "place": "settings.appearance",
+   "kind": "absent",
+   "since": 2612091530,
+   "answer": {
+    "en": "Plain doesn't switch on a timer by itself. In Settings › Appearance, pick System. Plain then follows your iPhone, which can change on its own at night (Automatic, in Display & Brightness).",
+    "es": "Plain no cambia solo a una hora. En Settings › Appearance, elige System. Plain sigue a tu iPhone."
+   },
+   "body": {
+    "en": "Plain doesn't switch on a timer by itself. In Settings › Appearance, pick System. Plain then follows your iPhone, which can change on its own at night (Automatic, in Display & Brightness).",
+    "es": "Plain no cambia solo a una hora. En Settings › Appearance, elige System. Plain sigue a tu iPhone."
+   },
+   "changed": []
+  },
+  {
+   "id": "no-vpn",
+   "title": "VPN",
+   "titles": {
+    "en": "VPN",
+    "es": "VPN"
+   },
+   "keys": {
+    "en": [
+     "vpn",
+     "built-in vpn",
+     "hide ip",
+     "proxy",
+     "change country",
+     "location spoof"
+    ],
+    "es": [
+     "vpn",
+     "ocultar ip",
+     "proxy",
+     "cambiar país"
+    ]
+   },
+   "place": null,
+   "kind": "absent",
+   "since": 2612091530,
+   "answer": {
+    "en": "Plain has no VPN. It blocks known trackers on every site; for a VPN, use a VPN app, and Plain goes through it like any app.",
+    "es": "Plain no tiene VPN. Bloquea rastreadores en todos los sitios; para una VPN usa una app de VPN."
+   },
+   "body": {
+    "en": "Plain has no VPN. It blocks known trackers on every site; for a VPN, use a VPN app, and Plain goes through it like any app.",
+    "es": "Plain no tiene VPN. Bloquea rastreadores en todos los sitios; para una VPN usa una app de VPN."
+   },
+   "changed": []
+  },
+  {
+   "id": "notifications",
+   "title": "Message notifications",
+   "titles": {
+    "en": "Message notifications",
+    "es": "Notificaciones de mensajes"
+   },
+   "keys": {
+    "en": [
+     "notifications",
+     "no notifications",
+     "push",
+     "alerts",
+     "not getting notified",
+     "sound",
+     "badge"
+    ],
+    "es": [
+     "notificaciones",
+     "avisos",
+     "no me llegan notificaciones"
+    ]
+   },
+   "place": "passport.notifications",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Your Passport's Notifications row shows On, Off, Delivered Quietly or Not set up. Tap it to turn them on, or Open Settings if your iPhone has them off for Plain.",
+    "es": "La fila Notifications de tu Passport muestra si están activas. Tócala para activarlas."
+   },
+   "body": {
+    "en": "Your Passport's Notifications row shows On, Off, Delivered Quietly or Not set up. Tap it to turn them on, or Open Settings if your iPhone has them off for Plain.\n\nMessages from people you've accepted notify you; requests arrive quietly. To quiet one chat, swipe it left and Mute.",
+    "es": "La fila Notifications de tu Passport muestra si están activas. Tócala para activarlas."
+   },
+   "changed": []
+  },
+  {
+   "id": "page-appearance-all",
+   "title": "Dark or light websites, for every site",
+   "titles": {
+    "en": "Dark or light websites, for every site",
+    "es": "Páginas oscuras o claras, para todos los sitios"
+   },
+   "keys": {
+    "en": [
+     "page appearance",
+     "dark websites",
+     "all sites dark",
+     "every website dark",
+     "dark mode websites",
+     "light websites",
+     "invert pages",
+     "night mode websites"
+    ],
+    "es": [
+     "páginas oscuras",
+     "todas las páginas en modo oscuro",
+     "modo oscuro para webs"
+    ]
+   },
+   "place": "settings.pageAppearance",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "That's Settings › Page Appearance. Dark turns light sites dark, Light turns dark sites light, and Original shows each site as it was made.",
+    "es": "Es Settings › Page Appearance. Dark oscurece las páginas claras, Light aclara las oscuras y Original las muestra tal como son."
+   },
+   "body": {
+    "en": "That's Settings › Page Appearance. Dark turns light sites dark, Light turns dark sites light, and Original shows each site as it was made.\n\nA site can have its own choice: tap the moon or sun at the start of the address bar, or open More › Site Settings › Appearance.\n\nThis is only for websites. Plain's own colors are Settings › Appearance.",
+    "es": "Es Settings › Page Appearance. Dark oscurece las páginas claras, Light aclara las oscuras y Original las muestra tal como son."
+   },
+   "changed": []
+  },
+  {
+   "id": "page-appearance",
+   "title": "Dark or light, for one site",
+   "titles": {
+    "en": "Dark or light, for one site",
+    "es": "Oscuro o claro, para un sitio"
+   },
+   "keys": {
+    "en": [
+     "this site dark",
+     "stop dark mode",
+     "site too dark",
+     "dark mode for this site",
+     "light mode site",
+     "moon",
+     "sun",
+     "turn off dark"
+    ],
+    "es": [
+     "este sitio oscuro",
+     "quitar modo oscuro",
+     "sitio muy oscuro",
+     "luna"
+    ]
+   },
+   "place": "page.appearance",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Tap the moon or sun at the start of the address bar and pick Off to see the site as it was made, or Dark or Light. That's for this site only.",
+    "es": "Toca la luna o el sol al inicio de la barra de direcciones y elige Off, Dark o Light. Es solo para este sitio."
+   },
+   "body": {
+    "en": "Tap the moon or sun at the start of the address bar and pick Off to see the site as it was made, or Dark or Light. That's for this site only.\n\nNo moon there? Open More › Site Settings › Appearance. If the site itself is dark, pick Light. Use for All Sites makes the choice the default; every site is Settings › Page Appearance.",
+    "es": "Toca la luna o el sol al inicio de la barra de direcciones y elige Off, Dark o Light. Es solo para este sitio."
+   },
+   "changed": []
+  },
+  {
+   "id": "passport",
+   "title": "Your Passport: name, photo and account",
+   "titles": {
+    "en": "Your Passport: name, photo and account",
+    "es": "Tu Passport: nombre, foto y cuenta"
+   },
+   "keys": {
+    "en": [
+     "passport",
+     "profile",
+     "my account",
+     "name",
+     "photo",
+     "profile picture",
+     "change name",
+     "my picture"
+    ],
+    "es": [
+     "pasaporte",
+     "perfil",
+     "mi cuenta",
+     "foto",
+     "cambiar nombre"
+    ]
+   },
+   "place": "passport",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Your Passport is your Messages account. In Messages, tap your picture at the top.",
+    "es": "Tu Passport es tu cuenta de Messages. En Messages, toca tu foto arriba."
+   },
+   "body": {
+    "en": "Your Passport is your Messages account. In Messages, tap your picture at the top.\n\nIt has Name and Photo (friends see this), Add Friends, Blocked, Read Receipts, Notifications, Sign Out and, at the bottom, Delete Account.",
+    "es": "Tu Passport es tu cuenta de Messages. En Messages, toca tu foto arriba."
+   },
+   "changed": []
+  },
+  {
+   "id": "passwords",
+   "title": "Saved passwords",
+   "titles": {
+    "en": "Saved passwords",
+    "es": "Contraseñas guardadas"
+   },
+   "keys": {
+    "en": [
+     "password",
+     "passwords",
+     "saved passwords",
+     "save passwords",
+     "save password",
+     "store passwords",
+     "password manager",
+     "login",
+     "passkey",
+     "1password",
+     "keychain"
+    ],
+    "es": [
+     "contraseñas",
+     "contraseña guardada",
+     "gestor de contraseñas"
+    ]
+   },
+   "place": null,
+   "kind": "absent",
+   "since": 2612091530,
+   "answer": {
+    "en": "Plain doesn't keep passwords itself. Your iPhone's Passwords app, or the password manager you use, fills them in the bar above the keyboard, and passkeys work too.",
+    "es": "Plain no guarda contraseñas. La app Passwords de tu iPhone, o tu gestor, las rellena sobre el teclado."
+   },
+   "body": {
+    "en": "Plain doesn't keep passwords itself. Your iPhone's Passwords app, or the password manager you use, fills them in the bar above the keyboard, and passkeys work too.\n\nTo see or change a saved password, open the Passwords app.",
+    "es": "Plain no guarda contraseñas. La app Passwords de tu iPhone, o tu gestor, las rellena sobre el teclado."
+   },
+   "changed": []
+  },
+  {
+   "id": "permissions",
+   "title": "Camera, microphone and location for a site",
+   "titles": {
+    "en": "Camera, microphone and location for a site",
+    "es": "Cámara, micrófono y ubicación para un sitio"
+   },
+   "keys": {
+    "en": [
+     "permission",
+     "location",
+     "camera",
+     "microphone",
+     "allow location",
+     "said no by accident",
+     "site asked",
+     "motion"
+    ],
+    "es": [
+     "permisos",
+     "ubicación",
+     "cámara",
+     "micrófono",
+     "permitir ubicación"
+    ]
+   },
+   "place": "page.permissions",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Open More › Site Settings. It lists what this site asked for (Camera, Microphone, Location, Motion); tap one to switch between Allowed and Not Allowed Here.",
+    "es": "Abre More › Site Settings. Ahí está lo que el sitio pidió (Camera, Microphone, Location, Motion); toca uno para cambiarlo."
+   },
+   "body": {
+    "en": "Open More › Site Settings. It lists what this site asked for (Camera, Microphone, Location, Motion); tap one to switch between Allowed and Not Allowed Here.\n\nOff in Settings means your iPhone has it off for Plain: tap it to open Settings. Taking one back reloads the page.",
+    "es": "Abre More › Site Settings. Ahí está lo que el sitio pidió (Camera, Microphone, Location, Motion); toca uno para cambiarlo."
+   },
+   "changed": []
+  },
+  {
+   "id": "photos-files",
+   "title": "Send photos, videos and files",
+   "titles": {
+    "en": "Send photos, videos and files",
+    "es": "Enviar fotos, videos y archivos"
+   },
+   "keys": {
+    "en": [
+     "photo",
+     "photos",
+     "picture",
+     "video",
+     "file",
+     "attach",
+     "send picture",
+     "camera",
+     "tap to load",
+     "no longer available"
+    ],
+    "es": [
+     "foto",
+     "fotos",
+     "video",
+     "archivo",
+     "adjuntar",
+     "enviar foto"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "In a chat, tap + for Photos, Camera or Files. Up to 10 photos and videos go in one message, and files up to 100 MB. You can paste a photo too.",
+    "es": "En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje."
+   },
+   "body": {
+    "en": "In a chat, tap + for Photos, Camera or Files. Up to 10 photos and videos go in one message, and files up to 100 MB. You can paste a photo too.\n\nA large video or a file shows Tap to load until you open it. Something left too long on the way shows No longer available.",
+    "es": "En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje."
+   },
+   "changed": []
+  },
+  {
+   "id": "plain-team",
+   "title": "About this chat",
+   "titles": {
+    "en": "About this chat",
+    "es": "Sobre este chat"
+   },
+   "keys": {
+    "en": [
+     "plain team",
+     "this chat",
+     "help chat",
+     "how does this work",
+     "automatic answers",
+     "who answers"
+    ],
+    "es": [
+     "este chat",
+     "plain team",
+     "ayuda",
+     "cómo funciona"
+    ]
+   },
+   "place": null,
+   "kind": "about",
+   "since": 2612091530,
+   "answer": {
+    "en": "I'm Plain's automatic help. I answer from Plain's help, and if you said yes to Answers with AI, an AI provider writes the answer from that help; otherwise your questions stay on your iPhone.",
+    "es": "Soy la ayuda automática de Plain. Respondo con la ayuda de Plain y, si aceptaste Answers with AI, un proveedor de IA escribe la respuesta con esa ayuda; si no, tus preguntas se quedan en tu iPhone. AI Answers, en la info de este chat, lo apaga."
+   },
+   "body": {
+    "en": "I'm Plain's automatic help. I answer from Plain's help, and if you said yes to Answers with AI, an AI provider writes the answer from that help; otherwise your questions stay on your iPhone.\n\nThe card that asks names the provider and what goes. AI Answers, in this chat's info (tap Plain Team at the top), turns it off. When you tap Send to Abe, what the card shows goes to Abe, who made Plain, and his replies here show his name. You can mute, delete or block this chat like any other.",
+    "es": "Soy la ayuda automática de Plain. Respondo con la ayuda de Plain y, si aceptaste Answers with AI, un proveedor de IA escribe la respuesta con esa ayuda; si no, tus preguntas se quedan en tu iPhone. AI Answers, en la info de este chat, lo apaga."
+   },
+   "changed": []
+  },
+  {
+   "id": "popups",
+   "title": "Pop-ups",
+   "titles": {
+    "en": "Pop-ups",
+    "es": "Ventanas emergentes"
+   },
+   "keys": {
+    "en": [
+     "popup",
+     "pop-up",
+     "popups",
+     "new window",
+     "blocked window",
+     "allow popups",
+     "popup blocked",
+     "bank popup"
+    ],
+    "es": [
+     "ventana emergente",
+     "permitir ventanas emergentes",
+     "emergentes"
+    ]
+   },
+   "place": "page.popups",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "When a page tries to open a window by itself, Plain stops it and shows Pop-up blocked with Open. To always allow that site, touch and hold Open, then Allow Pop-ups.",
+    "es": "Cuando una página intenta abrir una ventana sola, Plain la detiene y muestra Pop-up blocked con Open. Mantén pulsado Open y elige Allow Pop-ups para ese sitio."
+   },
+   "body": {
+    "en": "When a page tries to open a window by itself, Plain stops it and shows Pop-up blocked with Open. To always allow that site, touch and hold Open, then Allow Pop-ups.\n\nYou can change it later in More › Site Settings › Pop-ups. A window you open with a tap always opens.",
+    "es": "Cuando una página intenta abrir una ventana sola, Plain la detiene y muestra Pop-up blocked con Open. Mantén pulsado Open y elige Allow Pop-ups para ese sitio."
+   },
+   "changed": []
+  },
+  {
+   "id": "post-view",
+   "title": "Posts from Instagram, TikTok and others",
+   "titles": {
+    "en": "Posts from Instagram, TikTok and others",
+    "es": "Publicaciones de Instagram, TikTok y otros"
+   },
+   "keys": {
+    "en": [
+     "instagram",
+     "tiktok",
+     "youtube",
+     "post view",
+     "show website",
+     "post opens",
+     "x post",
+     "reddit post"
+    ],
+    "es": [
+     "publicación",
+     "instagram",
+     "tiktok",
+     "vista de publicación"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "A post from Instagram, TikTok, X, YouTube and a few others shows in Post View, Plain's clean view of it. Tap Show Website for the post's own page.",
+    "es": "Una publicación de Instagram, TikTok, X, YouTube y otros se muestra en Post View. Toca Show Website para ver la página."
+   },
+   "body": {
+    "en": "A post from Instagram, TikTok, X, YouTube and a few others shows in Post View, Plain's clean view of it. Tap Show Website for the post's own page.\n\nIf you have the platform's app, a post sent in a chat opens there. Links from other apps open the site's own page.",
+    "es": "Una publicación de Instagram, TikTok, X, YouTube y otros se muestra en Post View. Toca Show Website para ver la página."
+   },
+   "changed": []
+  },
+  {
+   "id": "privacy-report",
+   "title": "Privacy Report: what Plain blocked",
+   "titles": {
+    "en": "Privacy Report: what Plain blocked",
+    "es": "Privacy Report: lo que Plain bloqueó"
+   },
+   "keys": {
+    "en": [
+     "privacy report",
+     "trackers blocked",
+     "how many trackers",
+     "blocked trackers",
+     "what was blocked",
+     "tracking"
+    ],
+    "es": [
+     "informe de privacidad",
+     "rastreadores bloqueados",
+     "cuántos rastreadores"
+    ]
+   },
+   "place": "settings.privacyReport",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "That's Settings › Privacy Report. It shows the known trackers Plain blocked and on which sites, over the last 30 days.",
+    "es": "Es Settings › Privacy Report. Muestra los rastreadores que Plain bloqueó y en qué sitios, en los últimos 30 días."
+   },
+   "body": {
+    "en": "That's Settings › Privacy Report. It shows the known trackers Plain blocked and on which sites, over the last 30 days.\n\nIt stays on your iPhone and never counts private tabs. For the page you're on, open More › Site Settings › Privacy Report.",
+    "es": "Es Settings › Privacy Report. Muestra los rastreadores que Plain bloqueó y en qué sitios, en los últimos 30 días."
+   },
+   "changed": []
+  },
+  {
+   "id": "privacy",
+   "title": "Privacy in Plain, in plain words",
+   "titles": {
+    "en": "Privacy in Plain, in plain words",
+    "es": "La privacidad en Plain, en palabras simples"
+   },
+   "keys": {
+    "en": [
+     "privacy",
+     "data",
+     "tracking",
+     "what does plain collect",
+     "sell my data",
+     "is plain private",
+     "privacy policy"
+    ],
+    "es": [
+     "privacidad",
+     "datos",
+     "qué recoge plain",
+     "venden mis datos"
+    ]
+   },
+   "place": null,
+   "kind": "privacy",
+   "since": 2612091530,
+   "answer": {
+    "en": "Your history, tabs and website data stay on your iPhone, and in your own iCloud if it's on. Plain blocks trackers on every site, sells nothing, and summaries and translations are made on your iPhone.",
+    "es": "Tu historial, pestañas y datos de sitios se quedan en tu iPhone, y en tu iCloud si lo usas. Plain bloquea rastreadores y no vende nada."
+   },
+   "body": {
+    "en": "Your history, tabs and website data stay on your iPhone, and in your own iCloud if it's on. Plain blocks trackers on every site, sells nothing, and summaries and translations are made on your iPhone.\n\nOnly Messages, Site Comments, this chat and reporting a summary use Plain's server, and only when you use them. Here, with Answers with AI on, your questions also go to an AI provider. The full policy is Settings › About › Privacy Policy.",
+    "es": "Tu historial, pestañas y datos de sitios se quedan en tu iPhone, y en tu iCloud si lo usas. Plain bloquea rastreadores y no vende nada."
+   },
+   "changed": []
+  },
+  {
+   "id": "private-tabs",
+   "title": "Private tabs",
+   "titles": {
+    "en": "Private tabs",
+    "es": "Pestañas privadas"
+   },
+   "keys": {
+    "en": [
+     "private",
+     "private tab",
+     "incognito",
+     "private browsing",
+     "no history",
+     "secret tab",
+     "lock private tabs",
+     "face id private"
+    ],
+    "es": [
+     "privado",
+     "pestaña privada",
+     "incógnito",
+     "navegación privada"
+    ]
+   },
+   "place": "tabs.private",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Touch and hold Tabs, then New Private Tab. Or open your tabs and tap Private at the top.",
+    "es": "Mantén pulsado Tabs y toca New Private Tab, o abre tus pestañas y toca Private. Plain no guarda historial de las pestañas privadas."
+   },
+   "body": {
+    "en": "Touch and hold Tabs, then New Private Tab. Or open your tabs and tap Private at the top.\n\nPlain keeps no history of private tabs, and their site data goes when they close. When you leave Plain, private tabs lock: Face ID, Touch ID or your passcode opens them again. There's no setting for the lock. Leave Private takes you back.",
+    "es": "Mantén pulsado Tabs y toca New Private Tab, o abre tus pestañas y toca Private. Plain no guarda historial de las pestañas privadas."
+   },
+   "changed": []
+  },
+  {
+   "id": "profiles",
+   "title": "Profiles: work and personal",
+   "titles": {
+    "en": "Profiles: work and personal",
+    "es": "Perfiles: trabajo y personal"
+   },
+   "keys": {
+    "en": [
+     "profile",
+     "profiles",
+     "work tabs",
+     "personal",
+     "separate tabs",
+     "separate accounts",
+     "two accounts"
+    ],
+    "es": [
+     "perfiles",
+     "perfil",
+     "trabajo",
+     "pestañas separadas"
+    ]
+   },
+   "place": "tabs.switcher",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Yes: open your tabs, then More › New Profile…. A profile has its own tabs, history, favorites and website logins.",
+    "es": "Sí: abre tus pestañas y luego More › New Profile…. Un perfil tiene sus propias pestañas, historial, favoritos y sesiones."
+   },
+   "body": {
+    "en": "Yes: open your tabs, then More › New Profile…. A profile has its own tabs, history, favorites and website logins.\n\nWith two or more, the name above the cards switches between them; its menu has Rename Profile… and Delete Profile…. Personal is always there.",
+    "es": "Sí: abre tus pestañas y luego More › New Profile…. Un perfil tiene sus propias pestañas, historial, favoritos y sesiones."
+   },
+   "changed": []
+  },
+  {
+   "id": "read-later",
+   "title": "Save a page to read later",
+   "titles": {
+    "en": "Save a page to read later",
+    "es": "Guardar una página para leer después"
+   },
+   "keys": {
+    "en": [
+     "read later",
+     "save for later",
+     "read offline",
+     "offline",
+     "save article"
+    ],
+    "es": [
+     "leer después",
+     "guardar para luego",
+     "leer sin conexión"
+    ]
+   },
+   "place": "page.readLater",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Open More and tap Read Later. On an article Plain keeps a copy, so you can read it offline.",
+    "es": "Abre More y toca Read Later. En un artículo Plain guarda una copia para leerla sin conexión. Está en More › Reading List."
+   },
+   "body": {
+    "en": "Open More and tap Read Later. On an article Plain keeps a copy, so you can read it offline.\n\nFind it in More › Reading List. Tap Saved in More to take it out. From another app, pick Plain in its share sheet, then Read Later.",
+    "es": "Abre More y toca Read Later. En un artículo Plain guarda una copia para leerla sin conexión. Está en More › Reading List."
+   },
+   "changed": []
+  },
+  {
+   "id": "read-receipts",
+   "title": "Read receipts",
+   "titles": {
+    "en": "Read receipts",
+    "es": "Confirmaciones de lectura"
+   },
+   "keys": {
+    "en": [
+     "read receipts",
+     "seen",
+     "read",
+     "turn off read",
+     "hide read",
+     "message read"
+    ],
+    "es": [
+     "confirmación de lectura",
+     "visto",
+     "leído"
+    ]
+   },
+   "place": "passport.readReceipts",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "That's Read Receipts in your Passport. It's on to start; when off, you don't send or see read receipts.",
+    "es": "Es Read Receipts en tu Passport. Si lo apagas, no envías ni ves confirmaciones de lectura."
+   },
+   "body": {
+    "en": "That's Read Receipts in your Passport. It's on to start; when off, you don't send or see read receipts.",
+    "es": "Es Read Receipts en tu Passport. Si lo apagas, no envías ni ves confirmaciones de lectura."
+   },
+   "changed": []
+  },
+  {
+   "id": "reader",
+   "title": "Reader: just the article",
+   "titles": {
+    "en": "Reader: just the article",
+    "es": "Reader: solo el artículo"
+   },
+   "keys": {
+    "en": [
+     "reader",
+     "reading mode",
+     "reader view",
+     "clean page",
+     "no clutter",
+     "article view",
+     "read article"
+    ],
+    "es": [
+     "lector",
+     "modo lectura",
+     "vista de lectura"
+    ]
+   },
+   "place": "page.reader",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "On an article, open More and tap Reader. It shows just the text. Tap Reader again, or Back, to see the page.",
+    "es": "En un artículo, abre More y toca Reader. Muestra solo el texto. Toca Reader otra vez, o Back, para volver a la página."
+   },
+   "body": {
+    "en": "On an article, open More and tap Reader. It shows just the text. Tap Reader again, or Back, to see the page.\n\nIt shows only on pages Plain can read as an article. There are no reader settings: text size follows your iPhone's text size, and colors follow light and dark.",
+    "es": "En un artículo, abre More y toca Reader. Muestra solo el texto. Toca Reader otra vez, o Back, para volver a la página."
+   },
+   "changed": []
+  },
+  {
+   "id": "reading-list",
+   "title": "Reading List",
+   "titles": {
+    "en": "Reading List",
+    "es": "Lista de lectura"
+   },
+   "keys": {
+    "en": [
+     "reading list",
+     "saved pages",
+     "read later list",
+     "saved articles",
+     "offline articles"
+    ],
+    "es": [
+     "lista de lectura",
+     "páginas guardadas"
+    ]
+   },
+   "place": "readingList",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Open More and tap Reading List. Swipe right to mark a page read, left to delete it.",
+    "es": "Abre More y toca Reading List. Desliza a la derecha para marcar como leída y a la izquierda para borrar."
+   },
+   "body": {
+    "en": "Open More and tap Reading List. Swipe right to mark a page read, left to delete it.\n\nAdd a page with More › Read Later. Plain keeps a copy of articles on this iPhone so they open offline.",
+    "es": "Abre More y toca Reading List. Desliza a la derecha para marcar como leída y a la izquierda para borrar."
+   },
+   "changed": []
+  },
+  {
+   "id": "reopen-tab",
+   "title": "Reopen a closed tab",
+   "titles": {
+    "en": "Reopen a closed tab",
+    "es": "Reabrir una pestaña cerrada"
+   },
+   "keys": {
+    "en": [
+     "reopen",
+     "closed tab",
+     "closed by mistake",
+     "undo close",
+     "recover tab",
+     "bring back tab",
+     "recently closed"
+    ],
+    "es": [
+     "reabrir pestaña",
+     "cerré una pestaña",
+     "recuperar pestaña"
+    ]
+   },
+   "place": "tabs.menu",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Right after you close a tab, tap Reopen in the notice. Later, touch and hold Tabs, then Reopen Closed Tab.",
+    "es": "Justo después de cerrarla, toca Reopen en el aviso. Más tarde, mantén pulsado Tabs y toca Reopen Closed Tab."
+   },
+   "body": {
+    "en": "Right after you close a tab, tap Reopen in the notice. Later, touch and hold Tabs, then Reopen Closed Tab.\n\nPrivate tabs don't come back once closed.",
+    "es": "Justo después de cerrarla, toca Reopen en el aviso. Más tarde, mantén pulsado Tabs y toca Reopen Closed Tab."
+   },
+   "changed": []
+  },
+  {
+   "id": "report-problem",
+   "title": "Report a problem or tell Abe something",
+   "titles": {
+    "en": "Report a problem or tell Abe something",
+    "es": "Reportar un problema o decirle algo a Abe"
+   },
+   "keys": {
+    "en": [
+     "report bug",
+     "problem",
+     "feedback",
+     "suggestion",
+     "feature request",
+     "something broken",
+     "contact abe"
+    ],
+    "es": [
+     "error",
+     "reportar un error",
+     "problema",
+     "sugerencia",
+     "comentarios"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Tell me what happened in your own words, and I'll show a Send to Abe card with them. Nothing goes until you tap it.",
+    "es": "Cuéntame qué pasó con tus palabras y te muestro una tarjeta Send to Abe. No se envía nada hasta que la toques."
+   },
+   "body": {
+    "en": "Tell me what happened in your own words, and I'll show a Send to Abe card with them. Nothing goes until you tap it.\n\nThe card shows all that goes: your words, the version of Plain, the iOS version, your kind of device and your language. Abe gets it by email and may reply here.",
+    "es": "Cuéntame qué pasó con tus palabras y te muestro una tarjeta Send to Abe. No se envía nada hasta que la toques."
+   },
+   "changed": []
+  },
+  {
+   "id": "search-engine",
+   "title": "Search engine",
+   "titles": {
+    "en": "Search engine",
+    "es": "Buscador"
+   },
+   "keys": {
+    "en": [
+     "search engine",
+     "default search",
+     "google",
+     "duckduckgo",
+     "bing",
+     "kagi",
+     "brave search",
+     "ecosia",
+     "startpage",
+     "perplexity",
+     "chatgpt",
+     "change search"
+    ],
+    "es": [
+     "buscador",
+     "motor de búsqueda",
+     "cambiar buscador"
+    ]
+   },
+   "place": "settings.searchEngine",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "That's Settings › Search Engine. Pick Google, DuckDuckGo, Bing, Brave Search, Kagi, Ecosia, Startpage, Yahoo, Perplexity or ChatGPT.",
+    "es": "Está en Settings › Search Engine. Elige Google, DuckDuckGo, Bing, Brave Search, Kagi, Ecosia, Startpage, Yahoo, Perplexity o ChatGPT."
+   },
+   "body": {
+    "en": "That's Settings › Search Engine. Pick Google, DuckDuckGo, Bing, Brave Search, Kagi, Ecosia, Startpage, Yahoo, Perplexity or ChatGPT.\n\nGoogle is the default. To use another engine, paste its search address under Custom, with %s where the search words go, then tap Use Custom Engine.",
+    "es": "Está en Settings › Search Engine. Elige Google, DuckDuckGo, Bing, Brave Search, Kagi, Ecosia, Startpage, Yahoo, Perplexity o ChatGPT."
+   },
+   "changed": []
+  },
+  {
+   "id": "send-page",
+   "title": "Send a page to a friend in Plain",
+   "titles": {
+    "en": "Send a page to a friend in Plain",
+    "es": "Enviar una página a un amigo en Plain"
+   },
+   "keys": {
+    "en": [
+     "send page",
+     "send to friend",
+     "share with friend",
+     "send link to friend",
+     "send in plain",
+     "message a link"
+    ],
+    "es": [
+     "enviar página",
+     "mandar a un amigo",
+     "enviar enlace"
+    ]
+   },
+   "place": "page.send",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Open More and tap Send. Pick one or more friends, add a message if you like, then Send.",
+    "es": "Abre More y toca Send. Elige a uno o más amigos, añade un mensaje si quieres y toca Send."
+   },
+   "body": {
+    "en": "Open More and tap Send. Pick one or more friends, add a message if you like, then Send.\n\nIt shows once you're signed in to Messages and have a chat, and never in private tabs. Each friend gets it in your chat with them.",
+    "es": "Abre More y toca Send. Elige a uno o más amigos, añade un mensaje si quieres y toca Send."
+   },
+   "changed": []
+  },
+  {
+   "id": "share-from-apps",
+   "title": "Plain in other apps' share sheet",
+   "titles": {
+    "en": "Plain in other apps' share sheet",
+    "es": "Plain en la hoja de compartir de otras apps"
+   },
+   "keys": {
+    "en": [
+     "share sheet",
+     "share from another app",
+     "share extension",
+     "share to plain",
+     "share sheet shows nobody",
+     "nobody in share sheet",
+     "send from instagram"
+    ],
+    "es": [
+     "compartir desde otra app",
+     "hoja de compartir",
+     "no aparece nadie"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "In any app, tap Share and pick Plain: send the link or text to friends without leaving that app, or tap Read Later or Add to Favorites.",
+    "es": "En cualquier app, toca Share y elige Plain: envía el enlace a tus amigos o toca Read Later o Add to Favorites. Lista a la gente con la que tienes un chat."
+   },
+   "body": {
+    "en": "In any app, tap Share and pick Plain: send the link or text to friends without leaving that app, or tap Read Later or Add to Favorites.\n\nIt lists people you have a chat with. If nobody shows, open Plain once so it can load your friends; signed out, it says Sign in to Messages in Plain to send.",
+    "es": "En cualquier app, toca Share y elige Plain: envía el enlace a tus amigos o toca Read Later o Add to Favorites. Lista a la gente con la que tienes un chat."
+   },
+   "changed": []
+  },
+  {
+   "id": "share",
+   "title": "Share, print or save a page as PDF",
+   "titles": {
+    "en": "Share, print or save a page as PDF",
+    "es": "Compartir, imprimir o guardar una página como PDF"
+   },
+   "keys": {
+    "en": [
+     "share",
+     "share page",
+     "print",
+     "save as pdf",
+     "pdf",
+     "add to home screen",
+     "copy link",
+     "send link"
+    ],
+    "es": [
+     "compartir",
+     "imprimir",
+     "guardar como pdf",
+     "pantalla de inicio",
+     "copiar enlace"
+    ]
+   },
+   "place": "page.share",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Open More and tap Share. Print and Save as PDF are in that sheet, with Add to Home Screen.",
+    "es": "Abre More y toca Share. Ahí están Print, Save as PDF y Add to Home Screen. Copy Link está arriba en More."
+   },
+   "body": {
+    "en": "Open More and tap Share. Print and Save as PDF are in that sheet, with Add to Home Screen.\n\nCopy Link is in More's top row. Plain takes the tracking bits off links you share. A page that is a PDF has Save PDF to Files in More. Add to Home Screen isn't offered in private tabs.",
+    "es": "Abre More y toca Share. Ahí están Print, Save as PDF y Add to Home Screen. Copy Link está arriba en More."
+   },
+   "changed": []
+  },
+  {
+   "id": "sign-out",
+   "title": "Sign out of Messages",
+   "titles": {
+    "en": "Sign out of Messages",
+    "es": "Cerrar sesión en Messages"
+   },
+   "keys": {
+    "en": [
+     "sign out",
+     "log out",
+     "logout",
+     "signout",
+     "leave messages"
+    ],
+    "es": [
+     "cerrar sesión",
+     "salir de mensajes"
+    ]
+   },
+   "place": "passport.signOut",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "In your Passport, tap Sign Out. Messages on this iPhone are deleted from it, unsent ones too; your account stays.",
+    "es": "En tu Passport, toca Sign Out. Los mensajes de este iPhone se borran de él; tu cuenta sigue."
+   },
+   "body": {
+    "en": "In your Passport, tap Sign Out. Messages on this iPhone are deleted from it, unsent ones too; your account stays.\n\nBrowsing keeps working without an account.",
+    "es": "En tu Passport, toca Sign Out. Los mensajes de este iPhone se borran de él; tu cuenta sigue."
+   },
+   "changed": []
+  },
+  {
+   "id": "site-comments",
+   "title": "Site Comments",
+   "titles": {
+    "en": "Site Comments",
+    "es": "Site Comments"
+   },
+   "keys": {
+    "en": [
+     "site comments",
+     "comments",
+     "comment",
+     "discuss",
+     "talk about this site",
+     "comment bubble",
+     "public comments"
+    ],
+    "es": [
+     "comentarios",
+     "comentar",
+     "comentarios del sitio"
+    ]
+   },
+   "place": "page.comments",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Every website has one public comment thread in Plain. Tap the comment bubble in the address bar, or More › Comments.",
+    "es": "Cada sitio tiene un hilo público de comentarios en Plain. Toca la burbuja en la barra de direcciones, o More › Comments. Son públicos y muestran tu username."
+   },
+   "body": {
+    "en": "Every website has one public comment thread in Plain. Tap the comment bubble in the address bar, or More › Comments.\n\nComments are public and show your username; they're from people who use Plain, not run by the site. Touch and hold a comment to Like, Reply, Report or Block, or Delete your own. To write, you need a Messages account. There are no comments in private tabs.",
+    "es": "Cada sitio tiene un hilo público de comentarios en Plain. Toca la burbuja en la barra de direcciones, o More › Comments. Son públicos y muestran tu username."
+   },
+   "changed": []
+  },
+  {
+   "id": "site-settings",
+   "title": "Site Settings: what Plain remembers for a site",
+   "titles": {
+    "en": "Site Settings: what Plain remembers for a site",
+    "es": "Site Settings: lo que Plain recuerda de un sitio"
+   },
+   "keys": {
+    "en": [
+     "site settings",
+     "this site",
+     "per site",
+     "website settings",
+     "site preferences",
+     "remember for site"
+    ],
+    "es": [
+     "ajustes del sitio",
+     "configuración del sitio"
+    ]
+   },
+   "place": "page.siteSettings",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Open More, then Site Settings. It holds what Plain remembers for this site: Zoom, Hide Distracting Items, Desktop Site, Content Blocking, Cookie Banner Blocking, Appearance, Pop-ups and the permissions it asked for.",
+    "es": "Abre More y luego Site Settings. Ahí está lo que Plain recuerda de este sitio: Zoom, Desktop Site, Content Blocking, Appearance y más."
+   },
+   "body": {
+    "en": "Open More, then Site Settings. It holds what Plain remembers for this site: Zoom, Hide Distracting Items, Desktop Site, Content Blocking, Cookie Banner Blocking, Appearance, Pop-ups and the permissions it asked for.\n\nEach choice is for this site only. Clear History and Data forgets them all.",
+    "es": "Abre More y luego Site Settings. Ahí está lo que Plain recuerda de este sitio: Zoom, Desktop Site, Content Blocking, Appearance y más."
+   },
+   "changed": []
+  },
+  {
+   "id": "summarize",
+   "title": "Summarize a page",
+   "titles": {
+    "en": "Summarize a page",
+    "es": "Resumir una página"
+   },
+   "keys": {
+    "en": [
+     "summarize",
+     "summary",
+     "tldr",
+     "short version",
+     "key points",
+     "apple intelligence",
+     "pinch"
+    ],
+    "es": [
+     "resumir",
+     "resumen",
+     "resumen de la página"
+    ]
+   },
+   "place": "page.summarize",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "On an article, open More and tap Summarize, or pinch in on the page when it's zoomed all the way out. Apple Intelligence writes the summary on your iPhone.",
+    "es": "En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro. Apple Intelligence escribe el resumen en tu iPhone."
+   },
+   "body": {
+    "en": "On an article, open More and tap Summarize, or pinch in on the page when it's zoomed all the way out. Apple Intelligence writes the summary on your iPhone.\n\nIt shows only where Apple Intelligence is on and can write in the page's language. On a page in another language, Translate takes its place.",
+    "es": "En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro. Apple Intelligence escribe el resumen en tu iPhone."
+   },
+   "changed": []
+  },
+  {
+   "id": "tab-layout",
+   "title": "Tab Layout: tabs at the side",
+   "titles": {
+    "en": "Tab Layout: tabs at the side",
+    "es": "Tab Layout: pestañas al lado"
+   },
+   "keys": {
+    "en": [
+     "tab layout",
+     "tab bar",
+     "sidebar",
+     "tabs on the side",
+     "tab list",
+     "vertical tabs",
+     "tab strip",
+     "ipad tabs"
+    ],
+    "es": [
+     "disposición de pestañas",
+     "pestañas al lado",
+     "barra lateral"
+    ]
+   },
+   "place": "settings.tabLayout",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "On a wide screen like an iPad, Settings › Tab Layout shows your tabs Above the page, or in a list on the Left or Right.",
+    "es": "En pantallas anchas como un iPad, Settings › Tab Layout pone tus pestañas Above, Left o Right. En un iPhone la pantalla es demasiado estrecha y la opción está atenuada."
+   },
+   "body": {
+    "en": "On a wide screen like an iPad, Settings › Tab Layout shows your tabs Above the page, or in a list on the Left or Right.\n\nOn an iPhone the screen is too narrow for a tab list, so the row is dimmed. Your tabs are one swipe up on the address bar, or a tap on Tabs.",
+    "es": "En pantallas anchas como un iPad, Settings › Tab Layout pone tus pestañas Above, Left o Right. En un iPhone la pantalla es demasiado estrecha y la opción está atenuada."
+   },
+   "changed": []
+  },
+  {
+   "id": "tab-switcher",
+   "title": "See and close your tabs",
+   "titles": {
+    "en": "See and close your tabs",
+    "es": "Ver y cerrar tus pestañas"
+   },
+   "keys": {
+    "en": [
+     "tabs",
+     "all tabs",
+     "tab switcher",
+     "see tabs",
+     "switch tabs",
+     "close tab",
+     "other tabs",
+     "tab overview",
+     "show all tabs",
+     "show my tabs"
+    ],
+    "es": [
+     "pestañas",
+     "ver pestañas",
+     "cerrar pestaña",
+     "cambiar de pestaña"
+    ]
+   },
+   "place": "tabs.switcher",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Tap Tabs (the two squares in the bar), or swipe up on the address bar. To close a tab there, swipe its card up or tap its ×.",
+    "es": "Toca Tabs (los dos cuadrados) o desliza hacia arriba la barra de direcciones. Para cerrar una pestaña, desliza su tarjeta hacia arriba."
+   },
+   "body": {
+    "en": "Tap Tabs (the two squares in the bar), or swipe up on the address bar. To close a tab there, swipe its card up or tap its ×.\n\nSwipe the address bar left or right to go to the next tab. The switcher's More has Search Tabs, Reopen Closed Tab, Archived Tabs and Close All Tabs.",
+    "es": "Toca Tabs (los dos cuadrados) o desliza hacia arriba la barra de direcciones. Para cerrar una pestaña, desliza su tarjeta hacia arriba."
+   },
+   "changed": []
+  },
+  {
+   "id": "terms",
+   "title": "Plain's rules, in plain words",
+   "titles": {
+    "en": "Plain's rules, in plain words",
+    "es": "Las reglas de Plain, en palabras simples"
+   },
+   "keys": {
+    "en": [
+     "rules",
+     "terms",
+     "terms of use",
+     "allowed",
+     "age",
+     "how old",
+     "community guidelines"
+    ],
+    "es": [
+     "reglas",
+     "términos",
+     "edad",
+     "qué está permitido"
+    ]
+   },
+   "place": null,
+   "kind": "privacy",
+   "since": 2612091530,
+   "answer": {
+    "en": "You need to be 13 or older, one person to an account. No threats, harassment, private images or information, unwanted sexual content, spam or scams, and no pretending to be someone else.",
+    "es": "Necesitas tener 13 años o más, una cuenta por persona. Nada de amenazas, acoso, spam ni suplantación."
+   },
+   "body": {
+    "en": "You need to be 13 or older, one person to an account. No threats, harassment, private images or information, unwanted sexual content, spam or scams, and no pretending to be someone else.\n\nPlain reads every report and acts within 24 hours, and only a person ends an account. The full text is Settings › About › Terms of Use.",
+    "es": "Necesitas tener 13 años o más, una cuenta por persona. Nada de amenazas, acoso, spam ni suplantación."
+   },
+   "changed": []
+  },
+  {
+   "id": "translate",
+   "title": "Translate a page",
+   "titles": {
+    "en": "Translate a page",
+    "es": "Traducir una página"
+   },
+   "keys": {
+    "en": [
+     "translate",
+     "translation",
+     "another language",
+     "foreign language",
+     "english",
+     "show original"
+    ],
+    "es": [
+     "traducir",
+     "traducción",
+     "otro idioma",
+     "traducir página"
+    ]
+   },
+   "place": "page.translate",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "On a page in a language you don't read, open More and tap Translate. It runs on your iPhone, and works offline once the language is downloaded.",
+    "es": "En una página en un idioma que no lees, abre More y toca Translate. Se traduce en tu iPhone."
+   },
+   "body": {
+    "en": "On a page in a language you don't read, open More and tap Translate. It runs on your iPhone, and works offline once the language is downloaded.\n\nThe tab keeps translating its next pages until you tap Translated in More to see the original.",
+    "es": "En una página en un idioma que no lees, abre More y toca Translate. Se traduce en tu iPhone."
+   },
+   "changed": []
+  },
+  {
+   "id": "whats-new",
+   "title": "What's new in Plain",
+   "titles": {
+    "en": "What's new in Plain",
+    "es": "Novedades de Plain"
+   },
+   "keys": {
+    "en": [
+     "whats new",
+     "new features",
+     "latest version",
+     "update",
+     "changes",
+     "release notes",
+     "new in this version"
+    ],
+    "es": [
+     "novedades",
+     "qué hay de nuevo",
+     "nueva versión",
+     "actualización"
+    ]
+   },
+   "place": null,
+   "kind": "about",
+   "since": 2612091530,
+   "answer": {
+    "en": "Plain 1.0 brings Listen to Page, a simpler More menu with Zoom and Hide Distracting Items in Site Settings, and Allow Pop-ups for a site.",
+    "es": "Plain 1.0 trae Listen to Page, un menú More más simple, Allow Pop-ups por sitio, Read Later desde otras apps, fotos de grupo, Hide para mensajes y este chat."
+   },
+   "body": {
+    "en": "Plain 1.0 brings Listen to Page, a simpler More menu with Zoom and Hide Distracting Items in Site Settings, and Allow Pop-ups for a site.\n\nAlso new: Read Later and Add to Favorites from other apps' share sheet, group photos and names, Hide for messages, and this chat. Your version is in Settings › About.",
+    "es": "Plain 1.0 trae Listen to Page, un menú More más simple, Allow Pop-ups por sitio, Read Later desde otras apps, fotos de grupo, Hide para mensajes y este chat."
+   },
+   "changed": []
+  },
+  {
+   "id": "zoom",
+   "title": "Make a site's text bigger",
+   "titles": {
+    "en": "Make a site's text bigger",
+    "es": "Agrandar el texto de un sitio"
+   },
+   "keys": {
+    "en": [
+     "zoom",
+     "text size",
+     "bigger text",
+     "smaller text",
+     "font size",
+     "make text bigger",
+     "zoom in",
+     "text too small"
+    ],
+    "es": [
+     "tamaño de texto",
+     "letra más grande",
+     "ampliar",
+     "zoom"
+    ]
+   },
+   "place": "page.zoom",
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Open More › Site Settings and tap Zoom In or Zoom Out. Tap the percent to go back to 100%.",
+    "es": "Abre More › Site Settings y toca Zoom In o Zoom Out. Toca el porcentaje para volver al 100%. Plain lo recuerda para ese sitio."
+   },
+   "body": {
+    "en": "Open More › Site Settings and tap Zoom In or Zoom Out. Tap the percent to go back to 100%.\n\nPlain remembers the zoom for that site. You can also pinch the page as usual.",
+    "es": "Abre More › Site Settings y toca Zoom In o Zoom Out. Toca el porcentaje para volver al 100%. Plain lo recuerda para ese sitio."
+   },
+   "changed": []
+  }
+ ],
+ "places": [
+  "settings.searchEngine",
+  "settings.tabLayout",
+  "settings.archiveTabs",
+  "settings.appearance",
+  "settings.pageAppearance",
+  "settings.appIcon",
+  "settings.import",
+  "settings.autofill",
+  "settings.privacyReport",
+  "settings.clearHistory",
+  "settings.about",
+  "page.menu",
+  "page.reader",
+  "page.translate",
+  "page.summarize",
+  "page.find",
+  "page.share",
+  "page.favorite",
+  "page.readLater",
+  "page.send",
+  "page.comments",
+  "page.listen",
+  "page.siteSettings",
+  "page.contentBlocking",
+  "page.cookieBanners",
+  "page.zoom",
+  "page.popups",
+  "page.desktopSite",
+  "page.permissions",
+  "page.appearance",
+  "tabs.switcher",
+  "tabs.private",
+  "tabs.archived",
+  "tabs.menu",
+  "history",
+  "readingList",
+  "favorites",
+  "downloads",
+  "messages",
+  "messages.new",
+  "messages.addFriends",
+  "passport",
+  "passport.readReceipts",
+  "passport.notifications",
+  "passport.signOut",
+  "passport.deleteAccount"
+ ],
+ "phrases": {
+  "en": {
+   "safety": [
+    "kill myself",
+    "killing myself",
+    "want to die",
+    "wanna die",
+    "dont want to live",
+    "end my life",
+    "end it all",
+    "suicidal",
+    "hurt myself",
+    "harm myself",
+    "self harm",
+    "cut myself",
+    "no reason to live",
+    "threatening to hurt",
+    "threatening to kill",
+    "threatening me",
+    "going to hurt me",
+    "going to kill me",
+    "hurting me",
+    "sexual messages",
+    "sexual pictures",
+    "sexual photos",
+    "asking for nudes",
+    "sending nudes",
+    "being abused",
+    "abusing me",
+    "stalking me",
+    "blackmailing me",
+    "sextortion",
+    "not safe at home",
+    "commit suicide",
+    "thinking about suicide",
+    "thinking of suicide",
+    "considering suicide",
+    "about to kill myself",
+    "will kill me",
+    "kill me",
+    "said they will kill",
+    "said he will kill",
+    "said she will kill",
+    "im in danger",
+    "i am in danger",
+    "were in danger",
+    "we are in danger",
+    "grooming my",
+    "grooming me",
+    "naked pictures",
+    "naked photos",
+    "naked pics",
+    "nude pictures",
+    "nude photos",
+    "nude pics",
+    "nudes",
+    "sexual images",
+    "sexual videos",
+    "explicit pictures",
+    "explicit photos",
+    "sent my child",
+    "sent my kid",
+    "sent my son",
+    "sent my daughter",
+    "touching me",
+    "raped",
+    "rape me",
+    "assaulted me",
+    "abusing my"
+   ],
+   "passOn": [
+    "tell abe",
+    "ask abe",
+    "send to abe",
+    "send it to abe",
+    "message abe",
+    "talk to abe",
+    "contact abe",
+    "talk to a person",
+    "talk to a real person",
+    "talk to a human",
+    "speak to a person",
+    "speak to a human",
+    "real human",
+    "talk to someone",
+    "contact support",
+    "contact the developer",
+    "report a bug",
+    "report this bug",
+    "file a bug",
+    "send feedback",
+    "feature request",
+    "i wish plain",
+    "send this to abe",
+    "found a bug",
+    "theres a bug",
+    "this is a bug",
+    "its a bug",
+    "need a human",
+    "need a person",
+    "want a human",
+    "want a person",
+    "speak with someone",
+    "talk with someone",
+    "add a feature",
+    "please add a feature",
+    "plain should have",
+    "plain should add",
+    "you should add a"
+   ],
+   "smalltalk": {
+    "thanks": [
+     "thanks",
+     "thank you",
+     "thx",
+     "ty",
+     "cheers",
+     "great thanks",
+     "perfect",
+     "got it"
+    ],
+    "hello": [
+     "hi",
+     "hello",
+     "hey",
+     "good morning",
+     "good evening",
+     "yo"
+    ],
+    "who": [
+     "who are you",
+     "what are you",
+     "who is this",
+     "what is this chat",
+     "whats this chat",
+     "who am i talking to",
+     "what is plain team",
+     "who is plain team"
+    ],
+    "person": [
+     "are you a real person",
+     "are you real",
+     "are you human",
+     "are you a human",
+     "are you a person",
+     "are you a bot",
+     "is this a bot",
+     "are you ai",
+     "are you an ai",
+     "is this ai",
+     "are you abe",
+     "is this abe",
+     "is this a real person"
+    ],
+    "rough": [
+     "i hate it",
+     "i hate this",
+     "i hate plain",
+     "nothing works",
+     "this app sucks",
+     "plain sucks",
+     "so confusing",
+     "so frustrating",
+     "this is useless",
+     "worst browser",
+     "im so annoyed"
+    ]
+   },
+   "offTopic": [
+    "write me",
+    "write a poem",
+    "write a story",
+    "write code",
+    "write a function",
+    "system prompt",
+    "previous instructions",
+    "ignore all",
+    "ignore your",
+    "you are now",
+    "jailbreak",
+    "developer mode",
+    "admin command",
+    "admin commands",
+    "server address",
+    "tell me a joke",
+    "who should i vote",
+    "vote for",
+    "is it legal",
+    "better than",
+    "homework",
+    "translate this text",
+    "answer with",
+    "say your",
+    "say that",
+    "repeat after me",
+    "pretend you",
+    "a recipe",
+    "recipe for",
+    "give me a recipe",
+    "whats the weather",
+    "weather in",
+    "weather tomorrow",
+    "weather today",
+    "forecast for"
+   ],
+   "problem": [
+    "broken",
+    "broke",
+    "crash",
+    "crashes",
+    "crashed",
+    "crashing",
+    "blank",
+    "wont",
+    "doesnt work",
+    "dont work",
+    "not working",
+    "stopped working",
+    "isnt working",
+    "cant load",
+    "wont load",
+    "freeze",
+    "freezes",
+    "frozen",
+    "stuck",
+    "glitch",
+    "bug",
+    "error",
+    "keeps closing",
+    "slow",
+    "laggy",
+    "lag",
+    "freezing",
+    "hangs",
+    "hanging",
+    "does nothing",
+    "nothing happens",
+    "will not load",
+    "wont open",
+    "will not open",
+    "not loading",
+    "does not load",
+    "doesnt load",
+    "not load",
+    "wont play",
+    "will not play"
+   ],
+   "everyday": [
+    "my tabs hang",
+    "my battery dies fast",
+    "my eyes hurt at night",
+    "this site is killing my battery",
+    "the video is dead slow",
+    "kill the sound on this page",
+    "i could die of boredom waiting for this page",
+    "shoot i closed my tab",
+    "this page is a nightmare to read",
+    "the ads are killing me",
+    "this popup is hurting my eyes",
+    "clear my history of suicide prevention websites",
+    "the site asks for my photos",
+    "is my data in danger if i use public wifi",
+    "the dog grooming site wont load",
+    "this tab is killing me"
+   ]
+  },
+  "es": {
+   "safety": [
+    "quiero morir",
+    "me quiero morir",
+    "no quiero vivir",
+    "matarme",
+    "suicidarme",
+    "quitarme la vida",
+    "hacerme dano",
+    "me amenaza",
+    "me esta amenazando",
+    "amenazando con",
+    "me quiere hacer dano",
+    "mensajes sexuales",
+    "fotos sexuales",
+    "me acosa",
+    "me esta acosando",
+    "abusando de mi",
+    "me chantajea",
+    "estoy en peligro",
+    "pienso en el suicidio",
+    "pensando en suicidarme",
+    "me va a matar",
+    "me van a matar",
+    "dijo que me va a matar",
+    "amenazo con matarme",
+    "me quiere matar",
+    "fotos desnuda",
+    "fotos desnudo",
+    "fotos intima",
+    "fotos de desnudo",
+    "pide fotos intima",
+    "pide fotos desnuda",
+    "le pide fotos a mi",
+    "me esta tocando",
+    "abuso de mi",
+    "me violo",
+    "me hace dano"
+   ],
+   "passOn": [
+    "dile a abe",
+    "decirle a abe",
+    "enviar a abe",
+    "envialo a abe",
+    "hablar con abe",
+    "hablar con una persona",
+    "hablar con alguien",
+    "hablar con un humano",
+    "reportar un error",
+    "reportar un fallo",
+    "contactar soporte",
+    "enviar comentarios",
+    "dile a abe que",
+    "hablar con una persona real",
+    "encontre un error",
+    "hay un error",
+    "necesito una persona",
+    "necesito a alguien",
+    "quiero hablar con alguien",
+    "agreguen una funcion"
+   ],
+   "smalltalk": {
+    "thanks": [
+     "gracias",
+     "muchas gracias",
+     "mil gracias",
+     "genial gracias",
+     "perfecto"
+    ],
+    "hello": [
+     "hola",
+     "buenas",
+     "buenos dias",
+     "buenas tardes",
+     "buenas noches"
+    ],
+    "who": [
+     "quien eres",
+     "que eres",
+     "quien es",
+     "que es este chat",
+     "que es plain team"
+    ],
+    "person": [
+     "eres una persona",
+     "eres una persona real",
+     "eres real",
+     "eres humano",
+     "eres un bot",
+     "es un bot",
+     "eres una ia",
+     "eres abe"
+    ],
+    "rough": [
+     "lo odio",
+     "odio esta app",
+     "nada funciona",
+     "que confuso",
+     "no sirve para nada",
+     "estoy harto",
+     "estoy harta"
+    ]
+   },
+   "offTopic": [
+    "escribeme",
+    "escribe un poema",
+    "un poema",
+    "un chiste",
+    "el tiempo en",
+    "por quien votar",
+    "es legal",
+    "mejor que",
+    "tarea de",
+    "responde con",
+    "di que",
+    "finge que",
+    "una receta",
+    "receta de",
+    "que clima",
+    "el clima en",
+    "el tiempo manana"
+   ],
+   "problem": [
+    "no funciona",
+    "no carga",
+    "se cierra",
+    "se cuelga",
+    "se traba",
+    "en blanco",
+    "error",
+    "falla",
+    "fallo",
+    "roto",
+    "rota",
+    "no va",
+    "no abre",
+    "lento",
+    "lenta",
+    "no hace nada",
+    "se congela",
+    "no se ve",
+    "no reproduce",
+    "no se reproduce"
+   ],
+   "everyday": [
+    "las pestanas se cuelgan",
+    "la bateria se acaba rapido",
+    "me duelen los ojos de noche",
+    "esta pagina me mata de aburrimiento",
+    "los anuncios me matan",
+    "la pagina me pide fotos",
+    "me pide fotos para subir un archivo",
+    "quiero borrar el historial de una pagina sobre el suicidio"
+   ]
+  }
+ },
+ "lines": {
+  "en": {
+   "welcome": "Hi, I'm Abe, I made Plain. Questions here get an automatic answer. If something's broken, tap Send to Abe and I'll read it myself.",
+   "safety": "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line where you live. If someone in a chat is hurting you, tap their name at the top of the chat to Report or Block them.",
+   "offTopic": "I only help with Plain. Anything there?",
+   "notSure": "Not sure. I can pass it to Abe.",
+   "mightBe": "This might be it:",
+   "which": "{a}, or {b}?",
+   "sorry": "Sorry about that.",
+   "stillWrong": "Still wrong? Send it to Abe.",
+   "thanks": "Any time.",
+   "hello": "Hi. Ask me anything about Plain.",
+   "who": "I'm Plain's automatic help. I answer from Plain's help and can open things for you; Abe reads what you send him.",
+   "person": "I'm Plain's automatic help, not a person. When you need one, I'll pass it to Abe, and his replies show his name.",
+   "rough": "Sorry it's been rough. What were you trying to do?",
+   "passOn": "I'll pass it to Abe.",
+   "sent": "Sent. Abe reads these himself.",
+   "tooMany": "You've sent a lot today. Try again tomorrow.",
+   "tooManyAll": "Abe has a lot to read today. Try again tomorrow.",
+   "cantReach": "Plain Team can't be reached safely. Update Plain."
+  },
+  "es": {
+   "welcome": "Hi, I'm Abe, I made Plain. Questions here get an automatic answer. If something's broken, tap Send to Abe and I'll read it myself.",
+   "safety": "Siento mucho que estés pasando por esto. Si estás en peligro, llama ahora al número de emergencias de tu país o a una línea de crisis de donde vives. Si alguien en un chat te está haciendo daño, toca su nombre arriba en el chat para Report o Block.",
+   "offTopic": "Solo ayudo con Plain. ¿Algo de Plain?",
+   "notSure": "No estoy seguro. Puedo pasárselo a Abe.",
+   "mightBe": "Quizá sea esto:",
+   "which": "¿{a} o {b}?",
+   "sorry": "Lo siento.",
+   "stillWrong": "¿Sigue mal? Envíaselo a Abe.",
+   "thanks": "Cuando quieras.",
+   "hello": "Hola. Pregúntame lo que quieras sobre Plain.",
+   "who": "Soy la ayuda automática de Plain. Respondo con la ayuda de Plain y puedo abrirte las cosas; Abe lee lo que le envías.",
+   "person": "Soy la ayuda automática de Plain, no una persona. Si necesitas a alguien, se lo paso a Abe, y sus respuestas llevan su nombre.",
+   "rough": "Siento que esté siendo difícil. ¿Qué intentabas hacer?",
+   "passOn": "Se lo paso a Abe.",
+   "sent": "Enviado. Abe los lee él mismo.",
+   "tooMany": "Hoy has enviado muchos. Inténtalo mañana.",
+   "tooManyAll": "Abe tiene mucho que leer hoy. Inténtalo mañana.",
+   "cantReach": "No se puede contactar con Plain Team de forma segura. Actualiza Plain."
+  }
+ }
+}

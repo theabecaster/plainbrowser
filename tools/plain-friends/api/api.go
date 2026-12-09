@@ -572,3 +572,12 @@ func (c *Client) ConversationStates(ctx context.Context) (map[proto.ID]string, e
 	}
 	return m, nil
 }
+
+// TeamSignIn is POST /v1/auth/team: Plain Team's own sign-in with its
+// 256-bit secret, bound to its existing device. It answers as the review
+// sign-in does.
+func (c *Client) TeamSignIn(ctx context.Context, account, device proto.ID, secret string) (*SignedIn, error) {
+	var out SignedIn
+	err := c.do(ctx, "POST", "/v1/auth/team", map[string]any{"account_id": account, "device_id": device, "secret": secret}, &out, false)
+	return &out, err
+}

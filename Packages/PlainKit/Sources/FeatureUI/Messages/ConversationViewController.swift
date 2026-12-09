@@ -174,6 +174,19 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var sceneObservers: [any NSObjectProtocol] = []
 
     var summary: ChatSummary? { model.summary(conversationID) }
+    /// Where a help card opens its place, and what it shows: the window's shell, handed down by
+    /// `MessagesViewController` (design §6).
+    weak var helpPlaces: (any HelpPlaceOpening)?
+    /// Plain Team's help chat, when this is the chat with Plain Team (design §2).
+    private(set) lazy var team: TeamChat? = model.team(in: conversationID)
+
+    /// What the conversation shows: the model's messages, and in Plain Team's chat the help log
+    /// on this phone between them, in time order.
+    func chatMessages() -> [ChatMessage] {
+        let raw = model.messages(in: conversationID)
+        guard let team else { return raw }
+        return team.merged(raw, me: model.me, plainTeam: summary?.people.first)
+    }
     var isGroup: Bool { summary?.isGroup ?? false }
     /// The faces' move under way (`ConversationViewController+Seen`).
     var activeSeenGlide: SeenGlide?
@@ -221,6 +234,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         startHiddenObservers()
 
         composer.onSend = { [weak self] text, card in self?.send(text, card: card) }
+        if team != nil { composer.setHelpChat() }
         composer.onSendAttachments = { [weak self] text, attachments in self?.send(text, attachments: attachments) }
         composer.onAttach = { [weak self] source in
             guard let self else { return }
@@ -258,7 +272,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         composer.onTextChange = { [weak self] text in self?.draftChanged(text) }
         composer.onCancelContext = { [weak self] in self?.cancelContext() }
         composer.cardProvider = { [weak self] url, textReady in
-            await self?.model.card(for: url, textReady: textReady)
+            // Plain Team's chat takes words only: a link stays text (design §2.1).
+            guard self?.team == nil else { return nil }
+            return await self?.model.card(for: url, textReady: textReady)
         }
         composer.text = model.draft(in: conversationID)
 
@@ -324,6 +340,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         isInNavigation = true
         updateVisibility()
         reloadDraft()
+        // Plain Team: its key and the kill switch are read again when the chat shows (§8.6).
+        if let team {
+            team.update(facts: deviceFacts())
+            Task { await team.refresh() }
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -413,13 +434,17 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if viewIfLoaded?.window != nil { host?.conversationGoBack(self) }
             return
         }
-        titleButton.show(summary, animated: viewIfLoaded?.window != nil)
+        titleButton.show(summary, animated: viewIfLoaded?.window != nil, helpLine: team?.label)
+        if let team {
+            // The cloud's real typing dots while an answer is written (§2.4); none otherwise.
+            typingChanged(team.isWriting ? summary.people : [])
+        }
         composer.setReadOnly(summary.isReadOnly, reason: summary.readOnlyReason)
         if summary.isReadOnly { dropDraft() }
         // A DM whose other side's key change waits: what is sent waits too, and the field says
         // for what. A group sends to everyone else meanwhile (its row and the bubbles say so).
         composer.setWaiting(!summary.isGroup ? summary.keyChanged.first.map { MessagesWording.waitingForKey($0.name) } : nil)
-        typingChanged(summary.isReadOnly ? [] : summary.typing)
+        if team == nil { typingChanged(summary.isReadOnly ? [] : summary.typing) }
         let messages = hiddenModelChanged()
         let retriesMoved = settleRetries(messages)
         if !sendsInFlight.isEmpty {
@@ -976,6 +1001,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if let cell = cell as? ChatMessageCell, rows.indices.contains(indexPath.item) {
             // The frame comes from the layout before the row is filled in.
             if let frame = layout.frame(at: indexPath.item) { cell.bounds.size = frame.size }
+            if team != nil {
+                cell.teamPlaces = teamCardPlaces
+                cell.onTeamAction = { [weak self] message, action in self?.teamAction(action, on: message) }
+            }
             cell.configure(rows[indexPath.item], fonts: fonts, pictures: pictures, media: mediaContext)
             cell.onActivateCover = { [weak self, weak cell] in
                 guard let self, let message = cell?.message, message.isCovered else { return false }
@@ -1151,6 +1180,17 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func send(_ text: String, card: PostCard?) {
         // The chat turned read-only between the tap and here: nothing goes (review N11).
         guard summary?.isReadOnly != true else { return dropDraft() }
+        // Plain Team's chat: a question, answered on this phone (or, after a yes, by the cloud).
+        // It is not a message: nothing is sent until Send to Abe (design §2.1).
+        if let team {
+            draftTask?.cancel()
+            draftTask = nil
+            composer.reset()
+            model.setDraft("", in: conversationID)
+            team.update(facts: deviceFacts())
+            team.ask(text)
+            return
+        }
         if let editingMessage {
             Signposts.signposter.emitEvent(Signposts.messagesEdit)
             // The field empties, then the draft that waited behind the edit comes back.
@@ -1210,8 +1250,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     private func draftChanged(_ text: String) {
         guard editingMessage == nil, summary?.isReadOnly != true else { return }
-        // Writing a message (not editing a sent one): the other side may be told.
-        model.setTyping(!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, in: conversationID)
+        // Writing a message (not editing a sent one): the other side may be told. Plain Team is
+        // never told: what is typed there goes nowhere (design §2.1).
+        if team == nil { model.setTyping(!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, in: conversationID) }
         draftTask?.cancel()
         draftTask = Task { [weak self] in
             try? await Task.sleep(for: FixedChoices.messagesDraftSaveDelay)
@@ -1304,6 +1345,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// the long-press menu (react, reply, copy, edit, retry, unsend, report), in the menu's order.
     private func accessibilityActions(for message: ChatMessage, links: [URL]) -> [UIAccessibilityCustomAction] {
         guard message.kind != .notice else { return [] }
+        // Plain Team's chat: Copy only, as its menu (nothing else may send to it).
+        if team != nil {
+            return [UIAccessibilityCustomAction(name: MessagesWording.copy, image: UIImage(glyph: .copy)) { [weak self] _ in
+                self?.copy(message)
+                return true
+            }]
+        }
         var out: [UIAccessibilityCustomAction] = links.map { url in
             UIAccessibilityCustomAction(name: MessagesWording.openLink(url.host() ?? url.absoluteString), image: UIImage(systemName: "safari")) { [weak self] _ in
                 guard let self else { return false }
@@ -1379,6 +1427,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     private func menu(for message: ChatMessage) -> UIMenu {
         if message.isCovered { return coverMenu(for: message) }
+        // Plain Team's chat: Copy only. A reply, a reaction or a forward would send to Plain Team
+        // by another door (design §2.1); the text alone is copied, never the card.
+        if team != nil {
+            return UIMenu(children: [UIAction(title: MessagesWording.copy, image: UIImage(glyph: .copy)) { [weak self] _ in self?.copy(message) }])
+        }
         var sections: [UIMenuElement] = []
         let failed = message.delivery == .failed
         if message.kind == .message, !failed {
@@ -1845,7 +1898,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let point = tap.location(in: collectionView)
         guard let indexPath = collectionView.indexPathForItem(at: point),
               let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell, let message = cell.message,
-              message.kind == .message, message.delivery != .failed, let focus = cell.focusView else { return }
+              message.kind == .message, message.delivery != .failed, team == nil, let focus = cell.focusView else { return }
         Signposts.signposter.emitEvent(Signposts.messagesTapback)
         showTapback(for: message, over: focus)
     }
@@ -1895,6 +1948,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var panKind: ChatSwipeStart?
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        // A card's own control (Open, Send to Abe, Continue) takes its tap.
+        if touch.view is UIControl, gestureRecognizer !== pan { return false }
         if gestureRecognizer === pan { panStart = swipeTouch(at: touch.location(in: collectionView)) }
         return true
     }
@@ -1908,7 +1963,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let inCell = collectionView.convert(point, to: cell)
         var onPile = false
         if message.media.count > 1, !expandedStacks.contains(message.id), case .media(.item) = cell.part(at: inCell) { onPile = true }
-        let onMessage = message.kind == .message && message.delivery != .failed && !message.isCovered && cell.isOnMessage(at: inCell)
+        let onMessage = team == nil && message.kind == .message && message.delivery != .failed && !message.isCovered && cell.isOnMessage(at: inCell)
         return .init(onMessage: onMessage, onPile: onPile, at: indexPath)
     }
 
@@ -2329,11 +2384,12 @@ final class ConversationTitleButton: UIControl {
 
     /// - Parameter animated: the line under the name arrives or leaves in place (`Motion.content`;
     ///   Reduce Motion: a crossfade), as when the other person accepts while the user looks.
-    func show(_ summary: ChatSummary, animated: Bool = false) {
+    /// - Parameter helpLine: Plain Team's "Automatic answers" (design §2.1), always under its name.
+    func show(_ summary: ChatSummary, animated: Bool = false, helpLine: String? = nil) {
         avatar.show(summary)
         name.text = summary.title
         // A DM the other person has not accepted says so here, once: no banner, nothing to do.
-        let line = summary.isGroup ? MessagesWording.memberCount(summary.memberCount) : summary.isWaitingForAccept ? MessagesWording.hasNotAccepted : nil
+        let line = helpLine ?? (summary.isGroup ? MessagesWording.memberCount(summary.memberCount) : summary.isWaitingForAccept ? MessagesWording.hasNotAccepted : nil)
         if animated, (line == nil) != detail.isHidden, window != nil {
             if line != nil { detail.text = line }
             Motion.animate(Motion.content, crossfading: self) {

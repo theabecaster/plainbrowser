@@ -11,6 +11,9 @@ struct MessagesEngineConfiguration: Sendable {
     /// Plain Team's account on this server (`FixedChoices.plainTeam`): its `team` marks are kept
     /// and its `team_a` answers handed to the service. Nil: no account is Plain Team.
     var plainTeam: ID16?
+    /// Plain Team's account key as the app ships it (the trust anchor, design §6.2): its marks and
+    /// answers are kept, and anything is sealed to it, only while its pinned key is this one.
+    var plainTeamKey: Data?
     /// Tests point the engine at a local server; nil is the server's own host.
     var baseURL: URL?
     /// Where this server's files live (`Application Support/<storeName>`); nil keeps everything
@@ -568,7 +571,8 @@ actor MessagesEngine: MessagesBackend {
 
     func removeStoreFiles() {
         guard let directory = config.directory else { return }
-        for name in ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm", "Attachments"] {
+        // `PlainTeam`: the help chat's log on this phone (design §10.1) goes with the account.
+        for name in ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm", "Attachments", "PlainTeam"] {
             try? FileManager.default.removeItem(at: directory.appending(path: name))
         }
     }

@@ -89,6 +89,8 @@ public struct HelpArticle: Codable, Sendable, Equatable, Identifiable {
 
     public var id: String
     public var title: String
+    /// The title by language (the "which" question names two articles in the person's words).
+    public var titles: [String: String]
     public var keys: [String: [String]]
     /// A catalog id (`HelpPlace`), or nil.
     public var place: String?
@@ -101,6 +103,7 @@ public struct HelpArticle: Codable, Sendable, Equatable, Identifiable {
                 answer: [String: String], body: [String: String]) {
         self.id = id
         self.title = title
+        titles = ["en": title]
         self.keys = keys
         self.place = place
         self.kind = kind
@@ -109,12 +112,13 @@ public struct HelpArticle: Codable, Sendable, Equatable, Identifiable {
         self.body = body
     }
 
-    private enum CodingKeys: String, CodingKey { case id, title, keys, place, kind, since, answer, body }
+    private enum CodingKeys: String, CodingKey { case id, title, titles, keys, place, kind, since, answer, body }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         title = try c.decode(String.self, forKey: .title)
+        titles = try c.decodeIfPresent([String: String].self, forKey: .titles) ?? ["en": title]
         keys = try c.decodeIfPresent([String: [String]].self, forKey: .keys) ?? [:]
         let place = try c.decodeIfPresent(String.self, forKey: .place)
         self.place = place == "none" ? nil : place
@@ -123,6 +127,9 @@ public struct HelpArticle: Codable, Sendable, Equatable, Identifiable {
         answer = try c.decodeIfPresent([String: String].self, forKey: .answer) ?? [:]
         body = try c.decodeIfPresent([String: String].self, forKey: .body) ?? [:]
     }
+
+    /// The title in `lang` when written, else English.
+    public func title(in lang: String) -> String { titles[lang] ?? title }
 
     /// The reply shown, in `lang` when written, else English.
     public func answer(in lang: String) -> String { answer[lang] ?? answer["en"] ?? "" }
@@ -140,7 +147,7 @@ public enum HelpLine: String, Sendable, CaseIterable {
     public var fallback: String {
         switch self {
         case .safety:
-            "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line where you live. If someone in a chat is hurting you, open that chat's menu to Report or Block them."
+            "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line where you live. If someone in a chat is hurting you, tap their name at the top of the chat to Report or Block them."
         case .offTopic: "I only help with Plain. Anything there?"
         case .notSure: "Not sure. I can pass it to Abe."
         case .mightBe: "This might be it:"
@@ -149,7 +156,7 @@ public enum HelpLine: String, Sendable, CaseIterable {
         case .thanks: "Any time."
         case .hello: "Hi. What can I help with in Plain?"
         case .who: "I'm Plain's automatic help. I answer from Plain's help and can open things for you. Abe reads what you send him."
-        case .person: "No, I answer automatically. When you need a person, I'll pass it to Abe, and his replies show his name."
+        case .person: "I'm Plain's automatic help, not a person. When you need one, I'll pass it to Abe, and his replies show his name."
         case .rough: "Sorry it's been rough. What were you trying to do?"
         case .passOn: "Sure. Check this and tap Send to Abe."
         case .sent: "Sent. Abe reads these himself."

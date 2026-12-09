@@ -63,6 +63,15 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// Opening Run club plays people reading on (`playSeen`), for the frame strips. Leo's
         /// key change waits, so nothing reaches him and he reads nothing.
         case seen
+        /// Plain Team (docs/research/team-friend-design.md): the standard world with Plain Team's
+        /// chat, its welcome from Abe and a help log with every answer state: a place card, the
+        /// one-question form with two cards, a report card ready, a report sent, Abe's reply.
+        case team
+        /// Plain Team with cloud answers offered: the first question shows the consent card;
+        /// Continue answers from the "cloud" a moment later.
+        case teamAI = "team-ai"
+        /// Plain Team whose key is not the shipped one: plain text, no bylines, nothing sent.
+        case teamUntrusted = "team-untrusted"
     }
 
     public private(set) var me: ChatPerson
@@ -77,6 +86,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
     public private(set) var failure: ChatFailure?
 
     private var history: [UUID: [ChatMessage]] = [:]
+    /// Plain Team's help chat in the team scenarios.
+    @ObservationIgnored private var teamChat: TeamChat?
     /// Uploads and downloads in progress, by message.
     private var transfers: [UUID: Double] = [:]
     private var membership: [UUID: [ChatMember]] = [:]
@@ -118,6 +129,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if scenario == .pending { buildPending() }
         if scenario == .typing { buildTyping() }
         if scenario == .seen { buildSeen() }
+        if scenario == .team || scenario == .teamAI || scenario == .teamUntrusted { buildTeam(scenario) }
         loadPictures()
     }
 
@@ -744,6 +756,65 @@ extension MessagesFixtureModel {
         public static let previews = MessagesFixtureModel.id(111)
         /// The seen scenario's nine-person group.
         public static let trailCrew = MessagesFixtureModel.id(112)
+        /// The team scenarios' chat with Plain Team.
+        public static let plainTeam = MessagesFixtureModel.id(113)
+    }
+
+    public func team(in conversation: UUID) -> TeamChat? { conversation == Conversation.plainTeam ? teamChat : nil }
+
+    private func buildTeam(_ scenario: Scenario) {
+        let team = ChatPerson(id: Self.id(13), name: "Plain Team", handle: "plain.team")
+        let trusted = scenario != .teamUntrusted
+        func at(_ minutesAgo: Double) -> Date { now.addingTimeInterval(-minutesAgo * 60) }
+        var welcome = ChatMessage(
+            id: Self.id(1300), sender: team, isOwn: false,
+            text: "Hi, I'm Abe, I made Plain. Questions here get an automatic answer. If something's broken, tap Send to Abe and I'll read it myself.",
+            date: at(60 * 24)
+        )
+        if trusted { welcome.team = ChatTeamMark(byline: .abe, isLocal: false) }
+        var messages = [welcome]
+        var entries: [TeamEntry] = []
+        if scenario == .team {
+            entries = [
+                TeamEntry(date: at(40), role: .me, text: "can I save my card so I don't type it every time"),
+                TeamEntry(
+                    date: at(40), role: .assistant,
+                    text: "Yes, in Settings › AutoFill. A card stays on this iPhone and asks for Face ID, Touch ID or your passcode each time.",
+                    places: [HelpPlace.settingsAutofill.id]
+                ),
+                TeamEntry(date: at(30), role: .me, text: "make plain dark"),
+                TeamEntry(
+                    date: at(30), role: .assistant, text: "Plain's own colors, or websites?",
+                    places: [HelpPlace.settingsAppearance.id, HelpPlace.pageAppearance.id]
+                ),
+                TeamEntry(date: at(20), role: .me, text: "the page goes blank when I rotate my phone"),
+                TeamEntry(
+                    date: at(20), role: .assistant, text: "Sorry about that. I can pass it to Abe.",
+                    report: TeamReportDraft(id: "00000000-0000-4000-8000-000000001301", subject: "The page goes blank when I rotate my phone",
+                                            words: "the page goes blank when I rotate my phone")
+                ),
+                TeamEntry(date: at(10), role: .me, text: "tell Abe the share sheet is slow"),
+            ]
+            var sent = TeamEntry(
+                date: at(10), role: .assistant, text: "Sure. Check this and tap Send to Abe.",
+                report: TeamReportDraft(id: "00000000-0000-4000-8000-000000001302", subject: "Tell Abe the share sheet is slow",
+                                        words: "tell Abe the share sheet is slow")
+            )
+            sent.reportState = .sent
+            entries.append(sent)
+            entries.append(TeamEntry(date: at(9.5), role: .assistant, text: "Sent. Abe reads these himself."))
+            var reply = ChatMessage(id: Self.id(1301), sender: team, isOwn: false, text: "Thanks for this. I'm looking at it now.", date: at(2))
+            reply.team = ChatTeamMark(byline: .abe, isLocal: false)
+            messages.append(reply)
+        }
+        add(Conversation.plainTeam, title: team.name, people: [team], messages: messages, unread: scenario == .team ? 1 : 0)
+        if let index = conversations.firstIndex(where: { $0.id == Conversation.plainTeam }) { conversations[index].isHelpChat = true }
+        let transport = FixtureTeamTransport(trusted: trusted, provider: scenario == .teamAI ? "openai" : nil)
+        teamChat = TeamChat(
+            conversation: Conversation.plainTeam, transport: transport,
+            facts: TeamDeviceFacts(version: "1.0", build: 2612091530, ios: "27.2", device: "phone-large", lang: "en"),
+            logURL: nil, entries: entries, helpData: { TeamHelpResource.data() }
+        )
     }
 
     /// The previews scenario's links: public posts of every platform a card is built for.

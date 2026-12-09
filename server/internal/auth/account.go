@@ -63,7 +63,16 @@ func (s *Service) HandleAccountStatus(w http.ResponseWriter, r *http.Request) er
 			return nil
 		}
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": "active"})
+	// team_assist is Plain Team's kill switch (team.go); the app reads it
+	// when the help chat opens. team_ai_provider names the provider its
+	// consent card shows, only while team_assist is on.
+	out := map[string]any{"state": "active"}
+	assist, provider := TeamAssist(r.Context(), s.Pool)
+	out["team_assist"] = assist
+	if provider != "" {
+		out["team_ai_provider"] = provider
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
 	return nil
 }
 

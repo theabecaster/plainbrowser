@@ -21,13 +21,22 @@ extension MessagesService {
 
     /// Queues a typed body for Plain Team (`TeamBodies`); returns its client id. Only to the
     /// trusted account: a caller checks `plainTeamTrusted` first, and this checks again.
-    public func sendTeamBody(_ body: Data, conversationID: String) async throws -> String {
-        guard await plainTeamTrusted() else { throw MessagesError.notAllowed }
-        return try await backend.sendTeamBody(body, conversationID: conversationID)
+    /// `stillWanted` is asked after the trust check, right before the body is queued: a
+    /// withdrawal or a closed chat meanwhile sends nothing.
+    public func sendTeamBody(
+        _ body: Data, conversationID: String, clientID: String? = nil, stillWanted: @MainActor () -> Bool = { true }
+    ) async throws -> String {
+        guard await plainTeamTrusted(), stillWanted() else { throw MessagesError.notAllowed }
+        return try await backend.sendTeamBody(body, conversationID: conversationID, clientID: clientID)
     }
 
-    /// Of `clientIDs`, the ones the server has not taken yet.
-    public func pendingTeamSends(_ clientIDs: [String]) async -> Set<String> { await backend.pendingTeamSends(clientIDs) }
+    /// Whether `conversationID` is the DM with Plain Team: nothing typed goes there as a message.
+    public func isPlainTeamChat(_ conversationID: String) -> Bool {
+        conversations.first { $0.id == conversationID }.map { $0.kind == .dm && ($0.peer.map { isPlainTeam($0.id) } ?? false) } ?? false
+    }
+
+    /// Where each of `clientIDs` stands; an id this device does not know is missing.
+    public func teamSendStates(_ clientIDs: [String]) async -> [String: TeamSendState] { await backend.teamSendStates(clientIDs) }
 
     /// The cloud provider while the server lets cloud answers run (§8.6), else nil.
     public func teamAssistProvider() async -> String? { await backend.teamAssistProvider() }

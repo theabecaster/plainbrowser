@@ -15,6 +15,11 @@ type Incoming struct {
 	Row    api.Row
 	Header *proto.Header
 	Body   *proto.Body
+	Raw    []byte // the body's exact bytes (team mode reads its own kinds)
+	// commit records the envelope as taken: its replay record and the
+	// conversation's seq. Team mode calls it only after its handler's work
+	// is saved, so a handler that must run again sees the envelope again.
+	commit func()
 }
 
 // errSkip is a row the friend records as processed without acting on it
@@ -35,7 +40,25 @@ func (f *Friend) process(ctx context.Context, r api.Row) error {
 		if err != nil {
 			return err
 		}
+		if f.team != nil {
+			err := f.team.onEnvelope(ctx, f, in)
+			var later errRowLater
+			if errors.As(err, &later) {
+				return err // not taken: the row and the envelope come again
+			}
+			in.commit()
+			return err
+		}
+		in.commit()
 		f.onEnvelope(ctx, in)
+	case "team_greet":
+		if f.team != nil {
+			return f.team.onGreet(ctx, f, r.AccountID)
+		}
+	case "account_deleted":
+		if f.team != nil {
+			return f.team.onAccountDeleted(ctx, f, r.AccountID)
+		}
 	case "commit":
 		cs := f.conv(r.ConversationID)
 		if r.Seq <= cs.LastSeq {
@@ -51,6 +74,10 @@ func (f *Friend) process(ctx context.Context, r api.Row) error {
 			return err
 		}
 		cs.LastSeq = r.Seq
+		if f.team != nil {
+			f.team.onCommit(ctx, f, r.ConversationID)
+			return nil
+		}
 		f.onCommit(ctx, rowCommit{conv: r.ConversationID, commit: r.Commit})
 	case "device_list":
 		if r.List != nil {
@@ -59,7 +86,8 @@ func (f *Friend) process(ctx context.Context, r api.Row) error {
 			}
 		}
 	case "conversation_state":
-		if r.State == "request" && f.cfg.Review == nil { // review mode never accepts a request
+		// Review and team mode never accept a request.
+		if r.State == "request" && f.cfg.Review == nil && f.team == nil {
 			f.accept(ctx, r.ConversationID)
 		}
 	}
@@ -149,9 +177,15 @@ func (f *Friend) open(ctx context.Context, r api.Row) (*Incoming, error) {
 	if body.T == "group_meta" && !bytes.Equal(body.Commit, h.MembershipHash) {
 		return nil, skip("malformed: group_meta names another commit")
 	}
-	f.st.Replay[rk] = int64(now)
-	cs.LastSeq = r.Seq
-	return &Incoming{Row: r, Header: h, Body: body}, nil
+	seq := r.Seq
+	commit := func() {
+		f.st.Replay[rk] = int64(now)
+		f.st.touchReplay(rk)
+		if c := f.conv(h.ConversationID); seq > c.LastSeq {
+			c.LastSeq = seq
+		}
+	}
+	return &Incoming{Row: r, Header: h, Body: body, Raw: o.Body, commit: commit}, nil
 }
 
 // pruneReplay drops replay records past 61 days (protocol §11).
@@ -160,6 +194,7 @@ func (f *Friend) pruneReplay() {
 	for k, at := range f.st.Replay {
 		if at < cut {
 			delete(f.st.Replay, k)
+			f.st.touchReplay(k)
 		}
 	}
 }

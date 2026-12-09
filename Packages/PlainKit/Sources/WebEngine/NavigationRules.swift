@@ -144,12 +144,15 @@ nonisolated enum NavigationRules {
     /// and anything else WebKit renders show inline. Subframes download only on an explicit
     /// attachment, so an ad iframe can't drop a file by serving an odd type. A pass downloads so
     /// it goes through the page's own session (cookies, a POST's answer); the download offers it
-    /// to Wallet when it ends (`DownloadCoordinator`), and the page stays where it was.
+    /// to Wallet when it ends (`DownloadCoordinator`), and the page stays where it was. A calendar
+    /// file, contact card or 3D model (`isSystemFile`) does the same for its system sheet, even as
+    /// `text/plain` that WebKit would show as text.
     static func responseDecision(
-        isMainFrame: Bool, canShowMIMEType: Bool, contentDisposition: String?, isWalletPass: Bool = false
+        isMainFrame: Bool, canShowMIMEType: Bool, contentDisposition: String?, isWalletPass: Bool = false,
+        isSystemFile: Bool = false
     ) -> ResponseDecision {
         if isAttachment(contentDisposition: contentDisposition) { return .download }
-        if isMainFrame, isWalletPass { return .download }
+        if isMainFrame, isWalletPass || isSystemFile { return .download }
         if canShowMIMEType { return .allow }
         return isMainFrame ? .download : .cancel
     }

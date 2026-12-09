@@ -49,7 +49,7 @@ re-checked against the code by a second set of auditors. Section 13 lists what w
 | 5 | Link tracking parameters | Safari, Brave, Firefox, DDG | small | No stripping of `utm_`, `fbclid`, `gclid`; no clean copy. |
 | 6 | Inline completion in the address field | Safari, Chrome, Firefox, Edge, Brave | medium | Deferred, not rejected (`docs/decisions.md:2093-2095`). |
 | 7 | Default page zoom for all sites | Safari, Chrome Android, Samsung, Edge | small | Per site only; falls back to 100% (`WebEngine/WebViewPool.swift:1280-1300`). |
-| 8 | Calendar, contact and AR files | Safari, Chrome | small each | `.ics`, `.vcf` and `.usdz` land in Downloads and open in Quick Look. No Calendar, Contacts or AR hand-off. Wallet passes are done. |
+| 8 | Calendar, contact and AR files | Safari, Chrome | small each | Done (2026-12-09, web-content-fixes): Add to Calendar, New Contact and AR Quick Look sheets (docs/decisions.md, "Calendar, contact and AR files"). |
 | 9 | Phone numbers and addresses are not tappable | Safari | one line | Done (2026-12-09, web-content-fixes): phone numbers, addresses, dates and flights (docs/decisions.md, "Phone numbers and addresses in pages"). |
 | 10 | Image long-press menu | Safari, Chrome | small | Done where public API allows (2026-12-09, web-content-fixes): a lone picture gets WebKit's menu (Share, Save to Photos, Copy, Copy Subject, Look Up); a linked picture adds Copy Subject and Look Up when found. Open Image in New Tab needs private API (docs/decisions.md, "The image menu"). |
 | 11 | Silent popup blocking | Chrome, Firefox, Edge | medium | No notice and no per-site allow (`WebEngine/WebViewPool.swift:388`, `:1928-1931`). |

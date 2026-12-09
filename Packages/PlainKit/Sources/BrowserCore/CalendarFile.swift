@@ -1,0 +1,356 @@
+import Foundation
+
+/// One event from a calendar file (`.ics`, RFC 5545) a page sent, for the system's Add to Calendar
+/// sheet (docs/decisions.md, "Calendar, contact and AR files"). Plain fills the sheet with it; the
+/// person checks it and taps Add, or Cancel. Nothing is added without that tap.
+public struct CalendarEventDraft: Sendable, Equatable {
+    public enum Frequency: Int, Sendable, Equatable {
+        // EventKit's `EKRecurrenceFrequency` values.
+        case daily = 0, weekly, monthly, yearly
+    }
+
+    public enum RecurrenceEnd: Sendable, Equatable {
+        case count(Int)
+        case until(Date)
+    }
+
+    public struct Recurrence: Sendable, Equatable {
+        public var frequency: Frequency
+        public var interval: Int
+        public var end: RecurrenceEnd?
+        /// Weekly only: EventKit's `EKWeekday` values (1 Sunday ... 7 Saturday), in the file's order.
+        public var weekdays: [Int]
+    }
+
+    public var title: String
+    public var start: Date
+    /// For an all-day event, the last moment of its last day (EventKit's inclusive end).
+    public var end: Date
+    public var isAllDay: Bool
+    /// The zone the times were written in; nil for an all-day or a floating event (the device's).
+    public var timeZone: TimeZone?
+    public var location: String?
+    public var notes: String?
+    public var url: URL?
+    public var recurrence: Recurrence?
+    /// Alerts, in seconds from the start (negative: before it).
+    public var alarmOffsets: [TimeInterval]
+}
+
+/// Reads a calendar file into one `CalendarEventDraft`. Pure and Foundation-only, so it tests on
+/// the Mac; the engine runs it off the main thread.
+///
+/// Nil for anything the sheet could not show faithfully, so the file goes to Downloads whole
+/// instead of being added wrong: no event or more than one, a cancellation, a repeat EventKit's
+/// simple rules can't say (exceptions, extra dates, "the second Tuesday"), a time zone Plain can't
+/// name. Downloads opens it in Quick Look, which shows every event.
+public enum CalendarFile {
+    public static func event(from data: Data) -> CalendarEventDraft? {
+        guard data.count <= FixedChoices.calendarFileMaxBytes, var text = decode(data) else { return nil }
+        if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
+        let lines = unfold(text)
+        guard lines.first.map({ $0.uppercased() == "BEGIN:VCALENDAR" }) == true else { return nil }
+
+        var stack: [String] = []
+        var events = 0
+        var event: [Property] = []
+        var alarms: [[Property]] = []
+        for line in lines {
+            guard let property = Property(line: line) else { continue }
+            switch property.name {
+            case "BEGIN":
+                let component = property.value.uppercased()
+                stack.append(component)
+                if component == "VEVENT" { events += 1 }
+                if component == "VALARM", stack.dropLast().last == "VEVENT" { alarms.append([]) }
+            case "END":
+                _ = stack.popLast()
+            default:
+                if stack.count == 1, stack.last == "VCALENDAR", property.name == "METHOD",
+                   property.value.uppercased() == "CANCEL" { return nil }
+                guard stack.last == "VEVENT" || (stack.last == "VALARM" && stack.dropLast().last == "VEVENT") else { continue }
+                if stack.last == "VEVENT" { event.append(property) } else { alarms[alarms.count - 1].append(property) }
+            }
+        }
+        guard events == 1 else { return nil }
+        return draft(from: event, alarms: alarms)
+    }
+
+    // MARK: Building the draft
+
+    private static func draft(from properties: [Property], alarms: [[Property]]) -> CalendarEventDraft? {
+        func first(_ name: String) -> Property? { properties.first { $0.name == name } }
+        // Exceptions and extra dates can't be given to a new event; a cancelled one is no event.
+        if first("EXDATE") != nil || first("RDATE") != nil || first("RECURRENCE-ID") != nil { return nil }
+        if first("STATUS")?.value.uppercased() == "CANCELLED" { return nil }
+        guard let startProperty = first("DTSTART"), let start = moment(startProperty) else { return nil }
+        let isAllDay = start.isDate
+        var end: Date
+        if let endProperty = first("DTEND") {
+            guard let value = moment(endProperty), value.isDate == isAllDay else { return nil }
+            end = value.date
+        } else if let duration = first("DURATION") {
+            guard let seconds = Self.duration(duration.value) else { return nil }
+            end = start.date.addingTimeInterval(seconds)
+        } else {
+            // RFC 5545: a date lasts the day; a time, no time.
+            end = isAllDay ? start.date.addingTimeInterval(24 * 3600) : start.date
+        }
+        if end < start.date { end = start.date }
+        // EventKit's all-day end is the last day itself: one second before the file's
+        // exclusive end, never before the start.
+        if isAllDay { end = max(start.date, end.addingTimeInterval(-1)) }
+
+        var recurrence: CalendarEventDraft.Recurrence?
+        if let rule = first("RRULE") {
+            guard let parsed = Self.recurrence(rule.value, zone: start.zone) else { return nil }
+            recurrence = parsed
+        }
+        var offsets: [TimeInterval] = []
+        for alarm in alarms {
+            guard let trigger = alarm.first(where: { $0.name == "TRIGGER" }) else { continue }
+            if trigger.parameters["VALUE"]?.uppercased() == "DATE-TIME" {
+                if let when = moment(trigger) { offsets.append(when.date.timeIntervalSince(start.date)) }
+            } else if let seconds = Self.duration(trigger.value) {
+                let fromEnd = trigger.parameters["RELATED"]?.uppercased() == "END"
+                offsets.append(fromEnd ? seconds + end.timeIntervalSince(start.date) : seconds)
+            }
+        }
+
+        let url = first("URL").flatMap { URL(string: $0.value.trimmingCharacters(in: .whitespaces)) }
+            .flatMap { ["http", "https"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil }
+        return CalendarEventDraft(
+            title: first("SUMMARY").map { unescape($0.value) } ?? "",
+            start: start.date, end: end, isAllDay: isAllDay,
+            // A UTC time shows in the device's zone, as Calendar shows an invitation.
+            timeZone: isAllDay || start.isUTC ? nil : start.zone,
+            location: first("LOCATION").map { unescape($0.value) }.flatMap { $0.isEmpty ? nil : $0 },
+            notes: first("DESCRIPTION").map { unescape($0.value) }.flatMap { $0.isEmpty ? nil : $0 },
+            url: url, recurrence: recurrence, alarmOffsets: offsets
+        )
+    }
+
+    /// A date or a date-time, and the zone it was written in: UTC for a time ending in `Z`, the
+    /// `TZID`'s zone, or nil for a floating time or a whole day (the device's zone).
+    private struct Moment {
+        var date: Date
+        var isDate: Bool
+        var zone: TimeZone?
+        /// Written in UTC (`Z`): a moment, shown in the device's own zone.
+        var isUTC = false
+    }
+
+    private static func moment(_ property: Property) -> Moment? {
+        let value = property.value.trimmingCharacters(in: .whitespaces)
+        let isDate = property.parameters["VALUE"]?.uppercased() == "DATE" || (value.count == 8 && !value.contains("T"))
+        if isDate {
+            guard let parts = digits(value, [4, 2, 2]) else { return nil }
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = .current
+            let date = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+            return date.map { Moment(date: $0, isDate: true, zone: nil) }
+        }
+        let utc = value.hasSuffix("Z") || value.hasSuffix("z")
+        let bare = utc ? String(value.dropLast()) : value
+        let pieces = bare.split(separator: "T", maxSplits: 1).map(String.init)
+        guard pieces.count == 2, let day = digits(pieces[0], [4, 2, 2]), let time = digits(pieces[1], [2, 2, 2]) else { return nil }
+        var zone: TimeZone?
+        if utc {
+            zone = TimeZone(identifier: "UTC")
+        } else if let id = property.parameters["TZID"] {
+            guard let named = timeZone(named: id) else { return nil }
+            zone = named
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone ?? .current
+        let components = DateComponents(year: day[0], month: day[1], day: day[2], hour: time[0], minute: time[1], second: time[2])
+        guard let date = calendar.date(from: components) else { return nil }
+        return Moment(date: date, isDate: false, zone: zone, isUTC: utc)
+    }
+
+    /// `America/New_York`; Mozilla's `/mozilla.org/20050126_1/America/New_York`; or one of the
+    /// Windows names Outlook writes for the zones most files use.
+    static func timeZone(named raw: String) -> TimeZone? {
+        let name = raw.trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
+        if let zone = TimeZone(identifier: name) { return zone }
+        let parts = name.split(separator: "/")
+        if parts.count > 2, let zone = TimeZone(identifier: parts.suffix(2).joined(separator: "/")) { return zone }
+        return windowsZones[name.lowercased()].flatMap(TimeZone.init(identifier:))
+    }
+
+    /// Outlook's names (Windows' zone ids) for the most used zones, from the Unicode CLDR's
+    /// windowsZones.xml (the "001" territory of each).
+    private static let windowsZones: [String: String] = [
+        "eastern standard time": "America/New_York", "central standard time": "America/Chicago",
+        "mountain standard time": "America/Denver", "us mountain standard time": "America/Phoenix",
+        "pacific standard time": "America/Los_Angeles", "alaskan standard time": "America/Anchorage",
+        "hawaiian standard time": "Pacific/Honolulu", "atlantic standard time": "America/Halifax",
+        "gmt standard time": "Europe/London", "greenwich standard time": "Atlantic/Reykjavik",
+        "w. europe standard time": "Europe/Berlin", "central europe standard time": "Europe/Budapest",
+        "central european standard time": "Europe/Warsaw", "romance standard time": "Europe/Paris",
+        "e. europe standard time": "Europe/Chisinau", "fle standard time": "Europe/Kiev",
+        "russian standard time": "Europe/Moscow", "india standard time": "Asia/Calcutta",
+        "china standard time": "Asia/Shanghai", "tokyo standard time": "Asia/Tokyo",
+        "korea standard time": "Asia/Seoul", "singapore standard time": "Asia/Singapore",
+        "aus eastern standard time": "Australia/Sydney", "new zealand standard time": "Pacific/Auckland",
+        "e. south america standard time": "America/Sao_Paulo", "utc": "UTC",
+    ]
+
+    /// `P1DT2H`, `-PT15M`, `P2W`: seconds, or nil.
+    static func duration(_ raw: String) -> TimeInterval? {
+        var text = Substring(raw.trimmingCharacters(in: .whitespaces).uppercased())
+        var sign = 1.0
+        if text.first == "-" { sign = -1; text = text.dropFirst() } else if text.first == "+" { text = text.dropFirst() }
+        guard text.first == "P" else { return nil }
+        text = text.dropFirst()
+        var total = 0.0
+        var number = ""
+        var inTime = false
+        var any = false
+        for character in text {
+            if character.isNumber {
+                number.append(character)
+                continue
+            }
+            if character == "T" {
+                guard number.isEmpty else { return nil }
+                inTime = true
+                continue
+            }
+            guard let value = Double(number) else { return nil }
+            number = ""
+            any = true
+            switch (character, inTime) {
+            case ("W", false): total += value * 7 * 86_400
+            case ("D", false): total += value * 86_400
+            case ("H", true): total += value * 3_600
+            case ("M", true): total += value * 60
+            case ("S", true): total += value
+            default: return nil
+            }
+        }
+        guard any, number.isEmpty else { return nil }
+        return sign * total
+    }
+
+    /// `FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,TH;UNTIL=...`: only what EventKit's simple rules say the
+    /// same way. Any other part (a numbered weekday, a month day, a set position) gives nil.
+    static func recurrence(_ raw: String, zone: TimeZone?) -> CalendarEventDraft.Recurrence? {
+        var parts: [String: String] = [:]
+        for piece in raw.split(separator: ";") {
+            let pair = piece.split(separator: "=", maxSplits: 1).map(String.init)
+            guard pair.count == 2 else { return nil }
+            parts[pair[0].uppercased()] = pair[1]
+        }
+        let frequencies: [String: CalendarEventDraft.Frequency] = ["DAILY": .daily, "WEEKLY": .weekly, "MONTHLY": .monthly, "YEARLY": .yearly]
+        guard let frequency = parts.removeValue(forKey: "FREQ").flatMap({ frequencies[$0.uppercased()] }) else { return nil }
+        var rule = CalendarEventDraft.Recurrence(frequency: frequency, interval: 1, end: nil, weekdays: [])
+        if let interval = parts.removeValue(forKey: "INTERVAL") {
+            guard let value = Int(interval), value > 0 else { return nil }
+            rule.interval = value
+        }
+        if let count = parts.removeValue(forKey: "COUNT") {
+            guard let value = Int(count), value > 0 else { return nil }
+            rule.end = .count(value)
+        }
+        if let until = parts.removeValue(forKey: "UNTIL") {
+            let property = Property(name: "UNTIL", parameters: zone.map { ["TZID": $0.identifier] } ?? [:], value: until)
+            guard rule.end == nil, let moment = moment(property) else { return nil }
+            rule.end = .until(moment.date)
+        }
+        if let days = parts.removeValue(forKey: "BYDAY") {
+            let names = ["SU": 1, "MO": 2, "TU": 3, "WE": 4, "TH": 5, "FR": 6, "SA": 7]
+            guard frequency == .weekly else { return nil }
+            for day in days.split(separator: ",") {
+                guard let value = names[day.uppercased()] else { return nil }
+                rule.weekdays.append(value)
+            }
+        }
+        // The week's first day changes nothing EventKit shows for these rules.
+        parts.removeValue(forKey: "WKST")
+        return parts.isEmpty ? rule : nil
+    }
+
+    // MARK: Text
+
+    private static func decode(_ data: Data) -> String? {
+        String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
+    }
+
+    /// Lines with their folds joined (RFC 5545 3.1: a line break then a space or a tab continues).
+    static func unfold(_ text: String) -> [String] {
+        var lines: [String] = []
+        for raw in text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").split(separator: "\n", omittingEmptySubsequences: false) {
+            if let first = raw.first, first == " " || first == "\t", !lines.isEmpty {
+                lines[lines.count - 1] += raw.dropFirst()
+            } else if !raw.isEmpty {
+                lines.append(String(raw))
+            }
+        }
+        return lines
+    }
+
+    /// TEXT values: `\n`, `\,`, `\;`, `\\`.
+    static func unescape(_ value: String) -> String {
+        var result = ""
+        var escaped = false
+        for character in value {
+            if escaped {
+                result.append(character == "n" || character == "N" ? "\n" : character)
+                escaped = false
+            } else if character == "\\" {
+                escaped = true
+            } else {
+                result.append(character)
+            }
+        }
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// `20261210` with widths `[4, 2, 2]`: the numbers, or nil when the text isn't exactly that.
+    private static func digits(_ text: String, _ widths: [Int]) -> [Int]? {
+        guard text.count == widths.reduce(0, +), text.allSatisfy(\.isASCII), text.allSatisfy(\.isNumber) else { return nil }
+        var index = text.startIndex
+        return widths.map { width in
+            let next = text.index(index, offsetBy: width)
+            defer { index = next }
+            return Int(text[index..<next]) ?? 0
+        }
+    }
+
+    /// `NAME;PARAM=value;PARAM="v:v":value`.
+    struct Property {
+        var name: String
+        var parameters: [String: String]
+        var value: String
+
+        init(name: String, parameters: [String: String], value: String) {
+            self.name = name
+            self.parameters = parameters
+            self.value = value
+        }
+
+        init?(line: String) {
+            var quoted = false
+            var colon: String.Index?
+            for index in line.indices {
+                if line[index] == "\"" { quoted.toggle() }
+                if line[index] == ":" && !quoted {
+                    colon = index
+                    break
+                }
+            }
+            guard let colon else { return nil }
+            let head = line[..<colon].split(separator: ";", omittingEmptySubsequences: true)
+            guard let name = head.first, !name.isEmpty else { return nil }
+            self.name = name.uppercased()
+            var parameters: [String: String] = [:]
+            for parameter in head.dropFirst() {
+                let pair = parameter.split(separator: "=", maxSplits: 1).map(String.init)
+                if pair.count == 2 { parameters[pair[0].uppercased()] = pair[1].trimmingCharacters(in: CharacterSet(charactersIn: "\"")) }
+            }
+            self.parameters = parameters
+            value = String(line[line.index(after: colon)...])
+        }
+    }
+}

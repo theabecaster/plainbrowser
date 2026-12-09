@@ -13448,3 +13448,40 @@ under docs/ui-reference.md's menu rules (feature-gap audit, section 3, row 10).
   runs no analysis. WebKit leaves Look Up untitled when it found nothing (the simulator does), so
   only titled, visible ones count. No second Share (the link's Share is the one people expect),
   and no Open Image in New Tab: the linked picture's menu already has eight items.
+
+## Calendar, contact and AR files (2026-12-09, web-content-fixes)
+
+Owner: `.ics` opens Add to Calendar, `.vcf` the new-contact sheet, `.usdz` AR Quick Look, the way
+Wallet passes go to Wallet; the person confirms in the system sheet; no permission prompt beyond
+what the sheet needs (feature-gap audit, section 3, row 8).
+
+- **The same path as Wallet passes:** a main-frame response that is one of these files downloads
+  (`NavigationRules.responseDecision`, `SystemFileRules`), detected by its type or, under a generic
+  type (`application/octet-stream`, `text/plain`), by its file name. Its Downloads row is dropped
+  while it is read; the file is read off the main thread (`SystemFileReader`, signpost
+  `systemFile.read`), and only the sheet runs on the main thread. A tab opened only for the file
+  closes after the sheet, as for a pass.
+- **Calendar:** one event per file (`CalendarFile`, BrowserCore): title, start and end, all-day,
+  time zone (IANA, Windows and Outlook names), place, notes, link, alarms and a simple repeat
+  rule. The sheet is EventKitUI's `EKEventEditViewController`, which since iOS 17 runs out of
+  process and needs no calendar access, so there is no prompt; the event is added only when the
+  person taps Add. A file Plain can't show faithfully (two or more events, a cancellation,
+  exceptions or extra dates, an unknown time zone, a repeat rule the sheet can't hold) is saved as
+  a normal download: never an event that is wrong.
+- **Contact:** one card per file, read by `CNContactVCardSerialization`; the sheet is
+  `CNContactViewController(forNewContact:)`, which adds nothing until Done. Two or more cards are
+  saved as a download.
+- **3D model:** `.usdz` and `.reality` (a zip whose first entry is a USD file) open in Quick Look,
+  which shows the model and, on a device with AR, the AR view. The file stays until the sheet
+  closes, then is deleted.
+- **Not linked at launch:** EventKit, EventKitUI, Contacts and ContactsUI are opened only when a
+  file arrives (`CalendarKit`, `ContactsKit`, `dlopen` and the Objective-C runtime, as PassKit is),
+  so launch pays nothing; `scripts/check.sh` blocks importing them. Quick Look is already linked.
+- **Limits:** `FixedChoices.calendarFileMaxBytes` (1 MB), `contactFileMaxBytes` (5 MB),
+  `arModelMaxBytes` (200 MB). Past a limit, or when the sheet can't show, the file is saved as a
+  normal download.
+- **Testing:** detection, the reader, the calendar parser and every fallback are unit-tested; the
+  UI tests open the real Add to Calendar sheet, the real new-contact sheet and Quick Look with a
+  real model in the simulator (`WebContentTests`). The simulator's Quick Look shows the model's
+  file card, not the 3D view; the 3D and AR views are checked on a device.
+- **Signposts:** `systemFile.load` (the frameworks), `systemFile.read`, `systemFile.show`.

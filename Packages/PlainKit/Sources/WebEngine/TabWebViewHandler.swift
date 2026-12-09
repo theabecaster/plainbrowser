@@ -129,14 +129,12 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void
     ) {
         let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
-        let isWalletPass = WalletPassRules.isPass(
-            mimeType: response.response.mimeType,
-            filename: WalletPassRules.filename(fromContentDisposition: disposition),
-            url: response.response.url
-        )
+        let filename = WalletPassRules.filename(fromContentDisposition: disposition)
+        let isWalletPass = WalletPassRules.isPass(mimeType: response.response.mimeType, filename: filename, url: response.response.url)
+        let isSystemFile = SystemFileRules.kind(mimeType: response.response.mimeType, filename: filename, url: response.response.url) != nil
         let decision = NavigationRules.responseDecision(
             isMainFrame: response.isForMainFrame, canShowMIMEType: response.canShowMIMEType,
-            contentDisposition: disposition, isWalletPass: isWalletPass
+            contentDisposition: disposition, isWalletPass: isWalletPass, isSystemFile: isSystemFile
         )
         if response.isForMainFrame, let tab, let pool, let slot = pool.slot(for: tab) {
             // A post of a platform with an official embed: Post View in place of the page. Only

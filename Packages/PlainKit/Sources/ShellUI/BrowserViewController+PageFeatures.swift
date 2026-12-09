@@ -271,8 +271,8 @@ extension BrowserViewController {
     public func downloadDidStart(_ download: Download) {
         Task { [weak download] in
             try? await Task.sleep(for: FixedChoices.hapticDownloadStartDelay)
-            // A Wallet pass answers with its sheet instead.
-            if download?.state == .inProgress, download?.isWalletPass == false { Haptic.tap.play() }
+            // A Wallet pass, a calendar file, a card or a model answers with its sheet instead.
+            if download?.state == .inProgress, download?.isWalletPass == false, download?.systemFile == nil { Haptic.tap.play() }
         }
     }
 
@@ -300,7 +300,7 @@ extension BrowserViewController {
             showToastWhenFree { [weak self] in
                 self?.tabsUI.toast.show(name: name, outcome: "didn't download", button: "Show", haptic: .failed) { [weak self] in self?.showDownloads() }
             }
-        case .inProgress, .cancelled, .inWallet:
+        case .inProgress, .cancelled, .inWallet, .handedOff:
             break
         }
     }

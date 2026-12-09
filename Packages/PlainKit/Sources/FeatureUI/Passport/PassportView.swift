@@ -297,15 +297,13 @@ struct PassportHomeView: View {
                 .confirmationDialog(home.signOutMessage(device: deviceName), isPresented: $confirmsSignOut, titleVisibility: .visible) {
                     Button("Sign Out", role: .destructive) { Task { await home.signOut() } }
                 }
-            }
-            .paperRows()
-            .disabled(home.leaving != nil)
-
-            // Delete Account (owner, 2026-12-09: "more elegant… a text-only button… the text can be
-            // red"): quiet red words, last on the screen and apart from Sign Out, centered under
-            // the cards, as the card at the top is. Never in a menu: App Store 5.1.1(v) asks for it
-            // in the app, where people look for it. The steps after the tap are unchanged.
-            Section {
+            } footer: {
+                // Delete Account (owner, 2026-12-09: "more elegant… a text-only button… the text
+                // can be red"): quiet red words, last on the screen and apart from Sign Out,
+                // centered under the cards, as the card at the top is. Never in a menu: App Store
+                // 5.1.1(v) asks for it in the app, where people look for it. In the footer, not a
+                // row: a row's button takes taps across the row's whole width; here only the words
+                // and their margin do.
                 VStack(spacing: Spacing.xs) {
                     Button { confirmsDelete = true } label: {
                         Text("Delete Account")
@@ -332,12 +330,11 @@ struct PassportHomeView: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                // Apart from Sign Out: the gap between the sections and a margin more, so a tap
-                // meant for Sign Out never lands here.
-                .listRowInsets(EdgeInsets(top: Spacing.xl, leading: Spacing.l, bottom: Spacing.xl, trailing: Spacing.l))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
+                // Apart from Sign Out, so a tap meant for it never lands here.
+                .padding(.top, Spacing.xl * 2)
+                .padding(.bottom, Spacing.l)
             }
+            .paperRows()
             .disabled(home.leaving != nil)
         }
         .tint(Style.ink)

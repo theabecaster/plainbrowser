@@ -14336,10 +14336,11 @@ better style; don't change the rest of the buttons."
   and read as a note, not a button; centered they read as the screen's closing action. The
   screen's own objects (the card, the scan row) are centered, and the banned Passport's Delete
   Account is already centered red words.
-- **Apart, so it is never hit by mistake:** the gap between sections plus 24 pt above the words
+- **Apart, so it is never hit by mistake:** 48 pt under Sign Out's card, in that section's footer
   (at least 24 pt between Sign Out's row and the target, checked by `PassportDeleteAccountTests`),
   and a target of the words plus 16 pt each side, at least 44 pt tall, never the full width, so a
-  tap beside it does nothing. A press dims the words on `Motion.quick`, as the sheet header's
+  tap beside it does nothing. Not a row of its own: a List row's button takes taps across the
+  whole row (the first try measured a 343 pt target on the SE), a footer's only its own frame. A press dims the words on `Motion.quick`, as the sheet header's
   controls do.
 - **Still findable:** never in a menu or behind a disclosure; App Store 5.1.1(v) asks for account
   deletion in the app. It is one scroll below Sign Out wherever Sign Out is.

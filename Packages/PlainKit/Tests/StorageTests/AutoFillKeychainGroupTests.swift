@@ -37,6 +37,18 @@ final class FakeKeychain: Sendable {
         var calls: [String] = []
         /// The person says no to Face ID.
         var denyAsk = false
+        /// Writes (add, update, delete) since `arm()`; the one at `faultAt` fails, and every one
+        /// from `crashAt` on fails (the process died there; what follows never reaches the Keychain).
+        var writes = 0
+        var faultAt: Int?
+        var crashAt: Int?
+
+        mutating func write() -> OSStatus? {
+            defer { writes += 1 }
+            if writes == faultAt { return errSecIO }
+            if let crashAt, writes >= crashAt { return errSecIO }
+            return nil
+        }
     }
 
     let state = Mutex(State())
@@ -95,6 +107,7 @@ final class FakeKeychain: Sendable {
         func add(_ attributes: [CFString: Any]) -> OSStatus {
             keychain.state.withLock { state in
                 state.calls.append("add")
+                if let fault = state.write() { return fault }
                 guard let service = attributes[kSecAttrService] as? String, let account = attributes[kSecAttrAccount] as? String,
                       let data = attributes[kSecValueData] as? Data
                 else { return errSecParam }
@@ -120,6 +133,7 @@ final class FakeKeychain: Sendable {
         func update(_ query: [CFString: Any], _ changes: [CFString: Any]) -> OSStatus {
             keychain.state.withLock { state in
                 state.calls.append("update")
+                if let fault = state.write() { return fault }
                 let found = state.items.indices.filter { matches(state.items[$0], query) }
                 guard !found.isEmpty else { return errSecItemNotFound }
                 for index in found {
@@ -135,6 +149,7 @@ final class FakeKeychain: Sendable {
         func delete(_ query: [CFString: Any]) -> OSStatus {
             keychain.state.withLock { state in
                 state.calls.append("delete")
+                if let fault = state.write() { return fault }
                 if let fail = state.failDelete, state.failDeleteGroup == nil || state.failDeleteGroup == query[kSecAttrAccessGroup] as? String {
                     return fail
                 }
@@ -416,15 +431,18 @@ struct AutoFillKeychainGroupTests {
         }
         var renamed = card
         renamed.holderName = "A. Lovelace"
-        try await store.save(renamed)
+        // The save fails; the old summary stays in front of the new number.
+        await #expect(throws: AutoFillStoreError.keychain(errSecIO)) { try await store.save(renamed) }
         keychain.set { $0.failAdd = nil }
-        #expect(try await store.cards() == [renamed.summary])
+        #expect(try await store.cards() == [card.summary])
         #expect(keychain.items.contains { $0.account == KeychainAutoFillStore.replacing(card.id.uuidString) })
         // The fill reads it with one ask and puts it back under the card's account.
         #expect(try await store.card(card.id, reason: "Fill") == renamed)
         #expect(keychain.asks == 1)
         #expect(keychain.items.filter { $0.service == AutoFillKeychainItem.card.service }.map(\.account) == [card.id.uuidString])
         #expect(try await store.card(card.id, reason: "Fill") == renamed)
+        // The fill rewrote the summary to match the number.
+        #expect(try await store.cards() == [renamed.summary])
         // Deleting removes every item of the card.
         try await store.deleteCard(card.id)
         #expect(keychain.items.isEmpty)
@@ -439,7 +457,7 @@ struct AutoFillKeychainGroupTests {
         }
         var renamed = card
         renamed.holderName = "A. Lovelace"
-        try await store.save(renamed)
+        await #expect(throws: AutoFillStoreError.keychain(errSecIO)) { try await store.save(renamed) }
         keychain.set { $0.failAdd = nil }
         #expect(keychain.items.filter { $0.service == AutoFillKeychainItem.card.service }.map(\.account) == [KeychainAutoFillStore.replacing(card.id.uuidString)])
         return renamed
@@ -491,6 +509,143 @@ struct AutoFillKeychainGroupTests {
         keychain.set { $0.denyAsk = true }
         await #expect(throws: AutoFillStoreError.cancelled) { try await store().card(card.id, reason: "Fill") }
         #expect(keychain.items == before)
+    }
+
+    // MARK: The summary is the card's existence: every write cut short at every step
+
+    enum Fault: CaseIterable { case one, crash }
+
+    /// Runs `operation` once clean to count its writes, then once per write index and fault kind
+    /// on a fresh Keychain set up by `setup`, and hands `check` the store after a relaunch (a new
+    /// store, no faults) with whether the operation reported success.
+    func everyCutShort(
+        setup: (KeychainAutoFillStore, KeychainAutoFillStore) async throws -> Void,
+        operation: (KeychainAutoFillStore) async throws -> Void,
+        check: (KeychainAutoFillStore, FakeKeychain, Bool, String) async throws -> Void
+    ) async throws {
+        func make(_ keychain: FakeKeychain, appGroup: String?) -> KeychainAutoFillStore {
+            KeychainAutoFillStore(asks: true, keychain: keychain.process(Self.appGroups), appGroup: appGroup, hasPasscode: { true })
+        }
+        let clean = FakeKeychain()
+        try await setup(make(clean, appGroup: Self.app), make(clean, appGroup: nil))
+        clean.set { $0.writes = 0 }
+        try await operation(make(clean, appGroup: Self.app))
+        let count = clean.state.withLock { $0.writes }
+        #expect(count > 0)
+        for index in 0..<count {
+            for fault in Fault.allCases {
+                let keychain = FakeKeychain()
+                try await setup(make(keychain, appGroup: Self.app), make(keychain, appGroup: nil))
+                keychain.set { state in
+                    state.writes = 0
+                    if fault == .one { state.faultAt = index } else { state.crashAt = index }
+                }
+                let succeeded = (try? await operation(make(keychain, appGroup: Self.app))) != nil
+                keychain.set { state in
+                    state.faultAt = nil
+                    state.crashAt = nil
+                }
+                try await check(make(keychain, appGroup: Self.app), keychain, succeeded, "\(fault) at write \(index)")
+            }
+        }
+    }
+
+    /// After the relaunch and one listing: every listed card fills, and its summary then matches
+    /// its number; no number in the app's group is left without a summary. Returns what each
+    /// listed card filled with.
+    func invariant(_ store: KeychainAutoFillStore, _ keychain: FakeKeychain, _ step: String) async throws -> [PaymentCard] {
+        let listed = try await store.cards()
+        let suffix = KeychainAutoFillStore.replacingSuffix
+        let numbers = Set(keychain.items.filter { $0.service == AutoFillKeychainItem.card.service && $0.group == Self.app }.map {
+            $0.account.hasSuffix(suffix) ? String($0.account.dropLast(suffix.count)) : $0.account
+        })
+        #expect(numbers.isSubset(of: Set(listed.map(\.id.uuidString))), "a number without a summary: \(step)")
+        var filled: [PaymentCard] = []
+        for summary in listed {
+            let card = try await store.card(summary.id, reason: "Fill")
+            #expect(try await store.cards().first { $0.id == summary.id } == card.summary, "summary differs from number: \(step)")
+            filled.append(card)
+        }
+        return filled
+    }
+
+    @Test func aNewCardSaveCutShortAtAnyStep() async throws {
+        try await everyCutShort(setup: { _, _ in }, operation: { try await $0.save(card) }) { store, keychain, succeeded, step in
+            let filled = try await invariant(store, keychain, step)
+            if succeeded { #expect(filled == [card], "\(step)") } else { #expect(filled.isEmpty || filled == [card], "\(step)") }
+        }
+    }
+
+    @Test func anEditCutShortAtAnyStep() async throws {
+        var renamed = card
+        renamed.holderName = "A. Lovelace"
+        try await everyCutShort(setup: { store, _ in try await store.save(card) }, operation: { try await $0.save(renamed) }) { store, keychain, succeeded, step in
+            let filled = try await invariant(store, keychain, step)
+            #expect(filled.count == 1, "the card is gone: \(step)")
+            if succeeded { #expect(filled == [renamed], "\(step)") } else { #expect(filled == [card] || filled == [renamed], "\(step)") }
+        }
+    }
+
+    @Test func anEditOfAnEarlierBuildsCardCutShortAtAnyStep() async throws {
+        var renamed = card
+        renamed.holderName = "A. Lovelace"
+        try await everyCutShort(setup: { _, old in try await old.save(card) }, operation: { try await $0.save(renamed) }) { store, keychain, succeeded, step in
+            let filled = try await invariant(store, keychain, step)
+            #expect(filled.count == 1, "the card is gone: \(step)")
+            if succeeded { #expect(filled == [renamed], "\(step)") } else { #expect(filled == [card] || filled == [renamed], "\(step)") }
+        }
+    }
+
+    @Test func aDeleteCutShortAtAnyStep() async throws {
+        try await everyCutShort(setup: { store, _ in try await store.save(card) }, operation: { try await $0.deleteCard(card.id) }) { store, keychain, succeeded, step in
+            let filled = try await invariant(store, keychain, step)
+            if succeeded || filled.isEmpty {
+                // Gone: not listed, and its number can't fill.
+                #expect(filled.isEmpty, "\(step)")
+                await #expect(throws: AutoFillStoreError.notFound, "\(step)") { try await store.card(card.id, reason: "Fill") }
+            } else {
+                #expect(filled == [card], "\(step)")
+            }
+        }
+    }
+
+    @Test func aDeleteOfACardMidReplacementCutShortAtAnyStep() async throws {
+        // A replacement cut short left the new number under the second account.
+        var renamed = card
+        renamed.holderName = "A. Lovelace"
+        try await everyCutShort(setup: { store, _ in
+            try await store.save(card)
+            (store.keychain as! FakeKeychain.Process).keychain.set { state in
+                state.failAdd = errSecIO
+                state.failAddAccount = card.id.uuidString
+            }
+            _ = try? await store.save(renamed)
+            (store.keychain as! FakeKeychain.Process).keychain.set { $0.failAdd = nil }
+        }, operation: { try await $0.deleteCard(card.id) }) { store, keychain, succeeded, step in
+            let filled = try await invariant(store, keychain, step)
+            if succeeded || filled.isEmpty {
+                #expect(filled.isEmpty, "\(step)")
+                await #expect(throws: AutoFillStoreError.notFound, "\(step)") { try await store.card(card.id, reason: "Fill") }
+            } else {
+                #expect(filled == [renamed], "\(step)")
+            }
+        }
+    }
+
+    @Test func theSweepNeverAsksAndLeavesEarlierBuildsItemsAlone() async throws {
+        try await oldBuild.save(card)
+        let orphan = card.id.uuidString
+        keychain.set { state in
+            // A number with no summary in the app's group, and one in the shared group.
+            var mine = state.items.first { $0.service == AutoFillKeychainItem.card.service }!
+            mine.group = Self.app
+            mine.account = "00000000-0000-4000-8000-00000000000F"
+            state.items.append(mine)
+            state.items.removeAll { $0.service == AutoFillKeychainItem.cardSummary.service && $0.account == orphan }
+        }
+        _ = try await store().cards()
+        #expect(keychain.asks == 0)
+        #expect(groups(.card) == [Self.shared])
     }
 
     @Test func withoutATeamItemsGoWhereTheyAlwaysWent() async throws {

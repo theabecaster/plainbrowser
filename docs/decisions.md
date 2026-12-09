@@ -13969,13 +13969,33 @@ but behind `.userPresence`: reading it shows the Face ID sheet, from whichever p
   by its exact group (a copy left by a failed delete goes at the next fill). Its summary moves at
   the same fill. Saving an old card moves it too, add before delete. A refused ask moves nothing.
   Cards and summaries never sync, so none of the races above apply.
-- **Replacing a card never deletes before the new data is in.** An update of a guarded item would
-  ask for Face ID, so a save adds the new data under a second account (`<id>.replacing`), deletes
-  the old item, adds the new data under the card's own account, then deletes the second one. If
-  the first add fails nothing changed; if the last add fails, the card's next fill reads the second
-  account (the same one ask) and puts it back, and a later save adds under the card's account
-  before it deletes the second one. No copy is deleted before another holds the new data, so no
-  summary is ever left without a number behind it.
+- **A card's summary is its existence.** A card is two items, its number (guarded) and its summary
+  (what lists show). Every step keeps them a coherent pair, whatever fails or wherever the process
+  dies:
+  - *Saving a new card*: the number first, then the summary. If the summary can't be written the
+    number is deleted again and the save fails.
+  - *Editing a card*: replacing a guarded item by update would ask for Face ID, so the new number
+    is added under a second account (`<id>.replacing`), the old one deleted, the new one added
+    under `<id>`, and the second account deleted; no number is deleted before another holds the
+    new data. The summary is written only after that swap ended. If the last add fails, the save
+    fails, the old summary stays, and the next fill reads the second account (the same one ask)
+    and puts it back.
+  - *Deleting a card*: the summary first; if that fails, nothing else is deleted and the delete
+    fails, so a listed card always fills. Then the second account and the number, each tried even
+    if one before failed, the first failure reported once.
+  - *Listing cards* deletes any number in the app's group (under `<id>` or `<id>.replacing`) whose
+    card has no summary: what a cut-short save or delete left. It lists numbers by attributes only,
+    with the system's ask switched off (`LAContext.interactionNotAllowed`, the modern form of
+    `kSecUseAuthenticationUISkip`), so it can't show Face ID; if guarded items can't be listed that
+    way, it deletes nothing. Earlier builds' items outside the app's group are left alone.
+  - *Filling*: no summary, no fill. After the one ask, a summary that says something else than the
+    number (brand, last four, expiry) is rewritten, and a second account left beside `<id>` is
+    deleted.
+  - Proven by fault injection in the in-memory Keychain: every write of a new-card save, an edit,
+    an edit of an earlier build's card, a delete and a delete in the middle of a replacement fails
+    once, or the process dies there; after a relaunch and one listing, every listed card fills, its
+    summary matches its number, no number is left without a summary, and a deleted card never
+    fills.
 - **Unchanged:** the security code is never stored, cards stay behind `.userPresence` and
   `WhenPasscodeSetThisDeviceOnly`, addresses still sync, isolated test runs never touch the
   Keychain.

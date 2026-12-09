@@ -352,33 +352,68 @@ public final class KeychainAutoFillStore: AutoFillStoring {
                 for summary in summaries { try? delete(.cardSummary, account: summary.account) }
                 return []
             }
+            sweepNumbers(keeping: Set(summaries.map(\.account)))
             return summaries.compactMap { try? JSONDecoder().decode(PaymentCardSummary.self, from: $0.data) }
         }
     }
 
-    public func save(_ card: PaymentCard) async throws {
-        try await run("saveCard") { [self] in
-            guard hasPasscode else { throw AutoFillStoreError.noPasscode }
-            let existing = try all(.cardSummary)
-            let isNew = !existing.contains { $0.account == card.id.uuidString }
-            if isNew, existing.count >= FixedChoices.autoFillCardLimit { throw AutoFillStoreError.full }
-            // The card first: a summary with no card behind it would offer a fill that can't happen.
-            try writeCard(account: card.id.uuidString, data: JSONEncoder().encode(card))
-            try write(.cardSummary, account: card.id.uuidString, data: JSONEncoder().encode(card.summary))
+    /// The summary is the card's existence: a number in the app's group (under the card's account
+    /// or its second account) whose card has no summary was left by a save or a delete that was
+    /// cut short, and goes. Listed by attributes alone, with the system's ask switched off
+    /// (`rows`), so the sweep never shows Face ID; if guarded items can't be listed that way,
+    /// nothing is deleted. Earlier builds' items outside the app's group are left alone.
+    private func sweepNumbers(keeping cards: Set<String>) {
+        guard let appGroup, let numbers = try? rows(.card, data: false) else { return }
+        for number in numbers where number.group == appGroup {
+            let card = number.account.hasSuffix(Self.replacingSuffix) ? String(number.account.dropLast(Self.replacingSuffix.count)) : number.account
+            guard !cards.contains(card) else { continue }
+            let status = keychain.delete(AutoFillKeychainItem.card.query(account: number.account, group: appGroup))
+            if status != errSecSuccess, status != errSecItemNotFound { Self.note("autofill.card.sweep", status) }
         }
     }
 
+    /// Saving a card: the number first, then the summary (the summary is the card's existence, so
+    /// a cut-short save leaves at most a number with no summary, which the next listing sweeps).
+    /// A new card whose summary could not be written loses its number again and the save fails.
+    /// An edit writes the summary only after the number swap ended (`writeCard`); if the swap
+    /// failed, the save fails and the old summary stays, in front of a number that still fills.
+    public func save(_ card: PaymentCard) async throws {
+        try await run("saveCard") { [self] in
+            guard hasPasscode else { throw AutoFillStoreError.noPasscode }
+            let account = card.id.uuidString
+            let existing = try all(.cardSummary)
+            let isNew = !existing.contains { $0.account == account }
+            if isNew, existing.count >= FixedChoices.autoFillCardLimit { throw AutoFillStoreError.full }
+            try writeCard(account: account, data: JSONEncoder().encode(card))
+            do {
+                try write(.cardSummary, account: account, data: JSONEncoder().encode(card.summary))
+            } catch {
+                if isNew {
+                    for number in [account, Self.replacing(account)] {
+                        let status = keychain.delete(AutoFillKeychainItem.card.query(account: number, group: appGroup))
+                        if status != errSecSuccess, status != errSecItemNotFound { Self.note("autofill.card.undo", status) }
+                    }
+                }
+                // An edit: the new number is in place behind the old summary, which the card's
+                // next fill rewrites (`card(_:reason:)`).
+                throw error
+            }
+        }
+    }
+
+    static let replacingSuffix = ".replacing"
+
     /// Where a card's new data waits while it replaces the old (`writeCard`).
-    static func replacing(_ account: String) -> String { account + ".replacing" }
+    static func replacing(_ account: String) -> String { account + replacingSuffix }
 
     /// A card's number, expiry and name, under its access control. Replacing a guarded item by
     /// update would ask for Face ID, and adding asks nothing, so no copy of the card is deleted
     /// before another copy with the new data is safely in the Keychain:
     /// - The card has its own item in the app's group: the new data is added under a second
     ///   account (`replacing`; if that fails, nothing changed), the old item deleted, the new data
-    ///   added under the card's account, and the second account deleted. If that last add fails,
-    ///   the new data stays under the second account, which a fill reads and puts back
-    ///   (`card(_:reason:)`).
+    ///   added under the card's account, and the second account deleted. If that last add fails
+    ///   the save fails; the new data stays under the second account, which a fill reads and puts
+    ///   back (`card(_:reason:)`).
     /// - It has not (a new card, an earlier build's, or a replacement cut short): the new data is
     ///   added under the card's account; only after that are the second account and any copy
     ///   outside the app's group deleted.
@@ -394,22 +429,21 @@ public final class KeychainAutoFillStore: AutoFillStoring {
         if mine {
             // The card's own item is safe where it is, so a second account left by an earlier
             // save that was cut short can go first.
-            _ = keychain.delete(item.query(account: temporary))
+            let stale = keychain.delete(item.query(account: temporary))
+            if stale != errSecSuccess, stale != errSecItemNotFound { try Self.check(stale) }
             try Self.check(add(temporary))
             let deleted = keychain.delete(item.query(account: account, group: appGroup))
             guard deleted == errSecSuccess || deleted == errSecItemNotFound else {
-                _ = keychain.delete(item.query(account: temporary, group: appGroup))
+                let undone = keychain.delete(item.query(account: temporary, group: appGroup))
+                if undone != errSecSuccess, undone != errSecItemNotFound { Self.note("autofill.card.replace", undone) }
                 throw AutoFillStoreError.keychain(deleted)
             }
-            let added = try add(account)
-            guard added == errSecSuccess else {
-                Self.note("autofill.card.replace", added)
-                return
-            }
+            try Self.check(add(account))
         } else {
             try Self.check(add(account))
         }
-        _ = keychain.delete(item.query(account: temporary))
+        let leftover = keychain.delete(item.query(account: temporary))
+        if leftover != errSecSuccess, leftover != errSecItemNotFound { Self.note("autofill.card.replace", leftover) }
         dropOtherCopies(item, account: account)
     }
 
@@ -426,13 +460,18 @@ public final class KeychainAutoFillStore: AutoFillStoring {
         return try await run("card") { [self] in
             guard hasPasscode else { throw AutoFillStoreError.noPasscode }
             let account = id.uuidString
+            let temporary = Self.replacing(account)
+            // No summary, no card: a number left by a cut-short save or delete never fills.
+            let summaries = try rows(.cardSummary, account: account, data: true)
+            guard let stored = AutoFillKeychainRow.current(summaries, appGroup: appGroup).first else { throw AutoFillStoreError.notFound }
             // Which item holds the card, from attributes alone (no ask): the card's own copy in
             // the app's group, else a replacement cut short, else an earlier build's copy.
             let copies = try rows(.card, account: account, data: false)
+            let pending = try rows(.card, account: temporary, data: false)
             let source: (account: String, group: String?)
             if let own = copies.first(where: { appGroup == nil || $0.group == appGroup }) {
                 source = (account, own.group)
-            } else if let cutShort = try rows(.card, account: Self.replacing(account), data: false).first {
+            } else if let cutShort = pending.first {
                 source = (cutShort.account, cutShort.group)
             } else {
                 source = (account, copies.first?.group)
@@ -454,16 +493,27 @@ public final class KeychainAutoFillStore: AutoFillStoring {
             guard let data = out as? Data, let card = try? JSONDecoder().decode(PaymentCard.self, from: data) else {
                 throw AutoFillStoreError.notFound
             }
-            // Read now that the user said yes: the card goes to its place, and with it its summary.
+            // Read now that the user said yes: the card goes to its place.
             let inPlace = source.account == account && (appGroup == nil || source.group == appGroup)
             if !inPlace {
                 settleCard(account: account, data: data, from: source)
-            } else if appGroup != nil, copies.contains(where: { $0.group != appGroup }) {
-                dropOtherCopies(.card, account: account)
+            } else {
+                if appGroup != nil, copies.contains(where: { $0.group != appGroup }) { dropOtherCopies(.card, account: account) }
+                // A second account left beside the card's own item: the card's own one is current.
+                if !pending.isEmpty {
+                    let status = keychain.delete(AutoFillKeychainItem.card.query(account: temporary))
+                    if status != errSecSuccess, status != errSecItemNotFound { Self.note("autofill.card.replace", status) }
+                }
             }
-            if let appGroup, (try? rows(.cardSummary, account: account, data: false))?.contains(where: { $0.group != appGroup }) == true,
-               let summary = try? JSONEncoder().encode(card.summary) {
-                try? write(.cardSummary, account: account, data: summary)
+            // The summary follows the number: rewritten when it says something else (an edit cut
+            // short after the number), or when it is still outside the app's group.
+            let shown = stored.data.flatMap { try? JSONDecoder().decode(PaymentCardSummary.self, from: $0) }
+            if shown != card.summary || (appGroup != nil && summaries.contains { $0.group != appGroup }) {
+                do {
+                    try write(.cardSummary, account: account, data: JSONEncoder().encode(card.summary))
+                } catch {
+                    Self.note("autofill.card.summary", Self.status(error))
+                }
             }
             return card
         }
@@ -492,11 +542,26 @@ public final class KeychainAutoFillStore: AutoFillStoring {
         dropOtherCopies(.card, account: account)
     }
 
+    /// The summary first: once it is gone the card is gone, whatever else fails (a number left
+    /// behind is swept at the next listing, and never fills without a summary). If the summary
+    /// can't be deleted the numbers stay too, so a listed card always fills. After it, every step
+    /// runs even if one before it failed; the first failure is reported once at the end.
     public func deleteCard(_ id: UUID) async throws {
         try await run("deleteCard") { [self] in
-            try delete(.card, account: id.uuidString)
-            try delete(.card, account: Self.replacing(id.uuidString))
-            try delete(.cardSummary, account: id.uuidString)
+            let account = id.uuidString
+            let summary = keychain.delete(AutoFillKeychainItem.cardSummary.query(account: account))
+            if summary != errSecSuccess, summary != errSecItemNotFound {
+                Self.note("autofill.card.delete", summary)
+                throw AutoFillStoreError.keychain(summary)
+            }
+            var failure: OSStatus?
+            for name in [Self.replacing(account), account] {
+                let status = keychain.delete(AutoFillKeychainItem.card.query(account: name))
+                guard status != errSecSuccess, status != errSecItemNotFound else { continue }
+                Self.note("autofill.card.delete", status)
+                failure = failure ?? status
+            }
+            if let failure { throw AutoFillStoreError.keychain(failure) }
         }
     }
 

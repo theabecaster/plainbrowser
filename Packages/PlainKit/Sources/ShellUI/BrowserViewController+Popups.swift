@@ -16,39 +16,51 @@ extension BrowserViewController {
     /// load only after the user taps the page.
     public func tab(_ tab: Tab, heldBackPopups count: Int) -> Bool {
         let root = navigationController ?? self
-        guard !isShowingGallery, root.presentedViewController == nil,
-              tab === currentTab || isShownInOtherPane(tab.id) else { return false }
+        // Nothing over the page: a sheet, the switcher, the search field, the reader, the lock.
+        guard !isShowingGallery, root.presentedViewController == nil, !isEditingAddress, !isShowingReader,
+              !isPrivateLocked, tab === currentTab || isShownInOtherPane(tab.id) else { return false }
         Signposts.signposter.emitEvent(Signposts.popupNotice, "\(count)")
         // The page the notice speaks for: once the tab has left its site, Allow changes nothing.
         let shown = tab.url
-        let allow = UIAction(
-            title: String(localized: "Allow Pop-ups"), subtitle: tab.url?.host().map(Self.siteName),
-            image: UIImage(glyph: .popups)
-        ) { [weak self, weak tab] _ in
-            guard let self, let tab else { return }
-            guard self.session.pool.setPopupsAllowed(true, in: tab, shown: shown) else { return }
-            Haptic.selection.play(in: self.view)
-            self.session.pool.openHeldPopup(in: tab)
-        }
-        allow.accessibilityIdentifier = "toast.allowPopups"
+        // Only for a pop-up of the page's own site, on a site not allowed yet: an ad's frame
+        // must not buy the site an allow.
+        var choices: [UIMenuElement] = []
+        if session.pool.offersPopupAllow(in: tab) { choices.append(allowAction(for: tab, shown: shown)) }
         // No haptic: nothing the user did was refused, and the page goes on.
         tabsUI.toast.show(
             PagePopups.notice(count: count), button: String(localized: "Open"),
-            menu: UIMenu(children: [allow])
+            menu: choices.isEmpty ? nil : UIMenu(children: choices)
         ) { [weak self, weak tab] in
-            guard let self, let tab else { return }
+            // The notice outlived its page on screen (another tab, a pane changed): nothing opens.
+            guard let self, let tab, tab === self.currentTab || self.isShownInOtherPane(tab.id) else { return }
             self.session.pool.openHeldPopup(in: tab)
         }
         return true
     }
 
+    /// The notice's Allow Pop-ups: remembers the site and opens the pop-up the notice spoke for.
+    private func allowAction(for tab: Tab, shown: URL?) -> UIAction {
+        let allow = UIAction(
+            title: String(localized: "Allow Pop-ups"), subtitle: shown?.host().map(Self.siteName),
+            image: UIImage(glyph: .popups)
+        ) { [weak self, weak tab] _ in
+            guard let self, let tab, tab === self.currentTab || self.isShownInOtherPane(tab.id),
+                  self.session.pool.setPopupsAllowed(true, in: tab, shown: shown) else { return }
+            Haptic.selection.play(in: self.view)
+            self.session.pool.openHeldPopup(in: tab)
+        }
+        allow.accessibilityIdentifier = "toast.allowPopups"
+        return allow
+    }
+
     /// Site Settings' Pop-ups: while the site is allowed (checked, so it can be taken back), or
     /// once this page held one back (`PagePopups.showsSiteSetting`). Allowed from the next pop-up
     /// on, without a reload; private tabs keep it for the private session.
-    func popupMenuItems(for tab: Tab) -> [UIMenuElement] {
+    func popupMenuItems(for tab: Tab, url: URL) -> [UIMenuElement] {
         let pool = session.pool
-        let shown = tab.url
-        let allowed = pool.popupsAllowed(in: tab)
+        // The page the sheet shows (a failed load's address too), as Site Settings' title does.
+        let shown = url
+        let allowed = pool.popupsAllowed(in: tab, for: url)
         guard PagePopups.showsSiteSetting(allowed: allowed, heldOnPage: pool.heldPopups(in: tab)) else { return [] }
         let action = UIAction(
             title: String(localized: "Pop-ups"),

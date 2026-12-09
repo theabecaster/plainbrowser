@@ -13889,22 +13889,37 @@ Chrome say so and let the user open it. Owner approved the audit items, 2026-12-
   too.
 - **One notice per page load** (`PagePopups`): "Pop-up blocked" (or "3 pop-ups blocked"), Open.
   The toast's place and time (4 s), so it never covers the page's own controls longer. Later
-  refusals on the page are counted silently; the notice comes back only after a real tap on the
-  page (`RealTapRecognizer`), since the user may be waiting for what it held back. Only for the
-  tab on screen with nothing over it. No haptic: nothing the user did was refused.
-- **Open opens exactly one**: the last held back, the one the user most likely just asked for.
+  refusals on the page are counted silently; the notice comes back only for one held back within
+  `FixedChoices.popupRetellAfterTap` (5 s) of a real tap on the page (`RealTapRecognizer`): the
+  user may be waiting for what the tap asked for, and a page trying on a timer never nags. Only
+  for the tab on screen with nothing over it (a sheet, the switcher, the search field, the reader,
+  the private lock). No haptic: nothing the user did was refused. The toast's words stop growing
+  at the first accessibility size (all toasts): past it, on an iPhone SE, the button took the
+  room and cut the message to its first letter.
+- **Open opens exactly one**: the one the notice spoke for (later ones held back silently never
+  replace it under the user's finger).
   It runs `window.open` in the frame that asked, in Plain's own content world (the browser's
   `window.open`, whatever the page did to its own), with the gesture WebKit gives an app's
   script: the window goes through `createWebViewWith` and becomes the opener's child tab with
   `window.opener`, as a sign-in needs. While that script runs, one child may open from the tab
-  and no second (`mayOpenChild`). If the frame is gone, the address opens in a new tab.
+  and no second (`mayOpenChild`); opens run one at a time, each bound to its document, and only
+  while the frame still shows a document of the origin that asked (an iframe that went elsewhere
+  gets nothing). It is Plain's own open, so the per-tab rate limit for pages does not apply to
+  it. Always a new window (`_blank`), whatever name the page gave; of the features only
+  `noopener` and `noreferrer` are kept, read from the whole string. If a main frame's document is
+  gone, the address opens in a new tab (never for a frame, whose sandbox Plain can't see, nor a
+  blob).
 - **Allow Pop-ups per site**, remembered like the other site choices: a long press on Open
   (Allow Pop-ups, which also opens the one held back) or Site Settings' Pop-ups, shown while the
   site is allowed or once the page held one back. An allowed site's own frames open their
-  pop-ups by themselves, at most `FixedChoices.popupsOpenedPerPage` (3) per page load, still under
-  the per-tab rate limit (2 per 2 s); past it, held back and said as anywhere. A frame of another
-  site (an ad) never rides the allow. A pop-up from a page out of sight never takes the screen:
-  it waits beside its opener in the list.
+  pop-ups by themselves, at most `FixedChoices.popupsOpenedPerPage` (3) per page load and
+  `popupsOpenedPerTab` (10) per tab across reloads, only from a page on screen, and never from a
+  tab that an allowed site itself opened (no chains); past that, held back and said as anywhere.
+  A frame of another site (an ad) never rides the allow, and the notice offers Allow only for a
+  pop-up of the page's own site. The site is the committed page's, not one still loading. The
+  choice is keyed by site (host without `www.`), as the other site choices, not by origin as
+  permissions are. A pop-up from a page out of sight never takes the screen: it waits beside its
+  opener in the list. A choice offered on one page never lands on the site the tab went to since.
 - **Stored** in the settings table (`popupsAllowedSites`, one site per line, like the pages
   opened anyway): no migration. In memory at once, written behind in order with `ChoiceWrites`
   (a failed write goes again until it lands), as every site choice. Not synced, as no site choice

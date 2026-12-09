@@ -40,9 +40,10 @@ final class ShellToast: UIView {
         var configuration = UIButton.Configuration.plain()
         configuration.baseForegroundColor = Palette.accentOnGlass
         configuration.contentInsets = .init(top: 0, leading: Spacing.s, bottom: 0, trailing: Spacing.s)
-        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { [weak self] attributes in
             var attributes = attributes
-            attributes.font = UIFont.preferredFont(forTextStyle: .subheadline).withWeight(.semibold)
+            attributes.font = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: self?.traitCollection)
+                .withWeight(.semibold)
             return attributes
         }
         button.configuration = configuration
@@ -64,6 +65,10 @@ final class ShellToast: UIView {
         }, for: .primaryActionTriggered)
         glass.contentView.addSubview(button)
         accessibilityIdentifier = "toast"
+        // Past the first accessibility size the button's word alone took the pill's width on the
+        // smallest phones and cut the message to its first letter ("P…" for "Pop-up blocked" on
+        // an iPhone SE): the toast's words stop growing there, as the pill's do a step earlier.
+        maximumContentSizeCategory = .accessibilityMedium
         alpha = 0
         isHidden = true
     }
@@ -299,6 +304,8 @@ final class ShellToast: UIView {
         hideTask?.cancel()
         hideTask = nil
         action = nil
+        // Its menu's choices go with it (VoiceOver's actions too).
+        setMenu(nil)
         guard isShowing else { return }
         isShowing = false
         let finish = { [weak self] in

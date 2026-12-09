@@ -103,6 +103,19 @@ struct PopupTests {
         #expect(harness.host.popupNotices == [1], "past the cap, the notice as on any site")
     }
 
+    @Test func anAllowedSiteInATabOutOfSightOpensNothingByItself() async throws {
+        let popups = InMemorySitePopupStore()
+        popups.setPopupsAllowed(true, forSite: Self.site)
+        let harness = try await harness(popups: popups)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        // Never attached: a background tab loading.
+        try await harness.load("/popper", in: tab)
+        try await waitUntil("held back") { harness.pool.heldPopups(in: tab) == 1 }
+        try await settle()
+        #expect(harness.host.opened.isEmpty)
+    }
+
     @Test func anAllowedSiteDoesNotCarryAFrameOfAnotherSite() async throws {
         let popups = InMemorySitePopupStore()
         popups.setPopupsAllowed(true, forSite: Self.site)

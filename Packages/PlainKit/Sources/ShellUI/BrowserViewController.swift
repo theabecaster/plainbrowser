@@ -2303,7 +2303,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         )
         // Pop-ups once the site tried or is allowed, then the permissions the site asked for, with
         // what iOS allows (Off in Settings).
-        if !siteItems.isEmpty { siteItems += popupMenuItems(for: tab) + sitePermissionMenuItems(for: tab) }
+        if !siteItems.isEmpty { siteItems += popupMenuItems(for: tab, url: url) + sitePermissionMenuItems(for: tab) }
         if siteItems.count > 1, let host = url.host() {
             // Desktop Site, blocking, cookie banners and dark pages: set once per site, then remembered.
             let site = UIMenu(

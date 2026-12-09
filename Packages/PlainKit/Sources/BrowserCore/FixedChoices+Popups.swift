@@ -14,6 +14,15 @@ extension FixedChoices {
     /// site spawning tabs, which no allow should buy. Past it they are held back and the notice
     /// says so, as on any other site.
     public static let popupsOpenedPerPage = 3
+    /// Pop-ups one tab's pages open by themselves on allowed sites, across its page loads: a page
+    /// that reloads itself to start its count again stops here. A pop-up a site opened by itself
+    /// never opens one by itself in turn.
+    public static let popupsOpenedPerTab = 10
+    /// After the notice went, a pop-up held back this soon after a tap on the page is said again:
+    /// the user may be waiting for what their tap asked for (a sign-in that opens its window once a
+    /// request returns). Later, or with no tap, it is counted silently: a page that tries on a
+    /// timer never nags.
+    public static let popupRetellAfterTap = Duration.seconds(5)
     /// Held-back pop-ups one page load counts at most. A page that tries in a loop still gets one
     /// notice; past this many its tries are dropped unread, so a runaway page costs nothing.
     public static let popupsCountedPerPage = 100

@@ -28,32 +28,34 @@ public struct PagePopups: Equatable, Sendable {
     public private(set) var opened = 0
     /// The notice went up for this page load.
     public private(set) var told = false
-    /// The user tapped the page after the notice went up.
-    private var tappedSinceTold = false
+    /// The last tap on the page after the notice went up.
+    private var tapAfterTold: ContinuousClock.Instant?
 
     public init() {}
 
-    /// A pop-up was refused for want of a tap. `siteAllows`: the user allowed pop-ups for this
-    /// page's site, and the pop-up came from the site itself (not a frame of another site).
-    public mutating func refused(siteAllows: Bool) -> Outcome {
+    /// A pop-up was refused for want of a tap, at `now`. `siteAllows`: the user allowed pop-ups
+    /// for this page's site, and the pop-up came from the site itself (not a frame of another
+    /// site).
+    public mutating func refused(siteAllows: Bool, at now: ContinuousClock.Instant) -> Outcome {
         if siteAllows, opened < FixedChoices.popupsOpenedPerPage {
             opened += 1
             return .open
         }
         guard held < FixedChoices.popupsCountedPerPage else { return .drop }
         held += 1
-        return !told || tappedSinceTold ? .tell(count: held) : .hold(count: held)
+        let afterTap = tapAfterTold.map { now - $0 <= FixedChoices.popupRetellAfterTap } ?? false
+        return !told || afterTap ? .tell(count: held) : .hold(count: held)
     }
 
     /// The shell showed the notice.
     public mutating func didTell() {
         told = true
-        tappedSinceTold = false
+        tapAfterTold = nil
     }
 
-    /// A real tap on the page.
-    public mutating func userTapped() {
-        if told { tappedSinceTold = true }
+    /// A real tap on the page at `now`.
+    public mutating func userTapped(at now: ContinuousClock.Instant) {
+        if told { tapAfterTold = now }
     }
 
     /// The notice's line: "Pop-up blocked", or "3 pop-ups blocked" once several were.

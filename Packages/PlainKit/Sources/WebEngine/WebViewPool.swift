@@ -1945,7 +1945,9 @@ public final class WebViewPool {
     /// `createWebViewWith`: a popup, `window.open` or `target=_blank`. The new web view must use
     /// the configuration WebKit passes in, or `window.opener` breaks. It gets its own controller.
     func openChild(configuration: WKWebViewConfiguration, from opener: Tab) -> WKWebView? {
-        guard let host, mayOpenChild(from: opener), popupLimiter.allow(opener.id, at: popupClock()) else { return nil }
+        // Plain's own open of a held-back pop-up passes the page's rate limit (one child, by its gate).
+        let gate = mayOpenChild(from: opener)
+        guard let host, gate.allowed, gate.replaying || popupLimiter.allow(opener.id, at: popupClock()) else { return nil }
         let controller = makeController(isPrivate: opener.isPrivate)
         configuration.userContentController = controller
         let webView = makeWebView(configuration: configuration, controller: controller, isPrivate: opener.isPrivate)
@@ -1954,6 +1956,7 @@ public final class WebViewPool {
             id: UUID(), openerID: opener.id, isPrivate: opener.isPrivate, profileID: opener.profileID, pool: self, restoring: nil
         )
         let slot = Slot(tab: child, webView: webView, controller: controller, pool: self)
+        slot.popups.openedByItself = gate.byItself || (self.slot(for: opener)?.popups.openedByItself ?? false)
         slot.lastUse = tick()
         slots[child.id] = slot
         child.tier = .live
@@ -2011,6 +2014,7 @@ public final class WebViewPool {
     /// the UI process) and restores in place on attach. A visible tab reloads now, or when the app
     /// is active again; only those reloads count toward the crash-loop limit.
     func webContentProcessDidTerminate(_ tab: Tab) {
+        if let slot = slot(for: tab) { popupsProcessEnded(slot) }
         Signposts.signposter.emitEvent(Signposts.tabCrash)
         guard let slot = slots[tab.id] else { return }
         slot.clearMediaReports()

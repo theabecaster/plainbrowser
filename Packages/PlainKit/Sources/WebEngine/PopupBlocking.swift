@@ -86,33 +86,44 @@ enum PopupWatch {
     /// posts on its own can only report a window it could have asked the user to open anyway.
     static let source = """
         (() => {
-          const mark = Symbol.for('plainPopupWatch');
           const open = window.open;
-          if (typeof open !== 'function' || open[mark]) return;
-          const activation = navigator.userActivation;
+          if (typeof open !== 'function') return;
+          // The page's own globals may change later: what the watch needs is kept now.
+          const apply = Reflect.apply, toText = String, URLType = URL, activation = navigator.userActivation;
+          const handlers = window.webkit && window.webkit.messageHandlers;
+          let posts = 0;
           const tapped = () => activation ? activation.isActive : true;
-          const post = (url, name, features) => {
-            try { window.webkit.messageHandlers.\(handlerName).postMessage({ url, name, features }); } catch (e) {}
+          const post = (url, features) => {
+            // A page that tries in a loop: past this many, nothing more is sent.
+            if (++posts > \(FixedChoices.popupsCountedPerPage)) return;
+            try { (handlers || window.webkit.messageHandlers).\(handlerName).postMessage({ url, features }); } catch (e) {}
           };
-          const resolve = (url) => {
-            if (url === undefined || url === null) return null;
-            const text = String(url);
+          const resolve = (text) => {
             if (!text.trim()) return null;
-            try { return new URL(text, document.baseURI).href; } catch (e) { return null; }
+            try { return new URLType(text, document.baseURI).href; } catch (e) { return null; }
           };
-          const severs = (features) => /(^|[\\s,])no(opener|referrer)(\\s*=\\s*(1|yes|true))?\\s*(,|$)/i.test(features);
+          // `noopener` or `noreferrer` as window.open reads them: a name alone or with any value
+          // but 0, no or false, between commas or spaces.
+          const severs = (features) => features.split(/[\\s,]+/).some((part) => {
+            const [name, value = ''] = part.toLowerCase().split('=');
+            return (name === 'noopener' || name === 'noreferrer') && !['0', 'no', 'false'].includes(value);
+          });
           const wrapped = { open(...args) {
             const active = tapped();
-            const opened = open.apply(this === undefined || this === null ? window : this, args);
+            // Read once, before the call, as the browser reads them.
+            const url = args.length > 0 && args[0] !== undefined ? toText(args[0]) : '';
+            const features = args.length > 2 && args[2] !== undefined ? toText(args[2]) : '';
+            const call = [url, args.length > 1 ? args[1] : undefined, features].slice(0, Math.max(args.length, 1));
+            const opened = apply(open, this === undefined || this === null ? window : this, call);
             if (opened) return opened;
-            const features = args.length > 2 && args[2] !== undefined ? String(args[2]) : '';
-            if (active && severs(features)) return opened;
-            const url = resolve(args[0]);
-            if (url) post(url, args.length > 1 && args[1] !== undefined ? String(args[1]) : '', features);
+            try {
+              if (active && severs(features)) return opened;
+              const address = resolve(url);
+              if (address) post(address, features);
+            } catch (e) {}
             return opened;
           } }.open;
-          wrapped[mark] = true;
-          try { Object.defineProperty(window, 'open', { value: wrapped, writable: true, configurable: true }); } catch (e) {}
+          try { Object.defineProperty(window, 'open', { value: wrapped, writable: true, configurable: true, enumerable: true }); } catch (e) {}
         })();
         """
 }
@@ -124,9 +135,22 @@ enum PopupWatch {
 struct HeldPopup {
     let url: URL
     let features: String
+    /// The asking document's origin, as `location.origin` spells it: the open runs only while the
+    /// frame still shows a document of it.
+    let originText: String
+    /// The same origin as an address, for its site.
+    var origin: URL? { URL(string: originText) }
 
     /// The longest feature string read; a longer one keeps both protections, as if it named them.
     static let featuresReadLimit = 4_096
+
+    /// An origin as `location.origin` spells it: "https://example.com", "http://[::1]:8080";
+    /// "null" for an opaque one (a sandboxed frame), which no document matches.
+    static func originText(of origin: WKSecurityOrigin) -> String {
+        guard !origin.host.isEmpty, !origin.protocol.isEmpty else { return "null" }
+        let host = origin.host.contains(":") ? "[\(origin.host)]" : origin.host
+        return "\(origin.protocol)://\(host)" + (origin.port == 0 ? "" : ":\(origin.port)")
+    }
 
     /// `noopener` and/or `noreferrer`, as `window.open` would read them from `features`: a name
     /// alone, or with a value other than `0`, `no` or `false` (case aside).
@@ -153,9 +177,11 @@ struct HeldPopup {
     init?(body: Any, frame: WKFrameInfo) {
         guard let body = body as? [String: Any], let text = body["url"] as? String,
               text.utf16.count <= FixedChoices.popupMaxURLLength, let url = URL(string: text),
-              let scheme = url.scheme?.lowercased(), ["http", "https", "blob"].contains(scheme)
+              let scheme = url.scheme?.lowercased(), ["http", "https", "blob"].contains(scheme),
+              scheme == "blob" || url.host()?.isEmpty == false
         else { return nil }
         self.url = url
+        originText = Self.originText(of: frame.securityOrigin)
         features = Self.protections(in: body["features"] as? String ?? "")
         self.frame = frame
     }
@@ -175,8 +201,16 @@ struct SlotPopups {
     /// The open running now: until its script returns, one child tab may open from this tab, and
     /// no other (`WebViewPool.mayOpenChild`).
     var opening: Int?
+    /// The running open is one an allowed site made by itself (not the user's Open).
+    var openingByItself: Int?
     var openedWhileOpening = false
     var nextOpen = 0
+    /// The page that committed last: whose site the refusals are judged by.
+    var pageURL: URL?
+    /// This tab is a pop-up an allowed site opened by itself: it never opens one by itself in turn.
+    var openedByItself = false
+    /// Pop-ups this tab's pages opened by themselves, across page loads (`FixedChoices.popupsOpenedPerTab`).
+    var openedInTab = 0
 }
 
 /// Receives `PopupWatch`'s reports for one tab.
@@ -188,7 +222,7 @@ final class PopupMessageHandler: NSObject, WKScriptMessageHandler {
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let slot, let tab = slot.tab, let pool = tab.pool,
+        guard let slot, let tab = slot.tab, let pool = tab.pool, pool.readsPopupReports(in: slot),
               let popup = HeldPopup(body: message.body, frame: message.frameInfo)
         else { return }
         pool.popupWasRefused(popup, in: slot)

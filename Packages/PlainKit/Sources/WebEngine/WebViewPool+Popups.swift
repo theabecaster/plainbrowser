@@ -9,36 +9,48 @@ import WebKit
 
 extension WebViewPool {
     /// The browser refused a pop-up in `slot`'s page for want of a tap. On a site the user allowed
-    /// it opens now, if it came from the site itself and the page load is under the cap;
-    /// otherwise it waits for the notice's Open, and the shell is told when the page should say so.
+    /// it opens now, if it came from the site itself, on a page on screen, in a tab no page opened
+    /// by itself, and the page load and the tab are under their caps; otherwise it waits for the
+    /// notice's Open, and the shell is told when the page should say so.
     func popupWasRefused(_ popup: HeldPopup, in slot: Slot) {
-        guard let tab = slot.tab, let site = NavigationRules.siteKey(for: tab.url) else { return }
+        // The page that committed, not one still loading in its place (`tab.url` moves on as a
+        // navigation starts, while the old page still runs).
+        guard let tab = slot.tab, let site = NavigationRules.siteKey(for: slot.popups.pageURL) else { return }
         // A frame of another site (an ad's) never rides the site's allow.
-        let fromSite = NavigationRules.siteKey(for: Self.originURL(of: popup.frame)) == site
+        let fromSite = NavigationRules.siteKey(for: popup.origin) == site
         // The main frame speaking for another site: the page that asked has already gone (its
         // process can report after the next page committed).
         if popup.frame.isMainFrame, !fromSite { return }
-        let allows = fromSite && siteChoices(for: tab).popups.popupsAllowed(forSite: site)
-        switch slot.popups.page.refused(siteAllows: allows) {
+        let allows = fromSite && isAttached(tab) && !slot.popups.openedByItself
+            && slot.popups.openedInTab < FixedChoices.popupsOpenedPerTab
+            && siteChoices(for: tab).popups.popupsAllowed(forSite: site)
+        switch slot.popups.page.refused(siteAllows: allows, at: .now) {
         case .open:
+            slot.popups.openedInTab += 1
             Signposts.signposter.emitEvent(Signposts.popupHeld, "opened: site allowed")
             enqueueOpen(popup, in: slot, fallBack: false)
         case .tell(let count):
+            // The one the notice speaks for: later ones held back silently never replace it.
             slot.popups.waiting = popup
             let told = host?.tab(tab, heldBackPopups: count) ?? false
             if told { slot.popups.page.didTell() }
             Signposts.signposter.emitEvent(Signposts.popupHeld, "\(told ? "told" : "not shown", privacy: .public) \(count)")
         case .hold(let count):
-            slot.popups.waiting = popup
             Signposts.signposter.emitEvent(Signposts.popupHeld, "held \(count)")
         case .drop:
             break
         }
     }
 
-    /// The notice's Open: the last pop-up held back on the tab's page opens now, as the child tab
-    /// of the frame that asked (so `window.opener` works, as a sign-in needs). Only that one: the
-    /// others held back are let go. Returns whether there was one to open.
+    /// Whether a report should still be read: a page past `FixedChoices.popupsCountedPerPage`
+    /// costs nothing more (checked before the report is parsed).
+    func readsPopupReports(in slot: Slot) -> Bool {
+        slot.popups.page.held < FixedChoices.popupsCountedPerPage
+    }
+
+    /// The notice's Open: the pop-up the notice spoke for opens now, as the child tab of the
+    /// frame that asked (so `window.opener` works, as a sign-in needs). Only that one: the others
+    /// held back are let go. Returns whether there was one to open.
     @discardableResult
     public func openHeldPopup(in tab: Tab) -> Bool {
         guard let slot = slot(for: tab), let popup = slot.popups.waiting else { return false }
@@ -48,15 +60,25 @@ extension WebViewPool {
         return true
     }
 
+    /// Whether the notice may offer Allow Pop-ups: the pop-up it speaks for came from the page's
+    /// own site (an ad's frame must not buy the site an allow), and the site isn't allowed yet.
+    public func offersPopupAllow(in tab: Tab) -> Bool {
+        guard let slot = slot(for: tab), let popup = slot.popups.waiting,
+              let site = NavigationRules.siteKey(for: slot.popups.pageURL),
+              NavigationRules.siteKey(for: popup.origin) == site
+        else { return false }
+        return !siteChoices(for: tab).popups.popupsAllowed(forSite: site)
+    }
+
     /// How many pop-ups the tab's page held back (Site Settings shows Pop-ups once one was).
     public func heldPopups(in tab: Tab) -> Int {
         slot(for: tab)?.popups.page.held ?? 0
     }
 
-    /// Whether the tab's site may open pop-ups by itself (private tabs: the session's choice over
-    /// the regular one).
-    public func popupsAllowed(in tab: Tab) -> Bool {
-        guard let site = NavigationRules.siteKey(for: tab.url) else { return false }
+    /// Whether `url`'s site (the tab's page by default) may open pop-ups by itself in `tab`
+    /// (private tabs: the session's choice over the regular one).
+    public func popupsAllowed(in tab: Tab, for url: URL? = nil) -> Bool {
+        guard let site = NavigationRules.siteKey(for: url ?? tab.url) else { return false }
         return siteChoices(for: tab).popups.popupsAllowed(forSite: site)
     }
 
@@ -75,27 +97,42 @@ extension WebViewPool {
         return true
     }
 
-    /// A real tap on the page: a pop-up held back after it may be said again.
+    /// A real tap on the page: a pop-up held back soon after it may be said again.
     func popupsSawTap(_ slot: Slot) {
-        slot.popups.page.userTapped()
+        slot.popups.page.userTapped(at: .now)
     }
 
     /// A new document committed: its own page load, its own count; opens still queued for the
-    /// old one are dropped (one running finishes its own script).
+    /// old one are dropped, and one running loses its gate (its document is gone).
     func popupsPageDidCommit(_ slot: Slot) {
         slot.popups.page = PagePopups()
         slot.popups.waiting = nil
         slot.popups.queue = []
+        slot.popups.opening = nil
+        slot.popups.openingByItself = nil
+        slot.popups.openedWhileOpening = false
         slot.popups.document &+= 1
+        slot.popups.pageURL = slot.webView.url
+    }
+
+    /// The page's process ended: nothing it was opening will answer.
+    func popupsProcessEnded(_ slot: Slot) {
+        slot.popups.queue = []
+        slot.popups.opening = nil
+        slot.popups.openingByItself = nil
+        slot.popups.openedWhileOpening = false
     }
 
     /// Whether a child tab may open from `opener` now: while Plain opens a held-back pop-up there,
     /// one may, and no second one (a page that opens more from its own handlers rides nothing).
-    func mayOpenChild(from opener: Tab) -> Bool {
-        guard let slot = slot(for: opener), slot.popups.opening != nil else { return true }
-        guard !slot.popups.openedWhileOpening else { return false }
+    /// `replaying`: this one is Plain's own open, so the per-tab rate limit (meant for pages) does
+    /// not apply to it; the one-child gate and the caps do. `byItself`: it is a pop-up an allowed
+    /// site opened without the user's Open, so the child never opens pop-ups by itself in turn.
+    func mayOpenChild(from opener: Tab) -> (allowed: Bool, replaying: Bool, byItself: Bool) {
+        guard let slot = slot(for: opener), let id = slot.popups.opening else { return (true, false, false) }
+        guard !slot.popups.openedWhileOpening else { return (false, false, false) }
         slot.popups.openedWhileOpening = true
-        return true
+        return (true, true, slot.popups.openingByItself == id)
     }
 
     /// Queues `popup` to open; one at a time, so each open's one-child gate is its own.
@@ -107,8 +144,10 @@ extension WebViewPool {
     /// Opens the next queued pop-up from its own frame, in Plain's own world (its `window.open`
     /// is the browser's), with the user gesture WebKit gives a script the app runs: the window
     /// goes through `createWebViewWith` and becomes the opener's child tab. Always a new window
-    /// (`_blank`). `fallBack`: when the frame is gone, the address opens in a new tab instead
-    /// (the user asked for it).
+    /// (`_blank`), and only while the frame still shows a document of the origin that asked (an
+    /// iframe that went to another site gets nothing). `fallBack`: when a main frame's document
+    /// can no longer run it, the address opens in a new tab instead (the user asked for it);
+    /// never for a frame, whose sandbox Plain can't see, nor for a blob, which lives in its page.
     private func openNext(in slot: Slot) {
         guard slot.popups.opening == nil, slot.tab != nil, !slot.popups.queue.isEmpty else { return }
         let next = slot.popups.queue.removeFirst()
@@ -117,30 +156,26 @@ extension WebViewPool {
         slot.popups.nextOpen &+= 1
         let id = slot.popups.nextOpen
         slot.popups.opening = id
+        slot.popups.openingByItself = next.fallBack ? nil : id
         slot.popups.openedWhileOpening = false
         let popup = next.popup
         slot.webView.callAsyncJavaScript(
-            "window.open(url, '_blank', features); return true;",
-            arguments: ["url": popup.url.absoluteString, "features": popup.features],
+            "if (location.origin !== origin) return false; window.open(url, '_blank', features); return true;",
+            arguments: ["url": popup.url.absoluteString, "features": popup.features, "origin": popup.originText],
             in: popup.frame, in: PopupWatch.world
         ) { [weak self, weak slot] result in
             guard let self, let slot, slot.popups.opening == id else { return }
             let opened = slot.popups.openedWhileOpening
             slot.popups.opening = nil
+            slot.popups.openingByItself = nil
             slot.popups.openedWhileOpening = false
             // Not for a page that has gone meanwhile: its address is not the new page's to open.
-            if next.fallBack, !opened, next.document == slot.popups.document, case .failure = result, let tab = slot.tab {
+            if next.fallBack, !opened, next.document == slot.popups.document, popup.frame.isMainFrame,
+               popup.url.scheme?.lowercased() != "blob", case .failure = result, let tab = slot.tab {
                 host?.tab(tab, open: popup.url, placement: .newTab)
             }
             openNext(in: slot)
         }
-    }
-
-    /// The address a frame's security origin stands for (its site, for the site check).
-    static func originURL(of frame: WKFrameInfo) -> URL? {
-        let origin = frame.securityOrigin
-        guard !origin.host.isEmpty else { return nil }
-        return URL(string: "\(origin.protocol)://\(origin.host)")
     }
 }
 #endif

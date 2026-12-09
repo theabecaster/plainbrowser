@@ -788,9 +788,9 @@ final class AddressPill: UIView {
         guard face != listenFace else { return }
         let placeChanged = (face == .off) != (listenFace == .off)
         listenFace = face
-        if let listenButton {
+        if let listenButton, face != .off {
             listenButton.accessibilityValue = face == .paused ? String(localized: "Paused") : String(localized: "Playing")
-            if face != .off, !placeChanged, window != nil {
+            if !placeChanged, window != nil {
                 Motion.crossfade(listenButton) { self.applyListenTint(listenButton) }
             } else {
                 applyListenTint(listenButton)
@@ -818,6 +818,8 @@ final class AddressPill: UIView {
     /// Accent while it reads (Horizon on Night: the private chrome's one warm light), the ink
     /// while paused, as Page Appearance's glyph is in the accent while Plain changes the page.
     private func applyListenTint(_ button: UIButton) {
+        // Leaving, it keeps the face it had (a playing disc fades as a disc, not as paused).
+        guard listenFace != .off else { return }
         let color: UIColor = listenFace == .playing ? (isPrivateTint ? Palette.privateAccent : Palette.accentOnGlass) : reloadTint
         button.configuration?.baseForegroundColor = color
         button.configuration?.imageColorTransformer = isPrivateTint || listenFace == .playing ? UIConfigurationColorTransformer { _ in color } : nil

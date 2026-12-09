@@ -109,24 +109,24 @@ final class ListenUITests: XCTestCase {
         try captureShots()
     }
 
-    /// A frame strip of the glyph arriving and leaving at a tenth of its speed: Listen started and
-    /// stopped by the app itself at 25 s and 31 s (`-PlainListenAfter`, `-PlainAnimationSpeed
-    /// 0.1`). Skips itself unless `PLAIN_CAPTURE=1`.
+    /// A frame strip of the glyph arriving and leaving at a tenth of its speed: Listen started by
+    /// the app itself 8 s after the article shows and stopped 6 s later (`-PlainListenAfter`,
+    /// `-PlainAnimationSpeed 0.1`). Skips itself unless `PLAIN_CAPTURE=1`.
     func testCaptureListenFrames() throws {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         tag = environment["PLAIN_CAPTURE_TAG"] ?? "shot"
         if server == nil { server = try startTestServer() }
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainAnimationSpeed", "0.1", "-PlainListenAfter", "25"]
+        app.launchArguments += ["-PlainAnimationSpeed", "0.1", "-PlainListenAfter", "8"]
         app.launch()
-        let started = Date()
-        app.go(to: server.address("/article"), heading: "The Quiet Page", timeout: 20)
-        let wait = 24 - Date().timeIntervalSince(started)
-        if wait > 0 { RunLoop.current.run(until: Date().addingTimeInterval(wait)) }
-        strip("in", seconds: 5)
-        RunLoop.current.run(until: started.addingTimeInterval(30.5))
-        strip("out", seconds: 5)
+        app.go(to: server.address("/article"), heading: "The Quiet Page", timeout: 60)
+        // The article showed up to a second or so before the test saw it: start early.
+        let shown = Date()
+        RunLoop.current.run(until: shown.addingTimeInterval(6))
+        strip("in", seconds: 6)
+        RunLoop.current.run(until: shown.addingTimeInterval(13))
+        strip("out", seconds: 6)
     }
 
     private func captureShots() throws {

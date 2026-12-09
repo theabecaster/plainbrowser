@@ -30,6 +30,8 @@ final class GroupSeenTests: XCTestCase {
 
         tapFaces(of: ivys, in: app)
         XCTAssertTrue(app.staticTexts["Seen by"].firstMatch.waitFor(timeout: 5), "the list is titled Seen by")
+        pause(1)
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "no keyboard over the list")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Noor Haddad'")).firstMatch.exists, "Noor is listed")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sam Okafor'")).firstMatch.exists, "Sam is listed")
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Ivy Tran'")).firstMatch.exists, "Ivy is not")
@@ -47,6 +49,8 @@ final class GroupSeenTests: XCTestCase {
         shot("seen-crowd")
         tapFaces(of: own, in: app)
         XCTAssertTrue(app.staticTexts["Seen by"].firstMatch.waitFor(timeout: 5), "the list opens")
+        pause(1)
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "no keyboard over the list")
         // All seven are named with the message (VoiceOver), in name order; the list shows them
         // with their handles (at the largest text sizes it scrolls, so its first is checked).
         XCTAssertTrue(

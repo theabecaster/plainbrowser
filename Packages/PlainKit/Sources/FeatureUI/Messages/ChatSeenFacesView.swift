@@ -144,6 +144,14 @@ final class ChatSeenFacesView: UIButton {
     ) {
         super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
         Signposts.signposter.emitEvent(Signposts.messagesSeenList, "\(self.people.count)")
+        // The list gets the screen, never the keys over it (design round: on the Duo's outer
+        // screen a field took the keyboard back under the menu). Every window of the scene, now
+        // and once the menu has landed.
+        let lower = { [weak self] in
+            for window in self?.window?.windowScene?.windows ?? [] { window.endEditing(true) }
+        }
+        lower()
+        animator?.addCompletion(lower)
     }
 
     /// A small strip, a full-size target: the touch area grows to 44 pt around it (inside its

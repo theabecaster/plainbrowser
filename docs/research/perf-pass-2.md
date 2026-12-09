@@ -144,7 +144,7 @@ and are now made independent of it:
 | Link paint: tap time in the link's address, iterations matched on the runner's clock, the gate prints why a metric has no value | `linkPaintMs` on the device | measures on the simulator as before (55 ms); the device decides |
 | `testSummaryStart` runs one unmeasured summary first and skips when the on-device model writes nothing (it failed every lane's gate on the test Macs at its 60 s wait) | the gate, report-only metric | no budget; warm runs only |
 
-Simulator gate before and after, same test Mac (m6desk), each row's own load:
+Simulator gate before and after, same test Mac (test Mac 1), each row's own load:
 
 | Metric | Before (`eea68b6`, load 11–69) | After (`bed7c69`, load 4–63) |
 |---|---|---|

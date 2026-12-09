@@ -93,7 +93,7 @@ What was built beyond the design: `docs/decisions.md`, "Site Comments: the shipp
 
 Simulators (the physical Duo was not available), iOS 27.2, 2026-12-04. Kept for the lead under
 `<scratch>` =
-`/private/tmp/claude-501/-Users-theabecaster-plainbrowser/98754455-8f3a-4208-af6d-6e628dbf83a5/scratchpad/comments-design/final`.
+`<scratchpad>/comments-design/final`.
 
 - **Contact sheets, one per screen:** `<scratch>/sheets/<name>.png`: that screen on iPhone 17,
   the Duo's outer screen, the Duo's inner screen and iPad mini.

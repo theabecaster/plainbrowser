@@ -54,7 +54,7 @@ reliable size for the device's (it can be larger or smaller). The A/B therefore 
   simulator (a template clone) in rounds: base then candidate, the order flipped each round (an
   earlier A/B saw whichever ran second 1 to 4 ms slower). A warm-up launch of each build goes
   first and is not counted.
-- **One host, held alone.** The A/B picks its test Mac once (`--host m6desk|macdesk`, or `auto`:
+- **One host, held alone.** The A/B picks its test Mac once (`--host mac1|mac2`, or `auto`:
   the most free slots, then the lowest load per core) and stays there for both builds. It enters
   the shared queue like every job (`scripts/lib/plain-remote.zsh`: `/tmp/plain-sim-{1,2}.lock`,
   the priority marks) as two jobs: the builds in one slot, then the rounds holding both of the
@@ -141,9 +141,9 @@ server's port on `lo0`, and be removed in an `EXIT` trap. Not built yet: no budg
 | ProMotion 120 Hz cadence, both Duo screens | The simulator renders at the Mac's cadence | Device pass |
 | Memory pressure, jetsam | No limits on a simulator | Device pass |
 
-## 6. Validation (m6desk and macdesk, 2026-12-04)
+## 6. Validation (test Mac 1 and test Mac 2, 2026-12-04)
 
-**A/A, dev against dev** (m6desk, both slots held, load 1.8 to 8.9 on 12 cores; 3 rounds of the
+**A/A, dev against dev** (test Mac 1, both slots held, load 1.8 to 8.9 on 12 cores; 3 rounds of the
 11 tests, then 2 more of launch, last tab and swipe; 76 min in all, 5 of them waiting for a slot).
 With the first decision (bootstrap, 3% margin): 8 same, 3 inconclusive, none worse. The same
 samples through the shipped decision: 10 same, last tab inconclusive (interval -19 to +17 ms
@@ -158,15 +158,15 @@ against a 17 ms margin; with 8 rounds it narrows). What the run showed:
 - On a quiet host the simulator's launch (500 ms) is about 1.9x the device's (273), field (237)
   about 1.0x: the 3x of the logged sim rows was mostly host load.
 
-**A/A with the shipped script** (macdesk, dev 6a68f25c against itself, load 2.5 to 7.5 on 10
+**A/A with the shipped script** (test Mac 2, dev 6a68f25c against itself, load 2.5 to 7.5 on 10
 cores; 3 rounds of all 11 tests, then extra rounds for launch and last tab (5 in all) and the
 swipe (6); 91 min, about 12 of them waiting for the other slot and the load): **same on all 11
 metrics**, exit 0, logged as two `sim-ab` rows. Widest intervals: launch -27 to +33 ms against a
-35 ms margin, last tab -20 to +11 against 25. The hosts read differently (launch 691 ms on macdesk
-against 500 on m6desk, memory 52 against 65 MB), which is why an A/B never mixes hosts and never
+35 ms margin, last tab -20 to +11 against 25. The hosts read differently (launch 691 ms on test Mac 2
+against 500 on test Mac 1, memory 52 against 65 MB), which is why an A/B never mixes hosts and never
 compares with another A/B's numbers.
 
-**Injected delay** (macdesk; a throwaway branch sleeping 15 ms before the local suggestions; 3
+**Injected delay** (test Mac 2; a throwaway branch sleeping 15 ms before the local suggestions; 3
 rounds of the suggestions and gallery tests; 32 min, 15 of them waiting for the other slot and
 for the load to settle): suggestions **worse**, +12.1 ms (4.9 to 17.5 ms), interval +10.6 to
 +13.5, in all three rounds; gallery **same** (+0.1 ms, interval -0.2 to +0.4); exit 1. The branch

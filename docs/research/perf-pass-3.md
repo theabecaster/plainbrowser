@@ -68,7 +68,7 @@ keyboard placing its window and input assistant. The bare reference confirms it 
 ### 2.2 The floor: Plain against a bare UIKit screen, same build, same load
 
 `PerfTests` with `TEST_RUNNER_PLAIN_PERF_REFERENCE=1`, Plain's tests and the reference's in one
-run, twice (macdesk, Release, medians of 5 iterations per run; ms):
+run, twice (test Mac 2, Release, medians of 5 iterations per run; ms):
 
 | Interaction | Plain run 1 / 2 | Reference run 1 / 2 | Plain over the floor |
 |---|---|---|---|
@@ -135,11 +135,11 @@ quotes and dashes), as an interleaved A/B:
 
 | Run (host, load) | Ten-tab memory | Field-focused launch | Keystroke |
 |---|---|---|---|
-| job A (macdesk, ~800) | — | −13% (2 rounds) | −11% |
-| job C (macdesk, ~30) | **67.6 → 56.1 MB** (−11.4 MB, both rounds, peak 80 → 69) | — | — |
-| job D (m6desk, ~10, 4 rounds = 20 vs 20 iterations) | 68.8 → 68.8 MB | −0.8% (noise) | +3.9% (noise) |
-| job D, each trait alone (m6desk) | 68.5–69.3 MB (base 69.1) | | |
-| job F (macdesk, the shipped `-PlainPerfLeanField` switch) | 68.29 → 68.06 MB | | |
+| job A (test Mac 2, ~800) | — | −13% (2 rounds) | −11% |
+| job C (test Mac 2, ~30) | **67.6 → 56.1 MB** (−11.4 MB, both rounds, peak 80 → 69) | — | — |
+| job D (test Mac 1, ~10, 4 rounds = 20 vs 20 iterations) | 68.8 → 68.8 MB | −0.8% (noise) | +3.9% (noise) |
+| job D, each trait alone (test Mac 1) | 68.5–69.3 MB (base 69.1) | | |
+| job F (test Mac 2, the shipped `-PlainPerfLeanField` switch) | 68.29 → 68.06 MB | | |
 
 So it buys no time on a quiet simulator (job A's gains were the load) and no memory either: job
 C's −11 MB did not come back in three later runs on both test Macs, the last on the same Mac
@@ -152,7 +152,7 @@ Plain's own rows are its predictions).
 
 ### 2.4 The keystroke and memory floors
 
-Job F, macdesk, the reference beside Plain in one run:
+Job F, test Mac 2, the reference beside Plain in one run:
 
 | | Plain | Reference | Plain over the floor |
 |---|---|---|---|
@@ -164,7 +164,7 @@ on this simulator; the device's `reference.keystroke` says how much it leaves on
 
 ## 3. Complexity
 
-Package tests on macdesk (macOS, M4, Release-like `swift test` debug build; times are relative,
+Package tests on test Mac 2 (macOS, M4, Release-like `swift test` debug build; times are relative,
 the shape is the point). `ComplexityCurveTests` runs with `PLAIN_CURVES=1`.
 
 | Hot path | The n | Complexity | Measured curve | Verdict |
@@ -233,7 +233,7 @@ line break (ICU's `$` also matches before a final one) takes the full check.
    attach inside the tap (15 + 9 + 4 of the 422 pre-keyboard samples in the New Tab trace). It
    runs one second after the take, in the run loop's default mode (not during a scroll or a
    tracked gesture; an animation can still be running), only while the app is active and not after
-   a memory warning, the same policy as the gallery's spare. Interleaved A/B (job F, macdesk, load
+   a memory warning, the same policy as the gallery's spare. Interleaved A/B (job F, test Mac 2, load
    ~130, 3 rounds of 5): New Tab to keyboard 517.3 → 484.2 ms pooled, keyboard start 109.7 → 87.4
    ms; the rounds disagree under that load (+18, 0, −77 ms), the mechanism (the trace) does not.
 3. **The perf reference** (`Plain/PerfReference.swift`, `PerfTests.testReference*`,
@@ -268,7 +268,7 @@ line break (ICU's `$` also matches before a final one) takes the full check.
 
 ### The simulator gate on the final code (job G)
 
-`TEST_RUNNER_PLAIN_PERF_REFERENCE=1 scripts/perf-gate.sh`, m6desk, load 60, the branch on
+`TEST_RUNNER_PLAIN_PERF_REFERENCE=1 scripts/perf-gate.sh`, test Mac 1, load 60, the branch on
 origin/dev `3ca5656` (its row was not committed; the lead logs the device row):
 
 | Metric | This branch | Previous sim row (pass 2, `bed7c69`, another base) | Reference (report only) |
@@ -353,7 +353,7 @@ about the window (8 rows), plus what the second walk skips (fewer than 8).
 
 `SearchIndexTests.plansWalkTheIndexInOrderWithoutSorting` fails if a walk ever sorts.
 
-**Complexity curve.** `PLAIN_CURVES=1 swift test --filter ComplexityCurveTests`, macdesk (M4, debug
+**Complexity curve.** `PLAIN_CURVES=1 swift test --filter ComplexityCurveTests`, test Mac 2 (M4, debug
 build, other lanes' load 100–300), the whole `addressBarCandidates` call (history, site top hit,
 adaptive picks, favorites, reading list), A (first index) and B (ordered) alternating query by
 query on the same file, the order swapped each round, 6 rounds × 4–8 keystrokes per group, on
@@ -382,12 +382,12 @@ groups every pick for the letter; this seed leaves one pick per 40 pages, 12.5k 
 the history walk; and two words (FTS5 intersects both doclists, a documented limit: 8.6 vs 12.2
 ms at 500k, 1.8 vs 2.4 at 100k). `FixedChoices.historyMaxPlaces` caps history at 100k pages, so 500k shows the shape only.
 
-`OmniboxPerformanceTests` (100k pages, 1,182 keystrokes of real typing, end to end, macdesk):
+`OmniboxPerformanceTests` (100k pages, 1,182 keystrokes of real typing, end to end, test Mac 2):
 p50 0.38 ms, p95 1.20, p99 1.68, max 2.04 (one-letter p95 1.45); budget p95 < 16 ms. (An early
-version of the ordered index, before the lead table, measured p95 4.61 / p99 11.72 on m6desk at load ~25: its
+version of the ordered index, before the lead table, measured p95 4.61 / p99 11.72 on test Mac 1 at load ~25: its
 anchored walk still read every posting of the letter.)
 
-**The UI side (Perf plan, Release, the Duo simulator, macdesk).** The simulator gate on the
+**The UI side (Perf plan, Release, the Duo simulator, test Mac 2).** The simulator gate on the
 branch (`scripts/perf-gate.sh --sim`, load ~220 from other lanes) failed launch, field, last tab
 and keystroke against the previous sim row (another run, load 4–63); its row is in
 docs/perf-log.md. So those four ran again as an interleaved A/B on one host: A = dev's Storage

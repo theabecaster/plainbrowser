@@ -169,7 +169,7 @@ B3 feeds B4: every forced key replacement sets up B4 for every friend.
 - **Server.** Account deletion, blocking and reports are thorough, and reports cannot be forged. Logs hold no personal data. Dev routes cannot reach production. Strict input checks, safe retries, ordered migrations, clean shutdown and timeouts on every outside call are all in place.
 - **Restored after reinstall.** Handle, member number, blocks, mutes and chat membership come back after a reinstall or on a new phone.
 - **Dev and cost.** The dev environment is live and healthy. Measured cost is about $8 a month for dev plus production, well under the $20 cap.
-- **Polling question settled.** The traffic every 1.5 seconds comes from the test-friends bot on m6desk, not from the app. The app holds one long connection.
+- **Polling question settled.** The traffic every 1.5 seconds comes from the test-friends bot on test Mac 1, not from the app. The app holds one long connection.
 - **Interface.** Chip routing, list states, the Duo wide layout, delete confirmation, the denied-camera case in the scanner and the Site Comments states all behave correctly.
 
 ## 5. Data ownership

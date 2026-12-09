@@ -142,7 +142,7 @@ import Testing
         #expect(!HostCorrection.isPublicName(url("https://example.com:8443")))
         #expect(!HostCorrection.isPublicName(url("http://printer.local")))
         #expect(!HostCorrection.isPublicName(url("http://router.lan")))
-        #expect(!HostCorrection.isPublicName(url("https://m6desk.tail1234.ts.net")))
+        #expect(!HostCorrection.isPublicName(url("https://buildbox.tail1234.ts.net")))
         #expect(!HostCorrection.isPublicName(url("http://intranet")))
         #expect(!HostCorrection.isPublicName(url("about:blank")))
         #expect(!HostCorrection.isPublicName(url("ftp://example.com")))

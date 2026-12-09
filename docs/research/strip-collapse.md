@@ -328,7 +328,7 @@ exactly these:
 
 **Capture plan:** record the inner display (`simctl io enumerate`, the 2007 px port) or the iPad's
 main display while `testCaptureStripCollapse` runs; cut 60 fps frames of the top 480 px with
-ffmpeg (test Macs: macdesk has ffmpeg), keep the frames that change: the slow drag (about 6 s into
+ffmpeg (test Macs: test Mac 2 has ffmpeg), keep the frames that change: the slow drag (about 6 s into
 the test's step log offset), the flick, the move up mid-page, the flicks back to the top. Stills
 come from the test's attachments (Duo PNGs are stored rotated: `magick -auto-orient`). A/B: build
 dev without the change by reversing the branch's `Packages/PlainKit/Sources` diff, run

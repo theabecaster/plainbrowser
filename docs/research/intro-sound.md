@@ -682,7 +682,7 @@ Measured (`scripts/check-soundtrack.sh`, on the shipped files):
 | Worst true peak while playing | -1.8 dBTP |
 | Worst true peak at the ending | -1.6 dBTP |
 
-Simulator (iPhone 17, m6desk, 2026-12-04; medians of 5 iterations per run; the host's load average
+Simulator (iPhone 17, test Mac 1, 2026-12-04; medians of 5 iterations per run; the host's load average
 was 4 to 33 while it ran):
 
 | | `messages` | with the soundtrack |

@@ -35,6 +35,15 @@ import Testing
                 id: "autofill", title: "AutoFill", keys: ["en": ["credit card", "card", "autofill", "save my card"]], place: "settings.autofill",
                 answer: ["en": "Yes, in Settings › AutoFill."], body: ["en": "Cards stay on this iPhone."]
             ),
+            // Other articles, so the search's word weights are those of a real help.
+            HelpArticle(id: "history", title: "History", keys: ["en": ["history", "visited"]], place: "history", answer: ["en": "More › History."],
+                        body: ["en": "Pages you visited."]),
+            HelpArticle(id: "reader", title: "Reader", keys: ["en": ["reader", "article"]], place: "page.reader", answer: ["en": "More › Reader."],
+                        body: ["en": "The article alone."]),
+            HelpArticle(id: "zoom", title: "Zoom", keys: ["en": ["zoom", "text size"]], place: "page.zoom", answer: ["en": "Site Settings › Zoom."],
+                        body: ["en": "Bigger text."]),
+            HelpArticle(id: "tabs", title: "Tabs", keys: ["en": ["tabs", "switcher"]], place: "tabs.switcher", answer: ["en": "Swipe up."],
+                        body: ["en": "Your open pages."]),
         ],
         phrases: ["en": ["safety": ["hurt me"], "passOn": ["tell abe"], "problem": ["blank", "broken"], "thanks": ["thanks"]]],
         lines: [:]

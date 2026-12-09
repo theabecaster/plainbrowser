@@ -95,9 +95,9 @@ Checked in App Store Connect on 2026-12-08: items 3 (App Privacy, published with
 7. **Accessibility Nutrition Labels** (optional, voluntary today). Two drafts exist (iPhone, iPad);
    check and publish them, or delete them. See below.
 8. **Moderation gates (Guideline 1.2, block submission):**
-   - **Word filter: must be on in production.** Production runs its word list from
-     `PLAIN_BLOCKED_WORDS` (`docs/messages-prod-deploy.md` section 10), and comments mode must be
-     `on`. The lead's check, in the app as `@plain.review` on plainbrowser.com's comments: post a word from
+   - **Word filter: must be on in production.** The deployed server must load its word list
+     from `PLAIN_BLOCKED_WORDS` (`docs/messages-prod-deploy.md` section 10), and comments mode must
+     be `on`. The lead's check, in the app as `@plain.review` on plainbrowser.com's comments: post a word from
      `server/internal/wordlist/blocked-words.txt`; the composer must refuse it (`blocked_text`)
      and nothing must appear.
    - **Reports must reach a person: blocker until checked.** A report queues a push to every

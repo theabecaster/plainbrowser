@@ -318,6 +318,12 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var keyChange: ChatKeyChangeLayout?
     /// A covered message's cover: one size for every covered message (`HiddenMessages`).
     var cover: CGRect?
+    /// A group's faces under the message (group-seen): the strip at the column's trailing edge,
+    /// each face in it (row coordinates, first to last), and "+N" past the pile.
+    var seen: CGRect?
+    var seenFaces: [CGRect] = []
+    var seenMore: CGRect?
+    var seenMoreText: String?
 
     var id: ChatTimeline.RowID { row.id }
 
@@ -628,6 +634,35 @@ nonisolated enum ChatMeasurer {
             layout.footer = frame
             layout.footerText = text.isEmpty ? nil : text
             y = frame.maxY
+        }
+        // A group's faces: the people who read up to here, in a strip of their own under
+        // everything else, at the trailing edge whoever wrote it (Instagram's and Messenger's
+        // place, docs/research/group-seen.md).
+        if !message.seenBy.isEmpty {
+            // Grows with the text: never smaller than a line of the footer (ui-motion §2.2).
+            let side = max(CGFloat(FixedChoices.messagesSeenFaceSide), ceil(fonts.footerStrong.lineHeight))
+            let step = side - (side * CGFloat(FixedChoices.messagesSeenFaceOverlap)).rounded()
+            let shown = min(message.seenBy.count, FixedChoices.messagesSeenFaces)
+            let extra = message.seenBy.count - shown
+            let moreText = extra > 0 ? MessagesWording.seenMore(extra) : nil
+            let moreSize = moreText.map { ($0 as NSString).size(withAttributes: [.font: fonts.footerStrong]) } ?? .zero
+            let moreGap: CGFloat = moreText == nil ? 0 : 4
+            let pile = side + CGFloat(shown - 1) * step
+            let stripHeight = max(side, ceil(fonts.footerStrong.lineHeight))
+            let stripWidth = pile + moreGap + ceil(moreSize.width)
+            let strip = CGRect(x: width - margin - stripWidth, y: y + 3, width: stripWidth, height: stripHeight)
+            layout.seen = strip
+            layout.seenFaces = (0..<shown).map { index in
+                CGRect(x: strip.minX + CGFloat(index) * step, y: strip.minY + (stripHeight - side) / 2, width: side, height: side)
+            }
+            if let moreText {
+                layout.seenMore = CGRect(
+                    x: strip.minX + pile + moreGap, y: strip.minY + (stripHeight - ceil(moreSize.height)) / 2, width: ceil(moreSize.width),
+                    height: ceil(moreSize.height)
+                )
+                layout.seenMoreText = moreText
+            }
+            y = strip.maxY
         }
         if bubble.showsAvatar, let focus = layout.focus ?? layout.text {
             let bottom = (layout.bubble ?? layout.text ?? layout.media ?? layout.cover ?? focus).maxY

@@ -105,7 +105,8 @@ nonisolated struct ChatTimeline: Sendable {
                         status = .notDelivered(message.notDeliveredTo)
                     } else if delivery == .waitingForAccept {
                         status = .waitingForAccept(name: acceptName, showsLine: index == lastHeld)
-                    } else if index == lastOwn {
+                    } else if index == lastOwn, !(isGroup && delivery == .read) {
+                        // A group says who read it with faces, not a word (group-seen).
                         status = .delivery(delivery)
                     }
                 }

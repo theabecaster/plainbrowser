@@ -4,6 +4,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **A group should show who has read a message, the way Instagram does (2026-12-09):** built on
+  branch `group-seen`, for the next TestFlight once merged. Each member's face stands under the
+  last message they read and glides down as they read on; four faces, then "+N"; tap them for
+  "Seen by" with the names. Read Receipts Off sends none and shows none. DMs keep "Read".
+  Research: `docs/research/group-seen.md`; decision: "Messages: who has read a group message".
 - **Pop-ups held back without a tap (2026-12-09):** built on branch `popup-notice`, for the next
   TestFlight once merged. From the feature gap audit, row 11: a page that opens a pop-up without a
   tap gets one quiet toast, "Pop-up blocked", with Open (opens it as the page's tab); a long press

@@ -166,6 +166,11 @@ extension MessagesEngine {
             }
 
             switch body {
+            case .unknown where header.envelopeClass != .message:
+                // An unknown `t` outside class `message` is dropped; its replay record is written
+                // (protocol §9). Builds before 2026-12-09 showed it as a message that needs a
+                // newer Plain, so new kinds of control never use a `t` of their own (group-seen).
+                return result
             case .text, .card, .media, .file, .unknown:
                 if metN != nil {
                     // `met` shows as nothing (share-profile §5.4).
@@ -307,6 +312,11 @@ extension MessagesEngine {
                     ]
                 )
                 let messageID = db.lastInsertedRowID
+                // An own group message a member's read already covers (their receipt came first,
+                // as the history log can bring it): Read, as it is on the phones that had it when
+                // the receipt came (group-seen). A member's own messages move their face at read
+                // time (`placeFaces`), so every way a message arrives counts the same.
+                if fromMe { try Self.markCoveredRead(messageID, conversation: conversationID, author: author, seq: fields.seq, in: db) }
                 // Photos, videos and files: their rows now, their bytes after the batch (S12.3).
                 result.loads += try Self.insertIncoming(body, messageID: messageID, nowMs: now, in: db)
                 if !fromMe {
@@ -504,13 +514,22 @@ extension MessagesEngine {
                 try Self.recountUnread(conversationID, in: db)
                 result.changed = true
 
-            case .receipt(let state, let targets):
-                // Receipts are about this account's own messages.
+            case .receipt(let state, let targets, let position):
+                // Receipts are about this account's own messages, and in a group about how far
+                // their sender has read (group-seen).
                 guard !fromMe else { return result }
                 let me = try db.contactID(own.account, nowMs: now)
+                let group = (conversation["kind"] as Int64) == 1
+                // A group's `read` names everyone's messages and carries the reader's position:
+                // what it names that is not here is someone else's message, or one that will say
+                // it was read by its own snapshot, so nothing waits for it.
+                let positioned = group && state == .read && position != nil
+                // A build before positions names only this account's messages: the reader's
+                // face goes to the newest of them (storage D4), here only.
+                var named: UInt64 = 0
                 for client in targets {
                     // From the log, a receipt can come before its message: it waits for it.
-                    if history != nil, heldID != -1, try db.int(
+                    if history != nil, heldID != -1, !positioned, try db.int(
                         "SELECT 1 FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationID, me, client.bytes]
                     ) == nil {
                         try park(client, author: own.account)
@@ -522,6 +541,23 @@ extension MessagesEngine {
                         sql: "UPDATE message SET delivered = 1, read = max(read, ?) WHERE conversation_id = ? AND author_id = ? AND client_id = ? AND state != 4",
                         arguments: [state == .read ? 1 : 0, conversationID, me, client.bytes]
                     )
+                    if group, state == .read, position == nil, let seq = try db.int(
+                        "SELECT seq FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationID, me, client.bytes]
+                    ) {
+                        named = max(named, UInt64(seq))
+                    }
+                }
+                // Only below the receipt's own place: nobody reads what was not there yet.
+                if group, state == .read, let seq = position ?? (named > 0 ? named : nil), seq < fields.seq {
+                    try Self.notePosition(conversationID, contact: author, seq: seq, in: db)
+                    // Every own message up to the position is read, named or not (a read names
+                    // at most 100).
+                    if position != nil {
+                        try db.execute(
+                            sql: "UPDATE message SET delivered = 1, read = 1 WHERE conversation_id = ? AND author_id = ? AND seq <= ? AND state != 4 AND read = 0",
+                            arguments: [conversationID, me, Int64(seq)]
+                        )
+                    }
                 }
                 result.changed = true
 
@@ -900,6 +936,30 @@ extension MessagesEngine {
                   last_seq = max(last_seq, ?), last_activity_at = max(last_activity_at, ?) WHERE id = ?
                 """,
             arguments: [unread, Int64(seq), Int64(seq), Int64(at), id]
+        )
+    }
+
+    /// An own group message that a member's read position already covers is Read (the log can
+    /// bring the read before the message or its snapshot). Nothing in a DM: no positions there.
+    nonisolated static func markCoveredRead(_ messageID: Int64, conversation: Int64, author: Int64, seq: UInt64, in db: Database) throws {
+        try db.execute(
+            sql: """
+                UPDATE message SET delivered = 1, read = 1 WHERE id = ? AND read = 0 AND EXISTS (
+                  SELECT 1 FROM member WHERE conversation_id = ? AND contact_id != ? AND left_version IS NULL AND read_seq >= ?)
+                """,
+            arguments: [messageID, conversation, author, Int64(seq)]
+        )
+    }
+
+    /// A group member's read position only moves forward, and only while they are a member: a
+    /// member who left keeps no face, and one added again starts with none (their new row).
+    /// Not scoped by membership version: a phone that first reads a group stores every member
+    /// with that version as their join, so a check would drop every earlier receipt the history
+    /// log brings (docs/decisions.md, "Messages: who has read a group message").
+    nonisolated static func notePosition(_ conversation: Int64, contact: Int64, seq: UInt64, in db: Database) throws {
+        try db.execute(
+            sql: "UPDATE member SET read_seq = max(read_seq, ?) WHERE conversation_id = ? AND contact_id = ? AND left_version IS NULL",
+            arguments: [Int64(seq), conversation, contact]
         )
     }
 

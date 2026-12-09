@@ -578,13 +578,14 @@ extension MessagesEngine {
         return try db.engineValue("settings.restored") != nil || db.engineValue("settings.receipts-chosen") != nil
     }
 
-    /// Turning the switch Off drops the `read` receipts still waiting to go, in the caller's
+    /// Turning the switch Off drops the `read` receipts still waiting to go (a group's, with its
+    /// position, too), in the caller's
     /// transaction (the one that turns it off).
     nonisolated static func dropReadReceipts(in db: Database) throws {
         let rows = try Row.fetchAll(db, sql: "SELECT id, content FROM outbox WHERE kind = ?", arguments: [StoredOutboxKind.receipt.rawValue])
         for r in rows {
             guard let content = try? JSONDecoder().decode(OutboxContent.self, from: r["content"] as Data),
-                  case .receipt(.read, _)? = try? Body.parse(content.body)
+                  case .receipt(.read, _, _)? = try? Body.parse(content.body)
             else { continue }
             try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [r["id"] as Int64])
         }

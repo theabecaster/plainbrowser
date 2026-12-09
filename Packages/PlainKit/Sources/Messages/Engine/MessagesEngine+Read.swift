@@ -454,6 +454,9 @@ extension MessagesEngine {
             let waiting = (conversation["outgoing_request"] as Int64) == 1
             var items = [MessageItem]()
             items.reserveCapacity(ids.count)
+            // Where a face can stand: a message that left, with its place (group-seen). An unsent
+            // or unsupported message holds its place with no face (`item` nil).
+            var places: [(seq: Int64, item: Int?)] = []
             var sortKeys = [Int64]()
             sortKeys.reserveCapacity(ids.count)
             // Someone changing the group's photo several times in a row is one line, the last:
@@ -568,7 +571,22 @@ extension MessagesEngine {
                     canUnsend: isMe && state != .unsent && Self.canUnsend(age: now - min(now, sentAt), confirmed: (r["seq"] as Int64?) != nil)
                 ))
                 items[items.count - 1].isHidden = state != .unsent && hiddenMarks.contains(client.uuidString)
+                // A bubble takes faces; "Message unsent" and "Update Plain to see this message." are
+                // lines, and a face whose place is one of them shows nowhere: it never steps back
+                // onto an older message.
+                if let seq = r["seq"] as Int64? {
+                    switch content {
+                    case .notice: break
+                    case .unsent, .unsupported: places.append((seq, nil))
+                    default: places.append((seq, items.count - 1))
+                    }
+                }
                 sortKeys.append(r["sort_key"])
+            }
+            // A group's faces: each member under the last message they read (group-seen). Read
+            // Receipts off: nobody's (protocol §9B).
+            if (conversation["kind"] as Int64) == 1, receiptsOn, !places.isEmpty {
+                try Self.placeFaces(conversationRow: conversationRow, me: me, places: places, items: &items, in: db)
             }
             // The notices take their place among the messages by `seq`.
             if !notices.isEmpty {
@@ -588,6 +606,52 @@ extension MessagesEngine {
             return (items, hasEarlier, latest)
         }
         return page ?? ([], false, 0)
+    }
+
+    /// Puts each member's face under the last message in `places` (ascending `seq`) at or before
+    /// their read position: the higher of what their receipts said (`read_seq`) and the newest
+    /// message they wrote (writing it, they read up to it). Read from the
+    /// messages here, so a message from the queue, the log, a snapshot or an unsent place counts
+    /// the same on every phone. A position before the window (earlier pages) shows nothing here;
+    /// one at the member's own message shows nothing either (their bubble says it). Not this
+    /// account, nobody who left, nobody it blocked.
+    nonisolated static func placeFaces(
+        conversationRow: Int64, me: String, places: [(seq: Int64, item: Int?)], items: inout [MessageItem], in db: Database
+    ) throws {
+        let rows = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT c.account_id, c.handle, c.display_name, max(m.read_seq, coalesce((
+                  SELECT max(w.seq) FROM message w WHERE w.conversation_id = m.conversation_id AND w.author_id = m.contact_id AND w.kind != 3
+                ), 0)) AS position
+                FROM member m JOIN contact c ON c.id = m.contact_id
+                WHERE m.conversation_id = ? AND m.left_version IS NULL AND c.account_id != ?
+                  AND c.account_id NOT IN (SELECT account_id FROM block)
+                """,
+            arguments: [conversationRow, me]
+        )
+        var faces: [Int: [MessageItem.Sender]] = [:]
+        for r in rows {
+            let position: Int64 = r["position"]
+            guard position > 0 else { continue }
+            // The last place at or before the position.
+            var low = 0, high = places.count
+            while low < high {
+                let mid = (low + high) / 2
+                if places[mid].seq <= position { low = mid + 1 } else { high = mid }
+            }
+            // Before the first place: further back than this page holds, or before anything here.
+            guard low > 0, let index = places[low - 1].item else { continue }
+            let account: String = r["account_id"]
+            guard items[index].sender.accountID != account else { continue }
+            faces[index, default: []].append(.init(accountID: account, handle: r["handle"], name: r["display_name"], isMe: false))
+        }
+        for (index, people) in faces {
+            items[index].seenBy = people.sorted { a, b in
+                let order = a.shownName.localizedStandardCompare(b.shownName)
+                return order == .orderedSame ? a.accountID < b.accountID : order == .orderedAscending
+            }
+        }
     }
 
     /// The key change rows of a conversation with `sort_key` at or above `from`, oldest first.

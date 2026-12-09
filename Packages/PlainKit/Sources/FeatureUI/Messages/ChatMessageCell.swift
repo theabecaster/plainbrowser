@@ -209,6 +209,15 @@ final class ChatMessageCell: UICollectionViewCell {
         return view
     }()
     private var hasCoverView = false
+    /// A group's faces under the message (group-seen), made the first time a row has some.
+    private(set) lazy var seenView: ChatSeenFacesView = {
+        let view = ChatSeenFacesView()
+        body.addSubview(view)
+        return view
+    }()
+    private var hasSeenView = false
+    /// The faces' view when this row has made one (never makes it).
+    var seenViewIfLoaded: ChatSeenFacesView? { hasSeenView ? seenView : nil }
     /// The cover is moving between the message's size and its own (`beginCover`, `beginReveal`):
     /// a reconfigure leaves its frame to the transition.
     private var coverHeld = false
@@ -265,6 +274,8 @@ final class ChatMessageCell: UICollectionViewCell {
             coverView.isHidden = true
             releaseContent()
         }
+        // A row reused as a separator or a notice never shows the last bubble's faces.
+        if hasSeenView { seenView.clear() }
         // A row reused as a separator or a notice never shows the last bubble's spinner.
         footerSpinner.stopAnimating()
         footerGlyph.isHidden = true
@@ -493,6 +504,21 @@ final class ChatMessageCell: UICollectionViewCell {
         } else {
             footerSpinner.stopAnimating()
         }
+        // Who has read up to here (a group): their faces, at the trailing edge. A covered message
+        // keeps them: they say nothing about what it holds.
+        if let frame = layout.seen {
+            hasSeenView = true
+            seenView.isHidden = false
+            let strip = placed(frame)
+            seenView.frame = strip
+            func local(_ rect: CGRect) -> CGRect { placed(rect).offsetBy(dx: -strip.minX, dy: -strip.minY) }
+            seenView.show(
+                message.seenBy, faces: layout.seenFaces.map(local), more: layout.seenMore.map(local), moreText: layout.seenMoreText,
+                font: fonts.footerStrong
+            )
+        } else if hasSeenView {
+            seenView.clear()
+        }
         // A message that did not leave is dimmed: it is not in the conversation yet.
         let failed = bubble.status == .failed || bubble.status == .failedAgain
         // Lightly: its text keeps its contrast, and the red line under it says what happened.
@@ -518,7 +544,7 @@ final class ChatMessageCell: UICollectionViewCell {
             accessibilityHint = MessagesWording.showHint
             accessibilityLabel = [
                 MessagesWording.hiddenMessage, own ? MessagesWording.youName : message.sender.name, layout.time ?? "",
-                layout.footerSpoken ?? layout.footerText ?? "",
+                layout.footerSpoken ?? layout.footerText ?? "", MessagesWording.seenBy(message.seenBy) ?? "",
             ].filter { !$0.isEmpty }.joined(separator: ", ")
             accessibilityIdentifier = "chat.cover"
             return
@@ -532,6 +558,7 @@ final class ChatMessageCell: UICollectionViewCell {
         if let reactionText = layout.reactionText { spoken.append(reactionText) }
         spoken.append(layout.time ?? "")
         if let footer = layout.footerSpoken ?? layout.footerText { spoken.append(footer) }
+        if let seen = MessagesWording.seenBy(message.seenBy) { spoken.append(seen) }
         accessibilityLabel = spoken.filter { !$0.isEmpty }.joined(separator: ", ")
         accessibilityIdentifier = own ? "chat.bubble.own" : "chat.bubble.theirs"
     }
@@ -687,7 +714,19 @@ final class ChatMessageCell: UICollectionViewCell {
     var accessibilityActionsProvider: (() -> [UIAccessibilityCustomAction])?
 
     override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
-        get { message == nil ? nil : accessibilityActionsProvider?() }
+        get {
+            guard let message else { return nil }
+            var actions = accessibilityActionsProvider?() ?? []
+            // "Seen by": every name with its handle, the list a tap on the faces opens.
+            if !message.seenBy.isEmpty {
+                let people = message.seenBy
+                actions.append(UIAccessibilityCustomAction(name: MessagesWording.seenByTitle) { _ in
+                    UIAccessibility.post(notification: .announcement, argument: MessagesWording.seenByList(people))
+                    return true
+                })
+            }
+            return actions
+        }
         set {}
     }
 

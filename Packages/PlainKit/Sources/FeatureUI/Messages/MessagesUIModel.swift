@@ -327,6 +327,9 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     /// What the conversation shows is the cover, not the message: every field of its content is
     /// empty (`HiddenMessages.covered`), so no view can show what is not there.
     public var isCovered = false
+    /// A group: the people whose last read message this is, a face each under it (group-seen,
+    /// docs/research/group-seen.md). Never the user, never the message's author.
+    public var seenBy: [ChatPerson] = []
 
     public init(
         id: UUID, kind: Kind = .message, sender: ChatPerson, isOwn: Bool, text: String, card: PostCard? = nil,

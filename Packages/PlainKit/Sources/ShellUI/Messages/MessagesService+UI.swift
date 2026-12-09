@@ -567,6 +567,7 @@ final class MessagesServiceModel: MessagesUIModel {
             isEdited: item.isEdited, canEdit: item.canEdit, canUnsend: item.canUnsend
         )
         message.notDeliveredTo = item.notDeliveredTo
+        message.seenBy = item.seenBy.map(person)
         message.editHistory = item.editHistory
         message.isHidden = item.isHidden
         switch item.content {

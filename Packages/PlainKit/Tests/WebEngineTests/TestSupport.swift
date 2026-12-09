@@ -21,11 +21,12 @@ let webKitWait = Duration.seconds(60)
 
 @MainActor
 func waitUntil(
-    _ what: String, timeout: Duration = webKitWait, _ condition: () -> Bool
+    _ what: @autoclosure () -> String, timeout: Duration = webKitWait, _ condition: () -> Bool
 ) async throws {
     let deadline = ContinuousClock.now + timeout
     while !condition() {
-        if ContinuousClock.now > deadline { throw Timeout(what: what) }
+        // `what` is read at the timeout: an interpolated state says what it was then.
+        if ContinuousClock.now > deadline { throw Timeout(what: what()) }
         try await Task.sleep(for: .milliseconds(5))
     }
 }
@@ -34,11 +35,11 @@ func waitUntil(
 /// instead of sleeping and then checking, which a loaded test Mac outruns.
 @MainActor
 func waitUntilAsync(
-    _ what: String, timeout: Duration = webKitWait, _ condition: () async throws -> Bool
+    _ what: @autoclosure () -> String, timeout: Duration = webKitWait, _ condition: () async throws -> Bool
 ) async throws {
     let deadline = ContinuousClock.now + timeout
     while try await !condition() {
-        if ContinuousClock.now > deadline { throw Timeout(what: what) }
+        if ContinuousClock.now > deadline { throw Timeout(what: what()) }
         try await Task.sleep(for: .milliseconds(20))
     }
 }

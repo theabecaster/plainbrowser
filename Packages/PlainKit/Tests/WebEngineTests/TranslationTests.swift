@@ -291,6 +291,10 @@ struct TranslationTests {
         try await waitUntil("translated") { tab.translation == .translated }
         let firstText = ContinuousClock.now - start
         try await waitUntilAsync("first text written") { try await text("first", in: harness, tab: tab)?.hasPrefix("EN ") == true }
+        // Time for the rest of the near-screen batches before the budget is read: an eager
+        // translator would ask for far text meanwhile. A slow Mac asks for less in this time, so
+        // the pause can make the check easier, never fail it.
+        try await Task.sleep(for: .milliseconds(500))
         let nearCharacters = translator.characters
         let nearRequests = translator.requests.count
         report("translate 3,000 paragraphs: first text after \(firstText); near the screen \(nearRequests) requests, \(nearCharacters) characters")

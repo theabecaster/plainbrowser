@@ -1010,6 +1010,26 @@ converts its end again (#15); a composer at its cap asks the store again, at mos
 (#16). Left, minor: the answers row is reached through the cell's Answers action, not as
 its own VoiceOver element (#17); the cap fold reads the conversation's countdown origins (#18).
 
+Neon round (`b-code-neon.md`, after Codex round 2): 13 blocking, 5 minor. Fixed: blocks are read
+from the `block` table (the suppression trigger, the sender's block, faces and Nudge), and a block
+makes a pass (#1); a pushed card's end is a conflict only when it matches neither the server's clock
+nor this phone's, and a zero not yet pushed is no conflict (#2, R7); an answer from a notification or
+a card waits for its pass before Plain may be suspended (#3); a hidden message's notification gets no
+countdown category, its covered bubble no ring, time or answers, and its delivered row is swept like
+any message row (#4); an armed reminder with the same moment and words is left as it is (#5); a
+history-log fill records its countdown, the follow-up Undo Send of a self copy carries the tier B
+member, and a held envelope keeps the server's time (#6); a provisional card starts at its send time
+and survives an `id_reused` answer (#7); a link card with no words keeps its card optimistically and
+its reminder says the card's title (#8); the list preview drops the line (#9); the composer's room
+counts the line, and the hold menu is not offered with attachments (#10); the ring and time take
+taps (#11); VoiceOver does not hear the countdown's actions twice (#12b); capsule rows wrap from
+where they start and the time line is clamped (#13); install skips under test isolation and a ban
+ends the cards (#17). Left: an emoji reaction on a running countdown clears the answer by design
+(L10, #12a); a card-only countdown from a modified client with no words shows no ring (#8b; Plain
+always sends words); the ticker keeps its one-second timer while Messages sits under a web tab
+(#15); the cell sets its spoken label each tick (#16); the request preview strip and the card's tap
+target (#18); a delivered sender reminder keeps its first "Ana, Leo in" (#5b).
+
 ### 14.10 Code review of step C (2026-12-09)
 
 Codex round 1 (`c-code-r1-codex.md`): 7 blocking. Fixed: an Undo Send that follows a countdown

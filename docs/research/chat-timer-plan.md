@@ -826,7 +826,7 @@ marked **(C)** belongs to tier B (step C).
 | P8 | Muted chat | The countdown's notification is silent as any message's (a mention of you in a muted group still alerts). Mute never removes a reminder or activity the person asked for (G5): they say Can't to stop it | `CR.muteKeepsAskedReminder` |
 | P9 | "Hidden chat" (Face ID until you leave) | Plain has hidden messages and Hide Media: T19 | `CR.hiddenRedacts` |
 | P10 | The sender's account deleted or banned | Phones keep the messages and what people asked for (reminders); tier B: the server deletes its row and ends the channel at once (privacy wins); a phone where Plain runs may start a local activity again by its normal rules (stated) | `GO.accountDeleteEndsChannels` (C) |
-| P11 | Signed out | Every reminder, activity, App Group label and local record of the account removed; a pushed start that lands afterwards is ended at the next run (no account) | `CR.signOutRemovesAll`, `CR.pushedWithoutAccountEnded` (C) |
+| P11 | Signed out | Every reminder, activity and App Group label of the account removed (the once-only tombstones stay, R29); a pushed start that lands afterwards is ended at the next run (no account) | `CR.signOutRemovesAll`, `CR.pushedWithoutAccountEnded` (C) |
 | P12 | Start Fresh, new device | History log records fold normally; snapshot copies are void (T15); the new device follows G3 and G5 | `CE.restoredHistoryFollowsRules` |
 | P13 | DM | One face, the friend's; the sender has none | `UI.dmCountdown` |
 | P14 | Group of 2 to 32 | Faces: up to 4, then "+N" (seen faces' pattern); the Answers menu lists all | `CV.answersRowCaps`, `UI.groupCountdown` |
@@ -968,6 +968,14 @@ them, with the tests added here.
 | R23 | **Requests are per device** (stated): void on a device that stored it as a request; a device that first sees it after Accept (Start Fresh) folds it, which by then has almost always ended | Neon 20 | `CE.requestCountdownVoidAfterAccept` |
 | R24 | **Small ones.** The sender has no answer double tap on their own countdown; Nudge shows only while it has targets; Plain sends the push-to-start token again when Live Activities turn back on | Neon 21 | `UI.senderHasNoAnswerMenu` |
 | R25 | **Checklist** (§15): expectations per surface; delivery measurements are observations, not pass rules, where iOS or APNs decide | Codex 17, 18; Neon 15 | — |
+| R26 | **Arm, keep.** The lead time (≥ 5 s) only decides whether a reminder is armed; an armed one is kept until it fires, and a delivered one until the chat opens or settle. Leaving `Remindable` for any other reason removes both (R16) | Codex r3 1 | `CR.leadOnlyForArming` |
+| R27 | **The sender who leaves** keeps that countdown's effects off on that device for good, rejoined or not | Codex r3 2 | `CR.senderLeaves` |
+| R28 | **Suppression ends only with a tap on this device.** After a leave or block, a reminder or card comes back only for an answer tapped on this device after the suppression (an answer's `seq` alone cannot tell old consent from new) | Codex r3 3 | `CR.rejoinNeedsNewAnswer` |
+| R29 | **Tombstones outlive sign-out.** Consumed reminders and dismissed cards stay recorded by countdown key through a sign-out, deleted a day after the countdown's end | Codex r3 4 | `CR.tombstonesSurviveSignOut` |
+
+Round 3 (the last, 2026-12-09): Codex, 4 blocking (`edge-r3-codex.md`): R26 to R29 above. Neon
+could not run (its quota was exhausted: "Individual quota reached … Resets in 1h31m", `edge-r3-neon.md`);
+its rounds 1 and 2 are taken in full. Nothing is left open by design.
 
 ## 15. Device checklist (the lead runs it; test phone only, never the Duo)
 

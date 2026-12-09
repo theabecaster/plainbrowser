@@ -59,6 +59,12 @@ func (f *Friend) pinList(ctx context.Context, account proto.ID, list proto.Signe
 	case errors.Is(err, proto.ErrRollback):
 		return pin, nil // the server is behind: keep the pin
 	case errors.Is(err, proto.ErrKey), errors.Is(err, proto.ErrFork):
+		// Review mode takes a new key by itself for the review account
+		// only (a reviewer started fresh on another phone); it talks to
+		// no one else, and accepts no one else's.
+		if f.cfg.Review != nil && (account != f.reviewID || account.IsZero()) {
+			return nil, err
+		}
 		f.logf("%s: %v; accepted, as a tap on Accept would", account, err)
 		if err := pin.Replace(list); err != nil {
 			return nil, err

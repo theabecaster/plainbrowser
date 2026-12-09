@@ -69,7 +69,9 @@ type Friend struct {
 	// devices were last looked up, and the last comment seeding try.
 	reviewID                    proto.ID
 	reviewLooked, devicesLooked time.Time
-	seedTried                   time.Time
+	// greeting is the hello under way (welcomeMark), "" for none.
+	greeting  string
+	seedTried time.Time
 }
 
 func (f *Friend) logf(format string, args ...any) { f.log.Printf(format, args...) }

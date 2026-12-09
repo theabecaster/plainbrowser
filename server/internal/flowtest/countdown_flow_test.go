@@ -834,10 +834,10 @@ func TestCountdownStoredFieldsInventory(t *testing.T) {
 	want := []string{
 		"countdown_channels.id", "countdown_channels.key", "countdown_channels.environment", "countdown_channels.channel_id",
 		"countdown_channels.created_at", "countdown_channels.expires_at", "countdown_channels.ended_at",
-		"countdown_jobs.id", "countdown_jobs.key", "countdown_jobs.channel", "countdown_jobs.kind", "countdown_jobs.due_at",
 		"countdown_device_starts.device_id", "countdown_device_starts.at",
-		"countdown_jobs.expires_at", "countdown_jobs.attempts", "countdown_jobs.claimed_at", "countdown_jobs.claim", "countdown_jobs.done_at",
-		"countdown_jobs.outcome",
+		"countdown_jobs.id", "countdown_jobs.key", "countdown_jobs.channel", "countdown_jobs.kind", "countdown_jobs.due_at",
+		"countdown_jobs.expires_at", "countdown_jobs.attempts", "countdown_jobs.claimed_at", "countdown_jobs.claim",
+		"countdown_jobs.done_at", "countdown_jobs.outcome",
 		"countdown_starts.sender", "countdown_starts.conversation_id", "countdown_starts.at", "countdown_starts.started",
 		"countdown_targets.key", "countdown_targets.device_id", "countdown_targets.created_at", "countdown_targets.sent_at", "countdown_targets.outcome",
 		"countdown_usage.day", "countdown_usage.starts", "countdown_usage.start_pushes", "countdown_usage.channel_pushes",

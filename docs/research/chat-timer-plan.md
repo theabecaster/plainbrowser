@@ -977,6 +977,23 @@ Round 3 (the last, 2026-12-09): Codex, 4 blocking (`edge-r3-codex.md`): R26 to R
 could not run (its quota was exhausted: "Individual quota reached … Resets in 1h31m", `edge-r3-neon.md`);
 its rounds 1 and 2 are taken in full. Nothing is left open by design.
 
+### 14.9 Code review of step B (2026-12-09)
+
+Codex round 1 (`b-code-r1-codex.md`): 20 blocking, 5 minor, all fixed in one commit: the NSE's
+check against the reminder's own fire date (R1 amended), a parked answer keeps its row's server
+time, this account's answer is the fold's with only a live pending send over it (R11), only changes
+the fold accepted are drawn as lines, one reconcile at a time with a dirty flag and a pass after
+every change of messages, reminders whose countdown left the inputs go, delivered rows follow
+privacy and stops even when fired, an armed reminder is kept across zero, the time change no longer
+drops reminders, tombstones live beside the store so a sign-out keeps them (R29), suppression is
+written by triggers at leave and block (R4), sign-out clears reminders and cards, the card records
+are written off the main thread and only for cards that exist, a pass at each zero and settle while
+Plain is open, a stale card button ends the card, zero re-measures the row (the capsules go, Nudge
+comes from the members), VoiceOver hears the time as it is and one announcement at zero, the ring
+starts when its cell reaches the screen, the ticker reads only visible cells, the reminder inputs
+only the last six hours, the composer's caps from the store, and a countdown waits for its link's
+card like any send.
+
 ## 15. Device checklist (the lead runs it; test phone only, never the Duo)
 
 Start state for every row: Plain Dev from the lane's branch, signed in on the test phone and on a

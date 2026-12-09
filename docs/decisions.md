@@ -14530,3 +14530,43 @@ receives the way the app does (`docs/messages-api.md` §6, client rules), in `st
   it loops), `replaced`, `revoked`, the fallback poll's pace, the heartbeat. `TestE2E` passed
   against a local server (`server/scripts/with-local-server.sh`) with the three friends on the
   stream.
+
+## A held message lifts by itself (2026-12-09, msg-hold-menu)
+
+- **The bug:** the owner, on TestFlight: "when I hold a message in a group the person's profile
+  pic bubble disappears". The menu's preview was the cell's whole `contentView`, with the bubble's
+  outline as its visible path. The system takes the preview's view for the length of the menu
+  and shows only what is inside the path, so the rest of the row went at the first frame of the
+  press, about 0.5 s before the blur came: the sender's face and name, the footer, the faces of
+  who read it, earlier versions. On the way back the system gives the view back only when it
+  reports the close over, about 0.7 s after the blur has cleared; until then the row was bare
+  text with no bubble (frame strips: `build/msg-hold-menu-proof/before/`).
+- **Chosen:** the message's own parts (card, photos, bubble, quote, text, reactions, cover) sit
+  in one view, `ChatMessageCell.liftView`, which fills the row so every frame keeps the row's
+  coordinates. That view is the preview; its visible path is the same outline as before
+  (`liftPath()`), with no shadow for text that has no bubble. The row's furniture stays in the
+  row, under the conversation's blur, as in Messages, Signal and Telegram, where the transcript
+  behind a held message blurs or dims and nothing in it moves or goes.
+- **Rows wait under a menu.** A message arriving while a menu was up reloaded the list
+  (`apply`), which can give the lifted row's cell to another message. While a menu is up, and
+  for 0.45 s into its close (`FixedChoices.messagesMenuRowsHold`: the message is back in its row
+  by 0.3 s; the system's own callback comes at about 1 s, too late for Undo Send's row), a new
+  set of rows is kept and shown after. A change in place is not held: it fills the rows that
+  are there. The row a message returns to is found by the message's id, not the index path
+  the menu opened on.
+- **Not chosen:** a preview of Plain's own (a snapshot, or a second copy of the bubble): it
+  would double the bubble's drawing and lose live changes (a reaction arriving under the menu).
+  Lifting the face with the message: it is not part of what the menu acts on. Taking the
+  conversation's blur away so the face reads sharp under the menu: the system moves the lifted
+  message over its neighbours, and the blur keeps them apart (design round, 2026-12-07).
+- **Cost:** nothing new on the hold: no cell is reloaded, measured or redrawn. On the iPhone 17
+  simulator, five holds each, before and after: `messages.menu.lift` 1.572 s and 1.568 s
+  (0.9 s of it is the test's press), `messages.menu.drop` 0.975 s and 0.974 s (the system's
+  own length), the app's CPU time for a hold and its close 0.957 s and 0.911 s, instructions
+  6.01 and 5.83 billion. A simulator reports no hitch data; the device pass reads it.
+- **Tests:** `ChatMessageLiftTests` (package, iOS): the face, name, footer and seen faces are
+  outside the lift view and stay in the row; the outline is the bubble with its reactions; text
+  with no bubble has no plate; a reused row shows its message. `MessageHoldTests` (UI): holds
+  the last message of someone's run in a group, with their face and the seen faces, and reads
+  the face's color from the screen under the menu and after it; a direct conversation's two
+  sides land in rows that look as they did. It fails on dev's code.

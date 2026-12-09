@@ -1102,6 +1102,7 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 | Reply line, Editing line (above the field) | A reply or an edit is under way; × ends it | `messages.reply`, `messages.edit` |
 | Card preview (above the field) | The text holds a link that has sat 0.35 s; × sends the link as text | `messages.composerCard` |
 | Jump to latest | The newest message is more than 320 pt below; counts what arrived meanwhile | `messages.jumpToLatest` |
+| A hold on a message: the message lifts, its menu opens | A press on the message itself (bubble, card, photos, quote, cover). Only the message lifts: the sender's face and name, the footer and who read it stay in the row, blurred with the conversation. No row comes or goes while the menu is up (`FixedChoices.messagesMenuRowsHold`). Not on the empty side of the row, the footer, a day line or a notice | `messages.menu.lift`, `messages.menu.drop` (intervals) |
 | Message menu: reactions, Reply | A message that left | `messages.react`, `messages.reply` |
 | Message menu: Open, Open in <platform>, Copy Link | The message has a card | `messages.openPost`, `messages.copy` |
 | Message menu: Copy | The message has text | `messages.copy` |

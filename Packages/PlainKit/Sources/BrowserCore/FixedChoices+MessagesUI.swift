@@ -45,6 +45,12 @@ extension FixedChoices {
     /// corner still catches it, and the empty row beside it stays Back's (owner, 2026-12-07:
     /// "only if I swipe the bubble of that message").
     public static let messagesReplySwipeSlop = 4.0
+    /// While a message's menu is up no row of the conversation comes or goes, so the message lands
+    /// in the row it left. Rows that waited show this long after the menu's close begins: the
+    /// message is back in its row by then (0.3 s in a 30 fps recording, iPhone 17 simulator,
+    /// 2026-12-09), while the system reports the close over only after about 1 s
+    /// (`messages.menu.drop`), too long for Undo Send's row to stay.
+    public static let messagesMenuRowsHold: TimeInterval = 0.45
     /// How far the conversation slides to show its times.
     public static let messagesTimestampReveal = 64.0
     /// Jump to Latest shows once the newest message is further below than this.

@@ -123,6 +123,15 @@ Every text field lays out on every screen Plain supports with the keyboard up
 - **A message's menu takes the screen from the keyboard**, as in Messages: a press on a message
   while typing puts the keyboard down for the menu, and the keyboard comes back when the menu
   closes, unless its action takes the field (Reply, Edit) or leaves the conversation (Open).
+- **A held message lifts by itself.** The message (its bubble, card or photos, with a photo's
+  caption and its reactions) rises out of its row in its own outline; the system's lift, shadow
+  and haptic, nothing of Plain's added. Everything else in the row stays where it is and blurs
+  with the conversation behind the menu: the sender's face and name, the state under the
+  message, the faces of who read it, earlier versions. No row comes or goes while the menu is
+  up: a message that arrives then comes in as the held message lands (0.45 s into the close,
+  `FixedChoices.messagesMenuRowsHold`), so it lands in the row it left. A change in place (a
+  reaction, who read it) shows at once. Text with no bubble (emoji alone) lifts with no plate and no
+  shadow. Reduce Motion: the system's own crossfade.
 - **A link's card in Messages (2026-12-07; docs/research/post-previews.md).** Top line: the
   site's mark (an SF Symbol from `CardSite`, never a logo), who posted it (the author, else the
   handle, else what the address is: "Instagram reel", "Reddit", the host), and the site's name at

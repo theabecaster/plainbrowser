@@ -5,7 +5,8 @@ Phase 1 of the save-password work (docs/research/feature-gap-audit.md, row 12). 
 iOS Passwords. This is the design, its review, and the build plan. Facts marked **SDK** were read
 in the iOS 27.2 SDK on this Mac; **Source** in a project's public source; **Apple** in Apple's
 documentation; **to measure** means nobody has run it on a phone yet. The API facts are also in
-docs/research/notes.md, "Passwords".
+docs/research/notes.md, "Passwords". Revised after one adversarial round by Codex and by Neon
+(§8).
 
 ## 0. The finding that changes the question
 
@@ -18,158 +19,202 @@ into the Passwords app. That was true until iOS 26.2. It is not true on iOS 27.2
   a password field." Its note: "The scope's URL must be listed as an associated domain for Web
   Credentials for the current app *or* the app must have the `com.apple.developer.web-browser`
   entitlement." Plain's TestFlight and App Store id holds that entitlement (granted 2026-12-02).
-- The scope is `ASAutoFillURLScope(scheme:host:port:path:)`: any https host.
+- `password` is an `ASPasswordCredential(user:password:)`; the scope is
+  `ASAutoFillURLScope(scheme:host:port:path:)`: any https host.
 - **Apple:** "`ASCredentialDataManager` does not indicate whether the operation succeeded. A
   successful call only indicates that the parameters passed were well formed." Plain never learns
-  whether the user saved, or whether a manager is turned on.
-- In production: Signal-iOS saves its recovery key this way (**Source**,
-  `Signal/Backups/RecoveryKey/PasswordManagerManager.swift`).
-- **To measure** (one device check on the TestFlight id; the simulator has no AutoFill): what the
-  system shows after the call (its own "Save Password?" sheet, or nothing), what it does with
-  AutoFill turned off, and whether iOS 27.2 already asks by itself when a form is sent in an
-  entitled browser's `WKWebView`.
+  whether the user saved, whether the password was already saved, or whether a manager is on.
+- In production: Signal-iOS saves its recovery key this way, for its own domain (**Source**,
+  `Signal/Backups/RecoveryKey/PasswordManagerManager.swift`). That proves the call, not its
+  behavior in a browser.
 
 So there are two ways to give the user "Save password?":
 
 | | **S: hand it to iOS** | **P: Plain's own store** (the 2026-12-09 decision) |
 |---|---|---|
 | Where the password lives | The user's own manager: Passwords, or 1Password and the like | Plain's Keychain items, synced by iCloud Keychain |
-| Fill | The keyboard's bar, as today. Plain draws nothing | Plain's capsule over the keyboard, plus the keyboard's bar |
+| Fill | The keyboard's bar, as today. Plain draws nothing | Plain's capsule over the keyboard, beside the keyboard's bar |
 | Works in Safari and other apps | Yes | Only with a Credential Provider extension the user turns on in Settings |
-| What Plain builds | Detect a hand-typed sign-in that worked; one call | Store, lock, fill UI, Passwords screen, import, export, an extension |
-| Can it get in the way of iOS Passwords | No: it is iOS Passwords | Yes, unless every rule in §1 holds |
+| What Plain builds | Detect a hand-typed sign-in; one call | Store, lock, fill UI, Passwords screen, import, export, an extension |
+| Can it get in the way of iOS Passwords | Only by asking twice (the probe decides) | Yes: a person who uses iOS Passwords and types a password by hand is asked to save it in a second place |
 | Secrets Plain holds at rest | None | Every saved password |
 
-**Recommendation: S, if the device check passes.** It is what the owner asked for in spirit ("he
-likes native iOS passwords"), it is the 2026-11-26 reasoning ("a second store is one more to keep
-in sync, to secure and to export") with its one blocker removed, and it leaves Plain with nothing
-to leak. P stays the answer if the check fails, or if the owner wants passwords that belong to
-Plain whatever iOS can do (for example to carry them to Android later; then see D3).
+**Nothing is decided before the device probe (step 0, §7).** It runs on the TestFlight id, on a
+phone (the simulator has no AutoFill bar), and has three outcomes:
+
+1. **iOS 27.2 already asks by itself** when a form with a password is sent in Plain's
+   `WKWebView`. Then there is nothing to build: no S, no P, and this lane closes.
+2. **The call shows iOS's own sheet.** Then S, with no toast of Plain's: Plain calls it once for
+   a hand-typed sign-in and iOS asks in its own words. One prompt, iOS's.
+3. **The call saves without asking, does nothing visible, or fails for a browser.** Then S needs
+   Plain's toast as the confirmation (saves without asking), or S is out (the rest).
+
+The probe also checks: AutoFill turned off; a third-party manager chosen, and two at once; a
+password already saved (does iOS ask again, say Update, or stay quiet); Cancel; the thrown error
+for a bad scope. A thrown error is never answered by saving into P instead.
+
+**Recommendation: S if the probe allows it** (outcome 1 or 2, or 3 with a quiet, working save).
+It is what the owner asked for in spirit ("he likes native iOS passwords"), it is the 2026-11-26
+reasoning ("a second store is one more to keep in sync, to secure and to export") with its one
+blocker removed, and it leaves Plain with nothing at rest to leak. P is the answer if the probe
+fails, or if the owner wants passwords that belong to Plain whatever iOS can do (for example to
+carry them to Android later; then see D3).
 
 The rest of this document designs both, P in full, because P is the standing decision and the
-part with risk. Sections 1 and 3 (when to offer, how the page is read) are the same for both.
+part with risk. Sections 1.2, 1.3 and 3 (when to offer, how the page is read) serve both.
 
 ## 1. What the user gets
 
 For a first-time user who has never heard of a password manager. Words follow
 docs/ui-reference.md; every value named here goes in `FixedChoices` with its reason.
 
-### 1.1 The one rule that keeps Plain out of iOS's way
+### 1.1 Staying out of iOS's way: what can be promised
 
 1. **Plain never touches a login field's keyboard.** No input accessory, no change to the
    field's `autocomplete` hints, focus or keyboard type, no script in the page's own world. The
    keyboard's bar (Passwords, other managers, passkeys, one-time codes) works exactly as today.
-2. **Plain offers to save only a password the user typed by hand,** after a sign-in that worked.
-   A password the keyboard's bar filled, a pasted one, and one Plain filled are never offered: a
-   person who has a manager is never asked.
+   This is the engine's state now (docs/research/sign-in.md, `SignInTests`) and stays a test.
+2. **Plain offers to save only a password that looks typed by hand,** after a sign-in that
+   looks like it worked. A password the keyboard's bar filled, a pasted one, one a manager's
+   keyboard inserted whole, and one Plain filled are not offered.
 3. **(P only) Plain's own suggestion shows only on a site Plain holds a login for,** in the
-   capsule card AutoFill already uses, never as a sheet, never on load. It steps aside for a login
-   the moment iOS fills that site.
+   capsule card AutoFill already uses, never as a sheet, never on load.
 
-Why this is provable, not hoped for:
+What this does and does not prove:
 
-- Rule 1 is the state of the engine today (docs/research/sign-in.md, `SignInTests`) and stays a
-  test: the password script only listens and, on a tap, writes two values.
-- Rule 2 needs "typed by hand" to be something the page side can tell. It can: typing fires
-  `beforeinput` and an `InputEvent` whose `inputType` is `insertText` (or a delete); the system's
-  fill goes through WebKit's `AutofillElements::autofill`, which calls `setValueForUser`, a plain
-  `input` event with no `inputType` and no `beforeinput` (**Source**, WebKit
-  `WebCore/editing/cocoa/AutofillElements.cpp`, `HTMLInputElement::setValueForUser`); a paste is
-  `insertFromPaste`. Plain keeps a per-field record: the field counts as hand-typed only if every
-  change to it since it was empty was a trusted `insertText`, `insertCompositionText` or delete,
-  and its value at the send equals the value after the last such event. Anything else (one fill,
-  one paste, one write by the page) makes it not hand-typed until the field is emptied again.
-  WebKit's `lastChangeWasUserEdit` (readable in an `autofillScriptingEnabled` world, **SDK**) is a
-  second check, not the only one: a site that formats as you type clears it.
-  **To measure:** that the keyboard bar's fill really arrives without `inputType` on iOS 27.2
-  (step 3's device check). If it does not, rule 2 falls back to "no offer when the field was ever
-  written without a key event", which is stricter, never looser.
-- Rule 3: a login is in Plain's store only because the user typed it by hand in Plain and tapped
-  Save, or imported it. A user whose passwords are in iOS never gets one in, so never sees the
-  capsule. The overlap that remains is one person saving the same site in both places; then both
-  show until iOS fills once (Plain sees a fill it did not make on a site it holds, and marks its
-  login "iOS fills this": no capsule from then on; the login stays in the Passwords screen). The
-  first overlap is two unlike things in two places (a capsule above the keyboard, a key in its
-  bar), not two sheets. Under S there is no rule 3: Plain shows nothing on a login field.
+- Rules 1 and 3 are facts of the build. A person whose passwords are all in iOS has nothing in
+  Plain's store, so sees no capsule, ever.
+- Rule 2 is an eligibility test, not proof of who the user is. A person who uses iOS Passwords
+  and types a password by hand (a new account; a site where the bar did not offer) is eligible.
+  **Under S that offer is the right one:** the password goes into their own manager, as Safari
+  would have asked. **Under P it is a second place for their passwords**, and no rule can remove
+  it: iOS gives no API that says whether the user has a manager on (**SDK**:
+  `ASCredentialIdentityStore.state` reports only the app's own extension). "No nag for users of
+  iOS Passwords" is fully true only under S. Under P it is bounded: once per site and username
+  per launch, quiet after three passes (§1.2).
+- If the same site is saved in both places (P), both suggestions show: Plain's capsule above the
+  keyboard and iOS's key in its bar. They are the user's own two saves. Plain does not try to
+  guess which the user prefers (an earlier draft hid Plain's after an "iOS filled this" guess;
+  both reviewers showed the guess is forgeable and goes stale, §8).
+
+"Typed by hand", in the isolated world, per field:
+
+- Typing fires `beforeinput` and a trusted `InputEvent` whose `inputType` is `insertText`,
+  `insertCompositionText` or a delete. The system's fill goes through WebKit's
+  `AutofillElements::autofill`, which calls `setValueForUser`: a plain `input` with no
+  `inputType` and no `beforeinput` (**Source**, WebKit `AutofillElements.cpp`,
+  `HTMLInputElement::setValueForUser`). A paste is `insertFromPaste`.
+- The record is a chain. At every trusted typing event the field's value before the event must
+  be the value the record last saw; an insert outside an IME composition must add one character
+  (a manager's keyboard and a text replacement insert many at once). One unexplained change (a
+  fill, a paste, a write by the page with or without an event, a multi-character insert) breaks
+  the chain until the field is empty again.
+- What is reported is the value at the last link of the chain, taken then, not re-read when the
+  form is sent (sites clear or hash the field in their `submit` handler).
+- Natively, the offer also needs the web view to have been first responder with the keyboard up
+  while the chain grew.
+- **A page can forge this** (`document.execCommand('insertText')` fires trusted events,
+  **to measure**). What it gains: an offer, naming the page's own site, to save a password the
+  page chose, under the page's own site key. It cannot make Plain offer for another site, read
+  anything, or skip the user's tap.
+- **To measure** (step 3's device check): that the keyboard bar's fill and a third-party
+  manager's fill arrive as described on iOS 27.2. If either looks like typing, the offer for
+  that shape is cut, never widened.
 
 ### 1.2 Offer to save
 
-- **When:** a sign-in form was sent with a hand-typed password, and the sign-in worked (§3.4).
-  Never on a failed one: nothing is asked until the next page settles without a login form.
-- **Where:** the toast AutoFill's save offer uses, above the pill, 8 seconds, one button.
-  "Save password for example.com?" **Save**. With a username: "Save ada@example.com's password
-  for example.com?" The host is the registrable site as shown in the pill.
-- **Then:** S: Plain calls the system's save; iOS shows whatever it shows, in its own words, and
-  Plain says nothing more (it cannot know the outcome). P: saved, toast "Saved. Passwords are in
-  Settings.", once, the first time only.
-- **Never:** in a private tab (same rule as cards: private tabs fill and never save; proposed, see
-  D4); on an `http:` page; for a field that was filled or pasted; for a login already saved with
-  that password (P); twice for the same site and username in one launch; when the device has no
-  passcode (P: nothing can be kept).
-- **Stops by itself:** three offers let pass in a row and Plain stops offering
-  (`autoFillSaveOffersBeforeQuiet`, shared with AutoFill); a Save starts them again. No switch.
+- **When:** a sign-in or sign-up form was sent with an eligible password, and the page that
+  followed looks signed in (§3.4). This is a judgment, so the offer is only ever an offer.
+- **Where and wording (P, and S outcome 3):** the toast AutoFill's save offer uses, above the
+  pill, 8 seconds, one button. "Save password for accounts.example.com?" **Save**. With a
+  username: "Save ada@example.com's password for accounts.example.com?" The host is the exact
+  host the password was typed on (with `:port` when it is not 443), in ASCII, never a shortened
+  or registrable form, never the host the sign-in ended on.
+- **S outcome 2:** no toast. Plain calls the system's save and iOS asks.
+- **Then:** S: nothing more; Plain cannot know the outcome and says nothing about one. P: saved;
+  toast "Saved. Passwords are in Settings.", the first time only.
+- **Never:** in a private tab (D4); on an `http:` page or a form that posts to `http:`; for a
+  password that was filled, pasted or inserted whole; for a login already saved with that
+  password (P); twice for the same site and username in one launch; when the device has no
+  passcode (P: nothing can be kept); for a field that looks like a one-time code (§3.4).
+- **Stops by itself:** three offers let pass in a row and Plain stops offering for 30 days
+  (`passwordsSaveOffersBeforeQuiet`, `passwordsQuietPeriod`); a Save, or adding a login by hand
+  (P), ends the quiet. Its own count, not AutoFill's. No switch.
 
 ### 1.3 Update a changed password
 
-Same trigger, on a site where a login with that username exists and the typed password differs:
-"Update ada@example.com's password for example.com?" **Update**. S: the same system call ("save
-or update"); Plain cannot know there was an old one, so the wording under S is always "Save".
-A change-password form (current, new, confirm) offers the new one, only after the page settled
-without an error (§3.4). A sync conflict that kept an older password heals the same way: the next
-hand-typed sign-in offers Update.
+- **P:** same trigger, on a site where a login with that username exists and the typed password
+  differs: "Update ada@example.com's password for accounts.example.com?" **Update**, then Face
+  ID: replacing a saved password is the one write that needs the owner (someone holding the
+  unlocked phone must not be able to swap a saved password for junk). The replaced password is
+  kept one step back and shown in the login's screen ("Previous password", with its date), so an
+  Update taken by mistake (a sign-in Plain misjudged, a typo) can be undone.
+- **Change-password forms** (current, new, confirm) usually show no username. P offers Update
+  only when exactly one saved login for that site has the typed *current* password; otherwise
+  nothing. S: offered only when the username is known from this sign-in session; otherwise
+  nothing (a password saved under an empty username helps nobody).
+- **S:** the same system call ("save or update"); the wording is always "Save".
 
 ### 1.4 Fill on a login form (P only)
 
-- Focus on a username or password field of a site Plain holds a login for: the capsule rises
-  over the keyboard's top edge with one row per login: the key glyph and the username
-  ("ada@example.com"; "Password" when there is none). At most three rows, then "More" opens the
-  Passwords screen filtered to the site.
-- Tap: Face ID (or the passcode), every time, then username and password go into that form.
-  Nothing fills on load or on focus. Nothing submits.
-- A page with only the username step (Google's, Microsoft's) fills the username; the password
-  step, on its own page, offers again and asks again.
-- Under S this section does not exist.
+- Focus on a username or current-password field of a site Plain holds a login for: the capsule
+  rises over the keyboard's top edge (it rides `keyboardLayoutGuide`, above the system's bar,
+  and the page scrolls the field clear, as for cards) with one row per login: the key glyph and
+  the username ("ada@example.com"; "Password" when there is none). At most three rows, then
+  "More" opens the Passwords screen filtered to the site.
+- Tap: Face ID (or the passcode), every time, then the username and the password go into that
+  sign-in form. Nothing fills on load or on focus. Nothing submits.
+- **Never into a new-password or confirm field:** a saved password is for signing in. Sign-up
+  and change-password forms get no capsule.
+- A page with only the username step fills the username; the password step, on its own page,
+  offers again and asks again.
+- A login a newer Plain wrote in a form this build can't read is refused before Face ID is
+  asked: "Update Plain to use this password."
 
 ### 1.5 The Passwords screen (P only)
 
 Settings > Passwords. Face ID to open (no passcode on the device: the row says "Set a passcode
 to keep passwords." and opens nothing).
 
-- List by site, search by site or username. A row: site icon, site, username.
-- A login: site, username, password as dots. Tap the dots to show; **Copy Password**; Edit
-  (username, password); Delete (confirmed: "Delete this password? It is deleted on all your
-  devices."). The website row opens the site.
-- Locks when Plain leaves the screen (background, or resign active for more than
-  `passwordsLockGrace`, 30 seconds: a notification banner or Face ID's own sheet does not lock
-  it) and when the screen closes. A shown password hides when the app resigns active.
+- List by site, search by site or username. A row: site icon, host, username.
+- A login: host, username, password as dots. Tap the dots to show; **Copy Password**; Edit
+  (username, password); Delete (confirmed: "Delete this password? It is also deleted on your
+  other devices that use iCloud Keychain."). The website row opens the site. "Previous
+  password" when there is one.
+- Locks when Plain goes to the background, when the app is inactive for more than
+  `passwordsLockGrace` (30 seconds: a notification banner or Face ID's own sheet does not lock
+  it), when the screen closes, after 5 minutes without use, and after 15 minutes whatever the
+  use. A shown password hides when the app resigns active.
 - **+** adds one by hand. The menu: Import Passwords, Export Passwords.
-- Under S: no screen. Settings > AutoFill gains nothing; passwords are in the Passwords app.
 
 ### 1.6 Import and export (P only)
 
-- **Import:** the import flow (`BrowserImport`) starts reading `Passwords.csv` in Safari's export
-  zip and a lone Chrome or Safari CSV (columns by header name: `url`/`URL`, `username`/`Username`,
-  `password`/`Password`; title, notes and one-time-code columns are dropped). Each row with an
-  `https` address, a non-empty password and sizes within the limits becomes a login; a row that
-  matches a saved login (same site and username) is skipped, never overwritten. The summary
-  counts them: "214 passwords". The file's copy is deleted afterwards, as today.
+- **Import:** from the Passwords screen only (so behind its Face ID). The import flow
+  (`BrowserImport`) starts reading `Passwords.csv` in Safari's export zip and a lone Chrome or
+  Safari CSV (columns by header name; title, notes and one-time-code columns are dropped). Each
+  row with an `https` address, a password and sizes within the limits becomes a login. A row
+  that matches a saved login (same site and username) is skipped, never written over. The
+  summary counts all three: "214 saved, 3 already here, 5 not imported", and the not-imported
+  rows are listed with the reason (not https, too long, the limit reached). Nothing is cut
+  short and nothing is dropped silently. The app's own copies (the unzipped file, the read
+  buffer) get complete file protection and are deleted afterwards; the user's original file is
+  theirs.
 - **Export:** Face ID, then a sheet: "Anyone who opens this file can read your passwords."
-  **Export**. A CSV in Chrome's column order, written with complete file protection to the
-  app's temporary folder, handed to the share sheet, deleted when the sheet closes, whatever the
-  outcome, and at the next launch if Plain died first.
-- Under S: neither. The Passwords app imports and exports itself.
+  **Export**. A CSV in Chrome's column order (`name,url,username,password`), every field quoted
+  by RFC 4180, created with complete file protection in the app's temporary folder, handed to
+  the share sheet. Plain's copy is deleted 10 minutes after the sheet closes (a share to AirDrop
+  or Files reads it after the sheet is gone) and at the next launch. The copy the user shared is
+  theirs; Plain can't take it back and says so in the sheet.
 
 ### 1.7 Out
 
 - **Strong-password suggestion: out of v1.** iOS gives a third-party `WKWebView` none (the
   provider-side `ASGeneratePasswordsRequest`, iOS 26.2, is for password manager extensions). Under
   P Plain could offer one on `new-password` fields, but a generated password the user never saw
-  is lost if the save or the sign-up fails; that needs its own design (pending saves, site
-  password rules from `apple/password-manager-resources`). Backlog.
-- **Passkeys: out.** They already work through the entitlement and live in the user's manager.
-  Keeping passkeys is a different product (a Credential Provider with `ProvidesPasskeys`, private
-  keys, attestation). Not trivial.
-- **HTTP Basic auth, one-time codes, notes, sharing, breach checks, password-strength warnings.**
+  is lost if the save or the sign-up fails; that needs its own design. Backlog.
+- **Passkeys: out.** They work through the entitlement and live in the user's manager. Keeping
+  passkeys is a different product (a provider with `ProvidesPasskeys`). Not trivial.
+- **HTTP Basic auth, one-time codes, notes, sharing, breach checks, strength warnings.**
 
 ## 2. Storage and crypto (P)
 
@@ -180,86 +225,125 @@ One Keychain item per login. No database, no file, no CloudKit record, no cipher
 | Attribute | Value | Why |
 |---|---|---|
 | class | `kSecClassGenericPassword`, `kSecUseDataProtectionKeychain` | As AutoFill's and Messages' items |
-| `kSecAttrService` | `plain.passwords.v1` | One query lists them; a new format is a new service |
-| `kSecAttrAccount` | site key, U+001F, username | The item's identity. The same login saved on two devices is one item, with no merge code |
-| `kSecAttrAccessGroup` | the app's own group (`<team>.<bundle id>`), named explicitly | Never the group shared with the share and notification extensions, which is the *default* group today (first in `keychain-access-groups`) |
-| `kSecAttrSynchronizable` | true | iCloud Keychain carries it, end to end, to the user's other devices and back after a reinstall |
-| `kSecAttrAccessible` | `WhenUnlocked` | The strictest class a synced item can have (**SDK**, `SecItem.h`: a synchronizable item may not be `ThisDeviceOnly`) |
-| `kSecValueData` | JSON `{"v":1,"p":"<password>"}` | The only place the password is. Lists never ask for it |
+| `kSecAttrService` | `plain.passwords.v1` | One query lists them. A format old builds can't read at all would be a new service |
+| `kSecAttrAccount` | site key, U+001F, username | The item's identity: the same login saved on two devices is one item, with no merge code |
+| `kSecAttrAccessGroup` | the app's own group (`<prefix>.<bundle id>`), named in every query | Never the default group, which is the one shared with the share and notification extensions (first in `keychain-access-groups`) |
+| `kSecAttrSynchronizable` | true | iCloud Keychain carries it, end to end, to the user's other devices |
+| `kSecAttrAccessible` | `WhenUnlocked` | The strictest class a synced item can have (**SDK**, `SecItem.h`) |
+| `kSecValueData` | `0x01`, the password, the password it replaced (or none) and when | The only place a password is. Lists never ask for it |
 | dates | the Keychain's own creation and modification dates | No write on use, so no sync churn |
 
-- **Site key:** `https://` + host (lowercase, ASCII as the engine gives it, no trailing dot) +
-  `:port` when it is not 443. Only `https`. Built by one function (`PasswordSite`), used to save
-  and to match.
-- **Which key protects them:** the Keychain's. On the device, each item's value is encrypted
-  under a per-item key wrapped by the `WhenUnlocked` class key, which exists only while the phone
-  is unlocked; attributes (site, username) are encrypted under the Keychain's metadata key
-  (**Apple**, Platform Security, "Keychain data protection"). In transit and in iCloud, iCloud
-  Keychain is end-to-end encrypted with keys only the user's trusted devices hold, with or
-  without Advanced Data Protection (**Apple**, "iCloud data security overview").
+- **Site key** (`PasswordSite`): `https://` + host (lowercase ASCII as the engine gives it; an
+  IPv6 address in brackets) + `:port` when it is not 443. Only `https`; a host with a trailing
+  dot, a user name in the address, or any character outside letters, digits, `-`, `_`, `.` is no
+  site. One function makes the key for saving, matching and frame checks.
+- **Username:** as typed, trimmed of the spaces around it, in Unicode's composed form (NFC), case
+  kept. A control character (a line break, U+001F) makes it invalid, so the account string
+  splits at its first U+001F and nowhere else. Empty is allowed (password-only sites).
+- **The value is bytes, not JSON:** format byte, `u16` length and the password in UTF-8, `u16`
+  length and the replaced password (0 for none), and for a replaced one a `u64` time. A password
+  goes from the Keychain's data into `SecretText` without being a `String`. Another format byte
+  is "a newer Plain's": listed, never filled, never written over, and refused before Face ID.
+- **The access group is checked, not assumed:** the three extension entitlements list only the
+  shared group (`$(AppIdentifierPrefix)$(PLAIN_KEYCHAIN_GROUP)`), and the app's own group is
+  derived the way Messages derives its account key's (`MessagesSharedEnvironment.
+  appKeychainGroup`). Every query goes through one function that sets the group and the sync
+  flag; there is no query without them. **To measure** (step 5's device probe, before any
+  user's password is written): a read from each extension finds nothing.
+- **What protects them:** on the device the value is encrypted under a per-item key wrapped by
+  the `WhenUnlocked` class key, which is gone while the phone is locked. The attributes (site
+  key, username) are encrypted under the Keychain's metadata key, which iOS keeps available for
+  fast queries (**Apple**, Platform Security, "Keychain data protection"): treat the list of
+  sites and usernames as readable by a forensic tool on a phone that was unlocked once since it
+  started, like every app's Keychain attributes and iOS's own. In iCloud, iCloud Keychain is
+  end-to-end encrypted with or without Advanced Data Protection (**Apple**, "iCloud data
+  security overview").
 - **Why not Plain's own encrypted store** (SQLite rows sealed with a key in the Keychain, synced
   by CloudKit or Plain's server): it would add a key whose loss loses everything, a merge
-  protocol, and a place where the server sees sizes and times, to gain one thing the Keychain
-  can't give, an OS-enforced Face ID on a synced item (§2.3). Chrome, Firefox and Safari all
-  accept the same trade for synced passwords.
+  protocol, and a place where a server sees sizes and times, to gain an OS-enforced Face ID on a
+  synced secret (§2.3), which it would not get either (its key would be a synced item too).
 
 ### 2.2 Following the account
 
 - "Account" is the Apple Account, as for favorites, history and AutoFill addresses. Browsing
-  needs no Plain account and passwords do not either.
-- **New device, same Apple Account, iCloud Keychain on** (the default): the items arrive by
-  themselves. **Reinstall:** they are there (Keychain items outlive the app, and sync restores
-  them). **iCloud Keychain off:** they stay on this device, survive a reinstall, and move with an
-  encrypted backup or device-to-device transfer. Plain shows no sync UI.
+  needs no Plain account and passwords do not either (D3).
+- Plain is a vault in the device's Keychain that iCloud Keychain syncs when it is on. Plain
+  adds no account rules of its own and shows no sync UI.
+- **iCloud Keychain on** (the default): logins reach the user's other devices and a new phone.
+  **Off:** they stay on this device; they move with an encrypted backup or a device-to-device
+  transfer. **Reinstall:** iOS has so far kept an app's Keychain items when the app is deleted,
+  and sync brings them back; Apple does not promise the first.
+- **Another Apple Account signs in on the phone:** iOS's own Keychain rules apply (it asks what
+  to do with the Keychain); Plain neither moves nor hides items. **To measure** in the device
+  pass: sign-out keeping and removing data, and a switch of account.
 - **Signed out of Messages, or never signed in:** nothing changes. Passwords never touch the
   Messages account, its keys or Plain's server.
-- **What others can see:** Plain's server, nothing, ever (no request is made). Apple: encrypted
-  blobs. A different Apple Account on the same phone: iCloud Keychain's own rules; Plain adds none.
-- **Plain Dev and TestFlight** have different access groups and never see each other's items.
+- **Plain Dev and TestFlight** have different groups and never see each other's items.
 
 ### 2.3 The lock
 
-- A synced Keychain item cannot carry `SecAccessControl(.userPresence)`: that control uses a
-  this-device-only class (**SDK** `SecItem.h`; Apple DTS, forum 794851). Cards chose the guard
-  over sync. Passwords must sync, so the ask is Plain's: `LAContext.evaluatePolicy(
-  .deviceOwnerAuthentication)` (Face ID, Touch ID, Optic ID, or the passcode), a fresh context
-  each time.
-- **It is enforced by the store's types, not by each caller.** A password leaves the store only
-  for a `PasswordUnlock`, a value only the store's gate can make, after the system said yes:
-  - `.fill(login)`: for one named login, used once, dead after `passwordsFillUnlockLifetime`
-    (60 seconds, the time a passcode sheet can take the keyboard).
-  - `.manage`: for the Passwords screen: lists everything, reads, edits, deletes, imports,
-    exports. Dead when the screen locks (§1.5) or after `passwordsManageUnlockLifetime`
-    (5 minutes without a call).
-  - Listing a site's usernames for the capsule needs none (iOS shows usernames in its bar
-    without an ask too). Saving needs none: writing is not reading.
-- **No passcode, no passwords.** `canEvaluatePolicy` false: nothing is saved, offered or filled,
-  and items already synced to this phone are not read.
+- **The Keychain can't ask for Face ID on a synced item.** An item with an access control
+  (`SecAccessControl`, user presence) is never synchronized: adding one with
+  `kSecAttrSynchronizable` fails (Apple DTS, forum 794851; docs/research/autofill.md, the same
+  finding for cards). **To measure** in step 5's probe on iOS 27.2: if the pair is accepted and
+  syncs after all, the store takes the Keychain's guard and Plain's ask becomes the second
+  check. Until then the ask is Plain's: `LAContext.evaluatePolicy(.deviceOwnerAuthentication)`
+  (Face ID, Touch ID, Optic ID, or the passcode), a fresh context each time, no reuse window.
+- **Enforced by the store, not by each caller.** A password leaves the store only against an
+  unlock the store itself granted after the system said yes. The store keeps the record of each
+  grant; a `PasswordUnlock` value is only a ticket naming one. A copied, kept or made-up ticket
+  is worth nothing once its record is gone.
+  - `.fill(login)`: read that login's password, once. Used up by its first use, right or wrong.
+    Dies after `passwordsFillUnlockLifetime` (10 seconds: it is granted after the yes, so it only
+    spans the hop to the read).
+  - `.change(login)`: replace that login's password, once. Same lifetime.
+  - `.manage`: the Passwords screen: list everything, read, change, rename, delete, import,
+    export. Dies at `lock()`, after `passwordsManageUnlockLifetime` (5 minutes) without a call,
+    and after `passwordsManageUnlockCeiling` (15 minutes) whatever the use.
+  - `lock()` ends every grant and any ask still on screen (an answer that arrives after a lock
+    is thrown away). The shell calls it on background and when the screen closes.
+  - Each call checks and uses its grant and does its Keychain work in one turn on the store's
+    serial queue, so two calls can't share one grant.
+- **Without an unlock:** listing a site's usernames for the capsule (iOS shows usernames in its
+  bar without an ask too); adding a login that is not saved yet (it reads nothing and destroys
+  nothing); asking whether a typed password is new, the same, or differs (the comparison happens
+  inside the store, in constant time, and only the answer comes out).
+- **No passcode, no passwords.** `canEvaluatePolicy` false: nothing is saved, listed, offered or
+  filled, and items synced to this phone are not read.
 - **What the lock is for:** a person holding the unlocked phone. It does not stop code running
-  as Plain; nothing can for a synced item, and web content does not run as Plain (§5).
+  as Plain; web content does not run as Plain (§5).
 
-### 2.4 Hygiene
+### 2.4 Hygiene (best effort, said plainly)
 
-- **Memory:** a password is a `SecretText`: bytes in a class that zeroes them on deinit, that
-  prints as `<secret>` to `print`, `dump`, string interpolation and reflection, and is not
-  `Codable`. It becomes a `String` in exactly two places: the argument of the one fill call, and
-  the revealed field in the Passwords screen. The store keeps none after it returns one; only
-  sites and usernames are cached (in memory, never on disk).
-- **Logs, signposts, crashes:** signposts carry a fixed operation name only (`passwords.store`,
-  message `list`, `save`, `read`, `delete`), never a site, username or count. Errors carry an
-  `OSStatus`, never an item. No `os_log` of a site. A test greps the module for interpolation of
-  the login types into log calls.
-- **Clipboard:** Copy Password only, from the Passwords screen:
-  `UIPasteboard.general.setItems(_:options:)` with `.localOnly: true` (never Universal Clipboard)
-  and `.expirationDate` 60 seconds out (`passwordsClipboardLifetime`). Fills never use the
-  pasteboard. Username copy is a plain copy.
+- **Where a password exists while Plain handles it:** the page's field (the site's); the script
+  message that reports a sent form (a string in WebKit's and Plain's process); the pending save
+  in the tab (`SecretText`); the Keychain's data buffer (emptied after use); the argument of the
+  one fill call (a string, to WebKit); the `ASPasswordCredential` (S); a shown field and the
+  edit field in the Passwords screen; the clipboard after Copy Password; an export file. Plain
+  shortens each and zeroes what it owns. Strings that Swift, WebKit or UIKit own are freed, not
+  zeroed.
+- **`SecretText`:** bytes in one buffer, zeroed with `memset_s` when the last reference goes;
+  prints as `<secret>` to `print`, `dump`, interpolation and reflection; not `Codable`; compared
+  in constant time. The store keeps no password after it returns one and caches nothing: every
+  list is read from the Keychain when asked (attributes only), so a login that arrived or left
+  by sync is never stale. **To measure:** that read at 2,000 items on a phone; a cache comes only
+  if it is slow, and then it is refreshed on every foreground and focus.
+- **Deadlines are checked when used, not by timers alone:** a pending save past its lifetime is
+  refused at the tap on Save; a grant past its expiry is refused at the call.
+- **Logs, signposts, crashes:** signposts carry a fixed operation name (`passwords.store`:
+  `site`, `add`, `read`, `replace`, `delete`...), never a site, username or count. Errors carry
+  an `OSStatus` at most. No log line names a site.
+- **Clipboard:** Copy Password only, from the Passwords screen: `.localOnly` (never Universal
+  Clipboard) and `.expirationDate` 60 seconds out. Fills never use the pasteboard.
 - **Screens:** a shown password hides on resign active; the Passwords screen is covered in the
-  app switcher (the private-tab shield's view). Hidden, the password is a secure text entry
-  field (left out of screen recordings by iOS); shown, it is plain text until it hides again.
-- **Defaults, files, Spotlight, Handoff, widgets, backups of Plain's container:** nothing of a
-  login is ever written to any of them. Export is the one file (§1.6).
-- **Limits:** 2,000 logins (`passwordsLimit`), username 512 bytes, password 1,024 bytes
-  (import and save refuse beyond; nothing is truncated).
+  app switcher. A password the user chose to show can be captured by a screenshot or a
+  recording while it shows; hidden, it is a secure field.
+- **Never written:** defaults, Spotlight, Handoff, widgets, Plain's database, Plain's files
+  (export and import copies aside, §1.6).
+- **Limits:** `passwordsLimit` (2,000) is a limit on adding on this device. A login that
+  arrived by sync past it is never hidden or dropped, and a full store still lists, fills,
+  updates, deletes and exports. Username 512 bytes, password 1,024 bytes: longer is refused,
+  never cut.
 
 ## 3. The page side (S and P)
 
@@ -267,80 +351,103 @@ One Keychain item per login. No database, no file, no CloudKit record, no cipher
 
 One more part of the AutoFill script, same world: all frames, document start, the engine's
 configured content world (`autofillScriptingEnabled`, `allowAccessingClosedShadowRoots`). The
-page's own world gets nothing: no global, no handler, no event, no attribute, no style. The
-world's message handler is not visible to the page. Private tabs get the script without its
-reporting part.
+page's own world gets nothing: no global, no handler, no event, no attribute, no style. Private
+tabs get the script without its reporting part.
 
-- **Describe on focus:** what the site wrote about the form's fields (type, `autocomplete`, name,
-  id, label, placeholder, visibility), never a value. `PasswordFormClassifier` (BrowserCore, off
-  main) decides: sign-in (username? + one password), sign-up (new + confirm), change (current +
-  new), or not a login form. `autocomplete` tokens first (`username`, `current-password`,
-  `new-password`), then `type=password` and position.
-- **Record how each field's value came to be** (§1.1 rule 2): per field, in the isolated world.
-- **Report a sent form:** on `submit`, on a click or Enter that removes or hides the password
-  field (a sign-in sent by script), or the page leaving. It posts the username and password only
-  when the password is hand-typed, the page is `https`, the frame rule (§3.3) holds and the tab is
+- **Describe on focus:** what the site wrote about the form's fields, never a value.
+  `PasswordFormClassifier` (BrowserCore, off main) decides: sign-in (username? + one
+  current-password), sign-up (new + confirm), change (current + new), or not a login form.
+  `autocomplete` tokens first, then `type=password` and position. A form whose roles are not
+  clear is not a login form.
+- **Keep the typed-by-hand chain** per field (§1.1).
+- **Report a sent form** only for a real send: a `submit` event, or Enter or a tap on the
+  form's submit control followed by the password field leaving. A link, Cancel, Back or the
+  page just leaving is not a send. It posts the username and the chain's password only when the
+  page and the form's resolved `action` are `https`, the frame rule (§3.3) holds and the tab is
   not private. This is the one moment a password crosses from the page to Plain's process.
+- **The message is bounded before it is read:** more than the size limits, or a shape that is
+  not the expected one, is dropped whole.
 
-### 3.2 Matching (P): exact site, no guessing
+### 3.2 Matching (P): exact site
 
-- A saved login is offered only where the page's site key equals the login's: scheme `https`,
+- A saved login is offered only where the frame's site key equals the login's: scheme `https`,
   host and port exactly. `accounts.example.com` and `www.example.com` are different sites.
-- Why not the registrable domain (eTLD+1), which iOS and most managers use: it needs a current
-  public suffix list (Plain ships none; a stale one makes `evil.github.io` a match for
-  `good.github.io`), and it is how a compromised or user-content subdomain gets a parent site's
-  password. Exact match fails closed: the cost is typing the password once more on a second host
-  of the same site, which then offers to save it there. Chrome's default is the same (exact
-  origin, with suffix matches as a lesser, separate suggestion).
+- Why not the registrable domain, which iOS and most managers use: Plain has a public suffix
+  list (`PublicSuffixRules`, updated by script), but a suffix match hands a parent site's
+  password to any sibling host, and user-content and taken-over subdomains are siblings unless
+  the list happens to name them. Exact match fails closed: the cost is typing the password once
+  more on a second host of the same site, which then offers to save it there.
 - **Lookalikes** (`examp1e.com`, a punycode twin): never equal, so no capsule. The missing
   suggestion is the warning, as with iOS's bar. Plain shows punycode in ASCII already.
 - Later, if exact match proves too strict: a second-tier row that names its host
-  ("ada · accounts.example.com"), same tap and ask, with a bundled suffix list. Not v1.
+  ("ada · accounts.example.com"), same tap and ask. Not v1.
 
 ### 3.3 Frames, hidden fields, HTTPS
 
-Every rule is decided natively (`WebViewPool`), from WebKit's own `WKFrameInfo`, and checked
-again by the script as it fills. The AutoFill rules (docs/decisions.md, "AutoFill") apply
-unchanged; these are the ones that differ or matter most:
+Every rule is decided natively (`WebViewPool`) and checked again by the script as it writes.
+The AutoFill rules (docs/decisions.md, "AutoFill") apply; these differ or matter most:
 
-- **HTTPS only**, page and frame. No save offer and no fill on `http:`, on a page with a
-  certificate the user clicked through, or on `about:`, `blob:`, `data:` documents.
-- **Main frame, or a frame of the same origin as the main frame.** A frame of another origin
-  gets no fill and reports no sent form, even a same-site one (v1 has no suffix list to say what
-  same-site is). The login widget in a third-party frame is typed by hand, as today. The site
-  key is always the *frame's own* origin, checked against the main frame's: a page can never
-  receive a password saved for the origin of a frame it embeds, nor the reverse.
-- **Only on the user's tap, and only the focused form:** one username field and one password
-  field (two when new and confirm), nothing else on the page.
-- **Only fields a person can see and edit:** AutoFill's visibility test (display, visibility,
-  opacity under 10% with ancestors, under 8 px, off page, clipped, covered, `aria-hidden`,
-  disabled, read-only). The password goes only into `type=password`; never into a text field,
-  whatever its name says (a page can't ask for the password in a field that shows it or that a
-  script reads as a "search" box).
-- **The snapshot can't be swapped:** the offer's form is remembered by key; a field whose words
-  or type changed since, a form that moved, a document that navigated, or an origin that changed
-  gets nothing (AutoFill's rule, including the re-check after the fill's `keydown`).
-- **The capsule names the site key's host** when it is not the host in the pill (never the case
-  under the same-origin rule; the check is there for when the rule relaxes).
+- **HTTPS only**, all of: the frame's `WKFrameInfo.securityOrigin` is `https`; its request URL
+  is `https`; in the document `location.protocol` is `https:` and `origin` is not `null` (a
+  sandboxed frame); the form's resolved `action` is `https`; the main frame had no certificate
+  error the user went past (the engine's own record of the exception, not `WKFrameInfo`). Not
+  `about:`, `srcdoc`, `blob:` or `data:` documents, whatever origin they inherit.
+- **Main frame, or a frame whose origin equals the main frame's.** Another origin gets no fill
+  and reports nothing, even a same-site one. The site key is the frame's own origin and must
+  equal the main frame's: a page can never receive a password saved for a frame it embeds, nor
+  the reverse.
+- **Only on the user's tap, and only the focused sign-in form:** one username field and one
+  current-password field. Never a new or confirm field. The password goes only into
+  `type=password`.
+- **Only fields a person can see and edit:** AutoFill's test, stricter for the password field:
+  at least 16 by 16 px after transforms, ancestors' opacity at least 0.5, no `filter` or
+  `clip-path` hiding it, not covered. A username-focused fill writes the password only if the
+  password field passes too; otherwise the username alone. The `pointer-events:none` cover
+  stays a hole, as for cards; it lets a page hide a field from the user, not get a password it
+  could not already ask its own form for (below).
+- **The fill is bound to one moment.** The offer carries the web view's document id (the script
+  instance), the frame, its origin, the form's key and the chosen login. Any of these changing
+  while Face ID is up (navigation, a new document, focus moving to another form, the tab
+  leaving the screen, the app going to the background) ends it. The native side checks again
+  after the yes, and the script checks each field again just before each write, including after
+  the username's events.
+- **What a fill gives the page.** A filled password is readable by every script that runs in
+  that document: the site's own, and any third-party script the site loads. That is true of
+  every password manager and of typing. Plain's part: fill only on a tap, only the exact site,
+  and send `input` and `change` without the value in the event (`data` stays null for a
+  password).
 
-### 3.4 "The sign-in worked"
+### 3.4 "It looks signed in"
 
-Plain holds the sent username and password in memory, in the tab (never on disk; dropped after
-`passwordsPendingSaveLifetime`, 30 seconds, when the tab closes, or when the app goes to the
-background), and offers only when all hold:
+Plain holds the sent username and password in memory, in the tab: a pending save bound to the
+tab, the document, the exact frame origin where it was typed, the form and this one attempt. It
+is never on disk and is dropped when the tab closes, when another attempt starts, on a
+user-started navigation to another site, and after `passwordsPendingSaveLifetime` (2 minutes;
+long enough for a code from another app, so it survives a short stay in the background and is
+checked again on return). The offer is made only when all hold:
 
-1. The form was sent (§3.1) by a trusted event.
-2. The main frame's next response is not an HTTP 4xx or 5xx.
+1. The form was sent (§3.1).
+2. The main frame's next response, when there is one, is not an HTTP 4xx or 5xx.
 3. After the page settles (load finished, or for a script-sent form the password field gone,
-   plus `passwordsSettleWait`, 1.5 seconds): no visible `type=password` field of the same kind is
-   on the page. A sign-in that failed shows its form again; that is the whole test. Chromium's
-   rule is the same ("the form is no longer present").
-4. The tab is still on screen, on the same site (registrable site unknown, so: same host, or the
-   redirect chain from the form's action ended there).
+   plus `passwordsSettleWait`, 1.5 seconds): no visible password field for signing in is on the
+   page, and the page did not come back to the same form.
+4. The field was not a one-time code: `autocomplete="one-time-code"`, `inputmode="numeric"`,
+   a `maxlength` of 8 or less, or a value of only 4 to 8 digits is never a password to save.
+5. The tab is on screen.
 
-When unsure, no offer. A wrong password saved anyway (a site that hides its form behind an error
-banner) heals with §1.3 the next time. Two-step sign-ins (username page, then password page): the
-username is kept from step one for the same host and time window.
+The login is saved for the origin it was typed on (rule: the pending save's own), never for
+where the sign-in ended. A sign-in that passes through other hosts (single sign-on) is saved
+for the host that showed the password field.
+
+What this cannot do, said plainly: a site that hides its form and shows an error with HTTP 200
+passes; so can a page that asks for a second factor after a wrong password. Then a wrong
+password is offered. The user sees the site and the username in the offer; under P the
+replaced password is kept (§1.3); the next good sign-in offers again.
+
+**Two-step sign-ins** (username page, then password page): the username is carried only into
+the document the username form's send led to, in the same tab and origin; Back, another
+navigation or another attempt clears it. A password step with no carried username offers under
+an empty username only when the site has no saved login (P), and never under S.
 
 ## 4. A Credential Provider extension
 
@@ -352,110 +459,154 @@ Firefox, DuckDuckGo and Brave each ship one (**Source**: `firefox-ios/Credential
 
 - **Cost:** a fifth extension target with its own UI (list, search, Face ID, empty and locked
   states) inside a tight memory limit; the capability `AutoFill Credential Provider`
-  (self-serve); a Keychain group shared by the app and that extension only; keeping the identity
-  store in step with every save, delete and sync arrival (iCloud Keychain gives no change
-  notice, so on each foreground); the user must turn Plain on in Settings > General > AutoFill &
-  Passwords (iOS 18's `ASSettingsHelper.requestToTurnOnCredentialProviderExtension` shows a
-  system prompt, at most one request per 10 seconds, **SDK**).
+  (self-serve); a Keychain group shared by the app and that extension only, and moving the
+  items into it; keeping the identity store in step with every save, delete and sync arrival
+  (iCloud Keychain gives no change notice, so on each foreground); the user must turn Plain on
+  in Settings > General > AutoFill & Passwords (iOS 18's `ASSettingsHelper.
+  requestToTurnOnCredentialProviderExtension` shows a system prompt, one request per 10
+  seconds, **SDK**).
 - **Risk:** it makes Plain a system password manager: its fills go into other apps, matched by
   iOS's own domain rules (registrable domain and app associations), not Plain's exact-site rule.
-  Review treats it as a password manager (clear lock, deletion, privacy answers).
+  Review treats it as a password manager.
 - **Recommendation:** not in v1, and only under P. Under S it has no purpose. Under P it is the
-  only cure for "my password is in Plain but not in Safari", so it is step 7, decided after the
-  in-app store has shipped and been used. When it is on (`ASCredentialIdentityStore.state.
-  isEnabled`), Plain's own capsule stops showing: its logins are in the keyboard's bar, one place.
+  only cure for "my password is in Plain but not in Safari", so it is the last step, decided
+  after the in-app store has shipped. When it is on (`ASCredentialIdentityStore.state.
+  isEnabled`), Plain's own capsule stops showing: its logins are in the keyboard's bar.
 
 ## 5. Threat model
 
 | Threat | S | P |
 |---|---|---|
-| **Malicious page** reads or steals a saved password | Holds none | Never receives one without a tap and Face ID on that exact https site; no globals or handlers in its world; nothing fills on load, so the invisible-login-form harvest (Princeton, "No boundaries", 2017) has nothing to take; only visible `type=password` fields are written |
-| **Malicious page** tricks Plain into saving junk | Offer names the site; the user taps Save; iOS's own sheet | Same toast; a save never overwrites without "Update"; limits on size and count |
-| **Malicious page** learns that a login exists | No | The capsule is native UI; the script returns nothing to the page; fill timing is the tap's |
-| **Malicious iframe** (ad, embedded widget) | Its sent forms are ignored | No fill, no capture, in any cross-origin frame; a same-origin frame must be visible, direct and user-activated (AutoFill's `frameShown`) |
-| **Page embeds the real site in a frame** to borrow its fill | n/a | The real site is cross-origin to the page: no fill |
-| **Lookalike domain** | iOS's bar shows nothing for it | Exact site key: no capsule. No "did you mean" fill |
-| **Subdomain takeover / user-content host** | iOS's rule | Exact host: a sibling host gets nothing |
-| **Downgrade to http** | iOS's rule | No fill, no save on http |
-| **Shoulder surfing** | n/a | Dots until tapped; hides on resign active; app-switcher cover; the toast never shows a password |
-| **Phone taken while unlocked** | iOS's Face ID per fill | Face ID per fill and to open Passwords; `.manage` dies on background; clipboard expires in 60 s, local only. The thief with the passcode has everything, as with iOS Passwords |
-| **Phone taken while locked** | n/a | `WhenUnlocked`: the class key is not in memory; items unreadable |
-| **Backup extraction** | n/a | Unencrypted backup: Keychain items stay wrapped by the device key, useless elsewhere. Encrypted backup: protected by the backup password. Plain's container holds no password, ever |
-| **Compromised Plain server** | Sees nothing | Sees nothing: no password, site or count is ever sent to it; the feature makes no request |
-| **Compromised iCloud** | Apple's E2EE | iCloud Keychain E2EE: blobs only |
-| **Code running as Plain** (a WebKit escape into the app process, a malicious dependency) | Can see a password in the moment between the page and the system call | Can read every saved password while unlocked: the lock is not a boundary against it. Mitigations: no third-party code in the app, web content in WebKit's own processes, app-only Keychain group so the share and notification extensions (which parse outside input) cannot read them |
-| **Sync conflict** (two devices edit one login offline) | iOS's | One item per site and username; iCloud Keychain keeps one version, the later write. The lost one is offered again as "Update" at the next hand-typed sign-in. Delete on one device, edit on another: whichever iCloud keeps; never a crash, never a half item (one item, one write) |
-| **Newer Plain wrote a format this build can't read** | n/a | `v` in the value: an unknown version is listed, never filled, never overwritten by this build |
-| **Export file left behind** | n/a | Complete file protection, deleted when the share sheet closes and at next launch; the sheet says what the file is |
-| **The offer itself leaks** (a toast naming a site in a screenshot or recording) | Site and username only, 8 s | Same |
+| **Malicious page** steals a saved password | Holds none | Gets one only after a tap and Face ID on that exact https site; no globals or handlers in its world; nothing fills on load, so the invisible-form harvest (Princeton, "No boundaries", 2017) has nothing to take |
+| **Compromised site** (XSS, a hostile third-party script in the real page) | Reads what the user types, as today | Reads the password once the user fills it, as with any manager or typing. It cannot trigger a fill |
+| **Malicious page** makes Plain save junk | Can forge "typed" (§1.1): an offer naming its own site; the user must tap; iOS's sheet | Same; lands under its own site key only; a saved password is never replaced without Update and Face ID; the replaced one is kept |
+| **Malicious page** learns that a login exists | No | The capsule is native; the script returns nothing to the page; a fill's timing is the user's |
+| **Malicious iframe** (ad, widget) | Its sent forms are ignored | No fill, no capture in a frame of another origin, a sandboxed frame or a `srcdoc` one |
+| **Page embeds the real site** to borrow its fill | n/a | The real site is another origin: no fill |
+| **Form posts to http or another site** | No offer for an http action | No fill, no offer for an http action. A cross-site https action is the site's own choice (single sign-on does it) |
+| **Lookalike domain** | iOS's bar shows nothing | Exact site key: no capsule |
+| **Subdomain takeover / user-content host** | iOS's rule | Exact host: a sibling gets nothing |
+| **Shoulder surfing** | n/a | Dots until tapped; hides on resign active; app-switcher cover; an offer never shows a password |
+| **Phone taken while unlocked** | iOS's Face ID per fill | Face ID per fill, per Update and to open Passwords; grants die on background; clipboard 60 s, local. Adding a new login needs no ask (it reads and destroys nothing). With the passcode the thief has everything, as with iOS Passwords |
+| **Phone taken while locked** | n/a | Passwords: the `WhenUnlocked` key is not in memory. Sites and usernames: assume readable by forensic tools after first unlock (§2.1) |
+| **Backup extraction** | n/a | Unencrypted backup: Keychain items stay wrapped by a device key. Encrypted backup: protected by its password. Plain's container holds no password (export and import copies are protected, short-lived and outside what Plain keeps) |
+| **Compromised Plain server** | Sees nothing | Sees nothing: the feature makes no request |
+| **Compromised iCloud** | Apple's | iCloud Keychain end-to-end encryption |
+| **Extensions of Plain** (they parse outside input) | n/a | Not in their Keychain group; checked by entitlements and a device probe |
+| **Code running as Plain** | Sees a password between the page and the system call | Can read every saved password while unlocked: the lock is not a boundary against it. No third-party code in the app; web content runs in WebKit's processes |
+| **Sync conflict** (two devices change one login offline) | iOS's | One item per site and username; iCloud Keychain keeps one version and which one is Apple's rule, not Plain's. The other is gone unless it was the kept "previous". A delete can lose to a later edit elsewhere and the login come back. Never a half item: every change is one write of one item, a rename included |
+| **Newer Plain's format** | n/a | Listed, refused before Face ID, never written over |
+| **Export file** | n/a | Complete protection, deleted 10 minutes after the sheet and at next launch; what the user shared is out of Plain's hands, and the sheet says so |
 
 ## 6. App Review, privacy, settings
 
-- **Entitlements:** S and P need none beyond what Plain has. P's Keychain use is covered by the
-  existing `keychain-access-groups`. The extension (later) needs the AutoFill Credential Provider
-  capability.
+- **Entitlements:** S and P need none beyond what Plain has. The extension (later) needs the
+  AutoFill Credential Provider capability.
 - **Review notes:** S: "Save Password uses `ASCredentialDataManager` (iOS 26.2) with the
-  web-browser entitlement; Plain stores no passwords." P: "Passwords are stored only in the
-  user's iCloud Keychain. Plain's server receives nothing."
-- **Export compliance:** unchanged (`ITSAppUsesNonExemptEncryption` stays `NO`): no cipher of
-  Plain's own; the Keychain is the OS's.
-- **Privacy label:** unchanged, "Data Not Collected" for this feature: nothing reaches Plain.
+  web-browser entitlement; Plain stores no passwords." P: "Passwords are stored in the device
+  Keychain and synced by the user's iCloud Keychain. Plain's server receives nothing." Under S
+  with a toast, a Save that iOS turns into nothing (AutoFill off) must not look like a dead
+  button: the probe decides the wording, and whether the toast may exist at all.
+- **Export compliance:** unchanged: no cipher of Plain's own.
+- **Privacy label:** nothing about passwords is sent to Plain's server, so nothing is added to
+  what Plain collects.
 - **Privacy policy (docs/privacy.md), sentences to add.**
   - S: "**Passwords:** when you sign in to a site with a password you typed, Plain may offer to
-    save it. If you tap Save, Plain hands it to iOS, which saves it in the password manager you
-    chose in the Settings app (Passwords, unless you picked another). Plain keeps no copy and
-    sends it nowhere else. Until you answer, the password is held in memory only, for at most 30
-    seconds. Plain never offers in a private tab."
-  - P: "**Passwords:** passwords you save in Plain are kept in your iCloud Keychain, which
-    carries them to your other devices end-to-end encrypted; Plain's server never receives a
-    password, a site or a username, and Plain cannot read your iCloud Keychain from anywhere but
-    your own devices. Plain offers to save a password only after you typed it and the sign-in
-    worked, never in a private tab, and keeps nothing if you don't tap Save. A saved password
+    save it. If you agree, Plain passes it to iOS for the password manager you turned on in the
+    Settings app; iOS decides whether and where it is saved, and Plain is not told. Plain keeps
+    no copy and sends it nowhere else. Until then the password is held in memory only, for at
+    most two minutes. Plain never offers in a private tab."
+  - P: "**Passwords:** passwords you save in Plain are kept in your phone's Keychain. If iCloud
+    Keychain is on, it carries them to your other devices end-to-end encrypted. Plain's server
+    never receives a password, a site or a username. Plain offers to save a password after you
+    typed it and sent the sign-in form (held in memory only, for at most two minutes, until you
+    answer), never in a private tab, and keeps nothing if you don't tap Save. A saved password
     goes to a website only when you tap its suggestion and iOS has checked Face ID, Touch ID,
-    Optic ID or your passcode, and only on the exact secure (HTTPS) site it was saved for.
-    Copy Password puts it on this phone's clipboard for one minute. Export writes a file anyone
-    can read; Plain deletes its copy when you are done. Delete a password in Settings >
-    Passwords; it is deleted on all your devices. Clear History and Data leaves passwords alone."
-  - P also changes the import sentence: "Passwords in Safari's export are added to your
-    passwords in Plain; payment cards are set aside unread."
+    Optic ID or your passcode, and only on the exact secure (HTTPS) site it was saved for; the
+    site and its scripts can then read it, as if you had typed it. Copy Password puts it on this
+    phone's clipboard for one minute. Export writes a file anyone can read; Plain deletes its
+    own copy within minutes. Delete a password in Settings > Passwords; iCloud Keychain then
+    removes it from your other devices. Clear History and Data leaves passwords alone."
+  - P also changes the import sentence: "Passwords in Safari's export, or in a passwords file
+    from Chrome, are added to your passwords in Plain when you import from Settings > Passwords;
+    payment cards are set aside unread."
 - **No setting.** Nothing to turn on. With nothing saved, nothing shows. The offer goes quiet
-  after three passes. There is no "never for this site" list (it would be a list of sites the
-  user signs in to, kept forever). P adds one Settings row, Passwords, which is a screen, not a
+  for 30 days after three passes. There is no "never for this site" list (it would be a list of
+  sites the user signs in to). P adds one Settings row, Passwords, which is a screen, not a
   switch. No switch is unavoidable.
 
 ## 7. Build plan
 
-Each step lands on `dev` alone, behind nothing the user sees until step 4 (P) or step 3 (S).
-Every step: engine or package tests failing first where practical, `scripts/check.sh`, lint, one
-adversarial Codex round and, for steps that touch secrets or the page, Neon in parallel.
+Nothing of this lane merges into `dev` before step 0 has run and the owner has decided D1.
+Every step: tests failing first where practical, `scripts/check.sh`, lint, one adversarial Codex
+round and, for steps that touch secrets or the page, Neon in parallel.
 
 | # | Step | Tests and gates |
 |---|---|---|
-| 1 | **P storage layer** (this run): `PasswordSite`, `SecretText`, `SavedLogin`, `PasswordStore` over a Keychain seam, `PasswordUnlock` and the gate, `FixedChoices`, signpost. No UI, no script, not wired into the app | StorageTests and BrowserCoreTests on macOS: site keys, identity, limits, unlock rules, lock, no-passcode, format versions, secrets never print. Codex + Neon |
-| 2 | **Device probe of the system save** (decides S or P): a Debug-only action on the TestFlight id that calls `ASCredentialDataManager.save` for a test site; the lead reads what iOS shows, with AutoFill on, off, and with a third-party manager; and whether iOS asks by itself on a sent form | The lead's device pass; result in docs/research/notes.md. **Owner decision D1 after this** |
-| 3 | **Page side:** classifier, the hand-typed record, sent-form report, success test, the pending save in the tab. Ends in the save toast. Under S the toast's Save calls the system and the feature is done; under P it writes the store | WebEngineTests fixtures (real login pages' shapes; filled vs typed vs pasted; failed sign-in; script-sent; two-step; frames; http; private). UI test of the toast. Matrix for the toast. Device check of rule 2's `inputType` fact. Codex + Neon |
-| 4 | **P fill:** capsule rows for logins, Face ID, fill, the "iOS fills this" flag | Engine tests for every §3.3 rule, each with its attack page; UI tests; matrix; Codex + Neon + design round |
-| 5 | **P Passwords screen:** list, search, view, copy, edit, delete, add, lock and cover | FeatureUITests, UI tests, matrix keyboard-up on every row, design round, Debug Keychain probe on the test phone (`WhenUnlocked`, group, sync flag) |
-| 6 | **P import and export** | BrowserImportTests (Safari zip, Chrome CSV, hostile CSV: huge fields, formulas, bad encodings), export file lifecycle tests |
-| 7 | **P Credential Provider extension** (own decision, D5) | Its own design note first |
+| 0 | **Device probe of the system save** (the lead, on the TestFlight id; decides S, P or nothing): a Debug-only action that calls `ASCredentialDataManager.save` for a test site, and a plain sign-in form on a test page. Read: does iOS ask by itself on a sent form; what the call shows; AutoFill off; a third-party manager; two managers; an already saved password; Cancel; a bad scope's error | Result in docs/research/notes.md. **D1 after this** |
+| 1 | **P storage layer** (built in this run, on the branch, not wired, not merged): `PasswordSite`, `LoginID`, `SecretText`, `PasswordValue`, `PasswordStore` over a Keychain seam, `PasswordUnlock` grants, `FixedChoices`, signpost. No UI, no script. Tests use the in-memory Keychain only; nothing touches a real Keychain | BrowserCoreTests and StorageTests on macOS. Codex + Neon |
+| 2 | **Page side:** classifier, the typed-by-hand chain, sent-form report, the pending save, the "looks signed in" test. Under S it ends in the system call (with or without the toast, by the probe); under P in the toast and the store | WebEngineTests fixtures: typed, filled, pasted, inserted whole, forged with `execCommand`, React-controlled, cleared on submit; failed sign-in; script-sent; two-step; one-time codes; frames, sandbox, `srcdoc`; http action; private. UI test and matrix for the toast. Device check of §1.1's facts. Codex + Neon |
+| 3 | **P fill:** capsule rows for logins, Face ID, the bound fill | Engine tests for every §3.3 rule, each with its attack page; UI tests; matrix; Codex + Neon + design round |
+| 4 | **P Passwords screen:** list, search, view, copy, edit, delete, add, previous password, lock and cover | FeatureUITests, UI tests, matrix keyboard-up on every row, design round |
+| 5 | **P wiring and the real Keychain:** the app's own group, the store made at launch, a Debug probe on the test phone: group, sync flag, `WhenUnlocked`, a read from each extension finds nothing, sync plus access control refused or not, list time at 2,000 items, Apple Account sign-out and switch | The lead's device pass. Before this step no user's password is written |
+| 6 | **P import and export** | BrowserImportTests (Safari zip, Chrome CSV, hostile CSV: huge fields, formulas, bad encodings, zip bombs), export file lifecycle |
+| 7 | **P Credential Provider extension** (D5) | Its own design note first |
 
-Under S, steps 1 and 4 to 7 are not built; step 1's branch is dropped unmerged.
+Steps 3 and 4 ship together with 5 (a store nobody can see is not shipped to users). Under S,
+steps 1 and 3 to 7 are not built and step 1's code is dropped with the branch.
 
-## 8. Review
+## 8. Review (round 1, 2026-12-09)
 
-Filled in after the adversarial rounds (Codex and Neon, in parallel): findings, what changed,
-what stays open. See the end of this file.
+Codex and Neon each reviewed the first draft adversarially, in parallel, without seeing each
+other (`build/passwords-proof/reviews/design-1-codex.md`, `design-1-neon.md`). Codex: 19
+blocking, 3 minor; step 1 safe to build as isolated, unwired, unmerged code. Neon: 21 blocking,
+3 minor; step 1 not safe to build: probe first, and fix the storage spec. What changed:
+
+| Finding (who) | Handling |
+|---|---|
+| "Typed by hand" does not mean "has no manager"; P nags people who use iOS Passwords and type one password (Codex 1, Neon 4) | Real, and not fixable under P. §1.1 now says what can be promised; it is the main reason for D1 = S |
+| The typed test can be forged (`execCommand`), fooled by silent writes, and a manager's keyboard looks like typing (Codex 2, Neon 3, 4) | The chain rule, one character per insert, the value taken at the last typed event, a native keyboard check; the forgery's reach is stated |
+| "iOS fills this" suppression: unreliable, forgeable, stale, nowhere to keep it (Codex 3, Neon 5) | Removed |
+| S unproven: double prompts, silent failure, already-saved (Codex 4, Neon 1) | §0: nothing decided before the probe; three outcomes; no toast when iOS asks; no fallback to P on error |
+| Wrong host after redirects; the toast hid the real host (Codex 5, Neon 2) | Saved and shown for the exact origin typed on (§1.2, §3.4) |
+| "Sign-in worked" is a guess; one-time codes; Cancel and links counted as a send; background dropped two-factor sign-ins (Codex 6, 7, Neon 17) | §3.1, §3.4 rewritten; claims cut to what holds |
+| Update could destroy a working password with no ask (Codex 12, Neon 9) | Update needs Face ID; the replaced password is kept; adding stays without an ask |
+| Change-password and two-step forms could save under the wrong or an empty username (Codex 7, Neon 18) | §1.3, §3.4 |
+| A fill hands the password to the page's scripts; event carried the value (Codex 8) | Stated in §3.3, §5 and the privacy text; no value in the event |
+| Fill binding across Face ID; certificate exceptions (Codex 9) | §3.3 |
+| The unlock was a copyable value with a 60 s life; `.manage` could live forever (Codex 11, Neon 10) | Store-owned grants, used up atomically, 10 s, a 15-minute ceiling, a lock generation |
+| Sync plus access control: the cited reason was wrong or unproven (Codex 10, Neon 22) | Reworded to what the sources say; a device probe decides (§2.3, step 5) |
+| Sync is not loss recovery; delete can come back; rename was two writes (Codex 13, Neon 11) | Claims cut; previous password kept; rename is one Keychain update |
+| Reinstall, account switch overpromised (Codex 14) | §2.2 |
+| The limit under sync and updates (Codex 15, Neon 12) | A limit on adding only |
+| Access group must be proven and on every call (Codex 17, Neon 7) | Entitlements checked; one query function; device probe before any user's password |
+| Memory and screen claims overstated; JSON made strings (Codex 18, 19, Neon 21) | §2.4 rewritten; the value is bytes |
+| Attributes are not protected like values while locked (Neon 8, Codex 19) | §2.1, §5 |
+| Stale cache; unknown format found only after Face ID (Neon 12) | No cache; format checked before the ask |
+| Saved password filled into new and confirm fields (Neon 13) | Never (§1.4, §3.3) |
+| `https` page posting to `http` (Neon 14) | Checked for fill and offer |
+| Sandboxed and `srcdoc` frames (Neon 15) | §3.3 |
+| Hidden password field on a username-focused fill (Neon 16) | Stricter test for the password field; the hole that stays is named |
+| Quiet rule could never be undone and shared AutoFill's count (Neon 6) | Own count, 30 days |
+| Import and export: extra files, partial results, share race, CSV quoting (Codex 20, Neon 19) | §1.6 |
+| Privacy sentences promised what Plain can't know (Codex 21, Neon 20) | Rewritten |
+| Username identity: U+001F, empty, normal form (Codex 16, Neon 11) | Control characters refused, NFC, first-separator split; case kept on purpose |
+| Capsule against the system's bar (Neon 23) | §1.4: rides `keyboardLayoutGuide`, checked in the matrix at step 3 |
+| Plan: step 1 before the probe; "lands on dev" contradiction (Neon 24, Codex 22) | Probe is step 0; nothing merges before D1. Step 1 is still built in this run because the owner's standing decision is P and the lane was told to; it is unwired and unmerged, and dropped if D1 = S. Neon's objection to building it at all before D1 stands as its view |
+
+Round 2 results are in `build/passwords-proof/reviews/design-2-*.md` and in the lane's report.
 
 ## 9. Decisions for the owner
 
 | # | Question | Recommendation |
 |---|---|---|
-| D1 | Save into iOS's own manager through the new system call (S), or into Plain's own store (P, the 2026-12-09 decision made before this API was known)? | **S**, once step 2's device check shows the system sheet works on the TestFlight build. P only if it fails |
-| D2 | (P) Sync by iCloud Keychain items, with Face ID asked by Plain rather than enforced by the Keychain (a synced item can't have both)? | **Yes.** The alternative is passwords that stay on one phone |
-| D3 | (P) "Account" means the Apple Account, not the Plain account: no password ever goes to Plain's server, even encrypted. Android would need a later, separate decision | **Yes** |
+| D1 | After the probe (step 0): save into iOS's own manager through the new system call (S), or into Plain's own store (P, the 2026-12-09 decision made before this API was known)? | **S** when the probe allows it. Only S keeps "no nag for people who use iOS Passwords". P if the probe fails |
+| D2 | (P) Sync by iCloud Keychain, with Face ID asked by Plain's store rather than by the Keychain (a synced item can't have the Keychain's own ask)? | **Yes.** The alternative is passwords that stay on one phone |
+| D3 | (P) "Account" means the Apple Account: no password ever goes to Plain's server, even encrypted. Android would need a later, separate decision | **Yes** |
 | D4 | Private tabs: never offer to save; (P) fill saved logins | **Yes**, the card rule |
 | D5 | (P) A Credential Provider extension, so Plain's passwords work in Safari and apps | **Later**, after the in-app store ships |
 
-Chosen without asking (reversible): exact-site matching; https only; no cross-origin frames; no
-strong-password suggestion; no passkey storage; Face ID on every fill; 60-second local-only
-clipboard; 2,000 logins; no "never for this site" list.
+Chosen without asking (reversible): exact-site matching; https only; no frames of another
+origin; no strong-password suggestion; no passkey storage; Face ID on every fill and every
+Update; the replaced password kept one step back; 60-second local-only clipboard; 2,000 logins;
+no "never for this site" list; quiet for 30 days after three passes.

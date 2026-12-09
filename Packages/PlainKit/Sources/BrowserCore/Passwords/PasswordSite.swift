@@ -1,0 +1,69 @@
+import Foundation
+
+/// The site a saved login belongs to: `https`, one host, one port
+/// (docs/research/passwords-design.md, "Matching"; `FixedChoices.passwordsMatchExactSite`).
+///
+/// One function makes the key, for saving and for matching, so the two can never disagree.
+/// Anything it is not sure about is no site at all: no login is kept or offered there.
+public struct PasswordSite: Hashable, Sendable {
+    /// The host: lowercase ASCII (an international name in its `xn--` form, as the engine gives
+    /// it); an IPv6 address without its brackets. A host written with a trailing dot is another
+    /// origin to the web and is no site here.
+    public let host: String
+    /// Nil for 443.
+    public let port: Int?
+
+    /// `https://host`, or `https://host:port` when the port is not 443; an IPv6 host in brackets.
+    public var key: String {
+        let name = host.contains(":") ? "[\(host)]" : host
+        return port.map { "https://\(name):\($0)" } ?? "https://\(name)"
+    }
+
+    /// The site of a page or frame address, or nil when no login may be kept for it: not
+    /// `https`, no host, a host with anything but letters, digits, `-`, `_` and `.` in it (an
+    /// IPv6 address aside), or a user name or password in the address.
+    public init?(url: URL) {
+        guard url.scheme?.lowercased() == "https" else { return nil }
+        guard url.user == nil, url.password == nil else { return nil }
+        guard var host = url.host(percentEncoded: true)?.lowercased(), !host.isEmpty else { return nil }
+        if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
+        guard Self.isHost(host) else { return nil }
+        if let port = url.port {
+            guard (1...65535).contains(port) else { return nil }
+            self.port = port == 443 ? nil : port
+        } else {
+            port = nil
+        }
+        self.host = host
+    }
+
+    /// The site a stored key names, or nil when it is not exactly a key this type makes.
+    public init?(key: String) {
+        guard let url = URL(string: key), let site = PasswordSite(url: url), site.key == key else { return nil }
+        self = site
+    }
+
+    private static func isHost(_ host: String) -> Bool {
+        guard !host.isEmpty, host.utf8.count <= 253 else { return false }
+        if host.contains(":") {
+            // An IPv6 address: hex digits, colons, and dots for an embedded IPv4 tail. No zone.
+            return host.utf8.allSatisfy { byte in
+                (0x30...0x39).contains(byte) || (0x61...0x66).contains(byte) || byte == 0x3A || byte == 0x2E
+            }
+        }
+        var labelLength = 0
+        for byte in host.utf8 {
+            switch byte {
+            case 0x2E:
+                guard labelLength > 0 else { return false }
+                labelLength = 0
+            case 0x30...0x39, 0x61...0x7A, 0x2D, 0x5F:
+                labelLength += 1
+                guard labelLength <= 63 else { return false }
+            default:
+                return false
+            }
+        }
+        return labelLength > 0
+    }
+}

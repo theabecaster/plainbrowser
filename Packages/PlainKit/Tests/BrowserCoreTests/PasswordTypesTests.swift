@@ -1,0 +1,186 @@
+import Foundation
+import Testing
+@testable import BrowserCore
+
+/// The plain types under Plain's saved logins (docs/research/passwords-design.md, "Where a
+/// password lives" and "Hygiene"): which addresses are a site, what names a login, and a
+/// password that can't be printed.
+struct PasswordSiteTests {
+    private func key(_ address: String) -> String? {
+        URL(string: address).flatMap(PasswordSite.init(url:))?.key
+    }
+
+    @Test func aSiteIsHTTPSHostAndPort() {
+        #expect(key("https://example.com/login?next=1#top") == "https://example.com")
+        #expect(key("https://Accounts.Example.COM/") == "https://accounts.example.com")
+        #expect(key("https://example.com:443/") == "https://example.com")
+        #expect(key("https://example.com:8443/") == "https://example.com:8443")
+        #expect(key("https://192.168.1.1/") == "https://192.168.1.1")
+        #expect(key("https://my_site.example.com/") == "https://my_site.example.com")
+    }
+
+    @Test func onlyHTTPSIsASite() {
+        for address in ["http://example.com/", "ftp://example.com/", "about:blank", "data:text/html,x", "blob:https://example.com/1", "file:///etc/hosts", "plain-reader://article/1"] {
+            #expect(key(address) == nil, "\(address)")
+        }
+        #expect(FixedChoices.passwordsNeedHTTPS)
+    }
+
+    @Test func subdomainsAndPortsAreDifferentSites() {
+        #expect(FixedChoices.passwordsMatchExactSite)
+        let sites = ["https://example.com", "https://www.example.com", "https://accounts.example.com", "https://example.com:8443", "https://example.co"]
+            .compactMap { URL(string: $0).flatMap(PasswordSite.init(url:)) }
+        #expect(Set(sites).count == 5)
+    }
+
+    @Test func aLookalikeIsNeverTheSameSite() {
+        // A punycode twin of "example.com" and a digit swap: equal to nothing but themselves.
+        let real = PasswordSite(url: URL(string: "https://example.com")!)
+        #expect(real != URL(string: "https://xn--exmple-cua.com").flatMap(PasswordSite.init(url:)))
+        #expect(real != PasswordSite(url: URL(string: "https://examp1e.com")!))
+    }
+
+    @Test func anInternationalHostIsKeptInItsASCIIForm() throws {
+        let site = try #require(URL(string: "https://bücher.example/").flatMap(PasswordSite.init(url:)))
+        #expect(site.host == "xn--bcher-kva.example")
+        #expect(site.host.utf8.allSatisfy { $0 < 0x80 })
+    }
+
+    @Test func addressesItIsNotSureAboutAreNoSite() {
+        // A user name in the address, a trailing dot (another origin to the web), an empty
+        // label, a percent escape or a space in the host.
+        for address in ["https://user@example.com/", "https://user:pass@example.com/", "https://example.com./", "https://a..b.com/", "https://exa%6Dple.com/", "https:///path", "https://"] {
+            #expect(key(address) == nil, "\(address)")
+        }
+    }
+
+    @Test func anIPv6HostKeepsItsBrackets() throws {
+        let site = try #require(URL(string: "https://[2001:db8::1]:8443/").flatMap(PasswordSite.init(url:)))
+        #expect(site.key == "https://[2001:db8::1]:8443")
+        #expect(PasswordSite(key: site.key) == site)
+        // A zone id is not a site.
+        #expect(key("https://[fe80::1%25en0]/") == nil)
+    }
+
+    @Test func aKeyComesBackAsTheSameSite() throws {
+        for address in ["https://example.com", "https://example.com:8443", "https://xn--bcher-kva.example"] {
+            let site = try #require(URL(string: address).flatMap(PasswordSite.init(url:)))
+            #expect(PasswordSite(key: site.key) == site)
+        }
+    }
+
+    @Test func onlyAKeyThisTypeMakesIsAKey() {
+        for text in ["https://example.com/", "https://EXAMPLE.com", "https://example.com:443", "http://example.com", "example.com", "", "https://example.com/path"] {
+            #expect(PasswordSite(key: text) == nil, "\(text)")
+        }
+    }
+}
+
+struct LoginIDTests {
+    private let site = PasswordSite(url: URL(string: "https://example.com")!)!
+
+    @Test func theAccountIsTheSiteAndTheUsername() throws {
+        let id = try #require(LoginID(site: site, username: "ada@example.com"))
+        #expect(id.account == "https://example.com\u{1F}ada@example.com")
+        #expect(LoginID(account: id.account) == id)
+    }
+
+    @Test func anEmptyUsernameIsALogin() throws {
+        let id = try #require(LoginID(site: site, username: ""))
+        #expect(id.account == "https://example.com\u{1F}")
+        #expect(LoginID(account: id.account) == id)
+    }
+
+    @Test func spacesAroundAUsernameAreNotPartOfIt() throws {
+        #expect(LoginID(site: site, username: "  ada \n") == LoginID(site: site, username: "ada"))
+        // Inside, they are.
+        #expect(LoginID(site: site, username: "ada lovelace")?.username == "ada lovelace")
+    }
+
+    @Test func caseIsKept() {
+        #expect(LoginID(site: site, username: "Ada") != LoginID(site: site, username: "ada"))
+    }
+
+    @Test func theSameNameTypedTwoWaysIsOneLogin() throws {
+        // "é" as one scalar and as "e" plus a combining accent.
+        let composed = try #require(LoginID(site: site, username: "ren\u{E9}e"))
+        let decomposed = try #require(LoginID(site: site, username: "rene\u{301}e"))
+        #expect(composed == decomposed)
+        #expect(composed.account == decomposed.account)
+    }
+
+    @Test func aControlCharacterIsNoUsername() {
+        for name in ["ada\u{1F}x", "ada\nx", "ada\tx", "ada\u{0}x", "ada\u{7F}", "ada\u{85}x", "ada\u{2028}x"] {
+            #expect(LoginID(site: site, username: name) == nil)
+        }
+    }
+
+    @Test func aUsernamePastTheLimitIsRefusedNotCut() {
+        let limit = FixedChoices.passwordsUsernameMaxBytes
+        #expect(LoginID(site: site, username: String(repeating: "a", count: limit)) != nil)
+        #expect(LoginID(site: site, username: String(repeating: "a", count: limit + 1)) == nil)
+        // Bytes, not characters.
+        #expect(LoginID(site: site, username: String(repeating: "é", count: limit / 2 + 1)) == nil)
+    }
+
+    @Test func anAccountThisTypeDidNotWriteIsNoLogin() {
+        for account in ["", "https://example.com", "http://example.com\u{1F}ada", "https://example.com/\u{1F}ada", "https://example.com\u{1F}ada\u{1F}x", "https://example.com\u{1F} ada", "plain.autofill.address"] {
+            #expect(LoginID(account: account) == nil, "\(account.debugDescription)")
+        }
+    }
+
+    @Test func aUsernameThatLooksLikeASiteStaysAUsername() throws {
+        // The first separator is the only one: nothing in a username can move the split.
+        let id = try #require(LoginID(site: site, username: "https://evil.example"))
+        #expect(LoginID(account: id.account)?.site == site)
+        #expect(LoginID(account: id.account)?.username == "https://evil.example")
+    }
+}
+
+struct SecretTextTests {
+    @Test func itNeverPrints() {
+        let secret = SecretText("correct horse battery staple")
+        #expect("\(secret)" == "<secret>")
+        #expect(String(describing: secret) == "<secret>")
+        #expect(String(reflecting: secret) == "<secret>")
+        var dumped = ""
+        dump(secret, to: &dumped)
+        #expect(!dumped.contains("correct"))
+        #expect(Mirror(reflecting: secret).children.isEmpty)
+        // Inside another value too.
+        struct Holder { let secret: SecretText }
+        var held = ""
+        dump(Holder(secret: secret), to: &held)
+        #expect(!held.contains("correct"))
+        #expect(!"\(Holder(secret: secret))".contains("correct"))
+        #expect(!"\([secret])".contains("correct"))
+        #expect(!"\(Optional(secret) as Any)".contains("correct"))
+    }
+
+    @Test func itRevealsOnlyWhenAsked() {
+        let secret = SecretText("pässwörd ✓")
+        #expect(secret.reveal() == "pässwörd ✓")
+        #expect(secret.byteCount == "pässwörd ✓".utf8.count)
+        #expect(secret.withBytes { Array($0) } == Array("pässwörd ✓".utf8))
+    }
+
+    @Test func bytesThatAreNotTextRevealNothing() {
+        #expect(SecretText(utf8: [0xFF, 0xFE, 0x41]).reveal() == nil)
+    }
+
+    @Test func equalityIsByBytes() {
+        #expect(SecretText("abc") == SecretText("abc"))
+        #expect(SecretText("abc") != SecretText("abd"))
+        #expect(SecretText("abc") != SecretText("abcd"))
+        #expect(SecretText("") == SecretText(utf8: [UInt8]()))
+        #expect(SecretText("").isEmpty)
+    }
+
+    @Test func whatCanBeKept() {
+        let limit = FixedChoices.passwordsPasswordMaxBytes
+        #expect(!PasswordRules.canKeep(SecretText("")))
+        #expect(PasswordRules.canKeep(SecretText("x")))
+        #expect(PasswordRules.canKeep(SecretText(String(repeating: "x", count: limit))))
+        #expect(!PasswordRules.canKeep(SecretText(String(repeating: "x", count: limit + 1))))
+    }
+}

@@ -258,9 +258,7 @@ final class MessagesStore: Sendable {
             // the picture that word named (SHA-256 of its bytes; NULL for none), `photo_by` who
             // changed it (NULL when only a repeat said so), and `photo_repeat` 1 while this
             // device owes the group the photo again (it added someone) and could not send it
-            // yet. `photo_asked` counts the times this device asked the group for a photo it
-            // misses (`messagesGroupPhotoAsks` at most; 0 again when a picture lands or another is
-            // named) and `photo_asked_at` when it last did, and
+            // yet.
             // `photo_fresh_until` is until when the server holds a copy someone uploaded, as
             // far as this device heard (its own ref's expiry, or a later repeat's).
             try db.execute(sql: """
@@ -269,8 +267,6 @@ final class MessagesStore: Sendable {
                 ALTER TABLE conversation ADD COLUMN photo_hash BLOB;
                 ALTER TABLE conversation ADD COLUMN photo_by INTEGER;
                 ALTER TABLE conversation ADD COLUMN photo_repeat INTEGER NOT NULL DEFAULT 0;
-                ALTER TABLE conversation ADD COLUMN photo_asked INTEGER NOT NULL DEFAULT 0;
-                ALTER TABLE conversation ADD COLUMN photo_asked_at INTEGER NOT NULL DEFAULT 0;
                 ALTER TABLE conversation ADD COLUMN photo_fresh_until INTEGER NOT NULL DEFAULT 0;
                 """)
         }

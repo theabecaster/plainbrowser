@@ -143,7 +143,9 @@ enum BodyEncoder {
         return json(o)
     }
 
-    /// Asks the group for its photo (protocol §9 `group_meta`, `want_photo`).
+    /// An ask for the group's photo (protocol §9 `group_meta`, `want_photo`), as a build of
+    /// 2026-12-09 sent it. Nothing sends it now and nobody answers; kept for the tests that
+    /// prove it is ignored.
     static func groupPhotoWanted(commit: Bytes32) -> Data {
         json(["t": "group_meta", "commit": Base64URL.encode(commit.raw), "want_photo": true])
     }

@@ -549,7 +549,7 @@ extension MessagesEngine {
         // row holds the key of the server's copy. Not while the chat stays (something unsent).
         guard let state = try db.int("SELECT state FROM conversation WHERE id = ?", [id]) else { return }
         if state == StoredConversationState.deleted.rawValue || state == StoredConversationState.left.rawValue { try dropGroupPhoto(id, in: db) }
-        if state == StoredConversationState.deleted.rawValue {
+        if state == StoredConversationState.deleted.rawValue || state == StoredConversationState.left.rawValue {
             try db.execute(sql: "UPDATE conversation SET title = NULL, title_seq = 0 WHERE id = ? AND kind = 1", arguments: [id])
         }
     }
@@ -623,7 +623,7 @@ extension MessagesEngine {
             else { continue }
             await sendGroupName(conversation: conversation, hash: chain.sendState.hash)
         }
-        // The groups' photos are not sent here: the new phone asks for the ones it misses.
+        // The groups' photos are not sent here: the new phone has them with the next fresh copy.
         wakeOutbox()
     }
 

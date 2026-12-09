@@ -226,8 +226,8 @@ public enum Body: Equatable, Sendable {
         /// its own envelope's, so a repeat that arrives late never undoes a newer change.
         case photo(AttachmentRef, hash: Bytes32, of: UInt64?)
         case noPhoto(of: UInt64?)
-        /// A phone that has no word about the photo, or not its picture, asks for it. A few of
-        /// the members who hold the picture send it again, to the asker alone. It changes nothing.
+        /// An ask for the photo, as a build of 2026-12-09 sent it. Read so that it is not
+        /// `malformed`, and ignored: nothing asks now and nobody answers.
         case wantPhoto
     }
 

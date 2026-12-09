@@ -176,7 +176,7 @@ extension MessagesEngine {
             if decision == .reseal { chains[conversation] = moved }
             let title: String?
             do { title = try await store.write("messages.changeGroup") { db -> String? in
-                if decision == .reseal { try self.saveChain(moved, in: db, nowMs: now, own: account) }
+                if decision == .reseal { try self.saveChain(moved, in: db, nowMs: now, own: account, keys: keys) }
                 guard let row = try db.conversationRowID(conversation) else { return nil }
                 guard left else { return try String.fetchOne(db, sql: "SELECT title FROM conversation WHERE id = ?", arguments: [row]) }
                 // Leaving (and declining a group's request) forgets the group's records in the
@@ -201,6 +201,7 @@ extension MessagesEngine {
             // A chat left has no photo here any more: its file goes now.
             if left {
                 await sweepAttachmentFiles()
+                await writeTrustSnapshotIfNeeded(force: true)
                 Task { await self.flushHistory() }
             }
             await publishAll()

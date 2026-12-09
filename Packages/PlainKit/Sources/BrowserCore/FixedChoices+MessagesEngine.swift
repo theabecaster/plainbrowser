@@ -196,15 +196,6 @@ extension FixedChoices {
     /// it says the photo changes once it is sent: longer than a slow post on a weak signal,
     /// shorter than a person waits at a spinner.
     public static let messagesGroupPhotoWait: TimeInterval = 20
-    /// A phone that asks a group for its photo gets it from each answering member at most
-    /// this often; an ask inside that time is dropped. So a member who asks again and again
-    /// costs the others an answer an hour.
-    public static let messagesGroupPhotoAnswerEvery: TimeInterval = 3_600
-    /// How many members answer one ask, each to the asker alone: enough that one of them is
-    /// online and holds the picture, few enough that an ask in a group of 32 is 3 answers and
-    /// not 31 (final review: answers by every keeper to the whole group grew with the square
-    /// of the group).
-    public static let messagesGroupPhotoAnswerers = 3
     /// The days after an upload on which a phone uploads the group's photo again, each phone
     /// its own day for each picture: the server deletes a file after
     /// `messagesGroupPhotoServerDays`, the first phone to reach its day uploads, and the others
@@ -216,14 +207,6 @@ extension FixedChoices {
     /// 30 days and a day of clock difference): a ref that says "never expires" would otherwise
     /// be tried for good and keep a working one out.
     public static let messagesGroupPhotoRefLife: TimeInterval = 31 * 86_400
-    /// How many times a device asks a group for a photo it has no word about, one connect check
-    /// apart: enough that a lost answer is asked for again, few enough that a group that never
-    /// had a photo (nobody has anything to answer with) is left alone after a day.
-    public static let messagesGroupPhotoAsks = 3
-    /// How long after an ask the phone asks again, if the picture is still missed: long enough
-    /// for an answer and its download on a slow line, short enough that a lost answer is not
-    /// the next connect check's problem.
-    public static let messagesGroupPhotoAskAgain: TimeInterval = 30
     /// Sign Out first sends what the account does not have yet (settings, history, a saved
     /// name), waiting at most this long: the erase never hangs on a slow network, and what did
     /// not go is kept with the pending sign-out and sent later. A few round trips fit.

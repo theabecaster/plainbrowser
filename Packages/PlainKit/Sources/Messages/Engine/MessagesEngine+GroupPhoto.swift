@@ -9,8 +9,8 @@ import PlainSQLite
 // members' devices, so the server holds ciphertext and never the picture.
 //
 // One rule orders every word about the photo. A change is ordered at its envelope's `seq`. A
-// repeat (the photo said again: to someone added, to a phone that asked, before the server's
-// copy goes) names the change it repeats in `of` and is ordered there, never above its own
+// repeat (the photo said again: to someone added, to the account's own new phone, before the
+// server's copy goes) names the change it repeats in `of` and is ordered there, never above its own
 // envelope. A phone takes a word whose order is above the one it holds, and at the same order
 // only a fresh ref for the same picture. So any two phones that get the same words end on the
 // same photo, in whatever order the queue and the history log bring them. Anyone who holds the
@@ -349,7 +349,7 @@ extension MessagesEngine {
     // MARK: Sending it again
 
     /// The group's photo goes out again, as it stands on this device: someone was added (to
-    /// the group), a phone asked for it (`to`: that account's phones only), or the server's copy
+    /// the group), this account has a new phone (`to`: this account's phones only), or the server's copy
     /// is about to go (`fresh`: a new copy goes up, and the group hears of it). It says which
     /// change it repeats (`of`: the order this device holds), and is ordered there by whoever
     /// gets it. Under the ref this device holds while the server keeps it
@@ -453,8 +453,7 @@ extension MessagesEngine {
         }
         // The state now: the photo or the members may have changed while it went up.
         guard let current = await self.chain(of: conversation), current.sendRefusal(for: own.account) == nil else { return false }
-        // Whoever asked is still a member now: someone removed since gets nothing (the photo may
-        // be one set after they left, and the ref carries its key).
+        // Whoever it goes to is a member now (the ref carries the photo's key).
         if let asker, current.sendState.role(of: asker) == nil { return false }
         let commit = current.sendState.hash
         let ref = uploaded?.ref(w: held.w, h: held.h, type: held.mime)
@@ -553,13 +552,15 @@ extension MessagesEngine {
     }
 
     /// With the profile photos' check (a connect, at most every `messagesProfilePhotoCheck`):
-    /// group photos still to fetch are fetched, ones owed to the group are sent, ones the
-    /// server's copy of is about to go get a new copy, and ones this device misses are asked for.
+    /// group photos still to fetch are fetched, ones owed to the group are sent, and ones the
+    /// server's copy of is about to go get a new copy. Nothing is asked for: a phone that
+    /// misses a picture (its word's ref was gone when it came) gets it with the next change or
+    /// the next fresh copy, which goes to every member.
     func checkGroupPhotos() async {
         guard let store, let own, session?.enrolled == true else { return }
         let now = nowMs
         struct Kept: Sendable { let conversation: String, hash: Data?, until: Int64 }
-        let work = (try? await store.read { db -> (fetch: [Int64], owed: [String], kept: [Kept], missing: [String]) in
+        let work = (try? await store.read { db -> (fetch: [Int64], owed: [String], kept: [Kept]) in
             (
                 try Int64.fetchAll(
                     db,
@@ -575,14 +576,9 @@ extension MessagesEngine {
                         FROM conversation c JOIN attachment a ON a.id = c.avatar_attachment_id
                         WHERE c.kind = 1 AND c.state = 0 AND a.state = 2
                         """
-                ).map { Kept(conversation: $0["server_id"], hash: $0["photo_hash"], until: $0["until"]) },
-                try String.fetchAll(
-                    db, sql: "SELECT c.server_id FROM conversation c WHERE c.kind = 1 AND c.state = 0 AND \(Self.groupPhotoMayAskSQL(now)) AND \(Self.groupPhotoMissingSQL)",
-                    arguments: [Int64(clamping: now)]
-                )
+                ).map { Kept(conversation: $0["server_id"], hash: $0["photo_hash"], until: $0["until"]) }
             )
-        }) ?? (fetch: [], owed: [], kept: [], missing: [])
-        await askForGroupPhotos(work.missing.compactMap(ID16.init(uuidString:)))
+        }) ?? (fetch: [], owed: [], kept: [])
         for id in work.fetch { await fetchProfilePhoto(id) }
         for conversation in work.owed.compactMap(ID16.init(uuidString:)) { await repeatGroupPhoto(conversation) }
         for kept in work.kept {
@@ -604,139 +600,5 @@ extension MessagesEngine {
             )
         }) ?? []
         for id in ids { await fetchProfilePhoto(id) }
-    }
-
-    // MARK: Asking for it
-
-    /// A group (alias `c`) whose photo this device should ask for: it has no word about one, or
-    /// the word names a picture that is neither shown here nor on its way (the ref the word
-    /// came with had expired, or could not be fetched). Its one argument is the time now.
-    nonisolated static let groupPhotoMissingSQL = """
-        (c.photo_seq = 0 OR (c.photo_hash IS NOT NULL
-          AND NOT EXISTS (SELECT 1 FROM attachment a WHERE a.id = c.avatar_attachment_id AND a.state = 2
-                          AND a.file_name = 'avatar-' || lower(hex(c.photo_hash)) || '.jpg')
-          AND NOT EXISTS (SELECT 1 FROM attachment p WHERE p.id = c.photo_pending_id AND p.state = 0 AND p.expires_at > ?)))
-        """
-
-    /// Whether a group (alias `c`) may be asked now. The budget is the group's and counts from
-    /// when a picture last landed, whatever pictures were named since and whatever makes the
-    /// phone want to ask (a history read, a connect check): at most two asks in an hour, the
-    /// second `messagesGroupPhotoAskAgain` after the first, then one for each hour in which a
-    /// member answers one asker once. So one member naming picture after picture costs the
-    /// group nothing more, and the asks are never all spent while those who answer are silent.
-    nonisolated static func groupPhotoMayAskSQL(_ now: UInt64) -> String {
-        let asks = FixedChoices.messagesGroupPhotoAsks, soon = Int64(FixedChoices.messagesGroupPhotoAskAgain * 1000)
-        let later = Int64((FixedChoices.messagesGroupPhotoAnswerEvery + 300) * 1000), now = Int64(clamping: now)
-        // Numbers only: nothing here comes from outside. First ask; a second `soon` after it;
-        // then one per `later`. A group this phone holds no word for stops at `asks` (it may
-        // never have had a photo); one whose picture is named and missing keeps asking, slowly.
-        return """
-            (c.photo_asked = 0 OR (c.photo_asked = 1 AND c.photo_asked_at + \(soon) <= \(now))
-              OR (c.photo_asked >= 2 AND c.photo_asked_at + \(later) <= \(now) AND (c.photo_seq > 0 OR c.photo_asked < \(asks))))
-            """
-    }
-
-    /// A member's phone asked for the photo (`want_photo`, at `seq`). A few of the members
-    /// answer, chosen by the ask itself so that every phone picks the same ones without a word
-    /// (`groupPhotoAnswerers`), and each answers the asker's phones alone, at most once per
-    /// `messagesGroupPhotoAnswerEvery` for that asker in that group. An ask inside that time is
-    /// dropped: the asker asks again at a later check if it still misses the picture. This
-    /// account's other phones always answer its own.
-    func answerGroupPhotoWanted(_ conversation: ID16, asker: ID16, seq: UInt64) async {
-        guard let own, let chain = await chain(of: conversation), chain.kind == .group, chain.sendRefusal(for: own.account) == nil else { return }
-        // Only a member is answered (an ask made just before its sender was removed is not).
-        guard chain.sendState.role(of: asker) != nil else { return }
-        if asker != own.account {
-            let members = chain.sendState.members.map(\.account)
-            guard Self.groupPhotoAnswerers(members, asker: asker, seq: seq).contains(own.account) else { return }
-        }
-        let now = nowMs
-        let every = UInt64(FixedChoices.messagesGroupPhotoAnswerEvery * 1000)
-        let key = conversation.uuidString + asker.uuidString
-        if let last = groupPhotoAnswered[key], now < last + every { return }
-        // Only an answer that went counts: a group with nothing to say yet answers the next ask.
-        let photo = await repeatGroupPhoto(conversation, to: asker)
-        // And the group's name, to the asker alone: a phone that asks may have lost it with
-        // the photo (a deleted chat that came back keeps neither).
-        let name = await sendGroupName(conversation: conversation, hash: chain.sendState.hash, to: asker)
-        if photo || name {
-            groupPhotoAnswered[key] = now
-            wakeOutbox()
-        }
-    }
-
-    /// Who answers the ask made at `seq`: `messagesGroupPhotoAnswerers` of the other members,
-    /// by a hash of the ask and each account. Every phone computes the same few.
-    nonisolated static func groupPhotoAnswerers(_ members: [ID16], asker: ID16, seq: UInt64) -> Set<ID16> {
-        var salt = Data()
-        withUnsafeBytes(of: seq.bigEndian) { salt.append(contentsOf: $0) }
-        let ranked = members.filter { $0 != asker }.map { (account: $0, rank: Crypto.sha256(salt + $0.bytes).raw) }
-            .sorted { $0.rank.lexicographicallyPrecedes($1.rank) }
-        return Set(ranked.prefix(FixedChoices.messagesGroupPhotoAnswerers).map(\.account))
-    }
-
-    private func askAgainForGroupPhotos(_ conversations: [ID16], epoch: Int) async {
-        for conversation in conversations { groupPhotoAskTimers.remove(conversation) }
-        guard sessionEpoch == epoch else { return }
-        await askForGroupPhotos(conversations)
-    }
-
-    /// Asks every group whose photo this device misses (`askForGroupPhotos`).
-    func askForMissingGroupPhotos() async {
-        guard let store else { return }
-        let now = nowMs
-        let missing: [String] = (try? await store.read { db in
-            try String.fetchAll(
-                db, sql: "SELECT c.server_id FROM conversation c WHERE c.kind = 1 AND c.state = 0 AND \(Self.groupPhotoMayAskSQL(now)) AND \(Self.groupPhotoMissingSQL)",
-                arguments: [Int64(clamping: now)]
-            )
-        }) ?? []
-        await askForGroupPhotos(missing.compactMap(ID16.init(uuidString:)))
-    }
-
-    /// Asks these groups for their photo, where this device misses it (`groupPhotoMissingSQL`)
-    /// and has asked fewer than `messagesGroupPhotoAsks` times since a picture last landed (a
-    /// group that never had a photo has nothing to answer with, so the asking ends).
-    func askForGroupPhotos(_ conversations: [ID16]) async {
-        guard let store, let own, session?.enrolled == true else { return }
-        var bodies: [(ID16, Data)] = []
-        for conversation in conversations {
-            guard let chain = await chain(of: conversation), chain.kind == .group, chain.sendRefusal(for: own.account) == nil else { continue }
-            bodies.append((conversation, BodyEncoder.groupPhotoWanted(commit: chain.sendState.hash)))
-        }
-        guard !bodies.isEmpty else { return }
-        let now = nowMs
-        let asked = bodies
-        let first = await store.attempt("messages.askForGroupPhotos") { db -> (any: Bool, first: [ID16]) in
-            var any = false
-            var first: [ID16] = []
-            for (conversation, body) in asked {
-                guard let row = try Row.fetchOne(
-                    db,
-                    sql: "SELECT c.id, c.photo_asked FROM conversation c WHERE c.server_id = ? AND c.kind = 1 AND c.state = 0 AND \(Self.groupPhotoMayAskSQL(now)) AND \(Self.groupPhotoMissingSQL)",
-                    arguments: [conversation.uuidString, Int64(clamping: now)]
-                ) else { continue }
-                let content = OutboxContent(body: body, envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
-                try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row["id"], messageID: nil, nowMs: now, in: db)
-                try db.execute(sql: "UPDATE conversation SET photo_asked = photo_asked + 1, photo_asked_at = ? WHERE id = ?", arguments: [Int64(now), row["id"] as Int64])
-                if (row["photo_asked"] as Int64) == 0 { first.append(conversation) }
-                any = true
-            }
-            return (any, first)
-        }
-        guard let first, first.any else { return }
-        wakeOutbox()
-        // An ask or its answer can be lost (the few who answer were away, or busy sending the
-        // photo elsewhere): the first ask is made once more after a while, if the picture is
-        // still missed. The last one waits for a later check, hours on: past the hour in which
-        // a member answers one asker once, so the asks are never all spent inside it.
-        // One such wait for a group at a time.
-        let again = first.first.filter { groupPhotoAskTimers.insert($0).inserted }
-        guard !again.isEmpty else { return }
-        let epoch = sessionEpoch
-        Task { [weak self, sleep = config.sleep] in
-            await sleep(FixedChoices.messagesGroupPhotoAskAgain)
-            await self?.askAgainForGroupPhotos(again, epoch: epoch)
-        }
     }
 }

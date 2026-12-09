@@ -243,10 +243,6 @@ actor MessagesEngine: MessagesBackend {
     var photoFetches: Set<ID16> = []
     /// Groups whose photo this device is sending again right now (`repeatGroupPhoto`).
     var groupPhotoRepeats: Set<String> = []
-    /// Groups with a second ask waiting for its time (`askForGroupPhotos`): one at a time each.
-    var groupPhotoAskTimers: Set<ID16> = []
-    /// When this device last answered a `want_photo`, by group and asker (`answerGroupPhotoWanted`).
-    var groupPhotoAnswered: [String: UInt64] = [:]
     /// This device's changes to a group's photo or name that are waited on right now
     /// (`groupChangeLanded`), and the ones of them the server refused.
     var groupChangesWaiting: Set<ID16> = []

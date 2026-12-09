@@ -748,7 +748,9 @@ extension MessagesEngine {
 
     /// Persists the chain's receive state after a commit was applied: the commit, the members,
     /// the version.
-    nonisolated func saveChain(_ chain: MembershipChain, in db: Database, nowMs: UInt64, own: ID16) throws {
+    /// `keys`: the account's data keys, for forgetting a group's records when this account is no
+    /// longer in it (below). Nil forgets nothing (a caller that cannot have them).
+    nonisolated func saveChain(_ chain: MembershipChain, in db: Database, nowMs: UInt64, own: ID16, keys: AccountData.Keys? = nil) throws {
         guard let row = try db.conversationRowID(chain.conversationID) else { return }
         try db.execute(sql: "DELETE FROM membership_change WHERE conversation_id = ?", arguments: [row])
         for (entries, received) in [(chain.receive, true), (chain.ahead, false)] {
@@ -808,10 +810,49 @@ extension MessagesEngine {
             try db.execute(
                 sql: "UPDATE conversation SET state = ? WHERE id = ? AND state IN (0, 1)", arguments: [StoredConversationState.left.rawValue, row]
             )
+            // This account is no longer in the group, however that was learned (its own leave
+            // on another phone, a removal; from the queue, a commit that waited, a gap filled):
+            // here, with the state, the group's photo goes (its row holds the key of the
+            // server's copy; the file at the sweep that follows), and its name, the lines that
+            // say them, and their records in the account's history log.
+            if chain.kind == .group { try Self.forgetGroupOnLeaving(row, server: chain.conversationID, keys: keys, in: db) }
+            Task { await self.sweepAfterLeaving() }
         } else {
             // Added back to a group this account was removed from.
             try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ? AND state = 2", arguments: [row])
         }
+    }
+
+    /// What a group leaves on a phone whose account is out of it: nothing of its photo or name.
+    nonisolated static func forgetGroupOnLeaving(_ row: Int64, server: ID16, keys: AccountData.Keys?, in db: Database) throws {
+        let lines = "kind = \(StoredMessageKind.system.rawValue) AND (instr(CAST(card_data AS TEXT), '\"renamed\"') > 0 OR instr(CAST(card_data AS TEXT), '\"photo\"') > 0)"
+        let targets = try Row.fetchAll(
+            db,
+            sql: "SELECT m.seq, m.author_device, m.client_id, c.account_id FROM message m JOIN contact c ON c.id = m.author_id WHERE m.conversation_id = ? AND \(lines)",
+            arguments: [row]
+        ).compactMap { r -> ForgetTarget? in
+            guard let author = ID16(uuidString: r["account_id"] as String), let client = ID16(blob: r["client_id"] as Data) else { return nil }
+            return ForgetTarget(
+                conversation: server, seq: (r["seq"] as Int64?).map { UInt64($0) }, author: author,
+                device: (r["author_device"] as String?).flatMap(ID16.init(uuidString:)), client: client
+            )
+        }
+        try noteForget(targets, keys: keys, in: db)
+        try db.execute(sql: "DELETE FROM message WHERE conversation_id = ? AND \(lines)", arguments: [row])
+        try dropGroupPhoto(row, in: db)
+        try db.execute(sql: "UPDATE conversation SET title = NULL, title_seq = 0 WHERE id = ?", arguments: [row])
+    }
+
+    /// After `saveChain` took this account out of a group: the photo's file goes, the App Group
+    /// holds only what the store names, the lists follow, and the forgotten records leave the
+    /// history log. Behind the write that made the change (an empty write waits for it).
+    func sweepAfterLeaving() async {
+        guard let store else { return }
+        await store.attempt("messages.afterLeaving") { _ -> Void in }
+        await sweepAttachmentFiles()
+        await writeTrustSnapshotIfNeeded(force: true)
+        await publishAll()
+        await flushHistory()
     }
 
     /// Creates the local row of a conversation whose chain was just verified.

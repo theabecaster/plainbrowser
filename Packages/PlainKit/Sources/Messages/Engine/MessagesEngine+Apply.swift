@@ -312,9 +312,6 @@ extension MessagesEngine {
                     result.image = messageID
                 }
                 // A new message brings a deleted conversation back, without what was cleared.
-                if (conversation["state"] as Int64) == StoredConversationState.deleted.rawValue, (conversation["kind"] as Int64) == 1, history == nil {
-                    result.groupPhotoAsk = true
-                }
                 try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ? AND state = 3", arguments: [conversationID])
                 // A message the conversation shows on screen is read as it lands: its read position
                 // moves with its `read` receipt at the end of the batch (`flushReceipts`), in one
@@ -595,23 +592,17 @@ extension MessagesEngine {
                 case .photo(let ref, let hash, let said): (photo, of) = ((ref, hash), said)
                 case .noPhoto(let said): (photo, of) = (nil, said)
                 case .wantPhoto:
-                    // A member's phone misses the photo: a few of those who hold it answer.
-                    if !fromThisDevice, history == nil { result.groupPhotoWanted = (fields.senderAccount, fields.seq) }
+                    // An ask for the photo, from a build that still asked: read, and ignored.
+                    // Nobody answers (asking made one member's phone a way to move the whole
+                    // group's traffic; the photo comes with the next change or fresh copy).
                     return result
                 case .name: return result
                 }
                 result.groupPhotoFetch = try Self.applyGroupPhoto(photo, conversation: conversationID, by: author, seq: fields.seq, of: of, now: now, in: db)
                 result.groupPhotoGone = photo == nil
-                // A word whose picture can't be fetched under the ref it came with (the server's
-                // copy is gone): asked for (`askForGroupPhotos` asks only if it is still missed).
-                // A word whose ref is already gone asks nothing now: the next check does, within
-                // the group's budget (a member sending such words can't make every phone ask).
                 // Nothing of a group is fetched before this account accepted it: the word is
                 // kept, and its picture comes at Accept (`fetchPendingGroupPhotos`).
-                if (conversation["state"] as Int64) == StoredConversationState.request.rawValue {
-                    result.groupPhotoFetch = nil
-                    result.groupPhotoAsk = false
-                }
+                if (conversation["state"] as Int64) == StoredConversationState.request.rawValue { result.groupPhotoFetch = nil }
                 // And one line where it happened, for a change: a repeat (to someone added, to a
                 // new phone, before the server's copy goes) is no line. By the name's rule, the
                 // same photo set again is none either.
@@ -682,8 +673,6 @@ extension MessagesEngine {
         if let name = result.ownName, Self.cleanName(name) != session?.profileName { Task { await self.syncProfile(force: true) } }
         if let id = result.photoFetch { Task { await self.fetchProfilePhoto(id) } }
         if let id = result.groupPhotoFetch { Task { await self.fetchProfilePhoto(id) } }
-        if result.groupPhotoAsk { Task { await self.askForGroupPhotos([fields.conversationID]) } }
-        if let ask = result.groupPhotoWanted { Task { await self.answerGroupPhotoWanted(fields.conversationID, asker: ask.asker, seq: ask.seq) } }
         // A photo removed or replaced leaves its file (the sweep keeps what a row still names).
         if result.photoRemoved || result.groupPhotoGone { Task { await self.sweepAttachmentFiles() } }
         if result.photoOwed { retryOwedPhoto(fields.conversationID) }
@@ -814,10 +803,6 @@ extension MessagesEngine {
         var groupPhotoFetch: Int64?
         /// A group's photo was removed or replaced: its file may go.
         var groupPhotoGone = false
-        /// A member's phone asked for the group's photo (`want_photo`): who, and the ask's `seq`.
-        var groupPhotoWanted: (asker: ID16, seq: UInt64)?
-        /// A deleted group came back: it asks for its photo.
-        var groupPhotoAsk = false
         /// This account's photo is owed to the conversation: try it again.
         var photoOwed = false
         /// A friend's photo was removed: its file may go.
@@ -943,7 +928,7 @@ extension MessagesEngine {
         try db.execute(
             sql: """
                 UPDATE conversation SET avatar_attachment_id = NULL, photo_pending_id = NULL, photo_hash = NULL, photo_by = NULL, photo_seq = 0, photo_repeat = 0,
-                  photo_asked = 0, photo_fresh_until = 0
+                  photo_fresh_until = 0
                 WHERE id = ?
                 """,
             arguments: [id]
@@ -955,7 +940,7 @@ extension MessagesEngine {
     nonisolated static func clearConversation(_ id: Int64, in db: Database) throws {
         // Up to the newest row held: a name or photo change read from the history log sits
         // above `last_seq` and `ingest_seq`. The group's name goes too (the row stays, the
-        // chat does not): if the group comes back it asks, and is told its name and photo.
+        // chat does not): a group that comes back has them again with the next change or fresh copy.
         try db.execute(
             sql: """
                 UPDATE conversation SET cleared_seq = max(cleared_seq, last_seq, ingest_seq, coalesce((SELECT max(seq) FROM message WHERE conversation_id = ?), 0)),

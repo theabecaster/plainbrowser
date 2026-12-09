@@ -502,9 +502,6 @@ extension MessagesEngine {
         // is counted either way.
         if await readHistoryPages(keys, store: store, touched: &touched) { await rescanDeletions(keys, touched: &touched) }
         await recountRestored(touched)
-        // A phone set up from the log holds the groups' photo changes, but maybe not a copy the
-        // server still has (and a repeat is not in the log at all): it asks for what it misses.
-        await askForMissingGroupPhotos()
     }
 
     /// The parked records first, then the log from the cursor to its head. False when it stopped

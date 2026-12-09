@@ -356,6 +356,11 @@ extension MessagesEngine {
         }
         guard row.expires > now else { return await mark(4) }
         var isGroup = false
+        // However a group photo's fetch ends (shown or not, thrown or not), the App Group then
+        // holds exactly the avatars the store names now: a copy made a moment before the chat
+        // was deleted, or for a photo no longer wanted, does not stay. Forced: the snapshot's
+        // inputs may not have changed.
+        defer { if isGroup { Task { await self.writeTrustSnapshotIfNeeded(force: true) } } }
         do {
             // A group's photo is the one its `group_meta` named by hash, or it is dropped for
             // good (`mark(3)` below): a ref never shows another picture than the one it promised.
@@ -416,16 +421,19 @@ extension MessagesEngine {
                 shown = try await store.write { db -> Bool in
                     guard try db.int("SELECT 1 FROM attachment WHERE id = ? AND server_id = ?", [id, server.uuidString]) != nil else { return false }
                     // A group's photo (`MessagesEngine+GroupPhoto.swift`): the same steps on its row.
-                    if let group = try Row.fetchOne(db, sql: "SELECT id, photo_hash, avatar_attachment_id FROM conversation WHERE photo_pending_id = ?", arguments: [id]) {
-                        // Another photo was named while this one came: it is not the group's.
-                        guard (group["photo_hash"] as Data?) == plainHash.raw else { return false }
+                    if let group = try Row.fetchOne(
+                        db, sql: "SELECT id, state, photo_hash, avatar_attachment_id FROM conversation WHERE photo_pending_id = ?", arguments: [id]
+                    ) {
+                        // Another photo was named while this one came, or the chat was deleted,
+                        // left or is a request again: it is not the group's to show.
+                        guard (group["photo_hash"] as Data?) == plainHash.raw, (group["state"] as Int64) == StoredConversationState.active.rawValue
+                        else { return false }
                         let old: Int64? = group["avatar_attachment_id"]
                         try db.execute(sql: "UPDATE attachment SET state = 2, file_name = ?, updated_at = ? WHERE id = ?", arguments: [file, Int64(now), id])
-                        // The picture is here: it may be asked for afresh if it is ever missed
-                        // again, and the server holds this copy until its ref says.
+                        // The picture is here, and the server holds this copy until its ref says.
                         try db.execute(
                             sql: """
-                                UPDATE conversation SET avatar_attachment_id = ?, photo_pending_id = NULL, photo_asked = 0,
+                                UPDATE conversation SET avatar_attachment_id = ?, photo_pending_id = NULL,
                                   photo_fresh_until = max(photo_fresh_until, (SELECT coalesce(expires_at, 0) FROM attachment WHERE id = ?))
                                 WHERE id = ?
                                 """,

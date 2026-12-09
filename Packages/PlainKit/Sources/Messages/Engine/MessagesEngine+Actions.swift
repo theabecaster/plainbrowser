@@ -131,12 +131,8 @@ extension MessagesEngine {
         await sendProfileIfNeeded(conversation)
         await recheckHeldInConversation(conversation)
         await publishAll()
-        // A group's photo is fetched from Accept on, never before (or asked for, if the copy
-        // the request named is gone).
-        Task {
-            await self.fetchPendingGroupPhotos()
-            await self.askForGroupPhotos([conversation])
-        }
+        // A group's photo is fetched from Accept on, never before.
+        Task { await self.fetchPendingGroupPhotos() }
         emit(.messagesChanged(conversationID: conversation.uuidString))
     }
 
@@ -906,6 +902,8 @@ extension MessagesEngine {
         } } catch { throw surfaced(error) }
         await cancelOrphanedUploads()
         await sweepAttachmentFiles()
+        // The App Group holds only what the store names now, whatever the snapshot's inputs say.
+        await writeTrustSnapshotIfNeeded(force: true)
         if deleted != nil {
             Task { await self.flushHistory() }
             Task { await self.syncSettings() }

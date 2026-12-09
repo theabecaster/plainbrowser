@@ -101,9 +101,11 @@ struct SettingsPassportRow: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // The system's own chevron color, so it matches the rows under it (`.tertiary`
+                // inside a button drew it darker).
                 Image(glyph: .disclosure)
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Color(uiColor: .tertiaryLabel))
                     .accessibilityHidden(true)
             }
             .padding(.vertical, Spacing.xs)

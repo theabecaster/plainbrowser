@@ -13944,14 +13944,17 @@ but behind `.userPresence`: reading it shows the Face ID sheet, from whichever p
   call if that comes sooner, on the store's queue. For each address and card summary with a copy
   outside the app's group, the copy the user wants is written to the app's group with the same
   data, accessibility and sync flag, plus a move mark in `kSecAttrGeneric` (a hash of the data,
-  the old copy's last change and the item's first-saved date; iCloud Keychain syncs it, earlier
-  builds never touch it, and a save in this build drops the hash and the edit time).
+  the old copy's last change, the item's first-saved date and the time of the move; iCloud
+  Keychain syncs it, earlier builds never touch it, and a save in this build drops all but the
+  first-saved date).
   Each old copy is deleted only after that write went through, and only if it still holds what
-  was listed (one that iCloud Keychain changed meanwhile waits for the next pass; the check and
-  the delete are two calls, so the remaining window is one Keychain call).
+  was listed, with the same change date (one that iCloud Keychain changed meanwhile, even back to
+  the same data, waits for the next pass; the check and the delete are two calls, so the
+  remaining window is one Keychain call).
 - **Which copy wins when an account is in two groups** (a pass cut short, or an earlier build on
   another device that edited the old copy): same data, the app's; otherwise the one changed
-  last, where a moved copy nobody edited since (its data still matches its mark) counts as
+  last, where a moved copy nobody edited since (its data still matches its mark and nothing
+  changed it after the move, so an earlier build's edit and revert counts as an edit) counts as
   changed when its source was, not at the move. So an edit an earlier build made before the move
   that syncs in after it still wins, and an older copy left behind never does. Dates are whole
   seconds; a tie with an unedited moved copy goes to the other copy. Reads use the same rule, so
@@ -13974,7 +13977,8 @@ but behind `.userPresence`: reading it shows the Face ID sheet, from whichever p
   alone. Until a card is used it stays where it was, still behind the Keychain's own ask.
 - **Writes and deletes.** Saving an address or summary updates or adds the app's copy, then
   deletes each other copy only if it still holds what it held before the save (an edit synced in
-  during the save is compared at the next pass, not deleted). Saving a card deletes only the app's own copy before the add (as
+  during the save is compared at the next pass, not deleted). A save whose copies can't be listed
+  fails and changes nothing. Saving a card deletes only the app's own copy before the add (as
   before: an update would ask), so a failed add never loses an earlier build's copy; other copies
   go after the add. Deleting removes every copy in every group. Lists count an account once, so
   the limits hold.

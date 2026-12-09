@@ -182,12 +182,16 @@ struct AutoFillKeychainMoveTests {
 
     /// The store as this build makes it.
     func store(appGroup: String? = Self.app) -> KeychainAutoFillStore {
-        KeychainAutoFillStore(asks: true, keychain: keychain.process(Self.appGroups), appGroup: appGroup) { true }
+        let keychain = keychain
+        return KeychainAutoFillStore(
+            asks: true, keychain: keychain.process(Self.appGroups), appGroup: appGroup, clock: { keychain.state.withLock { $0.clock } },
+            hasPasscode: { true }
+        )
     }
 
     /// The store as builds before 2026-12-09 wrote: no group, so the default (shared) one.
     var oldBuild: KeychainAutoFillStore {
-        KeychainAutoFillStore(asks: true, keychain: keychain.process(Self.appGroups), appGroup: nil) { true }
+        KeychainAutoFillStore(asks: true, keychain: keychain.process(Self.appGroups), appGroup: nil, hasPasscode: { true })
     }
 
     /// What the Share extension could read of AutoFill's services.
@@ -552,8 +556,9 @@ struct AutoFillKeychainMoveTests {
         try await oldBuild.save(address)
         try await oldBuild.save(other)
         let store = KeychainAutoFillStore(
-            asks: false, keychain: keychain.process(Self.appGroups), appGroup: Self.app, moveScope: [address.id.uuidString]
-        ) { true }
+            asks: false, keychain: keychain.process(Self.appGroups), appGroup: Self.app, moveScope: [address.id.uuidString],
+            hasPasscode: { true }
+        )
         await store.move()
         _ = try await store.addresses()
         #expect(keychain.items.first { $0.account == address.id.uuidString }?.group == Self.app)
@@ -603,7 +608,9 @@ struct AutoFillKeychainMoveTests {
             var old = state.items.first { $0.group == Self.app }!
             old.group = Self.shared
             old.data = encoded
-            old.modified = old.modified - 10
+            // After the moved source's date, before the re-save: only the edit clearing the mark
+            // keeps the re-save ahead.
+            old.modified = old.modified - 1
             old.generic = nil
             state.items.append(old)
         }
@@ -651,11 +658,59 @@ struct AutoFillKeychainMoveTests {
         await store.move()
         keychain.set { $0.failDelete = errSecIO }
         #expect(try await store.card(card.id, reason: "Fill") == card)
-        keychain.set { $0.failDelete = nil }
+        // The retry right after the fill fails too while deletes do: both copies are still there.
+        _ = try await store.cards()
         #expect(groups(.card) == [Self.app, Self.shared])
+        keychain.set { $0.failDelete = nil }
         _ = try await store.cards()
         #expect(groups(.card) == [Self.app])
         #expect(keychain.asks == 1)
+    }
+
+    @Test func anEarlierBuildsEditAndRevertOfAMovedCopyStillCountsAsAnEdit() async throws {
+        try await oldBuild.save(address)
+        let store = store()
+        await store.move()
+        var edited = address
+        edited.city = "London"
+        // An earlier build (another device) edits the moved copy and then puts it back.
+        try await oldBuild.save(edited)
+        try await oldBuild.save(address)
+        // A copy dated after the moved source but before that revert turns up outside.
+        var stale = address
+        stale.city = "Stale"
+        let encoded = try JSONEncoder().encode(stale)
+        keychain.set { state in
+            var old = state.items.first { $0.group == Self.app }!
+            old.group = Self.shared
+            old.data = encoded
+            old.modified = old.modified - 1
+            old.generic = nil
+            state.items.append(old)
+        }
+        await store.move()
+        #expect(try await store.addresses() == [address])
+        #expect(groups(.address) == [Self.app])
+    }
+
+    @Test func aSameDataSaveDuringTheMoveIsNotDeleted() async throws {
+        // The old copy gets a later save with the same bytes (an edit and a revert) between the
+        // listing and its delete: it waits for the next pass.
+        try await oldBuild.save(address)
+        keychain.set { state in
+            state.meanwhile = { name, state in
+                guard name == "add", let at = state.items.firstIndex(where: { $0.group == Self.shared }) else { return }
+                state.clock += 5
+                state.items[at].modified = state.clock
+            }
+        }
+        let store = store()
+        await store.move()
+        keychain.set { $0.meanwhile = nil }
+        #expect(groups(.address) == [Self.app, Self.shared])
+        await store.move()
+        #expect(groups(.address) == [Self.app])
+        #expect(try await store.addresses() == [address])
     }
 
     @Test func withoutATeamItemsGoWhereTheyAlwaysWent() async throws {

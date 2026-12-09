@@ -24,11 +24,18 @@ struct AutoFillMoveMark: Codable, Sendable, Equatable {
     var hash: Data?
     var modified: Double?
     var created: Double
+    /// When the move wrote the copy. A copy changed later than this (by an earlier build, which
+    /// never touches the mark) is an edited copy even when its data matches the hash again.
+    var moved: Double?
 
-    init(data: Data, modified: Date, created: Date) {
+    /// The Keychain's dates are whole seconds, and the move's write lands a moment after `moved`.
+    static let movedSlack: TimeInterval = 2
+
+    init(data: Data, modified: Date, created: Date, moved: Date) {
         hash = Data(SHA256.hash(data: data))
         self.modified = modified.timeIntervalSince1970
         self.created = created.timeIntervalSince1970
+        self.moved = moved.timeIntervalSince1970
     }
 
     init?(_ generic: Data?) {
@@ -43,12 +50,20 @@ struct AutoFillMoveMark: Codable, Sendable, Equatable {
         var mark = self
         mark.hash = nil
         mark.modified = nil
+        mark.moved = nil
         return mark
     }
 
     func matches(_ data: Data?) -> Bool {
         guard let hash, let data else { return false }
         return Data(SHA256.hash(data: data)) == hash
+    }
+
+    /// Whether `row` is still the copy the move wrote: its data hashes to the mark and nothing
+    /// changed it after the move.
+    func untouched(_ row: AutoFillKeychainRow) -> Bool {
+        guard matches(row.data), let moved else { return false }
+        return row.modified.timeIntervalSince1970 <= moved + Self.movedSlack
     }
 }
 
@@ -95,7 +110,8 @@ struct AutoFillKeychainRow: Sendable, Equatable {
     /// - Among the others, the one changed last.
     /// - Same data: the app's copy.
     /// - Otherwise the one changed last. A moved copy nobody edited since (its data matches its
-    ///   mark) counts as changed when its source was, not at the move: an edit an earlier build
+    ///   mark and nothing changed it after the move) counts as changed when its source was, not at
+    ///   the move: an edit an earlier build
     ///   made before the move that reaches this phone after it still wins, and an older copy
     ///   left behind never does. Dates are whole seconds; a tie with a moved copy goes to the
     ///   other copy (an edit in the same second as the copy that was moved), any other tie to
@@ -105,7 +121,7 @@ struct AutoFillKeychainRow: Sendable, Equatable {
         let other = others.max { $0.modified < $1.modified }
         guard let mine else { return other }
         guard let other, let theirs = other.data, let ours = mine.data, theirs != ours else { return mine }
-        if let mark = mine.mark, mark.matches(ours) {
+        if let mark = mine.mark, mark.untouched(mine) {
             let moved = mark.modified.map { Date(timeIntervalSince1970: $0) } ?? .distantPast
             return other.modified >= moved ? other : mine
         }

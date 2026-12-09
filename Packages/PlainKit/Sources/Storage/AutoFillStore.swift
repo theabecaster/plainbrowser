@@ -199,6 +199,8 @@ public final class KeychainAutoFillStore: AutoFillStoring {
     /// The accounts the move may touch; nil for all. The probe's store moves only its own items.
     private let moveScope: Set<String>?
     private let passcode: @Sendable () -> Bool
+    /// The time a move writes into its mark (the Keychain's own clock, for tests).
+    private let clock: @Sendable () -> Date
     private let moves = Mutex(MoveState())
 
     /// Where this launch's move stands.
@@ -222,9 +224,10 @@ public final class KeychainAutoFillStore: AutoFillStoring {
 
     init(
         asks: Bool, keychain: any AutoFillKeychain = SystemKeychain(), appGroup: String? = KeychainAutoFillStore.appGroup(),
-        moveScope: Set<String>? = nil,
+        moveScope: Set<String>? = nil, clock: @escaping @Sendable () -> Date = { Date() },
         hasPasscode: @escaping @Sendable () -> Bool = { LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) }
     ) {
+        self.clock = clock
         self.asks = asks
         self.keychain = keychain
         self.appGroup = appGroup
@@ -323,14 +326,11 @@ public final class KeychainAutoFillStore: AutoFillStoring {
         // it still holds this, so an edit iCloud Keychain brings meanwhile is compared, not lost.
         var outside: [AutoFillKeychainRow] = []
         if let appGroup {
-            do {
-                let copies = try rows(item, account: account, data: true)
-                outside = copies.filter { $0.group != nil && $0.group != appGroup }
-                // A save here is an edit: the move mark keeps only the first-saved date.
-                if let mark = copies.first(where: { $0.group == appGroup })?.mark { attributes[kSecAttrGeneric] = mark.edited.encoded }
-            } catch {
-                moveSoon()
-            }
+            // Unlisted, the save fails: it could neither clear the move mark nor know what to delete.
+            let copies = try rows(item, account: account, data: true)
+            outside = copies.filter { $0.group != nil && $0.group != appGroup }
+            // A save here is an edit: the move mark keeps only the first-saved date.
+            if let mark = copies.first(where: { $0.group == appGroup })?.mark { attributes[kSecAttrGeneric] = mark.edited.encoded }
         }
         var status = keychain.update(item.query(account: account, group: appGroup), attributes)
         if status == errSecItemNotFound {
@@ -505,12 +505,15 @@ public final class KeychainAutoFillStore: AutoFillStoring {
 
     /// A copy was seen outside the app's group, or a write could not remove one: move again right
     /// after the current call.
+    /// Not deduplicated against a later pass already scheduled (a locked phone's wait can be
+    /// minutes); a pass with nothing to do costs one listing per kind.
     private func moveSoon() {
         let tries = moves.withLock { state in
             state.done = false
             return state.failed
         }
-        if tries < FixedChoices.autoFillMoveTries { moveLater(after: .zero) }
+        guard appGroup != nil, tries < FixedChoices.autoFillMoveTries else { return }
+        queue.async { [weak self] in self?.moveIfNeeded() }
     }
 
     /// On the store's queue, before an AutoFill call and when one is scheduled, until a pass
@@ -565,7 +568,8 @@ public final class KeychainAutoFillStore: AutoFillStoring {
         guard let appGroup else { return .done }
         var result = MoveResult.done
         func fail(_ site: StaticString, _ status: OSStatus) {
-            Self.note(site, status)
+            // errSecDuplicateItem here means "changed since the listing", not a fault.
+            if status != errSecDuplicateItem { Self.note(site, status) }
             if status == errSecInteractionNotAllowed {
                 result = .locked
             } else if result == .done {
@@ -625,7 +629,7 @@ public final class KeychainAutoFillStore: AutoFillStoring {
     ) -> OSStatus {
         guard let appGroup else { return errSecSuccess }
         let accessible = winner.accessible ?? item.accessible as String
-        let mark = AutoFillMoveMark(data: data, modified: winner.modified, created: firstSaved).encoded
+        let mark = AutoFillMoveMark(data: data, modified: winner.modified, created: firstSaved, moved: clock()).encoded
         if let mine {
             let now: AutoFillKeychainRow?
             do {
@@ -633,7 +637,10 @@ public final class KeychainAutoFillStore: AutoFillStoring {
             } catch {
                 return Self.status(error)
             }
-            guard now?.data == mine.data else { return errSecDuplicateItem }
+            // Changed since the listing (new data, or a save of the same data): the next pass.
+            guard let now, now.data == mine.data, now.modified == mine.modified, now.generic == mine.generic else {
+                return errSecDuplicateItem
+            }
             return keychain.update(
                 item.query(account: mine.account, group: appGroup),
                 [kSecValueData: data, kSecAttrAccessible: accessible, kSecAttrGeneric: mark]
@@ -659,7 +666,7 @@ public final class KeychainAutoFillStore: AutoFillStoring {
         }
         guard let current = now.first else { return errSecItemNotFound }
         // Changed since the listing: the next pass compares it again.
-        guard current.data == old.data else { return errSecDuplicateItem }
+        guard current.data == old.data, current.modified == old.modified else { return errSecDuplicateItem }
         return keychain.delete(item.query(account: old.account, group: group))
     }
 

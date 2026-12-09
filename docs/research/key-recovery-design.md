@@ -26,6 +26,82 @@ Apple Account differs from the phone that made the account. Messages said it was
 up on this phone", looked stuck for a minute, and the way out was buried. Step 1 fixed the worst
 of it; this spec designs the whole journey around it.
 
+### Decided on this design (owner, 2026-12-09, second ruling)
+
+1. **Use Another Device shows only when a scan can work** (`can_join` = `ready`, or `update`
+   with the line to update the other device); otherwise Start Fresh is the main button.
+2. **One short email to the account's address on every Start Fresh**: text only, no link that
+   asks for a sign-in, only when the account has an email address, counted against the email
+   budget. Text in §0.2.
+3. **Read Receipts keep the normal default after Start Fresh.** The "Off after Start Fresh" item
+   is withdrawn (§5 and §8.1 below are superseded on this point).
+4. **1.0 waits for all pending work, tested on TestFlight.** The scan is no longer "after 1.0":
+   the whole journey is built now, on branch `new-device-journey` (server step 1b, the scan,
+   the polish items).
+5. **Strings are cut** (design lead): each screen one short title and at most one short
+   sentence. §0.1 is the set to build; where it differs from the sketches below, §0.1 wins.
+
+### 0.1 Every string, tightened (build these)
+
+| Screen | Title | Line (at most one) | Buttons |
+|---|---|---|---|
+| Card, setting up | Setting up Messages | — | — |
+| Card, looking | Looking for your messages | They arrive on their own with iCloud Keychain. | Use Another Device (when a scan can work), Start Fresh |
+| Card, offline | (the state's title) | You're offline. | (dimmed) |
+| Card, server unreachable | (the state's title) | Can't reach Plain. | (dimmed) |
+| Card, too many devices | Messages is on too many devices | Sign out on one you don't use. | Try Again, Start Fresh |
+| Card, Start Fresh refused by the daily limit | (the state's title) | Too many tries. Try again tomorrow. | (as before) |
+| Messages list row, not ready | the card's title | — | opens the card |
+| New device, the code | Scan This Code | On your other device, open Messages and tap Scan Code. | Cancel |
+| New device, the code, no device can scan yet | Scan This Code | Update Plain on your other device, then tap Scan Code there. | Cancel |
+| New device, after the scan | Bringing your messages | — | — |
+| New device, the scan did not work | Scan This Code | That didn't work. Scan again. | Cancel |
+| New device, too many codes | Scan This Code | Too many codes. Try again later. | Cancel |
+| Old device, the row while a code is live | Scan Code for New iPhone (iPad) | — | opens the scanner |
+| Old device, after the scan | Let another iPhone in? | Allow only if you're holding it. | Allow, Cancel |
+| Old device, sending | Sending to your iPhone | — | — |
+| Old device, done | Your iPhone is set up. | — | — |
+| Old device, not finished | Your iPhone couldn't finish. | — | OK |
+| Old device, refusals (one each, with OK) | This code is for another account. / This code has expired. / This code was already used. / Messages is on too many devices. / Finish setting up Messages here first. / Sign in to Messages first. / You're offline. / Couldn't send. Try again. | — | OK |
+| Start Fresh confirmation | Start fresh on this iPhone? | Earlier messages stay on your other devices, which are signed out. Friends see a new key. | Start Fresh (destructive), Cancel |
+| The device that was signed out | Messages started fresh on another device. | — | Sign In Again |
+| Empty chat after Start Fresh | — | Earlier messages aren't on this iPhone. | — |
+| Sign Out on a device let in by a scan | Sign out of Messages? | Messages and the key on this iPhone are deleted. | Sign Out (destructive), Cancel |
+| Share sheet, not ready | — | Finish setting up Messages in Plain. | — |
+| Site Comments, not ready | — | — | Finish Setting Up to Comment (as built) |
+
+"iPhone" is "iPad" on an iPad (and in the old device's lines, the new device's kind from its
+code). What the cuts drop, and why it is still honest:
+
+- **The Allow prompt no longer shows when and how the new device signed in.** The defense was
+  never that line: it is that the code must be in front of the person's own camera, scanned
+  inside Plain, and Allow is behind Face ID. "Allow only if you're holding it" carries that.
+  The server still binds the code to its sign-in (`commit`), and `GET /v1/account/joins/{id}`
+  no longer needs `method` or `signed_in_at`.
+- **The Start Fresh confirmation no longer names settings and verified marks.** It names the two
+  things a person would be surprised by (earlier messages are not here; the other devices are
+  signed out) and what friends see. Settings and verified marks are listed in this doc's §5 and
+  the decision entry.
+- **"They arrive on their own with iCloud Keychain."** implies the same Apple Account (iCloud
+  Keychain only reaches it). A person on another Apple Account sees Use Another Device as the
+  main way in when a scan can work.
+
+### 0.2 The Start Fresh email (for the lead)
+
+Sent only when the account has an email address; counted against the daily send budget; a send
+failure never fails the Start Fresh. Text only (plus the same paper-and-ink HTML dress as the
+code email, with no button and no link):
+
+- Subject: **Messages started fresh on a new device**
+- Body:
+
+  > Messages for @abe started fresh on a new device on December 9, 2026 at 14:05 UTC. Your other
+  > devices were signed out of Messages.
+  >
+  > If this wasn't you, secure this email account first, then open Plain and sign in again.
+  >
+  > Plain · plainbrowser.com
+
 ### Why the rejected options are out
 
 - **Sign-in alone, or a key the server holds:** a sign-in proves who you are to the server, and

@@ -577,8 +577,7 @@ END;
   as a friend's photo; the file is `avatar-<SHA-256 hex>.jpg`), `photo_pending_id` the one on its
   way, `photo_seq` the order of the newest word about the photo (a change's `seq`, a repeat's
   `min(of, seq)`; a word below it changes nothing, and one at it only brings a ref; 0: no word,
-  and after the chat was deleted), `photo_asked` the times this device asked the group for a
-  photo it misses (0 again when a picture lands), `photo_fresh_until` until when the server
+  and after the chat was deleted), `photo_fresh_until` until when the server
   holds a copy as far as this device heard, `photo_hash` the picture that word named (NULL:
   none), `photo_by` the contact who changed it (NULL when only a repeat said so), and
   `photo_repeat` 1 while this device owes the group the photo again and could not send it. A

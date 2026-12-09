@@ -35,30 +35,13 @@ then. Read this before every Messages release; remove an entry only when its fix
   member had just changed (its own name stands as the newest on every phone).
 - **Group photo still on its way:** after 20 s Info says "The photo changes once it's sent." and
   frees the menu, so a second change can be queued behind the first.
-- **Group photos past 30 days with nobody around:** a phone that misses the picture after the
-  server deleted its last copy shows it once any member who holds it is online (it asks, they
-  send it again). A group whose only other member is that phone loses the photo. Closing it
-  means keeping group photos in the account's own sealed data.
-- **Group photo and name, left open by the last review (2026-12-09):** (a) a word that won at an
-  order only through a false `of` is not in the history log, so a restored phone can show the
-  honest word of that order until a repeat comes; (b) a friend's new phone gets a group's name
-  only from an admin (as before this lane) or its own account's phones, there is no ask for
-  the name; (c) an add that waited for its actor's key (a held commit) sends no photo or name
-  when it is applied: the people added ask; (d) Info keeps "The photo changes once it's sent."
-  after the photo landed, until Info is opened again.
-- **Group photo, minors left by the lead's narrowed review (2026-12-09):** a ref's `expires_at`
-  is not bounded from below, so a member can make phones upload fresh copies early; each photo
-  word starts its own fetch task with no cap; a change still on its way when the chat is
-  deleted can leave its picture's file for up to a minute (the sweep's grace); the App Group
-  copy made for a photo that stopped being wanted mid-fetch is covered by code, not by a test.
-- **A group this account was removed from shows no photo** (it showed the last one until
-  2026-12-09): the phone drops the photo with its key when it learns it is out.
-- **A deleted group that comes back has no name until it is told:** the name leaves the disk
-  with the chat; the phone asks, and up to three members answer with the name and the photo.
-  With all of them offline it shows the members' names meanwhile.
-- **A group with no photo is asked about 3 times by each phone:** a phone can't tell "no photo
-  yet" from "I missed it", so each phone asks such a group up to 3 times, ever (after a history
-  read or a connect check), and nobody answers. Small, once.
+- **No group photo or name for up to about three weeks after a restore:** nothing asks for
+  them (asks were removed, lead 2026-12-09). A phone whose stored ref was gone when it came
+  (a restore after the server deleted the copy, a deleted chat that came back) shows no photo,
+  and a group name it only ever had from a repeat is not in its history log, until someone
+  changes them, adds a member from a phone that holds them, or a member's phone sends its
+  fresh copy of the photo (each phone on a day between the 16th and the 23rd after the last
+  upload). The account's own other phone sends both at once when it is online.
 - **A removed member's change is refused by the membership check, tested at the core only:** the
   engine harness's server refuses a removed member's post before any member sees it, so no
   engine test injects a signed photo or name from a removed member at a later `seq`

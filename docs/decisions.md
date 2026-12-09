@@ -13458,7 +13458,7 @@ it, along with the name."
   and a `control` envelope, as for a friend's photo; it learns neither the picture nor the name.
 - **Convergence: one order for every word, the name and the photo each on its own.** A change
   is ordered at its envelope's `seq`. A word said again (a repeat: to someone added, to a phone
-  that asked, when a fresh copy goes up) names the change it repeats in `of` and is ordered at
+  the account's own new phone, when a fresh copy goes up) names the change it repeats in `of` and is ordered at
   `min(of, seq)`. A phone takes a word above the order it holds and drops one below; at the same
   order only a fresh ref for the same picture is news. So any two phones that get the same words
   end the same, whatever order the queue and the history log bring them, and a name or a photo
@@ -13479,7 +13479,7 @@ it, along with the name."
   photo last, when the add comes back in their queue (not when it was made: every change before
   the add is applied by then, so a photo replaced just before is never sent to the people
   added; if the picture is still coming, the send is owed and goes when it lands); a few
-  members, to a phone that asks; the account's other phones, to its new one. Under the ref
+  the account's other phones, to its new one. Under the ref
   the phone holds while the server keeps it 7 more days (`messagesProfilePhotoMargin`), else a
   fresh upload of its own copy.
 - **A fresh copy before the server's goes: one phone, not thirty.** Each phone has a day of its
@@ -13492,7 +13492,8 @@ it, along with the name."
 - **A new phone, a reinstall, a second phone.** The account's history log holds the changes
   (not repeats or asks: they change nothing, and a spammer could have filled the log with
   them). A new phone replays them and fetches the photo while the server has the copy; else it
-  asks (below). The account's other phones also send it to the new one.
+  waits for the next change or fresh copy (below). The account's other phones also send it to
+  the new one.
 - **One quiet line.** "Ana changed the group photo." / "Ana removed the group photo." (and
   "You …"), a `system` row at the change's `seq`, never unread and never the list's preview, by
   the rename line's rule: the same photo again (a repeat) is no line. Several changes in a row
@@ -13524,16 +13525,17 @@ it, along with the name."
   phone whose rename the server refused. Nothing of a change that did not go stays on the
   phone: the picture's file is written only once the change is queued, and removed if the
   server refuses it.
-- **A phone that misses it asks, and a few answer, to it alone.** A phone that has no word about
-  a group's photo (it ran a build from before group photos), or holds a word whose picture it
-  could not get, sends `want_photo`: after a history read, at a connect check, at Accept, when
-  a deleted group comes back; at most 3 times until a picture lands (`messagesGroupPhotoAsks`).
-  Three of the other members answer (`messagesGroupPhotoAnswerers`), chosen by a hash of the
-  ask's `seq` and each account, so every phone picks the same three without a word. Each
-  answers the asker's phones only, at most once an hour for that asker
-  (`messagesGroupPhotoAnswerEvery`); an ask inside the hour is dropped. Before, every admin
-  answered to the whole group: one ask in a group of 32 admins was about a thousand envelopes
-  (final review, Codex 4, Neon 7).
+- **Nothing asks for the photo (lead, 2026-12-09, second narrowed review).** A build of one day
+  let a phone that missed the picture ask the group (`want_photo`), with a few members
+  answering. Every review round found a way to turn that into traffic (the budget started
+  again by alternating photos, answers sent in bursts, timers), so it is gone: the body is
+  still read, so that it is not `malformed`, and ignored. A phone gets the photo from the
+  change itself; from the phone that added it (photo and name, when the add comes back in the
+  queue); from the account's history log on a restore, while the server holds the copy; from
+  the account's other phones when one is new; and from the fresh copy a member's phone sends
+  the whole group between the 16th and the 23rd day. **Accepted limit:** a phone whose stored
+  ref was gone (a restore after the server deleted the copy, a deleted chat that came back)
+  can show no group photo, and no name, for up to about three weeks if nobody changes them.
 - **A ref can't wedge a phone.** No ref is believed past 31 days (`messagesGroupPhotoRefLife`).
   A ref the server refuses (403, 404, gone) is marked failed. Any later ref for the same
   picture takes the place of one that failed or is still on its way (final review, Neon 3).
@@ -13542,11 +13544,12 @@ it, along with the name."
   runs with each of them); a deleted chat takes no photo; the same on the account's other
   phones. The photo changes' records in the history log are forgotten with the chat's
   messages: their lines now name the device that sent them, which forgetting goes by (final
-  review, Neon 9). A group that comes back asks for its photo.
+  review, Neon 9). A group that comes back has no photo until the next change or fresh copy.
 - **Only its own upload is taken from its own file.** The phone that set a photo keeps the
   picture under its name and does not download its own upload when the change comes back: only
   for that upload id and that picture together. Any other ref is downloaded and opened.
-- **The last review round (one Codex, one Neon, on the new rules).** Fixed: (1) someone removed
+- **The last review round (one Codex, one Neon, on the new rules).** (Its points about asks are
+  history: asks were removed afterwards, see "Nothing asks for the photo".) Fixed: (1) someone removed
   gets no answer to an ask, made just before or already queued: the answer is checked against
   the members when it is made and again when it is sealed (it carried the photo's key). (2)
   The name has the photo's tie rule: at the same order the greater name stands, so a false
@@ -13561,7 +13564,8 @@ it, along with the name."
   message (a photo change read from the log sat above it). (8) The extensions' snapshot is
   written again when a name or a photo changes, so a photo that left does not stay in the App
   Group. Not fixed, see `messages-followups.md`.
-- **The lead's narrowed review (2026-12-09, ship-stopping classes only).** No way was found for
+- **The lead's narrowed review (2026-12-09, ship-stopping classes only).** (Its point 3 and the
+  asking in point 4 are history: asks were removed afterwards.) No way was found for
   a non-member to read or forge. Fixed: (1) **People's and groups' photos never share a key.**
   A group's id is chosen by whoever creates it, and the one map every avatar reads was keyed by
   account id for people and by conversation id for groups: a group made with a friend's
@@ -13584,6 +13588,13 @@ it, along with the name."
   once the store says it is still wanted. A deleted group that comes back asks, and the answer
   now brings its name with its photo. A group this account was removed from shows no photo
   (it showed the last one before).
+- **One place for what a group leaves when the account is out of it.** `saveChain` is where
+  every path learns that this account is no longer a member (the queue, a commit that waited
+  for its actor's key, a filled gap, this phone's own leave): there, with the state, the photo's
+  row and key go, the name, the lines that say them, and their records in the history log;
+  the file and the App Group copy at the sweep right after. A photo's fetch stores its picture
+  only for an active chat whose word still names it, and however it ends the App Group is made
+  to hold exactly what the store names (forced: the snapshot's inputs may not have changed).
 - **A refused change says so at once.** The outbox drops a refused control and tells the change
   that waits, which is registered before its row can go out, so Info says "Couldn't change the
   photo." and never "still on its way" (final review, Neon 8).

@@ -163,7 +163,7 @@ struct NewDeviceJoinTests {
         let account = try #require(ID16(uuidString: await new.accountID))
         #expect(await new.engine.holdsJoinedKey())
         await new.engine.signOut()
-        #expect(try new.secrets.localAccountKey(account) == nil)
+        try await eventually("the joined key forgotten") { (try? new.secrets.read(.localAccountKey(account))) == nil }
     }
 
     /// The key a Start Fresh replaced comes back late through iCloud Keychain (J12): the phone that

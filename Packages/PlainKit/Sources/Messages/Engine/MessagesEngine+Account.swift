@@ -422,7 +422,8 @@ extension MessagesEngine {
                       let hash = session.joinCheckpointHash.flatMap(Hex.decode).flatMap(Bytes32.init)
                 else { throw MessagesError.server(code: "join_checkpoint") }
                 try await verifyJoinCheckpoint(
-                    account: account, key: local.key.publicKey, checkpoint: .init(version: version, listHash: hash), token: token
+                    account: account, key: local.key.publicKey, checkpoint: .init(version: version, listHash: hash), token: token,
+                    head: serverHead
                 )
                 try stillCurrent(epoch, token)
             }
@@ -1371,6 +1372,7 @@ extension MessagesEngine {
             saveLeftovers(nil, id: id)
             try? savePendingSignOutIDs(pendingSignOutIDs().filter { $0 != id })
         }
+        forgetLocalKeyAfterSignOut()
     }
 
     /// Removes this device from the account's list before signing out, when it can: it holds the
@@ -1470,8 +1472,14 @@ extension MessagesEngine {
             if let account {
                 try? config.secrets.delete(.pendingAccountKey(account))
                 // This device's own copy goes with it (a key a scan brought leaves a borrowed
-                // phone with nothing; a key made here stays in iCloud Keychain), §7.3.
-                try? config.secrets.deleteLocalAccountKey(account)
+                // phone with nothing; a key made here stays in iCloud Keychain), §7.3. While a
+                // sign-out still has to reach the server (its leftovers are sealed under this key,
+                // and its removal from the list is signed with it), it stays until that is done.
+                if pendingSignOutIDs().isEmpty {
+                    try? config.secrets.deleteLocalAccountKey(account)
+                } else {
+                    keepLocalKeyUntilSignedOut(account)
+                }
             }
         }
         joins.task?.cancel()

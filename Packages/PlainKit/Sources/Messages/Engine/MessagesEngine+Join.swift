@@ -136,6 +136,7 @@ extension MessagesEngine {
                         setJoinCode(.code(text: newest.code.text, generation: joins.generation, didFail: failed))
                     }
                 } catch {
+                    guard joinCurrent(run, epoch) else { return }
                     switch error {
                     case .transport: setJoinCode(.offline)
                     case .http(_, "rate_limited", _, let retry):
@@ -166,6 +167,7 @@ extension MessagesEngine {
                     setJoinCode(.code(text: newest.code.text, generation: joins.generation, didFail: failed))
                 }
             } catch {
+                guard joinCurrent(run, epoch) else { return }
                 if case .transport = error { setJoinCode(.offline) }
             }
             await config.sleep(FixedChoices.messagesJoinPoll)
@@ -272,11 +274,20 @@ extension MessagesEngine {
 
     /// The seed must sign the server's head list, and that head must be the checkpoint the old
     /// device sealed or a list chained after it (a server replaying an older list is refused).
-    func verifyJoinCheckpoint(account: ID16, key: Bytes32, checkpoint: DeviceJoin.Checkpoint, token: String) async throws {
-        let current: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
-        guard let head = try current.list?.parsed(), head.isSignedByOwnKey, head.list.accountKey == key else {
-            throw JoinRefusal.failed
+    /// `given`: the head the caller will sign after (enrollment's own), checked rather than
+    /// another fetch, so the list it builds on is the one that was checked.
+    func verifyJoinCheckpoint(
+        account: ID16, key: Bytes32, checkpoint: DeviceJoin.Checkpoint, token: String, head given: SignedDeviceList? = nil
+    ) async throws {
+        let head: SignedDeviceList
+        if let given {
+            head = given
+        } else {
+            let current: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
+            guard let fetched = try current.list?.parsed() else { throw JoinRefusal.failed }
+            head = fetched
         }
+        guard head.isSignedByOwnKey, head.list.accountKey == key else { throw JoinRefusal.failed }
         if head.list.version == checkpoint.version {
             guard head.listHash == checkpoint.listHash else { throw JoinRefusal.failed }
             return
@@ -436,6 +447,30 @@ extension MessagesEngine {
     }
 
     // MARK: This device's own copy of the key (key-recovery-design §7.3)
+
+    private var forgetLocalKeyURL: URL? { config.directory?.appending(path: "forget-local-key") }
+
+    /// Sign Out with a sign-out still to reach the server: the device's own copy of the key goes
+    /// once it has (it seals the leftovers and signs the removal). Kept in a file, so a quit in
+    /// between still forgets it.
+    func keepLocalKeyUntilSignedOut(_ account: ID16) {
+        guard let url = forgetLocalKeyURL else {
+            try? config.secrets.deleteLocalAccountKey(account)
+            return
+        }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data(account.hex.utf8).write(to: url, options: .atomic)
+    }
+
+    /// Every pending sign-out reached the server: the copy kept for it goes. Signed in again to the
+    /// same account meanwhile, it stays (the session uses it again).
+    func forgetLocalKeyAfterSignOut() {
+        guard pendingSignOutIDs().isEmpty, let url = forgetLocalKeyURL, let data = try? Data(contentsOf: url),
+              let hex = String(data: data, encoding: .utf8), let raw = Hex.decode(hex), let account = ID16(raw)
+        else { return }
+        if session?.accountID != account.uuidString { try? config.secrets.deleteLocalAccountKey(account) }
+        try? FileManager.default.removeItem(at: url)
+    }
 
     /// True when this device holds the key a scan brought (Sign Out asks first: it forgets it).
     func holdsJoinedKey() -> Bool {

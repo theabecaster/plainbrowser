@@ -48,7 +48,9 @@ final class InMemoryPasswordKeychain: PasswordKeychain, @unchecked Sendable {
     }
 
     private let lock = NSLock()
-    private var items: [String: Item] = [:]
+    /// By the account's bytes, as the Keychain compares them: Swift's own string equality would
+    /// call a composed and a decomposed "é" one account.
+    private var items: [Data: Item] = [:]
     private let now: @Sendable () -> Date
     /// The next call fails with this status, once: a test's stand-in for a Keychain error.
     private var nextFailure: Int32?
@@ -68,11 +70,11 @@ final class InMemoryPasswordKeychain: PasswordKeychain, @unchecked Sendable {
 
     /// Puts an item in as another device or another build would have: any account, any bytes.
     func plant(account: String, value: Data) {
-        lock.withLock { items[account] = Item(value: value, createdAt: now(), modifiedAt: now()) }
+        lock.withLock { items[Data(account.utf8)] = Item(value: value, createdAt: now(), modifiedAt: now()) }
     }
 
     func rawValue(account: String) -> Data? {
-        lock.withLock { items[account]?.value }
+        lock.withLock { items[Data(account.utf8)]?.value }
     }
 
     private func checkFailure() throws(PasswordKeychainError) {
@@ -86,7 +88,7 @@ final class InMemoryPasswordKeychain: PasswordKeychain, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         try checkFailure()
-        return items.map { PasswordKeychainRow(account: $0.key, createdAt: $0.value.createdAt, modifiedAt: $0.value.modifiedAt) }
+        return items.map { PasswordKeychainRow(account: String(decoding: $0.key, as: UTF8.self), createdAt: $0.value.createdAt, modifiedAt: $0.value.modifiedAt) }
     }
 
     func value(account: String) throws(PasswordKeychainError) -> Data? {
@@ -94,44 +96,44 @@ final class InMemoryPasswordKeychain: PasswordKeychain, @unchecked Sendable {
         defer { lock.unlock() }
         try checkFailure()
         readAccounts.append(account)
-        return items[account]?.value
+        return items[Data(account.utf8)]?.value
     }
 
     func add(account: String, value: Data) throws(PasswordKeychainError) {
         lock.lock()
         defer { lock.unlock() }
         try checkFailure()
-        guard items[account] == nil else { throw .duplicate }
+        guard items[Data(account.utf8)] == nil else { throw .duplicate }
         let date = now()
-        items[account] = Item(value: value, createdAt: date, modifiedAt: date)
+        items[Data(account.utf8)] = Item(value: value, createdAt: date, modifiedAt: date)
     }
 
     func replace(account: String, value: Data) throws(PasswordKeychainError) {
         lock.lock()
         defer { lock.unlock() }
         try checkFailure()
-        guard var item = items[account] else { throw .notFound }
+        guard var item = items[Data(account.utf8)] else { throw .notFound }
         item.value = value
         item.modifiedAt = now()
-        items[account] = item
+        items[Data(account.utf8)] = item
     }
 
     func rename(account: String, to renamed: String) throws(PasswordKeychainError) {
         lock.lock()
         defer { lock.unlock() }
         try checkFailure()
-        guard var item = items[account] else { throw .notFound }
-        guard items[renamed] == nil else { throw .duplicate }
+        guard var item = items[Data(account.utf8)] else { throw .notFound }
+        guard items[Data(renamed.utf8)] == nil else { throw .duplicate }
         item.modifiedAt = now()
-        items[account] = nil
-        items[renamed] = item
+        items[Data(account.utf8)] = nil
+        items[Data(renamed.utf8)] = item
     }
 
     @discardableResult func delete(account: String) throws(PasswordKeychainError) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         try checkFailure()
-        return items.removeValue(forKey: account) != nil
+        return items.removeValue(forKey: Data(account.utf8)) != nil
     }
 }
 

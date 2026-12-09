@@ -101,12 +101,15 @@ struct LoginIDTests {
         #expect(LoginID(site: site, username: "Ada") != LoginID(site: site, username: "ada"))
     }
 
-    @Test func theSameNameTypedTwoWaysIsOneLogin() throws {
-        // "é" as one scalar and as "e" plus a combining accent.
+    @Test func aUsernameIsKeptScalarForScalar() throws {
+        // "é" as one scalar and as "e" plus a combining accent: two logins. What is filled must
+        // be what the site was given, and a site may tell the two apart.
         let composed = try #require(LoginID(site: site, username: "ren\u{E9}e"))
         let decomposed = try #require(LoginID(site: site, username: "rene\u{301}e"))
-        #expect(composed == decomposed)
-        #expect(composed.account == decomposed.account)
+        #expect(composed != decomposed)
+        #expect(Set([composed, decomposed]).count == 2)
+        #expect(!composed.account.unicodeScalars.elementsEqual(decomposed.account.unicodeScalars))
+        #expect(Array(LoginID(account: decomposed.account)!.username.unicodeScalars) == Array("rene\u{301}e".unicodeScalars))
     }
 
     @Test func aControlCharacterIsNoUsername() {

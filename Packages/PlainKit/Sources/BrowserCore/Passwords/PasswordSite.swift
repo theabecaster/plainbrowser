@@ -43,7 +43,7 @@ public struct PasswordSite: Hashable, Sendable {
 
     /// The site a stored key names, or nil when it is not exactly a key this type makes.
     public init?(key: String) {
-        guard let url = URL(string: key), let site = PasswordSite(url: url), site.key == key else { return nil }
+        guard let url = URL(string: key), let site = PasswordSite(url: url), site.key.utf8.elementsEqual(key.utf8) else { return nil }
         self = site
     }
 

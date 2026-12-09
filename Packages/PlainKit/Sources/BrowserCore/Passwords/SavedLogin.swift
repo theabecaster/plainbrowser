@@ -4,15 +4,16 @@ import Foundation
 /// is the same login (docs/research/passwords-design.md, "Where a password lives").
 public struct LoginID: Hashable, Sendable {
     public let site: PasswordSite
-    /// As typed, without the spaces around it, in Unicode's composed form (NFC) so the same
-    /// name typed on two keyboards is one login. Case is kept: some sites tell `Ada` from `ada`.
-    /// Empty for a site that asks for a password alone.
+    /// As typed, without the spaces around it (a keyboard adds one after an address, and no
+    /// site means it), and otherwise scalar for scalar: no case folding and no Unicode
+    /// normalization, because what is filled must be what the site was given when the login
+    /// was made. Empty for a site that asks for a password alone.
     public let username: String
 
     /// Nil when the username can't be kept: longer than `FixedChoices.passwordsUsernameMaxBytes`,
     /// or with a control character in it (a line break, a tab, the separator the store uses).
     public init?(site: PasswordSite, username: String) {
-        let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
+        let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.utf8.count <= FixedChoices.passwordsUsernameMaxBytes else { return nil }
         guard !trimmed.unicodeScalars.contains(where: Self.isControl) else { return nil }
         self.site = site
@@ -23,13 +24,25 @@ public struct LoginID: Hashable, Sendable {
     /// character in it and neither has the username, so the first U+001F is the only one.
     public var account: String { site.key + Self.separator + username }
 
+    /// Two logins are the same when their accounts are the same scalars. Swift's own string
+    /// equality would call a composed and a decomposed "é" equal; the Keychain does not, and a
+    /// site may not.
+    public static func == (left: LoginID, right: LoginID) -> Bool {
+        left.site == right.site && left.username.unicodeScalars.elementsEqual(right.username.unicodeScalars)
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(site)
+        for scalar in username.unicodeScalars { hasher.combine(scalar.value) }
+    }
+
     /// The login an account names, or nil for anything this type did not write.
     public init?(account: String) {
         guard let cut = account.range(of: Self.separator) else { return nil }
         guard let site = PasswordSite(key: String(account[..<cut.lowerBound])) else { return nil }
-        guard let id = LoginID(site: site, username: String(account[cut.upperBound...])), id.account == account else {
-            return nil
-        }
+        guard let id = LoginID(site: site, username: String(account[cut.upperBound...])),
+              id.account.unicodeScalars.elementsEqual(account.unicodeScalars)
+        else { return nil }
         self = id
     }
 

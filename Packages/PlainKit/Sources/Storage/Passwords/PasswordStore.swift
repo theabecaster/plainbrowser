@@ -302,6 +302,9 @@ public final class PasswordStore: Sendable {
             try requirePasscode()
             guard let renamed = LoginID(site: id.site, username: username) else { throw .invalid }
             guard renamed != id else { return id }
+            // Only a login this build can read is renamed (`.newerFormat`, `.damaged` otherwise):
+            // a newer Plain may keep more in the item than this build knows to carry along.
+            guard try value(of: id) != nil else { throw .notFound }
             try keychainCall { () throws(PasswordKeychainError) in try keychain.rename(account: id.account, to: renamed.account) }
             return renamed
         }

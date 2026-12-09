@@ -126,6 +126,18 @@ struct PasswordStoreTests {
         #expect(try await store.password(for: ada, using: unlock) == SecretText("hunter2"))
     }
 
+    @Test func usernamesThatDifferInAnyScalarAreDifferentLogins() async throws {
+        let composed = LoginID(site: site, username: "ren\u{E9}e")!
+        let decomposed = LoginID(site: site, username: "rene\u{301}e")!
+        try await store.add(composed, password: SecretText("one"))
+        try await store.add(decomposed, password: SecretText("two"))
+        try await store.add(LoginID(site: site, username: "Ada")!, password: SecretText("three"))
+        try await store.add(LoginID(site: site, username: "ada")!, password: SecretText("four"))
+        #expect(try await store.logins(for: site).count == 4)
+        let unlock = try await store.unlock(.fill(decomposed), reason: "test")
+        #expect(try await store.password(for: decomposed, using: unlock) == SecretText("two"))
+    }
+
     @Test func aPasswordPlainCantKeepIsRefused() async {
         #expect(await failure { try await store.add(ada, password: SecretText("")) } == .invalid)
         let long = SecretText(String(repeating: "x", count: FixedChoices.passwordsPasswordMaxBytes + 1))
@@ -410,7 +422,9 @@ struct PasswordStoreTests {
         let manage = try await store.unlock(.manage, reason: "test")
         #expect(await failure { try await store.password(for: ada, using: manage) } == .newerFormat)
         #expect(await failure { try await store.replacePassword(of: ada, with: SecretText("x"), using: manage) } == .newerFormat)
+        #expect(await failure { try await store.rename(ada, to: "countess", using: manage) } == .newerFormat)
         #expect(keychain.rawValue(account: ada.account) == newer)
+        #expect(try await store.allLogins(using: manage).map(\.id) == [ada])
     }
 
     @Test func aDamagedItemIsNeverWrittenOverBlind() async throws {

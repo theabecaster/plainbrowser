@@ -35,6 +35,11 @@ final class ShellToast: UIView {
         // yet. Use your password." on the narrowest iPhone), never cut in the middle of a word.
         label.numberOfLines = 2
         label.lineBreakMode = .byTruncatingTail
+        // A word that can't fit the line beside the button at the largest text sizes on the
+        // narrowest phones ("blocked" beside Open on an iPhone SE) is drawn a little smaller, as
+        // the pill's site name is, rather than cut.
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.8
         glass.contentView.addSubview(label)
 
         var configuration = UIButton.Configuration.plain()

@@ -406,6 +406,7 @@ extension BrowserViewController {
         }
         if motion == .placed {
             // The zoom has the views (and the bar) where they belong.
+            Self.offsetMessagesSurface(surface.view, by: 0)
             state.surfaceDriver.jump(to: target)
             if let interval = state.surfaceInterval {
                 signposter.endInterval(Signposts.messagesOpen, interval)
@@ -422,7 +423,7 @@ extension BrowserViewController {
             guard let self, let surface else { return }
             // The height is read each frame: a rotation mid-way keeps it on the edge.
             let away = (1 - min(max(progress, 0), 1)) * view.bounds.height
-            surface.view.transform = away == 0 ? .identity : CGAffineTransform(translationX: 0, y: away)
+            Self.offsetMessagesSurface(surface.view, by: away)
             // Under the switcher the bar is the switcher's to place (it came up mid-way).
             if !isShowingGallery { setChromeGalleryProgress(progress) }
         }
@@ -443,7 +444,7 @@ extension BrowserViewController {
             // Reduce Motion: it fades in place, from the opacity it has.
             if surface.view.isHidden { surface.view.alpha = 0 }
             driver.jump(to: target)
-            surface.view.transform = .identity
+            Self.offsetMessagesSurface(surface.view, by: 0)
             if !isShowingGallery { setChromeGalleryProgress(target) }
             surface.view.isHidden = false
             UIView.animate(
@@ -466,8 +467,8 @@ extension BrowserViewController {
     }
 
     /// The surface fills the window on every layout pass, and while it moves: by bounds and
-    /// center, never frame (mid-way it has a transform, and autoresizing is not to be trusted
-    /// under one), so a window that turns mid-way still ends with Messages over all of it.
+    /// center, so a window that turns mid-way still ends with Messages over all of it,
+    /// whatever autoresizing did meanwhile.
     func layoutMessagesSurface() {
         guard let surface = messagesUI.surface?.view, messagesUI.zoom == nil else { return }
         let size = view.bounds.size
@@ -488,6 +489,22 @@ extension BrowserViewController {
         renderMessagesSurface()
     }
 
+    /// Shows the surface `away` points down from its place, on screen only: the view itself
+    /// stays where it rests (no transform), so its safe area, its keyboard and its touches are
+    /// those of the resting surface from the first frame. (Moved by its transform, it was laid
+    /// out off screen with no safe area and kept that at rest: its header sat under the status
+    /// bar, Done out of reach.) One constant animation per frame holds the offset; none at rest.
+    private static func offsetMessagesSurface(_ surface: UIView, by away: CGFloat) {
+        let key = "plain.messagesSurface.offset"
+        guard away != 0 else { return surface.layer.removeAnimation(forKey: key) }
+        let hold = CABasicAnimation(keyPath: "transform.translation.y")
+        hold.fromValue = away
+        hold.toValue = away
+        hold.duration = 3600
+        hold.isRemovedOnCompletion = false
+        surface.layer.add(hold, forKey: key)
+    }
+
     /// The surface's motion ended. Only the newest move's end acts, and on what was last drawn,
     /// never on what its own call asked for.
     private func messagesSurfaceCameToRest(_ generation: Int) {
@@ -498,7 +515,7 @@ extension BrowserViewController {
             state.surfaceInterval = nil
         }
         state.surfaceShield.removeFromSuperview()
-        surface.view.transform = .identity
+        Self.offsetMessagesSurface(surface.view, by: 0)
         surface.view.alpha = 1
         surface.view.isHidden = !state.surfaceTarget
         layoutMessagesSurface()

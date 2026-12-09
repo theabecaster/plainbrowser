@@ -120,8 +120,12 @@ import Testing
         // Messages' own records are not touched.
         try record("0190a0b0-0000-7000-8000-000000000001", #"{"v":1}"#)
 
+        // Kept again since, from the app: the item stays as it is, and takes the old note.
+        let later = try await database.saveForLater(SavedPage(url: URL(string: "https://swift.org/blog")!, title: "Blog"), at: now.addingTimeInterval(60))
         #expect(await ShareSaveImport(inbox: inbox).run(into: database) == 3)
         let list = try await database.readingList()
+        let blog = try #require(list.first { $0.url.absoluteString == "https://swift.org/blog" })
+        #expect(abs(blog.addedAt.timeIntervalSince(later.addedAt)) < 0.001, "the newer save stays where it is")
         #expect(Set(list.map(\.url.absoluteString)) == ["https://example.com/a", "https://example.com/old", "https://swift.org/blog"])
         #expect(list.first { $0.url.absoluteString == "https://example.com/a" }?.title == "A page")
         // The note around the link is kept whole, as the item's excerpt.

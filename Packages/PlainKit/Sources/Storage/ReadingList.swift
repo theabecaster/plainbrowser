@@ -84,6 +84,36 @@ extension AppDatabase {
         }
     }
 
+    /// A page kept from another app's share sheet (`ShareSaveImport`), saved at `date`, in one
+    /// write so nothing lands between the check and the save. An item added at or after `date`
+    /// is that save, replayed, or a later one: it stays as it is, read or not, and only takes
+    /// `excerpt` if it has none (or adds it after its own, when different). An older item, or
+    /// none, is saved as `saveForLater` saves it: at the top, unread.
+    @discardableResult
+    public func keepShared(url: URL, title: String?, excerpt: String?, at date: Date) async throws -> ReadingListItem {
+        try await writer.write { db in
+            let title = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if var item = try Self.readingListItem(url: url, in: db), item.addedAt.timeIntervalSince(date) > -0.001 {
+                if let excerpt, !excerpt.isEmpty, item.excerpt != excerpt, item.excerpt?.contains(excerpt) != true {
+                    item.excerpt = item.excerpt.map { $0 + "\n\n" + excerpt } ?? excerpt
+                    try item.save(db)
+                }
+                return item
+            }
+            var item = try Self.readingListItem(url: url, in: db)
+                ?? ReadingListItem(
+                    id: nil, url: url, address: HistoryPlace.searchableAddress(url), title: nil,
+                    siteName: nil, excerpt: nil, addedAt: date, readAt: nil, copyLength: nil
+                )
+            if let title, !title.isEmpty { item.title = title }
+            if let excerpt, !excerpt.isEmpty { item.excerpt = excerpt }
+            item.addedAt = date
+            item.readAt = nil
+            try item.save(db)
+            return item
+        }
+    }
+
     /// The reading list item for exactly `url`, or nil when the page is not saved.
     public func readingListItem(for url: URL) async throws -> ReadingListItem? {
         try await writer.read { db in

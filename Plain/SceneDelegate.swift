@@ -139,7 +139,7 @@ final class AppServices {
     /// The Share extension's saves go to the store once the database is open, and from then on
     /// at each return to Plain and as soon as the extension says it wrote one while Plain runs.
     private func startShareSaves() {
-        guard let shareSaves, !watchingShareSaves else { return }
+        guard shareSaves != nil, !watchingShareSaves else { return }
         watchingShareSaves = true
         if let name = ShareSaveInbox.notificationName {
             CFNotificationCenterAddObserver(

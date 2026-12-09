@@ -147,7 +147,7 @@ final class ShareSheetTests: XCTestCase {
         controller.input = input
         controller.close = { _ in }
         let window = UIWindow(windowScene: scene)
-        window.frame = size.map { CGRect(origin: .zero, size: $0) } ?? scene.coordinateSpace.bounds
+        window.frame = size.map { CGRect(origin: .zero, size: $0) } ?? scene.effectiveGeometry.coordinateSpace.bounds
         if let style { window.overrideUserInterfaceStyle = style }
         if let category { window.traitOverrides.preferredContentSizeCategory = category }
         window.rootViewController = controller
@@ -447,7 +447,9 @@ final class ShareSheetTests: XCTestCase {
         XCTAssertEqual(sheet.hint.isHidden ? nil : sheet.hint.text, hint, file: file, line: line)
         XCTAssertEqual(sheet.grid.numberOfItems(inSection: ShareViewController.targetsSection), 0, "no faces", file: file, line: line)
         XCTAssertTrue(sheet.search.superview?.isHidden ?? false, "no search field", file: file, line: line)
-        XCTAssertTrue(sheet.sendButton.isHidden && sheet.composer.isHidden && sheet.status.isHidden, file: file, line: line)
+        // The composer may still be fading out (its alpha is already 0).
+        XCTAssertTrue(sheet.composer.isHidden || sheet.composer.alpha == 0, file: file, line: line)
+        XCTAssertTrue(sheet.sendButton.isHidden && sheet.status.isHidden, file: file, line: line)
     }
 
     func testASignOutDuringSendShowsSignedOut() async throws {

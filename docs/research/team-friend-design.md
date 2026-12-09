@@ -210,7 +210,7 @@ of the design serves these; the rest was cut. Each is answered by one article (l
 6. **"Change my search engine to DuckDuckGo."** → "That's Settings › Search Engine." Card: Search
    Engine · Google, Open. *One tap, then DuckDuckGo.*
 7. **"Can I save my card so I don't type it every time?"** → "Yes, in Settings › AutoFill. It stays
-   on this iPhone and asks for Face ID each time." Card: AutoFill.
+   on this iPhone and asks for Face ID, Touch ID or your passcode each time." Card: AutoFill.
 8. **"How do I open links from other apps in Plain?"** → "In your iPhone's Settings app: Apps ›
    Default Apps › Browser App, then Plain." No card: Plain cannot open that page (§6.1).
 9. **"This site's video won't play."** → "Plain's blocking can break a site now and then. Try
@@ -586,7 +586,9 @@ holds keys. So:
    new row kind, `team_greet`
    `{q, at, account_id}`, to Plain Team's devices only. Apps file unknown row kinds as processed
    and ignore them (`WireQueue.swift`, `.unknown`), and no person's device gets this one.
-3. **The bot**, on that row: reads the account's devices (deleted or banned: done, nothing sent);
+3. **The bot**, on that row: reads the account's devices (deleted: done, nothing sent; a ban,
+   block or deletion also cancels the pending greeting in the server's own transaction, and the
+   server refuses Plain Team's DM create toward a banned account);
    skips the welcome if the person has already written in the DM; otherwise writes the greeting
    to its SQLite outbox with a fixed client id and dedup key (`welcome-<account>`) *before*
    sending, then opens the DM (its signed create commit) and sends the welcome. A retry after a
@@ -617,8 +619,9 @@ is none.
   DMs: conversation listing pagination, the enrollment that re-sends every head commit (a new bot
   device), and the bot's own state size. The bot never uploads a history log (that is a phone
   feature), so the 64 MB history cap does not apply to it.
-- Banned accounts: their identity publish is refused, so no row; one banned later is skipped
-  when the bot reads its devices. Deleted accounts: skipped the same way; the bot also erases what
+- Banned accounts: their identity publish is refused, so no row; a ban later cancels the pending
+  greeting on the server (above). Deleted accounts: skipped when the bot reads `deleted`; the bot
+  also erases what
   it holds for an `account_deleted` row (a handler the bot lacks today: step 5 adds it).
 - The App Review account: `review setup` already makes them friends; it gets the same welcome as
   everyone (§14).
@@ -691,8 +694,11 @@ bot, never two bots. Backlogs are bounded (§9.6), so the volume cannot grow wit
   (Litestream, the WAL every second, encrypted with an `age` key from a sealed variable; storage
   costs cents). A lost volume is restored from the bucket on the *same* device: the same queue
   position, conversations, outbox, reports, report-to-account links and pending replies, losing
-  at most the last second, which the unacknowledged queue rows replay. Rows are acknowledged after
-  the local commit, as today, so a report waiting for tomorrow's digest never holds the queue.
+  at most the last second. Rows are acknowledged in batches only through the last commit the
+  replica has confirmed (Litestream reports its replicated position), never just after the local
+  commit, so anything lost in that last second is still on the server and replays. A report
+  waiting for tomorrow's digest is already committed and replicated, so it never holds the
+  queue.
   Only if the volume and the bucket are both lost does the bot enroll a new device (enrollment
   re-sends every conversation's head; rows queued to the old device are lost), and the lead is
   told. Litestream is a dependency with a reason for `docs/decisions.md`: it is the smallest way
@@ -714,7 +720,7 @@ takes its stream (Railway restarts only on failure). Every outgoing message is i
 its client id before it is sent, and every email in the mail queue with a Resend idempotency key
 (honoured for 24 hours) before it is sent; so a crash repeats nothing within a day, and at worst
 one email if the bot stays down longer than that between sending and recording. An operator reply
-from plain-mod is accepted only after it is committed (and so replicated).
+from plain-mod is answered "accepted" only after its commit is confirmed in the replica.
 
 ### 8.4 Health and alerts, to the lead by email
 
@@ -778,8 +784,8 @@ in both layers, so in layer 2 a report never passes through the provider.
 └──────────────────────────────────────┘
 ```
 
-- **Goes, all of it shown:** the subject line (layer 2 writes it, layer 1 takes their first
-  words; editable), their own sentences about the problem from this chat (verbatim, editable),
+- **Goes, all of it shown:** the subject line (their first words, made on the phone in both
+  layers; editable), their own sentences about the problem from this chat (verbatim, editable),
   the app version and build, the iOS version, the device class (phone or tablet, small or large
   screen; never the model), the language. Nothing goes that the card does not show. It goes in a
   `team_report` body (§9.7), end-to-end encrypted to Plain Team, so the bot knows the sender's
@@ -852,8 +858,8 @@ in both layers, so in layer 2 a report never passes through the provider.
 5 reports a day per person (past it: "You've sent a lot today. Try again tomorrow."), 100 a day
 in all (past that: "Abraham has a lot to read today. Try again tomorrow."; refused, not queued),
 at most 1,000 open in the bot. A how-to question is answered, not mailed; off-topic gets the
-off-topic line. The recipient is configuration; a model only fills the subject, which the person
-sees and can change. Subject 80 characters, words 2,000 (inside the message text limit). Links are
+off-topic line. The recipient is configuration; no model writes any part of a report, and the
+person sees and can change every part. Subject 80 characters, words 2,000 (inside the message text limit). Links are
 sent as text, never fetched or linked.
 
 ### 9.7 What the app sends to Plain Team, typed
@@ -1267,3 +1273,10 @@ gets no layer 2 answer; questions carry an expiry measured on the server's clock
 to the asking device (§4.5); `review setup`'s reviewer is greeted by the same trigger (§7.1); the
 welcome options all say answers are automatic; the layer 1 bug story shows the card directly; the
 email adds only a report number to what the card showed.
+
+**Round 3 (2026-12-09), Codex, final.** 2 blocking, 2 minor, all fixed in the text and not reviewed
+again (the lane allows three rounds): acknowledgement now waits for the replica's confirmed
+position, not the local commit, and so does accepting an operator reply (§8.2, §8.3); two
+leftover lines that let a model draft a report's subject are gone (§9.2, §9.6); a ban cancels a
+pending greeting on the server and the server refuses Plain Team's DM create toward a banned
+account (§7.1); story 7 names every way AutoFill asks.

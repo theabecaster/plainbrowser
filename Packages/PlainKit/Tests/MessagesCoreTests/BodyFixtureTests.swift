@@ -2,7 +2,7 @@ import Foundation
 import MessagesCore
 import Testing
 
-/// The `media` and `file` body fixtures (docs/messages-fixtures) parse as the protocol says.
+/// The `media`, `file` and `group_meta` body fixtures (docs/messages-fixtures) parse as the protocol says.
 @Suite struct BodyFixtureTests {
     @Test func mediaAndFileBodies() throws {
         guard case .media(let items, let text) = try Body.parse(try Fixtures.data("body-media.json")) else {
@@ -19,5 +19,25 @@ import Testing
         #expect(file.name == "Q3 report.pdf" && file.type == "application/pdf" && file.size == 150_160 && caption == "numbers")
         #expect(BodyKind.file.isMessage && EnvelopeMatrix.allows(kind: .file, envelopeClass: .message, notify: .normal))
         #expect(!EnvelopeMatrix.allows(kind: .file, envelopeClass: .control, notify: .none))
+    }
+
+    /// The `group_meta` fixtures: a name, a photo (no `name`) and a removal (protocol §9).
+    @Test func groupNameAndPhotoBodies() throws {
+        guard case .groupMeta(let commit, .name("Climbing Saturdays")) = try Body.parse(try Fixtures.data("body-group-name.json")) else {
+            Issue.record("not a name")
+            return
+        }
+        guard case .groupMeta(commit, .photo(let ref, let hash)) = try Body.parse(try Fixtures.data("body-group-photo.json")) else {
+            Issue.record("not a photo")
+            return
+        }
+        #expect(ref.type == .jpeg && ref.w == 320 && ref.h == 320 && ref.size == 32_784 && hash.raw.count == 32)
+        guard case .groupMeta(commit, .noPhoto) = try Body.parse(try Fixtures.data("body-group-photo-removed.json")) else {
+            Issue.record("not a removal")
+            return
+        }
+        // The app's own encoder writes the same members.
+        #expect(EnvelopeMatrix.allows(kind: .groupMeta, envelopeClass: .control, notify: .none))
+        #expect(!EnvelopeMatrix.allows(kind: .groupMeta, envelopeClass: .message, notify: .normal))
     }
 }

@@ -199,7 +199,7 @@ public enum Body: Equatable, Sendable {
     case editCard(target: ID16, CardData)
     case unsend(target: ID16, targetSeq: UInt64, previous: UnsendPrevious?)
     case receipt(state: ReceiptState, targets: [ID16])
-    case groupMeta(commit: Bytes32, name: String, photo: AttachmentRef?)
+    case groupMeta(commit: Bytes32, change: GroupMetaChange)
     case profile(name: String, photo: ProfilePhoto)
     case resendRequest(targets: [ID16])
     case resend(ResendOriginal)
@@ -209,6 +209,19 @@ public enum Body: Equatable, Sendable {
     case unknown(kind: String)
 
     public enum ReceiptState: String, Sendable { case delivered, read }
+
+    /// What a `group_meta` changes (protocol §9 `group_meta`): the group's name, or its photo.
+    /// One body says one of them, so a name and a photo changed at the same moment by two members
+    /// both stand. A body with `name` is the name (the shape every build reads); one without it
+    /// is the photo, which a build before group photos refuses as `malformed` and so leaves alone.
+    public enum GroupMetaChange: Equatable, Sendable {
+        /// Empty: the name was cleared.
+        case name(String)
+        /// A photo to fetch, and the SHA-256 of its bytes: the photo's own name, the same when
+        /// the same picture is uploaded again under another ref.
+        case photo(AttachmentRef, hash: Bytes32)
+        case noPhoto
+    }
 
     /// What a `profile` says about the sender's photo (protocol §9 `profile`): a photo to fetch,
     /// none (`no_avatar`: the sender removed it), or nothing (a profile sent before its photo
@@ -334,10 +347,17 @@ public enum Body: Equatable, Sendable {
             guard let state = ReceiptState(rawValue: try o.string("state")) else { throw BodyError.malformed }
             return .receipt(state: state, targets: try uniqueIDs(o, "targets", 1...100))
         case .groupMeta:
-            return .groupMeta(
-                commit: try o.bytes32("commit"), name: try text(o, "name", max: 64, min: 0),
-                photo: try o.optional("photo") { try AttachmentRef(try o.object($0)) }
-            )
+            let commit = try o.bytes32("commit")
+            // A `photo` is an attachment ref wherever it stands (a build before group photos
+            // refused a name whose `photo` was not one; this build agrees with it).
+            let photo = try o.optional("photo") { try AttachmentRef(try o.object($0)) }
+            if let name = try o.optional("name", { try text(o, $0, max: 64, min: 0) }) {
+                return .groupMeta(commit: commit, change: .name(name))
+            }
+            if try o.optional("no_photo", o.bool) == true { return .groupMeta(commit: commit, change: .noPhoto) }
+            // Neither a name nor a word about the photo says nothing.
+            guard let photo else { throw BodyError.malformed }
+            return .groupMeta(commit: commit, change: .photo(photo, hash: try o.bytes32("photo_hash")))
         case .profile:
             let name = try text(o, "name", max: 64, min: 0)
             if let ref = try o.optional("avatar", { try AttachmentRef(try o.object($0)) }) { return .profile(name: name, photo: .photo(ref)) }

@@ -14562,9 +14562,11 @@ tuning moves private (owner, 2026-12-09). Design and reviews: `docs/research/pri
   cannot be saved answers 500, never `blocked_text`. The app already shows this 429 as "You
   can post again in …" (`CommentsWire.error`, `rate_limited`), on the shipped build too; no app
   change. The number stays public: a 429 shows it.
-- **No threshold moves**: no automatic hold, reporter weight or eligibility exists; every
-  other limit is stated in the server's own answers. A new automatic action is added as a
-  private variable with a public default.
+- **No threshold moves**: when this was decided no automatic hold, reporter weight or
+  eligibility existed, and every other limit is stated in the server's own answers. A new
+  automatic action is added as a variable with a public default that production may set
+  privately; the automatic hold added the same day (report-alerts, below) is one:
+  `PLAIN_AUTO_HOLD_REPORTERS`, default 3.
 
 ## The review bot and the operator runbook are private (2026-12-09, private-tuning)
 

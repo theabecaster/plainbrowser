@@ -308,9 +308,7 @@ enum Wording {
     static let tabLayoutFooter = "Where your tabs show on this wide screen. The Tabs button shows them all."
     static let pageAppearanceFooter = "Shows websites dark, light or as they were made, apart from Plain's own colors. Change one site from the address bar."
     static let tabLayoutUnavailableFooter = "This screen is too narrow for a tab list. Swipe up from the address bar to see your tabs."
-    static let searchEngineFooter = "Searches from the address bar use this engine."
     static let customEngineFooter = "Paste a search results address with %s where the search words go."
-    static let clearFooter = "Removes your history, cookies and website data from this device."
     static let clearConfirmTitle = "Clear History and Data?"
     static let clearConfirmMessage = "Your history, the Downloads list, cookies and website data will be removed. Downloaded files, open tabs, favorites and your reading list stay."
 

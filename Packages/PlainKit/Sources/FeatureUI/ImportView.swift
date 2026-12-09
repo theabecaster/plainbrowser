@@ -123,8 +123,6 @@ public struct ImportView: View {
         if model.offersSystemImport {
             Section {
                 action("Choose Browser or File…", id: "import.chooseBrowser") { model.chooseFromBrowser() }
-            } footer: {
-                SettingsFooter(Wording.importBrowserFooter)
             }
         } else {
             Section {

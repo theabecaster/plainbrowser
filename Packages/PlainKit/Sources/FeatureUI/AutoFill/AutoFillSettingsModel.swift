@@ -94,7 +94,7 @@ public final class AutoFillSettingsModel {
         } catch AutoFillStoreError.full {
             errorMessage = "That’s as many as Plain keeps. Delete one first."
         } catch AutoFillStoreError.noPasscode {
-            errorMessage = AutoFillRules.noPasscodeFooter
+            errorMessage = AutoFillRules.noPasscodeLine
         } catch {
             errorMessage = "Couldn’t save. Try again."
         }

@@ -1188,5 +1188,5 @@ Rules: docs/decisions.md, "AutoFill for addresses and cards". Code: `AutoFillRul
 | The offer to save (one toast with Save, 8 s) | A form the user filled by hand was sent and its page moved on, in a regular tab on screen, and what it held is new: a valid card that is not expired, an address with a street and a place. A checkout's card and address are one question | In a private tab; for what Plain filled; twice for the same details in a launch; after three offers in a row were let pass; over a sheet or the switcher (it waits) |
 | "Saved to AutoFill" (toast, `success`) | After Save | A confirmation for an offer let pass |
 | Settings > AutoFill (row valued "1 address, 2 cards", empty with nothing saved) | Always | A switch |
-| Add Card in Settings | A device with a passcode and fewer than 10 cards; otherwise dimmed, and the footer says "Set a passcode on this device to save cards." | |
+| Add Card in Settings | A device with a passcode and fewer than 10 cards; otherwise dimmed; with no passcode one line under it says "Set a passcode to save cards." (the section's only line) | A footer that explains (where cards live, what syncs, Face ID, the security code): Settings > AutoFill has none |
 | A card's row | Brand, last four, "Expires 03/29" or "Expired 03/24". A tap asks, then opens the card | The number in the list |

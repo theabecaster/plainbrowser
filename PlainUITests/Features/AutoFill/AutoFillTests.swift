@@ -241,6 +241,35 @@ final class AutoFillTests: XCTestCase {
         XCTAssertTrue(app.buttons["autoFill.card.4444"].exists)
     }
 
+    /// Settings > AutoFill states the feature and nothing else (owner, 2026-12-09: "too wordy"):
+    /// no line under the lists or the card's fields while everything works.
+    func testSettingsExplainsNothing() throws {
+        let app = try launch(seed: "address,card")
+        open("/checkout", in: app)
+        autoFillRow(in: app).tap()
+        XCTAssertTrue(app.buttons["autoFill.card.4242"].waitFor(timeout: 3))
+        XCTAssertTrue(app.buttons["autoFill.addCard"].isEnabled)
+        let explains = NSPredicate(format: """
+            label CONTAINS[c] 'iCloud' OR label CONTAINS[c] 'security code' OR label CONTAINS[c] 'this device' \
+            OR label CONTAINS[c] 'passcode' OR label CONTAINS[c] 'into forms'
+            """)
+        XCTAssertFalse(app.staticTexts.matching(explains).firstMatch.exists, "a footer explains AutoFill")
+        app.buttons["autoFill.card.4242"].tap()
+        XCTAssertTrue(app.textFields["autoFill.field.number"].waitFor(timeout: 5))
+        XCTAssertFalse(app.staticTexts.matching(explains).firstMatch.exists, "the card's fields have a footer")
+    }
+
+    /// With no passcode cards can't be kept: Add Card dims and one short line says what to do.
+    func testWithoutAPasscodeOneLineSaysWhatToDo() throws {
+        let app = try launch(seed: "address", auth: "none")
+        open("/checkout", in: app)
+        autoFillRow(in: app).tap()
+        let add = app.buttons["autoFill.addCard"]
+        XCTAssertTrue(add.waitFor(timeout: 3))
+        XCTAssertFalse(add.isEnabled, "Add Card works without a passcode")
+        XCTAssertTrue(app.staticTexts["Set a passcode to save cards."].exists)
+    }
+
     func testACardInSettingsStaysShutWhenTheAskIsRefused() throws {
         let app = try launch(seed: "card", auth: "cancel")
         open("/checkout", in: app)

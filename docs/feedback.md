@@ -4,6 +4,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Settings > AutoFill is too wordy (owner, on the Duo, 2026-12-09):** "the UI in the AutoFill
+  screen is too wordy, find a more elegant way… it's info the user isn't even asking about at the
+  moment, might create doubt" and "I don't like the hints under the sections, just provide the
+  feature; if the user wants all that info they can go to the privacy policy or whatever." Built
+  on branch `autofill-quiet`, for the next TestFlight once merged: Settings > AutoFill and its
+  editors have no footers; the one line left is "Set a passcode to save cards.", only on a device
+  with no passcode; the card editor says only what is wrong with what was typed. Settings' AutoFill
+  row lost its footer too, and the same pass took the clearly redundant footers off Search Engine,
+  App Icon, Import's Choose Browser or File and Clear History and Data. The rule is in
+  docs/ui-reference.md, "Settings"; decision: "Settings: no explanatory footers".
 - **A group should show who has read a message, the way Instagram does (2026-12-09):** built on
   branch `group-seen`, for the next TestFlight once merged. Each member's face stands under the
   last message they read and glides down as they read on; four faces, then "+N"; tap them for

@@ -5,9 +5,11 @@ import PerfSignposts
 import SwiftUI
 import UIKit
 
-/// Settings > AutoFill: saved addresses and cards, each list with its Add row and one footer
-/// (docs/ui-reference.md, "AutoFill"). No switch: with nothing saved, nothing is ever offered.
-/// A card's row shows its brand, last four digits and expiry; opening it asks for Face ID.
+/// Settings > AutoFill: saved addresses and cards, each list with its Add row (docs/ui-reference.md,
+/// "AutoFill"). No switch: with nothing saved, nothing is ever offered. No footers either (owner,
+/// 2026-12-09: "just provide the feature"): the one line is the no-passcode state's, where Add
+/// Card can't work. A card's row shows its brand, last four digits and expiry; opening it asks
+/// for Face ID.
 public struct AutoFillSettingsView: View {
     @Bindable var model: AutoFillSettingsModel
 
@@ -43,8 +45,6 @@ public struct AutoFillSettingsView: View {
                     .accessibilityIdentifier("autoFill.addAddress")
                 } header: {
                     Text("Addresses")
-                } footer: {
-                    SettingsFooter(AutoFillRules.addressesFooter)
                 }
 
                 Section {
@@ -61,11 +61,15 @@ public struct AutoFillSettingsView: View {
                         Text("Add Card").foregroundStyle(model.canAddCard ? Style.accent : Style.inkSecondary)
                     }
                     .disabled(!model.canAddCard)
+                    // Dimmed for want of a passcode: VoiceOver says why on the row itself too.
+                    .accessibilityHint(model.canKeepCards ? "" : AutoFillRules.noPasscodeLine)
                     .accessibilityIdentifier("autoFill.addCard")
                 } header: {
                     Text("Cards")
                 } footer: {
-                    SettingsFooter(model.canKeepCards ? AutoFillRules.cardsFooter : AutoFillRules.noPasscodeFooter)
+                    if !model.canKeepCards {
+                        SettingsFooter(AutoFillRules.noPasscodeLine).accessibilityIdentifier("autoFill.noPasscode")
+                    }
                 }
 
                 if let error = model.errorMessage {
@@ -336,7 +340,8 @@ struct AutoFillCardEditor: View {
                         .onSubmit { if edited != nil { save() } }
                         .accessibilityIdentifier("autoFill.field.name")
                 } footer: {
-                    SettingsFooter(problem ?? AutoFillRules.cardEditorFooter)
+                    // Only what is wrong with what was typed, or a failed save.
+                    if let problem { SettingsFooter(problem) }
                 }
                 if let card {
                     Section {

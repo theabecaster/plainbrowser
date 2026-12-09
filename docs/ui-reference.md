@@ -7,7 +7,7 @@ Plain follows the interface style of Pteron, the owner's iOS remote for Rex: few
 - As few top-level rows as possible (eleven today, listed below), at most two levels deep, opened as a sheet with a single "Done" button.
 - Each row shows its current value, for example "Google", "Left" or "After 1 day".
 - Every row is a choice the user understands and would want to make. Plain's rows are: Search Engine, Tab Layout, Archive Tabs, Appearance (System, Light, Dark; Plain's own colors), Page Appearance (Off, Dark, Light; how websites look), App Icon (only where the icon can change: not for an iPhone app on a Mac), Import from Another Browser, AutoFill (valued by what is saved: "1 address, 2 cards"), Privacy Report (a report, not a choice: what blocking did, valued "12 trackers", right above the button that erases it), Clear History and Data, and About.
-- Footers are one plain sentence that teaches, for example "Tabs you haven't opened in a day move to the archive."
+- **No explanatory footers; state the feature; a line only when the user must act** (owner, 2026-12-09: "just provide the feature; if the user wants all that info they can go to the privacy policy"). A screen is its title, its controls and its field labels. No footer says how a feature works, where data is kept, what syncs, what asks for Face ID or what Plain never does: the privacy policy holds that, and a sentence the user did not ask for plants doubt. A line shows only when the user must act or cannot act: an error ("Check the card number."), or a blocked state, said in one short line and only in that state ("Set a passcode to save cards."). A footer may also say what the value picked will do, where the value alone can't ("Tabs you haven't opened in a day move to the archive."). Never an "i" button or an info sheet unless a state cannot be understood without it. A control that loses the words around it keeps its meaning for VoiceOver in its own label or hint.
 - Labels are Title Case nouns ("Search Engine", "Clear History and Data").
 - A row that doesn't apply on this screen stays, disabled, keeping its value, and its footer says why and what to use instead (Tab Layout on a narrow screen: "This screen is too narrow for a tab list. Swipe up from the address bar to see your tabs.").
 
@@ -181,10 +181,13 @@ cards"; when each part shows: docs/state-rules.md, "AutoFill").
 - **Saving is one toast with Save**, after the checkout: "Save Visa •••• 4242?", "Save this
   address?", or both in one question. Then "Saved to AutoFill". Never an alert, never twice.
 - **Settings > AutoFill** is two lists, Addresses and Cards, each ending in its Add row (accent),
-  each with one footer. Rows delete by swipe, as History's do. A card's row never shows its
-  number; opening it asks first. The editors' fields carry the system's content types, so the
-  keyboard offers the user's own contact card. The card editor has Scan Card on top where the
-  device can read text with its camera, and no field for a security code.
+  with no footers (owner, 2026-12-09: "too wordy"). The one line is the blocked state: with no
+  passcode Add Card dims and "Set a passcode to save cards." shows under it. Rows delete by
+  swipe, as History's do. A card's row never shows its number; opening it asks first. The
+  editors' fields carry the system's content types, so the keyboard offers the user's own
+  contact card. The card editor has Scan Card on top where the device can read text with its
+  camera, and no field for a security code; its only line is a problem with what was typed.
+  Settings' AutoFill row has no footer: its value says what is saved.
 - **Glyphs:** `Glyph.address`, `Glyph.card`, `Glyph.scanCard` (docs/ui-motion.md).
 
 ### The Return key (owner, 2026-12-05)

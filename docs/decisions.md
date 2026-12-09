@@ -14283,3 +14283,36 @@ before and after contact sheets, counts.md).
   `menu.zoomIn`, `menu.zoomOut`, `menu.zoomReset`, `menu.hideItems`, `menu.hiddenItems` and
   `menu.showHiddenItems` are inside Site Settings (helper `openSiteSettings()`); the percent's
   label is "Zoom, 100%" as before. `PageSheetModel.Row.stepper` and `onChips` are gone.
+
+## Settings: no explanatory footers (2026-12-09, autofill-quiet)
+
+Owner, on the Duo, about Settings > AutoFill: "too wordy… it's info the user isn't even asking
+about at the moment, might create doubt" and "I don't like the hints under the sections, just
+provide the feature; if the user wants all that info they can go to the privacy policy."
+
+**Rule** (docs/ui-reference.md, "Settings"): a screen is its title, its controls and its field
+labels. A line shows only when the user must act or cannot act: an error, or a blocked state in
+one short line, only in that state. A footer may still say what a picked value does where the
+value alone can't (Archive Tabs). No "i" buttons or info sheets. How a feature works, where data
+lives, what syncs and what Plain never does belong to the privacy policy.
+
+**AutoFill, removed:** Settings' row footer "Plain fills addresses and cards into forms with a
+tap."; under Addresses "Addresses sync with iCloud Keychain."; under Cards "Cards stay on this
+device. iOS confirms it's you before one is filled or shown, and Plain never saves the security
+code."; under the card editor's fields "Plain never saves the security code.". **Kept:** the
+no-passcode line, shorter: "Set a passcode to save cards." (was "…on this device…"), shown only
+when there is no passcode, the one state where Add Card can't work and the user can fix it; the
+editors' problem lines ("Check the card number.", "Check the expiry date.", a failed save);
+the error row; every behavior and gate (the Face ID ask, no security code field or storage, the
+passcode requirement) exactly as before. The prompts outside Settings (the save toast, "Saved to
+AutoFill", the bar's failure lines, the system ask's "Fill Visa •••• 4242") already say only what
+happened or what to do, and stay.
+
+**Elsewhere in Settings, removed as clearly redundant:** Search Engine's "Searches from the
+address bar use this engine." (the row says it); App Icon's "The icon on your Home Screen." (the
+title says it); Clear History and Data's "Removes your history, cookies and website data from
+this device." (its confirmation says the same, fuller, at the tap); Import's "Another browser on
+this device, or a file such as Safari's export." under "Choose Browser or File…" (the button says
+it). The other footers stay until the owner decides (the list is in the lane's report): Tab
+Layout, Archive Tabs, Appearance, Page Appearance, Privacy Report, the custom engine's, Import's
+Safari steps and summary, About's license.

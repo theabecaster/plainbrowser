@@ -49,8 +49,6 @@ public struct SettingsView: View {
                             ValueLabel("Search Engine", value: model.isLoaded ? model.settings.searchEngine.name : "")
                         }
                         .disabled(!model.isLoaded)
-                    } footer: {
-                        SettingsFooter(Wording.searchEngineFooter)
                     }
 
                     Section {
@@ -125,8 +123,6 @@ public struct SettingsView: View {
                                 ValueLabel(AutoFillRules.settingsTitle, value: autoFill.summary)
                             }
                             .accessibilityIdentifier("settings.autoFill")
-                        } footer: {
-                            SettingsFooter(AutoFillRules.settingsFooter)
                         }
                     }
 
@@ -176,8 +172,6 @@ public struct SettingsView: View {
                                 ? Wording.clearConfirmMessage + " " + CloudSyncStatus.clearsOtherDevices
                                 : Wording.clearConfirmMessage)
                         }
-                    } footer: {
-                        SettingsFooter(Wording.clearFooter)
                     }
 
                     Section {

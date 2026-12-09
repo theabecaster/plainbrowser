@@ -357,5 +357,4 @@ extension Wording {
 
     static let importFilesFooter = String(localized: "Safari's export, or a bookmarks or history file from another browser.")
     static let importSafariFooter = String(localized: "Save it in Files, then choose it below.")
-    static let importBrowserFooter = String(localized: "Another browser on this device, or a file such as Safari's export.")
 }

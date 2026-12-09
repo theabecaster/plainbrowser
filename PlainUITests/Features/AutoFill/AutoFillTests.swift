@@ -251,14 +251,16 @@ final class AutoFillTests: XCTestCase {
             OR label CONTAINS[c] 'into forms'
             """)
         let row = autoFillRow(in: app)
-        XCTAssertFalse(app.staticTexts.matching(explains).firstMatch.exists, "Settings' AutoFill row has a footer")
+        // Settings' own words only: the checkout page under the sheet says "Security code".
+        let words = app.otherElements["settingsSheet"].staticTexts
+        XCTAssertFalse(words.matching(explains).firstMatch.exists, "Settings' AutoFill row has a footer")
         row.tap()
         XCTAssertTrue(app.buttons["autoFill.card.4242"].waitFor(timeout: 3))
         XCTAssertTrue(app.buttons["autoFill.addCard"].isEnabled)
-        XCTAssertFalse(app.staticTexts.matching(explains).firstMatch.exists, "a footer explains AutoFill")
+        XCTAssertFalse(words.matching(explains).firstMatch.exists, "a footer explains AutoFill")
         app.buttons["autoFill.card.4242"].tap()
         XCTAssertTrue(app.textFields["autoFill.field.number"].waitFor(timeout: 5))
-        XCTAssertFalse(app.staticTexts.matching(explains).firstMatch.exists, "the card's fields have a footer")
+        XCTAssertFalse(words.matching(explains).firstMatch.exists, "the card's fields have a footer")
     }
 
     /// With no passcode cards can't be kept: Add Card dims and one short line says what to do.

@@ -48,7 +48,7 @@ final class MentionsTests: XCTestCase {
         // A tap on the name opens the person with no request: Noor is a friend, so her chat.
         let frame = sent.frame
         sent.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.width - 140, dy: frame.height / 2)).tap()
-        XCTAssertTrue(bubble("See you at the market", in: app).waitFor(timeout: 5), "the tap opens Noor's chat")
+        XCTAssertTrue(bubble("Can't open it, is it private?", in: app).waitFor(timeout: 5), "the tap opens Noor's chat")
     }
 
     /// Backspace right after a name takes the whole name; typing inside one turns it to words.

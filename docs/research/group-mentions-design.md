@@ -162,11 +162,10 @@ case, after NFC:
   paper, AA in light and dark). Own bubbles: semibold in the own text color (Lagoon on the ink
   bubble fails contrast in light mode), as iMessage keeps white on blue.
 - **You:** a mention of you in an incoming bubble also gets a soft accent wash behind the name
-  (accent at 16% light, 24% dark), so it is found when scrolling. Own messages never highlight.
-- **Tap:** opens the person card over the chat: the same card a scan, a link or a commenter
-  opens (comment-person lane: `PassportHost.commenterCard(accountID:handle:)`,
-  `FoundCardView`), from the phone's own lists, no request. A tap on your own name opens your
-  Passport. A sent-words mention (person unknown) opens nothing (plain text). The tap wins over
+  (accent at 16% light, 26% dark), so it is found when scrolling. Own messages never highlight.
+- **Tap:** asks the server nothing. Your own name opens your Passport; a friend's opens your chat
+  with them; anyone else's the group's Info. Once the comment-person lane merges, someone else's
+  opens its person card (`PassportHost.commenterCard`), from the phone's own lists. A sent-words mention (person unknown) opens nothing (plain text). The tap wins over
   the bubble's own tap only on the name's glyphs, as links do today.
 - **VoiceOver:** the message reads its words as shown; each mention adds a custom action
   "Open Ana Martín".
@@ -458,3 +457,11 @@ unread count until read); that is true since mentions began, not new here.
 
 Design rounds stop at three (lane rules). The last open items of both reviewers were code-level
 and are fixed in the step-1/2 code; the code review rounds check them again on the built branch.
+
+### Code review
+
+| Round | Reviewer | Blocking | Handling |
+|---|---|---|---|
+| 1 | Codex | 5 | Fixed: a tap makes no lookup; media captions' budget updates pings and the sender's ranges together; drafts keep their names before members load; DMs send no mention and their rows keep the server's level; history records go through the `ping` rule. Kept as a limit: a held message (key change) re-checked after release keeps the sender's `ping` (the queue row's lowered value is not stored; pre-existing). Minors fixed: edits checked at their own version, Backspace on a multi-unit last character, Copy copies the shown words |
+| 1 | Neon | 9 | Fixed: DM sends; media budget; catch-up copies refit and drop pings edited away; edit version; Backspace guards; arrows cross from either edge whatever the character; `setText` bounds; drafts; no restyle unless a name changed, the list animates only when its people change and measures only the rows it shows. Minors fixed: re-show from what is drawn, Escape skips picked names, every line separator ends a query, one cap constant, a picked member with no stored handle stays pickable, the trim's lead counted by scalars |
+

@@ -213,10 +213,12 @@ import Testing
         let message = OutgoingMessage(text: "Ana @leo @cy", mentions: [m(ana, 0, 3)])
         let cy = ID16(uuidString: "01a23e59-d788-77ed-85e7-19a7d552df46")!
         // Cy is not mentionable (blocked, or not a member): `@cy` stays words.
-        let made = MessagesEngine.mentions(in: message, mentionable: [(ana, "ana"), (leo, "leo")], own: cy, limit: 4000)
+        let made = MessagesEngine.mentions(
+            in: message, mentionable: .init(allowed: [ana, leo], handles: [(ana, "ana"), (leo, "leo")]), own: cy, limit: 4000
+        )
         #expect(made.ranges.map(\.account) == [ana, leo])
         // A picked person who may not be mentioned is dropped.
-        let notAllowed = MessagesEngine.mentions(in: message, mentionable: [(leo, "leo")], own: cy, limit: 4000)
+        let notAllowed = MessagesEngine.mentions(in: message, mentionable: .init(allowed: [leo], handles: [(leo, "leo")]), own: cy, limit: 4000)
         #expect(notAllowed.ranges.map(\.account) == [leo])
     }
 

@@ -14563,7 +14563,8 @@ rounds: docs/research/group-mentions-design.md.
   drawn as the person's current name later (a rename shows); other words stay as sent, styled.
 - **Bubbles:** mentions semibold, in the accent on someone else's bubble (the own bubble keeps its
   text color: Lagoon on ink fails contrast), with a soft accent wash when it is the user. No motion
-  of their own. A tap opens the person (one's own name: the Passport); VoiceOver has "Open Ana".
+  of their own. A tap opens the person (above); VoiceOver has "Open Ana". Copy copies the words as
+  shown.
 - **The chat list:** a group with an unread mention of the user (or reply to them) shows `@` before
   its count. No "Ana mentioned you" line: the mark says it.
 - **Notifications:** unchanged rules, widened check. A mention of you alerts in a muted group, as
@@ -14579,9 +14580,13 @@ rounds: docs/research/group-mentions-design.md.
 - **Not in v1:** `@everyone` (a one-tap way to break everyone's mute); a switch for mentions in
   muted chats (D1, recommended none); mentions in quotes, edit history and the list's line (sent
   words, plain).
-- **The tap's destination waits on comment-person:** until that lane merges, a tap on someone
-  else's mention opens the Passport's finder with their username (`MessagesEntry.find`, a lookup);
-  after it, one line in `BrowserViewController+Messages.swift` swaps it for
-  `PassportHost.commenterCard`, the person card opened from the phone's own lists.
+- **A tap asks the server nothing** (who the user looked at is theirs): one's own name opens the
+  Passport, a friend's opens the chat with them, anyone else's the group's Info, where they are
+  listed. When the comment-person lane merges, `MessagesViewController.onOpenPerson` (set in
+  `BrowserViewController+Messages.swift`) opens its person card instead, from the phone's own
+  lists, for someone else's name.
+- **DMs:** the composer offers no one, the engine sends no range and no `ping` for a typed
+  `@username`, and a DM's Mentions row from an older sender keeps the server's level (a DM's
+  message is to the reader anyway).
 - **Signposts:** `messages.mention.suggest` (interval, keystroke to the list at rest),
   `messages.mention.pick`, `messages.mention.open`; `messages.send` as before.

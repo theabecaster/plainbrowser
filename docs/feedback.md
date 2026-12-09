@@ -4,6 +4,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **A group should show who has read a message, the way Instagram does (2026-12-09):** built on
+  branch `group-seen`, for the next TestFlight once merged. Each member's face stands under the
+  last message they read and glides down as they read on; four faces, then "+N"; tap them for
+  "Seen by" with the names. Read Receipts Off sends none and shows none. DMs keep "Read".
+  Research: `docs/research/group-seen.md`; decision: "Messages: who has read a group message".
 - **Sharing to Plain signed out lost the page; it could not keep pages (2026-12-09):** built on
   branch `share-saves`, for the next TestFlight once merged. From the feature gap audit: signed
   out, "Plain" in another app's share sheet offered Save for Later, which nothing ever read. Now

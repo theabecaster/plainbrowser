@@ -13493,3 +13493,66 @@ Fixed values: `FixedChoices.shareSaveTempLife` (1 hour), `FixedChoices.shareSave
 (none), `ShareChoices.savedHoldMs` (1.5 s). Signpost `share.save`. Tests: `ShareSavesTests`
 (round trip, duplicates and re-import, pruning, old records, sync outbox, a save written while
 Plain runs) and `ShareSheetTests`.
+
+## Messages: who has read a group message (owner, 2026-12-09, group-seen)
+
+The owner: "For group chat read we should indicate who has read it the way Instagram does,
+research it and use the same method." The research, with dated sources and what is inferred:
+`docs/research/group-seen.md`.
+
+- **The method.** Each member's small face stands under the last message they read, at the
+  trailing edge, as Instagram and Messenger do. Up to four faces, then "+N"
+  (`FixedChoices.messagesSeenFaces`). A face never stands under its own person's message (writing
+  it says they read up to there) and you never see your own. When someone reads on, their face
+  glides down to the newer message on `Motion.content`; under Reduce Motion the history
+  crossfades. Tapping the faces opens a menu titled "Seen by" with each name and handle, no
+  times (Instagram shows none; a time would tell more than "read"). A DM keeps its "Read" line
+  under your last message; a group shows faces instead of that word. A hidden (covered) message
+  still carries its faces, and VoiceOver reads "Seen by Ana and Ben" with the message.
+- **Positions, not per-message rows.** Storage D4 already had `member.read_seq`; a group fills
+  it. A member's position is the highest of: the `seq` their group `read` carries, the newest of
+  your messages a `read` without one names (a build before this), and the last message they
+  wrote. A member who leaves has `left_version` set and drops out; one added later starts at 0
+  with no face. No migration.
+- **The wire: `seq` on `receipt`, not a new kind.** A group's `read` now goes once to every
+  other member's devices (not your own, not a blocked account's) and carries `seq`, your
+  position; it names the newest messages read (up to 100) so older builds still mark their own
+  messages Read. One envelope per reader per new position: reading 30 messages from 5 people
+  costs one bundle, and reading again at the same place costs none (the own member row keeps
+  the last position queued). Why not a `seen` kind of its own, as first written: builds before
+  2026-12-09 store a `control` envelope with an unknown `t` as a "needs a newer Plain" message,
+  against protocol §9 (`MessagesEngine+Apply`, `.unknown` had no class check). That is fixed
+  here too, for future kinds, but released builds would have shown a bogus message per read.
+  An optional member on a known kind is ignored by every build (§9: unknown members are
+  ignored). Delivered receipts are unchanged. Server: no change; check 7 allows any subset of
+  member devices for `control`, and blocks are enforced there already.
+- **What the server learns.** Nothing new in kind: it saw a receipt bundle from you to each
+  sender before, it now sees one to the group's members. The rate is at most the old one (one
+  bundle per batch instead of one per sender per batch), under the 120 control bundles a minute.
+- **Read Receipts Off: send none, see none.** No new setting. Off sends no group `read` (the
+  same `readReceiptsOn` gate as DMs, including M18's "record read once"), drops a waiting one
+  in the Off transaction, and shows no faces. Reciprocal, as DMs' Read.
+- **Privacy.** Other members now learn how far you read; before, only each message's author
+  learned that their own message was read. The policy says so (both copies).
+- **Review round 1 (Codex).** A member's own messages are read as positions when the page is
+  read (`placeFaces`), not when a message is stored, so a message from the queue, the log, a
+  snapshot or an unsent place counts the same on every phone. A `read` goes only to the members
+  it was queued for (`toAccounts`), so someone added while it waited never gets it. Known and
+  accepted: a member who left and came back can show at a place from before they left on a new
+  phone restored from the log, until they read again. Scoping receipts by membership version
+  was tried and dropped: a phone that first reads a group stores every member with that
+  version as their join, so the check dropped every earlier receipt the log brought. An own message whose read came
+  first (the log can bring them in that order) is stored as Read, and a group `read` marks every
+  own message up to its position Read, named or not. Neon (Gemini) the same round: a face whose
+  place is an unsent or unsupported message shows nowhere rather than stepping back onto an
+  older message (so someone with Read Receipts off who unsends never shows a face); a message
+  behind a position already sent keeps its `delivered`; a reused row never shows old faces.
+  Known and accepted: a build
+  from before this change restoring the history log parks the targets that name other people's
+  messages; they never resolve and go after 61 days, as any parked effect.
+- **Not changed.** Receipt retries on a write failure keep dev's behavior. The history log keeps
+  group reads like any receipt, so a new phone gets the faces back.
+- **Cost.** Faces are placed when the page is read off the main thread (`placeFaces`: one
+  query, a binary search per member). Rows measure the strip once (`ChatMeasurer`); a cell reuses
+  its face views. `apply` reconfigures only rows whose faces changed. Signposts:
+  `messages.seen.list`, `messages.seen.move`, `messages.seen.send`.

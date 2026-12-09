@@ -163,7 +163,7 @@ final class PageSheetController: UIViewController {
             guard let self else { return visible }
             return dismissing(visible.replacingChildren(children))
         }
-        guard let subtitle, String(button.configuration?.attributedSubtitle?.characters ?? []) != subtitle else { return }
+        guard let subtitle, button.configuration?.attributedSubtitle.map({ String($0.characters) }) != subtitle else { return }
         button.configuration?.attributedSubtitle = AttributedString(subtitle, attributes: AttributeContainer([
             .font: UIFont.preferredFont(forTextStyle: .footnote), .foregroundColor: Palette.inkSecondary,
         ]))

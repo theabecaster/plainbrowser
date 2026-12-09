@@ -177,6 +177,12 @@ import UniformTypeIdentifiers
             NSItemProvider(object: "Look at this" as NSString), NSItemProvider(object: URL(string: "https://example.com/a")! as NSURL),
         ])
         #expect(words == "Look at this\nhttps://example.com/a")
+        let wide = NSItemProvider()
+        wide.registerDataRepresentation(forTypeIdentifier: UTType.utf16ExternalPlainText.identifier, visibility: .all) { done in
+            done("Wide words".data(using: .utf16), nil)
+            return nil
+        }
+        #expect(await ChatAttachmentPicking.words(from: [wide]) == "Wide words")
         #expect(await ChatAttachmentPicking.words(from: []) == "")
     }
 
@@ -248,11 +254,23 @@ import UniformTypeIdentifiers
         try? await Task.sleep(for: .milliseconds(500))
         #expect(composer.text.isEmpty, "the next message does not get them")
 
-        // An edit begun before they are read does not get them either.
+        // An edit begun before they are read does not get them either, even once it is cancelled;
+        // two pastes still being read are both dropped.
         composer.textView.take(pasted())
+        composer.textView.take(pasted())
+        let edit = composer.messageCount
         composer.showEditing("Old words")
+        composer.clearContext()
+        #expect(composer.messageCount == edit + 1, "photos pasted before the edit are not for what follows it")
         try? await Task.sleep(for: .milliseconds(500))
         #expect(composer.text.isEmpty)
+
+        // Text changed since the paste: the words are not put where the caret went.
+        composer.textView.take(pasted())
+        composer.text = "Typed meanwhile"
+        composer.textView.selectedRange = NSRange(location: 0, length: 5)
+        try? await Task.sleep(for: .milliseconds(500))
+        #expect(composer.text == "Typed meanwhile")
     }
 
     @Test func aFieldThatTakesWordsOnlyIgnoresAPhoto() async throws {

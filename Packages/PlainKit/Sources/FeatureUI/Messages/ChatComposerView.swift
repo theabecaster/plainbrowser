@@ -395,8 +395,9 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         onSend(trimmed, card)
     }
 
-    /// How many times the composer was emptied (a send, a read-only chat): what is pasted is for
-    /// the message being written then, and one that is ready after it went is dropped.
+    /// Counts the messages written here: it moves when the composer is emptied (a send, a
+    /// read-only chat) and when an edit begins. What is pasted is for the message being written
+    /// then, and photos that are ready after it moved are dropped.
     private(set) var messageCount = 0
 
     /// After a send: an empty field, nothing above it.
@@ -487,6 +488,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         isEditingMessage = true
         contextRow.show(symbol: "pencil", title: MessagesWording.editing, detail: original)
         sendButton.configuration?.image = UIImage(systemName: "checkmark")
+        messageCount += 1
         textView.dropPendingWords()
         // An edit changes words only: nothing to add.
         attachSlot.isHidden = true
@@ -842,7 +844,8 @@ final class ComposerTextView: UITextView {
     var onMedia: ([NSItemProvider]) -> Void = { _ in }
     /// The pasteboard Paste reads (tests give their own).
     var pasteboard: UIPasteboard = .pasted
-    private var wordsTask: Task<Void, Never>?
+    /// Which message the pasted words are for (`dropPendingWords`).
+    private var pasteGeneration = 0
 
     override var keyCommands: [UIKeyCommand]? {
         let send = UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(returnSends))
@@ -878,23 +881,26 @@ final class ComposerTextView: UITextView {
         // its address); items that are only words go into the field, where the caret is.
         let words = ItemProviders(list: providers.filter { !ChatAttachmentPicking.isMedia($0) })
         guard !words.list.isEmpty else { return }
-        // Where the paste was made: the words land there, not where the caret went meanwhile.
+        // The words are for the text as it was at the paste, where the caret was: a message that
+        // went, an edit begun or the text changed meanwhile, and they are not added.
         let before = text ?? ""
         let range = selectedTextRange
-        wordsTask = Task { [weak self, wordsTask] in
-            await wordsTask?.value
+        let generation = pasteGeneration
+        Task { [weak self] in
             // Read off the main thread, as the photos are.
             let pasted = await Task.detached(priority: .userInitiated) { await ChatAttachmentPicking.words(from: words.list) }.value
-            guard !Task.isCancelled, let self, !pasted.isEmpty, self.isEditable, self.takesMedia() else { return }
-            if let range, self.text == before { self.selectedTextRange = range }
+            guard let self, !pasted.isEmpty, generation == self.pasteGeneration, self.isEditable, self.takesMedia(),
+                  self.text == before, self.markedTextRange == nil
+            else { return }
+            if let range { self.selectedTextRange = range }
             self.insertText(pasted)
         }
     }
 
-    /// The message the paste was for is gone (sent, or an edit began): its words are not added.
+    /// The message the paste was for is gone (sent, or an edit began): the words of every paste
+    /// still being read are not added.
     func dropPendingWords() {
-        wordsTask?.cancel()
-        wordsTask = nil
+        pasteGeneration += 1
     }
 
     @objc private func returnSends() { onHardwareReturn() }

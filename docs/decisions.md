@@ -14307,7 +14307,8 @@ text view, and a plain text view offers no Paste while the pasteboard holds only
   the text system's own Paste reads (`UIPasteboard.pasted`; an isolated test run reads it too,
   since reading changes nothing of the owner's).
 - **A paste is for the message being written.** Photos that are ready after that message went,
-  or after an edit began, are dropped quietly and their copies deleted; so are the words. What
+  or after an edit began, are dropped quietly and their copies deleted; so are the words, and
+  words whose text changed before they were read (never put where the caret went since). What
   the tray can't take (it is full) is deleted too.
 - **A drop does the same on an iPad** (`UIDropInteraction` on the composer, photos and videos
   only; words dragged onto the field stay the text view's own).

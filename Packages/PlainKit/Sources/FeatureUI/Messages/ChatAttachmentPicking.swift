@@ -261,7 +261,8 @@ extension ChatAttachmentPicking {
             if let plain = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .plainText) == true }) {
                 text = await withCheckedContinuation { continuation in
                     _ = provider.loadDataRepresentation(forTypeIdentifier: plain) { data, _ in
-                        continuation.resume(returning: data.flatMap { String(data: $0, encoding: .utf8) ?? String(data: $0, encoding: .utf16) })
+                        let wide = UTType(plain)?.conforms(to: .utf16PlainText) == true || UTType(plain)?.conforms(to: .utf16ExternalPlainText) == true
+                        continuation.resume(returning: data.flatMap { String(data: $0, encoding: wide ? .utf16 : .utf8) })
                     }
                 }
             }

@@ -3,6 +3,7 @@ package flowtest_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -197,11 +198,11 @@ func TestTeamGreetingCancelled(t *testing.T) {
 	if st, _ := e.greeting(dan); st != "cancelled" {
 		t.Fatalf("after Delete Account: %q", st)
 	}
-	// A done greeting stays done; and a cancelled one is never queued again.
+	// Each cancel voided its queued row, and the job never queues a cancelled one again.
 	e.clock.Advance(2 * time.Hour)
 	e.run("team_greetings")
-	if n := e.count(`SELECT count(*) FROM queue_rows WHERE kind = 'team_greet'`); n != 4 {
-		t.Fatalf("%d team_greet rows after the job", n)
+	if n := e.count(`SELECT count(*) FROM queue_rows WHERE kind = 'team_greet'`); n != 0 {
+		t.Fatalf("%d team_greet rows after the cancels and the job", n)
 	}
 	// Unblocked, ben is still never greeted again (the row stays).
 	e.want(e.call("DELETE", "/v1/blocks/"+team.account.String(), bd.token, nil), 204, "")
@@ -266,7 +267,7 @@ func TestTeamSignIn(t *testing.T) {
 	if exp := int64(r.Body["session_expires_at"].(float64)); exp != e.clock.Now().Add(90*24*time.Hour).UnixMilli() {
 		t.Fatalf("bound session expiry %d", exp)
 	}
-	e.want(e.call("GET", "/v1/queue?after=0", tok, nil), 200, "")    // bound to the device
+	e.want(e.call("GET", "/v1/queue?after=0", tok, nil), 200, "")                     // bound to the device
 	e.want(e.call("GET", "/v1/queue?after=0", td.token, nil), 401, "session_invalid") // the old session ended
 	if e.count(`SELECT count(*) FROM device_queues WHERE device_id = $1`, td.id) != 1 {
 		t.Fatal("the device lost its queue")
@@ -488,5 +489,104 @@ func TestTeamAtManyDMs(t *testing.T) {
 	t.Logf("a first identity with the team at %d DMs: %v", n, time.Since(start))
 	if e.greets(td, ana) != 1 {
 		t.Fatal("no greeting")
+	}
+}
+
+// Review round 1, finding 2: a cancelled greeting is withdrawn from the
+// bot's queue (block, then unblock before the bot read it), and Plain Team
+// cannot open a DM toward an account whose greeting was cancelled.
+func TestTeamCancelWithdrawsQueuedGreeting(t *testing.T) {
+	e, team, td := teamEnv(t, true)
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	if e.greets(td, ana) != 1 {
+		t.Fatal("no greeting queued")
+	}
+	e.want(e.call("PUT", "/v1/blocks/"+team.account.String(), ad.token, nil), 204, "")
+	e.want(e.call("DELETE", "/v1/blocks/"+team.account.String(), ad.token, nil), 204, "")
+	if e.greets(td, ana) != 0 {
+		t.Fatal("the cancelled greeting is still in the bot's queue")
+	}
+	for _, k := range e.kinds(td.token, 0) {
+		if k == "team_greet" {
+			t.Fatal("the bot still reads a team_greet row")
+		}
+	}
+	conv := protocol.DMConversationID(team.account, ana.account)
+	body, _ := e.signCommit(td, &protocol.Commit{Conversation: conv, Kind: protocol.KindDM, Op: protocol.OpCreate,
+		ActorAccount: team.account, Members: members(admin(team.account), admin(ana.account))})
+	e.want(e.call("POST", "/v1/conversations/"+conv.String()+"/commits", td.token, body), 403, "not_allowed")
+	// The person may still open the chat themselves.
+	body, _ = e.signCommit(ad, &protocol.Commit{Conversation: conv, Kind: protocol.KindDM, Op: protocol.OpCreate,
+		ActorAccount: ana.account, Members: members(admin(team.account), admin(ana.account))})
+	e.want(e.call("POST", "/v1/conversations/"+conv.String()+"/commits", ad.token, body), 200, "")
+}
+
+// Finding 3: an account that blocks Plain Team before any greeting is never
+// greeted later: not by backfill, not after an unblock.
+func TestTeamBlockBeforeGreetingIsForever(t *testing.T) {
+	e, team, td := teamEnv(t, false)
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	e.want(e.call("PUT", "/v1/blocks/"+team.account.String(), ad.token, nil), 204, "")
+	e.want(e.call("DELETE", "/v1/blocks/"+team.account.String(), ad.token, nil), 204, "")
+	if st, _ := e.greeting(ana); st != "cancelled" {
+		t.Fatalf("greeting %q after a block", st)
+	}
+	out := e.mustOps("team", "backfill")
+	if !strings.Contains(out, "greeted 0 of 0 eligible") || e.greets(td, ana) != 0 || e.friendsWithTeam(team, ana) {
+		t.Fatalf("backfill after a block:\n%s", out)
+	}
+}
+
+// Finding 5: the day's 200 hold across runs at once.
+func TestTeamBackfillCapConcurrent(t *testing.T) {
+	e, _, _ := teamEnv(t, false)
+	var people []*person
+	for _, h := range []string{"ana", "ben", "cat", "dan"} {
+		p, _, tok := e.signUp(h)
+		p.first(tok)
+		people = append(people, p)
+	}
+	for i := 0; i < 199; i++ {
+		e.exec(`INSERT INTO team_greetings (account_id, state, source, created_at, enqueued_at) VALUES ($1, 'done', 'backfill', $2, $2)`,
+			ids.NewV4(), e.clock.Now())
+	}
+	done := make(chan error, len(people))
+	for _, p := range people {
+		go func() {
+			_, err := e.ops("team", "backfill", "--account", p.account.String())
+			done <- err
+		}()
+	}
+	for range people {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := e.count(`SELECT count(*) FROM team_greetings WHERE source = 'backfill'`); n != 200 {
+		t.Fatalf("%d backfill greetings today, cap 200", n)
+	}
+}
+
+// Finding 6: a report alert takes its place in the day's budget before it
+// sends, and gives it back when the send fails, as the watchdog does.
+func TestTeamWatchdogBudgetShared(t *testing.T) {
+	e, _, td := teamEnv(t, true, func(c *config.Config) { c.ReportAlertEmail = "ops@plainbrowser.com" })
+	e.exec(`UPDATE device_queues SET acked_through = last_q WHERE device_id = $1`, td.id)
+	today := e.clock.Now().UTC().Truncate(24 * time.Hour)
+	e.exec(`UPDATE report_alert_state SET day = $1, day_count = 7`, today)
+	e.mail.SetFail(errors.New("resend is down"))
+	for i := 0; i < 4; i++ {
+		_ = e.app.Jobs.RunNow(context.Background(), "team_watch") // the failed send is the job's error
+		e.clock.Advance(5 * time.Minute)
+	}
+	if n := e.count(`SELECT day_count FROM report_alert_state`); n != 7 {
+		t.Fatalf("a failed send kept its place: day_count %d", n)
+	}
+	e.mail.SetFail(nil)
+	e.run("team_watch")
+	if n := e.count(`SELECT day_count FROM report_alert_state`); n != 8 {
+		t.Fatalf("day_count %d after the alert", n)
 	}
 }

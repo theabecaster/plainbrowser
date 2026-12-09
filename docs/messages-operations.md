@@ -544,7 +544,7 @@ more: the host is in the body, never the path, and a test with a sentinel host a
 ### 9.5 The `plain-server` command
 
 The service binary with a subcommand. The owner runs it inside the running service container
-with `railway ssh -- plain-server <subcommand>`
+with `railway ssh -- ./plain-server <subcommand>`
 ([docs](https://docs.railway.com/cli/ssh)), so it uses the service's own database and bucket
 settings. Whoever can do that already controls the project; the command is not reachable over
 HTTP. `--database <url>` points a read-only subcommand at another database (7.6 step 6).

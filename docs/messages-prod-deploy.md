@@ -173,7 +173,7 @@ Then in a TestFlight build, on a phone:
    and a photo both ways.
 3. Lock one phone and send to it: the notification arrives.
 4. Open an invite link and a `plainbrowser.com/@username` link from Messages: each opens Plain.
-5. `railway ssh -- plain-server status`: every job `ok`; the next day `expire_history` too.
+5. `railway ssh -- ./plain-server status`: every job `ok`; the next day `expire_history` too.
 
 ## 9. Promoting the server (`server-prod`)
 

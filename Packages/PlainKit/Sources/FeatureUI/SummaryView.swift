@@ -263,9 +263,9 @@ public struct SummaryView: View {
             case .page: return String(localized: "Writing…")
             }
         case .done:
-            guard case .search = progress.subject else { return String(localized: "Written on this iPhone") }
+            guard case .search = progress.subject else { return String(localized: "Written on this \(DeviceWord.name)") }
             let count = progress.citedSources.count
-            return count == 1 ? String(localized: "From 1 page, written on this iPhone") : String(localized: "From \(count) pages, written on this iPhone")
+            return count == 1 ? String(localized: "From 1 page, written on this \(DeviceWord.name)") : String(localized: "From \(count) pages, written on this \(DeviceWord.name)")
         case .failed: return nil
         }
     }

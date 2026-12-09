@@ -356,7 +356,8 @@ final class RecordedMusic: PassportMusic {
     }
 
     private func settle(_ condition: @MainActor () -> Bool) async {
-        for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+        // Up to 10 s: the test Macs run many lanes at once.
+        for _ in 0..<2000 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
     }
 
     @Test func linkCarriesTheFingerprintAndNoNumber() {
@@ -461,6 +462,193 @@ final class RecordedMusic: PassportMusic {
         #expect(!home.incomingRequests.contains { $0.id == request.id })
         #expect(home.incomingRequests.count == before - 1)
     }
+
+    // MARK: Delete Account's fresh sign-in (owner, 2026-12-09: the code alert could not be answered)
+
+    /// An email account, as App Review's is: signed in by a code.
+    private func emailHome(code: String = "123456") -> PassportHomeModel {
+        if let account = service.account.account { service.show(.ready(account), method: .email) }
+        service.script.emailCode = code
+        return home()
+    }
+
+    private func deleteCalls() -> Int { service.calls.filter { $0 == "deleteAccount" }.count }
+
+    @Test func emailDeleteAsksAgainAfterAWrongCodeThenDeletes() async throws {
+        let home = emailHome()
+        let run = Task { await home.deleteAccount() }
+        await settle { home.asksForEmailCode }
+        try #require(home.asksForEmailCode)
+        #expect(home.asksForEmailCode)
+        #expect(home.emailCodePurpose == .delete)
+        #expect(home.emailCodeHint == nil)
+        home.answerEmailCode("000000")
+        await settle { home.asksForEmailCode }
+        try #require(home.asksForEmailCode)
+        #expect(home.emailCodeHint == "That code didn't match. Try again.")
+        #expect(home.leaving == .delete)
+        home.answerEmailCode("123 456")
+        await run.value
+        #expect(service.account == .signedOut)
+        #expect(home.leaveLine == nil)
+        #expect(home.leaving == nil)
+        #expect(service.calls.contains("emailReauthFinish:123456"))
+    }
+
+    /// App Review's account: no email comes, and the fixed code from the review notes works.
+    @Test func reviewAccountDeletesWithItsFixedCode() async throws {
+        let home = emailHome(code: "731942")
+        let run = Task { await home.deleteAccount() }
+        await settle { home.asksForEmailCode }
+        try #require(home.asksForEmailCode)
+        home.answerEmailCode("731942")
+        await run.value
+        #expect(service.account == .signedOut)
+        #expect(service.calls.suffix(4) == ["deleteAccount", "emailReauthStart", "emailReauthFinish:731942", "deleteAccount"])
+    }
+
+    @Test func aCodeThatIsNotSixDigitsIsAskedAgainNeverSent() async throws {
+        let home = emailHome()
+        let run = Task { await home.deleteAccount() }
+        await settle { home.asksForEmailCode }
+        try #require(home.asksForEmailCode)
+        home.answerEmailCode("12")
+        await settle { home.asksForEmailCode }
+        try #require(home.asksForEmailCode)
+        #expect(home.emailCodeHint == "Enter the 6-digit code.")
+        #expect(!service.calls.contains { $0.hasPrefix("emailReauthFinish") })
+        home.answerEmailCode(nil)
+        await run.value
+        #expect(service.account.isReady)
+        #expect(home.leaving == nil)
+    }
+
+    @Test func cancelAtTheCodeChangesNothing() async throws {
+        let home = emailHome()
+        let run = Task { await home.deleteAccount() }
+        await settle { home.asksForEmailCode }
+        try #require(home.asksForEmailCode)
+        home.answerEmailCode(nil)
+        await run.value
+        #expect(service.account.isReady)
+        #expect(home.leaving == nil)
+        #expect(home.leaveLine == nil)
+        #expect(!home.asksForEmailCode)
+        #expect(deleteCalls() == 1)
+    }
+
+    /// A slow network: Cancel (or closing the Passport) while the code is being sent ends it at
+    /// once, with no alert after and no line.
+    @Test func cancelWhileTheCodeIsSentEndsAtOnce() async throws {
+        let home = emailHome()
+        service.script.delayOn["emailReauthStart"] = .seconds(30)
+        let run = Task { await home.deleteAccount() }
+        await settle { service.calls.contains("emailReauthStart") }
+        try #require(service.calls.contains("emailReauthStart"))
+        home.cancelDelete()
+        let started = ContinuousClock.now
+        await run.value
+        #expect(ContinuousClock.now - started < .seconds(10))
+        #expect(home.leaving == nil)
+        #expect(home.leaveLine == nil)
+        #expect(!home.asksForEmailCode)
+        #expect(service.account.isReady)
+    }
+
+    /// Closing the Passport while the code is checked: the account stays; nothing is deleted
+    /// without the person still there.
+    @Test func closingWhileTheCodeIsCheckedNeverDeletes() async throws {
+        let home = emailHome()
+        let run = Task { await home.deleteAccount() }
+        await settle { home.asksForEmailCode }
+        try #require(home.asksForEmailCode)
+        service.script.delayOn["emailReauthFinish"] = .seconds(30)
+        home.answerEmailCode("123456")
+        await settle { service.calls.contains("emailReauthFinish:123456") }
+        try #require(service.calls.contains("emailReauthFinish:123456"))
+        home.closing()
+        await run.value
+        #expect(service.account.isReady)
+        #expect(deleteCalls() == 1)
+        #expect(home.leaving == nil)
+    }
+
+    @Test func aCodeThatCantBeSentSaysSoAndTheScreenStaysUsable() async throws {
+        let home = emailHome()
+        service.script.failOn["emailReauthStart"] = .offline
+        await home.deleteAccount()
+        #expect(home.leaveLine == "Messages can't be reached right now.")
+        #expect(home.leaving == nil)
+        #expect(!home.asksForEmailCode)
+        // Again, with the network back: it asks for the code.
+        let run = Task { await home.deleteAccount() }
+        await settle { home.asksForEmailCode }
+        try #require(home.asksForEmailCode)
+        #expect(home.leaveLine == nil)
+        home.answerEmailCode("123456")
+        await run.value
+        #expect(service.account == .signedOut)
+    }
+
+    /// Closed before Delete Account began (the Passport went as the confirmation was tapped):
+    /// nothing is asked of the server.
+    @Test func closedBeforeItBeginsAsksNothing() async throws {
+        let home = home()
+        service.script.needsReauth = false
+        home.closing()
+        await home.deleteAccount()
+        #expect(deleteCalls() == 0)
+        #expect(service.account.isReady)
+        #expect(home.leaving == nil)
+    }
+
+    /// Set Up on This iPhone and Delete Account share the code alert: one at a time.
+    @Test func setUpAndDeleteNeverShareTheAlert() async throws {
+        let home = emailHome()
+        service.script.setUpNeedsReauth = true
+        let setUp = Task { await home.setUpAgain() }
+        await settle { home.asksForEmailCode }
+        try #require(home.asksForEmailCode)
+        #expect(home.emailCodePurpose == .setUp)
+        await home.deleteAccount()
+        #expect(deleteCalls() == 0)
+        #expect(home.asksForEmailCode)
+        home.answerEmailCode(nil)
+        await setUp.value
+        #expect(!home.isSettingUpAgain)
+        #expect(!home.asksForEmailCode)
+    }
+
+    /// Closing while a wrong code is about to be asked again: no alert comes up for no one.
+    @Test func closingWhileAskingAgainEndsTheStep() async throws {
+        let home = emailHome()
+        service.script.setUpNeedsReauth = true
+        let setUp = Task { await home.setUpAgain() }
+        await settle { home.asksForEmailCode }
+        try #require(home.asksForEmailCode)
+        home.answerEmailCode("000000")
+        await settle { home.emailCodeHint != nil }
+        try #require(home.emailCodeHint != nil)
+        home.closing()
+        await setUp.value
+        #expect(!home.asksForEmailCode)
+        #expect(!home.isSettingUpAgain)
+        #expect(home.setUpLine == nil)
+    }
+
+    @Test func tooManyWrongCodesEndWithTheLine() async throws {
+        let home = emailHome()
+        service.script.failOn["emailReauthFinish"] = .server(code: "email_code_expired")
+        let run = Task { await home.deleteAccount() }
+        await settle { home.asksForEmailCode }
+        try #require(home.asksForEmailCode)
+        home.answerEmailCode("123456")
+        await run.value
+        #expect(home.leaveLine == "That code has expired. Tap Delete Account for a new one.")
+        #expect(home.leaving == nil)
+        #expect(service.account.isReady)
+    }
+
 }
 
 @MainActor

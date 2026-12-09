@@ -428,7 +428,7 @@ final class ShareSheetTests: XCTestCase {
         saves.fails = .fileWriteOutOfSpace
         sheet.readLaterButton.sendActions(for: .primaryActionTriggered)
         await sheet.sendTask?.value
-        XCTAssertEqual(sheet.notice.label.text, "Couldn't save this. Free up space on your iPhone, then try again.")
+        XCTAssertEqual(sheet.notice.label.text, "Couldn't save this. Free up space, then try again.")
         XCTAssertFalse(sheet.notice.isHidden || sheet.cancelButton.isHidden)
         XCTAssertTrue(sheet.readLaterButton.isEnabled && sheet.favoriteButton.isEnabled)
         XCTAssertNil(closed)

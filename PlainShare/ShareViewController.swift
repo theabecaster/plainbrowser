@@ -951,7 +951,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     nonisolated static func notSavedLine(_ error: any Error) -> String {
         let full = (error as? CocoaError)?.code == .fileWriteOutOfSpace
             || (error as NSError).domain == NSPOSIXErrorDomain && [Int(ENOSPC), Int(EDQUOT)].contains((error as NSError).code)
-        return full ? "Couldn't save this. Free up space on your iPhone, then try again." : "Couldn't save this. Try again."
+        return full ? "Couldn't save this. Free up space, then try again." : "Couldn't save this. Try again."
     }
     /// The tiles' names: the page sheet's "Read Later", the keyboard's "Add to Favorites".
     static func saveTitle(_ place: ShareSave.Place) -> String {

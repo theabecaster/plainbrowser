@@ -231,14 +231,75 @@ final class AutoFillTests: XCTestCase {
         // The list never shows a whole number; the card does, after the ask.
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '4242 4242'")).firstMatch.exists)
         app.buttons["autoFill.card.4242"].tap()
-        let number = app.textFields["autoFill.field.number"]
+        let number = app.descendants(matching: .any).matching(identifier: "autoFill.field.number").firstMatch
         XCTAssertTrue(number.waitFor(timeout: 5))
         XCTAssertEqual(number.value as? String, "4242 4242 4242 4242")
         // No field for a security code anywhere.
-        XCTAssertEqual(app.textFields.matching(NSPredicate(format: "identifier BEGINSWITH 'autoFill.field.'")).count, 3)
+        // The number wraps at large text, so it is a text view; the others are text fields.
+        let fields = NSPredicate(format: "identifier BEGINSWITH 'autoFill.field.'")
+        XCTAssertEqual(app.textFields.matching(fields).count + app.textViews.matching(fields).count, 3)
         app.buttons["autoFill.deleteCard"].tap()
         XCTAssertTrue(app.buttons["autoFill.card.4242"].waitForAbsence(timeout: 3))
         XCTAssertTrue(app.buttons["autoFill.card.4444"].exists)
+    }
+
+    /// Settings > AutoFill states the feature and nothing else (owner, 2026-12-09: "too wordy"):
+    /// no line under the lists or the card's fields while everything works.
+    func testSettingsExplainsNothing() throws {
+        let app = try launch(seed: "address,card")
+        open("/checkout", in: app)
+        let explains = NSPredicate(format: """
+            label CONTAINS[c] 'iCloud' OR label CONTAINS[c] 'security code' OR label CONTAINS[c] 'passcode' \
+            OR label CONTAINS[c] 'into forms'
+            """)
+        let row = autoFillRow(in: app)
+        // Settings' own words only: the checkout page under the sheet says "Security code".
+        let words = app.otherElements["settingsSheet"].staticTexts
+        XCTAssertFalse(words.matching(explains).firstMatch.exists, "Settings' AutoFill row has a footer")
+        row.tap()
+        XCTAssertTrue(app.buttons["autoFill.card.4242"].waitFor(timeout: 3))
+        XCTAssertTrue(app.buttons["autoFill.addCard"].isEnabled)
+        XCTAssertFalse(words.matching(explains).firstMatch.exists, "a footer explains AutoFill")
+        app.buttons["autoFill.card.4242"].tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "autoFill.field.number").firstMatch.waitFor(timeout: 5))
+        XCTAssertFalse(words.matching(explains).firstMatch.exists, "the card's fields have a footer")
+    }
+
+    /// A card typed into Settings' editor: the number groups as it is typed (one wrapping field),
+    /// takes the next digits where it ends, and Save lists the card. (Each filled field's name above
+    /// it is hidden from VoiceOver, which reads the field's label: the matrix shots show it.)
+    func testACardTypedInSettingsGroupsItsNumberAndKeepsItsFieldNames() throws {
+        let app = try launch(seed: "")
+        open("/checkout", in: app)
+        autoFillRow(in: app).tap()
+        let add = app.buttons["autoFill.addCard"]
+        XCTAssertTrue(add.waitFor(timeout: 3))
+        add.tap()
+        let number = app.descendants(matching: .any).matching(identifier: "autoFill.field.number").firstMatch
+        XCTAssertTrue(number.waitFor(timeout: 3))
+        XCTAssertTrue(waitUntil(timeout: 3) { number.hasKeyboardFocus }, "the number field opens with the keyboard")
+        number.typeText("4242424242424242")
+        XCTAssertEqual(number.value as? String, "4242 4242 4242 4242")
+        let expiry = app.textFields["autoFill.field.expiry"]
+        expiry.tap()
+        expiry.typeText("0329")
+        XCTAssertEqual(expiry.value as? String, "03/29")
+        let name = app.textFields["autoFill.field.name"]
+        name.tap()
+        name.typeText("Ada Lovelace")
+        app.buttons["autoFill.save"].tap()
+        XCTAssertTrue(app.buttons["autoFill.card.4242"].waitFor(timeout: 5), "the saved card is listed")
+    }
+
+    /// With no passcode cards can't be kept: Add Card dims and one short line says what to do.
+    func testWithoutAPasscodeOneLineSaysWhatToDo() throws {
+        let app = try launch(seed: "address", auth: "none")
+        open("/checkout", in: app)
+        autoFillRow(in: app).tap()
+        let add = app.buttons["autoFill.addCard"]
+        XCTAssertTrue(add.waitFor(timeout: 3))
+        XCTAssertFalse(add.isEnabled, "Add Card works without a passcode")
+        XCTAssertTrue(app.staticTexts["Set a passcode to save cards."].exists)
     }
 
     func testACardInSettingsStaysShutWhenTheAskIsRefused() throws {
@@ -248,7 +309,7 @@ final class AutoFillTests: XCTestCase {
         XCTAssertTrue(app.buttons["autoFill.card.4242"].waitFor(timeout: 3))
         app.buttons["autoFill.card.4242"].tap()
         pause(1)
-        XCTAssertFalse(app.textFields["autoFill.field.number"].exists, "the card opened without the ask")
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "autoFill.field.number").firstMatch.exists, "the card opened without the ask")
     }
 
     /// On a long page the keyboard and its bar cover the fields below the focused one, and a

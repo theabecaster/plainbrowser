@@ -445,6 +445,7 @@
       "classes": [
         "AppearanceTests",
         "FeatureSheetTests",
+        "SettingsCaptureTests",
         "EmptyTabCardTests/testNewTabCardFollowsTheAppearance"
       ]
     },
@@ -677,6 +678,7 @@
         "HiddenMessagesCaptureTests",
         "KeyboardLayoutTests",
         "SignedOutPassportTests",
+        "PassportDeleteAccountTests",
         "KeyboardReturnTests",
         "MessageMenuKeyboardTests",
         "MessagesMediaCaptureTests",

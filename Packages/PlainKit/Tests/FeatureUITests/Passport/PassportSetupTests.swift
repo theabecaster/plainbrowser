@@ -88,6 +88,35 @@ struct PassportSetupTests {
         #expect(!home.asksStartFresh)
     }
 
+    /// Start Fresh's confirmation and Delete Account's code alert share the screen: only one
+    /// shows. While Delete Account asks for its code, neither a tap on Start Fresh nor one from
+    /// the Messages list puts the confirmation up; nor does one while Delete's own confirmation
+    /// is up.
+    @Test func startFreshNeverAsksOverDeleteAccount() async throws {
+        let service = PassportFixtureService.signedIn()
+        let account = try #require(service.account.account)
+        service.show(.settingUp(account), setup: .keyMissing, method: .email)
+        service.script.emailCode = "123456"
+        let home = PassportHomeModel(service: service, authorizer: authorizer, environment: .dev, isOnline: { true })
+        home.askStartFresh()
+        home.showStartFreshIfWanted(othersAsk: true)
+        #expect(!home.asksStartFresh && !home.wantsStartFresh, "Delete's confirmation is up")
+        let delete = Task { await home.deleteAccount() }
+        for _ in 0..<2000 where !home.asksForEmailCode { try? await Task.sleep(for: .milliseconds(5)) }
+        try #require(home.asksForEmailCode)
+        home.startFreshTapped()
+        #expect(!home.asksStartFresh)
+        home.askStartFresh()
+        home.showStartFreshIfWanted()
+        #expect(!home.asksStartFresh)
+        home.answerEmailCode(nil)
+        await delete.value
+        #expect(service.account.account == account, "a cancel never deletes")
+        #expect(home.leaving == nil)
+        home.startFreshTapped()
+        #expect(home.asksStartFresh, "free again once Delete Account is cancelled")
+    }
+
     /// The ask is busy, not broken: it turns a spinner, has its words, and is no wait.
     @Test func theAskLooksAlive() {
         #expect(ChatSetup.keyMissing.isBusy && !ChatSetup.keyMissing.waits)

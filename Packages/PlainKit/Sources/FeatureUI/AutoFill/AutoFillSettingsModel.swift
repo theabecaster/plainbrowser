@@ -35,6 +35,8 @@ public final class AutoFillSettingsModel {
 
     public func load() async {
         canKeepCards = await store.canKeepCards()
+        // The no-passcode line belongs to that state only: once a passcode is back it goes.
+        if canKeepCards, errorMessage == AutoFillRules.noPasscodeLine { errorMessage = nil }
         addresses = (try? await store.addresses()) ?? addresses
         cards = (try? await store.cards()) ?? cards
         isLoaded = true
@@ -94,7 +96,7 @@ public final class AutoFillSettingsModel {
         } catch AutoFillStoreError.full {
             errorMessage = "That’s as many as Plain keeps. Delete one first."
         } catch AutoFillStoreError.noPasscode {
-            errorMessage = AutoFillRules.noPasscodeFooter
+            errorMessage = AutoFillRules.noPasscodeLine
         } catch {
             errorMessage = "Couldn’t save. Try again."
         }

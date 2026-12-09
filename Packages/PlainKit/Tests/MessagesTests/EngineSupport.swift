@@ -103,7 +103,7 @@ extension MessagesEngine {
     }
 
     /// No history read or upload, profile sync or snapshot write under way.
-    var loopsWorkEnded: Bool { !historyReading && !historyFlushScheduled && !profileSyncing && !snapshotWriting }
+    var loopsWorkEnded: Bool { !historyReading && !historyFlushing && !historyFlushScheduled && !profileSyncing && !snapshotWriting }
 }
 
 /// A thread-safe one-way switch.

@@ -1148,7 +1148,8 @@ sources: docs/research/notes.md, "Page appearance, both ways".
 - **The menu reads as three themes:** Dark "Light sites turn dark", Light "Dark sites turn light",
   Off "As the site made it". Light is offered on every site (the "made only in dark" line and the
   disabled state are gone). Settings' footer: "Shows websites dark, light or as they were made,
-  apart from Plain's own colors. Change one site from the address bar." The area past a converted
+  apart from Plain's own colors. Change one site from the address bar." (Removed 2026-12-09,
+  "Settings: no explanatory footers".) The area past a converted
   page's edges (and the strip under the status bar) takes the page's own converted background,
   tint included. The glyphs stay (moon, sun, slashed circle): they already name a theme each.
 - **Cost** (numbers in docs/research/notes.md): on a 6,300-element page the light direction
@@ -1208,7 +1209,8 @@ below; its engine, suggestion and per-site memory stay.
 - **Settings:** the Dark Pages switch becomes **Page Appearance** (Off, Dark, Light), the default,
   under Appearance, footer "Shows websites dark, light or as they were made, apart from Plain's
   own colors. Change one site from the address bar." Appearance's footers now speak of Plain's own
-  colors only ("Plain's own colors stay dark"), so the two rows never claim each other's job. It
+  colors only ("Plain's own colors stay dark"), so the two rows never claim each other's job (both footers
+  removed 2026-12-09, "Settings: no explanatory footers"). It
   stays because the default needs a place that isn't a page, and it replaces the switch rather
   than adding a row.
 - **The status bar belongs to the page.** On phones the page runs under the status bar (as in
@@ -14283,6 +14285,251 @@ before and after contact sheets, counts.md).
   `menu.zoomIn`, `menu.zoomOut`, `menu.zoomReset`, `menu.hideItems`, `menu.hiddenItems` and
   `menu.showHiddenItems` are inside Site Settings (helper `openSiteSettings()`); the percent's
   label is "Zoom, 100%" as before. `PageSheetModel.Row.stepper` and `onChips` are gone.
+
+## Open Copied Link's Paste button is whole (2026-12-09)
+
+- **The bug:** on the owner's Duo the copied link's row ended in "a weird cut out piece of a
+  circle". It was the system Paste button (`UIPasteControl`), shown when another app copied the
+  link. `UIPasteControl` reports no size (0 x 0) when it is made and gets one (66 x 34 pt at the
+  default text size) once the system has drawn its label. The row set its slot's width once, at
+  creation, from that empty size (0 + 8 pt) and clipped the slot, so 4 pt of the capsule's right
+  cap showed and the rest, with the word Paste, was cut away. Every phone and text size had it;
+  captures never did, because isolated runs hide the Paste button (their pasteboard is private).
+- **Chosen:** the slot wraps the button with Auto Layout (4 pt each side), so the size the system
+  reports, whenever it reports it, is the slot's; the button keeps its whole width (required
+  compression resistance) and the title truncates beside it; the row grows if the button is
+  taller than it; the slot is not clipped (the system also refuses a Paste button that is cut or
+  covered). The button stops growing at the largest non-accessibility text size
+  (`maximumContentSizeCategory`, the rule the page row's Copy button had): at AX3 it was 130 pt
+  wide and left the title "Open Co…"; the title keeps that room, and a tap on it opens the link
+  too. Nothing else changed: the Paste button still pastes with no alert, a tap on the row
+  still reads the pasteboard after the system asks, a link Plain copied still shows its address
+  and no button.
+- **Tests:** `CopiedLinkRowTests` stands in for the system's late size and checks the button is
+  whole, inside its slot and the row, and clear of the text, at five row widths and four sizes,
+  and that a reused row gives the slot back. `FocusCaptureTests.testCaptureCopiedLink` captures
+  the row (alone, first above recents, over a page, typing, a long known link) with
+  `-PlainFixtureForeignLink` (Debug builds in the simulator only), which shows the Paste button in
+  isolated runs, and checks the pixels of both of the capsule's ends against the paper. There the
+  button is drawn but takes no touch, and an isolated run refuses any paste, so a test never reads
+  the general pasteboard.
+## Settings: no explanatory footers (2026-12-09, autofill-quiet)
+
+Owner, on the Duo, about Settings > AutoFill: "too wordy… it's info the user isn't even asking
+about at the moment, might create doubt" and "I don't like the hints under the sections, just
+provide the feature; if the user wants all that info they can go to the privacy policy."
+
+**Rule** (docs/ui-reference.md, "Settings"): a screen is its title, its controls and its field
+labels. A line shows only when the user must act or cannot act: an error, or a blocked state in
+one short line, only in that state. A value that needs a sentence gets a clearer name, not a
+footer. No "i" buttons or info sheets. How a feature works, where data
+lives, what syncs and what Plain never does belong to the privacy policy.
+
+**AutoFill, removed:** Settings' row footer "Plain fills addresses and cards into forms with a
+tap."; under Addresses "Addresses sync with iCloud Keychain."; under Cards "Cards stay on this
+device. iOS confirms it's you before one is filled or shown, and Plain never saves the security
+code."; under the card editor's fields "Plain never saves the security code.". **Kept:** the
+no-passcode line, shorter: "Set a passcode to save cards." (was "…on this device…"), shown only
+when there is no passcode, the one state where Add Card can't work and the user can fix it; the
+editors' problem lines ("Check the card number.", "Check the expiry date.", a failed save);
+the error row; every behavior and gate (the Face ID ask, no security code field or storage, the
+passcode requirement) exactly as before. The prompts outside Settings (the save toast, "Saved to
+AutoFill", the bar's failure lines, the system ask's "Fill Visa •••• 4242") already say only what
+happened or what to do, and stay.
+
+**Elsewhere in Settings, removed as clearly redundant:** Search Engine's "Searches from the
+address bar use this engine." (the row says it); App Icon's "The icon on your Home Screen." (the
+title says it); Clear History and Data's "Removes your history, cookies and website data from
+this device." (its confirmation says the same, fuller, at the tap); Import's "Another browser on
+this device, or a file such as Safari's export." under "Choose Browser or File…" (the button says
+it).
+
+**Second pass, the same day** (coordinator: the owner's rule is general): removed Tab Layout's
+"Where your tabs show on this wide screen. The Tabs button shows them all."; Archive Tabs' four
+lines ("Tabs you haven't opened in a week move to the archive.", …; the values "After 12
+Hours", "After 1 Day", "After 1 Week", "Never" under "Archive Tabs" say it); Appearance's three
+("Plain's own colors follow the light or dark setting in Display & Brightness.", "…stay light.",
+"…stay dark."; System, Light and Dark are clear by name); Page Appearance's "Shows websites dark,
+light or as they were made, apart from Plain's own colors. Change one site from the address
+bar." (all of it: "Page" in the name already sets it apart from Appearance, its neighbour);
+Privacy Report's row line "Trackers Plain blocked in the last 30 days, on this device." and the
+report's "Known trackers Plain stopped from loading. The report stays on this device and is
+removed with Clear History and Data." and "Known trackers Plain stopped from loading on this
+page. Private tabs are never added to Last 30 Days."; Import's "Safari's export, or a bookmarks
+or history file from another browser." and "Pages you already have aren't added twice.". **Kept:**
+Tab Layout's blocked state, cut to "This screen is too narrow for a tab list." (the row is
+dimmed and must say why); the custom engine's "%s" line (needed to fill the field); Import's
+"Save it in Files, then choose it below." (a step); Import's destination line when the pages go
+somewhere other than this window's list ("Into Work."); About's license line.
+
+## Post View: a link from outside loads its page (2026-12-09, store-1-0 lane)
+
+Owner, 2026-12-09: "Real page for outside links." Apple's page "Preparing your app to be the
+default web browser" (read 2026-12-09) says a default browser "must navigate directly to the
+specified destination and render the expected web content. Apps that redirect to unexpected
+locations or render content not specified in the destination's source code don't meet the
+requirements". Post View shows the platform's embed in the page's place, so for a link Plain
+gets as the default browser that is a risk to the entitlement. No rejection for it was found;
+the owner chose not to be the test.
+
+- **Outside:** a link that reaches Plain through `open(externalURL:)`: another app's link with
+  Plain as the default browser, Plain's own link scheme (widgets), Shortcuts and Siri,
+  Spotlight, Handoff. The tab made for it is marked (`Tab.markArrivedFromOutside`, set in
+  `showArrival` and when a link held for an app check loads), and Post View's rule skips every
+  navigation Plain or a redirect starts in it (`PostViewRules.Navigation.isFromOutside`), so a
+  share link's hop to the post is covered too. All eight platforms.
+- **Inside, unchanged:** a link in a chat or a comment, a card, a link tapped on a page, a typed
+  or pasted address, a link dragged into the tab strip or sidebar (the person puts it there by
+  hand, as a paste). A link the user really taps on the page an outside link opened is inside
+  again (a touch on the page within the tap window: a script's `click()` does not count); so is
+  anything after the user navigates in that tab (an address, Back, Forward). A certificate
+  question's retry keeps the mark.
+- **Errs toward the page:** what the outside page does by itself (a script's redirect or
+  click, a button whose script sets the address) stays "outside", and so does a
+  `plainbrowser://open` link met on a page or in a chat, which takes the outside path. Each
+  shows the real page where Post View might have shown: the safe side of the rule.
+- **Not covered by a test:** the mark's travel through the held-for-app path, a redirecting
+  share link, a private window and a cold launch are read from the code (Codex round 3), not
+  exercised; the UI test covers a warm arrival through Plain's link scheme.
+- **Nothing is lost that was offered:** no page offers Post View by hand (there is no "Show
+  Post"), so the post's page is simply the page. An offer in the pill, as Reader's, is the way
+  to bring it back for outside links (docs/feedback.md, Open).
+- **Rejected:** keeping Post View and explaining it in the review notes (the owner's call:
+  the notes now say only that links open their destination); a setting.
+- Tests: `PostViewRulesTests.aLinkFromOutsidePlainLoadsItsPage` (one post per platform, outside
+  and inside), `PostViewTests.testALinkFromOutsideLoadsThePostsPage` (a link opened through the
+  system loads the post's page; the same post tapped on a page still opens Post View).
+
+## Delete Account: the code step could not be answered (2026-12-09, release blocker)
+
+Owner, on TestFlight, signed in to App Review's account: "Delete Account is stuck in the passcode
+screen: I can't cancel or submit any code; the Delete Account button is greyed out and Cancel does
+nothing."
+
+- **Cause:** the email-code alert hung on the Delete Account row, inside a section that is
+  `.disabled` while Delete Account runs. An alert takes the enabled state of the view it hangs on,
+  so it came up with its field, Delete Account and Cancel all disabled. Every email account had it
+  since the Passport shipped (2026-12-05); App Review's is one. The server was never the problem:
+  the review address takes its fixed code for the reauth and deletes
+  (`server/internal/flowtest/review_flow_test.go`, `TestReviewSignIn`).
+- **Fix:** the alert sits on the screen (`PassportEmailCodeAlert`), outside anything disabled, and
+  the banned Passport uses the same one. It also shows when the row it used to hang on is
+  scrolled away (Set Up on This iPhone asks from the top of the screen).
+- **Every step has a way out.** Cancel in the alert, Cancel on Apple's sheet, and closing the
+  Passport stop Delete Account at whatever step it waits on: the code being sent, the alert, the
+  code being checked (`PassportHomeModel.cancelDelete`). Nothing is asked of the server once the
+  Passport has closed. The deletion itself, once asked, runs to the server's answer even if the
+  person leaves, so the phone never keeps an account the server deleted; it is only asked after
+  the confirmation and a fresh sign-in. Set Up on This iPhone and Delete Account never run their
+  fresh sign-ins at once (they share the alert).
+- **A code that does not work is asked again**, with the reason as the alert's message ("That
+  code didn't match. Try again.", "Enter the 6-digit code."), after the last alert has gone
+  (`FixedChoices.passportCodeAskAgainAfter`). The alert's Delete Account is never disabled: it
+  checks the code when tapped, so no state can leave it greyed out. After the server stops taking
+  tries (5 wrong codes) the line under Delete Account says the code expired. Offline or a server
+  that did not answer: the short line, and Delete Account works again at once.
+- **Left as it was (engine, older than this fix):** a deletion still in flight when the person
+  signs out and into another account within its 20-second request time would erase local data
+  under the new session on its late success. Narrow; a follow-up binds it to the session epoch.
+- **Tests:** model tests for each step (wrong code, short code, cancel at the code, cancel while
+  it is sent, closing while it is checked or about to be asked again, closed before it began,
+  Set Up and Delete together, offline, too many tries, the review code) and UI tests on the
+  `-PlainPassport delete-*` scenes: an email account, App Review's (no email, its fixed code),
+  Sign in with Apple, a slow network, offline (`PassportDeleteAccountTests`).
+
+
+## Two flaky tests: a flush that returned early, an observation that fetched twice (2026-12-09, flaky-two lane)
+
+- **`aPhoneAwayDuringTheDeleteFollowsAndCannotBringItBack`: the engine returned too early.**
+  `flushHistory()` (and `readHistory()`) returned at once when a pass was already running: it only
+  asked that pass to go round once more. The test reads the log right after its flush; when a
+  background pass (a scheduled upload, a reconnect's sync) was running, what it had just seeded
+  was still on its way. A call now asks for one more pass and waits for that pass to end (never
+  for passes asked after it); a call from a pass's own work only asks, so it never waits on
+  itself. `aFlushAskedDuringAnotherReturnsOnlyOnceItsOwnPassSent` holds the first pass on the
+  server and reads what waits the moment the second call returns: it failed on every run before
+  the fix. The test also closes the away phone (`closeForTest`, which now waits for a running
+  flush too) instead of only `setActive(false)`, which left a read it had begun running.
+- **Who could have seen it:** nobody. The only caller that awaited the flush for real is Sign
+  Out, and what it found still waiting it kept as leftovers and sent later with the pending
+  sign-out; the server keeps one copy of each record.
+- **Sign Out's 3-second bound is real now.** The task group it used waited for the flush whatever
+  the deadline (a group waits for every child, and awaiting a task's value ignores
+  cancellation); only the early return above kept it short. It now ends at the first of the flush
+  and the deadline, and the flush goes on alone (`aSignOutNeverHangsOnARunningHistoryUpload`). A
+  flush pass is bound to the session it began under (its store, keys and `sessionEpoch`), so one
+  that outlives Sign Out stops instead of writing into the next account's store or log.
+- **Open (review round 3):** a Sign Out that ends at the deadline before the pass seeded
+  `history_seed` (after a migration or a restored server) does not carry those messages in its
+  leftovers, which hold only `history_out` and `history_forget`. The same was already true on dev
+  when a pass was running at Sign Out. Fix: seal the waiting seeds into the leftovers too.
+- **`syncOutboxChangesSendsEveryChangeButNeverAnEmptyOutbox`: PlainSQLite fetched twice for one
+  commit.** The in-memory observation read its generation before it queued the fetch. A commit
+  queued in between was already in the value and still woke the loop again, so the same count
+  came twice: at the start (the favorite's add) or after the delete, which the next mark follows
+  at once. On one connection the generation is now read in the fetch's own turn of the queue: one
+  value per commit (`inMemoryACommitQueuedBeforeTheFetchGivesNoSecondValue` forces that order). A
+  pool may still repeat a value; it never loses a commit (`docs/research/own-sqlite-design.md`
+  §4). Users: none; the only consumer schedules a sync push, and a repeat asks for the same push.
+
+## Plain Team listens on the event stream (2026-12-09, bot-stream)
+
+The review bot (`tools/plain-friends -review`, Plain Team) polled `GET /v1/queue` every 1.5 s,
+day and night: 54,146 requests in 24 h on production, all from it. Phones never poll; the bot now
+receives the way the app does (`docs/messages-api.md` §6, client rules), in `stream.go`:
+
+- **Page, then hold the stream.** On start, after a new sign-in and after `resync` it reads the
+  queue to its head, then holds one `GET /v1/events` from its last processed row. A `row` event is
+  processed like a queue row; a repeated `q` is skipped. Rows waiting together share one
+  acknowledgement, saved before it is sent, as before. A lost acknowledgement goes again with
+  the next batch and before the next connect.
+- **Reconnects** follow client rule 6: 0.5, 1, 2, 5, 15, 30 s (then 30 s), ±20 % jitter, reset
+  after a stream stayed up 60 s; a 503's `Retry-After` is honoured; 60 s without a byte ends a
+  stream. `rollover` reconnects at once. A `rollover` or `resync` within 10 s of a connect backs
+  off instead, so a server loop can't become a request loop. A row that fails for now (network,
+  5xx) drops the stream and reconnects from the last processed row, which brings it again.
+- **The safety poll** (one queue read every 5 minutes) runs only while no stream is up. It keeps
+  messages arriving, late, if the stream route breaks.
+- **`replaced` stops that friend; a process whose friends were all replaced exits 0**, with a
+  log line saying another instance took over (Plain Team is one friend, so it exits). With two
+  instances of the three dev friends, each keeps the friends it still holds. The LaunchAgent now
+  restarts the bot after every other exit (`KeepAlive` `SuccessfulExit` false, 30 s throttle);
+  a signal exits 1, so a stray `kill` does not leave it down. With plain `KeepAlive`, two
+  instances would take turns closing each other's stream every 10 s.
+- **Never acknowledged past the saved cursor.** A failed state save ends the process (exit 1;
+  the LaunchAgent restarts it from the disk, every 30 s while the disk stays broken, each time
+  with a `FATAL` log line; `health` shows the start count): what it did is ahead of its saved
+  replay records, and only a restart from the disk can't answer a message twice. The stop is
+  process-wide (`fatal.go`): every friend stops taking rows and sends its replies already due,
+  5 s for all of them, then the process exits. A reply scheduled but not yet due at that moment
+  is lost; that was already so whenever the process stopped. A catch-up reads at most 5
+  pages before jobs run; the heartbeat is written between pages and rows.
+- **`revoked` and 401** never reopen the stream with that session. The bot is not a person who
+  can be asked to sign in, so, as before, a queue answer of 401 makes it sign in again as a new
+  device (with its 1 s to 5 min backoff). If the queue still answers, the stream is tried again
+  after 5 minutes and the safety poll covers the gap.
+- **A database restore is an operator step**, not handled by the bot (lead, 2026-12-09). A
+  cursor above the server's queue (`ack_ahead` on a connect or an acknowledgement) stops the
+  friend, since a later acknowledgement could delete renumbered rows unread. The halt is saved
+  in the state file (`Halted`): a restart makes no request at all, not even a sign-in, and exits
+  2, so `health` says NOT OK; the LaunchAgent's 30 s restarts stay local; `launchagent.sh new-device` (the binary's `-new-device`) forgets the session so
+  the next start enrolls a new device, whose queue starts at row 1.
+- **Observable:** `<state>/<name>.heartbeat.json`, rewritten every minute: state, connected
+  since, last row, last error, requests in the last hour; no content or secrets.
+  `launchagent.sh health` (and `scripts/review-bot-status.sh` from this Mac) checks the agent, the
+  process, the heartbeat's age, the stream and that the Mac never sleeps. How the lead uses it:
+  `docs/app-review-guide.md`, "Keeping Plain Team up".
+- **Volume after:** about 4 stream connects an hour (the 14-minute rollover), plus one
+  acknowledgement per batch of messages. The review mode's own lookups are unchanged and now
+  the larger part: the `@plain.review` handle every 2 minutes (30 an hour), and while that account
+  has no keys its devices every 15 s (240 an hour), so the hello comes within 15 s of the
+  reviewer's sign-in. Left as it was; a follow-up could greet on the reviewer's first
+  `device_list` row, if the server queues one to a friend, instead of asking.
+- **Tests:** `tools/plain-friends/stream_test.go`, a fake server: paging on start, rows and a
+  repeated `q`, `resync`, a dropped and a silent stream, `rollover` (at once, and backed off when
+  it loops), `replaced`, `revoked`, the fallback poll's pace, the heartbeat. `TestE2E` passed
+  against a local server (`server/scripts/with-local-server.sh`) with the three friends on the
+  stream.
 
 ## A new device without the account key: the ask, Start Fresh, and a phone that keeps looking (2026-12-09, new-device-keys lane)
 

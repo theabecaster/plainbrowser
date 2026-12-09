@@ -98,6 +98,107 @@ final class FocusCaptureTests: XCTestCase {
         }
     }
 
+    /// Open Copied Link in each of its states: another app's link (the system Paste button at the
+    /// row's end, `-PlainFixtureForeignLink`) alone, above recents and favorites, over a page, and
+    /// the rows after typing; then a long link Plain copied itself (its address, no Paste).
+    /// The Paste button must sit whole inside its row on every screen and text size.
+    func testCaptureCopiedLink() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        tag = environment["PLAIN_CAPTURE_TAG"] ?? "copied"
+        let server = try TestServer()
+        try server.start()
+        defer { server.stop() }
+
+        func checkPaste(_ app: XCUIApplication, _ name: String) {
+            let row = app.descendants(matching: .any)["focus.copiedLink.row"]
+            XCTAssertTrue(row.waitFor(timeout: 3), "\(name): Open Copied Link with Paste")
+            let paste = row.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Paste")).firstMatch
+            guard row.exists, paste.exists else { return XCTFail("\(name): no Paste button in the row") }
+            let inner = row.frame.insetBy(dx: 4, dy: 0)
+            XCTAssertTrue(inner.contains(paste.frame), "\(name): Paste \(paste.frame) is cut by its row \(row.frame)")
+            // The frame says nothing of a clip: the pixels do. The capsule's left cap is drawn
+            // (it differs from the row's paper just left of the button), as its right cap is.
+            let frame = paste.frame
+            // The screen that shows the app (the Duo's other screen is dark): the brightest paper.
+            let shot = XCUIScreen.screens.map { $0.screenshot().image }.max { a, b in
+                color(a, CGPoint(x: frame.minX - 3, y: frame.midY)).reduce(0, +)
+                    < color(b, CGPoint(x: frame.minX - 3, y: frame.midY)).reduce(0, +)
+            } ?? XCUIScreen.main.screenshot().image
+            let paper = color(shot, CGPoint(x: frame.minX - 3, y: frame.midY))
+            // 4 pt inside each end, on the capsule's middle line: its fill, clear of the label.
+            let leftCap = color(shot, CGPoint(x: frame.minX + 4, y: frame.midY))
+            let rightCap = color(shot, CGPoint(x: frame.maxX - 4, y: frame.midY))
+            XCTAssertGreaterThan(distance(leftCap, paper), 0.08, "\(name): Paste's left end is not drawn (cut)")
+            XCTAssertGreaterThan(distance(rightCap, paper), 0.08, "\(name): Paste's right end is not drawn")
+            print("COPIEDROW \(name): row \(row.frame) paste \(frame) paper \(paper) left \(leftCap) right \(rightCap)")
+        }
+
+        // Another app's link, nothing else kept: the row alone.
+        var app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainFixtureForeignLink"]
+        app.launch()
+        var field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitFor(timeout: 10))
+        pause(1.5)
+        checkPaste(app, "alone")
+        shot("cl-1-alone")
+        app.terminate()
+
+        // Above recent pages and favorites, then over a page, then typing.
+        app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainFixtureForeignLink", "-PlainSeedFavorites", "-PlainSeedHistory", "-PlainTestSummaries"]
+        app.launch()
+        field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitFor(timeout: 10))
+        pause(1.5)
+        checkPaste(app, "first")
+        shot("cl-2-first")
+        field.typeText(server.address("/long") + "\n")
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 15))
+        pause(1.5)
+        app.buttons["addressPill"].tap()
+        pause(1.5)
+        checkPaste(app, "page")
+        shot("cl-3-page")
+        field.typeText(XCUIKeyboardKey.delete.rawValue + "loc")
+        pause(1.2)
+        shot("cl-4-inline-completion")
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4) + "pla")
+        pause(1.2)
+        shot("cl-5-typing")
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3))
+        let browse = app.buttons["field.browse"]
+        if browse.waitFor(timeout: 1) {
+            browse.tap()
+            pause(0.8)
+            shot("cl-6-browse-armed")
+        }
+        app.terminate()
+
+        // A long link Plain copied itself: its address on the second line, no Paste.
+        app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainSeedHistory"]
+        app.launch()
+        field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitFor(timeout: 10))
+        let long = "/echo/2026/12/09/a-very-long-article-address-with-many-words-in-its-path-that-never-ends/index.html"
+        field.typeText(server.address(long) + "\n")
+        XCTAssertTrue(app.webViews.staticTexts["Echo"].waitFor(timeout: 15))
+        pause(1)
+        app.buttons["addressPill"].tap()
+        let copy = app.buttons["field.copy"]
+        XCTAssertTrue(copy.waitFor(timeout: 2))
+        copy.tap()
+        field.typeText(server.address("/b") + "\n")
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 15))
+        pause(1)
+        app.buttons["addressPill"].tap()
+        XCTAssertTrue(app.buttons["focus.copiedLink"].waitFor(timeout: 3), "Open Copied Link with its address")
+        pause(1.2)
+        shot("cl-7-known-long")
+    }
+
     /// Holds the sheet open over a page and shoots every 3 s for 36 s, while the script folds,
     /// unfolds or rotates the device (`MARK hold` in the log says when it started).
     func testCaptureHoldOpen() throws {
@@ -286,6 +387,30 @@ final class FocusCaptureTests: XCTestCase {
             tap(app.buttons["menu.sidePane"], app)
             focusShot("sidepane")
         }
+    }
+
+    /// The color at a point (in screen points) of a screenshot, as red, green and blue from 0 to 1.
+    private func color(_ image: UIImage, _ point: CGPoint) -> [CGFloat] {
+        guard let cg = image.cgImage else { return [0, 0, 0] }
+        let scale = CGFloat(cg.width) / image.size.width
+        let x = min(max(Int(point.x * scale), 0), cg.width - 1)
+        let y = min(max(Int(point.y * scale), 0), cg.height - 1)
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let space = CGColorSpaceCreateDeviceRGB()
+        let drawn = pixel.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(
+                data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(cg, in: CGRect(x: -x, y: y - cg.height + 1, width: cg.width, height: cg.height))
+            return true
+        }
+        guard drawn else { return [0, 0, 0] }
+        return pixel.prefix(3).map { CGFloat($0) / 255 }
+    }
+
+    private func distance(_ a: [CGFloat], _ b: [CGFloat]) -> CGFloat {
+        zip(a, b).map { abs($0 - $1) }.max() ?? 0
     }
 
     /// The simulator's resizable window reports its frames at a third of their size while touches

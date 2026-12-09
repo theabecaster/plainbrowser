@@ -41,6 +41,8 @@ public final class PassportHomeModel {
     public var asksForEmailCode = false
     public private(set) var emailCodePurpose = CodePurpose.delete
     public var emailCodeText = ""
+    /// The line over the code field when it asks again: a code that didn't match, or not 6 digits.
+    public private(set) var emailCodeHint: String?
     /// Start Fresh is running (review B3).
     public private(set) var isSettingUpAgain = false
     public private(set) var setUpFailure: PassportFailure?
@@ -61,6 +63,8 @@ public final class PassportHomeModel {
     @ObservationIgnored private var listener: Task<Void, Never>?
     @ObservationIgnored private var emailCodeAnswer: CheckedContinuation<String?, Never>?
     @ObservationIgnored private var isClosed = false
+    /// Delete Account while it runs: Cancel and closing the Passport stop it (`cancelDelete`).
+    @ObservationIgnored private var deleteWork: Task<Void, any Error>?
 
     public init(
         service: any PassportService, authorizer: any PassportAuthorizing, environment: PassportEnvironment = .current(),
@@ -272,28 +276,64 @@ public final class PassportHomeModel {
 
     /// Delete Account, behind a fresh sign-in: one system sheet when the last one is not recent
     /// (docs/messages-auth.md §8), so a phone left unlocked can't erase an identity.
+    /// Every step before the deletion itself can be stopped (`cancelDelete`): the Apple sheet, the
+    /// code being sent, the code alert, the code being checked. Nothing on screen is ever left
+    /// waiting with no way out (owner, 2026-12-09: the code alert could not be answered).
     public func deleteAccount() async {
-        guard leaving == nil else { return }
+        // One fresh sign-in at a time: Set Up on This iPhone shares the code alert.
+        guard leaving == nil, !isSettingUpAgain else { return }
         leaving = .delete
         leaveFailure = nil
         let interval = Signposts.signposter.beginInterval(Signposts.passportLeave, "delete")
-        do {
+        let work = Task { @MainActor [self] in
+            // Stopped before it began (Cancel, or the Passport closed): nothing is asked.
+            try Task.checkCancellation()
+            guard !isClosed else { throw PassportFailure.cancelled }
             do {
-                try await service.deleteAccount()
+                try await deleteOnServer()
             } catch MessagesError.reauthRequired {
                 try await reauthenticate(for: .delete)
-                try await service.deleteAccount()
+                try Task.checkCancellation()
+                try await deleteOnServer()
             }
+        }
+        deleteWork = work
+        do {
+            try await work.value
             forget()
         } catch {
-            let failure = PassportFailure(error, isOnline: isOnline())
+            let failure = work.isCancelled ? .cancelled : PassportFailure(error, isOnline: isOnline())
             if failure != .cancelled {
                 leaveFailure = failure
                 Haptic.failed.play()
             }
         }
+        deleteWork = nil
+        emailCodeHint = nil
         Signposts.signposter.endInterval(Signposts.passportLeave, interval)
         leaving = nil
+    }
+
+    /// The deletion itself. Once asked it runs to the server's answer even if the person cancels
+    /// meanwhile (its own task, which a cancel does not reach), so this phone never keeps an
+    /// account the server deleted. The person confirmed it before it was asked.
+    private func deleteOnServer() async throws {
+        let service = service
+        try await Task { @MainActor [self] in
+            // Checked where the request starts, with no wait between: a cancel that came while
+            // this task was queued still stops it.
+            guard !isClosed, deleteWork?.isCancelled != true else { throw PassportFailure.cancelled }
+            try await service.deleteAccount()
+        }.value
+    }
+
+    /// Stops Delete Account at whatever step it waits on, and answers a code alert still up.
+    public func cancelDelete() {
+        if let deleteWork {
+            Signposts.signposter.emitEvent(Signposts.passportCode, "cancel")
+            deleteWork.cancel()
+        }
+        answerEmailCode(nil)
     }
 
     // MARK: Setting up (review B3, docs/messages-protocol.md §6 "Asking first")
@@ -330,7 +370,14 @@ public final class PassportHomeModel {
     /// Start Fresh tapped on the Passport itself.
     public func startFreshTapped() {
         wantsStartFresh = false
-        asksStartFresh = true
+        if canAskStartFresh { asksStartFresh = true }
+    }
+
+    /// Nothing else holds the screen: no Start Fresh running, no Sign Out or Delete Account
+    /// running, no code alert up. The confirmation and the code alert sit on the same screen and
+    /// only one can show (Delete Account's code alert, owner 2026-12-09).
+    private var canAskStartFresh: Bool {
+        setupStep == .keyMissing && !isSettingUpAgain && leaving == nil && !asksForEmailCode
     }
 
     /// The choice is gone (the key came, setup finished, the Passport closed): nothing is asked
@@ -341,11 +388,13 @@ public final class PassportHomeModel {
     }
 
     /// The Passport's home is on screen and settled: the confirmation that was asked for, if
-    /// the choice is still there to make.
-    public func showStartFreshIfWanted() {
+    /// the choice is still there to make and nothing else is asking (`othersAsk`: the screen's
+    /// own Sign Out or Delete Account confirmation is up). Dropped, not deferred: Start Fresh
+    /// stays first on the screen.
+    public func showStartFreshIfWanted(othersAsk: Bool = false) {
         guard wantsStartFresh else { return }
         wantsStartFresh = false
-        if setupStep == .keyMissing, !isSettingUpAgain { asksStartFresh = true }
+        if canAskStartFresh, !othersAsk { asksStartFresh = true }
     }
 
     /// Try Again (too many devices): setup runs once more.
@@ -358,7 +407,8 @@ public final class PassportHomeModel {
     /// Start Fresh, confirmed: a new account key, behind a fresh sign-in when the one
     /// that brought the person here is older than 5 minutes.
     public func setUpAgain() async {
-        guard !isSettingUpAgain else { return }
+        // One fresh sign-in at a time: Delete Account shares the code alert.
+        guard !isSettingUpAgain, leaving == nil else { return }
         isSettingUpAgain = true
         setUpFailure = nil
         let interval = Signposts.signposter.beginInterval(Signposts.passportSetUp, "setUpAgain")
@@ -370,6 +420,8 @@ public final class PassportHomeModel {
                 // proved it is never started fresh on its behalf.
                 let chosen = service.account.account?.id
                 try await reauthenticate(for: .setUp)
+                // Closed while the code was checked: the new key waits for the person.
+                guard !isClosed else { throw PassportFailure.cancelled }
                 guard let chosen, service.account.account?.id == chosen, setupStep == .keyMissing else { throw MessagesError.notSignedIn }
                 try await service.replaceAccountKey()
             }
@@ -398,6 +450,8 @@ public final class PassportHomeModel {
         switch leaveFailure {
         case nil: nil
         case .offline?, .unreachable?, .rateLimited?: leaveFailure?.line
+        case .codeExpired?: "That code has expired. Tap Delete Account for a new one."
+        case .codeNotSent?: leaveFailure?.line
         default: "Couldn't delete the account."
         }
     }
@@ -409,17 +463,43 @@ public final class PassportHomeModel {
             // build that signed in with one reauthenticates with Apple, which works when it has
             // Apple linked; otherwise the server refuses and the line says so.
             let nonce = try await service.appleNonce(.reauth)
-            try await service.reauthenticateWithApple(try await authorizer.apple(nonce: nonce))
+            try Task.checkCancellation()
+            let credential = try await authorizer.apple(nonce: nonce)
+            try Task.checkCancellation()
+            try await service.reauthenticateWithApple(credential)
         case .email?:
+            try Task.checkCancellation()
             try await service.emailReauthStart()
             // The Passport closed while the code went out: no alert to answer.
+            try Task.checkCancellation()
             guard !isClosed else { throw PassportFailure.cancelled }
-            emailCodeText = ""
             emailCodePurpose = purpose
-            asksForEmailCode = true
-            let code = await withCheckedContinuation { emailCodeAnswer = $0 }
-            guard let code, !code.isEmpty else { throw PassportFailure.cancelled }
-            try await service.emailReauthFinish(code: code)
+            emailCodeHint = nil
+            defer { emailCodeHint = nil }
+            // Asked until a code works, the person cancels, or the server stops taking tries
+            // (`email_code_expired` after 5 wrong codes, a limit): those end with the line.
+            while true {
+                // Asking again: after the last alert has gone, or the new one is not shown.
+                if emailCodeHint != nil { try await Task.sleep(for: FixedChoices.passportCodeAskAgainAfter) }
+                // The Passport closed or the step was cancelled meanwhile: never an alert for no one.
+                guard !isClosed, !Task.isCancelled else { throw PassportFailure.cancelled }
+                emailCodeText = ""
+                asksForEmailCode = true
+                let code = await withCheckedContinuation { emailCodeAnswer = $0 }
+                guard let code, !code.isEmpty, !Task.isCancelled, !isClosed else { throw PassportFailure.cancelled }
+                guard code.count == Self.emailCodeDigits else {
+                    emailCodeHint = Self.codeHintLength
+                    continue
+                }
+                do {
+                    try await service.emailReauthFinish(code: code)
+                    return
+                } catch {
+                    try Task.checkCancellation()
+                    guard PassportFailure(error, isOnline: isOnline()) == .codeWrong else { throw error }
+                    emailCodeHint = Self.codeHintWrong
+                }
+            }
         case .development?, nil:
             throw PassportFailure.signIn
         }
@@ -429,7 +509,7 @@ public final class PassportHomeModel {
     public func closing() {
         isClosed = true
         startFreshSettled()
-        answerEmailCode(nil)
+        cancelDelete()
     }
 
     /// The Passport is on screen (again).
@@ -440,8 +520,17 @@ public final class PassportHomeModel {
         asksForEmailCode = false
         let answer = emailCodeAnswer
         emailCodeAnswer = nil
-        answer?.resume(returning: code.map { String($0.filter(\.isNumber).prefix(6)) })
+        if answer != nil {
+            if code == nil { Signposts.signposter.emitEvent(Signposts.passportCode, "cancel") } else { Signposts.signposter.emitEvent(Signposts.passportCode, "code") }
+        }
+        // Digits only (a pasted "123 456" works); a code of another length is asked again.
+        answer?.resume(returning: code.map { String($0.filter(\.isASCII).filter(\.isNumber)) })
     }
+
+    /// The server's codes, emailed and App Review's fixed ones alike, are 6 digits.
+    static let emailCodeDigits = 6
+    static let codeHintWrong = "That code didn't match. Try again."
+    static let codeHintLength = "Enter the 6-digit code."
 
     /// Sign-out drops what this phone held for the account.
     private func forget() {

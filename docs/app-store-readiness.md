@@ -5,6 +5,9 @@ day, so Plain, Messages included, can be submitted with no known rejection risk.
 prep: no screenshots, notes or App Store Connect changes were made. Items marked **Owner** are
 things only the owner can do, mostly answers and URLs in App Store Connect.
 
+Audited again on 2026-12-09 against `dev` (ec890a58) for the 1.0 submission: the rows changed that
+day say so, and `docs/app-store-submission.md`, "Audit of 2026-12-09", lists every finding.
+
 Status: **Done** (true in code, with a proof), **Fixed** (changed on `store-ready`), **Owner**
 (needs the owner), **Blocker** (blocks a submission until done), **Watch** (fine today, could
 break).
@@ -42,17 +45,17 @@ All read 2026-12-06.
 | Item | Status | Proof and notes |
 |---|---|---|
 | No prohibited browser usage strings (`NSPhotoLibraryUsageDescription`, `NSLocationAlways…`, `NSHomeKitUsageDescription`, `NSBluetoothAlwaysUsageDescription`, `NSHealth…`) | **Done** | Release `Plain.app/Info.plist` dump: none present. The extensions have no usage strings |
-| Usage strings present are used and worded for what they do | **Done** | Camera (sites, Passport's code scanner), Microphone (sites, dictation), Speech Recognition (`requiresOnDeviceRecognition = true`, so "nothing you say is sent anywhere" holds), Location When In Use (sites only; Plain itself only reads the status), Local Network (pages on the network, and People Nearby; `NSBonjourServices` lists `_plain-nearby._tcp`), Face ID (private tabs, and the Keychain's ask before a saved card is filled or shown), Photo Library Add (saving images). Camera also names AutoFill's card scan |
+| Usage strings present are used and worded for what they do | **Done** | Camera (sites; in Messages a photo or video to send, the profile photo, a group's photo since 2026-12-09, and the code scanner), Microphone (sites, dictation, the sound of a video taken in Messages), Speech Recognition (`requiresOnDeviceRecognition = true`, so "nothing you say is sent anywhere" holds), Location When In Use (sites only; Plain itself only reads the status), Local Network (pages on the network, and People Nearby; `NSBonjourServices` lists `_plain-nearby._tcp`), Face ID (private tabs, hidden messages, and the Keychain's ask before a saved card is filled or shown), Photo Library Add (saving images and videos from pages and Messages). Camera also names AutoFill's card scan. Calendar, contact and 3D files open the system's own sheets (Add to Calendar, New Contact, AR Quick Look), which need no access and no usage string; Plain declares none (2026-12-09) |
 | http and https in `CFBundleURLTypes` | **Done** | Default-browser requirement 1 |
 | No `UIWebView` | **Done** | Not referenced anywhere |
 | On launch, a field for a URL | **Done** | The browser opens on the search field; the first-run intro is skipped when Plain is launched for a link (`SceneDelegate`, `showsIntro`) |
 | Opens the requested page, with nothing injected | **Done** | Dark Pages is off by default; content blocking only hides or blocks, as Safari's content blockers do, which the requirements allow |
 | No Universal Links claimed | **Done** | Associated domains are `webcredentials:` only |
-| Background modes | **Done** | `audio` (web audio and PiP, Safari's behavior; 2.5.4 lists audio playback), `remote-notification` (CloudKit and Messages pushes), `fetch` (Messages' `BGAppRefreshTask`, identifier in `BGTaskSchedulerPermittedIdentifiers`) |
+| Background modes | **Done** | `audio` (web audio and PiP, Safari's behavior, and Listen to Page since 2026-12-09: the system voice reading an article, started by the person, with Now Playing; 2.5.4 lists audio playback; the review notes say how to start each), `remote-notification` (CloudKit and Messages pushes), `fetch` (Messages' `BGAppRefreshTask`, identifier in `BGTaskSchedulerPermittedIdentifiers`) |
 | `ITSAppUsesNonExemptEncryption = NO` | **Done** | Plain's encryption (Messages' E2EE, iCloud sync's) is Apple's operating system's only: `CryptoKit`, `Security`, `URLSession`; no crypto library of Plain's own and no algorithm implemented in the app. Apple's table: "Your app uses encryption limited to that within the Apple operating system: No documentation required in App Store Connect." If a crypto library is ever added, set `YES` and, for France, upload the French encryption declaration |
 | `aps-environment` | **Done** | `development` in the file; Xcode signs App Store builds with the production environment from the distribution profile (TestFlight already works) |
 | Web-browser entitlement only on the App Store bundle id | **Done** | `Plain.entitlements` (granted id) has it; `Plain.dev.entitlements` does not |
-| Notification filtering entitlement | **Watch** | Not in the entitlements while the request is pending; every device registers `filtering: false`, so the clear and unsend paths stay off. Switching it on: `docs/research/messages-notifications.md` §13 |
+| Notification filtering entitlement | **Watch** | Not in the entitlements while the request (N86APMPNY9) is pending; every device registers `filtering: false`, so the clear and unsend paths stay off. 1.0 ships this way (owner, 2026-12-09); the entitlement goes into the first update after the grant. Switching it on: `docs/research/messages-notifications.md` §13 |
 | Dev sign-in secret | **Done** | `PlainDevAuthSecret` is empty in Release; the engine only accepts it against the dev server, which a Release build without the `.dev` suffix never talks to |
 
 ## Privacy manifests
@@ -104,14 +107,22 @@ analytics, product personalization, other purposes: **none**. Every collected ty
 | Contacts | **Yes** | The server holds who is in which conversation, and blocks: a social graph inside Plain, which Apple counts as Contacts. Plain never reads the address book |
 | User Content: Photos or Videos | **Yes** | Only a link card's picture inside a reported message (a report sends the message as received). Otherwise card images are end-to-end encrypted |
 | User Content: Audio Data | No | |
-| Browsing History | No | Plain never tells its server which pages you visit. Reading a site's comments sends only its host, with no account. A comment's host is part of the comment the user chose to post (Other User Content) |
-| Search History | No | Searches go from the phone straight to the user's chosen engine (suggestions for engines without a working endpoint go to DuckDuckGo); no Plain server sees them |
+| Browsing History | **Yes, not linked** (2026-12-09; was No) | Only in a summary report the person sends (the Report row on a summary, since 2026-12-08): the page's address without its query, or the addresses a Browse for Me answer was written from. No account, no device id; kept 90 days (`server/internal/aireports`, migration 0028). Otherwise Plain never tells its server which pages you visit: reading a site's comments sends only its host, with no account, and a comment's host is part of the comment the user chose to post (Other User Content) |
+| Search History | **Yes, not linked** (2026-12-09; was No) | Only in a report on a Browse for Me summary: the search it answered (up to 512 bytes), with no account or device id. Otherwise searches go from the phone straight to the user's chosen engine (suggestions for engines without a working endpoint go to DuckDuckGo) and no Plain server sees them |
 | Location, Health, Sensitive Info, Purchases | No | |
 | Financial Info: Payment Info | No | AutoFill's saved cards are in the device's Keychain only (never synced, never backed up, never sent to Plain or anyone but the site the user fills). Apple counts data as collected when it leaves the device for the developer or a partner; this never does. Saved addresses sync through the user's own iCloud Keychain, end-to-end encrypted, which Plain cannot read |
 | Usage Data: Product Interaction | **Yes** | Likes on comments, each chat's last read message (for notification counts) and the posting limits' counters, all for App Functionality |
-| Usage Data: Advertising Data, Other Usage Data; Diagnostics | No | No analytics, no crash reporting of Plain's own; the server logs route names, never addresses |
+| Usage Data: Advertising Data, Other Usage Data | No | No analytics |
+| Diagnostics: Other Diagnostic Data | **Yes, not linked** (conservative; published 2026-12-08) | The server's request log: route, status, duration and an error code, with no account, device or address. No crash reporting of Plain's own. Crash Data and Performance Data: No |
 
-The app's `PrivacyInfo.xcprivacy` lists the same collected types. AutoFill (2026-12-07) changes no answer and adds nothing to the manifest: it collects nothing, uses no required-reason API beyond UserDefaults (already declared: the count of save offers let pass), and the Keychain and LocalAuthentication need no declaration.
+**Reporting a summary and the label (2026-12-09).** The label published on 2026-12-08 has
+neither Browsing History nor Search History; the owner adds both, not linked, before Submit
+(`docs/app-store-submission.md`, item 3). Apple's optional-disclosure rule for feedback forms is
+not relied on: it asks that the form show the person's name or account, and this report is
+anonymous on purpose. The summary's text and reason are Other User Content, already on the label.
+
+The app's `PrivacyInfo.xcprivacy` lists the same collected types (11 since 2026-12-09: the eight
+linked ones, and Browsing History, Search History and Other Diagnostic Data, not linked). AutoFill (2026-12-07) changes no answer and adds nothing to the manifest: it collects nothing, uses no required-reason API beyond UserDefaults (already declared: the count of save offers let pass), and the Keychain and LocalAuthentication need no declaration.
 
 ## User-generated content (1.2)
 
@@ -140,10 +151,10 @@ The app's `PrivacyInfo.xcprivacy` lists the same collected types. AutoFill (2026
 
 | Guideline | Status | Notes |
 |---|---|---|
-| 2.5.1 public APIs only | **Done** | The private selectors in the tree (`_killWebContentProcess`, `_webProcessIdentifier`, `_setDragInteractionPolicy:`, `IdleProbe`, `TestKeyboard`) are all inside `#if DEBUG`; the Release binary's strings carry none of them (symbol proof) |
+| 2.5.1 public APIs only | **Done**; **Watch** | Wallet passes, calendar files and contact cards call public classes (PassKit, EventKitUI, ContactsUI) by name after loading the framework on first use, to keep launch fast (`WalletPasses.swift`, `SystemFiles.swift`): public API, but a static scan sees `dlopen` and class names as strings. The private selectors in the tree (`_killWebContentProcess`, `_webProcessIdentifier`, `_setDragInteractionPolicy:`, `IdleProbe`, `TestKeyboard`) are all inside `#if DEBUG`; the Release binary's strings carry none of them (symbol proof) |
 | 2.5.6 WebKit | **Done** | `WKWebView` only |
 | 2.5.16 extensions related to the app | **Done** | Widgets (search, favorites), notifications (Messages), share (send to a chat) |
-| 2.5.19 no hidden or dormant features | **Done** (B7 closed) | People Nearby ships visible and working. Launch-argument test hooks cannot be reached from an App Store install |
+| 2.5.19 no hidden or dormant features | **Done** (B7 closed) | People Nearby ships visible and working. Launch-argument test hooks cannot be reached from an App Store install. "Update Plain" (shown when the server asks for a newer build) opens the App Store for an App Store install and TestFlight only for a TestFlight install (2026-12-09; it opened TestFlight for everyone) |
 | 3.1 payments | **Done** | No StoreKit, purchases or tips |
 | 4.2 minimum functionality, 4.3 spam | **Done** | A full browser with its own engine features, sync and Messages |
 | 4.5.4 push | **Done** | Notifications are asked for after sign-up, never required, never marketing; pushes carry only ciphertext |

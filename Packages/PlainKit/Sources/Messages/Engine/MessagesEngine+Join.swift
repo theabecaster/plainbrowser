@@ -1,0 +1,393 @@
+import BrowserCore
+import CryptoKit
+import Foundation
+import MessagesCore
+import PerfSignposts
+
+// Use Another Device (docs/research/key-recovery-design.md §4; wire §4D; protocol §6A).
+//
+// The new device shows a code; a signed-in device of the account scans it and, after its person
+// allows, seals the account key's seed to the code's one-time key with the code's secret as the
+// HPKE PSK. The server relays bytes it cannot open. The new device opens them, checks the seed
+// against the server's head list and the sealed checkpoint, keeps the key on this device only
+// (`joined`: never in this Apple Account's iCloud Keychain), and enrolls as an ordinary new device.
+
+/// One code this device shows (or showed a moment ago: a scan made just before a new code still
+/// lands), with what opens its answer.
+struct ActiveJoin: Sendable {
+    let code: DeviceJoin.Code
+    let privateKey: Curve25519.KeyAgreement.PrivateKey
+    /// When to show a new code (ms): the server keeps each 10 minutes; a new one 30 s before.
+    let renewAtMs: UInt64
+    let expiresAtMs: UInt64
+}
+
+/// The engine's part of Use Another Device.
+struct JoinEngineState: Sendable {
+    var availability: JoinAvailability = .none
+    var code: JoinCodeState = .idle
+    var generation = 0
+    var active: [ActiveJoin] = []
+    var isPad = false
+    var task: Task<Void, Never>?
+    /// The old device's side: codes other devices of the account show now.
+    var pending: [String: PendingJoin] = [:]
+    /// Joins this device answered, by id, and how each ended (`join_ended`).
+    var answered: [String: String] = [:]
+    var reportedCapable = false
+}
+
+extension MessagesEngine {
+    // MARK: The new device
+
+    /// Asks the server whether a scan can work for this phone (the card's Use Another Device).
+    func refreshJoinAvailability() async {
+        guard let token, let session, !session.enrolled, session.handle != nil else {
+            setJoinAvailability(.none)
+            return
+        }
+        do {
+            let status: Wire.JoinStatus = try await api.call("GET", "/v1/account/joins/status", token: token)
+            switch status.canJoin {
+            case "ready": setJoinAvailability(.ready)
+            case "update": setJoinAvailability(.update)
+            default: setJoinAvailability(.none)
+            }
+        } catch {
+            // An older server (404) or no answer: nothing is offered that may not work.
+            if error.status == 404 || error.status == 403 { setJoinAvailability(.none) }
+        }
+    }
+
+    func setJoinAvailability(_ value: JoinAvailability) {
+        guard joins.availability != value else { return }
+        joins.availability = value
+        emit(.joinAvailability(value))
+    }
+
+    func setJoinCode(_ value: JoinCodeState) {
+        guard joins.code != value else { return }
+        joins.code = value
+        emit(.joinCode(value))
+    }
+
+    /// The code screen opened: register a code, keep it live, and read the answer.
+    func startJoinCode(isPad: Bool) {
+        joins.task?.cancel()
+        joins.isPad = isPad
+        setJoinCode(.starting)
+        let interval = Signposts.signposter.beginInterval(Signposts.joinCodeShown)
+        joins.task = Task { [weak self] in
+            await self?.runJoin()
+            Signposts.signposter.endInterval(Signposts.joinCodeShown, interval)
+        }
+    }
+
+    /// The code screen closed (Cancel, Plain left the front): its joins end on the server too, so
+    /// the other devices' rows go. A key already being set up is left to finish.
+    func stopJoinCode() async {
+        if case .bringing = joins.code { return }
+        joins.task?.cancel()
+        joins.task = nil
+        let ended = joins.active
+        joins.active = []
+        setJoinCode(.idle)
+        guard let token else { return }
+        for join in ended {
+            try? await api.run("DELETE", "/v1/account/joins/\(Base64URL.encode(join.code.join.bytes))?reason=cancelled", token: token)
+        }
+    }
+
+    private func runJoin() async {
+        var failed = false
+        while !Task.isCancelled {
+            guard let token, let session, let account = ID16(uuidString: session.accountID) else { return }
+            if session.enrolled {
+                setJoinCode(.idle)
+                return
+            }
+            let now = nowMs
+            joins.active.removeAll { $0.expiresAtMs <= now }
+            if joins.active.last.map({ $0.renewAtMs <= now }) ?? true {
+                do {
+                    try await registerJoinCode(account: account, token: token)
+                    joins.generation += 1
+                    if joins.generation > 1 { Signposts.signposter.emitEvent(Signposts.joinCodeRenewed) }
+                    if let newest = joins.active.last {
+                        setJoinCode(.code(text: newest.code.text, generation: joins.generation, didFail: failed))
+                    }
+                } catch {
+                    switch error {
+                    case .transport: setJoinCode(.offline)
+                    case .http(_, "rate_limited", _, let retry):
+                        setJoinCode(.tooManyCodes(retryAfter: retry ?? 60))
+                        await config.sleep(min(retry ?? 60, 300))
+                        continue
+                    case .http(401, _, _, _):
+                        return // the sign-in ended: the card says "Sign in again"
+                    default: setJoinCode(.unreachable)
+                    }
+                    await config.sleep(FixedChoices.messagesJoinPoll * 5)
+                    continue
+                }
+            }
+            do {
+                let (data, status) = try await api.send(api.request("GET", "/v1/account/joins/mine/blob", token: token))
+                if status == 200, let answer = try? Wire.decode(Wire.JoinBlob.self, from: data),
+                   let join = joins.active.first(where: { $0.code.join.bytes == answer.joinID.data })
+                {
+                    if await finishJoin(join, answer: answer, account: account, token: token) { return }
+                    failed = true
+                    joins.active = [] // a new code next round
+                    continue
+                }
+                if case .offline = joins.code, let newest = joins.active.last {
+                    setJoinCode(.code(text: newest.code.text, generation: joins.generation, didFail: failed))
+                }
+            } catch {
+                if case .transport = error { setJoinCode(.offline) }
+            }
+            await config.sleep(FixedChoices.messagesJoinPoll)
+        }
+    }
+
+    /// Registers a new code: the device key the code names is the one this phone enrolls with.
+    private func registerJoinCode(account: ID16, token: String) async throws(APIError) {
+        let deviceKey: DeviceKey
+        do { deviceKey = try joinDeviceKey() } catch { throw .http(status: 0, code: "keychain", body: Data(), retryAfter: nil) }
+        let privateKey = Curve25519.KeyAgreement.PrivateKey()
+        let secret = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+        let code = DeviceJoin.Code(
+            account: account, join: .random(), secret: Bytes32(secret)!,
+            recipient: Bytes32(privateKey.publicKey.rawRepresentation)!, deviceKey: deviceKey.publicKey,
+            kind: joins.isPad ? .pad : .phone
+        )
+        let started: Wire.JoinStarted = try await api.call(
+            "POST", "/v1/account/joins", token: token,
+            body: Wire.JoinStart(joinID: code.join.bytes, kind: Int(code.kind.rawValue), commit: code.commit.raw)
+        )
+        let now = nowMs
+        let life = UInt64(max(60, started.expiresInS)) * 1000
+        joins.active.append(ActiveJoin(
+            code: code, privateKey: privateKey,
+            renewAtMs: now + life - UInt64(FixedChoices.messagesJoinRenewEarly * 1000), expiresAtMs: now + life
+        ))
+        // The code just replaced stays readable; older ones the server dropped.
+        if joins.active.count > 2 { joins.active.removeFirst(joins.active.count - 2) }
+    }
+
+    /// The device key enrollment will use: kept from an earlier attempt, else made now and kept
+    /// with the session, so `enroll` reuses it (protocol §5, "Returning").
+    private func joinDeviceKey() throws -> DeviceKey {
+        guard var session else { throw MessagesError.notSignedIn }
+        if session.deviceID != nil, session.enrollmentKey != nil, let key = try config.secrets.deviceKey() { return key }
+        let key = DeviceKey()
+        try config.secrets.store(key)
+        session.deviceID = ID16.random().uuidString
+        session.enrollmentKey = Identifiers.makeClientID(nowMs: nowMs).uuidString
+        session.enrollmentPrekeys = nil
+        self.session = session
+        saveSession()
+        return key
+    }
+
+    /// Opens the answer, checks it, keeps the key and enrolls. False: it did not open or check
+    /// (the join is ended as failed, and the screen shows a new code).
+    private func finishJoin(_ join: ActiveJoin, answer: Wire.JoinBlob, account: ID16, token: String) async -> Bool {
+        let joinPath = "/v1/account/joins/\(Base64URL.encode(join.code.join.bytes))"
+        do {
+            let sealed = DeviceJoin.Sealed(enc: try answer.enc.bytes32(), blob: answer.blob.data)
+            let payload = try DeviceJoin.open(sealed, code: join.code, privateKey: join.privateKey)
+            let key = try AccountKey(seed: payload.seed.raw)
+            try await verifyJoinCheckpoint(account: account, key: key.publicKey, checkpoint: payload.checkpoint, token: token)
+            try config.secrets.storeJoined(key, account: account)
+        } catch {
+            try? await api.run("DELETE", joinPath + "?reason=failed", token: token)
+            Signposts.signposter.emitEvent(Signposts.joinFailed)
+            return false
+        }
+        setJoinCode(.bringing)
+        // Enrolling deletes this session's joins on the server; the old device hears "used".
+        // A failure the network caused retries: the key is already here.
+        for attempt in 0..<FixedChoices.messagesJoinEnrollTries {
+            do {
+                try await runEnrollment(replaceKey: false)
+                joins.active = []
+                setJoinCode(.idle)
+                Signposts.signposter.emitEvent(Signposts.joinDone)
+                return true
+            } catch {
+                if let error = error as? MessagesError, case .notSignedIn = error { return true }
+                if attempt + 1 < FixedChoices.messagesJoinEnrollTries { await config.sleep(FixedChoices.messagesEnrollRetryDelay) }
+            }
+        }
+        // Still not in: the card takes over (the key stays; the next setup run enrolls).
+        joins.active = []
+        setJoinCode(.idle)
+        return true
+    }
+
+    /// The seed must sign the server's head list, and that head must be the checkpoint the old
+    /// device sealed or a list chained after it (a server replaying an older list is refused).
+    private func verifyJoinCheckpoint(account: ID16, key: Bytes32, checkpoint: DeviceJoin.Checkpoint, token: String) async throws {
+        let current: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
+        guard let head = try current.list?.parsed(), head.isSignedByOwnKey, head.list.accountKey == key else {
+            throw JoinRefusal.failed
+        }
+        if head.list.version == checkpoint.version {
+            guard head.listHash == checkpoint.listHash else { throw JoinRefusal.failed }
+            return
+        }
+        guard head.list.version > checkpoint.version else { throw JoinRefusal.failed }
+        var previous = checkpoint.listHash, version = checkpoint.version
+        while version < head.list.version {
+            let page: Wire.ListHistoryResponse = try await api.call(
+                "GET", "/v1/accounts/\(account.uuidString)/devices/history?after=\(version)&limit=100", token: token
+            )
+            guard !page.lists.isEmpty else { throw JoinRefusal.failed }
+            for item in page.lists {
+                let list = try item.parsed()
+                guard list.list.version == version + 1, list.list.prevHash == previous, list.isSignedByOwnKey,
+                      list.list.accountKey == key
+                else { throw JoinRefusal.failed }
+                previous = list.listHash
+                version = list.list.version
+                if version == head.list.version { break }
+            }
+        }
+        guard previous == head.listHash else { throw JoinRefusal.failed }
+    }
+
+    // MARK: The old device
+
+    /// A device that can scan says so once per launch (wire §4D), so `can_join` becomes ready.
+    func reportJoinCapable() async {
+        guard !joins.reportedCapable, let token, session?.enrolled == true else { return }
+        do {
+            try await api.run("PUT", "/v1/devices/me/joins", token: token)
+            joins.reportedCapable = true
+        } catch {}
+    }
+
+    /// The account's codes on screen elsewhere, for a device that opens Plain after the event.
+    func refreshLiveJoins() async {
+        guard let token, session?.enrolled == true else { return }
+        guard let live: Wire.JoinLive = try? await api.call("GET", "/v1/account/joins/live", token: token) else { return }
+        let now = Date(timeIntervalSince1970: TimeInterval(nowMs) / 1000)
+        joins.pending = Dictionary(uniqueKeysWithValues: live.joins.map {
+            let id = Base64URL.encode($0.joinID.data)
+            return (id, PendingJoin(id: id, isPad: $0.kind == 2, expiresAt: now.addingTimeInterval(TimeInterval($0.expiresInS))))
+        })
+        emitPendingJoins()
+    }
+
+    func noteJoinEvent(_ event: Wire.JoinEvent) {
+        let id = Base64URL.encode(event.joinID)
+        let now = Date(timeIntervalSince1970: TimeInterval(nowMs) / 1000)
+        joins.pending[id] = PendingJoin(id: id, isPad: event.kind == 2, expiresAt: now.addingTimeInterval(TimeInterval(event.expiresInS)))
+        emitPendingJoins()
+    }
+
+    func noteJoinEnded(joinID: Data, reason: String) {
+        let id = Base64URL.encode(joinID)
+        if joins.answered[id] != nil { joins.answered[id] = reason }
+        if joins.pending.removeValue(forKey: id) != nil { emitPendingJoins() }
+    }
+
+    func emitPendingJoins() {
+        let now = Date(timeIntervalSince1970: TimeInterval(nowMs) / 1000)
+        joins.pending = joins.pending.filter { $0.value.expiresAt > now }
+        emit(.pendingJoins(joins.pending.values.sorted { $0.expiresAt < $1.expiresAt }))
+    }
+
+    /// A scanned code: what the person is asked to allow, or why not.
+    func inspectJoin(text: String) async throws(JoinRefusal) -> JoinRequest {
+        guard let code = DeviceJoin.Code(text: text) else { throw .failed }
+        guard let token, let session, let account = ID16(uuidString: session.accountID) else { throw .signedOut }
+        guard code.account == account else { throw .otherAccount }
+        guard session.enrolled, store != nil else { throw .notSetUp }
+        let id = Base64URL.encode(code.join.bytes)
+        let info: Wire.JoinInfo
+        do {
+            info = try await api.call("GET", "/v1/account/joins/\(id)", token: token)
+        } catch {
+            switch error {
+            case .transport: throw .offline
+            case .http(404, _, _, _): throw .expired
+            default: throw .failed
+            }
+        }
+        // The code in hand must be the one the server's join was registered with.
+        guard info.commit.data == code.commit.raw, info.kind == Int(code.kind.rawValue) else { throw .expired }
+        if info.atCap { throw .tooManyDevices }
+        return JoinRequest(joinID: id, isPad: code.kind == .pad, text: text)
+    }
+
+    /// Allow (after Face ID): seals the key to the code and waits for the new device to join.
+    func allowJoin(_ request: JoinRequest) async throws(JoinRefusal) -> JoinOutcome {
+        guard let code = DeviceJoin.Code(text: request.text) else { throw .failed }
+        guard let token, let session, let account = ID16(uuidString: session.accountID), session.enrolled else { throw .signedOut }
+        let sealed: DeviceJoin.Sealed
+        do {
+            let current: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
+            guard let head = try current.list?.parsed(), head.isSignedByOwnKey else { throw JoinRefusal.failed }
+            guard let key = try accountKeyMatching(head.list.accountKey, account: account) else { throw JoinRefusal.notSetUp }
+            sealed = try DeviceJoin.seal(
+                .init(seed: Bytes32(key.signing.seed)!, checkpoint: .init(version: head.list.version, listHash: head.listHash)),
+                to: code
+            )
+        } catch let refusal as JoinRefusal {
+            throw refusal
+        } catch let error as APIError {
+            if case .transport = error { throw .offline }
+            throw .failed
+        } catch {
+            throw .failed
+        }
+        joins.answered[request.joinID] = ""
+        defer { joins.answered.removeValue(forKey: request.joinID) }
+        do {
+            try await api.run(
+                "PUT", "/v1/account/joins/\(request.joinID)", token: token,
+                body: Wire.JoinPut(enc: sealed.enc.raw, blob: sealed.blob)
+            )
+        } catch {
+            switch error {
+            case .transport: throw .offline
+            case .http(409, _, _, _): throw .used
+            case .http(404, _, _, _): throw .expired
+            default: throw .failed
+            }
+        }
+        Signposts.signposter.emitEvent(Signposts.joinAllowed)
+        // Wait until the new device's key is in the account's list (it enrolled), or it says it
+        // failed or gave up.
+        let deadline = nowMs + UInt64(FixedChoices.messagesJoinAllowWait * 1000)
+        while nowMs < deadline {
+            if let reason = joins.answered[request.joinID], reason == "failed" || reason == "cancelled" { return .notFinished }
+            if let current: Wire.DevicesResponse = try? await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token),
+               let head = try? current.list?.parsed(), head.list.devices.contains(where: { $0.deviceKey == code.deviceKey })
+            {
+                return .done
+            }
+            await config.sleep(FixedChoices.messagesJoinPoll)
+        }
+        return .notFinished
+    }
+
+    /// This device's account key that signs `wanted`: the iCloud Keychain copy or this device's
+    /// own (a joined or made key).
+    func accountKeyMatching(_ wanted: Bytes32, account: ID16) throws -> AccountKey? {
+        if let key = try config.secrets.accountKey(account), key.publicKey == wanted { return key }
+        if let local = try config.secrets.localAccountKey(account), local.key.publicKey == wanted { return local.key }
+        return nil
+    }
+}
+
+private extension ID16 {
+    var bytes: Data {
+        var w = ByteWriter(capacity: 16)
+        w.id(self)
+        return w.data
+    }
+}

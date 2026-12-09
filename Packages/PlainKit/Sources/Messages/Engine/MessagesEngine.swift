@@ -301,6 +301,8 @@ actor MessagesEngine: MessagesBackend {
     /// The one enrollment running; a second resume waits for it instead of starting another.
     var enrollTask: Task<Void, any Error>?
     var setupStep: MessagesSetupStep = .publishing
+    /// Use Another Device's state (MessagesEngine+Join.swift).
+    var joins = JoinEngineState()
     /// Why the session ended (`MessagesSessionEnd`), until read or signed in again. Kept here
     /// too because an account deleted elsewhere leaves no session to keep it in.
     var endNotice: MessagesSessionEnd?

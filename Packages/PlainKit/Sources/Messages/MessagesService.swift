@@ -55,6 +55,11 @@ public final class MessagesService {
     /// Who is typing now, by conversation id, the first to start first. A conversation nobody
     /// types in has no entry. Never stored, and gone with the connection.
     public private(set) var typing: [String: [Friend]] = [:]
+    /// Use Another Device (key-recovery-design §4): whether a scan can work for this phone, the
+    /// code screen's state, and the codes the account's other devices show now.
+    public private(set) var joinAvailability: JoinAvailability = .none
+    public private(set) var joinCode: JoinCodeState = .idle
+    public private(set) var pendingJoins: [PendingJoin] = []
 
     @ObservationIgnored let backend: any MessagesBackend
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
@@ -125,6 +130,12 @@ public final class MessagesService {
         case .typing(let id, let people):
             let value = people.isEmpty ? nil : people
             if typing[id] != value { typing[id] = value }
+        case .joinAvailability(let value):
+            if joinAvailability != value { joinAvailability = value }
+        case .joinCode(let value):
+            if joinCode != value { joinCode = value }
+        case .pendingJoins(let list):
+            if pendingJoins != list { pendingJoins = list }
         }
     }
 
@@ -194,6 +205,21 @@ public final class MessagesService {
 
     /// Keep Waiting: setup waits for the account key from iCloud Keychain once more.
     public func retrySetup() { Task { await backend.retrySetup() } }
+
+    // MARK: Use Another Device (key-recovery-design §4)
+
+    /// Asks whether a scan can work for this phone (the card's Use Another Device).
+    public func refreshJoinAvailability() { Task { await backend.refreshJoinAvailability() } }
+    /// The code screen opened (`isPad`: the code names the device's kind for the other screen).
+    public func startJoinCode(isPad: Bool) { Task { await backend.startJoinCode(isPad: isPad) } }
+    /// The code screen closed: its codes end, and the other devices' rows go.
+    public func stopJoinCode() { Task { await backend.stopJoinCode() } }
+    /// The codes the account's other devices show now (a device opening Plain after the event).
+    public func refreshLiveJoins() { Task { await backend.refreshLiveJoins() } }
+    /// A scanned join code: what to ask, or why not.
+    public func inspectJoin(text: String) async throws(JoinRefusal) -> JoinRequest { try await backend.inspectJoin(text: text) }
+    /// Allow, after Face ID or the passcode: sends the sealed key and waits for the new device.
+    public func allowJoin(_ request: JoinRequest) async throws(JoinRefusal) -> JoinOutcome { try await backend.allowJoin(request) }
 
     /// The session-ended line was read.
     public func clearSessionEnd() {

@@ -134,4 +134,19 @@ import Testing
         )
         #expect(c.commit != otherKind.commit)
     }
+
+    /// The stream's join events (wire §4D): a code shown elsewhere, and its end.
+    @Test func joinEventsParse() {
+        var parser = Wire.EventStreamParser()
+        let id = Base64URL.encode(Data(repeating: 7, count: 16))
+        let text = "event: join\ndata: {\"join_id\":\"\(id)\",\"kind\":2,\"expires_in_s\":600}\n\n"
+            + "event: join_ended\ndata: {\"join_id\":\"\(id)\",\"reason\":\"sent\"}\n\n"
+            + "event: join_ended\ndata: {\"join_id\":\"short\",\"reason\":\"sent\"}\n\n"
+        let events = parser.feed(Data(text.utf8))
+        #expect(events == [
+            .join(.init(joinID: Data(repeating: 7, count: 16), kind: 2, expiresInS: 600)),
+            .joinEnded(joinID: Data(repeating: 7, count: 16), reason: "sent"),
+            .malformed("join_ended"),
+        ])
+    }
 }

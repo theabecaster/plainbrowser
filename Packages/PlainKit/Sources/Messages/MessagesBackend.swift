@@ -31,6 +31,11 @@ enum MessagesBackendEvent: Sendable {
     case transfer(conversationID: String, messageID: String, fraction: Double?)
     /// Who is typing in a conversation now, the first to start first; empty when nobody is.
     case typing(conversationID: String, people: [Friend])
+    /// Use Another Device (key-recovery-design §4): whether a scan can work for this phone, the
+    /// code screen's state, and the codes other devices of the account show now.
+    case joinAvailability(JoinAvailability)
+    case joinCode(JoinCodeState)
+    case pendingJoins([PendingJoin])
 }
 
 /// The engine behind `MessagesService`: the real one (store, network, sync) or the fixtures.
@@ -69,6 +74,14 @@ protocol MessagesBackend: Sendable {
     func cancelAccountSwitch() async
     /// iOS woke Plain in the background: prekeys and a pending sign-out, nothing else.
     func backgroundRefresh() async
+
+    // Use Another Device (key-recovery-design §4).
+    func refreshJoinAvailability() async
+    func startJoinCode(isPad: Bool) async
+    func stopJoinCode() async
+    func refreshLiveJoins() async
+    func inspectJoin(text: String) async throws(JoinRefusal) -> JoinRequest
+    func allowJoin(_ request: JoinRequest) async throws(JoinRefusal) -> JoinOutcome
 
     // People.
     func lookUp(handle: String) async throws -> Friend

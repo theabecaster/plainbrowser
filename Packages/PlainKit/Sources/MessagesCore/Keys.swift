@@ -112,9 +112,18 @@ public enum SecretItem: Hashable, Sendable {
     /// server keeps no session for it, so it authorizes nothing. In the app's own group, apart
     /// from the session item the extensions read.
     case endedSession
+    /// The account key's seed held on this device only (docs/research/key-recovery-design.md
+    /// §7.3): one a scan brought (Use Another Device), never written to iCloud Keychain, since
+    /// this phone may be on someone else's Apple Account; or one this device made by Start Fresh
+    /// (then `replacedAccountKey` names the key it replaced). Sign Out deletes it.
+    case localAccountKey(ID16)
+    /// The public key a Start Fresh on this device replaced: present only beside a
+    /// `localAccountKey` this device made. If exactly that key reappears in iCloud Keychain (a
+    /// late copy), the device writes its own key back there.
+    case replacedAccountKey(ID16)
 
     public enum Group: Sendable { case appOnly, shared }
-    public enum Accessibility: Sendable { case whenUnlocked, afterFirstUnlockThisDeviceOnly }
+    public enum Accessibility: Sendable { case whenUnlocked, whenUnlockedThisDeviceOnly, afterFirstUnlockThisDeviceOnly }
 
     /// `kSecAttrAccount` (protocol §4 rule 1).
     public var account: String {
@@ -128,6 +137,8 @@ public enum SecretItem: Hashable, Sendable {
         case .pendingAccountKey(let id): "pending-account-key.\(id.hex)"
         case .signOutToken(let id): "sign-out-token.\(id.hex)"
         case .endedSession: "ended-session"
+        case .localAccountKey(let id): "local-account-key.\(id.hex)"
+        case .replacedAccountKey(let id): "replaced-account-key.\(id.hex)"
         }
     }
 
@@ -135,7 +146,7 @@ public enum SecretItem: Hashable, Sendable {
     /// pending one.
     public var group: Group {
         switch self {
-        case .pendingAccountKey, .signOutToken, .endedSession: .appOnly
+        case .pendingAccountKey, .signOutToken, .endedSession, .localAccountKey, .replacedAccountKey: .appOnly
         default: isAccountKey ? .appOnly : .shared
         }
     }
@@ -143,7 +154,12 @@ public enum SecretItem: Hashable, Sendable {
     /// The account key is `WhenUnlocked`: only foreground user actions use it. Everything else is
     /// `AfterFirstUnlockThisDeviceOnly`, so the NSE opens envelopes while the phone is locked and
     /// nothing reaches a backup or another device (rules 2 and 3).
-    public var accessibility: Accessibility { isAccountKey ? .whenUnlocked : .afterFirstUnlockThisDeviceOnly }
+    public var accessibility: Accessibility {
+        switch self {
+        case .localAccountKey, .replacedAccountKey: .whenUnlockedThisDeviceOnly
+        default: isAccountKey ? .whenUnlocked : .afterFirstUnlockThisDeviceOnly
+        }
+    }
 
     /// Only the account key syncs through iCloud Keychain.
     public var synchronizable: Bool { isAccountKey }
@@ -181,7 +197,35 @@ extension SecretStore {
     public func deleteEverything(account: ID16) throws {
         try deleteDeviceItems()
         try delete(.pendingAccountKey(account))
+        try deleteLocalAccountKey(account)
         try delete(.accountKey(account))
+    }
+
+    /// Where this device's copy of the account key came from (key-recovery-design §7.3).
+    public func localAccountKey(_ account: ID16) throws -> LocalAccountKey? {
+        guard let seed = try read(.localAccountKey(account)) else { return nil }
+        let key = try AccountKey(seed: seed)
+        if let replaced = try read(.replacedAccountKey(account)).flatMap(Bytes32.init) {
+            return LocalAccountKey(key: key, provenance: .made(replaced: replaced))
+        }
+        return LocalAccountKey(key: key, provenance: .joined)
+    }
+
+    /// Keeps a key a scan brought: device-only, never synced.
+    public func storeJoined(_ key: AccountKey, account: ID16) throws {
+        try delete(.replacedAccountKey(account))
+        try write(.localAccountKey(account), key.signing.seed)
+    }
+
+    /// Keeps a key this device made by Start Fresh, with the key it replaced.
+    public func storeMade(_ key: AccountKey, replacing old: Bytes32, account: ID16) throws {
+        try write(.replacedAccountKey(account), old.raw)
+        try write(.localAccountKey(account), key.signing.seed)
+    }
+
+    public func deleteLocalAccountKey(_ account: ID16) throws {
+        try delete(.localAccountKey(account))
+        try delete(.replacedAccountKey(account))
     }
 
     public func accountKey(_ account: ID16) throws -> AccountKey? {
@@ -200,6 +244,19 @@ extension SecretStore {
     public func store(_ key: AccountKey, account: ID16) throws { try write(.accountKey(account), key.signing.seed) }
     public func store(_ key: DeviceKey) throws { try write(.deviceKey, key.signing.seed) }
     public func store(_ key: PrekeyPrivate) throws { try write(.prekey(key.prekeyID), key.raw) }
+}
+
+/// This device's own copy of the account key and where it came from.
+public struct LocalAccountKey: Sendable {
+    public enum Provenance: Equatable, Sendable {
+        /// Let in by a scan: never written to iCloud Keychain.
+        case joined
+        /// Made here by Start Fresh, replacing `replaced`.
+        case made(replaced: Bytes32)
+    }
+
+    public let key: AccountKey
+    public let provenance: Provenance
 }
 
 /// The store for tests and previews. It keeps the same rules as the Keychain one: 32-byte values,

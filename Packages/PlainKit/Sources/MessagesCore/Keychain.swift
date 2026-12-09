@@ -54,6 +54,7 @@ public struct KeychainAttributes: Equatable, Sendable {
     var accessibleValue: CFString {
         switch accessible {
         case .whenUnlocked: kSecAttrAccessibleWhenUnlocked
+        case .whenUnlockedThisDeviceOnly: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         case .afterFirstUnlockThisDeviceOnly: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         }
     }

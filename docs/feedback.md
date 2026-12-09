@@ -4,6 +4,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Save-password offer (owner, 2026-12-09: "Build Plain's own store", without getting in the way of iOS Passwords):** designed and reviewed, storage layer built on branch `passwords`, nothing wired or merged. The research found that iOS 26.2+ lets an entitled browser save into the user's own password manager, which the decision did not know. Open, owner's call (D1) after the lead's device check of that system call: hand saves to iOS (recommended) or keep Plain's own store. docs/research/passwords-design.md, docs/decisions.md ("Passwords: two ways to save").
+
 - **Inline completion: Browse for Me above the completed row (2026-12-09, branch
   `inline-completion`), owner's call, later.** While the field shows a completed address the
   Browse for Me row still sits first, above the completed page's row (the design round's minor:

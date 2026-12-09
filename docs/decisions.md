@@ -13865,3 +13865,50 @@ do; Return goes to github.com. No setting.
   keeps it; Right Arrow and Return take it). UI tests that typed a strict prefix of a page they
   had just visited ("/a" after "/article") now use another page, as a person would hit Backspace.
 
+
+## Passwords: two ways to save, and the storage layer (2026-12-09, passwords)
+
+Owner, 2026-12-09: "Build Plain's own store" for the save-password offer, without getting in the
+way of iOS Passwords. Design, review and plan: docs/research/passwords-design.md. API facts:
+docs/research/notes.md, "Passwords". Nothing here is wired into the app or merged; the owner
+decides D1 after one device check.
+
+- **The premise changed.** The 2026-11-26 entry ("No password store of Plain's own") and the
+  audit said iOS gives a browser no way to save into the user's password manager. Since iOS 26.2
+  it does: `ASCredentialDataManager.save(password:for:title:anchor:)`, for any https site when
+  the app holds the web-browser entitlement (SDK and Apple's documentation; not yet run on a
+  phone). So "Save password?" can go to iOS's own manager (S) or to a store of Plain's (P).
+- **Recommended: S, if the device check allows it.** It is native, it leaves Plain holding no
+  password at rest, and it is the only way "no nag for people who use iOS Passwords" is fully
+  true: under P a person who types one password by hand is asked to keep it in a second place,
+  and iOS has no API that says whether the user already has a manager. The check also covers
+  whether iOS 27.2 already asks by itself in an entitled browser, in which case nothing is built.
+- **P's storage, as built on the branch** (`BrowserCore/Passwords`, `Storage/Passwords`):
+  - One synced Keychain item per login, in the app's own access group, `WhenUnlocked`; no
+    database, no server, no cipher of Plain's own (`passwordsSyncWithKeychain`). The item is
+    named by its exact https site and username, so the same login saved on two devices is one
+    item (`PasswordSite`, `LoginID`; `passwordsMatchExactSite`, `passwordsNeedHTTPS`).
+  - A synced item can't carry the Keychain's own Face ID ask, so the ask is the store's: a
+    password leaves only against a grant the store made after the system's yes. A fill's or a
+    change's grant is for one login, once, 10 seconds; the Passwords screen's dies at `lock()`,
+    after 5 minutes unused and after 15 minutes regardless (`PasswordUnlock`,
+    `passwordsFillUnlockLifetime`, `passwordsManageUnlockLifetime`,
+    `passwordsManageUnlockCeiling`). Adding a new login needs no ask; replacing one does, and
+    the replaced password is kept one step back.
+  - No passcode, no passwords (`passwordsNeedPasscode`). 2,000 logins is a limit on adding
+    only (`passwordsLimit`); nothing is cut to fit (`passwordsUsernameMaxBytes`,
+    `passwordsPasswordMaxBytes`).
+  - A password in memory is a `SecretText`: zeroed when freed, never printed, not `Codable`.
+    The item's value is bytes with a format byte; another format is listed, refused before the
+    ask and never written over.
+  - Signpost `passwords.store` (interval; a fixed operation name, never a site or a count).
+- **Rejected for P:** a store of Plain's own on its server or CloudKit (a key to lose, a merge
+  protocol, a server that sees sizes and times); registrable-domain matching (hands a parent
+  site's password to a sibling host); hiding Plain's suggestion after guessing that iOS filled
+  the site (forgeable by a page, and it goes stale); filling on load; an input accessory.
+- **Reviews:** Codex and Neon, adversarial, in parallel, on the design and on the code
+  (docs/research/passwords-design.md §8).
+- **Seen on the way, not this lane's:** AutoFill's addresses and card summaries are added with
+  no access group, so they sit in the Keychain group the share and notification extensions also
+  hold (`Storage/AutoFillStore.swift`; the first entry of `keychain-access-groups` is the
+  default group). Cards themselves stay behind the Keychain's own ask.

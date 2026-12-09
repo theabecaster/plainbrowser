@@ -2181,6 +2181,7 @@ private final class AddressField: UITextField, InlineCompletionField {
         if completion != nil, presses.count == 1, let key = presses.first?.key,
            let action = InlineCompletionKey.action(for: key.keyCode, modifiers: key.modifierFlags),
            onCompletionKey(action) {
+            takenPresses.formUnion(presses)
             return
         }
         if presses.contains(where: { $0.key?.keyCode == .keyboardEscape }) {
@@ -2188,6 +2189,22 @@ private final class AddressField: UITextField, InlineCompletionField {
             return
         }
         super.pressesBegan(presses, with: event)
+    }
+
+    /// Presses the completion took: their end is theirs too, so UIKit never sees a key end
+    /// that it never saw begin (its own key handling would stall on it).
+    private var takenPresses: Set<UIPress> = []
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let rest = presses.subtracting(takenPresses)
+        takenPresses.subtract(presses)
+        if !rest.isEmpty { super.pressesEnded(rest, with: event) }
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let rest = presses.subtracting(takenPresses)
+        takenPresses.subtract(presses)
+        if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
     }
 
     override func deleteBackward() {

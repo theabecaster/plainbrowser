@@ -67,6 +67,7 @@ final class InlineCompletionTests: XCTestCase {
         let field = type(server.address("/a"), in: app)
         field.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: [])
         XCTAssertEqual(field.value as? String, server.address("/article"), "the completion became the text")
+        // The hardware Return after it: the arrow's press must not stall the keys that follow.
         field.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
         app.waitForPage("The Quiet Page", timeout: 15)
     }

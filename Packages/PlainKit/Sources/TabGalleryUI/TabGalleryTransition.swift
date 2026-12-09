@@ -423,19 +423,26 @@ public final class TabGalleryTransition {
 
     /// Starts the pose's springs toward `end` from what is on screen. With no `pace` (a
     /// turn-around mid-flight) they keep the pace they have.
+    ///
+    /// The springs run on the display's clock: each step sets the pose for the time its frame
+    /// shows (`targetTimestamp`), so a late or early callback moves nothing unevenly.
     private func startSettle(toward end: End, pace: SwitcherSwipe.Pose?) {
         let now = CACurrentMediaTime()
         let running = settle.map { (pose: $0.pose(at: settleClock), pace: $0.velocity(at: settleClock)) }
-        // A turn-around starts at the time its pose was set for (the frame being drawn), not at
-        // `now`: from `now` the next step would move the page on by part of a frame twice.
+        // A release starts now, or at the last frame's time when that is already past (a display
+        // link's callback can run after the frame time it names, as on the simulator: springs
+        // started at "now" then stood still for their first frame). A turn-around starts at the
+        // time its pose was set for: from "now", the next step would move the page on by part of
+        // a frame twice.
+        let start = running == nil ? min(now, frameTime > 0 ? frameTime : now) : settleStep
         settle = SwitcherSettle(
-            spring: Motion.galleryZoomSpring, start: running == nil ? now : settleStep,
+            spring: Motion.galleryZoomSpring, start: start,
             from: running?.pose ?? SwitcherSwipe.Pose(progress: shownProgress, offset: offset),
             end: progress(of: end),
             velocity: pace ?? running?.pace ?? SwitcherSwipe.Pose(progress: 0, offset: .zero)
         )
-        if running == nil { settleStep = now }
-        settleClock = settleStep
+        settleStep = start
+        settleClock = start
         lastStep = nil
         startWatch()
         // The display link already ran in this turn (before the touch that let go): the frame
@@ -443,11 +450,10 @@ public final class TabGalleryTransition {
         if frameTime > settleStep { stepSettle(to: frameTime) }
     }
 
-    /// The time the springs' last step was set for, on the display's clock.
-    private var settleStep: CFTimeInterval = 0
-
     /// The springs' time at their last step: where a turn-around reads the pose and its pace.
     private var settleClock: CFTimeInterval = 0
+    /// The frame time the springs' last step was set for, on the display's clock.
+    private var settleStep: CFTimeInterval = 0
 
     /// One frame of a finger's release: the pose at `time` (when the frame shows), set at once
     /// in every layer. Ends the run when the page is visibly at rest (`Signposts.visualSettle`).

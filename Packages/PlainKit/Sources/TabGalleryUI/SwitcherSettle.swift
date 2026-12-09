@@ -8,7 +8,7 @@ import SwiftUI
 /// from the place and the pace on screen (docs/research/tab-gallery-feel.md).
 struct SwitcherSettle {
     let spring: Spring
-    /// When the finger let go, on the display link's clock.
+    /// When the springs started, on the display link's clock.
     let start: CFTimeInterval
     let from: SwitcherSwipe.Pose
     /// The progress it ends at (0 the page, 1 the card); the offset ends at zero.

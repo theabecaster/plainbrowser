@@ -95,17 +95,17 @@ final class SidePaneTopCaptureTests: XCTestCase {
 
         // Frame strips at a tenth of the speed: the pane opening at Narrow, Half (the double tap
         // on the handle) back to Narrow, and closing.
-        app = launch(["-PlainAnimationSpeed", "0.1"])
+        // Opened by its key (⌃⌘S), so no sheet's dismissal runs slowed before the slide.
+        app = launch(["-PlainAnimationSpeed", "0.05"])
         app.go(to: server.address("/long"), heading: "Long Read")
         pause(2)
-        app.buttons["more"].firstMatch.tap()
-        if app.buttons["menu.sidePane"].waitFor(timeout: 10) {
-            app.buttons["menu.sidePane"].tap()
-            for frame in 0..<10 { shot(String(format: "8-open-%02d", frame), every: 0.25) }
-            pause(4)
+        if app.buttons["more"].firstMatch.exists {
+            app.typeKey("s", modifierFlags: [.control, .command])
+            for frame in 0..<10 { shot(String(format: "8-open-%02d", frame), every: 0.2) }
+            pause(8)
             if setWidth("half", app, settle: 0) {
                 for frame in 0..<10 { shot(String(format: "9-to-half-%02d", frame), every: 0.25) }
-                pause(4)
+                pause(8)
             }
             let divider = app.descendants(matching: .any)["sidePane.divider"]
             if divider.exists {

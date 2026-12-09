@@ -395,8 +395,14 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         onSend(trimmed, card)
     }
 
+    /// How many times the composer was emptied (a send, a read-only chat): what is pasted is for
+    /// the message being written then, and one that is ready after it went is dropped.
+    private(set) var messageCount = 0
+
     /// After a send: an empty field, nothing above it.
     func reset() {
+        messageCount += 1
+        textView.dropPendingWords()
         sendWait?.cancel()
         sendWait = nil
         cardBuilding = false
@@ -481,6 +487,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         isEditingMessage = true
         contextRow.show(symbol: "pencil", title: MessagesWording.editing, detail: original)
         sendButton.configuration?.image = UIImage(systemName: "checkmark")
+        textView.dropPendingWords()
         // An edit changes words only: nothing to add.
         attachSlot.isHidden = true
         tray.isHidden = true
@@ -759,9 +766,14 @@ private final class ComposerTrayItem: UIView {
             let image = UIImageView()
             image.contentMode = .scaleAspectFill
             image.clipsToBounds = true
-            image.frame = CGRect(x: 0, y: 0, width: side, height: side)
-            image.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            // Pinned to the square: a frame with flexible sides grew to twice the square once the
+            // item got its size (it starts at zero), and showed only the picture's top leading quarter.
+            image.translatesAutoresizingMaskIntoConstraints = false
             addSubview(image)
+            NSLayoutConstraint.activate([
+                image.topAnchor.constraint(equalTo: topAnchor), image.bottomAnchor.constraint(equalTo: bottomAnchor),
+                image.leadingAnchor.constraint(equalTo: leadingAnchor), image.trailingAnchor.constraint(equalTo: trailingAnchor),
+            ])
             if let data = draft.thumb {
                 Task { [weak image] in
                     let decoded = await Task.detached { ChatPictures.decodeSmall(data, maxPixels: Int(side * 3)) }.value
@@ -860,12 +872,22 @@ final class ComposerTextView: UITextView {
         // its address); items that are only words go into the field, where the caret is.
         let words = ItemProviders(list: providers.filter { !ChatAttachmentPicking.isMedia($0) })
         guard !words.list.isEmpty else { return }
+        // Where the paste was made: the words land there, not where the caret went meanwhile.
+        let before = text ?? ""
+        let range = selectedTextRange
         wordsTask = Task { [weak self, wordsTask] in
             await wordsTask?.value
-            let text = await ChatAttachmentPicking.words(from: words.list)
-            guard let self, !text.isEmpty, self.isEditable else { return }
-            self.insertText(text)
+            let pasted = await ChatAttachmentPicking.words(from: words.list)
+            guard !Task.isCancelled, let self, !pasted.isEmpty, self.isEditable, self.takesMedia() else { return }
+            if let range, self.text == before { self.selectedTextRange = range }
+            self.insertText(pasted)
         }
+    }
+
+    /// The message the paste was for is gone (sent, or an edit began): its words are not added.
+    func dropPendingWords() {
+        wordsTask?.cancel()
+        wordsTask = nil
     }
 
     @objc private func returnSends() { onHardwareReturn() }

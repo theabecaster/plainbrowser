@@ -14290,7 +14290,8 @@ A TestFlight friend could not paste a picture into a message. The composer's fie
 text view, and a plain text view offers no Paste while the pasteboard holds only a picture.
 
 - **Paste takes photos and videos**, what the photo picker hands over: from Photos, Safari, a
-  screenshot's Copy, another app; several at once; GIFs as they are. They go the picker's own way
+  screenshot's Copy, another app; several at once; a GIF as a picked one (the engine sends its
+  first frame today). They go the picker's own way
   (`ChatAttachmentPicking.take`): copied into Plain's folder, a small picture made off the main
   thread, then the tray, with the same limit (10), the same lines ("Up to 10 photos and videos
   go in one message.", "That item couldn't be opened.") and the same send. No new wording, no
@@ -14305,6 +14306,9 @@ text view, and a plain text view offers no Paste while the pasteboard holds only
   no paste alert. The content is read in `paste(_:)` only, from the general pasteboard, the one
   the text system's own Paste reads (`UIPasteboard.pasted`; an isolated test run reads it too,
   since reading changes nothing of the owner's).
+- **A paste is for the message being written.** Photos that are ready after that message went,
+  or after an edit began, are dropped quietly and their copies deleted; so are the words. What
+  the tray can't take (it is full) is deleted too.
 - **A drop does the same on an iPad** (`UIDropInteraction` on the composer, photos and videos
   only; words dragged onto the field stay the text view's own).
 - **Where words only go, pictures are ignored quietly:** an edit of a sent message, a read-only

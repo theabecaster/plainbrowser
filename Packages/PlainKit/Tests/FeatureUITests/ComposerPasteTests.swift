@@ -56,13 +56,16 @@ import UniformTypeIdentifiers
     }
 
     /// What `take` hands back: the drafts and the line, once the work off the main thread ends.
-    private func take(_ providers: [NSItemProvider], limit: Int) async -> (drafts: [ChatAttachmentDraft], refused: String?) {
+    private func take(
+        _ providers: [NSItemProvider], limit: Int, stillWanted: @escaping () -> Bool = { true }
+    ) async -> (drafts: [ChatAttachmentDraft], refused: String?) {
         let picking = ChatAttachmentPicking()
+        defer { withExtendedLifetime(picking) {} }
         var drafts: [ChatAttachmentDraft]?
         var refused: String?
         picking.onPicked = { drafts = $0 }
         picking.onRefused = { refused = $0 }
-        picking.take(providers, limit: limit, source: "paste")
+        picking.take(providers, limit: limit, source: "paste", stillWanted: stillWanted)
         let waits = providers.contains(where: ChatAttachmentPicking.isMedia) ? 200 : 8
         for _ in 0 ..< waits where drafts == nil && refused == nil { try? await Task.sleep(for: .milliseconds(25)) }
         // Refused comes first, then the drafts in the same turn.
@@ -94,7 +97,7 @@ import UniformTypeIdentifiers
         #expect(made.drafts.map { ($0.aspect ?? 0) < 1 ? "tall" : ($0.aspect ?? 0) > 1 ? "wide" : "square" } == ["tall", "wide", "square"])
     }
 
-    @Test func aGIFStaysAGIF() async throws {
+    @Test func aGIFIsKeptAsPasted() async throws {
         let made = await ChatAttachmentPicking.mediaDrafts(from: [Self.provider(try Self.gif(), .gif)])
         defer { Self.remove(made.drafts) }
         let draft = try #require(made.drafts.first)
@@ -131,6 +134,27 @@ import UniformTypeIdentifiers
         defer { Self.remove(made.drafts) }
         #expect(made.drafts.count == 1, "the good one still attaches")
         #expect(made.refused == MessagesWording.couldNotRead)
+    }
+
+    @Test func aPasteForAMessageThatWentIsDropped() async throws {
+        let before = Set((try? FileManager.default.contentsOfDirectory(atPath: ChatAttachmentPicking.folder.path)) ?? [])
+        var asked = false
+        let made = await take([Self.provider(Self.png(77, 33), .png)], limit: 10) {
+            asked = true
+            return false
+        }
+        #expect(asked)
+        #expect(made.drafts.isEmpty && made.refused == nil, "nothing for the tray, nothing said")
+        // Its copy goes (off the main thread): no new folder holds the 77 x 33 picture.
+        try? await Task.sleep(for: .milliseconds(400))
+        let after = Set((try? FileManager.default.contentsOfDirectory(atPath: ChatAttachmentPicking.folder.path)) ?? [])
+        let left = after.subtracting(before).filter { name in
+            let files = (try? FileManager.default.contentsOfDirectory(atPath: ChatAttachmentPicking.folder.appending(path: name).path)) ?? []
+            return files.contains { file in
+                UIImage(contentsOfFile: ChatAttachmentPicking.folder.appending(path: name).appending(path: file).path)?.size == CGSize(width: 77, height: 33)
+            }
+        }
+        #expect(left.isEmpty)
     }
 
     @Test func otherKindsAndNothingDoNothing() async throws {
@@ -193,8 +217,31 @@ import UniformTypeIdentifiers
         composer.textView.paste(nil)
         #expect(media == 1, "the photo goes to the tray")
         for _ in 0 ..< 200 where composer.text.isEmpty { try? await Task.sleep(for: .milliseconds(25)) }
-        #expect(composer.text == "From the top", "the words go into the field")
+        let kinds = pasteboard.itemProviders.map(\.registeredTypeIdentifiers)
+        #expect(composer.text == "From the top", "the words go into the field (the pasteboard's kinds: \(kinds))")
         #expect(typed.last == "From the top", "and count as typed (the draft is saved)")
+    }
+
+    @Test func wordsForAMessageThatWentAreDropped() async throws {
+        let pasteboard = UIPasteboard.withUniqueName()
+        defer { UIPasteboard.remove(withName: pasteboard.name) }
+        pasteboard.itemProviders = [NSItemProvider(object: "Late words" as NSString), Self.provider(Self.png(), .png)]
+        let (composer, window) = composer(on: pasteboard)
+        defer { window.isHidden = true }
+        composer.onMedia = { _, _ in }
+        let count = composer.messageCount
+        composer.textView.paste(nil)
+        // The message goes before the words are read.
+        composer.reset()
+        #expect(composer.messageCount == count + 1)
+        try? await Task.sleep(for: .milliseconds(500))
+        #expect(composer.text.isEmpty, "the next message does not get them")
+
+        // An edit begun before they are read does not get them either.
+        composer.textView.paste(nil)
+        composer.showEditing("Old words")
+        try? await Task.sleep(for: .milliseconds(500))
+        #expect(composer.text.isEmpty)
     }
 
     @Test func aFieldThatTakesWordsOnlyIgnoresAPhoto() async throws {

@@ -56,13 +56,27 @@ final class ChatAttachmentPicking: NSObject {
 
     // MARK: Making drafts (off the main thread)
 
-    private func finish(_ work: @escaping @Sendable () async -> (drafts: [ChatAttachmentDraft], refused: String?)) {
+    /// `stillWanted` is asked when the work ends: false (the message went, an edit began, the
+    /// conversation closed) and the copies are deleted, with nothing said.
+    private func finish(
+        stillWanted: @escaping () -> Bool = { true },
+        _ work: @escaping @Sendable () async -> (drafts: [ChatAttachmentDraft], refused: String?)
+    ) {
         let interval = Signposts.signposter.beginInterval(Signposts.messagesPick)
         Task { [weak self] in
             let result = await Task.detached(priority: .userInitiated) { await work() }.value
             Signposts.signposter.endInterval(Signposts.messagesPick, interval)
+            guard self != nil, stillWanted() else { return Self.discard(result.drafts) }
             if let refused = result.refused { self?.onRefused(refused) }
             if !result.drafts.isEmpty { self?.onPicked(result.drafts) }
+        }
+    }
+
+    /// Copies that will never be sent go, off the main thread.
+    nonisolated static func discard(_ drafts: [ChatAttachmentDraft]) {
+        guard !drafts.isEmpty else { return }
+        Task.detached(priority: .background) {
+            for draft in drafts { try? FileManager.default.removeItem(at: draft.file.deletingLastPathComponent()) }
         }
     }
 
@@ -177,7 +191,9 @@ extension ChatAttachmentPicking {
     /// Photos and videos pasted or dropped on the composer (`source`: "paste" or "drop") go the
     /// picker's way: copied, given their small picture off the main thread, then handed to
     /// `onPicked`. No more than `limit` are read; the rest are refused with the picker's line.
-    func take(_ providers: [NSItemProvider], limit: Int, source: String) {
+    /// `stillWanted` is asked once they are ready: the paste was for the message being written
+    /// then, so a message sent or an edit begun meanwhile drops them quietly.
+    func take(_ providers: [NSItemProvider], limit: Int, source: String, stillWanted: @escaping () -> Bool = { true }) {
         let media = providers.filter(Self.isMedia)
         guard !media.isEmpty else { return }
         Signposts.signposter.emitEvent(Signposts.messagesAttach, "\(source)")
@@ -185,7 +201,7 @@ extension ChatAttachmentPicking {
         guard limit > 0 else { return onRefused(MessagesWording.tooMany) }
         let taken = ItemProviders(list: Array(media.prefix(limit)))
         let cut = media.count > limit
-        finish {
+        finish(stillWanted: stillWanted) {
             let made = await Self.mediaDrafts(from: taken.list)
             return (made.drafts, made.refused ?? (cut ? MessagesWording.tooMany : nil))
         }
@@ -245,6 +261,11 @@ extension ChatAttachmentPicking {
                     _ = provider.loadObject(ofClass: String.self) { text, _ in continuation.resume(returning: text) }
                 } else if provider.canLoadObject(ofClass: URL.self) {
                     _ = provider.loadObject(ofClass: URL.self) { url, _ in continuation.resume(returning: url?.absoluteString) }
+                } else if let plain = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .plainText) == true }) {
+                    // Words some pasteboards hand over as bytes only.
+                    _ = provider.loadDataRepresentation(forTypeIdentifier: plain) { data, _ in
+                        continuation.resume(returning: data.flatMap { String(data: $0, encoding: .utf8) ?? String(data: $0, encoding: .utf16) })
+                    }
                 } else {
                     continuation.resume(returning: nil)
                 }

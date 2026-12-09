@@ -12,7 +12,10 @@ final class MessagesPasteTests: XCTestCase {
     }
 
     func testAPastedPhotoAttachesAndSends() throws {
-        // The simulator's own pasteboard, as a photo copied in Photos or a screenshot's Copy.
+        // A simulator's pasteboard only: a phone's clipboard is its owner's and is never replaced.
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("runs on a simulator only: it replaces the pasteboard")
+        #endif
         UIPasteboard.general.image = Self.photo()
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", "media", "-PlainMessagesOpen", "conversation:0"]
@@ -46,7 +49,7 @@ final class MessagesPasteTests: XCTestCase {
         // here, and said in the log, since a real Paste never asks.
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Paste"].firstMatch
         if !tray.waitFor(timeout: 4), allow.waitFor(timeout: 2) {
-            print("paste: iOS asked to allow the paste (\(way))")
+            XCTContext.runActivity(named: "paste: iOS asked to allow the paste (\(way))") { _ in }
             allow.tap()
         }
         XCTAssertTrue(tray.waitFor(timeout: 10), "the pasted photo waits in the tray (\(way))")
@@ -55,7 +58,17 @@ final class MessagesPasteTests: XCTestCase {
         pause(0.6)
         attach("paste-1-tray")
 
-        field.typeText("Pasted here")
+        // The caption: typed until the field holds it (the first keys after a paste can be lost
+        // to the simulator's keyboard).
+        for _ in 0 ..< 3 where (field.value as? String) != "Pasted here" {
+            if let held = field.value as? String, held != field.placeholderValue, !held.isEmpty {
+                field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: held.count))
+            }
+            field.tap()
+            field.typeText("Pasted here")
+            pause(0.5)
+        }
+        XCTAssertEqual(field.value as? String, "Pasted here", "the caption is typed beside the photo")
         app.buttons["chat.composer.send"].firstMatch.tap()
         let sent = app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier == 'chat.bubble.own' AND label CONTAINS %@", "Pasted here"
@@ -64,7 +77,7 @@ final class MessagesPasteTests: XCTestCase {
         XCTAssertTrue(tray.waitForAbsence(timeout: 5), "the tray is empty after the send")
         pause(2)
         attach("paste-2-sent")
-        print("paste: attached and sent through \(way)")
+        XCTContext.runActivity(named: "paste: attached and sent through \(way)") { _ in }
     }
 
     private func attach(_ name: String) {

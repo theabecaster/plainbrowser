@@ -6,7 +6,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 - **A picture can't be pasted into a message (TestFlight friend, 2026-12-09):** built on branch
   `paste-image`, for the next TestFlight once merged. Paste in a chat's field now takes photos
-  and videos (from Photos, Safari, a screenshot's Copy; several at once; GIFs): they wait in the
+  and videos (from Photos, Safari, a screenshot's Copy; several at once): they wait in the
   tray as picked ones do, and words pasted beside them go into the field. ⌘V and, on an iPad, a
   drop do the same. docs/decisions.md, "Messages: pasting photos into the composer".
 - **A group should show who has read a message, the way Instagram does (2026-12-09):** built on

@@ -214,7 +214,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         composer.onMedia = { [weak self] providers, source in
             guard let self else { return }
-            self.picking.take(providers, limit: self.composer.mediaSlotsLeft, source: source)
+            let message = self.composer.messageCount
+            self.picking.take(providers, limit: self.composer.mediaSlotsLeft, source: source) { [weak self] in
+                guard let self else { return false }
+                return self.composer.takesMedia && self.composer.messageCount == message
+            }
         }
         composer.onRemoveAttachment = { draft in
             Task.detached(priority: .background) { try? FileManager.default.removeItem(at: draft.file.deletingLastPathComponent()) }
@@ -226,6 +230,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if self.composer.attachments.count - before < drafts.filter({ $0.kind != .file }).count + drafts.filter({ $0.kind == .file }).count {
                 self.host?.conversation(self, say: MessagesWording.tooMany)
             }
+            // What the tray did not take (full, or nothing can be sent here now) is not kept.
+            let kept = Set(self.composer.attachments.map(\.id))
+            ChatAttachmentPicking.discard(drafts.filter { !kept.contains($0.id) })
             self.composer.textView.becomeFirstResponder()
         }
         picking.onRefused = { [weak self] line in

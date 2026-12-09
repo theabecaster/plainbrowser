@@ -82,6 +82,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     let hiddenItemsUI = HiddenItemsUIState()
     /// AutoFill's suggestion bar and save offers (`+AutoFill`).
     let autoFillUI = AutoFillUIState()
+    #if DEBUG
+    /// The device probe of iOS's own password saving, when the launch asked for it
+    /// (`-PlainPasswordSaveProbe`; `BrowserViewController+PasswordProbe.swift`).
+    var passwordSaveProbe: PasswordSaveProbeController?
+    #endif
     /// The window scene's Full Page answer (`+HiddenItems`), made when the window first shows.
     var fullPageScreenshots: FullPageScreenshots?
     #if DEBUG
@@ -235,6 +240,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         tabsUI.onGalleryChange = { [weak self] in self?.reconcileStatusItems() }
         startPrivateLock()
         installAutoFill()
+        #if DEBUG
+        // Declared first, so it runs last: the probe's screen goes over everything built below.
+        defer { installPasswordSaveProbeIfAsked() }
+        #endif
         defer { updateStartScreen() }
 
         panes.install(in: self)

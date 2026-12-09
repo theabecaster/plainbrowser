@@ -249,3 +249,37 @@ struct SecretTextTests {
         #expect(!PasswordRules.canKeep(SecretText(utf8: [0x61, 0xFF])))
     }
 }
+
+/// The device probe's words (docs/research/passwords-probe.md).
+struct PasswordSaveProbeTests {
+    @Test func aSaveThatReturnsSaysWhetherASheetTookOver() {
+        #expect(PasswordSaveProbe.saveLine(error: nil, seconds: 2.34, wentInactive: true)
+            == "save: returned without error after 2.3 s; Plain went inactive during the call (a system sheet took over)")
+        #expect(PasswordSaveProbe.saveLine(error: nil, seconds: 0.02, wentInactive: false).contains("stayed active"))
+    }
+
+    @Test func anErrorIsShownAsItCameWithWhatItMostLikelyMeans() {
+        let domain = "com.apple.AuthenticationServices.AuthorizationError"
+        let line = PasswordSaveProbe.saveLine(error: (domain, 1001, "The operation couldn’t be completed."), seconds: 1, wentInactive: true)
+        #expect(line.contains("ERROR \(domain) 1001"))
+        #expect(line.contains("canceled"))
+        #expect(PasswordSaveProbe.meaning(domain: domain, code: 1004).contains("refused"))
+        #expect(PasswordSaveProbe.meaning(domain: domain, code: 1003).contains("AutoFill off"))
+        #expect(PasswordSaveProbe.meaning(domain: domain, code: 4242).contains("4242"))
+        #expect(PasswordSaveProbe.meaning(domain: "NSCocoaErrorDomain", code: 1001).contains("other error"))
+    }
+
+    @Test func theTestFormsSendNothingAnywhere() {
+        let signIn = PasswordSaveProbe.page(.signIn)
+        #expect(signIn.contains(#"action="about:blank""#))
+        #expect(signIn.contains(#"autocomplete="current-password""#))
+        let signUp = PasswordSaveProbe.page(.signUp)
+        #expect(signUp.contains("event.preventDefault()"))
+        #expect(signUp.components(separatedBy: #"autocomplete="new-password""#).count == 3)
+        for page in [signIn, signUp] {
+            // No address but the probe's own, and no value ever leaves a field for the report.
+            #expect(!page.contains("http://") && !page.contains("fetch(") && !page.contains(".value"))
+        }
+        #expect(PasswordSaveProbe.host == "example.com" && PasswordSaveProbe.username == "plain-probe")
+    }
+}

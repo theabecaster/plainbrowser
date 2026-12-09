@@ -704,6 +704,19 @@
         "AutoFillDeviceTests"
       ]
     },
+    "passwords": {
+      "about": "Passwords: the storage layer (not wired) and the Debug-only device probe of iOS's own password saving (docs/research/passwords-design.md, docs/research/passwords-probe.md).",
+      "paths": [
+        "Packages/PlainKit/Sources/BrowserCore/Passwords/**",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Passwords.swift",
+        "Packages/PlainKit/Sources/Storage/Passwords/**",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+PasswordProbe.swift",
+        "scripts/password-probe.sh"
+      ],
+      "classes": [
+        "PasswordProbeTests"
+      ]
+    },
     "store-listing": {
       "about": "The App Store screenshots: their captures, frames and copy (docs/app-store-submission.md). Captures run on request only.",
       "paths": [

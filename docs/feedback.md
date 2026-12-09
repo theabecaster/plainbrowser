@@ -4,6 +4,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Signing in on another phone read as stuck (owner, 2026-12-09: "I must be able to log in
+  from another device like this and the keys thing needs to fix itself… we can't release like
+  this"; later "it seemed kind of stuck; this whole experience needs to be improved"):** step 1
+  built on branch `new-device-keys`, for the next TestFlight once merged. Ten seconds, then
+  "Looking for your messages" with one button, Start Fresh, on the Passport, the Messages list
+  and the intro, and a way to it from Site Comments; the phone keeps looking for the key and
+  finishes by itself if it comes. Still open: letting another device in with a scan (step 2),
+  comments before setup is finished (step 1b). docs/research/new-device-keys.md; decision "A new
+  device without the account key".
 - **A group should show who has read a message, the way Instagram does (2026-12-09):** built on
   branch `group-seen`, for the next TestFlight once merged. Each member's face stands under the
   last message they read and glides down as they read on; four faces, then "+N"; tap them for

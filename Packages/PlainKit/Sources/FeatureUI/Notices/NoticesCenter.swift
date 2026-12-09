@@ -68,9 +68,18 @@ public final class NoticesCenter {
     /// Bumped by `reset`, so an answer for a session that has gone is dropped, and a toast
     /// queued for it never shows.
     @ObservationIgnored public private(set) var generation = 0
-    /// Bumped by every change this app made or the server answered after a read began (an
-    /// acknowledgment, an appeal): a read that began before it never overwrites what it brought.
-    @ObservationIgnored private var mutations = 0
+    /// Every request takes the next tick as it starts. An answer writes an entry only if no answer
+    /// from a later request wrote it already (`written`), so a slow answer never undoes a newer
+    /// one, even at the same revision (an appeal sent does not raise the revision).
+    @ObservationIgnored private var tick = 0
+    @ObservationIgnored private var written: [String: Int] = [:]
+    /// Entries an answer removed (retracted, gone), by the tick of that answer: an older read
+    /// never brings them back.
+    @ObservationIgnored private var removedAt: [String: Int] = [:]
+    /// Bumped by each first-page read: a later page of an older list is dropped.
+    @ObservationIgnored private var listEpoch = 0
+    /// The server's limit, by entry, until it lifts: Cancel and reopening never get around it.
+    @ObservationIgnored private var limitedUntil: [String: Date] = [:]
     /// The decision each open field was written against (its phase and revision): a send names
     /// it, so a draft never moves to a newer decision without the server saying so (`409 changed`).
     @ObservationIgnored private var targets: [String: (phase: String, rev: Int)] = [:]
@@ -149,13 +158,14 @@ public final class NoticesCenter {
         defer { Signposts.signposter.endInterval(Signposts.noticesLoad, interval) }
         if notices.isEmpty { isWorking = true }
         defer { if generation == self.generation { isWorking = false } }
-        let began = mutations
+        let started = nextTick()
+        listEpoch += 1
         do {
             let page = try await client.list()
             guard generation == self.generation else { return }
             lastRead = now()
             availability = .available
-            notices = page.notices.map { merged($0, began: began) }
+            notices = page.notices.compactMap { merged($0, at: started) }
             next = page.next
             line = nil
             // Appeals open on entries that moved on lose their field (their draft stays).
@@ -170,14 +180,15 @@ public final class NoticesCenter {
     public func loadMore() async {
         guard let cursor = next, !isLoadingMore else { return }
         let generation = self.generation
-        let began = mutations
+        let started = nextTick()
+        let epoch = listEpoch
         isLoadingMore = true
         defer { if generation == self.generation { isLoadingMore = false } }
         do {
             let page = try await client.list(before: cursor)
-            guard generation == self.generation else { return }
+            guard generation == self.generation, epoch == listEpoch else { return }
             let known = Set(notices.map(\.id))
-            notices += page.notices.filter { !known.contains($0.id) }.map { merged($0, began: began) }
+            notices += page.notices.filter { !known.contains($0.id) }.compactMap { merged($0, at: started) }
             next = page.next
         } catch {
             guard generation == self.generation else { return }
@@ -199,6 +210,10 @@ public final class NoticesCenter {
         justSent = []
         acknowledged = []
         targets = [:]
+        written = [:]
+        removedAt = [:]
+        limitedUntil = [:]
+        listEpoch += 1
         asked = []
         onScreen = []
         asking?.cancel()
@@ -236,7 +251,9 @@ public final class NoticesCenter {
             guard let self else { return }
             let keys = self.asked
             self.asked = []
-            let entries = self.notices.filter { keys.contains($0.key) }
+            // Only what is still on screen: a row scrolled away or a screen closed meanwhile
+            // was never read.
+            let entries = self.notices.filter { keys.contains($0.key) && self.onScreen.contains($0.id) }
             self.asking = nil
             if !entries.isEmpty { await self.acknowledge(entries) }
             if !self.asked.isEmpty, let any = self.notices.first(where: { self.asked.contains($0.key) }) { self.entryAppeared(any) }
@@ -244,7 +261,18 @@ public final class NoticesCenter {
     }
 
     /// A placeholder left the screen before its entry was acknowledged.
-    public func entryDisappeared(_ id: String) { onScreen.remove(id) }
+    public func entryDisappeared(_ id: String) {
+        onScreen.remove(id)
+        asked = asked.filter { $0.id != id }
+    }
+
+    /// The screen closed: nothing it asked for and did not draw is acknowledged.
+    public func screenClosed() {
+        onScreen = []
+        asked = []
+        asking?.cancel()
+        asking = nil
+    }
 
     /// Try Again: the placeholders on screen are asked for again.
     public func retryOnScreen() async {
@@ -269,6 +297,7 @@ public final class NoticesCenter {
             for start in stride(from: 0, to: pending.count, by: FixedChoices.noticesSeenBatch) {
                 let batch = Array(pending[start..<min(start + FixedChoices.noticesSeenBatch, pending.count)])
                 let answer: [ModerationNotice]
+                let started = nextTick()
                 do {
                     answer = try await client.seen(batch)
                 } catch {
@@ -277,15 +306,14 @@ public final class NoticesCenter {
                     return false
                 }
                 guard generation == self.generation else { return false }
-                mutations += 1
                 let byID = Dictionary(answer.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
                 for key in batch {
                     guard let now = byID[key.id] else {
-                        notices.removeAll { $0.id == key.id }
+                        remove(key.id, at: started)
                         continue
                     }
-                    put(now)
-                    if now.rev == key.rev {
+                    put(now, at: started)
+                    if now.rev == key.rev, notice(key.id)?.rev == key.rev {
                         acknowledged.insert(key)
                     } else if now.rev > key.rev {
                         newer.append(now.key)
@@ -305,14 +333,17 @@ public final class NoticesCenter {
         public var id: String
         public var kind: NoticeRules.ToastKind
         public var host: String?
-        /// The session it belongs to (`generation`): a toast queued under a sheet never shows
-        /// for an account that has since gone.
+        /// The session it belongs to (`generation`) and the revision it tells: a toast queued
+        /// under a sheet never shows for an account that has since gone, or for a decision that
+        /// has since changed.
         public var generation = 0
+        public var rev = 0
     }
 
-    /// The toast still speaks for this session and its entry: checked just before it shows.
+    /// The toast still speaks for this session and this decision: checked just before it shows.
     public func stillCurrent(_ toast: Toast) -> Bool {
-        toast.generation == generation && availability == .available && notice(toast.id) != nil
+        guard toast.generation == generation, availability == .available, let now = notice(toast.id) else { return false }
+        return now.rev == toast.rev && NoticeRules.toastKind(now) == toast.kind
     }
 
     /// The one toast of this open, if an entry deserves one (the gravest: a closed account, a
@@ -325,7 +356,7 @@ public final class NoticesCenter {
         // The answer may have moved the entry on (a newer revision acknowledged in turn).
         guard let now = notice(candidate.id), acknowledged.contains(now.key), let kind = NoticeRules.toastKind(now) else { return nil }
         Signposts.signposter.emitEvent(Signposts.noticesToast)
-        return Toast(id: now.id, kind: kind, host: now.host, generation: generation)
+        return Toast(id: now.id, kind: kind, host: now.host, generation: generation, rev: now.rev)
     }
 
     // MARK: Appeals
@@ -333,8 +364,14 @@ public final class NoticesCenter {
     /// Appeal opens the field in place (no second screen, no confirmation).
     public func startAppeal(_ id: String) {
         guard let notice = notice(id), notice.canAppeal, let phase = notice.appealPhase else { return }
-        targets[id] = (phase, notice.rev)
-        appeals[id] = .editing
+        // Words written against an earlier decision keep naming it: the server then says it
+        // changed, and nothing is spent on a decision the words were not written for.
+        if targets[id] == nil || (drafts[id] ?? "").isEmpty { targets[id] = (phase, notice.rev) }
+        if let until = limitedUntil[id] {
+            appeals[id] = .failed(.limited(until: until))
+        } else {
+            appeals[id] = .editing
+        }
     }
 
     /// Cancel closes the field; the words stay for the next time.
@@ -356,7 +393,7 @@ public final class NoticesCenter {
         case .editing?, .failed(.couldNotSend)?, .failed(.offline)?: break
         default: return false
         }
-        guard notice(id)?.canAppeal == true else { return false }
+        guard limitedUntil[id] == nil, notice(id)?.canAppeal == true else { return false }
         return NoticeRules.appealFit(drafts[id] ?? "") == .fits
     }
 
@@ -372,14 +409,14 @@ public final class NoticesCenter {
             return
         }
         let generation = self.generation
+        let started = nextTick()
         appeals[id] = .sending
         let interval = Signposts.signposter.beginInterval(Signposts.noticesAppeal)
         defer { Signposts.signposter.endInterval(Signposts.noticesAppeal, interval) }
         do {
             let answer = try await client.appeal(id, text: text, phase: phase, rev: rev)
             guard generation == self.generation else { return }
-            mutations += 1
-            put(answer)
+            put(answer, at: started)
             targets[id] = nil
             if answer.seen { acknowledged.insert(answer.key) }
             drafts[id] = nil
@@ -391,8 +428,7 @@ public final class NoticesCenter {
             case .changed(let moved):
                 // A new decision: show it once acknowledged, and keep the draft; the field stays
                 // open if the new decision can be appealed.
-                mutations += 1
-                put(moved)
+                put(moved, at: started)
                 await acknowledge([moved])
                 if let now = notice(id), now.canAppeal, let phase = now.appealPhase {
                     targets[id] = (phase, now.rev)
@@ -403,20 +439,18 @@ public final class NoticesCenter {
                 }
             case .appealExists(let entry):
                 // A lost answer: the appeal is in.
-                mutations += 1
                 targets[id] = nil
-                put(entry)
+                put(entry, at: started)
                 await acknowledge([entry])
                 drafts[id] = nil
                 appeals[id] = nil
             case .appealClosed(let entry):
-                mutations += 1
                 targets[id] = nil
-                put(entry)
+                put(entry, at: started)
                 await acknowledge([entry])
                 appeals[id] = nil
             case .notFound:
-                notices.removeAll { $0.id == id }
+                remove(id, at: started)
                 appeals[id] = nil
                 drafts[id] = nil
             case .unavailable:
@@ -425,6 +459,7 @@ public final class NoticesCenter {
                 appeals[id] = .failed(.offline)
             case .limited(let until):
                 appeals[id] = .failed(.limited(until: until))
+                limitedUntil[id] = until
                 liftLimit(id, at: until)
             case .notSignedIn:
                 reset()
@@ -441,6 +476,7 @@ public final class NoticesCenter {
         limitTasks[id] = Task { [weak self] in
             try? await Task.sleep(for: .seconds(wait))
             guard !Task.isCancelled, let self else { return }
+            self.limitedUntil[id] = nil
             if case .failed(.limited)? = self.appeals[id] { self.appeals[id] = .editing }
             self.limitTasks[id] = nil
         }
@@ -451,25 +487,44 @@ public final class NoticesCenter {
 
     // MARK: Pieces
 
-    /// What a read brings for an entry, against what this app holds: a revision older than ours
-    /// never replaces it, and at the same revision ours wins when something changed after the
-    /// read began (an acknowledgment, an appeal sent).
-    private func merged(_ incoming: ModerationNotice, began: Int) -> ModerationNotice {
-        guard let local = notice(incoming.id) else { return incoming }
+    private func nextTick() -> Int {
+        tick += 1
+        return tick
+    }
+
+    /// What a read started at `started` brings for an entry, against what this app holds: a
+    /// revision older than ours never replaces it; at the same revision ours wins when a later
+    /// request wrote it; an entry a later answer removed stays removed.
+    private func merged(_ incoming: ModerationNotice, at started: Int) -> ModerationNotice? {
+        if let removed = removedAt[incoming.id], started < removed { return nil }
+        guard let local = notice(incoming.id) else {
+            written[incoming.id] = started
+            return incoming
+        }
         if local.rev > incoming.rev { return local }
-        if local.rev == incoming.rev, mutations != began { return local }
+        if local.rev == incoming.rev, started < (written[incoming.id] ?? 0) { return local }
+        written[incoming.id] = started
         return incoming
     }
 
     /// Replaces an entry in place, keeping the server's order; a new one goes first. An answer
-    /// for an older revision than the one held never replaces it.
-    private func put(_ notice: ModerationNotice) {
+    /// never replaces a newer revision, nor one written by a later request.
+    private func put(_ notice: ModerationNotice, at started: Int) {
         if let index = notices.firstIndex(where: { $0.id == notice.id }) {
-            guard notice.rev >= notices[index].rev else { return }
+            let local = notices[index]
+            guard notice.rev > local.rev || (notice.rev == local.rev && started >= (written[notice.id] ?? 0)) else { return }
             notices[index] = notice
         } else {
+            if let removed = removedAt[notice.id], started < removed { return }
             notices.insert(notice, at: 0)
         }
+        written[notice.id] = started
+    }
+
+    private func remove(_ id: String, at started: Int) {
+        notices.removeAll { $0.id == id }
+        removedAt[id] = started
+        written[id] = nil
     }
 
     private func handle(_ error: NoticesError, line shows: Bool) {

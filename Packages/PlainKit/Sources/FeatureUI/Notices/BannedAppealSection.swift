@@ -60,11 +60,22 @@ struct BannedAppealSection: View {
         .animation(Motion.quick, value: notices.others.isEmpty)
         .task {
             await notices.refresh()
-            if let ban = notices.notices.first(where: { $0.kind == .ban && $0.state == .active }) {
-                await notices.acknowledge([ban])
-            }
+            await acknowledgeBan()
             asked = true
         }
+        // A newer revision of the ban (its appeal answered) while this is on screen: acknowledged
+        // in turn, so its answer shows here.
+        .onChange(of: standingBan?.key) { _, _ in Task { await acknowledgeBan() } }
+    }
+
+    /// The standing ban's entry as held, drawn or not.
+    private var standingBan: ModerationNotice? {
+        notices.notices.first { $0.kind == .ban && $0.state == .active }
+    }
+
+    private func acknowledgeBan() async {
+        guard let ban = standingBan, !notices.isDrawable(ban) else { return }
+        await notices.acknowledge([ban])
     }
 
     /// Asked and not answered yet: the server may still turn the link into the appeal.

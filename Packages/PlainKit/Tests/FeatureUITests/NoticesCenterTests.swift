@@ -315,6 +315,57 @@ import Testing
         #expect(center.notice("h1")?.appeal?.state == .waiting)
     }
 
+    @Test func cancelAndReopenNeverGetAroundTheLimit() async {
+        let (server, center) = Self.make()
+        await Self.ready(server, center)
+        await server.fail("appeal", with: .limited(seconds: 3600))
+        await center.sendAppeal("r1")
+        center.cancelAppeal("r1")
+        center.startAppeal("r1")
+        #expect(!center.canSend("r1"))
+        #expect(center.appeals["r1"] == .failed(.limited(until: Self.now.addingTimeInterval(3600))), "the limit's line comes back with the field")
+    }
+
+    @Test func wordsKeepTheirDecisionThroughCancelAndReopen() async {
+        let (server, center) = Self.make()
+        await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, text: "x"), seen: true)
+        await center.becameActive()
+        center.startAppeal("h1")
+        center.drafts["h1"] = "This was a fair point."
+        center.cancelAppeal("h1")
+        await server.operatorChanges("h1") { $0.phase = .removed; $0.rule = 6 }
+        _ = try? await NoticesClient(transport: server, now: { Self.now }).seen([.init(id: "h1", rev: 2)])
+        await center.refresh(force: true)
+        center.startAppeal("h1")
+        await center.sendAppeal("h1")
+        #expect(center.notice("h1")?.appeal == nil, "the hold's words were not spent on the removal")
+        #expect(center.drafts["h1"] == "This was a fair point." && center.appeals["h1"] == .editing)
+    }
+
+    @Test func aQueuedToastForADecisionThatChangedNeverShows() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        let toast = try #require(await center.claimToast())
+        await server.operatorChanges("r1") { $0.state = .reversed; $0.restored = true }
+        await center.refresh(force: true)
+        #expect(!center.stillCurrent(toast))
+    }
+
+    @Test func aPlaceholderThatLeftTheScreenIsNotAcknowledged() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(id: "a"))
+        await center.becameActive()
+        center.entryAppeared(try #require(center.notice("a")))
+        center.entryDisappeared("a")
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(await server.acknowledged.isEmpty)
+        center.entryAppeared(try #require(center.notice("a")))
+        center.screenClosed()
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(await server.acknowledged.isEmpty)
+    }
+
     @Test func onlyEntriesThatComeOnScreenAreAcknowledged() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(id: "a"))

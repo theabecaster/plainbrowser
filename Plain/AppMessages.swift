@@ -196,7 +196,8 @@ extension AppServices {
             let ids = (before?.account?.id, now.account?.id)
             let other = ids.0 != nil && ids.1 != nil && ids.0 != ids.1
             let arrived = ids.0 == nil && ids.1 != nil
-            guard other || arrived || (now == .banned) != (before == .banned) || now == .signedOut else { return }
+            let ended = now == .signedOut || now == .signInAgain
+            guard other || arrived || ended || (now == .banned) != (before == .banned) else { return }
             if other, !Self.noticesFixtures { notices.reset() }
             self?.checkNotices(service: service)
         }

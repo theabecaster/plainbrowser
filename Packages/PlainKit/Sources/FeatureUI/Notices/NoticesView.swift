@@ -75,6 +75,7 @@ struct NoticesView: View {
         .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: center.notices.map(\.key))
         // The server turned Notices off while the screen was up: back to the Passport.
         .onChange(of: center.availability) { _, now in if now == .unavailable { onEmpty() } }
+        .onDisappear { center.screenClosed() }
         .animation(Motion.quick, value: center.line)
         .paperSheet()
         .sheetTitle(NoticeWording.title)

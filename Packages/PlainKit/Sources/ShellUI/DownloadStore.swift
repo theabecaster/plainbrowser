@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import Foundation
+import PerfSignposts
 import Storage
 import WebEngine
 
@@ -18,15 +19,15 @@ nonisolated final class StorageDownloadStore: DownloadListStore {
     }
 
     func save(_ entry: DownloadEntry) async {
-        try? await provider()?.saveDownload(entry)
+        do { try await provider()?.saveDownload(entry) } catch { WriteFailures.note("downloads.save", error) }
     }
 
     func remove(_ ids: [UUID]) async {
-        try? await provider()?.deleteDownloads(ids: ids)
+        do { try await provider()?.deleteDownloads(ids: ids) } catch { WriteFailures.note("downloads.remove", error) }
     }
 
     func removeAll() async {
-        try? await provider()?.clearDownloads()
+        do { try await provider()?.clearDownloads() } catch { WriteFailures.note("downloads.clear", error) }
     }
 }
 #endif

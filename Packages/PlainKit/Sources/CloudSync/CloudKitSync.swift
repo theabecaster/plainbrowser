@@ -198,7 +198,8 @@ final class Engine: CKSyncEngineDelegate, SyncTransport, Sendable {
             // fetched change failed to write: the next launch fetches it again.
             guard await !coordinator.mustRefetch else { return }
             if let data = try? JSONEncoder().encode(update.stateSerialization) {
-                try? await main.setSyncState(CloudKitSync.engineStateKey, data)
+                // Lost, the next launch starts from the older state and fetches again.
+                do { try await main.setSyncState(CloudKitSync.engineStateKey, data) } catch { WriteFailures.note("sync.engineState", error) }
             }
         case .accountChange(let change):
             switch change.changeType {

@@ -254,6 +254,7 @@ One Keychain item per login. No database, no file, no CloudKit record, no cipher
 | `kSecAttrSynchronizable` | true | iCloud Keychain carries it, end to end, to the user's other devices |
 | `kSecAttrAccessible` | `WhenUnlocked` | The strictest class a synced item can have (**SDK**, `SecItem.h`) |
 | `kSecValueData` | `0x01`, the password, the password it replaced (or none) and when | The only place a password is. Lists never ask for it |
+| `kSecAttrType` | 1, the value's format | An attribute, so a list sees the format without reading a value, and a change can be made to depend on it |
 | dates | the Keychain's own creation and modification dates | No write on use, so no sync churn |
 
 - **Site key** (`PasswordSite`): `https://` + host (lowercase ASCII as the engine gives it; an
@@ -261,8 +262,9 @@ One Keychain item per login. No database, no file, no CloudKit record, no cipher
   dot, a user name in the address, or any character outside letters, digits, `-`, `_`, `.` is no
   site. One function makes the key for saving, matching, frame checks, Add and Import; it
   reads the host in its wire form (`URLComponents.encodedHost`: `URL.host` gives an
-  international name back in Unicode). An IPv6 address is kept as written; the engine writes
-  the short form, and another spelling is simply another key (no match, never a wrong one).
+  international name back in Unicode), and every part from one parse of the address. An IPv6
+  address must be a real one (`inet_pton`) and is kept in the system's one short spelling, so
+  two spellings are one site; a port that is not a number from 1 to 65535 is no site.
 - **Username:** as typed, trimmed of the spaces around it (a keyboard adds one after an
   address), otherwise scalar for scalar: no case folding, no Unicode normalization, because what
   is filled must be what the site was given (the reviewers split on this; exactness won over
@@ -276,9 +278,11 @@ One Keychain item per login. No database, no file, no CloudKit record, no cipher
   1970; integers big-endian; an empty password, a short buffer or bytes after the end are
   "damaged". A password
   goes from the Keychain's data into `SecretText` without being a `String`. Another format byte
-  is "a newer Plain's": listed (lists read no value, so they can't tell), refused before Face ID
-  (the store reads the value itself to check, and lets nothing out), and checked again inside
-  every change, rename included; only Delete works on it.
+  is "a newer Plain's". The same number is the item's `kSecAttrType`, so a list knows a login
+  it can't read without reading it (`isReadable`), nobody is asked Face ID for one, and the
+  Keychain call that replaces or renames an item matches only this build's format: an item
+  that sync turned into a newer format between the store's read and its write is refused by
+  the Keychain itself, not written over. Only Delete works on such a login.
 - **The access group is checked, not assumed:** the three extension entitlements list only the
   shared group (`$(AppIdentifierPrefix)$(PLAIN_KEYCHAIN_GROUP)`), and the app's own group is
   derived the way Messages derives its account key's (`MessagesSharedEnvironment.
@@ -335,8 +339,10 @@ One Keychain item per login. No database, no file, no CloudKit record, no cipher
   - `.manage`: the Passwords screen: list everything, read, change, rename, delete, import,
     export. Dies at `lock()`, after `passwordsManageUnlockLifetime` (5 minutes) without a call,
     and after `passwordsManageUnlockCeiling` (15 minutes) whatever the use.
-  - `lock()` ends every grant and any ask still on screen: the system's sheet is taken down
-    (`LAContext.invalidate()`), and an answer that arrives anyway is thrown away. The shell
+  - `lock()` ends every grant and any ask: one on screen is taken down
+    (`LAContext.invalidate()`), one not yet shown never shows, and an answer that arrives
+    anyway is thrown away. It is not `async`: a scene callback calls it as it is, and it is
+    ahead of every call made after it. The shell
     calls it on background and when the screen closes. Lifetimes run on a clock that keeps
     going while the phone sleeps and that the user can't set (`ContinuousClock`).
   - Each call checks and uses its grant and does its Keychain work in one turn on the store's
@@ -344,15 +350,16 @@ One Keychain item per login. No database, no file, no CloudKit record, no cipher
 - **Without an unlock:** listing a site's usernames for the capsule (iOS shows usernames in its
   bar without an ask too); adding a login that is not saved yet (it reads nothing and destroys
   nothing); asking whether a typed password is new, the same, or differs (the comparison happens
-  inside the store, in constant time, and only the answer comes out). These two, and the
-  format check before an ask, are the store reading a value nobody unlocked. Neon would forbid
+  inside the store, in constant time, and only the answer comes out). That comparison is the
+  one place the store reads a value nobody unlocked. Neon would forbid
   that (a person with the unlocked phone can ask "is this the saved password?" by signing in
   with a guess, and it could not survive a Keychain-enforced ask); Codex asked for it. It stays
   because without it a correct, already saved password typed by hand would be offered as an
   Update every time, and the site itself answers the same question to the same person. If step
   5's probe lets the Keychain do the asking, the compare goes and Update is offered blind.
 - **No passcode, no passwords.** `canEvaluatePolicy` false: nothing is saved, listed, offered or
-  filled, and items synced to this phone are not read.
+  filled, items synced to this phone are not read, and every grant ends (a passcode set again
+  later starts from a new ask).
 - **What the lock is for:** a person holding the unlocked phone. It does not stop code running
   as Plain; web content does not run as Plain (§5).
 

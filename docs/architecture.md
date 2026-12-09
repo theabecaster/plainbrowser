@@ -439,6 +439,21 @@ Data flow of a fill: focus in the page → script posts field descriptions → c
 → `AutoFillOffer` to the shell → store read (off main) → bar → tap → Keychain ask (cards) →
 `Tab.fill` → `AutoFillPlan` → one `callAsyncJavaScript` into the field's frame.
 
+### Passwords (2026-12-09: the storage layer only, not wired into the app)
+
+docs/research/passwords-design.md; docs/decisions.md, "Passwords: two ways to save". Built on
+branch `passwords` and waiting for the owner's decision (hand saves to iOS, or keep this store).
+
+- **BrowserCore/Passwords** (pure): `PasswordSite` (the exact https site a login belongs to),
+  `LoginID` (site and username: the Keychain account), `SavedLoginSummary`, `SecretText` (a
+  password in memory: zeroed when freed, never printed), `PasswordRules`.
+- **Storage/Passwords**: `PasswordStore` (its own serial queue; adding, listing a site's
+  usernames, and everything else behind a `PasswordUnlock` the store grants after the system's
+  ask), `PasswordKeychain` (the seam: `SystemPasswordKeychain` over `SecItem*`, one synced item
+  per login in the app's own access group; `InMemoryPasswordKeychain` for tests and isolated
+  runs), `PasswordValue` (the item's bytes), `PasswordAuthenticating` / `PasswordAsk` (the
+  system's ask, cancellable; scripted in tests).
+
 ## Messages engine (phase 1)
 
 `Messages` is an engine-layer target (Foundation, ImageIO, CryptoKit through `MessagesCore`; no

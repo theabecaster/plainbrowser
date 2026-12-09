@@ -13899,8 +13899,10 @@ decides D1 after one device check.
     only (`passwordsLimit`); nothing is cut to fit (`passwordsUsernameMaxBytes`,
     `passwordsPasswordMaxBytes`).
   - A password in memory is a `SecretText`: zeroed when freed, never printed, not `Codable`.
-    The item's value is bytes with a format byte; another format is listed, refused before the
-    ask and never written over.
+    The item's value is bytes with a format byte, which is also the item's `kSecAttrType`:
+    another format is listed, refused before the ask, and never written over or renamed (the
+    Keychain update itself matches only this build's format, so sync can't slip one in between
+    a check and a write).
   - Signpost `passwords.store` (interval; a fixed operation name, never a site or a count).
 - **Rejected for P:** a store of Plain's own on its server or CloudKit (a key to lose, a merge
   protocol, a server that sees sizes and times); registrable-domain matching (hands a parent

@@ -265,6 +265,32 @@ final class AutoFillTests: XCTestCase {
         XCTAssertFalse(words.matching(explains).firstMatch.exists, "the card's fields have a footer")
     }
 
+    /// A card typed into Settings' editor: the number groups as it is typed (one wrapping field),
+    /// takes the next digits where it ends, and Save lists the card. (Each filled field's name above
+    /// it is hidden from VoiceOver, which reads the field's label: the matrix shots show it.)
+    func testACardTypedInSettingsGroupsItsNumberAndKeepsItsFieldNames() throws {
+        let app = try launch(seed: "")
+        open("/checkout", in: app)
+        autoFillRow(in: app).tap()
+        let add = app.buttons["autoFill.addCard"]
+        XCTAssertTrue(add.waitFor(timeout: 3))
+        add.tap()
+        let number = app.descendants(matching: .any).matching(identifier: "autoFill.field.number").firstMatch
+        XCTAssertTrue(number.waitFor(timeout: 3))
+        XCTAssertTrue(waitUntil(timeout: 3) { number.hasKeyboardFocus }, "the number field opens with the keyboard")
+        number.typeText("4242424242424242")
+        XCTAssertEqual(number.value as? String, "4242 4242 4242 4242")
+        let expiry = app.textFields["autoFill.field.expiry"]
+        expiry.tap()
+        expiry.typeText("0329")
+        XCTAssertEqual(expiry.value as? String, "03/29")
+        let name = app.textFields["autoFill.field.name"]
+        name.tap()
+        name.typeText("Ada Lovelace")
+        app.buttons["autoFill.save"].tap()
+        XCTAssertTrue(app.buttons["autoFill.card.4242"].waitFor(timeout: 5), "the saved card is listed")
+    }
+
     /// With no passcode cards can't be kept: Add Card dims and one short line says what to do.
     func testWithoutAPasscodeOneLineSaysWhatToDo() throws {
         let app = try launch(seed: "address", auth: "none")

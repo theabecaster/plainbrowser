@@ -418,7 +418,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         sendButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         sendButton.addAction(UIAction { [weak self] _ in self?.send() }, for: .primaryActionTriggered)
         noteRow.addSubview(sendButton)
-        pickCount.font = .monospacedDigitSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .caption2).pointSize, weight: .bold)
+        // A mark on the plate, not text: its size is fixed, as a badge's on an icon is.
+        pickCount.font = .monospacedDigitSystemFont(ofSize: ShareChoices.countFont, weight: .bold)
         pickCount.adjustsFontForContentSizeCategory = false
         pickCount.textColor = .white
         pickCount.textAlignment = .center
@@ -854,7 +855,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         sendButton.isUserInteractionEnabled = !sending
         // Two picks or more: their count on the plate (the faces may be scrolled or searched away).
         pickCount.text = picked.count > 1 ? " \(picked.count) " : nil
-        pickCount.isHidden = picked.count < 2 || sending
+        pickCount.isHidden = picked.count < 2 || sending || notSent != nil
         // The full names: the faces show who, the label says it.
         sendButton.accessibilityLabel = sending && !saving ? "Sending" : ShareTargets.sendLabel(picked.map(\.title)) ?? "Send"
         LargeContent.show(sendButton, title: "Send", image: UIImage(glyph: .send))
@@ -1487,6 +1488,7 @@ enum ShareChoices {
     /// The pick count's badge on Send's plate: a caption-size number on the accent, a white ring
     /// to part it from the plate.
     static let countSide: CGFloat = 18
+    static let countFont: CGFloat = 11
     static let countRing: CGFloat = 1.5
 }
 

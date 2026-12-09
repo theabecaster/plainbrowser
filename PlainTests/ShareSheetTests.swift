@@ -772,6 +772,20 @@ final class ShareSheetTests: XCTestCase {
         XCTAssertEqual(otherClosed, false)
     }
 
+    /// The pick count shows from two picks on, and never without Send beside it.
+    func testThePickCountGoesWithSend() async throws {
+        let (sheet, source) = try await sheet(.ready(Self.targets))
+        sheet.pick(0)
+        XCTAssertTrue(sheet.pickCount.isHidden, "one pick: the face says it")
+        sheet.pick(2)
+        XCTAssertFalse(sheet.pickCount.isHidden)
+        source.failing = ["Ana Morales": .offline, "Leo": .offline]
+        sheet.note.text = "Saturday?"
+        sheet.send()
+        await sheet.sendTask?.value
+        XCTAssertTrue(sheet.sendButton.isHidden && sheet.pickCount.isHidden, "Try Again's state: no Send, no count")
+    }
+
     /// Cancel twice (VoiceOver's escape, a tap outside while the card goes down) ends the
     /// extension once, after the card has gone; a send's kept records are dropped once.
     func testTheCardClosesOnce() async throws {

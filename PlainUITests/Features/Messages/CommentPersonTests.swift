@@ -140,6 +140,7 @@ final class CommentPersonCaptureTests: XCTestCase {
                 pause(1)
                 shot("comment-person-report")
                 app.buttons["Cancel"].firstMatch.tap()
+                XCTAssertTrue(app.descendants(matching: .any)["siteCommentReportSheet"].firstMatch.waitForNonExistence(timeout: 10))
                 pause(1)
                 continue
             }
@@ -253,7 +254,14 @@ enum CommentPersonScene {
     /// the way it lies.
     static func reveal(_ element: XCUIElement, in app: XCUIApplication) -> XCUIElement {
         if element.waitFor(timeout: 3), element.isHittable { return element }
+        // A sheet still leaving over the thread (a card, a report) leaves it covered a moment.
+        let deadline = Date().addingTimeInterval(2)
+        while element.exists, !element.isHittable, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        if element.exists, element.isHittable { return element }
         let sheet = sheet(in: app)
+        // The thread's first comment on screen: the list is at its top, and a drag down there
+        // would pull the sheet down instead.
+        let first = app.buttons.matching(NSPredicate(format: "label == %@", "@ana, commenter")).firstMatch
         let authors = app.buttons.matching(identifier: "siteComment.author")
         func shown() -> [String] { authors.allElementsBoundByIndex.filter(\.isHittable).map { "\($0.label)@\(Int($0.frame.minY))" } }
         var downward = true
@@ -261,6 +269,7 @@ enum CommentPersonScene {
         for _ in 0..<24 {
             if element.exists, element.isHittable { break }
             if element.exists, !element.frame.isEmpty { downward = element.frame.midY > sheet.frame.midY }
+            if !downward, first.exists, first.isHittable { break }
             let before = shown()
             let (from, to) = downward ? (0.8, 0.45) : (0.45, 0.8)
             sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))

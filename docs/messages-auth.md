@@ -254,7 +254,8 @@ For people who do not want Apple: an email address and a 6-digit code, no passwo
 
 - **Normalising:** trimmed and lowercased; one `@`, a local part, a domain with a dot and no
   empty label, no spaces, control characters or `<>,;"\`, at most 254 bytes. Provider forms
-  (dots, `+tags`) are not rewritten. Stored only so, and only to sign in. Bans also cover the
+  (dots, `+tags`) are not rewritten. Stored only so, and only to sign in and to send the one
+  notice of a Start Fresh (wire §4D). Bans also cover the
   canonical form (review minor, 2026-12-05): the local part without its `+tag` on every domain,
   and on Gmail without its dots (`googlemail.com` as `gmail.com`). Creation checks both tags, and
   a ban writes both (`auth.CanonicalEmail`).
@@ -793,7 +794,7 @@ Reserved list (compared after the rule-6 mapping too): `about`, `abuse`, `accoun
 
 | State | Created by | Lifetime | May call |
 |---|---|---|---|
-| Unbound | Any sign-in or sign-up | 24 hours from creation, not sliding | Account, handle, methods, sign-out, delete, the protocol's identity and device-enrollment endpoints, and reads of its own account's device list and history (wire §3) |
+| Unbound | Any sign-in or sign-up | 24 hours from creation, not sliding | Account, handle, methods, sign-out, delete, the protocol's identity and device-enrollment endpoints, reads of its own account's device list and history (wire §3), and its own joins (wire §4D: register, cancel, read the answer, `can_join`) |
 | Bound | The protocol's device enrollment | 90 days sliding (§7.3) | Everything its account state allows |
 
 - Any other endpoint answers `device_required` (403) for an unbound session, and

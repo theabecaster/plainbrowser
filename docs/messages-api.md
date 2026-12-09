@@ -124,7 +124,7 @@ Auth §4A owns the rules. The wire:
 |---|---|---|
 | `POST /v1/account/identity` (idem) | `device_id`, `account_key`, `list` {`dl`, `sig`} (version 1, this device only), `prekeys` [{`pk`, `sig`}] (5 windows) | 200 `{"version": 1}`. First device of a new account; binds the session to `device_id`. 409 `identity_exists` if the account already has a key |
 | `POST /v1/devices` (idem) | `device_id`, `list` (current + 1, adding `device_id`; it may remove other devices in the same version, protocol §5 "Returning"), `prekeys` | 200 `{"version": n}`. A new device of an existing account, or a phone returning after its session ended; binds the session. 409 `version_conflict` with the current list. 400 `too_many_devices` when the new list holds more than 5 |
-| `POST /v1/account/identity/replace` (idem) | `device_id` (new), `account_key`, `list`, `prekeys` | 200 `{"version": n}`. Protocol §6; binds the session to the new `device_id`. 403 `reauth_required` |
+| `POST /v1/account/identity/replace` (idem) | `device_id` (new), `account_key`, `list`, `prekeys` | 200 `{"version": n}`. Protocol §6; binds the session to the new `device_id`. 403 `reauth_required`. 429 `rate_limited` with `retry_after_s` after 3 replacements in 24 hours (review accounts exempt; checked before the grant is spent). Ends every other session of the account, bound or unbound, with the reason `device_replaced`, and queues one email to the account's address (§4D) |
 | `PUT /v1/account/devices` | `list` {`dl`, `sig`} | 200 `{"version": n}`. Removals and other changes by a bound device. 409 `version_conflict` with the current list |
 | `GET /v1/accounts/{account_id}/devices` | — | 200, below. 404 `not_found` |
 | `GET /v1/accounts/{account_id}/devices/history?after=v&limit=n` | — | 200 `{"lists": [{"dl", "sig"}]}`: lists with version > `v`, ascending, `limit` ≤ 100 (default 100). Includes lists signed by retired keys (protocol §5, §10) |
@@ -253,6 +253,34 @@ account's devices accepted, kept once per record id, numbered per account by `po
   event, signed in, with no error shown: history arrives late, never lost. `/readyz` shows
   `history_reads` from 80 % of the service's budget (operations 9.2).
 - **Deletion:** the records, the forgotten ids and the head go with the account (operations 5.1).
+
+## 4D. A new device's journey (2026-12-09, docs/research/key-recovery-design.md)
+
+**Start Fresh** (`identity/replace`, §4): limited to 3 in 24 hours per account, counted from
+`retired_account_keys` under the account lock; review accounts (`email_identities.review`) are
+exempt. The replacing transaction ends every other session of the account and writes one
+`start_fresh_mail` row; the minute job `start_fresh_mail` sends one text-only email ("Messages
+started fresh on a new device", no link) to the account's address when it has one and it is not a
+review address, counted against the daily send budget, and deletes the row whatever the outcome.
+
+**Use Another Device** (protocol §6A): a relay of bytes the server cannot open.
+
+| Method and path | Caller | Body | Answer |
+|---|---|---|---|
+| `GET /v1/account/joins/status` | any session with a handle | — | 200 `{"can_join": "ready" \| "update" \| "none"}`: `ready` when a device of the account that is not signed out reported `joins`; `update` when such devices exist and none did; `none` otherwise and for review accounts |
+| `POST /v1/account/joins` | unbound session | `{"join_id" (16 bytes), "kind" (1 iPhone, 2 iPad), "commit" (32 bytes)}` | 201 `{"expires_in_s": 600}`. A session keeps 2 live joins; a third deletes the oldest. 403 `join_unavailable` for a review account, `forbidden` for a bound session. Sends `join` `{join_id, kind, expires_in_s}` to the account's streams |
+| `DELETE /v1/account/joins/{join_id}?reason=cancelled\|failed` | the registering session | — | 204. Sends `join_ended` `{join_id, reason}` |
+| `GET /v1/account/joins/live` | bound | — | 200 `{"joins": [{join_id, kind, expires_in_s}]}`: live joins not yet answered |
+| `GET /v1/account/joins/{join_id}` | bound, same account | — | 200 `{kind, commit, at_cap}`; one 404 `not_found` for expired, answered or another account's. `at_cap`: the account has 5 live devices (signed-out and dormant ones do not count: enrollment drops or evicts them) |
+| `PUT /v1/account/joins/{join_id}` | bound, a device in the current list | `{"enc" (32 bytes), "blob" (16 to 512 bytes)}` | 204 once; 409 `join_used` after. Sends `join_ended` `{join_id, "sent"}` |
+| `GET /v1/account/joins/mine/blob` | the registering session | — | 204 until one of its joins is answered, then 200 `{join_id, enc, blob}` until it enrolls, deletes it, or it expires (reading does not consume it) |
+| `PUT /v1/devices/me/joins` | bound | — | 204: this build can scan a join code |
+
+`POST /v1/devices` takes `"joins": true` too. Enrolling deletes the session's joins
+(`join_ended` `used`); `identity/replace` and account deletion delete the account's. Joins live 10
+minutes; every read checks the expiry and the minute job `expire_joins` deletes them. The
+`join` and `join_ended` events are ephemeral (§6 "Event stream"): a device that opens Plain later
+reads `/joins/live`.
 
 ## 5. Conversations, commits and bundles
 
@@ -945,6 +973,8 @@ bundle (protocol §14), so the dedup key answers.
 | Pings | 3 a minute per sender per conversation; the rest become `normal` |
 | Typing | 1 request per 3 s per device per conversation |
 | Handle lookups | 60 an hour per account |
+| Start Fresh (§4D) | 3 in 24 hours per account (review accounts exempt) |
+| Joins (§4D) | 20 registered an hour per account; blob polls 40 a minute per session; scans' reads 60 and answers 10 an hour per account; 2 live per session; 10 minutes each |
 | People Nearby (§8A) | 60 publishes, 600 resolved ids and 900 `around` asks an hour per account; 16 ids a request; a token lives 10 minutes |
 | Own profile (§4A) | blob ≤ 163,840 bytes; `GET` 120 and `PUT` 30 an hour per account |
 | Settings (§4B) | blob ≤ 65,536 bytes; `GET` 240 and `PUT` 120 an hour per account |

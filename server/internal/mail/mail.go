@@ -1,5 +1,6 @@
-// Package mail sends the server's one kind of email: the sign-in code
-// (docs/messages-auth.md §4A). A Sender is chosen at start from the
+// Package mail sends the server's two kinds of email: the sign-in code
+// (docs/messages-auth.md §4A) and the notice of a Start Fresh
+// (docs/messages-api.md §4D). A Sender is chosen at start from the
 // configuration: Resend's HTTP API, the log (dev only), or a Recorder in
 // tests.
 package mail

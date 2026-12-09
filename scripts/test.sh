@@ -125,6 +125,10 @@ if [[ $swift != none ]]; then
       failed=1
       note "FAIL $label: no test failed, so the build or the runner did (build/test/swift.log)"
       grep -E 'error:' build/test/swift.log | sort -u | head -15 || true
+    elif (( retry )) && python3 $results swift-crashed build/test/swift.log; then
+      failed=1
+      note "FAIL $label: ${#fails} failed, and a test process crashed (build/test/swift.log)"
+      print -l -- ${fails/#/  } | sed 's/\\//g' | tee -a $summary
     elif (( retry )) && ! counts=$(swift_complete); then
       failed=1
       note "FAIL $label: ${#fails} failed, and the run stopped before every test ran (${counts:-no list}; build/test/swift.log)"
@@ -136,10 +140,11 @@ if [[ $swift != none ]]; then
       # so the pattern ends at a slash or the end, never at the end alone.
       (cd Packages/PlainKit && swift test --skip-build --filter "^(${(j:|:)fails})(/|\$)" \
         --xunit-output $ROOT/build/test/swift-rerun/swift.xml) > build/test/swift-rerun.log 2>&1 || rerun_rc=$?
-      again=(${(f)"$(python3 $results swift-failed build/test/swift-rerun.log build/test/swift-rerun/swift*.xml(N))"})
-      read rerun_run _ <<<"$(python3 $results swift-count build/test/swift-rerun.log build/test/swift-rerun/swift*.xml(N))"
-      # FLAKY only when the second run ended cleanly and ran every failed test.
-      if (( rerun_rc || ${#again} || ${rerun_run:-0} < ${#fails} )); then
+      # FLAKY only when the second run ended cleanly and every failed test passed in it (not
+      # skipped, not missing).
+      print -l -- $fails > build/test/swift-rerun/ids.txt
+      again=(${(f)"$(python3 $results swift-unpassed build/test/swift-rerun/ids.txt build/test/swift-rerun.log build/test/swift-rerun/swift*.xml(N))"})
+      if (( rerun_rc || ${#again} )); then
         failed=1
         note "FAIL $label: ${#fails} failed, ${#again} again on a second try (build/test/swift.log)"
         print -l -- ${${again:-$fails}/#/  } | sed 's/\\//g' | tee -a $summary

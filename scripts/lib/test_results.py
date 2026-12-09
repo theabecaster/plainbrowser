@@ -5,6 +5,10 @@
     test_results.py xcresult-count <bundle.xcresult>       "<passed> <failed> <skipped> <seconds>"
     test_results.py swift-failed <swift.log> <xunit.xml>... swift test --filter ids that failed (escaped)
     test_results.py swift-count <swift.log> <xunit.xml>...  "<run> <failed>"
+    test_results.py swift-unpassed <ids file> <swift.log> <xunit.xml>...
+                                                            the ids (escaped, one per line) the run
+                                                            did not pass: failed, skipped or missing
+    test_results.py swift-crashed <swift.log>               exit 0 when a test process crashed
     test_results.py swift-complete <list> <pattern> <swift.log> <xunit.xml>...
                                                             exit 0 when the run reached every listed
                                                             test the pattern selects
@@ -50,7 +54,7 @@ def only_testing_id(ident):
     return f"{target}/{cls}/{test}" if cls else f"{target}/{test}"
 
 
-def swift_cases(paths):
+def swift_cases(paths, skipped_too=False):
     cases = []
     for p in paths:
         try:
@@ -59,7 +63,8 @@ def swift_cases(paths):
             continue
         for tc in root.iter("testcase"):
             failed = tc.find("failure") is not None or tc.find("error") is not None
-            cases.append((tc.get("classname", ""), tc.get("name", ""), failed))
+            case = (tc.get("classname", ""), tc.get("name", ""), failed)
+            cases.append(case + (tc.find("skipped") is not None,) if skipped_too else case)
     return cases
 
 
@@ -75,18 +80,24 @@ def swift_id(cls, name):
 XCTEST_LINE = re.compile(r"^Test Case '-\[(\S+) (\S+)\]' (passed|failed|skipped)")
 
 
-def xctest_cases(log):
-    # XCTest's own end line per case: (Module.Class, test, failed).
+def xctest_cases(log, skipped_too=False):
+    # XCTest's own end line per case: (Module.Class, test, failed[, skipped]).
     cases = []
     try:
         with open(log, errors="replace") as f:
             for line in f:
                 m = XCTEST_LINE.match(line)
                 if m:
-                    cases.append((m.group(1), m.group(2), m.group(3) == "failed"))
+                    case = (m.group(1), m.group(2), m.group(3) == "failed")
+                    cases.append(case + (m.group(3) == "skipped",) if skipped_too else case)
     except OSError:
         pass
     return cases
+
+
+# What SwiftPM and the runtime print when a test process dies: its cases after that never ran,
+# and the ones before may already be counted, so a crash is never a flake.
+CRASH = re.compile(r"Exited with (unexpected )?signal|Fatal error:|Fatal access conflict|terminated due to signal", re.I)
 
 
 def swift_all(args):
@@ -117,6 +128,21 @@ def main():
     elif cmd == "swift-count":
         cases = swift_all(args)
         print(len(cases), sum(1 for c in cases if c[1]))
+    elif cmd == "swift-unpassed":
+        with open(args[0]) as f:
+            wanted = [line.strip() for line in f if line.strip()]
+        log, xmls = args[1], args[2:]
+        passed = {re.escape(swift_id(c, n)) for c, n, bad, skip in swift_cases(xmls, True) if not bad and not skip}
+        passed |= {re.escape(f"{c}/{n}") for c, n, bad, skip in xctest_cases(log, True) if not bad and not skip}
+        for ident in wanted:
+            if ident not in passed:
+                print(ident)
+    elif cmd == "swift-crashed":
+        try:
+            with open(args[0], errors="replace") as f:
+                sys.exit(0 if any(CRASH.search(line) for line in f) else 1)
+        except OSError:
+            sys.exit(1)
     elif cmd == "swift-complete":
         # Counted per kind: a listed Swift Testing test ends with ")", an XCTest one does not.
         listed, pattern, rest = args[0], re.compile(args[1]), args[2:]

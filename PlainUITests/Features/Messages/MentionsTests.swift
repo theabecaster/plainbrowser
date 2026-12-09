@@ -15,7 +15,7 @@ final class MentionsTests: XCTestCase {
     }
 
     /// `@`, then "no": only Noor; a tap makes "Noor Haddad " in the field; Send; the bubble says
-    /// it; a tap on the name says whom it opens.
+    /// it; held, it lifts with its name; a tap on the name says whom it opens.
     func testSuggestPickSendAndOpen() throws {
         let app = launch()
         XCTAssertTrue(open("Run club", in: app), "Run club opens")
@@ -38,19 +38,29 @@ final class MentionsTests: XCTestCase {
         row("Noor Haddad", in: app).tap()
         XCTAssertTrue(list.waitForNonExistence(timeout: 3) || !list.isHittable, "the suggestions go")
         XCTAssertEqual(field.value as? String, "Noor Haddad ", "the name and a space, no @")
-        field.typeText("see you there")
         shot("mention-field")
         let send = app.buttons["chat.composer.send"]
         XCTAssertTrue(send.waitFor(timeout: 5) && send.isEnabled, "Send is on")
         pause(0.4)
         send.tap()
-        let sent = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Noor Haddad see you there")).firstMatch
+        // The message is the name alone, so the tap below lands on it at every text size (at the
+        // accessibility sizes a longer message wraps, and its name moves).
+        let sent = app.descendants(matching: .any).matching(identifier: "chat.bubble.own")
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "You, Noor Haddad,")).firstMatch
         XCTAssertTrue(sent.waitFor(timeout: 10), "the bubble says it")
         pause(1)
         shot("mention-sent")
+        // The first line near the bubble's trailing end (`openOwnMessageMenu`'s point): the name.
+        let point = sent.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: sent.frame.width - 36, dy: min(20, sent.frame.height / 2)))
+        // Held, the message lifts with its name drawn as a name; the menu closes on the dimmed history.
+        point.press(forDuration: 0.9)
+        XCTAssertTrue(app.descendants(matching: .any)["chat.menu.reply"].firstMatch.waitFor(timeout: 5), "the hold's menu")
+        pause(0.6)
+        shot("mention-held")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.55)).tap()
+        pause(1)
         // A tap on the name opens the person with no request: the group's Info, where she is listed.
-        let frame = sent.frame
-        sent.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.width - 140, dy: frame.height / 2)).tap()
+        point.tap()
         XCTAssertTrue(app.descendants(matching: .any)["chat.info.name"].firstMatch.waitFor(timeout: 5), "the tap opens the group's Info")
     }
 

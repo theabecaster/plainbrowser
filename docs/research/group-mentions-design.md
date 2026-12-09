@@ -166,8 +166,9 @@ case, after NFC:
   (accent at 16% light, 26% dark), so it is found when scrolling. Own messages never highlight.
 - **Tap:** asks the server nothing. Your own name opens your Passport; anyone else's the group's
   Info, where they are listed (opening a chat with them would tell the server, by its read
-  position and visible signal). Once the comment-person lane merges, someone else's
-  opens its person card (`PassportHost.commenterCard`), from the phone's own lists. A sent-words mention (person unknown) opens nothing (plain text). The tap wins over
+  position and visible signal). The comment-person lane had not merged into dev at the merge-up
+  (2026-12-09): once it does, someone else's opens its person card
+  (`PassportHost.commenterCard`), from the phone's own lists. A sent-words mention (person unknown) opens nothing (plain text). The tap wins over
   the bubble's own tap only on the name's glyphs, as links do today.
 - **VoiceOver:** the message reads its words as shown; each mention adds a custom action
   "Open Ana Martín".
@@ -431,19 +432,18 @@ unread count until read); that is true since mentions began, not new here.
 
 ## 9. Owner decisions
 
-- **D1. A switch for mentions in muted chats.** Recommend none (above). Alternative: WhatsApp's
-  rule, no switch: a mention does not break a group's mute when you muted your DM with its sender
-  (the server knows both mutes; no new data).
-- **D2. Bare-name trigger (iMessage).** Recommend `@` only (§3.1).
-- **D3. The list: `@` mark vs "Ana mentioned you".** Recommend the mark.
-- **D4. Privacy policy:** one clause saying the server can tell a message is a mention of or
-  reply to you, to alert in a muted group. Existing behavior; the owner's wording.
-- **D5. Old builds:** a name mention reaches builds before this one as a quiet row, quieter than
-  an ordinary message in an unmuted group (and in a muted group a visible row and a badge count
-  where a normal message would push nothing), and a caption mention likewise (old builds ping only
-  `text`). There is no way to know a reader's build. Accept (recommended: post-1.0, builds update
-  through TestFlight and the App Store, and the words always arrive), or insert `@username`
-  instead of the name (not iMessage, and still no help for captions).
+Decided by the lead, 2026-12-09, as recommended:
+
+- **D1. A switch for mentions in muted chats: none.** A mention of you alerts in a muted group,
+  capped at 10 an hour per sender (§4.6); Leave and Block remain. WhatsApp's DM-mute rule was the
+  alternative, not taken.
+- **D2. Trigger: `@` only** (§3.1). A bare typed name never opens the suggestions.
+- **D3. The list: the `@` mark**, not "Ana mentioned you".
+- **D4. Privacy policy: no change.** The server learns nothing new: `ping` already marked a mention
+  of you or a reply to you before this feature.
+- **D5. Old builds: accepted.** A name mention reaches a build before this one as a quiet row (and
+  a caption mention likewise); the words always arrive, and builds update through TestFlight and
+  the App Store.
 
 ## 10. Review history
 

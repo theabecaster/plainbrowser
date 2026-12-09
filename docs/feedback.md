@@ -8,7 +8,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   group members; see how iMessage does this and replicate, but fitted to our own style and
   feel." Built on branch `group-mentions`, not merged: `@` in a group's composer offers its
   members; a pick puts the name in as one unit; bubbles draw mentions as the person's current
-  name (a wash when it is you), a tap opens the person; a mention of you alerts in a muted group
+  name (a wash when it is you), a tap opens you your Passport and anyone else the group's Info
+  (their person card once comment-person merges); a mention of you alerts in a muted group
   (as `@username` already did), at most 10 times an hour per sender. Design:
   docs/research/group-mentions-design.md; decision: "Messages: group mentions".
 - **A way to view the Passport in Settings; Settings simpler (owner, 2026-12-09):** "I think

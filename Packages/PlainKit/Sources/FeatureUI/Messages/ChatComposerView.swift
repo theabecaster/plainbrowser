@@ -70,6 +70,9 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     var mentionRoom: () -> CGFloat = { .greatestFiniteMagnitude }
     /// Each pick's token (the `.plainMention` value on its characters) and its person and words.
     var mentionTokens: [String: (person: ChatPerson, name: String)] = [:]
+    /// Names taken out of the field since it was last filled, by token: Undo puts their
+    /// characters back with their token, and they are names again (design §3.3, "One unit").
+    var removedMentionTokens: [String: (person: ChatPerson, name: String)] = [:]
     /// Bumped by every change of the text or its names: a send waiting for a card compares it.
     var revision = 0
     /// The caret before the latest move: an arrow into a name crosses it, a tap goes to its edge.
@@ -129,7 +132,11 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         textView.onMentionKey = { [weak self] key in self?.mentionKey(key) ?? false }
         textView.hasMentionList = { [weak self] in self.map { !$0.mentionList.isHidden } ?? false }
         textView.takesMedia = { [weak self] in self?.takesMedia ?? false }
-        textView.onMedia = { [weak self] providers in self?.onMedia?(providers, "paste") }
+        textView.onMedia = { [weak self] providers in
+            // A photo pasted while the suggestions show: the person moved on from that `@`.
+            self?.dismissMentionSuggestions()
+            self?.onMedia?(providers, "paste")
+        }
         addInteraction(UIDropInteraction(delegate: self))
         textView.accessibilityIdentifier = "chat.composer.field"
         textView.accessibilityLabel = MessagesWording.messagePlaceholder
@@ -256,6 +263,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         set {
             // A read-only field takes no text: a saved draft can't hide the reason (review N11).
             mentionTokens = [:]
+            removedMentionTokens = [:]
             textView.text = isReadOnly ? "" : newValue
             textView.typingAttributes = mentionBaseAttributes
             textChanged(byHand: false)
@@ -706,6 +714,7 @@ extension ChatComposerView: UIDropInteractionDelegate {
 
     func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
         guard takesMedia else { return }
+        dismissMentionSuggestions()
         onMedia?(session.items.map(\.itemProvider).filter(ChatAttachmentPicking.isMedia), "drop")
     }
 }
@@ -980,6 +989,8 @@ final class ComposerTextView: UITextView {
                   self.text == before, self.markedTextRange == nil
             else { return }
             if let range { self.selectedTextRange = range }
+            // Pasted words are plain words, never part of a name beside the caret.
+            self.typingAttributes[.plainMention] = nil
             self.insertText(pasted)
         }
     }

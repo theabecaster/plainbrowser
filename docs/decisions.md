@@ -14579,13 +14579,22 @@ rounds: docs/research/group-mentions-design.md.
   and stays the server's only signal (without the filtering entitlement mute must be decided by the
   server). It now also marks a mention in a caption.
 - **Old builds:** they show the words; a name mention reaches them as a quiet row (they cannot see
-  `@handle` in it). Accepted (owner decision D5 in the design).
-- **Not in v1:** `@everyone` (a one-tap way to break everyone's mute); a switch for mentions in
-  muted chats (D1, recommended none); mentions in quotes, edit history and the list's line (sent
-  words, plain).
+  `@handle` in it). Accepted (lead decision D5, 2026-12-09).
+- **Not in v1:** `@everyone` (a one-tap way to break everyone's mute); mentions in quotes, edit
+  history and the list's line (sent words, plain).
+- **Lead decisions (2026-12-09, design §9):** D1 no switch for mentions in muted chats (the hourly
+  cap bounds a noisy member; Leave and Block remain); D2 `@` only; D3 the `@` mark in the list; D4
+  no privacy-policy change (the server learns nothing new); D5 quiet notifications on older builds
+  accepted.
+- **Undo, paste and a hardware keyboard keep a name one unit.** A name taken out (Backspace, an
+  edit over it) keeps its person until the field is emptied, so Undo puts it back as a name, not
+  words. Pasted words are words, a pasted copy of a name too (the field pastes no attributes); a
+  pasted `@username` becomes a mention only at send, by the engine's `@handle` rule. A photo pasted
+  or dropped while the suggestions show closes them for that `@`, as Escape does.
 - **A tap asks the server nothing** (who the user looked at is theirs; even opening a chat with
   them would say it, by its read position and visible signal): one's own name opens the Passport,
-  anyone else's the group's Info, where they are listed. When the comment-person lane merges, `MessagesViewController.onOpenPerson` (set in
+  anyone else's the group's Info, where they are listed. comment-person had not merged into dev at
+  the merge-up (2026-12-09); when it does, `MessagesViewController.onOpenPerson` (set in
   `BrowserViewController+Messages.swift`) opens its person card instead, from the phone's own
   lists, for someone else's name.
 - **DMs:** the composer offers no one, the engine sends no range and no `ping` for a typed

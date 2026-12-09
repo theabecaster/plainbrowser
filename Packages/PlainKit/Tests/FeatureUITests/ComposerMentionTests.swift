@@ -1,0 +1,144 @@
+#if os(iOS)
+import Foundation
+import Testing
+import UIKit
+@testable import FeatureUI
+
+/// Group mentions in the chat's composer beside paste, Undo and a hardware keyboard
+/// (docs/research/group-mentions-design.md §3.3): a picked name stays one unit through them;
+/// pasted words are words; a photo pasted while the suggestions show closes them.
+@MainActor
+@Suite(.serialized) struct ComposerMentionTests {
+    private static let sam = ChatPerson(id: UUID(), name: "Sam Okafor", handle: "sam")
+    private static let noor = ChatPerson(id: UUID(), name: "Noor Haddad", handle: "noor")
+
+    private static func png() -> Data {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20), format: format).pngData { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 20, height: 20))
+        }
+    }
+
+    private static func photo() -> NSItemProvider {
+        let provider = NSItemProvider()
+        let data = png()
+        provider.registerDataRepresentation(forTypeIdentifier: "public.png", visibility: .all) { done in
+            done(data, nil)
+            return nil
+        }
+        return provider
+    }
+
+    /// A group's composer in a window, the field focused, as the person types in it.
+    private func composer() -> (ChatComposerView, UIWindow) {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        let composer = ChatComposerView(frame: CGRect(x: 0, y: 400, width: 390, height: 60))
+        window.addSubview(composer)
+        window.makeKeyAndVisible()
+        composer.mentionPeople = [Self.sam, Self.noor]
+        _ = composer.textView.becomeFirstResponder()
+        return (composer, window)
+    }
+
+    private func type(_ text: String, in composer: ChatComposerView) {
+        composer.textView.insertText(text)
+    }
+
+    private func command(_ view: ComposerTextView, _ input: String) -> UIKeyCommand? {
+        view.keyCommands?.first { $0.input == input && $0.modifierFlags == [] }
+    }
+
+    @Test func undoBringsADeletedNameBackAsAName() throws {
+        let (composer, window) = composer()
+        defer { window.isHidden = true }
+        type("hi @sa", in: composer)
+        #expect(!composer.mentionList.isHidden, "@sa offers Sam")
+        composer.pickMention(Self.sam, how: "test")
+        #expect(composer.text == "hi Sam Okafor ")
+        #expect(composer.mentions.count == 1)
+
+        composer.textView.deleteBackward()
+        composer.textView.deleteBackward()
+        #expect(composer.text == "hi ", "Backspace at the name's end takes it whole")
+        #expect(composer.mentions.isEmpty)
+
+        let undo = try #require(composer.textView.undoManager)
+        #expect(undo.canUndo)
+        undo.undo()
+        #expect(composer.text.hasPrefix("hi Sam Okafor"), "Undo puts the words back")
+        let back = try #require(composer.mentions.first, "and they are Sam's name again, not plain words")
+        #expect(back.person == Self.sam.id && back.range == NSRange(location: 3, length: 10))
+        #expect(composer.messageSnapshot().mentions.count == 1, "it goes as a mention")
+    }
+
+    @Test func pastedWordsBesideANameArePlainWords() async throws {
+        let (composer, window) = composer()
+        defer { window.isHidden = true }
+        composer.onMedia = { _, _ in }
+        type("@no", in: composer)
+        composer.pickMention(Self.noor, how: "test")
+        // The caret right after the name, its space gone: what is pasted there is not the name.
+        composer.textView.deleteBackward()
+        #expect(composer.text == "Noor Haddad")
+        composer.textView.selectedRange = NSRange(location: 11, length: 0)
+        composer.textView.take([NSItemProvider(object: " Sam Okafor" as NSString), Self.photo()])
+        for _ in 0 ..< 400 where composer.text == "Noor Haddad" { try? await Task.sleep(for: .milliseconds(25)) }
+        #expect(composer.text == "Noor Haddad Sam Okafor")
+        #expect(composer.mentions == [ChatComposerMention(person: Self.noor.id, range: NSRange(location: 0, length: 11))],
+                "Noor stays one name; a pasted name is words")
+
+        // Words typed straight after a name are words too, and the name stays whole.
+        composer.text = ""
+        type("@sa", in: composer)
+        composer.pickMention(Self.sam, how: "test")
+        composer.textView.deleteBackward()
+        type("!", in: composer)
+        #expect(composer.text == "Sam Okafor!")
+        #expect(composer.mentions.count == 1 && composer.mentions.first?.range.length == 10)
+    }
+
+    @Test func aPhotoPastedWhileTheSuggestionsShowClosesThem() throws {
+        let (composer, window) = composer()
+        defer { window.isHidden = true }
+        var media = 0
+        composer.onMedia = { providers, source in
+            media += providers.count
+            #expect(source == "paste")
+        }
+        type("see @n", in: composer)
+        #expect(!composer.mentionList.isHidden, "@n offers Noor")
+        composer.textView.take([Self.photo()])
+        #expect(media == 1, "the photo goes to the tray")
+        #expect(composer.mentionList.isHidden, "the suggestions close")
+        #expect(command(composer.textView, UIKeyCommand.inputDownArrow) == nil, "their keys go with them")
+        // They stay closed for that `@` (as after Escape); a new `@` opens them again.
+        composer.textView.selectedRange = NSRange(location: 5, length: 0)
+        composer.textView.selectedRange = NSRange(location: 6, length: 0)
+        #expect(composer.mentionList.isHidden)
+        type("o @", in: composer)
+        #expect(!composer.mentionList.isHidden)
+        #expect(composer.mentions.isEmpty, "nothing was picked")
+    }
+
+    @Test func hardwareKeysMoveAndPickBesidePaste() throws {
+        let (composer, window) = composer()
+        defer { window.isHidden = true }
+        composer.onMedia = { _, _ in }
+        let view = composer.textView
+        #expect(command(view, UIKeyCommand.inputDownArrow) == nil, "no arrows while nothing shows")
+        type("@", in: composer)
+        #expect(!composer.mentionList.isHidden)
+        let down = try #require(command(view, UIKeyCommand.inputDownArrow))
+        let tab = try #require(command(view, "\t"))
+        #expect(view.canPerformAction(try #require(down.action), withSender: down))
+        view.perform(down.action, with: down)
+        let highlighted = try #require(composer.mentionList.highlightedPerson)
+        view.perform(tab.action, with: tab)
+        #expect(composer.mentions.first?.person == highlighted.id, "Tab picks the highlighted person")
+        #expect(composer.mentionList.isHidden)
+        #expect(command(view, UIKeyCommand.inputDownArrow) == nil, "the list's keys go with it")
+    }
+}
+#endif

@@ -110,16 +110,26 @@ extension ChatComposerView {
         var broken = false
         for run in runs {
             // A token's first run whose words are its name stays; a copy of it (a paste) and a
-            // run whose words changed become plain words.
-            if !keep.contains(run.token), let info = mentionTokens[run.token], ns.substring(with: run.range) == info.name {
+            // run whose words changed become plain words. A name taken out and put back whole
+            // (Undo) is a name again.
+            if !keep.contains(run.token), let info = mentionTokens[run.token] ?? removedMentionTokens[run.token],
+               ns.substring(with: run.range) == info.name {
                 keep.insert(run.token)
+                if mentionTokens[run.token] == nil {
+                    mentionTokens[run.token] = info
+                    removedMentionTokens[run.token] = nil
+                    broken = true
+                }
             } else {
                 storage.removeAttribute(.plainMention, range: run.range)
                 broken = true
             }
         }
         broken = broken || mentionTokens.keys.contains { !keep.contains($0) }
-        for token in mentionTokens.keys where !keep.contains(token) { mentionTokens[token] = nil }
+        for token in mentionTokens.keys where !keep.contains(token) {
+            removedMentionTokens[token] = mentionTokens[token]
+            mentionTokens[token] = nil
+        }
         if broken || restyle { restyleMentions() }
     }
 
@@ -304,11 +314,17 @@ extension ChatComposerView {
         case .up: mentionList.move(by: -1)
         case .down: mentionList.move(by: 1)
         case .pick: if let person = mentionList.highlightedPerson { pickMention(person, how: "key") }
-        case .close:
-            dismissedMention = MentionSuggestions.query(in: text, caret: textView.selectedRange.location, taken: mentionRuns().map(\.range))?.range.location
-            hideMentionSuggestions()
+        case .close: dismissMentionSuggestions()
         }
         return true
+    }
+
+    /// Closes the suggestions for the `@` they show for, and they stay closed for it (Escape, a
+    /// photo pasted or dropped meanwhile).
+    func dismissMentionSuggestions() {
+        guard !mentionList.isHidden else { return }
+        dismissedMention = MentionSuggestions.query(in: text, caret: textView.selectedRange.location, taken: mentionRuns().map(\.range))?.range.location
+        hideMentionSuggestions()
     }
 }
 

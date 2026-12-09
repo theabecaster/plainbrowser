@@ -34,18 +34,8 @@ final class GroupPhotoCaptureTests: XCTestCase {
         }
     }
 
-    /// Send in Plain's grid: a group with a photo shows it.
-    func testCapture2Send() throws {
-        let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "send", "-PlainMessagesGroupPhoto", "preset", "-PlainFixturePhotos"]
-        app.launch()
-        pause(4)
-        shot("group-photo-send")
-        app.terminate()
-    }
-
     /// The crop circle from Info, the photo going, and landed; then the line when it can't go.
-    func testCapture3Change() throws {
+    func testCapture2Change() throws {
         let app = launch("crop")
         openRunClub(app)
         onScreen(app.descendants(matching: .any).matching(identifier: "chat.title")).tap()
@@ -81,6 +71,19 @@ final class GroupPhotoCaptureTests: XCTestCase {
         pause(0.6)
         shot("group-photo-failed")
         failing.terminate()
+
+        // Still on its way: the same line's place says so.
+        let waiting = launch("crop-pending")
+        openRunClub(waiting)
+        onScreen(waiting.descendants(matching: .any).matching(identifier: "chat.title")).tap()
+        let third = waiting.buttons["photoCropChoose"].firstMatch
+        XCTAssertTrue(third.waitFor(timeout: 12))
+        pause(1)
+        third.tap()
+        XCTAssertTrue(waiting.staticTexts["chat.info.photoFailed"].firstMatch.waitFor(timeout: 8))
+        pause(0.6)
+        shot("group-photo-pending")
+        waiting.terminate()
     }
 
     // MARK: Pieces

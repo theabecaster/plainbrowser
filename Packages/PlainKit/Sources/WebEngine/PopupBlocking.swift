@@ -121,7 +121,14 @@ enum PopupWatch {
               }
               if (name) tokens[name.toLowerCase()] = value.toLowerCase();
             }
-            const on = (v) => v === undefined ? false : (v === '' || v === 'yes' || v === 'true' || (parseInt(v, 10) || 0) !== 0);
+            // ASCII whitespace, a sign, ASCII digits; any digit but 0 is on (a number too large for
+            // WebKit's int reads as on: a replay never drops a protection).
+            const on = (v) => {
+              if (v === undefined) return false;
+              if (v === '' || v === 'yes' || v === 'true') return true;
+              const match = /^[ \\t\\n\\f\\r]*[-+]?([0-9]*)/.exec(v);
+              return /[1-9]/.test(match ? match[1] : '');
+            };
             return on(tokens.noopener) || on(tokens.noreferrer);
           };
           const wrapped = { open(...args) {
@@ -209,15 +216,15 @@ struct HeldPopup {
     }
 
     /// The standard's boolean feature: empty, `yes` or `true`, else the integer it starts with
-    /// is not zero.
+    /// (ASCII whitespace, a sign, ASCII digits; read scalar by scalar) is not zero. A number too
+    /// large for WebKit's `int` reads as on here: a protection is never dropped by a replay.
     static func isOn(_ value: String) -> Bool {
         if value.isEmpty || value == "yes" || value == "true" { return true }
-        var rest = Substring(value).drop { [" ", "\t", "\n", "\u{0C}", "\r"].contains($0.unicodeScalars.first!) }
-        var sign = ""
-        if let first = rest.first, first == "-" || first == "+" { sign = String(first); rest = rest.dropFirst() }
-        let digits = rest.prefix { $0.isASCII && $0.isNumber }
-        guard !digits.isEmpty else { return false }
-        return Int(sign + String(digits.prefix(18))) != 0
+        var scalars = Substring(value).unicodeScalars[...]
+        while let c = scalars.first, [" ", "\t", "\n", "\u{0C}", "\r"].contains(c) { scalars = scalars.dropFirst() }
+        if let c = scalars.first, c == "-" || c == "+" { scalars = scalars.dropFirst() }
+        let digits = scalars.prefix { $0.value >= 0x30 && $0.value <= 0x39 }
+        return digits.contains { $0 != "0" }
     }
 
     /// The frame that asked: the pop-up opens from it, so `window.opener` is the frame's window.

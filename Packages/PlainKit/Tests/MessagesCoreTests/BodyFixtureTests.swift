@@ -40,12 +40,11 @@ import Testing
         #expect(EnvelopeMatrix.allows(kind: .receipt, envelopeClass: .control, notify: .none))
     }
 
-    /// Why the position rides on `receipt` and is not a kind of its own: a build that does not
-    /// know a `t` sent in class `control` parses it as unknown, the matrix lets it through, and
-    /// it is stored as a message ("Update Plain to see this message.", MessagesEngine+Apply's
-    /// `.unknown` case). A build before positions reads this receipt as any `read`: the unknown
-    /// member is ignored.
-    @Test func olderBuildsReadThePositionAsAPlainRead() throws {
+    /// Why the position rides on `receipt` and is not a kind of its own: a `t` a build does not
+    /// know, sent in class `control`, parses as unknown and the matrix lets it through; builds
+    /// before 2026-12-09 then stored it as a message ("Update Plain to see this message."). This
+    /// build drops it (`GroupSeenTests.anUnknownControlIsDroppedNotShown`).
+    @Test func aKindOfItsOwnWouldReachOlderBuildsAsAnUnknownControl() throws {
         #expect(try Body.parse(Data(#"{"t":"seen","seq":7}"#.utf8)) == .unknown(kind: "seen"))
         #expect(EnvelopeMatrix.allows(kind: nil, envelopeClass: .control, notify: .none))
     }

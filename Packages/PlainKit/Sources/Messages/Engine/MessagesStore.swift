@@ -380,6 +380,9 @@ struct OutboxContent: Codable, Sendable, Equatable {
     var audience: Audience
     /// For `.account`.
     var toAccount: String?
+    /// For `.others`: the other members when it was queued. Someone added after never gets it
+    /// (a group's `read` says nothing about before they came).
+    var toAccounts: [String]?
     var replyClientID: String?
     var replyAuthor: String?
     /// A reaction's target author gets `quiet`; everyone else `none`.

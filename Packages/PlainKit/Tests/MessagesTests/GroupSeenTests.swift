@@ -281,20 +281,85 @@ import Testing
         try await eventually("one") { await ben.said(in: group) == ["one"] }
         let store = try #require(await ana.engine.store)
         let now = await ana.engine.nowMs
+        let later = Identifiers.makeClientID(nowMs: now)
         try await store.write { db in
             let row = try db.int("SELECT id FROM conversation WHERE server_id = ?", [group]) ?? 0
             let content = OutboxContent(
-                body: Data(#"{"t":"later","seq":1}"#.utf8), envelopeClass: EnvelopeClass.control.rawValue, audience: .others
+                body: Data(#"{"t":"later","seq":1}"#.utf8), envelopeClass: EnvelopeClass.control.rawValue, audience: .members
             )
-            try MessagesEngine.enqueue(content, kind: .receipt, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row, messageID: nil, nowMs: now, in: db)
+            try MessagesEngine.enqueue(content, kind: .receipt, clientID: later, conversationRow: row, messageID: nil, nowMs: now, in: db)
         }
-        let before = await server.acceptedBundles
         await ana.engine.wakeOutbox()
-        try await eventually("the control went") { await waiting(ana) == 0 }
-        #expect(await server.acceptedBundles > before)
+        // Ben opened it and wrote its replay record: it came, and it was dropped.
+        let benStore = try #require(await ben.engine.store)
+        try await eventually("Ben has the control") {
+            (try? await benStore.read { db in try db.int("SELECT count(*) FROM replay WHERE client_id = ?", [later.bytes]) ?? 0 }) == 1
+        }
         _ = await ana.send("two", in: group)
         try await eventually("two") { await ben.said(in: group).contains("two") }
         #expect(await ben.texts(in: group).filter { $0 == "<unsupported>" }.isEmpty)
         await stop([ana, ben, cy])
+    }
+
+    // MARK: Membership periods and the log
+
+    /// A read queued before Dan was added never reaches him: he learns nobody's position from
+    /// before he came (review round 1).
+    @Test func aReadFromBeforeAJoinSkipsTheNewMember() async throws {
+        let ana = try await person("ana"), ben = try await person("ben"), cy = try await person("cy"), dan = try await person("dan")
+        let group = try await group(of: ana, with: [ben, cy])
+        _ = await ana.send("one", in: group)
+        try await eventually("one") { await ben.said(in: group) == ["one"] }
+        // Ben reads with Plain closed to the network: the read waits in his outbox while Dan is
+        // added, and goes when he is back, sealed with Dan in the group.
+        try await ben.engine.closeForTest()
+        await ben.engine.markRead(conversationID: group)
+        #expect(await waitingReads(ben) == 1)
+        let danID = await dan.accountID
+        _ = try await ana.engine.openConversation(withAccount: danID)
+        try await ana.engine.changeGroup(conversationID: group, change: .add([danID]))
+        try await eventually("the group reaches Dan") { await dan.probe.conversations.contains { $0.id == group } }
+        await ben.engine.setActive(true)
+        try await eventually("Ben knows Dan is in") { await ben.engine.members(conversationID: group).count == 4 }
+        try await eventually("Ana sees Ben") { await faces(ana, group) == ["one: ben"] }
+        try await eventually("Cy sees Ben") { await faces(cy, group) == ["one: ben"] }
+        try await eventually("the read went") { await waitingReads(ben) == 0 }
+        let store = try #require(await dan.engine.store)
+        let benID = await ben.accountID
+        let known = try await store.read { db in
+            try db.int(
+                "SELECT m.read_seq FROM member m JOIN contact c ON c.id = m.contact_id JOIN conversation v ON v.id = m.conversation_id WHERE c.account_id = ? AND v.server_id = ?",
+                [benID, group]
+            ) ?? -1
+        }
+        #expect(known == 0)
+        await stop([ana, ben, cy, dan])
+    }
+
+    /// A new phone of Ana's reads the group from the account's history log and shows the faces
+    /// Ana's first phone shows, a member who wrote and unsent included (review round 1).
+    @Test func aNewPhoneFromTheLogShowsTheSameFaces() async throws {
+        let ana = try await person("ana"), ben = try await person("ben"), cy = try await person("cy")
+        let group = try await group(of: ana, with: [ben, cy])
+        _ = await ana.send("one", in: group)
+        for d in [ben, cy] { try await eventually("one") { await d.said(in: group) == ["one"] } }
+        await ben.engine.markRead(conversationID: group)
+        let two = await cy.send("two", in: group)
+        try await eventually("two reaches Ana") { await ana.said(in: group) == ["one", "two"] }
+        try await cy.engine.unsend(messageID: two, conversationID: group)
+        try await eventually("the unsend reaches Ana") { await ana.texts(in: group).contains("<unsent>") }
+        // Ben under one (his read). Cy's place is the message she unsent: her face shows nowhere,
+        // never stepping back onto one.
+        try await eventually("Ana's faces") { await faces(ana, group) == ["one: ben"] }
+
+        let secrets = InMemorySecretStore()
+        let account = try #require(ID16(uuidString: await ana.accountID))
+        try secrets.store(try #require(try ana.secrets.accountKey(account)), account: account)
+        let ana2 = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: secrets)
+        try await ana2.engine.signInForDevelopment(name: "ana")
+        try await eventually("ready") { await ana2.probe.account.isReady }
+        try await online(ana2)
+        try await eventually("the new phone shows the same faces", seconds: 60) { await faces(ana2, group) == ["one: ben"] }
+        await stop([ana, ana2, ben, cy])
     }
 }

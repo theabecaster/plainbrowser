@@ -654,19 +654,26 @@ extension MessagesEngine {
                 }
                 // A request tells its sender nothing until it is accepted.
                 guard (row["state"] as Int64) == StoredConversationState.active.rawValue else { continue }
-                let readNow = receiptsOn ? (read[conversation] ?? [:]).mapValues { $0.map(\.client) } : [:]
+                let group = (row["kind"] as Int64) == 1
+                var readNow = receiptsOn ? (read[conversation] ?? [:]).mapValues { $0.map(\.client) } : [:]
+                if group {
+                    // A group: one `read` for the batch, to every other member, with the
+                    // position it reached (group-seen). What it does not name (behind a position
+                    // already sent, past its 100) still gets its `delivered`.
+                    var named = Set<ID16>()
+                    if receiptsOn, let reads = read[conversation] {
+                        named = try Self.enqueueGroupRead(
+                            id, read: reads.values.joined().map { (client: $0.client, seq: Int64($0.seq)) }, nowMs: now, in: db
+                        )
+                    }
+                    readNow = readNow.mapValues { $0.filter { named.contains($0) } }
+                }
                 var receipts: [(Body.ReceiptState, ID16, [ID16])] = []
                 for (sender, clients) in delivered[conversation] ?? [:] {
                     let alsoRead = Set(readNow[sender] ?? [])
                     receipts.append((.delivered, sender, clients.filter { !alsoRead.contains($0) }))
                 }
-                if (row["kind"] as Int64) == 1 {
-                    // A group: one `read` for the batch, to every other member, with the
-                    // position it reached (group-seen).
-                    if receiptsOn, let reads = read[conversation] {
-                        try Self.enqueueGroupRead(id, read: reads.values.joined().map { (client: $0.client, seq: Int64($0.seq)) }, nowMs: now, in: db)
-                    }
-                } else {
+                if !group {
                     for (sender, clients) in readNow { receipts.append((.read, sender, clients)) }
                 }
                 for (state, sender, clients) in receipts {
@@ -695,23 +702,36 @@ extension MessagesEngine {
     /// so a 20-person group read one message at a time costs one receipt per reader per new
     /// position, never one per message and sender. The account's own member row keeps the last
     /// position queued. The caller has checked Read Receipts and that the group is active.
-    nonisolated static func enqueueGroupRead(_ conversationRow: Int64, read: [(client: ID16, seq: Int64)], nowMs: UInt64, in db: Database) throws {
+    /// Returns the messages it named (none when the position did not move).
+    @discardableResult
+    nonisolated static func enqueueGroupRead(
+        _ conversationRow: Int64, read: [(client: ID16, seq: Int64)], nowMs: UInt64, in db: Database
+    ) throws -> Set<ID16> {
         guard let seq = read.map(\.seq).max(), let sent = try db.int(
             "SELECT read_seq FROM member WHERE conversation_id = ? AND contact_id = (SELECT self_contact_id FROM account WHERE id = 1) AND left_version IS NULL",
             [conversationRow]
-        ), seq > sent else { return }
+        ), seq > sent else { return [] }
         try db.execute(
             sql: "UPDATE member SET read_seq = ? WHERE conversation_id = ? AND contact_id = (SELECT self_contact_id FROM account WHERE id = 1) AND left_version IS NULL",
             arguments: [seq, conversationRow]
         )
         var seen = Set<ID16>()
         let targets = read.sorted { $0.seq > $1.seq }.map(\.client).filter { seen.insert($0).inserted }.prefix(100)
+        let members = try String.fetchAll(
+            db,
+            sql: """
+                SELECT c.account_id FROM member m JOIN contact c ON c.id = m.contact_id
+                WHERE m.conversation_id = ? AND m.left_version IS NULL AND m.contact_id != (SELECT self_contact_id FROM account WHERE id = 1)
+                """,
+            arguments: [conversationRow]
+        )
         let content = OutboxContent(
             body: BodyEncoder.receipt(.read, targets: Array(targets), seq: UInt64(seq)), envelopeClass: EnvelopeClass.control.rawValue,
-            audience: .others
+            audience: .others, toAccounts: members
         )
         try enqueue(content, kind: .receipt, clientID: Identifiers.makeClientID(nowMs: nowMs), conversationRow: conversationRow, messageID: nil, nowMs: nowMs, in: db)
         Signposts.signposter.emitEvent(Signposts.messagesSeenSend)
+        return Set(targets)
     }
 
     func markRead(conversationID: String) async {

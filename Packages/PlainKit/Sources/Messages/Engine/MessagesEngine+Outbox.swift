@@ -530,6 +530,14 @@ extension MessagesEngine {
     /// Builds the bundle of an item: the audience at the conversation's send state, one envelope
     /// per device, each signed by this device and sealed to that device's current prekey.
     /// `leaving`: accounts left out of this send whatever their pin says (a refused list).
+    /// Who may get a group's `read` (`.others`): the members when it was queued, not blocked
+    /// now. Nil when the store cannot be read.
+    private func readAudience(_ content: OutboxContent) async -> Set<ID16>? {
+        let queued = Set((content.toAccounts ?? []).compactMap(ID16.init(uuidString:)))
+        guard let blocked = try? await store?.read({ db in Set(try String.fetchAll(db, sql: "SELECT account_id FROM block")) }) else { return nil }
+        return queued.filter { !blocked.contains($0.uuidString) }
+    }
+
     private func seal(_ item: OutboxItem, leaving: Set<ID16> = []) async throws -> Wire.BundleRequest {
         guard let own, let deviceKey else { throw SealRefusal.cannotSend("no_device") }
         guard let chain = await chain(of: item.conversation) else { throw SealRefusal.cannotSend("no_conversation") }
@@ -542,17 +550,18 @@ extension MessagesEngine {
         // server takes exactly every required device, so it goes to that account and to this
         // account's own devices, and names every other member excluded (api §5 check 7).
         let copyTo = item.kind == .message && content.audience == .account ? content.toAccount.flatMap(ID16.init(uuidString:)) : nil
-        let blocked: Set<ID16>? = content.audience == .others
-            ? (try? await store?.read { db in Set(try String.fetchAll(db, sql: "SELECT account_id FROM block").compactMap(ID16.init(uuidString:))) }) ?? nil
-            : []
+        // `.others` (a group's `read`): the members it was queued for who still are, so one
+        // added after never learns how far anyone read before they came, and nobody this account
+        // blocked (the server drops content between blocked accounts; nothing is sealed to them
+        // in the first place).
+        let allowed: Set<ID16>? = content.audience == .others ? await readAudience(content) : nil
         let members: [ID16] = switch content.audience {
         case .everyone, .members: state.members.map(\.account)
         case .account: copyTo.map { [own.account, $0] } ?? [content.toAccount.flatMap(ID16.init(uuidString:))].compactMap { $0 }
         case .own: [own.account]
         case .others:
-            // Nobody this account blocked: the server drops content between blocked accounts, and
-            // nothing is sealed to them in the first place. Unread: nobody.
-            blocked.map { blocked in state.members.map(\.account).filter { $0 != own.account && !blocked.contains($0) } } ?? []
+            // Unread: nobody (the item is dropped as cannot-send).
+            allowed.map { allowed in state.members.map(\.account).filter { $0 != own.account && allowed.contains($0) } } ?? []
         }
         let others = copyTo.map { to in state.members.map(\.account).filter { $0 != to && $0 != own.account } } ?? []
         // Lists and prekeys: fetched when unknown or older than an hour (a prekey window is a week).

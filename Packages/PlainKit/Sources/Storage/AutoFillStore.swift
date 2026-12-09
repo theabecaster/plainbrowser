@@ -357,17 +357,19 @@ public final class KeychainAutoFillStore: AutoFillStoring {
         }
     }
 
-    /// The summary is the card's existence: a number in the app's group (under the card's account
-    /// or its second account) whose card has no summary was left by a save or a delete that was
-    /// cut short, and goes. Listed by attributes alone, with the system's ask switched off
-    /// (`rows`), so the sweep never shows Face ID; if guarded items can't be listed that way,
-    /// nothing is deleted. Earlier builds' items outside the app's group are left alone.
+    /// The summary is the card's existence: a number (under the card's account or its second
+    /// account) whose card has no summary in any group was left by a save or a delete that was cut
+    /// short, and goes, in whichever group it is (cards never sync, so no other device's edit can
+    /// be behind it). Listed by attributes alone, with the system's ask switched off (`rows`), so
+    /// the sweep never shows Face ID; if guarded items can't be listed that way, nothing is deleted.
     private func sweepNumbers(keeping cards: Set<String>) {
-        guard let appGroup, let numbers = try? rows(.card, data: false) else { return }
-        for number in numbers where number.group == appGroup {
+        guard let numbers = try? rows(.card, data: false) else { return }
+        for number in numbers {
             let card = number.account.hasSuffix(Self.replacingSuffix) ? String(number.account.dropLast(Self.replacingSuffix.count)) : number.account
             guard !cards.contains(card) else { continue }
-            let status = keychain.delete(AutoFillKeychainItem.card.query(account: number.account, group: appGroup))
+            var query = AutoFillKeychainItem.card.query(account: number.account)
+            if let group = number.group { query[kSecAttrAccessGroup] = group }
+            let status = keychain.delete(query)
             if status != errSecSuccess, status != errSecItemNotFound { Self.note("autofill.card.sweep", status) }
         }
     }
@@ -506,13 +508,18 @@ public final class KeychainAutoFillStore: AutoFillStoring {
                 }
             }
             // The summary follows the number: rewritten when it says something else (an edit cut
-            // short after the number), or when it is still outside the app's group.
+            // short after the number), or when it is still outside the app's group. If a summary
+            // that says something else can't be rewritten, the fill fails too, so the list never
+            // shows one card and fills another; the number stays, and the next fill tries again.
+            // A summary that only could not move stays correct where it is: the fill goes on.
             let shown = stored.data.flatMap { try? JSONDecoder().decode(PaymentCardSummary.self, from: $0) }
-            if shown != card.summary || (appGroup != nil && summaries.contains { $0.group != appGroup }) {
+            let stale = shown != card.summary
+            if stale || (appGroup != nil && summaries.contains { $0.group != appGroup }) {
                 do {
                     try write(.cardSummary, account: account, data: JSONEncoder().encode(card.summary))
                 } catch {
                     Self.note("autofill.card.summary", Self.status(error))
+                    if stale { throw error }
                 }
             }
             return card

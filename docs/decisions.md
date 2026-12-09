@@ -13983,19 +13983,25 @@ but behind `.userPresence`: reading it shows the Face ID sheet, from whichever p
   - *Deleting a card*: the summary first; if that fails, nothing else is deleted and the delete
     fails, so a listed card always fills. Then the second account and the number, each tried even
     if one before failed, the first failure reported once.
-  - *Listing cards* deletes any number in the app's group (under `<id>` or `<id>.replacing`) whose
-    card has no summary: what a cut-short save or delete left. It lists numbers by attributes only,
+  - *Listing cards* deletes any number (under `<id>` or `<id>.replacing`) whose card has no summary
+    in any group, in whichever group it is, an earlier build's or a build with no team included
+    (cards never sync, so no other device's edit can be behind it): what a cut-short save or
+    delete left. It lists numbers by attributes only,
     with the system's ask switched off (`LAContext.interactionNotAllowed`, the modern form of
     `kSecUseAuthenticationUISkip`), so it can't show Face ID; if guarded items can't be listed that
-    way, it deletes nothing. Earlier builds' items outside the app's group are left alone.
+    way, it deletes nothing.
   - *Filling*: no summary, no fill. After the one ask, a summary that says something else than the
-    number (brand, last four, expiry) is rewritten, and a second account left beside `<id>` is
-    deleted.
+    number (brand, last four, expiry) is rewritten; if that fails the fill fails too (the number
+    stays and the next fill tries again), so the list never shows one card and fills another. A
+    summary that only could not move to the app's group stays correct and the fill goes on. A
+    second account left beside `<id>` is deleted.
   - Proven by fault injection in the in-memory Keychain: every write of a new-card save, an edit,
-    an edit of an earlier build's card, a delete and a delete in the middle of a replacement fails
-    once, or the process dies there; after a relaunch and one listing, every listed card fills, its
-    summary matches its number, no number is left without a summary, and a deleted card never
-    fills.
+    an edit of an earlier build's card, a delete, a delete in the middle of a replacement, a fill
+    that moves an earlier build's card and a fill that recovers a cut-short edit fails once, or the
+    process dies there. After a relaunch: a number without a summary never fills (tried before any
+    listing); a failed new-card save leaves no card; after one listing every listed card fills with
+    one ask, its summary matches its number, and no number in any group is left without a summary.
+    The edit fixtures change the number and the expiry, so the summary check is not vacuous.
 - **Unchanged:** the security code is never stored, cards stay behind `.userPresence` and
   `WhenPasscodeSetThisDeviceOnly`, addresses still sync, isolated test runs never touch the
   Keychain.

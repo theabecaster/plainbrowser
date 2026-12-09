@@ -180,6 +180,9 @@ import Testing
         try await Task.sleep(for: .milliseconds(400))
         #expect(await faces(ana, group) == ["one: ben"])
         #expect(await faces(cy, group).isEmpty)
+        // Ben's read did reach Cy: On again, she sees it.
+        try await cy.engine.setReadReceipts(true)
+        try await eventually("Cy sees Ben once On") { await faces(cy, group) == ["one: ben"] }
         await stop([ana, ben, cy])
     }
 
@@ -379,6 +382,20 @@ import Testing
         try await Task.sleep(for: .milliseconds(500))
         // Had Ben's read of two been lost on the way, his face would stand under one here.
         #expect(await faces(ana2, group).isEmpty)
+        // And his position came back from the log: the place of two, as on Ana's first phone.
+        @Sendable func position(_ d: TestDevice) async -> Int64 {
+            let store = await d.engine.store
+            let benID = await ben.accountID
+            return (try? await store?.read { db in
+                try db.int(
+                    "SELECT m.read_seq FROM member m JOIN contact c ON c.id = m.contact_id JOIN conversation v ON v.id = m.conversation_id WHERE c.account_id = ? AND v.server_id = ? AND m.left_version IS NULL",
+                    [benID, group]
+                ) ?? -1
+            }) ?? -2
+        }
+        let first = await position(ana)
+        #expect(first > 0)
+        try await eventually("the new phone has Ben's position") { await position(ana2) == first }
         await stop([ana, ana2, ben, cy])
     }
 }

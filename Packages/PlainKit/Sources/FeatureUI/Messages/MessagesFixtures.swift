@@ -57,8 +57,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// conversation and two of its texts marked hidden; Sam's photos as they are.
         case hidden
         /// Who has read a group message (group-seen): the standard world with faces under Run
-        /// club's messages, and Trail crew, nine people all at its last message ("+N"). Opening
-        /// Run club plays people reading on (`playSeen`), for the frame strips.
+        /// club's messages, and Trail crew, seven of nine people at its last message ("+N").
+        /// Opening Run club plays people reading on (`playSeen`), for the frame strips. Leo's
+        /// key change waits, so nothing reaches him and he reads nothing.
         case seen
     }
 
@@ -145,9 +146,12 @@ public final class MessagesFixtureModel: MessagesUIModel {
         guard let sam = people["sam"], let ivy = people["ivy"], let noor = people["noor"], let leo = people["leo"],
               let lastOwn = history[Conversation.runClub]?.last, let late = history[Conversation.runClub]?.last(where: { $0.sender.id == leo.id })
         else { return }
-        // Ivy and Sam have read everything; Noor stopped at Leo's message; Leo, who wrote it, has
-        // not read on.
-        change(lastOwn.id, in: Conversation.runClub) { $0.seenBy = [ivy, sam] }
+        // Ivy and Sam have read everything (so the user's last message is Read); Noor stopped at
+        // Leo's message; Leo, who wrote it, has not read on.
+        change(lastOwn.id, in: Conversation.runClub) {
+            $0.seenBy = [ivy, sam]
+            $0.delivery = .read
+        }
         change(late.id, in: Conversation.runClub) { $0.seenBy = [noor] }
 
         let crew = [
@@ -167,11 +171,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
     }
 
     /// People reading on in Run club, from the moment it is opened: Noor reads to the end (her
-    /// face glides down), Leo reads too (his face arrives), Ivy writes (her face goes: her
-    /// message says she read), then Sam and Noor read it (their faces glide to it).
+    /// face glides down), Ivy writes (her face goes: her message says she read), then Sam and
+    /// Noor read it (their faces glide to it).
     private func playSeen() {
         let people = Dictionary(friends.map { ($0.handle, $0) }, uniquingKeysWith: { first, _ in first })
-        guard let sam = people["sam"], let ivy = people["ivy"], let noor = people["noor"], let leo = people["leo"] else { return }
+        guard let sam = people["sam"], let ivy = people["ivy"], let noor = people["noor"] else { return }
         let conversation = Conversation.runClub
         func seen(_ who: [ChatPerson], at message: UUID?) {
             let ids = Set(who.map(\.id))
@@ -187,15 +191,14 @@ public final class MessagesFixtureModel: MessagesUIModel {
         let ivysID = UUID()
         let steps: [(Double, @MainActor () -> Void)] = [
             (2, { seen([noor], at: lastOwn) }),
-            (4.5, { seen([leo], at: lastOwn) }),
-            (7, {
+            (5, {
                 seen([ivy], at: nil)
                 self.history[conversation, default: []].append(
                     ChatMessage(id: ivysID, sender: ivy, isOwn: false, text: "See you at the bridge", date: self.now)
                 )
                 self.refreshSummary(conversation)
             }),
-            (9.5, { seen([sam, noor], at: ivysID) }),
+            (7.5, { seen([sam, noor], at: ivysID) }),
         ]
         seenPlay = Task { [weak self] in
             let start = ContinuousClock.now

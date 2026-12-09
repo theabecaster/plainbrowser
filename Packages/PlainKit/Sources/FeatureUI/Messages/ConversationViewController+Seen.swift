@@ -16,6 +16,8 @@ extension ConversationViewController {
         var person: ChatPerson
         var message: UUID
         var frame: CGRect
+        /// The top of its row then: a face that leaves rides with its row to where it is now.
+        var rowTop: CGFloat
     }
 
     /// The people under a row, in order: what tells a moved face from a kept one.
@@ -35,17 +37,27 @@ extension ConversationViewController {
                 let x = rtl ? frame.width - face.maxX : face.minX
                 faces[person.id] = SeenFace(
                     person: person, message: bubble.message.id,
-                    frame: CGRect(x: frame.minX + x, y: frame.minY + face.minY, width: face.width, height: face.height)
+                    frame: CGRect(x: frame.minX + x, y: frame.minY + face.minY, width: face.width, height: face.height), rowTop: frame.minY
                 )
             }
         }
         return faces
     }
 
+    /// Where a message's row starts in the new layout, if it is still there.
+    private func rowTop(of message: UUID) -> CGFloat? {
+        for (index, row) in rows.enumerated() {
+            if case .bubble(_, let bubble) = row.row, bubble.message.id == message { return layout.frame(at: index)?.minY }
+        }
+        return nil
+    }
+
     /// Starts the faces' moves from `before` to where the new rows put them. Call after the new
     /// heights are set and before the rows animate; `land` goes inside that animation and
     /// `finish` in its completion. `shift`: how far the content moved under the old faces.
-    func startSeenGlide(from before: [UUID: SeenFace], shift: CGFloat) -> SeenGlide? {
+    /// `rebase`: rows above changed without moving on screen (an earlier page, kept in place by
+    /// the anchor): each face starts from where its row stands now.
+    func startSeenGlide(from before: [UUID: SeenFace], shift: CGFloat, rebase: Bool = false) -> SeenGlide? {
         // One move at a time: a read that lands while faces still glide puts them in place first.
         activeSeenGlide?.finish()
         activeSeenGlide = nil
@@ -53,13 +65,15 @@ extension ConversationViewController {
         let after = seenFaces(rows)
         let glide = SeenGlide(collectionView: collectionView)
         for (id, old) in before {
-            let start = old.frame.offsetBy(dx: 0, dy: shift)
+            let moved = rebase ? (rowTop(of: old.message) ?? old.rowTop) - old.rowTop : 0
+            let start = old.frame.offsetBy(dx: 0, dy: shift + moved)
             if let new = after[id] {
                 guard new.message != old.message else { continue }
                 glide.move(old.person, from: start, to: new.frame)
             } else {
-                // It fades with the row it stood under, which moves back by `shift`.
-                glide.leave(old.person, from: start, to: old.frame)
+                // It fades with the row it stood under, to where that row is now.
+                let top = rowTop(of: old.message) ?? old.rowTop
+                glide.leave(old.person, from: start, to: old.frame.offsetBy(dx: 0, dy: top - old.rowTop))
             }
         }
         for (id, new) in after where before[id] == nil { glide.arrive(id, at: new.message) }

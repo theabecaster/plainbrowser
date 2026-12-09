@@ -681,7 +681,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 }
             } else {
                 restoreAnchor()
-                if isGroup, let glide = startSeenGlide(from: facesBefore, shift: 0) {
+                if isGroup, let glide = startSeenGlide(from: facesBefore, shift: 0, rebase: true) {
                     Motion.animate(Motion.content) { glide.land() } completion: { glide.finish() }
                 }
                 newBelow += added.filter { new[$0.item].id.part == .message }.count

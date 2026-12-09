@@ -18,12 +18,13 @@ final class GroupSeenTests: XCTestCase {
     func testFacesFollowWhoReadAndListTheirNames() throws {
         let app = launch()
         XCTAssertTrue(open("Run club", in: app), "Run club opens")
+        XCTAssertTrue(bubble(saying: "We always do", seenBy: "Ivy Tran and Sam Okafor", in: app).waitFor(timeout: 5), "Ivy and Sam at the open")
         // Ivy wrote last at the end of the walk: her own message says she read it, so her face
-        // left; Noor and Sam read it. Leo read up to the user's message.
+        // left; Noor and Sam read it, and nobody stays under the user's message.
         let ivys = bubble(saying: "See you at the bridge", seenBy: "Noor Haddad and Sam Okafor", in: app)
         XCTAssertTrue(ivys.waitFor(timeout: 20), "Noor's and Sam's faces end under Ivy's message")
-        let own = bubble(saying: "We always do", seenBy: "Leo Park", in: app)
-        XCTAssertTrue(own.waitFor(timeout: 5), "Leo's face stays under the user's message")
+        let own = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "We always do", "Seen by")).firstMatch
+        XCTAssertFalse(own.exists, "nobody's face stays under the user's message")
         pause(1)
         shot("seen-group")
 
@@ -46,8 +47,14 @@ final class GroupSeenTests: XCTestCase {
         shot("seen-crowd")
         tapFaces(of: own, in: app)
         XCTAssertTrue(app.staticTexts["Seen by"].firstMatch.waitFor(timeout: 5), "the list opens")
-        for name in ["Grace Liu", "Hana Sato", "Kofi Mensah", "Omar Haddad", "Pedro Alvarez", "Tomás Okonkwo", "Zoe Martin"] {
-            XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch.exists, "\(name) is listed")
+        // At the largest text sizes the list scrolls: the later names come into view.
+        let names = ["Grace Liu", "Hana Sato", "Kofi Mensah", "Omar Haddad", "Pedro Alvarez", "Tomás Okonkwo", "Zoe Martin"]
+        func item(_ name: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch }
+        for name in names {
+            for _ in 0..<3 where !item(name).exists {
+                names.map(item).last { $0.exists && $0.isHittable }?.swipeUp()
+            }
+            XCTAssertTrue(item(name).exists, "\(name) is listed")
         }
         // Lucía wrote the first message and has not read the user's: she is not listed.
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Lucía Fernández'")).firstMatch.exists, "Lucía is not")

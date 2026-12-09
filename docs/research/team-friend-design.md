@@ -1333,6 +1333,14 @@ every member but `v`, `by` and `kind` optional. `by: owner` shows as "Abe". `off
 app to show the Send to Abe card (built on the phone from the person's own words) under the
 answer. The text always reads right without the member (older builds ignore it).
 
+**AI answers are not messages.** The bot answers a `team_q` with a `team_a` body, class `control`,
+notify `none`, sealed to the asking device only (or, if the server refuses a one-device control
+bundle, to that account's devices): `{"t":"team_a","v":1,"in_reply_to":"<team_q id>","kind":"<Reply.Kind>","text":"…","place":"<id>","offer":"report"}`
+(`place` and `offer` optional). No push, no unread, never stored as a message or in the history
+log. The app shows it in the chat's local help log only when it answers a question this device
+asked within the last 6 s; anything else is dropped. Messages from Plain Team (`text` with the
+`team` member) are only the welcome, Abe's replies and "fixed" lines.
+
 **Server.** A queue row kind `team_greet` `{q, at, account_id}` (shaped like `account_deleted`) to
 Plain Team's devices only. `GET /v1/account/status` gains `team_assist`: `on` or `articles`
 (missing means `articles`). `POST /v1/auth/team` `{account_id, device_id, secret}` (secret: 32

@@ -1,0 +1,34 @@
+import BrowserCore
+import Foundation
+import MessagesCore
+
+// Plain Team (docs/research/team-friend-design.md §6.2, §18): which account it is on this
+// server, whether its key is still the shipped one, and the person's typed bodies to it.
+extension MessagesService {
+    /// Whether `accountID` is Plain Team's account on this server.
+    public func isPlainTeam(_ accountID: String) -> Bool {
+        guard let anchor = plainTeamAnchor else { return false }
+        return anchor.accountID == accountID.lowercased()
+    }
+
+    /// Whether Plain Team's pinned account key is the one the app ships (§6.2). False before the
+    /// key is known and after it changed: its messages then show as plain text, with no card and
+    /// no byline, and nothing is sent to it.
+    public func plainTeamTrusted() async -> Bool {
+        guard let anchor = plainTeamAnchor, !anchor.accountKey.isEmpty, let pinned = await backend.plainTeamAccountKey() else { return false }
+        return pinned == anchor.accountKey
+    }
+
+    /// Queues a typed body for Plain Team (`TeamBodies`); returns its client id. Only to the
+    /// trusted account: a caller checks `plainTeamTrusted` first, and this checks again.
+    public func sendTeamBody(_ body: Data, conversationID: String) async throws -> String {
+        guard await plainTeamTrusted() else { throw MessagesError.notAllowed }
+        return try await backend.sendTeamBody(body, conversationID: conversationID)
+    }
+
+    /// Of `clientIDs`, the ones the server has not taken yet.
+    public func pendingTeamSends(_ clientIDs: [String]) async -> Set<String> { await backend.pendingTeamSends(clientIDs) }
+
+    /// The cloud provider while the server lets cloud answers run (§8.6), else nil.
+    public func teamAssistProvider() async -> String? { await backend.teamAssistProvider() }
+}

@@ -23,11 +23,19 @@ extension MessagesEngine {
         let evidence = SignedBlob.encode(opened.plaintext.headerBytes, SignedBlob.encode(opened.plaintext.body, opened.plaintext.sig))
         let notify = opened.notify
         let body = opened.body
+        let plainTeam = config.plainTeam
         // What this device accepted goes to the account's history log, once (§9C); a record read
         // from the log is not written again.
         // One read of the account's keys, for the record and for what the effect erases.
         let keys = accountDataKeys()
-        let record = history == nil && heldID != -1 ? historyRecord(opened, fields: fields, keys: keys) : nil
+        let isTeamAnswer = if case .unknown(TeamBodies.answerKind) = body { true } else { false }
+        let record = history == nil && heldID != -1 && !isTeamAnswer ? historyRecord(opened, fields: fields, keys: keys) : nil
+        // A text from Plain Team keeps its `team` mark (design §6.2); whether it is honoured is
+        // decided when it shows (the account key must still be the shipped one).
+        let teamMark: String? = if case .text = body, let team = plainTeam, fields.senderAccount == team,
+            let mark = TeamMark.of(textBody: opened.plaintext.body), let data = try? JSONEncoder().encode(mark) {
+            String(decoding: data, as: UTF8.self)
+        } else { nil }
         let waits = waitsSQL()
 
         @Sendable func effect(_ db: Database) throws -> ApplyResult {
@@ -166,6 +174,13 @@ extension MessagesEngine {
             }
 
             switch body {
+            case .unknown(let kind) where kind == TeamBodies.answerKind && header.envelopeClass == .control:
+                // Plain Team's answer to a question this device asked: never a message, never
+                // in the history log; the service shows it only if it still waits (§18).
+                if let team = plainTeam, fields.senderAccount == team, history == nil {
+                    result.teamAnswer = TeamAnswer.parse(opened.plaintext.body)
+                }
+                return result
             case .unknown where header.envelopeClass != .message:
                 // An unknown `t` outside class `message` is dropped; its replay record is written
                 // (protocol §9). Builds before 2026-12-09 showed it as a message that needs a
@@ -299,8 +314,8 @@ extension MessagesEngine {
                     sql: """
                         INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state,
                           body, card_url, card_title, card_caption, card_author, card_data, reply_to_id, reply_to_author_id, reply_to_client_id,
-                          notify, mentions_me, counted, author_device)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                          notify, mentions_me, counted, author_device, team)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                     arguments: [
                         conversationID, author, fields.clientID.bytes, Int64(fields.seq), Int64(fields.seq), Int64(header.membershipVersion),
@@ -308,7 +323,7 @@ extension MessagesEngine {
                         (fromMe ? StoredMessageState.sent : StoredMessageState.received).rawValue,
                         text, card?.url, card?.title ?? mediaTitle, card?.caption, card?.author, cardExtras.flatMap { try? JSONEncoder().encode($0) },
                         replyID, replyAuthor, header.reply?.clientID.bytes, Int64(notify.rawValue), notify == .ping && counts, counts,
-                        fields.senderDevice.uuidString,
+                        fields.senderDevice.uuidString, teamMark,
                     ]
                 )
                 let messageID = db.lastInsertedRowID
@@ -723,6 +738,7 @@ extension MessagesEngine {
         }
 
         if !result.forget.isEmpty || result.forgot { Task { await self.flushHistory() } }
+        if let answer = result.teamAnswer { emit(.teamAnswer(answer)) }
         if let account = result.acceptedBy {
             noteAccept(fields.conversationID)
             didAccept(fields.conversationID, by: account)
@@ -894,6 +910,8 @@ extension MessagesEngine {
 
     struct ApplyResult: Sendable {
         var changed = false
+        /// Plain Team's AI answer (`team_a`), for the device that asked (design §18).
+        var teamAnswer: TeamAnswer?
         /// A friend's new photo to fetch (an attachment row).
         var photoFetch: Int64?
         /// A group's new photo to fetch (an attachment row).

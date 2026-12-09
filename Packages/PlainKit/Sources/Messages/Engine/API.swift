@@ -231,6 +231,10 @@ enum AuthWire {
     struct Status: Codable, Sendable {
         let state: String?
         let rule: Int?
+        /// Plain Team's kill switch (design §8.6): `on` or `articles`; missing means `articles`.
+        var team_assist: String?
+        /// The AI provider Plain Team uses while `team_assist` is `on` (`openai`, `anthropic`, `gemini`).
+        var team_ai_provider: String?
     }
 
     struct InviteCode: Codable, Sendable { let code: String }

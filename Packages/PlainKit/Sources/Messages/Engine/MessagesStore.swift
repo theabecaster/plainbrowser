@@ -270,6 +270,12 @@ final class MessagesStore: Sendable {
                 ALTER TABLE conversation ADD COLUMN photo_fresh_until INTEGER NOT NULL DEFAULT 0;
                 """)
         }
+        m.registerMigration("m14.plain-team") { db in
+            // Plain Team (docs/research/team-friend-design.md §6.2, §18): a text from Plain Team
+            // keeps its `team` mark (JSON: who wrote it, the place, the report it answers), shown
+            // only while Plain Team's key is the one the app ships.
+            try db.execute(sql: "ALTER TABLE message ADD COLUMN team TEXT")
+        }
         return m
     }
 

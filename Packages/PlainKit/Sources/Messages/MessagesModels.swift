@@ -487,6 +487,10 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
     /// each under it, group-seen). Never this account, never the message's own author, never
     /// with Read Receipts off. In the order of their names.
     public var seenBy: [Sender] = []
+    /// Plain Team's mark on a message it sent (design §6.2): who wrote it and the place it opens.
+    /// Stored only for Plain Team's account; honoured only while its key is the shipped one
+    /// (`MessagesService.plainTeamTrusted`).
+    public var team: TeamMark?
 
     public init(
         id: String, conversationID: String, sender: Sender, sentAt: Date, content: Content, reply: ReplyQuote? = nil,

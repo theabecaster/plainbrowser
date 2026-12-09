@@ -358,7 +358,7 @@ extension MessagesEngine {
                 db,
                 sql: """
                     SELECT m.id, m.client_id, m.seq, m.sort_key, m.sent_at, m.kind, m.state, m.body, m.card_url, m.card_title, m.card_caption, m.card_author,
-                      m.card_data, m.edit_count, m.delivered, m.read, m.reply_to_id, m.reply_to_client_id,
+                      m.card_data, m.edit_count, m.delivered, m.read, m.reply_to_id, m.reply_to_client_id, m.team,
                       a.account_id, a.handle, a.display_name,
                       (SELECT o.state FROM outbox o WHERE o.message_id = m.id AND o.kind = 0) AS outbox_state
                     FROM message m JOIN contact a ON a.id = m.author_id
@@ -571,6 +571,9 @@ extension MessagesEngine {
                     canUnsend: isMe && state != .unsent && Self.canUnsend(age: now - min(now, sentAt), confirmed: (r["seq"] as Int64?) != nil)
                 ))
                 items[items.count - 1].isHidden = state != .unsent && hiddenMarks.contains(client.uuidString)
+                if !isMe, let team = (r["team"] as String?).flatMap({ try? JSONDecoder().decode(TeamMark.self, from: Data($0.utf8)) }) {
+                    items[items.count - 1].team = team
+                }
                 // A bubble takes faces; "Message unsent" and "Update Plain to see this message." are
                 // lines, and a face whose place is one of them shows nowhere: it never steps back
                 // onto an older message.

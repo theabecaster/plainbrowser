@@ -508,7 +508,9 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
                     end(item, .inWallet)
                     return
                 }
-                // A page's own blob of a calendar file or card is rare: it is saved as a download.
+                // A page's own blob of a calendar file or card is rare: it is saved as a download,
+                // with the row its detection took away.
+                if item.systemFile != nil, !downloads.contains(where: { $0 === item }) { downloads.append(item) }
                 item.systemFile = nil
                 guard let destination = await reserveDestination(for: item.filename) else {
                     throw URLError(.cannotCreateFile)

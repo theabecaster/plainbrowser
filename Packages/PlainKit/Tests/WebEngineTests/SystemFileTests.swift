@@ -64,6 +64,10 @@ struct SystemFileTests {
         let zip = Data([0x50, 0x4B, 0x03, 0x04] + [UInt8](repeating: 0, count: 22) + [5, 0, 0, 0] + Array("a.txt".utf8))
         #expect(!SystemFileRules.isModel(header: zip, isReality: false))
         #expect(SystemFileRules.isModel(header: zip, isReality: true))
+        // A scene with a long name is read whole.
+        let name = Array("a-valid-model-with-a-long-scene-name.usdc".utf8)
+        let long = Data([0x50, 0x4B, 0x03, 0x04] + [UInt8](repeating: 0, count: 22) + [UInt8(name.count), 0, 0, 0] + name)
+        #expect(SystemFileRules.isModel(header: long.prefix(SystemFileRules.modelHeaderBytes), isReality: false))
     }
 
     /// The frameworks load on the first file and are reached through the runtime, never linked:
@@ -166,6 +170,19 @@ struct SystemFileTests {
         #expect(harness.pool.downloads.downloads.contains { $0 === download })
     }
 
+    /// A page's own blob of a calendar file (made in the page) goes to its sheet too.
+    @Test func aBlobCalendarFileGoesToItsSheet() async throws {
+        let harness = try await Self.harness()
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/blob", in: tab)
+        _ = try await harness.evaluate("document.getElementById('save').click(); 0", in: tab)
+        try await waitUntil("calendar sheet") { harness.host.systemSheets.count == 1 }
+        #expect(harness.host.systemSheets[0].content.kind == .calendar)
+        #expect(Self.files(in: harness, "Downloads").isEmpty)
+    }
+
     /// No sheet can show (the window is going): the file is saved as a download.
     @Test func noSheetSavesTheFile() async throws {
         let harness = try await Self.harness()
@@ -198,6 +215,14 @@ struct SystemFileTests {
             case "/two": .data(twoEvents, type: "text/calendar")
             case "/ada.vcf": .data(card, type: "text/plain")
             case "/chair.usdz": .data(model, type: "model/vnd.usdz+zip")
+            case "/blob": .html("""
+                <!doctype html><title>Blob</title>
+                <a id=save download="event.ics">Add to Calendar</a>
+                <script>
+                document.getElementById('save').href = URL.createObjectURL(
+                    new Blob([atob('\(event.base64EncodedString())')], { type: 'text/calendar' }));
+                </script>
+                """)
             default: .notFound
             }
         }

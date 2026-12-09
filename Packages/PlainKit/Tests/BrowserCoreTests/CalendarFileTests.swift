@@ -43,6 +43,24 @@ import Testing
         #expect(event.start == date("2026-12-10T15:00:00Z"))
         #expect(event.end == date("2026-12-10T15:45:00Z"))
         #expect(event.timeZone == nil)
+        // A repeating one keeps UTC: every repeat is the moment the file means.
+        let daily = try #require(CalendarFile.event(from: file("DTSTART:20261210T150000Z\r\nRRULE:FREQ=DAILY\r\nSUMMARY:Call\r\n")))
+        #expect(daily.timeZone?.secondsFromGMT() == 0)
+    }
+
+    /// A day is a calendar day in the event's zone: across the spring change it is 23 hours.
+    @Test func aDayLongDurationCrossesDaylightSaving() throws {
+        let event = try #require(CalendarFile.event(from: file("DTSTART;TZID=America/New_York:20270313T120000\r\nDURATION:P1D\r\nSUMMARY:Trip\r\n")))
+        #expect(event.end == date("2027-03-14T16:00:00Z"))
+        #expect(event.end.timeIntervalSince(event.start) == 23 * 3_600)
+    }
+
+    /// Every second week on two days: the week's first day decides the dates, and EventKit's
+    /// rule can't be given one, so the file is not shown.
+    @Test func aFortnightlyRuleOnTwoDaysIsNotGuessed() {
+        #expect(CalendarFile.recurrence("FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,SU;WKST=SU", zone: nil) == nil)
+        #expect(CalendarFile.recurrence("FREQ=WEEKLY;INTERVAL=2;BYDAY=TU", zone: nil) != nil)
+        #expect(CalendarFile.recurrence("FREQ=WEEKLY;BYDAY=TU,SU;WKST=SU", zone: nil) != nil)
     }
 
     @Test func anAllDayEventEndsOnItsLastDay() throws {
@@ -61,7 +79,7 @@ import Testing
         let data = file("""
             DTSTART;TZID=Europe/Paris:20261207T090000\r
             DTEND;TZID=Europe/Paris:20261207T100000\r
-            RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL=20270301T000000Z;WKST=MO\r
+            RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO;UNTIL=20270301T000000Z;WKST=MO\r
             BEGIN:VALARM\r
             ACTION:DISPLAY\r
             TRIGGER:-PT15M\r
@@ -75,7 +93,7 @@ import Testing
         let rule = try #require(event.recurrence)
         #expect(rule.frequency == .weekly)
         #expect(rule.interval == 2)
-        #expect(rule.weekdays == [2, 4])
+        #expect(rule.weekdays == [2])
         #expect(rule.end == .until(date("2027-03-01T00:00:00Z")))
         #expect(event.alarmOffsets == [-900, 3600])
     }

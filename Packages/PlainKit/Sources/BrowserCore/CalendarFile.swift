@@ -85,16 +85,22 @@ public enum CalendarFile {
         if first("STATUS")?.value.uppercased() == "CANCELLED" { return nil }
         guard let startProperty = first("DTSTART"), let start = moment(startProperty) else { return nil }
         let isAllDay = start.isDate
+        // Days and weeks are calendar days in the event's zone (RFC 5545 3.3.6): across a
+        // daylight-saving change a day is 23 or 25 hours, so a one-day event stays one day.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = start.zone ?? .current
         var end: Date
         if let endProperty = first("DTEND") {
             guard let value = moment(endProperty), value.isDate == isAllDay else { return nil }
             end = value.date
         } else if let duration = first("DURATION") {
-            guard let seconds = Self.duration(duration.value) else { return nil }
-            end = start.date.addingTimeInterval(seconds)
+            guard let parts = Self.durationParts(duration.value),
+                  let days = calendar.date(byAdding: .day, value: parts.days, to: start.date)
+            else { return nil }
+            end = days.addingTimeInterval(parts.seconds)
         } else {
             // RFC 5545: a date lasts the day; a time, no time.
-            end = isAllDay ? start.date.addingTimeInterval(24 * 3600) : start.date
+            end = isAllDay ? calendar.date(byAdding: .day, value: 1, to: start.date) ?? start.date : start.date
         }
         if end < start.date { end = start.date }
         // EventKit's all-day end is the last day itself: one second before the file's
@@ -122,8 +128,9 @@ public enum CalendarFile {
         return CalendarEventDraft(
             title: first("SUMMARY").map { unescape($0.value) } ?? "",
             start: start.date, end: end, isAllDay: isAllDay,
-            // A UTC time shows in the device's zone, as Calendar shows an invitation.
-            timeZone: isAllDay || start.isUTC ? nil : start.zone,
+            // A UTC time shows in the device's zone, as Calendar shows an invitation; a repeating
+            // one keeps UTC, so every repeat is the same moment the file means.
+            timeZone: isAllDay || (start.isUTC && recurrence == nil) ? nil : start.zone,
             location: first("LOCATION").map { unescape($0.value) }.flatMap { $0.isEmpty ? nil : $0 },
             notes: first("DESCRIPTION").map { unescape($0.value) }.flatMap { $0.isEmpty ? nil : $0 },
             url: url, recurrence: recurrence, alarmOffsets: offsets
@@ -196,14 +203,20 @@ public enum CalendarFile {
         "e. south america standard time": "America/Sao_Paulo", "utc": "UTC",
     ]
 
-    /// `P1DT2H`, `-PT15M`, `P2W`: seconds, or nil.
+    /// `P1DT2H`, `-PT15M`, `P2W`: seconds, or nil (days of 24 hours: for alarms).
     static func duration(_ raw: String) -> TimeInterval? {
+        durationParts(raw).map { Double($0.days) * 86_400 + $0.seconds }
+    }
+
+    /// `P1DT2H`: calendar days (a week is 7) and clock seconds, kept apart; or nil.
+    static func durationParts(_ raw: String) -> (days: Int, seconds: TimeInterval)? {
         var text = Substring(raw.trimmingCharacters(in: .whitespaces).uppercased())
         var sign = 1.0
         if text.first == "-" { sign = -1; text = text.dropFirst() } else if text.first == "+" { text = text.dropFirst() }
         guard text.first == "P" else { return nil }
         text = text.dropFirst()
-        var total = 0.0
+        var days = 0
+        var seconds = 0.0
         var number = ""
         var inTime = false
         var any = false
@@ -217,20 +230,20 @@ public enum CalendarFile {
                 inTime = true
                 continue
             }
-            guard let value = Double(number) else { return nil }
+            guard let value = Int(number) else { return nil }
             number = ""
             any = true
             switch (character, inTime) {
-            case ("W", false): total += value * 7 * 86_400
-            case ("D", false): total += value * 86_400
-            case ("H", true): total += value * 3_600
-            case ("M", true): total += value * 60
-            case ("S", true): total += value
+            case ("W", false): days += value * 7
+            case ("D", false): days += value
+            case ("H", true): seconds += Double(value) * 3_600
+            case ("M", true): seconds += Double(value) * 60
+            case ("S", true): seconds += Double(value)
             default: return nil
             }
         }
         guard any, number.isEmpty else { return nil }
-        return sign * total
+        return sign < 0 ? (-days, -seconds) : (days, seconds)
     }
 
     /// `FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,TH;UNTIL=...`: only what EventKit's simple rules say the
@@ -266,7 +279,11 @@ public enum CalendarFile {
                 rule.weekdays.append(value)
             }
         }
-        // The week's first day changes nothing EventKit shows for these rules.
+        // Every second week (or more) on two or more days: which days fall in "the same week"
+        // depends on the week's first day (WKST), which EventKit's rule can't be given. Saved as
+        // a download rather than added with the wrong dates.
+        if rule.interval > 1, rule.weekdays.count > 1 { return nil }
+        // Otherwise the week's first day changes no date.
         parts.removeValue(forKey: "WKST")
         return parts.isEmpty ? rule : nil
     }

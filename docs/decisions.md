@@ -13466,8 +13466,11 @@ what the sheet needs (feature-gap audit, section 3, row 8).
   rule. The sheet is EventKitUI's `EKEventEditViewController`, which since iOS 17 runs out of
   process and needs no calendar access, so there is no prompt; the event is added only when the
   person taps Add. A file Plain can't show faithfully (two or more events, a cancellation,
-  exceptions or extra dates, an unknown time zone, a repeat rule the sheet can't hold) is saved as
-  a normal download: never an event that is wrong.
+  exceptions or extra dates, an unknown time zone, a repeat rule the sheet can't hold, such as
+  every second week on two days, whose dates depend on the week's first day) is saved as a normal
+  download: never an event that is wrong. A time in UTC shows in the device's zone; a repeating
+  one keeps UTC, so each repeat is the moment the file means. Days and weeks in a duration are
+  calendar days in the event's zone, so a one-day event stays one day across daylight saving.
 - **Contact:** one card per file, read by `CNContactVCardSerialization`; the sheet is
   `CNContactViewController(forNewContact:)`, which adds nothing until Done. Two or more cards are
   saved as a download.

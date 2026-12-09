@@ -63,7 +63,10 @@ nonisolated enum SystemFileRules {
 
     /// A model AR Quick Look can open: a zip whose first file is a USD scene (Apple's usdz rule:
     /// the scene is the archive's first file), or for a `.reality` file any zip. Reads the first
-    /// 64 bytes only.
+    /// file's header and name only (`modelHeaderBytes`).
+    /// A zip's local header (30 bytes) and its first file's name, up to 1 KB.
+    static let modelHeaderBytes = 30 + 1_024
+
     static func isModel(header: Data, isReality: Bool) -> Bool {
         let bytes = [UInt8](header)
         guard bytes.count >= 30, bytes.starts(with: [0x50, 0x4B, 0x03, 0x04]) else { return false }
@@ -131,7 +134,7 @@ nonisolated public struct SystemFileReader: Sendable {
         case .arModel:
             guard size(of: file) <= SystemFileRules.maxBytes(kind), let handle = try? FileHandle(forReadingFrom: file) else { return nil }
             defer { try? handle.close() }
-            guard let header = try? handle.read(upToCount: 64),
+            guard let header = try? handle.read(upToCount: SystemFileRules.modelHeaderBytes),
                   SystemFileRules.isModel(header: header, isReality: file.pathExtension.lowercased() == "reality")
             else { return nil }
             return .arModel(file)

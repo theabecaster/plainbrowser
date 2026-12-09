@@ -231,11 +231,13 @@ final class AutoFillTests: XCTestCase {
         // The list never shows a whole number; the card does, after the ask.
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '4242 4242'")).firstMatch.exists)
         app.buttons["autoFill.card.4242"].tap()
-        let number = app.textFields["autoFill.field.number"]
+        let number = app.descendants(matching: .any).matching(identifier: "autoFill.field.number").firstMatch
         XCTAssertTrue(number.waitFor(timeout: 5))
         XCTAssertEqual(number.value as? String, "4242 4242 4242 4242")
         // No field for a security code anywhere.
-        XCTAssertEqual(app.textFields.matching(NSPredicate(format: "identifier BEGINSWITH 'autoFill.field.'")).count, 3)
+        // The number wraps at large text, so it is a text view; the others are text fields.
+        let fields = NSPredicate(format: "identifier BEGINSWITH 'autoFill.field.'")
+        XCTAssertEqual(app.textFields.matching(fields).count + app.textViews.matching(fields).count, 3)
         app.buttons["autoFill.deleteCard"].tap()
         XCTAssertTrue(app.buttons["autoFill.card.4242"].waitForAbsence(timeout: 3))
         XCTAssertTrue(app.buttons["autoFill.card.4444"].exists)
@@ -259,7 +261,7 @@ final class AutoFillTests: XCTestCase {
         XCTAssertTrue(app.buttons["autoFill.addCard"].isEnabled)
         XCTAssertFalse(words.matching(explains).firstMatch.exists, "a footer explains AutoFill")
         app.buttons["autoFill.card.4242"].tap()
-        XCTAssertTrue(app.textFields["autoFill.field.number"].waitFor(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "autoFill.field.number").firstMatch.waitFor(timeout: 5))
         XCTAssertFalse(words.matching(explains).firstMatch.exists, "the card's fields have a footer")
     }
 
@@ -281,7 +283,7 @@ final class AutoFillTests: XCTestCase {
         XCTAssertTrue(app.buttons["autoFill.card.4242"].waitFor(timeout: 3))
         app.buttons["autoFill.card.4242"].tap()
         pause(1)
-        XCTAssertFalse(app.textFields["autoFill.field.number"].exists, "the card opened without the ask")
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "autoFill.field.number").firstMatch.exists, "the card opened without the ask")
     }
 
     /// On a long page the keyboard and its bar cover the fields below the focused one, and a

@@ -61,7 +61,8 @@ public struct SettingsView: View {
                         .disabled(!model.isLoaded || !model.isTabLayoutAvailable)
                         .accessibilityIdentifier("settings.tabLayout")
                     } footer: {
-                        SettingsFooter(model.isTabLayoutAvailable ? Wording.tabLayoutFooter : Wording.tabLayoutUnavailableFooter)
+                        // The one line: why the row is dimmed on this screen (blocked, not a hint).
+                        if !model.isTabLayoutAvailable { SettingsFooter(Wording.tabLayoutUnavailableFooter) }
                     }
 
                     Section {
@@ -72,8 +73,6 @@ public struct SettingsView: View {
                         }
                         .pickerStyle(.menu)
                         .disabled(!model.isLoaded)
-                    } footer: {
-                        SettingsFooter(model.settings.archiveAfter.footer)
                     }
 
                     Section {
@@ -85,8 +84,6 @@ public struct SettingsView: View {
                         .pickerStyle(.menu)
                         .disabled(!model.isLoaded)
                         .accessibilityIdentifier("settings.appearance")
-                    } footer: {
-                        SettingsFooter(model.settings.appearance.footer)
                     }
 
                     // Under Appearance, but its own row: it is how websites look, never Plain itself.
@@ -99,8 +96,6 @@ public struct SettingsView: View {
                         .pickerStyle(.menu)
                         .disabled(!model.isLoaded)
                         .accessibilityIdentifier("settings.pageAppearance")
-                    } footer: {
-                        SettingsFooter(Wording.pageAppearanceFooter)
                     }
 
                     if showsAppIcon {
@@ -146,8 +141,6 @@ public struct SettingsView: View {
                                 ValueLabel("Privacy Report", value: privacyReport.summary.map { Wording.trackers($0.trackerCount) } ?? "")
                             }
                             .accessibilityIdentifier("settings.privacyReport")
-                        } footer: {
-                            SettingsFooter(Wording.privacyReportSettingsFooter)
                         }
                     }
 

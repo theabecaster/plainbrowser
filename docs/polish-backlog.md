@@ -21,11 +21,8 @@ New items go under "Open" or "New".
 
 ## New
 
-- **AutoFill editors (2026-12-09, autofill-quiet design round, pre-existing):** a filled field
-  shows only its value ("Ada", "Suite 4"), so the address editor's fields lose their names once
-  typed in; consider a leading label per row, as Contacts does. At the SE's accessibility sizes
-  the card editor's number field scrolls its last digits out of view. In dark mode the empty
-  fields' placeholders (the system's) are faint on the card ground.
+- **AutoFill editors (2026-12-09, autofill-quiet design round, pre-existing):** in dark mode the
+  empty fields' placeholders (the system's) are faint on the card ground.
 ### iCloud sync (2026-12-03, sync lane reviews)
 
 - After an account switch, history from before the switch is kept out of the new account's clears

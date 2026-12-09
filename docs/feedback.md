@@ -10,9 +10,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   feature; if the user wants all that info they can go to the privacy policy or whatever." Built
   on branch `autofill-quiet`, for the next TestFlight once merged: Settings > AutoFill and its
   editors have no footers; the one line left is "Set a passcode to save cards.", only on a device
-  with no passcode; the card editor says only what is wrong with what was typed. Settings' AutoFill
-  row lost its footer too, and the same pass took the clearly redundant footers off Search Engine,
-  App Icon, Import's Choose Browser or File and Clear History and Data. The rule is in
+  with no passcode; the card editor says only what is wrong with what was typed. The same rule
+  took the hints off the rest of Settings (Search Engine, Tab Layout, Archive Tabs, Appearance, Page
+  Appearance, AutoFill's row, Privacy Report and its report, App Icon, Import, Clear History and
+  Data). Left: Tab Layout's "This screen is too narrow for a tab list." on a narrow screen, the
+  custom engine's "%s" line, Import's Safari step and destination, About's license. The AutoFill
+  editors keep each field's name above a filled field. The rule is in
   docs/ui-reference.md, "Settings"; decision: "Settings: no explanatory footers".
 - **A group should show who has read a message, the way Instagram does (2026-12-09):** built on
   branch `group-seen`, for the next TestFlight once merged. Each member's face stands under the

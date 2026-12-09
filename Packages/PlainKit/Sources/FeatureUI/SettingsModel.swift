@@ -243,16 +243,6 @@ extension ArchiveAfter {
         }
     }
 
-    /// The section footer: one sentence on what the current choice does.
-    public var footer: String {
-        switch self {
-        case .twelveHours: "Tabs you haven't opened in 12 hours move to the archive."
-        case .oneDay: "Tabs you haven't opened in a day move to the archive."
-        case .oneWeek: "Tabs you haven't opened in a week move to the archive."
-        case .never: "Tabs stay open until you close them."
-        }
-    }
-
     /// The Archive screen's footer: when tabs move there under this choice, and that they leave
     /// after the archive's 30 days (`FixedChoices.archivedTabLifetime`). With Never, nothing moves
     /// there, so it says only how long tabs already there stay.
@@ -276,14 +266,6 @@ extension Appearance {
         }
     }
 
-    /// The section footer: one sentence on what the current choice does.
-    public var footer: String {
-        switch self {
-        case .system: "Plain's own colors follow the light or dark setting in Display & Brightness."
-        case .light: "Plain's own colors stay light."
-        case .dark: "Plain's own colors stay dark."
-        }
-    }
 }
 
 /// Every sentence the FeatureUI screens show, in one place.
@@ -305,9 +287,7 @@ enum Wording {
 
     /// Shown only where a tab list fits, which has a top bar and no swipe up from the address bar:
     /// the Tabs button shows them all.
-    static let tabLayoutFooter = "Where your tabs show on this wide screen. The Tabs button shows them all."
-    static let pageAppearanceFooter = "Shows websites dark, light or as they were made, apart from Plain's own colors. Change one site from the address bar."
-    static let tabLayoutUnavailableFooter = "This screen is too narrow for a tab list. Swipe up from the address bar to see your tabs."
+    static let tabLayoutUnavailableFooter = "This screen is too narrow for a tab list."
     static let customEngineFooter = "Paste a search results address with %s where the search words go."
     static let clearConfirmTitle = "Clear History and Data?"
     static let clearConfirmMessage = "Your history, the Downloads list, cookies and website data will be removed. Downloaded files, open tabs, favorites and your reading list stay."

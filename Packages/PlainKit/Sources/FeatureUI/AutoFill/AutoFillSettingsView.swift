@@ -193,12 +193,14 @@ struct AutoFillAddressEditor: View {
                     field("City", \.city, .city, content: .addressCity)
                     field("State", \.state, .state, content: .addressState)
                     field("ZIP", \.postalCode, .postalCode, content: .postalCode, capitals: .characters)
-                    TextField("Country", text: $country)
-                        .textContentType(.countryName)
-                        .focused($focus, equals: .country)
-                        .submitLabel(.next)
-                        .onSubmit { focus = .phone }
-                        .accessibilityIdentifier("autoFill.field.country")
+                    NamedField("Country", isEmpty: country.isEmpty) {
+                        TextField("Country", text: $country)
+                            .textContentType(.countryName)
+                            .focused($focus, equals: .country)
+                            .submitLabel(.next)
+                            .onSubmit { focus = .phone }
+                            .accessibilityIdentifier("autoFill.field.country")
+                    }
                 }
                 Section {
                     field("Phone", \.phone, .phone, content: .telephoneNumber, keyboard: .phonePad)
@@ -254,6 +256,15 @@ struct AutoFillAddressEditor: View {
     private func field(
         _ title: String, _ path: WritableKeyPath<AutoFillAddress, String>, _ which: Field, content: UITextContentType,
         keyboard: UIKeyboardType = .default, capitals: TextInputAutocapitalization = .words
+    ) -> some View {
+        NamedField(title, isEmpty: address[keyPath: path].isEmpty) {
+            addressField(title, path, which, content: content, keyboard: keyboard, capitals: capitals)
+        }
+    }
+
+    private func addressField(
+        _ title: String, _ path: WritableKeyPath<AutoFillAddress, String>, _ which: Field, content: UITextContentType,
+        keyboard: UIKeyboardType, capitals: TextInputAutocapitalization
     ) -> some View {
         TextField(title, text: Binding(get: { address[keyPath: path] }, set: { address[keyPath: path] = $0 }))
             .textContentType(content)
@@ -314,32 +325,40 @@ struct AutoFillCardEditor: View {
                     }
                 }
                 Section {
-                    TextField("Card Number", text: $number)
-                        .textContentType(.creditCardNumber)
-                        .keyboardType(.numberPad)
-                        .focused($focus, equals: .number)
-                        .onChange(of: number) { _, typed in
-                            let grouped = CardNumber.grouped(String(typed.filter(\.isNumber).prefix(19)))
-                            if grouped != typed { number = grouped }
-                        }
-                        .accessibilityIdentifier("autoFill.field.number")
-                    TextField("Expires MM/YY", text: $expiry)
-                        .textContentType(.creditCardExpiration)
-                        .keyboardType(.numberPad)
-                        .focused($focus, equals: .expiry)
-                        .onChange(of: expiry) { old, typed in
-                            let shaped = Self.shapedExpiry(typed, was: old)
-                            if shaped != typed { expiry = shaped }
-                        }
-                        .accessibilityIdentifier("autoFill.field.expiry")
-                    TextField("Name on Card", text: $name)
-                        .textContentType(.creditCardName)
-                        .textInputAutocapitalization(.words)
-                        .autocorrectionDisabled()
-                        .focused($focus, equals: .name)
-                        .submitLabel(.done)
-                        .onSubmit { if edited != nil { save() } }
-                        .accessibilityIdentifier("autoFill.field.name")
+                    NamedField("Card Number", isEmpty: number.isEmpty) {
+                        // Vertical: at the accessibility sizes the number wraps instead of scrolling
+                        // its last digits out of view. The number pad has no Return to add a line.
+                        TextField("Card Number", text: $number, axis: .vertical)
+                            .textContentType(.creditCardNumber)
+                            .keyboardType(.numberPad)
+                            .focused($focus, equals: .number)
+                            .onChange(of: number) { _, typed in
+                                let grouped = CardNumber.grouped(String(typed.filter(\.isNumber).prefix(19)))
+                                if grouped != typed { number = grouped }
+                            }
+                            .accessibilityIdentifier("autoFill.field.number")
+                    }
+                    NamedField("Expires", isEmpty: expiry.isEmpty) {
+                        TextField("Expires MM/YY", text: $expiry)
+                            .textContentType(.creditCardExpiration)
+                            .keyboardType(.numberPad)
+                            .focused($focus, equals: .expiry)
+                            .onChange(of: expiry) { old, typed in
+                                let shaped = Self.shapedExpiry(typed, was: old)
+                                if shaped != typed { expiry = shaped }
+                            }
+                            .accessibilityIdentifier("autoFill.field.expiry")
+                    }
+                    NamedField("Name on Card", isEmpty: name.isEmpty) {
+                        TextField("Name on Card", text: $name)
+                            .textContentType(.creditCardName)
+                            .textInputAutocapitalization(.words)
+                            .autocorrectionDisabled()
+                            .focused($focus, equals: .name)
+                            .submitLabel(.done)
+                            .onSubmit { if edited != nil { save() } }
+                            .accessibilityIdentifier("autoFill.field.name")
+                    }
                 } footer: {
                     // Only what is wrong with what was typed, or a failed save.
                     if let problem { SettingsFooter(problem) }
@@ -454,6 +473,38 @@ private struct EditorBack: View {
             .buttonStyle(SheetHeaderButtonStyle(font: .body.weight(.semibold), alignment: .leading))
             .accessibilityIdentifier("BackButton")
         }
+    }
+}
+
+/// A field whose name stays readable once it holds a value: the placeholder while empty, then
+/// the name small above the value, since "Ada" or "Suite 4" alone doesn't say which field it is.
+/// VoiceOver already reads the field's own label, so the small name is hidden from it.
+struct NamedField<Field: View>: View {
+    let title: String
+    let isEmpty: Bool
+    @ViewBuilder let field: Field
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(_ title: String, isEmpty: Bool, @ViewBuilder field: () -> Field) {
+        self.title = title
+        self.isEmpty = isEmpty
+        self.field = field()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.xxs) {
+            if !isEmpty {
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+            }
+            field
+        }
+        // The name arrives with the first character: content changing size, never under Reduce
+        // Motion, where it is there at once.
+        .animation(reduceMotion ? nil : Motion.content, value: isEmpty)
     }
 }
 

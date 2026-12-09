@@ -286,12 +286,11 @@ public final class ImportModel {
         }
     }
 
-    /// Under the summary: where it goes (when that isn't obvious) and that nothing doubles.
+    /// Under the summary: where it goes, when that isn't obvious; else nothing.
     public var summaryFooter: String {
         var lines: [String] = []
         if destination.fromPrivateWindow { lines.append(Wording.importIntoRegular) }
         if let name = destination.profileName { lines.append(Wording.importInto(name)) }
-        lines.append(Wording.importNoDoubles)
         return lines.joined(separator: " ")
     }
 
@@ -322,7 +321,6 @@ extension Wording {
     static let importFailed = String(localized: "Plain couldn't finish the import. Try again.")
     static let importBusy = String(localized: "An import is already running.")
     static let importSafariExportUnavailable = String(localized: "Plain couldn't open Safari's export. In Settings, open Apps, then Safari, then Export Browsing Data.")
-    static let importNoDoubles = String(localized: "Pages you already have aren't added twice.")
     static let importIntoRegular = String(localized: "They go into your regular favorites, history and reading list, not private browsing.")
     static func importInto(_ profile: String) -> String { String(localized: "Into \(profile).") }
     static let importFavoritesLimit = String(localized: "Plain keeps up to \(FixedChoices.importMaxFavorites.formatted()) favorites from one import.")
@@ -355,6 +353,5 @@ extension Wording {
         }
     }
 
-    static let importFilesFooter = String(localized: "Safari's export, or a bookmarks or history file from another browser.")
     static let importSafariFooter = String(localized: "Save it in Files, then choose it below.")
 }

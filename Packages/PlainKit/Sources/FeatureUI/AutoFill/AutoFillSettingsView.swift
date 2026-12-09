@@ -72,7 +72,8 @@ public struct AutoFillSettingsView: View {
                     }
                 }
 
-                if let error = model.errorMessage {
+                // The no-passcode line already shows under Cards in that state: never twice.
+                if let error = model.errorMessage, error != AutoFillRules.noPasscodeLine || model.canKeepCards {
                     Section {
                         Text(error).foregroundStyle(.secondary).accessibilityIdentifier("autoFill.error")
                     }

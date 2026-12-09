@@ -35,6 +35,8 @@ public final class AutoFillSettingsModel {
 
     public func load() async {
         canKeepCards = await store.canKeepCards()
+        // The no-passcode line belongs to that state only: once a passcode is back it goes.
+        if canKeepCards, errorMessage == AutoFillRules.noPasscodeLine { errorMessage = nil }
         addresses = (try? await store.addresses()) ?? addresses
         cards = (try? await store.cards()) ?? cards
         isLoaded = true

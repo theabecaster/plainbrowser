@@ -246,13 +246,15 @@ final class AutoFillTests: XCTestCase {
     func testSettingsExplainsNothing() throws {
         let app = try launch(seed: "address,card")
         open("/checkout", in: app)
-        autoFillRow(in: app).tap()
-        XCTAssertTrue(app.buttons["autoFill.card.4242"].waitFor(timeout: 3))
-        XCTAssertTrue(app.buttons["autoFill.addCard"].isEnabled)
         let explains = NSPredicate(format: """
             label CONTAINS[c] 'iCloud' OR label CONTAINS[c] 'security code' OR label CONTAINS[c] 'this device' \
             OR label CONTAINS[c] 'passcode' OR label CONTAINS[c] 'into forms'
             """)
+        let row = autoFillRow(in: app)
+        XCTAssertFalse(app.staticTexts.matching(explains).firstMatch.exists, "Settings' AutoFill row has a footer")
+        row.tap()
+        XCTAssertTrue(app.buttons["autoFill.card.4242"].waitFor(timeout: 3))
+        XCTAssertTrue(app.buttons["autoFill.addCard"].isEnabled)
         XCTAssertFalse(app.staticTexts.matching(explains).firstMatch.exists, "a footer explains AutoFill")
         app.buttons["autoFill.card.4242"].tap()
         XCTAssertTrue(app.textFields["autoFill.field.number"].waitFor(timeout: 5))

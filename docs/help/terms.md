@@ -1,5 +1,6 @@
 ---
 title: Plain's rules, in plain words
+title_es: Las reglas de Plain, en palabras simples
 keys: { en: [rules, terms, terms of use, allowed, age, how old, community guidelines], es: [reglas, términos, edad, qué está permitido] }
 place: none
 kind: privacy

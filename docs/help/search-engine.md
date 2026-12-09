@@ -1,5 +1,6 @@
 ---
 title: Search engine
+title_es: Buscador
 keys: { en: [search engine, default search, google, duckduckgo, bing, kagi, brave search, ecosia, startpage, perplexity, chatgpt, change search], es: [buscador, motor de búsqueda, cambiar buscador] }
 place: settings.searchEngine
 kind: howto

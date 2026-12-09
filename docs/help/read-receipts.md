@@ -1,5 +1,6 @@
 ---
 title: Read receipts
+title_es: Confirmaciones de lectura
 keys: { en: [read receipts, seen, read, turn off read, hide read, message read], es: [confirmación de lectura, visto, leído] }
 place: passport.readReceipts
 kind: howto

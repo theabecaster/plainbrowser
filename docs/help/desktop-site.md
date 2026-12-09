@@ -1,5 +1,6 @@
 ---
 title: See the desktop version of a site
+title_es: Ver la versión de escritorio de un sitio
 keys: { en: [desktop site, desktop version, request desktop, full site, mobile site, computer version], es: [versión de escritorio, sitio de escritorio, versión completa] }
 place: page.desktopSite
 kind: howto

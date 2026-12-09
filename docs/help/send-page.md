@@ -1,5 +1,6 @@
 ---
 title: Send a page to a friend in Plain
+title_es: Enviar una página a un amigo en Plain
 keys: { en: [send page, send to friend, share with friend, send link to friend, send in plain, message a link], es: [enviar página, mandar a un amigo, enviar enlace] }
 place: page.send
 kind: howto

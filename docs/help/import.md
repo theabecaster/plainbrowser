@@ -1,5 +1,6 @@
 ---
 title: Bring your bookmarks from another browser
+title_es: Traer tus marcadores de otro navegador
 keys: { en: [import, import bookmarks, safari bookmarks, chrome bookmarks, firefox, switch from safari, move from chrome, transfer bookmarks, bring history], es: [importar, importar marcadores, pasar marcadores de safari, traer historial] }
 place: settings.import
 kind: howto

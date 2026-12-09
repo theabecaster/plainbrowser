@@ -1,5 +1,6 @@
 ---
 title: Private tabs
+title_es: Pestañas privadas
 keys: { en: [private, private tab, incognito, private browsing, no history, secret tab, lock private tabs, face id private], es: [privado, pestaña privada, incógnito, navegación privada] }
 place: tabs.private
 kind: howto

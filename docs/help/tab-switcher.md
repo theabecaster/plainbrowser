@@ -1,5 +1,6 @@
 ---
 title: See and close your tabs
+title_es: Ver y cerrar tus pestañas
 keys: { en: [tabs, all tabs, tab switcher, see tabs, switch tabs, close tab, other tabs, tab overview, show all tabs, show my tabs], es: [pestañas, ver pestañas, cerrar pestaña, cambiar de pestaña] }
 place: tabs.switcher
 kind: howto

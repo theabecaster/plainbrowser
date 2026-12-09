@@ -1,5 +1,6 @@
 ---
 title: Homepage
+title_es: Página de inicio
 keys: { en: [homepage, home page, start page, set homepage, home button, startup page], es: [página de inicio, poner página de inicio] }
 place: none
 kind: absent

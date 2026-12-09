@@ -1,5 +1,6 @@
 ---
 title: AutoFill: addresses and cards
+title_es: AutoFill: direcciones y tarjetas
 keys: { en: [autofill, credit card, save card, payment card, fill forms, address, shipping address, scan card, debit card], es: [autocompletar, tarjeta, guardar tarjeta, dirección, rellenar formularios] }
 place: settings.autofill
 kind: howto

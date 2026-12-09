@@ -1,5 +1,6 @@
 ---
 title: Start a chat
+title_es: Empezar un chat
 keys: { en: [new message, start chat, message someone, write to friend, new conversation, send message], es: [nuevo mensaje, empezar chat, escribir a un amigo] }
 place: messages.new
 kind: howto

@@ -1,8 +1,9 @@
 import Foundation
 
 // Layer 1's decision (design §4.3): what the chat says to one message, from the help on the
-// phone, with no model. The order is fixed: danger first, then "tell Abe", then small talk, then
-// the search. Mirrored by scripts/help-eval.py.
+// phone, with no model. The order is fixed: danger first, then "tell Abe", then small talk and
+// off topic (never for a problem), then the search. Mirrored by scripts/help-eval.py, whose
+// `decide` docstring lists every step.
 
 /// What the chat answers.
 public enum HelpDecision: Sendable, Equatable {
@@ -86,20 +87,35 @@ public struct HelpDecider: Sendable {
         let words = HelpText.words(message)
         if has(words, "safety") { return .safety }
         if has(words, "passOn") { return .passOn }
-        for line in Self.smalltalkOrder {
-            let group = phrases[line.rawValue] ?? []
-            if group.contains(where: { HelpText.contains(words, phrase: $0) }),
-               words.count - HelpText.covered(words, by: group) <= FixedChoices.helpSmalltalkExtraWords {
-                return .smalltalk(line)
+        // A problem is never small talk or off topic: "hi, it won't load" is a problem.
+        let problem = has(words, "problem")
+        if !problem {
+            for line in Self.smalltalkOrder {
+                let group = phrases[line.rawValue] ?? []
+                guard group.contains(where: { HelpText.contains(words, phrase: $0) }) else { continue }
+                // Small talk only when what is left is a few filler words, none the help knows:
+                // "hi, tabs disappeared" is a question.
+                let outside = HelpText.outside(words, of: group)
+                let substantive = outside.contains {
+                    !HelpText.stopWords.contains($0) && !FixedChoices.helpSmalltalkFiller.contains($0) && index.knows($0)
+                }
+                if outside.count <= FixedChoices.helpSmalltalkExtraWords, !substantive { return .smalltalk(line) }
             }
+            if has(words, "offTopic") || HelpText.asksOtherData(message, words: words) { return .offTopic }
         }
-        if has(words, "offTopic") { return .offTopic }
         let ranked = index.scores(message)
         let top = ranked.first?.score ?? 0
         let second = ranked.count > 1 ? ranked[1].score : 0
         let clear = top >= FixedChoices.helpClearScore && top - second >= FixedChoices.helpClearLead * top
-        if has(words, "problem") {
+        if problem {
             return clear ? .problemArticle(article: ranked[0].article) : .problem
+        }
+        // A feature Plain lacks, close to one it has ("save passwords" near AutoFill): ask which,
+        // never claim the feature.
+        if let first = ranked.first, bundle.articles[first.article].kind != .absent,
+           let absent = ranked.first(where: { bundle.articles[$0.article].kind == .absent }),
+           absent.score >= FixedChoices.helpLikelyScore, absent.score >= FixedChoices.helpAbsentRatio * top {
+            return .clarify(first: first.article, second: absent.article)
         }
         if clear { return .answer(article: ranked[0].article) }
         if top >= FixedChoices.helpLikelyScore, second >= FixedChoices.helpLikelyScore, second >= FixedChoices.helpCloseRatio * top {

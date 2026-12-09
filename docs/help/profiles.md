@@ -1,5 +1,6 @@
 ---
 title: Profiles: work and personal
+title_es: Perfiles: trabajo y personal
 keys: { en: [profile, profiles, work tabs, personal, separate tabs, separate accounts, two accounts], es: [perfiles, perfil, trabajo, pestañas separadas] }
 place: tabs.switcher
 kind: howto

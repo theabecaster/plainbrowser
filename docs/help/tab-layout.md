@@ -1,5 +1,6 @@
 ---
 title: Tab Layout: tabs at the side
+title_es: Tab Layout: pestañas al lado
 keys: { en: [tab layout, tab bar, sidebar, tabs on the side, tab list, vertical tabs, tab strip, ipad tabs], es: [disposición de pestañas, pestañas al lado, barra lateral] }
 place: settings.tabLayout
 kind: howto

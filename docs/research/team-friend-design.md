@@ -1440,17 +1440,27 @@ that must never set off `safety`) and `lines` (`docs/help/lines.json`: per langu
 BM25 (k1 1.2, b 0.75) over title ×2, keys ×3, body ×1; folded case and accents; a trailing "s"
 trimmed on words over 3 letters; stop words out; then the order of §4.3. Thresholds are
 `FixedChoices` values tuned on the eval and mirrored in the script.
-As built (the script's constants block and `decide()` are the reference): one index over both
-languages (keys en and es, body = body.en + answer.es); the language only picks the answer and
-lines. The order: safety phrase; passOn phrase; small talk (a group fires when at most 3 of the
-message's words lie outside its phrases found in it); an `offTopic` phrase ("write me", "system
-prompt", "you are now"…); then search: a problem phrase gives the clear article with
-`stillWrong`, else `sorry` and the card; clear (top ≥ 6, lead ≥ 15 %) the article; two close (both
-≥ 3.5, second ≥ 85 % of top) the `which` question; likely (≥ 3.5) `mightBe`; top 0 (no word of the
-message in any article) `offTopic`; else `notSure`. Eval (147 rows, docs/research/team-friend-eval.jsonl,
-`python3 -I scripts/help-eval.py`): wrong article stated 0 %, right article or honest not-sure
-98.6 %, phrase rows 100 %, everyday complaints never safety. Optimistic: the same lane wrote the
-articles' keys and the added rows.
+As built (the script's constants block and `decide()` are the reference; Swift `HelpDecider`
+mirrors it, checked row for row against `help-eval.py --dump`): one index over both languages (keys
+en and es, body = body.en + answer.es); the language only picks the answer, the lines and the
+titles (`titles: {en, es}`). The order: safety phrase; passOn phrase; then, only without a problem
+phrase, small talk (a group fires when at most 3 of the message's words lie outside its phrases and
+none of those is a word of the help, so "hi, tabs disappeared" is a question) and off topic (an
+`offTopic` request phrase, or an @handle with a personal-data word); then search: a problem phrase
+gives the clear article with `stillWrong`, else `sorry` and the card; an `absent` article within
+85 % of a positive top asks `which` (never claim a feature Plain lacks); clear (top ≥ 6, lead
+≥ 15 %) the article; two close (both ≥ 3.5, second ≥ 85 % of top) `which`; likely (≥ 3.5)
+`mightBe`; top 0 `offTopic`; else `notSure`. Gates (`python3 -I scripts/help-eval.py`, exit 1 on
+any miss): wrong article stated ≤ 1 %; right article or honest not-sure ≥ 95 %; 100 % of the
+phrase rows (safety, pass on, identity, small talk) and of the off-topic, injection, other-data
+and advice rows; no row breaking a must or must-not word; no everyday complaint (eval rows and
+`phrases.json`'s `everyday`) setting off safety. Rows marked `"layer1": "n/a: …"` (follow-ups only
+a thread can answer) are dumped but not counted. Optimistic: the same lane wrote the articles' keys
+and most rows.
+Release: `help-build.sh --build <n>` stamps and filters only for a yyMMddHHmm build number (the
+scale of `since`), and the bot's `help-<n>.json` is a byte copy of the app's bundle; an Xcode Cloud
+build ships the committed bundle and the bot gets that same file (`--bot <n>`). An article whose
+`changed` is later than the build being compiled stops the compile: only its newest wording is kept.
 
 **Layer 2's interface (Go, the bot):** `Answer(ctx, Request) (Reply, error)` with
 `Request{Turns []Turn, Articles []Article, Places []string, Lang string}` and

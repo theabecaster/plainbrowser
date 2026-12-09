@@ -1,5 +1,6 @@
 ---
 title: Sign out of Messages
+title_es: Cerrar sesión en Messages
 keys: { en: [sign out, log out, logout, signout, leave messages], es: [cerrar sesión, salir de mensajes] }
 place: passport.signOut
 kind: howto

@@ -1,5 +1,6 @@
 ---
 title: History
+title_es: Historial
 keys: { en: [history, visited, past pages, previous sites, browsing history, delete history entry, yesterday page], es: [historial, páginas visitadas] }
 place: history
 kind: howto

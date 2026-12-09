@@ -1,5 +1,6 @@
 ---
 title: Save a page to read later
+title_es: Guardar una página para leer después
 keys: { en: [read later, save for later, read offline, offline, save article], es: [leer después, guardar para luego, leer sin conexión] }
 place: page.readLater
 kind: howto

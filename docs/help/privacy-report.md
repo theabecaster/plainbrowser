@@ -1,5 +1,6 @@
 ---
 title: Privacy Report: what Plain blocked
+title_es: Privacy Report: lo que Plain bloqueó
 keys: { en: [privacy report, trackers blocked, how many trackers, blocked trackers, what was blocked, tracking], es: [informe de privacidad, rastreadores bloqueados, cuántos rastreadores] }
 place: settings.privacyReport
 kind: howto

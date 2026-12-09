@@ -1,5 +1,6 @@
 ---
 title: When tabs move to the archive
+title_es: Cuándo pasan las pestañas al archivo
 keys: { en: [archive tabs, auto archive, stop archiving, tabs disappear, keep tabs open, archive setting, close old tabs], es: [archivar pestañas, dejar de archivar, pestañas se cierran solas] }
 place: settings.archiveTabs
 kind: howto

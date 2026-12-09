@@ -112,7 +112,26 @@ def swift_literals(text):
     return out
 
 
+UI_BANNED = set("{}[]=<>|\\$*;`_")
+
+
+def ui_like(piece):
+    """Whether a string literal reads like words a person sees, not an identifier, a key or code:
+    it starts with a capital letter or a digit (or is an i-word like "iCloud"), and has no
+    character code uses and no dot inside a word ("messages.readReceipts")."""
+    if not piece:
+        return False
+    if not (piece[0].isupper() or piece[0].isdigit() or re.match(r"i[A-Z]", piece)):
+        return False
+    if any(c in UI_BANNED for c in piece):
+        return False
+    return not re.search(r"[A-Za-z]\.[A-Za-z]", piece)
+
+
 def app_strings():
+    """The words the app shows: string literals that read like words (ui_like), from the Swift in
+    Packages/PlainKit/Sources and Plain/ and Plain's Localizable.strings; plus names iOS shows
+    (docs/help/system-strings.txt), the one list of exceptions."""
     pieces = set()
     for base in (os.path.join(ROOT, "Packages", "PlainKit", "Sources"), os.path.join(ROOT, "Plain")):
         for dirpath, _, files in os.walk(base):
@@ -121,11 +140,12 @@ def app_strings():
                 if f.endswith(".swift"):
                     for p in swift_literals(open(path, encoding="utf-8").read()):
                         p = p.strip()
-                        if p:
+                        if ui_like(p):
                             pieces.add(p)
                 elif f.endswith(".strings"):
                     for m in re.finditer(r'"((?:[^"\\]|\\.)*)"', open(path, encoding="utf-8", errors="replace").read()):
-                        pieces.add(m.group(1).strip())
+                        if ui_like(m.group(1).strip()):
+                            pieces.add(m.group(1).strip())
     system = set()
     path = os.path.join(HELP, "system-strings.txt")
     if os.path.exists(path):
@@ -307,6 +327,34 @@ def main():
             deny.append(re.compile(line))
     if not deny:
         problems.append("rule 4: docs/help/deny.txt is missing or empty")
+
+    def shown_checks(where, text, privacy=False):
+        """Rules 3 and 4 on any text a person sees."""
+        for cands, how in quoted_names(text):
+            if not cands or not cands[-1]:
+                problems.append(f"rule 3: {where}: an empty step in a › path")
+            elif not any(known(c, pieces, system) for c in cands):
+                problems.append(f"rule 3: {where}: {how} {cands[-1]!r} is not a string the app has")
+        for rx in deny:
+            m = rx.search(text)
+            if m:
+                problems.append(f"rule 4: {where}: {m.group(0)!r} (deny.txt: {rx.pattern})")
+        for m in re.finditer(r"\b[A-Za-z0-9]+_[A-Za-z0-9_]+\b", text):
+            problems.append(f"rule 4: {where}: snake_case {m.group(0)!r}")
+        for m in re.finditer(r"\b[A-Za-z]*[a-z][A-Z][A-Za-z]*\b", text):
+            if m.group(0) not in words_in_app:
+                problems.append(f"rule 4: {where}: {m.group(0)!r} is not a word the app shows")
+        if not privacy and re.search(r"Plain['’]s server", text):
+            problems.append(f"rule 4: {where}: \"Plain's server\" only in privacy articles")
+
+    for a in arts:
+        for lang in ("en", "es"):
+            shown_checks(f"{a['id']}.md (title, {lang})", a["titles"][lang])
+    for lang in ("en", "es"):
+        for k, v in bundle["lines"].get(lang, {}).items():
+            shown_checks(f"lines.json {lang}.{k}", v)
+            if len(v) > ANSWER_MAX:
+                problems.append(f"rule 5: lines.json {lang}.{k} has {len(v)} characters, max {ANSWER_MAX}")
 
     for a in arts:
         where = f"{a['id']}.md"

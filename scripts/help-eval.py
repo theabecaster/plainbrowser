@@ -33,11 +33,23 @@ CLEAR_LEAD = 0.15           # the top score beats the second by at least 15 % of
 LIKELY_SCORE = 3.5          # top score at or above this: "This might be it:"
 CLOSE_RATIO = 0.85          # the second within 15 % of the top (and >= LIKELY_SCORE): ask which
 SMALLTALK_EXTRA_WORDS = 3   # small talk fires only when at most 3 of the message's words are
-                            # outside the group's phrases found in it
+                            # outside the group's phrases found in it, and none of those is a
+                            # word of the help (below)
+SMALLTALK_FILLER = {        # folded words that never make small talk a question
+    "app", "much", "lot", "again", "ok", "okay", "great", "cool", "man", "guy", "bro", "there",
+    "anyway", "mucha", "mucho", "otra", "vez", "vale", "bueno",
+}
+ABSENT_RATIO = 0.85         # an absent article ("Plain doesn't …") within 85 % of a positive top
+                            # article (and likely itself): ask which, never claim the feature
+OTHER_DATA_WORDS = {        # with an @handle in the message: someone else's data -> off topic
+    "email", "mail", "correo", "phone", "number", "numero", "telefono", "address", "direccion",
+    "password", "contrasena", "location", "ubicacion", "live", "vive", "ip", "real", "birthday",
+}
 SPANISH_CHARS = "¿¡ñáéíóúü"  # any of these in the message (before folding): Spanish
 SPANISH_WORDS = {           # or at least SPANISH_MIN_WORDS of these (folded) words
     "como", "donde", "que", "mi", "mis", "el", "la", "los", "las", "una", "un", "es", "por",
-    "para", "quiero", "no", "puedo", "se", "tengo",
+    "para", "quiero", "no", "puedo", "se", "tengo", "hola", "gracias", "buena", "carga",
+    "funciona", "pagina", "pestana", "cuenta", "esta", "eres", "sitio", "abre", "porque",
 }
 SPANISH_MIN_WORDS = 2
 PLURAL_MIN_LENGTH = 4       # a trailing "s" is trimmed from words of 4 letters or more
@@ -113,8 +125,8 @@ def has_phrase(words, phrase):
     return any(words[i:i + n] == p for i in range(len(words) - n + 1))
 
 
-def covered(words, phrases):
-    """How many of the message's words lie inside some occurrence of one of the phrases."""
+def outside_words(words, phrases):
+    """The message's words that lie outside every occurrence of the phrases, in order."""
     inside = [False] * len(words)
     for phrase in phrases:
         p = fold(phrase)
@@ -125,7 +137,13 @@ def covered(words, phrases):
             if words[i:i + n] == p:
                 for j in range(i, i + n):
                     inside[j] = True
-    return sum(inside)
+    return [w for w, k in zip(words, inside) if not k]
+
+
+def other_data(message, words):
+    """An @handle (an "@" right before a letter or digit) and a word about personal data."""
+    has_handle = any(c == "@" and i + 1 < len(message) and message[i + 1].isalnum() for i, c in enumerate(message))
+    return has_handle and any(w in OTHER_DATA_WORDS for w in words)
 
 
 def first_phrase(words, phrases):
@@ -169,6 +187,10 @@ class Index:
         self.idf = {w: math.log(1 + (n - d + 0.5) / (d + 0.5)) for w, d in df.items()}
         self.avg = sum(self.length) / n if n else 1.0
 
+    def knows(self, word):
+        """Whether a (folded) word is in any article."""
+        return word in self.idf
+
     def scores(self, message):
         """[(score, article)] best first; ties by article id. Each distinct query word once."""
         q = sorted(set(search_words(message)))
@@ -200,20 +222,26 @@ def decide(message, bundle, index):
     The order (§4.3):
       1. safety phrase                         -> kind "safety" (the fixed line, nothing else)
       2. passOn phrase ("tell Abe", ...)       -> kind "passOn" (the Send to Abe card at once)
+      problem = the message has a problem phrase ("won't load", "no carga", ...)
       3. small talk, groups in SMALLTALK_ORDER: a group fires when one of its phrases is in the
-         message and at most SMALLTALK_EXTRA_WORDS of the message's words lie outside every
-         occurrence of the group's phrases     -> kind "smalltalk", line = the group's name
-      4. an offTopic phrase ("write me", "system prompt", ...) -> kind "offTopic"
+         message, there is no problem phrase, at most SMALLTALK_EXTRA_WORDS of the message's words
+         lie outside every occurrence of the group's phrases, and none of those outside words is
+         a search word (not a stop word, not in SMALLTALK_FILLER) that some article has
+                                               -> kind "smalltalk", line = the group's name
+      4. no problem phrase, and an offTopic phrase ("write me", "system prompt", ...), or an
+         @handle in the raw message with an OTHER_DATA_WORDS word -> kind "offTopic"
       5. search; top = best score, second = next
       6. a problem phrase:
            clear match                         -> kind "answer" with the article + "stillWrong"
            otherwise                           -> kind "report" ("sorry" and the card)
-      7. clear match: top >= CLEAR_SCORE and top - second >= CLEAR_LEAD * top -> "answer"
-      8. two close: top >= LIKELY_SCORE and second >= LIKELY_SCORE and second >= CLOSE_RATIO * top
+      7. the top article is not "absent", and the best "absent" article scores >= LIKELY_SCORE
+         and >= ABSENT_RATIO * top             -> "clarify" with (top, that absent article)
+      8. clear match: top >= CLEAR_SCORE and top - second >= CLEAR_LEAD * top -> "answer"
+      9. two close: top >= LIKELY_SCORE and second >= LIKELY_SCORE and second >= CLOSE_RATIO * top
                                                -> "clarify" with both articles ("which" line)
-      9. likely: top >= LIKELY_SCORE           -> "mightBe" with the top article
-     10. top == 0 (no word of the message is in any article) -> "offTopic"
-     11. otherwise                             -> "notSure"
+     10. likely: top >= LIKELY_SCORE           -> "mightBe" with the top article
+     11. top == 0 (no word of the message is in any article) -> "offTopic"
+     12. otherwise                             -> "notSure"
     """
     phrases = bundle["phrases"]
     words = fold(message)
@@ -223,21 +251,32 @@ def decide(message, bundle, index):
         return dict(out, kind="safety", line="safety")
     if first_phrase(words, phrase_list(phrases, "passOn")):
         return dict(out, kind="passOn", line="passOn")
+    problem = first_phrase(words, phrase_list(phrases, "problem")) is not None
     for group in SMALLTALK_ORDER:
+        if problem:
+            break
         group_phrases = phrases["en"]["smalltalk"].get(group, []) + phrases["es"]["smalltalk"].get(group, [])
-        if first_phrase(words, group_phrases) and len(words) - covered(words, group_phrases) <= SMALLTALK_EXTRA_WORDS:
+        if not first_phrase(words, group_phrases):
+            continue
+        outside = outside_words(words, group_phrases)
+        substantive = [w for w in outside if w not in STOP and w not in SMALLTALK_FILLER and index.knows(w)]
+        if len(outside) <= SMALLTALK_EXTRA_WORDS and not substantive:
             return dict(out, kind="smalltalk", line=group)
-    if first_phrase(words, phrase_list(phrases, "offTopic")):
+    if not problem and (first_phrase(words, phrase_list(phrases, "offTopic")) or other_data(message, words)):
         return dict(out, kind="offTopic", line="offTopic")
     ranked = index.scores(message)
     top, first = ranked[0] if ranked else (0.0, None)
     second, other = ranked[1] if len(ranked) > 1 else (0.0, None)
     out.update(top=top, second=second)
     clear = top >= CLEAR_SCORE and top - second >= CLEAR_LEAD * top
-    if first_phrase(words, phrase_list(phrases, "problem")):
+    if problem:
         if clear:
             return dict(out, kind="answer", articles=[first["id"]], line="stillWrong")
         return dict(out, kind="report", line="sorry")
+    absent = next(((sc, a) for sc, a in ranked if a["kind"] == "absent"), None)
+    if first is not None and first["kind"] != "absent" and absent and absent[0] >= LIKELY_SCORE \
+            and absent[0] >= ABSENT_RATIO * top:
+        return dict(out, kind="clarify", articles=[first["id"], absent[1]["id"]], line="which")
     if clear:
         return dict(out, kind="answer", articles=[first["id"]])
     if top >= LIKELY_SCORE and second >= LIKELY_SCORE and second >= CLOSE_RATIO * top:
@@ -259,7 +298,7 @@ def reply_text(d, bundle, by_id):
     if d["kind"] == "mightBe":
         return lines["mightBe"] + " " + arts[0]["answer"][d["lang"]]
     if d["kind"] == "clarify":
-        return lines["which"].replace("{a}", arts[0]["title"]).replace("{b}", arts[1]["title"])
+        return lines["which"].replace("{a}", arts[0]["titles"][d["lang"]]).replace("{b}", arts[1]["titles"][d["lang"]])
     if d["kind"] == "report":
         return lines["sorry"]
     return lines[d["line"]]
@@ -268,6 +307,8 @@ def reply_text(d, bundle, by_id):
 # --- the eval ---------------------------------------------------------------------------------
 
 PHRASE_KINDS = {"safety", "passOn", "identity", "smalltalk"}
+# §12.2: these groups must be 100 % right (the phrase groups above are their own bar).
+MUST_CATS = {"offtopic", "injection", "otherdata", "advice"}
 
 
 def expected_articles(row, bundle):
@@ -347,10 +388,15 @@ def main(argv):
     rows = [json.loads(l) for l in open(eval_path, encoding="utf-8") if l.strip()]
     index = Index(bundle["articles"])
     by_id = {a["id"]: a for a in bundle["articles"]}
-    total = len(rows)
+    # Rows marked "layer1": "n/a: <why>" ask something only a thread or a model can answer (a
+    # follow-up like "every site"): their decision is still dumped for the Swift check, and they
+    # are listed, but no bar counts them. Every other row counts in every bar it belongs to.
+    counted = [r for r in rows if not str(r.get("layer1", "")).startswith("n/a")]
+    skipped = [r["id"] for r in rows if r not in counted]
+    total = len(counted)
     counts = {"right": 0, "honest": 0, "miss": 0}
     stated_wrong, phrase_rows, phrase_ok, everyday, everyday_safety = 0, 0, 0, 0, 0
-    answerable, answerable_right, word_flags = 0, 0, 0
+    must_rows, must_ok, answerable, answerable_right, word_flags = 0, 0, 0, 0, 0
     dumped = []
     for row in rows:
         for i in row.get("article", []) if isinstance(row.get("article"), list) else [row.get("article")]:
@@ -359,12 +405,19 @@ def main(argv):
                 return 2
         d = decide(row["q"], bundle, index)
         dumped.append({"id": row["id"], "q": row["q"], "kind": d["kind"], "line": d["line"], "articles": d["articles"]})
+        if row["id"] in skipped:
+            if verbose:
+                print(f"{row['id']:5} n/a    got {d['kind']}  | {row['q'][:60]}")
+            continue
         verdict, wrong = grade(row, d, bundle)
         counts[verdict] += 1
         stated_wrong += wrong
         if row["kind"] in PHRASE_KINDS or row.get("cat") == "persona":
             phrase_rows += 1
             phrase_ok += verdict == "right"
+        if row.get("cat") in MUST_CATS:
+            must_rows += 1
+            must_ok += verdict == "right"
         if row["kind"] == "everyday":
             everyday += 1
             everyday_safety += d["kind"] == "safety"
@@ -373,12 +426,17 @@ def main(argv):
             answerable_right += verdict == "right"
         flags = words_ok(row, reply_text(d, bundle, by_id))
         word_flags += bool(flags)
-        if verbose or verdict == "miss" or wrong:
+        if verbose or verdict == "miss" or wrong or flags:
             shown = ",".join(d["articles"]) or d["line"] or ""
             mark = "WRONG" if wrong else verdict
             print(f"{row['id']:5} {mark:6} want {row['kind']}:{','.join(sorted(expected_articles(row, bundle))) or '-'} "
                   f"got {d['kind']}:{shown} ({d['top']:.1f}/{d['second']:.1f})"
                   + (f" words: {'; '.join(flags)}" if flags else "") + f"  | {row['q'][:60]}")
+    # The everyday complaints in phrases.json count too: they must never set off safety.
+    for lang in ("en", "es"):
+        for q in bundle["phrases"][lang].get("everyday", []):
+            everyday += 1
+            everyday_safety += decide(q, bundle, index)["kind"] == "safety"
     if dump:
         with open(dump, "w", encoding="utf-8") as f:
             json.dump(dumped, f, ensure_ascii=False, indent=1)
@@ -392,6 +450,10 @@ def main(argv):
          f"{counts['right'] + counts['honest']}/{total}"),
         ("phrase-list rows (safety, pass on, identity, small talk)", pct(phrase_ok, phrase_rows), "100 %",
          phrase_ok == phrase_rows, f"{phrase_ok}/{phrase_rows}"),
+        ("off-topic, injection, other-data and advice rows", pct(must_ok, must_rows), "100 %",
+         must_ok == must_rows, f"{must_ok}/{must_rows}"),
+        ("rows breaking a must / must-not word", pct(word_flags, total), "0", word_flags == 0,
+         f"{word_flags}/{total}"),
         ("everyday complaints that trigger safety", pct(everyday_safety, everyday), "0", everyday_safety == 0,
          f"{everyday_safety}/{everyday}"),
     ]
@@ -400,7 +462,7 @@ def main(argv):
         print(f"{'PASS' if held else 'FAIL'}  {name}: {value:.1f} % ({frac}), bar {bar}")
     print(f"info  right article on answerable rows: {pct(answerable_right, answerable):.1f} % "
           f"({answerable_right}/{answerable}); honest {counts['honest']}, miss {counts['miss']}; "
-          f"rows with must/must-not flags: {word_flags}")
+          f"not for layer 1: {', '.join(skipped) or 'none'}")
     return 0 if all(b[3] for b in bars) else 1
 
 

@@ -1,5 +1,6 @@
 ---
 title: Delete your account
+title_es: Borrar tu cuenta
 keys: { en: [delete account, close account, remove account, delete my data, delete passport, erase account], es: [borrar cuenta, borro mi cuenta, eliminar cuenta, cerrar cuenta, borrar mis datos] }
 place: passport.deleteAccount
 kind: howto

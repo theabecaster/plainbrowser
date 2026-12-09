@@ -351,8 +351,8 @@ public final class TeamChat {
         case .clarify(let i, let j):
             let a = article(i), b = article(j)
             let question = (decider?.bundle.lines[lang]?["which"] ?? decider?.bundle.lines["en"]?["which"] ?? "{a}, or {b}?")
-                .replacingOccurrences(of: "{a}", with: a?.title ?? "")
-                .replacingOccurrences(of: "{b}", with: b?.title ?? "")
+                .replacingOccurrences(of: "{a}", with: a?.title(in: lang) ?? "")
+                .replacingOccurrences(of: "{b}", with: b?.title(in: lang) ?? "")
             return TeamEntry(role: .assistant, text: question, places: places(a) + places(b))
         case .problemArticle(let i):
             let a = article(i)

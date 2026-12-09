@@ -1,5 +1,6 @@
 ---
 title: Reading List
+title_es: Lista de lectura
 keys: { en: [reading list, saved pages, read later list, saved articles, offline articles], es: [lista de lectura, páginas guardadas] }
 place: readingList
 kind: howto

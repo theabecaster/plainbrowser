@@ -1,5 +1,6 @@
 ---
 title: A site doesn't work right
+title_es: Un sitio no funciona bien
 keys: { en: [site broken, website broken, video won't play, page not working, button doesn't work, adblock, ad blocker, ads, turn off blocking, disable blocking, content blocking, trackers], es: [sitio no funciona, video no se reproduce, bloqueo de anuncios, desactivar bloqueo, anuncios] }
 place: page.contentBlocking
 kind: problem

@@ -1,5 +1,6 @@
 ---
 title: Extensions
+title_es: Extensiones
 keys: { en: [extensions, chrome extensions, add-ons, plugins, install extension, safari extensions, ublock], es: [extensiones, complementos, instalar extensión] }
 place: none
 kind: absent

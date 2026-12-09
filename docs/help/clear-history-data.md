@@ -1,5 +1,6 @@
 ---
 title: Clear history, cookies and website data
+title_es: Borrar historial, cookies y datos de sitios
 keys: { en: [clear history, clear cookies, delete cookies, clear cache, website data, delete history, erase browsing data, forget everything], es: [borrar historial, borrar cookies, borrar caché, borrar datos] }
 place: settings.clearHistory
 kind: howto

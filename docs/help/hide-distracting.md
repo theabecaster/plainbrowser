@@ -1,5 +1,6 @@
 ---
 title: Hide distracting items on a site
+title_es: Ocultar elementos molestos de un sitio
 keys: { en: [hide items, hide distracting, remove element, hide banner, annoying box, sticky header], es: [ocultar elementos, quitar elementos molestos] }
 place: page.siteSettings
 kind: howto

@@ -1,5 +1,6 @@
 ---
 title: Change Plain's icon
+title_es: Cambiar el ícono de Plain
 keys: { en: [app icon, change icon, icon color, home screen icon, dawn, coral], es: [ícono, icono de la app, cambiar ícono] }
 place: settings.appIcon
 kind: howto

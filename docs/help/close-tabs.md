@@ -1,5 +1,6 @@
 ---
 title: Close all tabs
+title_es: Cerrar todas las pestañas
 keys: { en: [close all tabs, close tabs, too many tabs, clear tabs, close other tabs], es: [cerrar todas las pestañas, demasiadas pestañas] }
 place: tabs.switcher
 kind: howto

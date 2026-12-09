@@ -1,5 +1,6 @@
 ---
 title: Posts from Instagram, TikTok and others
+title_es: Publicaciones de Instagram, TikTok y otros
 keys: { en: [instagram, tiktok, youtube, post view, show website, post opens, x post, reddit post], es: [publicación, instagram, tiktok, vista de publicación] }
 place: none
 kind: howto

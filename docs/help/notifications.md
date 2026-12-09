@@ -1,5 +1,6 @@
 ---
 title: Message notifications
+title_es: Notificaciones de mensajes
 keys: { en: [notifications, no notifications, push, alerts, not getting notified, sound, badge], es: [notificaciones, avisos, no me llegan notificaciones] }
 place: passport.notifications
 kind: howto

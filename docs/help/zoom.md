@@ -1,5 +1,6 @@
 ---
 title: Make a site's text bigger
+title_es: Agrandar el texto de un sitio
 keys: { en: [zoom, text size, bigger text, smaller text, font size, make text bigger, zoom in, text too small], es: [tamaño de texto, letra más grande, ampliar, zoom] }
 place: page.zoom
 kind: howto

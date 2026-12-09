@@ -308,3 +308,13 @@ control Post View: the post frame | Reload = post-view
 control Post View: the post frame | Back = post-view
 control Post View: the post frame | Share, Copy Link, Send in Plain, Favorite, Read Later = post-view
 control Post View: the post frame | Reader, Find on Page, Translate, Zoom, Hide Distracting Item = post-view
+control Messages: Plain Team's chat | "Automatic answers" under the name = plain-team, ai-answers
+control Messages: Plain Team's chat | "Automatic" / "Abe" under a run = plain-team
+control Messages: Plain Team's chat | Composer = plain-team
+control Messages: Plain Team's chat | Place card = plain-team
+control Messages: Plain Team's chat | Send to Abe card = report-problem
+control Messages: Plain Team's chat | Consent card = ai-answers
+control Messages: Plain Team's chat | Message menu - Copy is the only item; nothing to explain
+control Messages: Plain Team's chat | Info: AI Answers = ai-answers
+control Messages: Plain Team's chat | Info: Hide Media - never in this chat
+control Messages: Plain Team's chat | Send in Plain, the share sheet - Plain Team is never listed there; nothing to do

@@ -1,5 +1,6 @@
 ---
 title: Messages on a new iPhone
+title_es: Messages en un iPhone nuevo
 keys: { en: [new phone, new iphone, setting up, looking for your messages, messages missing, lost messages, start fresh, restore messages, reinstall], es: [teléfono nuevo, iphone nuevo, mensajes perdidos, empezar de cero, reinstalar] }
 place: passport
 kind: howto

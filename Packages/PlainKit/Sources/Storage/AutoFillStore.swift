@@ -397,7 +397,7 @@ public final class KeychainAutoFillStore: AutoFillStoring {
         }
     }
 
-    private func cardRecord(_ account: String) throws -> (record: AutoFillCardRecord, group: String?)? {
+    func cardRecord(_ account: String) throws -> (record: AutoFillCardRecord, group: String?)? {
         AutoFillKeychainRow.current(try rows(.cardSummary, account: account, data: true), appGroup: appGroup).first.flatMap { row in
             row.data.flatMap(AutoFillCardRecord.init(data:)).map { ($0, row.group) }
         }
@@ -755,7 +755,7 @@ public final class KeychainAutoFillStore: AutoFillStoring {
             lines.append("raw read: \(status == errSecInteractionNotAllowed ? "refused" : "status \(status)")")
             lines.append("card in: \(groups(.card, card.id.uuidString)), summary in: \(groups(.cardSummary, card.id.uuidString))")
             // Whether this phone lists guarded items by attributes with the ask switched off: the
-            // number sweep depends on it, the fill does not.
+            // fill never depends on it; it is reported for the record.
             do {
                 _ = try store.rows(.card, account: card.id.uuidString, data: false)
                 lines.append("guarded listing: ok")
@@ -769,6 +769,8 @@ public final class KeychainAutoFillStore: AutoFillStoring {
             renamed.holderName = "Plain Probe Two"
             let resaved = (try? await store.save(renamed)) != nil
             lines.append("card saved again: \(resaved ? groups(.card, card.id.uuidString) : "failed"), second \(groups(.card, replacing(card.id.uuidString)))")
+            let journal = (try? store.cardRecord(card.id.uuidString))??.record.journal
+            lines.append("record after edit: \(journal.map(\.rawValue) ?? "live")")
             // An earlier build's card: listed, left where it is, and moved by a save.
             let old = PaymentCard(number: "4242424242424242", expiryMonth: 4, expiryYear: 2099, holderName: "Plain Probe")
             let account = old.id.uuidString

@@ -40,6 +40,7 @@ final class AutoFillDeviceTests: XCTestCase {
             XCTAssertTrue(report.contains("guarded listing: "), report)
             // Replacing a card keeps one item there, with no ask.
             XCTAssertTrue(report.contains("card saved again: app, second gone"), report)
+            XCTAssertTrue(report.contains("record after edit: live"), report)
             // An earlier build's card stays where it was (nothing moves at launch) and is listed;
             // saving it moves the card and its summary.
             XCTAssertTrue(report.contains("old card: shared, summary shared, listed yes"), report)

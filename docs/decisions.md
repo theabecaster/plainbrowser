@@ -13969,39 +13969,34 @@ but behind `.userPresence`: reading it shows the Face ID sheet, from whichever p
   by its exact group (a copy left by a failed delete goes at the next fill). Its summary moves at
   the same fill. Saving an old card moves it too, add before delete. A refused ask moves nothing.
   Cards and summaries never sync, so none of the races above apply.
-- **A card's summary is its existence.** A card is two items, its number (guarded) and its summary
-  (what lists show). Every step keeps them a coherent pair, whatever fails or wherever the process
-  dies:
-  - *Saving a new card*: the number first, then the summary. If the summary can't be written the
-    number is deleted again and the save fails.
-  - *Editing a card*: replacing a guarded item by update would ask for Face ID, so the new number
-    is added under a second account (`<id>.replacing`), the old one deleted, the new one added
-    under `<id>`, and the second account deleted; no number is deleted before another holds the
-    new data. The summary is written only after that swap ended. If the last add fails, the save
-    fails, the old summary stays, and the next fill reads the second account (the same one ask)
-    and puts it back.
-  - *Deleting a card*: the summary first; if that fails, nothing else is deleted and the delete
-    fails, so a listed card always fills. Then the second account and the number, each tried even
-    if one before failed, the first failure reported once.
-  - *Listing cards* deletes any number (under `<id>` or `<id>.replacing`) whose card has no summary
-    in any group, in whichever group it is, an earlier build's or a build with no team included
-    (cards never sync, so no other device's edit can be behind it): what a cut-short save or
-    delete left. It lists numbers by attributes only,
-    with the system's ask switched off (`LAContext.interactionNotAllowed`, the modern form of
-    `kSecUseAuthenticationUISkip`), so it can't show Face ID; if guarded items can't be listed that
-    way, it deletes nothing.
-  - *Filling*: no summary, no fill. After the one ask, a summary that says something else than the
-    number (brand, last four, expiry) is rewritten; if that fails the fill fails too (the number
-    stays and the next fill tries again), so the list never shows one card and fills another. A
-    summary that only could not move to the app's group stays correct and the fill goes on. A
-    second account left beside `<id>` is deleted.
-  - Proven by fault injection in the in-memory Keychain: every write of a new-card save, an edit,
-    an edit of an earlier build's card, a delete, a delete in the middle of a replacement, a fill
-    that moves an earlier build's card and a fill that recovers a cut-short edit fails once, or the
-    process dies there. After a relaunch: a number without a summary never fills (tried before any
-    listing); a failed new-card save leaves no card; after one listing every listed card fills with
-    one ask, its summary matches its number, and no number in any group is left without a summary.
-    The edit fixtures change the number and the expiry, so the summary check is not vacuous.
+- **A card's summary item is its journal (2026-12-09, after the final review of 5f7a6543b).** A
+  card is two items: its number (guarded) and its summary (plain, the only card item a phone lets
+  Plain list without the ask). Every step is recorded in the summary, which carries a state
+  (`AutoFillCardRecord`: live, adding, deleting, replacing; an earlier build's summary has none
+  and reads as live), and numbers are only ever added, read with the ask, or deleted by account:
+  - *New card*: the record, as adding (hidden); the number; the record live. A failure undoes
+    what it can; an "adding" record left at the next listing has its number and itself deleted by
+    account. A failed save never leaves a card.
+  - *Delete*: the record as deleting (hidden): from then on the card is gone. Then `<id>.replacing`,
+    `<id>` and the record, by account; a "deleting" record left is finished at the next listing.
+  - *Edit*: the new number under `<id>.replacing`; then the record, replacing, with the new fields:
+    the commit point. Before it a failure removes the new number and the old card is still shown
+    and fills. After it the new card is shown, and the swap goes on: `<id>` deleted, the new
+    number under `<id>`, `<id>.replacing` deleted, the record live. If the swap stops, the record
+    stays replacing and the next fill reads `<id>.replacing` first, then finishes it. An edit of a
+    card still replacing whose number is under `<id>.replacing` puts the new number under `<id>`
+    and commits by writing the record live, with `<id>.replacing` left for the next listing.
+  - So what is shown is always what fills, and the ask names it ("Fill Visa •••• 1111" fills that
+    card). Lists hide adding and deleting records. The number sweep and the summary rewrite after
+    a read are gone.
+  - Proven by fault matrices in the in-memory Keychain, which refuses guarded listings as the
+    phone does: every Keychain call (reads included) of a new-card save, an edit, an edit of an
+    earlier build's card, a delete, a fill of an earlier build's card, a fill finishing a swap, an
+    edit and a delete of a card still replacing fails once, or the process dies there. After a
+    relaunch: listing never asks; after it no number is left for a card not shown; every shown
+    card fills with one ask and fills exactly what was shown; a deleted card never fills; a
+    failed new-card save leaves no card. Taking out the read of `<id>.replacing` first fails six
+    of these tests.
 - **Nothing guarded is ever listed (2026-12-09, from the owner's Touch ID phone).** cfaf9dd34
   filled no older-build card on hardware: before the asking read, `card(_:reason:)` listed the
   card's number by attributes with the ask switched off, and the phone refused that listing
@@ -14013,9 +14008,8 @@ but behind `.userPresence`: reading it shows the Face ID sheet, from whichever p
     read returns the item's group, which is where it is moved from.
   - A save learns that the card already has its own item from the add itself (a duplicate), and
     deletes an earlier build's copy by naming the shared group (`PlainKeychainGroup`).
-  - The number sweep still lists by attributes with the ask switched off; where a phone refuses,
-    it deletes nothing, and a number without a summary still never fills. The probe reports which
-    (`guarded listing: ok` or `refused`).
+  - The probe reports whether the phone lists guarded items by attributes with the ask switched
+    off (`guarded listing: ok` or `refused`); nothing in Plain depends on it any more.
   - The in-memory Keychain now refuses a guarded attribute listing with the ask switched off, as
     the phone did; four tests fail on cfaf9dd34 with exactly the phone's error and pass now.
   - Wording: only a failed ask says "Couldn't confirm it's you" (no method named, right with Face

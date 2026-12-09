@@ -190,12 +190,17 @@ func (f *Friend) openStream(ctx context.Context, after int64) *streamConn {
 	sctx, cancel := context.WithCancel(ctx)
 	sc := &streamConn{events: make(chan api.Event, 64), cancel: cancel}
 	idle := f.tm.idle
+	req, reqErr := f.c.EventsRequest(sctx, after)
 	go func() {
 		defer close(sc.events)
+		if reqErr != nil {
+			sc.err = reqErr
+			return
+		}
 		// No byte for idle, from the connect on: the stream is dead (client
 		// rule 6). The watchdog is off while an event waits to be taken.
 		watch := time.AfterFunc(idle, cancel)
-		s, err := f.c.Events(sctx, streamHTTP, after)
+		s, err := f.c.OpenEvents(streamHTTP, req)
 		if err != nil {
 			watch.Stop()
 			sc.err = err

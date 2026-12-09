@@ -274,11 +274,10 @@ type Stream struct {
 	sc   *bufio.Scanner
 }
 
-// Events opens the event stream with the cursor after: rows after it,
-// then live ones. hc must have no overall timeout (a stream lasts up to
-// 14 minutes); cancel ctx to end it. A refused connect is an *Error (401
-// session_invalid, 400 ack_ahead, 503 unavailable with RetryAfter).
-func (c *Client) Events(ctx context.Context, hc *http.Client, after int64) (*Stream, error) {
+// EventsRequest is GET /v1/events with the cursor after: rows after it,
+// then live ones. It reads the session now, so OpenEvents may run on
+// another goroutine while the session changes.
+func (c *Client) EventsRequest(ctx context.Context, after int64) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", c.Base+"/v1/events", nil)
 	if err != nil {
 		return nil, err
@@ -289,6 +288,14 @@ func (c *Client) Events(ctx context.Context, hc *http.Client, after int64) (*Str
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
+	return req, nil
+}
+
+// OpenEvents opens the event stream req asks for. hc must have no overall
+// timeout (a stream lasts up to 14 minutes); cancel req's context to end
+// it. A refused connect is an *Error (401 session_invalid, 400 ack_ahead,
+// 503 unavailable with RetryAfter).
+func (c *Client) OpenEvents(hc *http.Client, req *http.Request) (*Stream, error) {
 	c.Requests.Add(1)
 	res, err := hc.Do(req)
 	if err != nil {

@@ -1,5 +1,6 @@
 ---
 title: VPN
+title_es: VPN
 keys: { en: [vpn, built-in vpn, hide ip, proxy, change country, location spoof], es: [vpn, ocultar ip, proxy, cambiar país] }
 place: none
 kind: absent

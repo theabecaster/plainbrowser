@@ -8,6 +8,7 @@ An article is docs/help/<id>.md:
 
     ---
     title: Dark or light websites
+    title_es: Páginas oscuras o claras        # the Spanish title (the "which" question names it)
     keys: { en: [dark mode, night mode], es: [modo oscuro] }
     place: page.appearance                # a HelpPlace id, or none
     kind: howto                           # howto | absent | problem | privacy | about
@@ -21,8 +22,13 @@ An article is docs/help/<id>.md:
     La respuesta en español, con los nombres de los controles en inglés, como en la pantalla.
 
 The bundle (§18, extended with `changed`, `phrases` and `lines`):
-    {"build": n, "articles": [{id, title, keys{en,es}, place|null, kind, since, answer{en,es},
-     body{en,es}, changed[{build, note}]}], "places": [ids], "phrases": {...}, "lines": {...}}
+    {"build": n, "articles": [{id, title, titles{en,es}, keys{en,es}, place|null, kind, since,
+     answer{en,es}, body{en,es}, changed[{build, note}]}], "places": [ids], "phrases": {...},
+     "lines": {...}}
+
+`changed` notes say what changed; an article keeps only its current wording, so a build older than
+a change cannot get the older words back: compiling for such a build fails (write the new wording
+as its own article with its own `since` instead).
 """
 import hashlib
 import json
@@ -34,7 +40,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 HELP_DIR = os.path.join(ROOT, "docs", "help")
 CATALOG = os.path.join(ROOT, "Packages", "PlainKit", "Sources", "BrowserCore", "HelpPlace.swift")
 BUNDLE = os.path.join(ROOT, "Packages", "PlainKit", "Sources", "FeatureUI", "Resources", "help.json")
-BOT_DIR = os.path.join(ROOT, "tools", "plain-friends", "help")
 KINDS = ("howto", "absent", "problem", "privacy", "about")
 LANGS = ("en", "es")
 ES_MARK = "<!-- es -->"
@@ -123,7 +128,7 @@ def parse_article(path):
         if not sep:
             raise HelpError(f"{where}: front matter line without ':': {line!r}")
         meta[k.strip()] = v.strip()
-    need = ("title", "keys", "place", "kind", "since", "changed")
+    need = ("title", "title_es", "keys", "place", "kind", "since", "changed")
     for k in need:
         if k not in meta:
             raise HelpError(f"{where}: front matter needs {k}")
@@ -144,6 +149,7 @@ def parse_article(path):
     return {
         "id": aid,
         "title": meta["title"],
+        "titles": {"en": meta["title"], "es": meta["title_es"]},
         "keys": _keys(meta["keys"], where),
         "place": None if meta["place"] == "none" else meta["place"],
         "kind": meta["kind"],
@@ -178,9 +184,11 @@ def bundle(build=0):
     for a in articles():
         if not shipped(a["since"]):
             continue
-        a = dict(a)
-        a["changed"] = [c for c in a["changed"] if shipped(c["build"])]
-        arts.append(a)
+        later = [c["build"] for c in a["changed"] if not shipped(c["build"])]
+        if later:
+            raise HelpError(f"docs/help/{a['id']}.md changed in build {later[0]}, after build {build}, "
+                            "and its older wording is not kept; give the new wording its own article and since")
+        arts.append(dict(a))
     places = [pid for pid, since in catalog() if shipped(since)]
     known = set(places)
     for a in arts:
@@ -212,9 +220,6 @@ def main(argv):
         if argv[:1] == ["compile"]:            # compile [build]: the app's bundle
             build = int(argv[1]) if len(argv) > 1 else 0
             write(BUNDLE, dumps(bundle(build)))
-        elif argv[:1] == ["bot"]:              # bot <build>: the bot's copy for that build
-            build = int(argv[1])
-            write(os.path.join(BOT_DIR, f"help-{build}.json"), dumps(bundle(build)))
         elif argv[:1] == ["check"]:            # check: the committed bundle is the dev bundle
             want = dumps(bundle(0))
             have = open(BUNDLE, encoding="utf-8").read() if os.path.exists(BUNDLE) else ""
@@ -230,7 +235,7 @@ def main(argv):
                 if a["since"] > build or any(c["build"] > build for c in a["changed"]):
                     print(a["id"])
         else:
-            print("usage: help_build.py compile [build] | bot <build> | check | digest | future <build>",
+            print("usage: help_build.py compile [build] | check | digest | future <build>",
                   file=sys.stderr)
             return 2
     except HelpError as e:

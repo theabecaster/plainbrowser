@@ -1,5 +1,6 @@
 ---
 title: Reader: just the article
+title_es: Reader: solo el artículo
 keys: { en: [reader, reading mode, reader view, clean page, no clutter, article view, read article], es: [lector, modo lectura, vista de lectura] }
 place: page.reader
 kind: howto

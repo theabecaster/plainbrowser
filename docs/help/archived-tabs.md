@@ -1,5 +1,6 @@
 ---
 title: Where your old tabs went
+title_es: Dónde están tus pestañas viejas
 keys: { en: [old tabs, tabs disappeared, tabs gone, lost tabs, archived tabs, missing tabs, where did my tabs go, archive], es: [pestañas desaparecieron, pestañas perdidas, pestañas archivadas, dónde están mis pestañas] }
 place: tabs.archived
 kind: howto

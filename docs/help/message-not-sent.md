@@ -1,5 +1,6 @@
 ---
 title: A message didn't send
+title_es: Un mensaje no se envió
 keys: { en: [not sent, message failed, won't send, retry, stuck sending, offline, sends when, hasn't accepted], es: [no se envió, mensaje fallido, no se manda, reintentar] }
 place: none
 kind: problem

@@ -1,5 +1,6 @@
 ---
 title: Hide messages in a chat
+title_es: Ocultar mensajes en un chat
 keys: { en: [hide message, hidden message, hide photos, hide media, cover, secret message, private photos], es: [ocultar mensaje, ocultar fotos, mensaje oculto] }
 place: none
 kind: howto

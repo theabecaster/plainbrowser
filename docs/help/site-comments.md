@@ -1,5 +1,6 @@
 ---
 title: Site Comments
+title_es: Site Comments
 keys: { en: [site comments, comments, comment, discuss, talk about this site, comment bubble, public comments], es: [comentarios, comentar, comentarios del sitio] }
 place: page.comments
 kind: howto

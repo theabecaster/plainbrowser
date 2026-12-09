@@ -1,5 +1,6 @@
 ---
 title: Favorites, and bookmarks you imported
+title_es: Favorites y marcadores importados
 keys: { en: [favorites, bookmarks, imported bookmarks, find bookmarks, saved sites, where are my bookmarks, safari bookmarks], es: [favoritos, marcadores, marcadores importados, dónde están mis marcadores] }
 place: favorites
 kind: howto

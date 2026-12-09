@@ -1,13 +1,14 @@
 ---
 title: About this chat
+title_es: Sobre este chat
 keys: { en: [plain team, this chat, help chat, how does this work, automatic answers, who answers], es: [este chat, plain team, ayuda, cómo funciona] }
 place: none
 kind: about
 since: 2612091530
 changed: {}
 ---
-I'm Plain's automatic help. I answer from Plain's help on your iPhone, and what you ask me stays there.
+I'm Plain's automatic help. I answer from Plain's help, and if you said yes to Answers with AI, an AI provider writes the answer from that help; otherwise your questions stay on your iPhone.
 
-When you tap Send to Abe, what the card shows goes to Abe, who made Plain, and his replies here show his name. You can mute, delete or block this chat like any other.
+The card that asks names the provider and what goes. AI Answers, in this chat's info (tap Plain Team at the top), turns it off. When you tap Send to Abe, what the card shows goes to Abe, who made Plain, and his replies here show his name. You can mute, delete or block this chat like any other.
 <!-- es -->
-Soy la ayuda automática de Plain. Respondo con la ayuda de Plain en tu iPhone, y lo que me preguntas se queda ahí.
+Soy la ayuda automática de Plain. Respondo con la ayuda de Plain y, si aceptaste Answers with AI, un proveedor de IA escribe la respuesta con esa ayuda; si no, tus preguntas se quedan en tu iPhone. AI Answers, en la info de este chat, lo apaga.

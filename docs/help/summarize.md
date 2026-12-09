@@ -1,5 +1,6 @@
 ---
 title: Summarize a page
+title_es: Resumir una página
 keys: { en: [summarize, summary, tldr, short version, key points, apple intelligence, pinch], es: [resumir, resumen, resumen de la página] }
 place: page.summarize
 kind: howto

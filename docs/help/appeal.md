@@ -1,5 +1,6 @@
 ---
 title: If your account was closed or a comment removed
+title_es: Si cerraron tu cuenta o borraron un comentario
 keys: { en: [banned, ban, appeal, account closed, suspended, comment removed, unfair, who reported me, unban], es: [baneado, apelar, cuenta cerrada, comentario borrado, quién me denunció] }
 place: none
 kind: about

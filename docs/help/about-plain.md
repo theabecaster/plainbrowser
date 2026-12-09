@@ -1,5 +1,6 @@
 ---
 title: About Plain: version, support, privacy policy
+title_es: Acerca de Plain: versión, soporte, política de privacidad
 keys: { en: [about, version, which version, support, contact, privacy policy, terms of use, source code, share plain, open source, license], es: [versión, acerca de, soporte, contacto, código fuente] }
 place: settings.about
 kind: about

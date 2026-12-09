@@ -1,5 +1,6 @@
 ---
 title: Plain's own colors: light or dark
+title_es: Los colores de Plain: claro u oscuro
 keys: { en: [appearance, app dark mode, dark mode for plain, plain dark, light mode, theme, colors, dark app, night mode app], es: [apariencia, modo oscuro de la app, tema, colores] }
 place: settings.appearance
 kind: howto

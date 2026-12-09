@@ -1,5 +1,6 @@
 ---
 title: Share, print or save a page as PDF
+title_es: Compartir, imprimir o guardar una página como PDF
 keys: { en: [share, share page, print, save as pdf, pdf, add to home screen, copy link, send link], es: [compartir, imprimir, guardar como pdf, pantalla de inicio, copiar enlace] }
 place: page.share
 kind: howto

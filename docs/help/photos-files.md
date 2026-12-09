@@ -1,5 +1,6 @@
 ---
 title: Send photos, videos and files
+title_es: Enviar fotos, videos y archivos
 keys: { en: [photo, photos, picture, video, file, attach, send picture, camera, tap to load, no longer available], es: [foto, fotos, video, archivo, adjuntar, enviar foto] }
 place: none
 kind: howto

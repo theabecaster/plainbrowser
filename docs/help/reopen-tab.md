@@ -1,5 +1,6 @@
 ---
 title: Reopen a closed tab
+title_es: Reabrir una pestaña cerrada
 keys: { en: [reopen, closed tab, closed by mistake, undo close, recover tab, bring back tab, recently closed], es: [reabrir pestaña, cerré una pestaña, recuperar pestaña] }
 place: tabs.menu
 kind: howto

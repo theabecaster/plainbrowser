@@ -1,5 +1,6 @@
 ---
 title: Dark or light websites, for every site
+title_es: Páginas oscuras o claras, para todos los sitios
 keys: { en: [page appearance, dark websites, all sites dark, every website dark, dark mode websites, light websites, invert pages, night mode websites], es: [páginas oscuras, todas las páginas en modo oscuro, modo oscuro para webs] }
 place: settings.pageAppearance
 kind: howto

@@ -1,5 +1,6 @@
 ---
 title: Cookie banners
+title_es: Avisos de cookies
 keys: { en: [cookie banner, cookie popup, consent popup, accept cookies, gdpr, cookie consent, cookie notice], es: [banner de cookies, aviso de cookies, aceptar cookies] }
 place: page.cookieBanners
 kind: howto

@@ -1,5 +1,6 @@
 ---
 title: Pin, mute or delete a chat
+title_es: Fijar, silenciar o borrar un chat
 keys: { en: [pin chat, mute, silence chat, delete chat, delete conversation, mark unread, archive chat], es: [fijar chat, silenciar, borrar chat, marcar como no leído] }
 place: messages
 kind: howto

@@ -1,5 +1,6 @@
 ---
 title: Browse for Me: an answer from several sites
+title_es: Browse for Me: una respuesta de varios sitios
 keys: { en: [browse for me, ask a question, answer from the web, research, binoculars, ai search, summarize search], es: [buscar por mí, pregunta, respuesta de varios sitios] }
 place: none
 kind: howto

@@ -1,5 +1,6 @@
 ---
 title: Open a new tab
+title_es: Abrir una pestaña nueva
 keys: { en: [new tab, open tab, another tab, add tab, plus button], es: [nueva pestaña, abrir pestaña] }
 place: page.menu
 kind: howto

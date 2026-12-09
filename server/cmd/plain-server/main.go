@@ -156,8 +156,8 @@ func command(args []string) int {
 			AccessKey: cfg.Bucket.AccessKey, SecretKey: cfg.Bucket.SecretKey, PathStyle: cfg.Bucket.PathStyle}); err != nil {
 			return fail(err)
 		}
-	} else if len(rest) > 0 && (rest[0] == "ban" || rest[0] == "unban" || rest[0] == "appeals") {
-		return fail(errors.New("ban, unban and appeals need the bucket (PLAIN_BUCKET_*)"))
+	} else if len(rest) > 0 && (rest[0] == "ban" || rest[0] == "unban" || (rest[0] == "appeals" && len(rest) > 1 && rest[1] == "reverse")) {
+		return fail(errors.New("ban, unban and appeals reverse need the bucket (PLAIN_BUCKET_*)"))
 	}
 	c := clock.System{}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))

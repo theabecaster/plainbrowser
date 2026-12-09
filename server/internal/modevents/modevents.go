@@ -309,9 +309,15 @@ func RecordComment(ctx context.Context, tx pgx.Tx, a NewComment) (*Event, error)
 // than any earlier decision on it, so revisions never repeat on one comment
 // or one account's bans, and a command retried after a lost answer cannot
 // match a newer decision with the revision it read of an older one.
+// mod_targets keeps the last revision of decisions that were deleted.
 func nextRev(ctx context.Context, tx pgx.Tx, where string, arg any) (int, error) {
+	target := "b:"
+	if strings.HasPrefix(where, "comment_id") {
+		target = "c:"
+	}
 	var n int
-	err := tx.QueryRow(ctx, `SELECT coalesce(max(rev), 0) + 1 FROM mod_events WHERE `+where, arg).Scan(&n)
+	err := tx.QueryRow(ctx, `SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE `+where+`), 0),
+		coalesce((SELECT rev FROM mod_targets WHERE target = $2), 0)) + 1`, arg, target+fmt.Sprint(arg)).Scan(&n)
 	return n, err
 }
 
@@ -527,6 +533,10 @@ func RepairStaleBan(ctx context.Context, tx pgx.Tx, e *Event, now time.Time) err
 	if _, err := tx.Exec(ctx, `UPDATE mod_appeals SET state = 'reversed', answered_at = $2, answered_by = 'server' WHERE event_id = $1 AND state = 'waiting'`, e.ID, now); err != nil {
 		return err
 	}
+	e.State, e.Rev = StateReversed, e.Rev+1
+	if err := queue(ctx, tx, e, true, now); err != nil {
+		return err
+	}
 	return dropHolds(ctx, tx, e.ID)
 }
 
@@ -684,6 +694,15 @@ func Backfill(ctx context.Context, tx pgx.Tx, now time.Time) (Counts, error) {
 				WHERE c.id = e.comment_id AND c.state = 'removed' AND c.body IS NOT NULL)`},
 		{nil, `UPDATE mod_appeals p SET state = 'upheld', answered_at = $1, answered_by = 'server' FROM mod_events e
 			WHERE p.event_id = e.id AND p.state = 'waiting' AND p.phase = 'hidden' AND e.phase = 'removed'`},
+		// A repaired reversal tells the person as an ordinary one does: a
+		// ban's by push and email, a comment's whose appeal it answered by
+		// push (the rows of this run carry reversed_at = $1).
+		{nil, `INSERT INTO mod_outbox (event_id, account_id, rev, channel, not_before, created_at)
+			SELECT e.id, e.account_id, e.rev, ch, $1::timestamptz + interval '10 minutes', $1 FROM mod_events e,
+				unnest(CASE WHEN e.kind = 'ban' THEN ARRAY['push', 'email'] ELSE ARRAY['push'] END) ch
+			WHERE e.state = 'reversed' AND e.reversed_at = $1 AND (e.kind = 'ban'
+				OR EXISTS (SELECT 1 FROM mod_appeals p WHERE p.event_id = e.id AND p.state = 'waiting'))
+			ON CONFLICT DO NOTHING`},
 		// No appeal waits on a decision that is no longer active.
 		{nil, `UPDATE mod_appeals p SET state = CASE WHEN e.state = 'reversed' THEN 'reversed' ELSE 'withdrawn' END, answered_at = $1,
 				answered_by = CASE WHEN e.state = 'reversed' THEN 'server' END
@@ -696,13 +715,13 @@ func Backfill(ctx context.Context, tx pgx.Tx, now time.Time) (Counts, error) {
 				a.banned_at,
 				(SELECT CASE WHEN s.report_id IS NOT NULL THEN 'report' ELSE 'own' END
 				FROM sanctions s WHERE s.account_id = a.id AND s.kind = 'ban' ORDER BY s.at DESC, s.id DESC LIMIT 1),
-				'active', 1, 0, $1, true
+				'active', `+revOf(`'b:' || a.id`, `account_id = a.id AND kind = 'ban'`)+`, 0, $1, true
 			FROM accounts a WHERE a.banned_at IS NOT NULL
 				AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.account_id = a.id AND e.kind = 'ban' AND e.state = 'active')`},
 		{&c.Hidden, `INSERT INTO mod_events (id, account_id, kind, phase, auto, at, source, comment_id, host, body, state, rev, toast_rev, changed_at, backfilled)
 			SELECT gen_random_uuid(), c.account_id, 'comment', 'hidden', coalesce(h.command = 'comments auto-hold', false), coalesce(h.at, $1),
 				CASE WHEN EXISTS (SELECT 1 FROM comment_reports r WHERE r.comment_id = c.id) THEN 'report' ELSE 'own' END,
-				c.id, c.host, c.body, 'active', 1, 0, $1, true
+				c.id, c.host, c.body, 'active', `+revOf(`'c:' || c.id`, `comment_id = c.id AND kind = 'comment'`)+`, 0, $1, true
 			FROM comments c JOIN accounts a ON a.id = c.account_id
 			LEFT JOIN LATERAL (SELECT l.command, l.at FROM ops_log l WHERE l.command IN ('comments hold', 'comments auto-hold')
 				AND (l.note = c.id::text OR l.note LIKE c.id::text || ':%') ORDER BY l.at DESC, l.id DESC LIMIT 1) h ON true
@@ -711,12 +730,13 @@ func Backfill(ctx context.Context, tx pgx.Tx, now time.Time) (Counts, error) {
 		{&c.Removed, `INSERT INTO mod_events (id, account_id, kind, phase, rule, at, source, comment_id, host, body, state, rev, toast_rev, changed_at, backfilled)
 			SELECT gen_random_uuid(), c.account_id, 'comment', 'removed', l.rule, l.at,
 				CASE WHEN EXISTS (SELECT 1 FROM comment_reports r WHERE r.comment_id = c.id) THEN 'report' ELSE 'own' END,
-				c.id, c.host, c.body, 'active', 1, 0, $1, true
+				c.id, c.host, c.body, 'active', `+revOf(`'c:' || c.id`, `comment_id = c.id AND kind = 'comment'`)+`, 0, $1, true
 			FROM comments c JOIN accounts a ON a.id = c.account_id
 			JOIN LATERAL (SELECT x.rule, x.at FROM ops_log x WHERE x.command = 'comments remove' AND x.note = c.id::text
 				ORDER BY x.at DESC, x.id DESC LIMIT 1) l ON true
 			WHERE c.state = 'removed' AND c.body IS NOT NULL AND l.at > $1::timestamptz - interval '90 days'
-				AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment')`},
+				AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment' AND e.state = 'active')
+				AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment' AND e.changed_at >= l.at)`},
 		// The reports backfilled decisions rest on, held from the decision's
 		// own time, so the 180 days never start again.
 		{nil, `INSERT INTO report_holds (report_id, event_id, at)
@@ -768,6 +788,8 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 		`DELETE FROM report_holds h USING mod_events e WHERE h.event_id = e.id AND (e.state <> 'active' OR h.at < $1::timestamptz - interval '180 days'
 			OR (e.appeal_until IS NOT NULL AND e.appeal_until < $1
 				AND NOT EXISTS (SELECT 1 FROM mod_appeals p WHERE p.event_id = e.id AND p.state = 'waiting')))`,
+		`DELETE FROM mod_targets t WHERE (t.target LIKE 'c:%' AND NOT EXISTS (SELECT 1 FROM comments c WHERE 'c:' || c.id = t.target))
+			OR (t.target LIKE 'b:%' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE 'b:' || a.id = t.target))`,
 		`DELETE FROM mod_outbox WHERE (state <> 'pending' AND done_at < $1::timestamptz - interval '7 days') OR (state = 'pending' AND not_before < $1::timestamptz - interval '7 days')`,
 	} {
 		if _, err := q.Exec(ctx, s, args(s, now)...); err != nil {
@@ -775,6 +797,13 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 		}
 	}
 	return nil
+}
+
+// revOf is the SQL of a backfilled decision's first revision: past every
+// earlier one on the target, kept or deleted.
+func revOf(target, where string) string {
+	return `greatest(coalesce((SELECT max(x.rev) FROM mod_events x WHERE x.` + where + `), 0),
+		coalesce((SELECT t.rev FROM mod_targets t WHERE t.target = ` + target + `), 0)) + 1`
 }
 
 // args passes now to a statement that uses $1.

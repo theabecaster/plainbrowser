@@ -526,7 +526,21 @@ func (e *Env) reportsClose(ctx context.Context, id, outcome, note string) error 
 	// The close and the reporter's quiet entry (design §11 step 5) are one
 	// transaction.
 	now := e.Clock.Now()
+	same := false
 	if err := db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		// The reporter's row first (Delete Account's order), then the report,
+		// read again under its lock: a repeat changes nothing.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR KEY SHARE`, r.Reporter); err != nil {
+			return err
+		}
+		var state string
+		var was *string
+		if err := tx.QueryRow(ctx, `SELECT state, outcome FROM reports WHERE report_id = $1 FOR UPDATE`, r.ID).Scan(&state, &was); err != nil {
+			return err
+		}
+		if same = state == "closed" && was != nil && *was == outcome; same {
+			return nil
+		}
 		if _, err := tx.Exec(ctx, `UPDATE reports SET state = 'closed', outcome = $2, note = $3, closed_at = $4 WHERE report_id = $1`,
 			r.ID, outcome, n, now); err != nil {
 			return err
@@ -534,6 +548,10 @@ func (e *Env) reportsClose(ctx context.Context, id, outcome, note string) error 
 		return modevents.ReportOutcome(ctx, tx, r.Reporter, r.ID, r.Received, nil, outcome == "banned", now)
 	}); err != nil {
 		return err
+	}
+	if same {
+		e.printf("closed: %s (already; nothing changed)\n", outcome)
+		return nil
 	}
 	e.printf("closed: %s\n", outcome)
 	return e.logRow(ctx, "reports close "+outcome, nil, &r.ID, nil, note)
@@ -922,6 +940,21 @@ func (e *Env) status(ctx context.Context) error {
 		}
 	}
 	e.printf("\nbans: %d objects, %d problems\n", len(objects), problems)
+	// The decisions against the bans (design §6): a previous build or a
+	// crash can leave one without the other; notices backfill repairs both.
+	var noEvent, stale int
+	if err := e.Pool.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM accounts a WHERE a.banned_at IS NOT NULL
+			AND NOT EXISTS (SELECT 1 FROM mod_events m WHERE m.account_id = a.id AND m.kind = 'ban' AND m.state = 'active')),
+		(SELECT count(*) FROM mod_events m WHERE m.kind = 'ban' AND m.state = 'active'
+			AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = m.account_id AND a.banned_at IS NOT NULL))`).Scan(&noEvent, &stale); err != nil {
+		return err
+	}
+	if noEvent+stale > 0 {
+		e.printf("decisions: %d banned accounts without a ban decision, %d ban decisions on accounts not banned (run notices backfill)\n", noEvent, stale)
+	} else {
+		e.printf("decisions: every ban has its decision\n")
+	}
 	return nil
 }
 

@@ -421,7 +421,19 @@ func (e *Env) commentReportClose(ctx context.Context, r *commentReport, outcome,
 		}
 	}
 	now := e.Clock.Now()
+	same := false
 	if err := db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR KEY SHARE`, r.Reporter); err != nil {
+			return err
+		}
+		var state string
+		var was *string
+		if err := tx.QueryRow(ctx, `SELECT state, outcome FROM comment_reports WHERE id = $1 FOR UPDATE`, r.ID).Scan(&state, &was); err != nil {
+			return err
+		}
+		if same = state == "closed" && was != nil && *was == outcome; same {
+			return nil
+		}
 		if _, err := tx.Exec(ctx, `UPDATE comment_reports SET state = 'closed', outcome = $2, closed_at = $3 WHERE id = $1`,
 			r.ID, outcome, now); err != nil {
 			return err
@@ -430,6 +442,10 @@ func (e *Env) commentReportClose(ctx context.Context, r *commentReport, outcome,
 		return modevents.ReportOutcome(ctx, tx, r.Reporter, r.ID, r.Created, &host, outcome == "banned", now)
 	}); err != nil {
 		return err
+	}
+	if same {
+		e.printf("closed: %s (already; nothing changed)\n", outcome)
+		return nil
 	}
 	e.printf("closed: %s\n", outcome)
 	return e.logRow(ctx, "reports close "+outcome, nil, &r.ID, nil, text)

@@ -64,6 +64,13 @@ func moveGuarded(ctx context.Context, pool db.Beginner, id ids.ID, fn func(tx pg
 		if err != nil {
 			return err
 		}
+		// The accounts of the comment's open reporters, before any comment
+		// lock (the order Delete Account takes them in): closing their
+		// reports writes their quiet entries under those rows.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id IN (SELECT reporter FROM comment_reports
+			WHERE comment_id = $1 AND state = 'open') ORDER BY id FOR KEY SHARE`, id); err != nil {
+			return err
+		}
 		if author != nil {
 			if err := guard(ctx, tx, *author); err != nil {
 				return err

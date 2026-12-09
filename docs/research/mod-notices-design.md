@@ -818,6 +818,12 @@ Where the build differs from the text above, and why:
   end and turn a hold an old build removed into a removal; report holds count from the
   decision's own time; `appeals reverse` needs a waiting appeal and `unban` checks it before the
   `banned/` object goes; `reports close` with the same outcome changes nothing.
+- After round 2: a decision's last revision is kept in `mod_targets` when its row goes (a
+  trigger), so revisions never restart after retention or a backfill; repaired reversals queue
+  the push and email an ordinary one would; operator moves lock the open reporters' account rows
+  before any comment row (Delete Account's order); `reports close` rechecks under the report's
+  lock; `status` lists bans without decisions and decisions without bans; one 10-second limit
+  covers all of an account's devices; only a revision's first acknowledgment moves `seen_at`.
 
 ## 16. Sources
 

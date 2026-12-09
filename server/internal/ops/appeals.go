@@ -145,8 +145,11 @@ func (e *Env) appealsList(ctx context.Context) error {
 	out := []appealRow{}
 	for _, ap := range list {
 		ev, err := modevents.Get(ctx, e.Pool, ap.Event)
-		if err != nil || ev == nil {
+		if err != nil {
 			return err
+		}
+		if ev == nil {
+			continue // deleted with its account since the list was read
 		}
 		out = append(out, e.appealRowOf(ctx, ev, ap, now))
 	}

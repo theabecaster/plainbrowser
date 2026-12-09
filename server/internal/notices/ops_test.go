@@ -299,3 +299,41 @@ func TestReportCloseRepeat(t *testing.T) {
 		t.Fatal("a repeated close changed something")
 	}
 }
+
+// Revisions outlive retention: a decision deleted by the retention job (or
+// a backfill after a deploy) leaves its last revision, so a new decision on
+// the same account starts past it and an old --rev never matches. status
+// names a ban without its decision.
+func TestRevisionsOutliveRetention(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	e.mustOps("unban", "@ana", "--rev", "1")
+	e.exec(`DELETE FROM mod_events WHERE account_id = $1`, ana.id) // as retention does
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "y")
+	if ev := e.banEvent(ana); ev.Rev != 3 {
+		t.Fatalf("a new ban after retention starts at rev %d", ev.Rev)
+	}
+	e.refused("revision 3, not 1", "unban", "@ana", "--rev", "1")
+	// A ban an old build made: status says so; the backfill's decision
+	// starts past the kept revision too, and its repair is announced.
+	e.exec(`DELETE FROM mod_events WHERE account_id = $1`, ana.id)
+	if out := e.mustOps("status"); !strings.Contains(out, "1 banned accounts without a ban decision") {
+		t.Fatalf("status: %s", out)
+	}
+	e.mustOps("notices", "backfill")
+	if ev := e.banEvent(ana); ev.Rev != 4 || ev.ToastRev != 0 {
+		t.Fatalf("backfilled ban: %+v", ev)
+	}
+	if out := e.mustOps("status"); !strings.Contains(out, "every ban has its decision") {
+		t.Fatalf("status: %s", out)
+	}
+	// An old build lifts it: the repair reverses the decision and tells the
+	// person as an unban does (push and email queued).
+	e.exec(`UPDATE accounts SET banned_at = NULL, ban_rule = NULL WHERE id = $1`, ana.id)
+	e.mustOps("notices", "backfill")
+	ev := e.banEvent(ana)
+	if ev.State != "reversed" || e.outbox(ev.ID) != "push5pending,email5pending" {
+		t.Fatalf("repaired unban: %+v %s", ev, e.outbox(ev.ID))
+	}
+}

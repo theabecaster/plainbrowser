@@ -50,6 +50,26 @@ CREATE UNIQUE INDEX mod_events_report ON mod_events (report_id) WHERE kind = 're
 CREATE INDEX mod_events_account ON mod_events (account_id, changed_at);
 CREATE INDEX mod_events_comment ON mod_events (comment_id) WHERE comment_id IS NOT NULL;
 
+-- The last revision a target's decisions reached ('c:<comment id>' or
+-- 'b:<account id>'), kept when a decision row goes, so a new decision's
+-- revisions always start past every earlier one and a command retried with
+-- an old --rev never matches it. Rows of targets that no longer exist go
+-- in the retention job.
+CREATE TABLE mod_targets (
+    target text PRIMARY KEY,
+    rev    integer NOT NULL
+);
+CREATE FUNCTION mod_events_keep_rev() RETURNS trigger AS $$
+BEGIN
+    IF OLD.kind IN ('comment', 'ban') THEN
+        INSERT INTO mod_targets (target, rev)
+        VALUES (CASE WHEN OLD.kind = 'comment' THEN 'c:' || OLD.comment_id ELSE 'b:' || OLD.account_id END, OLD.rev)
+        ON CONFLICT (target) DO UPDATE SET rev = greatest(mod_targets.rev, EXCLUDED.rev);
+    END IF;
+    RETURN OLD;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER mod_events_keep_rev BEFORE DELETE ON mod_events FOR EACH ROW EXECUTE FUNCTION mod_events_keep_rev();
+
 -- One appeal per decision: a hold and the removal after it are two.
 CREATE TABLE mod_appeals (
     event_id    uuid NOT NULL REFERENCES mod_events (id) ON DELETE CASCADE,

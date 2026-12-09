@@ -197,11 +197,13 @@ func (s *Service) push(ctx context.Context, tx pgx.Tx, account ids.ID, now time.
 	payload, _ := json.Marshal(map[string]any{"aps": map[string]any{"alert": map[string]any{"body": PushBody}}})
 	var tokensGone []gone
 	delivered, retry := false, false
+	// One 10-second limit for all the account's devices: the decision's
+	// lock is held while they go.
+	sctx, cancel := context.WithTimeout(ctx, sendTimeout)
+	defer cancel()
 	for _, d := range devs {
-		sctx, cancel := context.WithTimeout(ctx, sendTimeout)
 		res, err := s.Push.Send(sctx, apns.Environment(d.env), apns.Notification{Token: d.token, Topic: s.Topic, PushType: "alert",
 			Priority: 10, CollapseID: collapseAccount, Expiration: now.Add(24 * time.Hour), Payload: payload})
-		cancel()
 		switch {
 		case err != nil:
 			retry = true

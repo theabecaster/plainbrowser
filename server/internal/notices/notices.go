@@ -415,10 +415,14 @@ func (s *Service) HandleSeen(w http.ResponseWriter, r *http.Request) error {
 			if want[ev.ID] != ev.Rev {
 				continue
 			}
+			firstAck := ev.SeenRev < ev.Rev
 			ev.SeenRev = max(ev.SeenRev, ev.Rev)
 			if ev.ShownAt == nil && ev.State == modevents.StateActive && ev.Kind != modevents.KindReport && !ev.Silent {
 				until := now.Add(modevents.AppealWindow)
 				ev.ShownAt, ev.AppealUntil = &now, &until
+			}
+			if !firstAck {
+				continue // already acknowledged: nothing changes, the pages keep their order
 			}
 			if _, err := tx.Exec(ctx, `UPDATE mod_events SET seen_rev = $2, shown_at = $3, appeal_until = $4, seen_at = $5 WHERE id = $1`,
 				ev.ID, ev.SeenRev, ev.ShownAt, ev.AppealUntil, now); err != nil {

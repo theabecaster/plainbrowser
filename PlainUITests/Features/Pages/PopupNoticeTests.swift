@@ -29,6 +29,16 @@ final class PopupNoticeTests: XCTestCase {
         site.tap()
     }
 
+    /// Scrolls Site Settings to `row`: at the largest text sizes its last rows are below the
+    /// menu's fold, as the system draws it.
+    private func reveal(_ row: XCUIElement, in app: XCUIApplication) -> Bool {
+        for _ in 0..<4 {
+            if row.waitFor(timeout: 1), row.isHittable { return true }
+            app.buttons["menu.desktopSite"].swipeUp()
+        }
+        return row.exists && row.isHittable
+    }
+
     /// The notice arrives once the page tried, never moves the page, and goes by itself; Open
     /// opens the pop-up as a tab whose Back returns to the page.
     func testAPopupHeldBackSaysSoAndOpenOpensIt() throws {
@@ -70,7 +80,7 @@ final class PopupNoticeTests: XCTestCase {
 
         openSiteSettings(app)
         let popups = app.buttons["menu.popups"]
-        XCTAssertTrue(popups.waitFor(timeout: 2), "the site tried: Pop-ups is in Site Settings")
+        XCTAssertTrue(reveal(popups, in: app), "the site tried: Pop-ups is in Site Settings")
         XCTAssertTrue(popups.label.hasPrefix("Pop-ups"), popups.label)
         XCTAssertFalse(popups.isSelected, "blocked")
         attachEveryScreen("p3-site-settings")
@@ -85,7 +95,7 @@ final class PopupNoticeTests: XCTestCase {
         app.waitForPage("Popper Page")
 
         openSiteSettings(app)
-        XCTAssertTrue(app.buttons["menu.popups"].waitFor(timeout: 2))
+        XCTAssertTrue(reveal(app.buttons["menu.popups"], in: app))
         XCTAssertTrue(app.buttons["menu.popups"].isSelected, "allowed, remembered for the site")
         attachEveryScreen("p4-allowed")
         app.tapOutsideOverlay()

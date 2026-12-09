@@ -58,6 +58,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   and videos (from Photos, Safari, a screenshot's Copy; several at once): they wait in the
   tray as picked ones do, and words pasted beside them go into the field. ⌘V and, on an iPad, a
   drop do the same. docs/decisions.md, "Messages: pasting photos into the composer".
+
+- **The share extension is bulky; sending should come first (owner, 2026-12-09):** "the share
+  extension UI can be made more elegant; the buttons are huge right now and the share in Plain
+  Messages should be the top priority". Built on branch `share-sheet-design`, pushed, not merged.
+  "Plain" in another app's share sheet is now a paper card at the screen's foot over the dimmed
+  app, as tall as what it holds: the link as one compact line, the people filling the card (56 pt
+  faces, four to a phone's row), search only past three rows of them; Read Later and Add to
+  Favorites are two quiet capsules at the card's foot, and that place becomes the note with Send
+  inside it once someone is picked. Outcomes show in place by symbol and motion. Every feature
+  kept. docs/decisions.md, "Share sheet: a card sized to its content".
 - **A group should show who has read a message, the way Instagram does (2026-12-09):** built on
   branch `group-seen`, for the next TestFlight once merged. Each member's face stands under the
   last message they read and glides down as they read on; four faces, then "+N"; tap them for

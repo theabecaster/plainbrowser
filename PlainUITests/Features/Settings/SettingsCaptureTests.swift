@@ -79,9 +79,10 @@ final class SettingsCaptureTests: XCTestCase {
     }
 
     private func openSettings(_ app: XCUIApplication) -> XCUIElement {
-        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 10))
-        if app.textFields["searchField"].hasKeyboardFocus { app.closeSearchSheet() }
-        XCTAssertTrue(app.buttons["more"].waitFor(timeout: 3))
+        // A launch with the Passport up lands on the start screen without the search sheet.
+        let field = app.textFields["searchField"]
+        if field.waitFor(timeout: 3), field.hasKeyboardFocus { app.closeSearchSheet() }
+        XCTAssertTrue(app.buttons["more"].waitFor(timeout: 10))
         app.buttons["more"].tap()
         XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
         app.buttons["menu.settings"].tap()

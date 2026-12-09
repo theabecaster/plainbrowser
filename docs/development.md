@@ -60,7 +60,7 @@ per lane at a time, build and tests batched into one job. `scripts/check.sh` use
 The repo never names a machine. The test Macs are aliases in the gitignored `scripts/local.env`:
 `PLAIN_BUILD_HOSTS="mac1=<ssh host> mac2=<ssh host>"`, in the order jobs prefer them (mac1 is the
 default and the Device Hub host). Lanes and docs say `mac1` and `mac2` (test Mac 1 and 2); a test
-Mac's ssh host name works too. Logs and the queue's messages show the alias. When a worktree's
+Mac's ssh host name works too. Logs and the queue's messages show the alias (`remote` for an ssh host it does not list). When a worktree's
 `local.env` has no `PLAIN_BUILD_HOSTS`, the main checkout's is used. Below, `<mac1>` stands for
 test Mac 1's ssh host name (for plain `ssh` and `rsync`). Set `PLAIN_TEST_HOST` to an alias in
 `scripts/local.env` or the environment, and `scripts/matrix.sh` runs there and brings the results
@@ -77,8 +77,8 @@ scripts/matrix.sh --quick --local                   # on this Mac, outside the s
 Every job, from an agent or a script, goes through one queue: `scripts/lib/plain-remote.zsh`,
 installed as `~/.claude/scripts/plain-remote.zsh` (the path sessions call) by
 `scripts/install-plain-remote.sh`, which checks the syntax and replaces the file atomically (jobs
-already running keep their copy). `scripts/lib/remote.zsh` (`matrix.sh --host`) and
-`scripts/perf-ab.sh` call the repo copy, so the slot protocol lives in one file.
+already running keep their copy). `scripts/lib/remote.zsh` (`matrix.sh --host`),
+`scripts/perf-ab.sh` and `scripts/check.sh` call the repo copy, so the slot protocol lives in one file.
 
 ```sh
 ~/.claude/scripts/plain-remote.zsh mac1 <lane> 'scripts/build.sh && cd Packages/PlainKit && swift test --filter X'

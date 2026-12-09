@@ -95,7 +95,7 @@ for framework in $lazy_frameworks; do
 done
 (( lint )) && { print "check lint: ok"; exit 0; }
 
-# host: the test Mac's alias, for what this prints; ssh_host: what ssh, rsync and the queue get.
+# host: the test Mac's alias, for what this prints and the queue; ssh_host: what rsync gets.
 if [[ -z $host ]]; then hosts=$(build_hosts) || exit 2; host=${${(f)hosts}[1]%% *}; fi
 resolved=$(build_host $host) || { print -u2 "check.sh: --host is a test Mac (never this Mac)"; exit 2; }
 host=${resolved%% *} ssh_host=${resolved#* }
@@ -143,14 +143,15 @@ if [[ $(jq '.runs | length' <<<$plan) == 0 ]]; then
 fi
 (( tier == 3 )) && print "check: tier 3 takes hours; it holds one job slot on $host until it ends"
 
-queue=~/.claude/scripts/plain-remote.zsh
-[[ -x $queue ]] || { print -u2 "check.sh: the job queue $queue is missing (docs/testing.md)"; exit 2; }
+# The repo copy of the queue (the installed ~/.claude/scripts/plain-remote.zsh is a copy of it;
+# both take the same slot locks), so its messages name the alias even before it is installed.
+queue=(zsh $ROOT/scripts/lib/plain-remote.zsh)
 start=$SECONDS
 rc=0
 joblog=$(mktemp -t plain-check)
 trap 'rm -f $joblog' EXIT
 # The queue's status, not tee's (and not that of a `|| true`, which would reset pipestatus).
-$queue $ssh_host $lane "$cmd" 2>&1 | tee $joblog && rc=0 || rc=${pipestatus[1]}
+$queue $host $lane "$cmd" 2>&1 | tee $joblog && rc=0 || rc=${pipestatus[1]}
 lane_tree=$(sed -n 's/^plain-check tree //p' $joblog | head -1)
 took=$(( SECONDS - start ))
 

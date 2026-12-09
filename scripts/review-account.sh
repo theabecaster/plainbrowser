@@ -86,7 +86,12 @@ bot-keychain)
   host=${2:-}; [ -n "$host" ] || die "usage: bot-keychain <host>"
   have $TEAM || die "run generate first"
   # A test Mac's alias (PLAIN_BUILD_HOSTS in scripts/local.env) becomes its ssh host.
-  ssh_host=$( (cd "${0:A:h:h}" && zsh scripts/lib/plain-remote.zsh --resolve "$host") 2>/dev/null) && ssh_host=${ssh_host#* } || ssh_host=$host
+  # Messages name the alias, never the machine.
+  if r=$( (cd "${0:A:h:h}" && zsh scripts/lib/plain-remote.zsh --resolve "$host") 2>/dev/null); then
+    ssh_host=${r#* } host=${r%% *}
+  else
+    ssh_host=$host
+  fi
   print -r -- "add-generic-password -U -s $TEAM -a $(account_of $TEAM) -w $(code_of $TEAM)" |
     ssh "$ssh_host" /usr/bin/security -i >/dev/null || die "could not write $host's Keychain (is the user logged in?)"
   ssh "$ssh_host" /usr/bin/security find-generic-password -s $TEAM >/dev/null || die "$host does not show $TEAM"

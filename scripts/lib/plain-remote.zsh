@@ -106,26 +106,38 @@ wait_limit=${PLAIN_REMOTE_WAIT:-0} try_once=${PLAIN_REMOTE_TRY:-0}
 [[ $slots == (1|2) && $wait_limit == <-> ]] || { echo "plain-remote: PLAIN_REMOTE_SLOTS is 1 or 2, PLAIN_REMOTE_WAIT seconds" >&2; exit 2; }
 if (( sync )) && [[ -z $src ]]; then echo "plain-remote: run it inside a git worktree" >&2; exit 2; fi
 
-# hosts: the ssh hosts this job may use, in order; label: what logs and messages call each one.
-# fold runs on this Mac's slot or the first test Mac (the one that can script Device Hub).
+# hosts: the ssh hosts this job may use, in order; label: what logs and messages call each one
+# (the alias; "remote" for an ssh host PLAIN_BUILD_HOSTS does not list, never its name).
+# shown: what messages call the <host> argument. fold runs on this Mac's slot or mac1 (the test
+# Mac that can script Device Hub; the first one when no alias is mac1).
 typeset -A label
 hosts=()
 [[ $host == fold ]] && host=auto:fold
 if [[ $host == auto:* ]]; then
-  (( ${#build_alias} )) || { echo $no_hosts >&2; exit 2; }
   pref=${host#auto:}
-  if [[ $pref == fold ]]; then i=1; else i=$(build_index "$pref"); fi
-  (( i )) || { echo "plain-remote: $pref is not a test Mac (${build_alias[*]})" >&2; exit 2; }
-  hosts=(${build_ssh[i]})
-  [[ $pref == fold ]] || for h in $build_ssh; do (( ${hosts[(Ie)$h]} )) || hosts+=($h); done
+  if (( ! ${#build_alias} )); then
+    # No PLAIN_BUILD_HOSTS anywhere yet: auto:<ssh host> tries that host only; fold can't be found.
+    [[ $pref == fold ]] && { echo $no_hosts >&2; exit 2; }
+    hosts=($pref)
+  else
+    if [[ $pref == fold ]]; then i=${build_alias[(Ie)mac1]}; (( i )) || i=1; else i=$(build_index "$pref"); fi
+    (( i )) || { echo "plain-remote: that host is not a test Mac (${build_alias[*]})" >&2; exit 2; }
+    hosts=(${build_ssh[i]})
+    [[ $pref == fold ]] || for h in $build_ssh; do (( ${hosts[(Ie)$h]} )) || hosts+=($h); done
+  fi
 elif [[ $host != (local|device|duo) ]]; then
   i=$(build_index "$host")
   if (( i )); then hosts=(${build_ssh[i]})
-  elif (( ${#build_alias} )); then echo "plain-remote: $host is not a test Mac (${build_alias[*]}), local, device, duo, fold or auto:<test Mac>" >&2; exit 2
+  elif (( ${#build_alias} )); then echo "plain-remote: that host is not a test Mac (${build_alias[*]}), local, device, duo, fold or auto:<test Mac>" >&2; exit 2
   else hosts=($host)  # no PLAIN_BUILD_HOSTS yet: an ssh host name, as before
   fi
 fi
-for h in $hosts; do i=$(build_index "$h"); label[$h]=${${build_alias[i]:-}:-$h}; done
+for h in $hosts; do i=$(build_index "$h"); label[$h]=${${build_alias[i]:-}:-remote}; done
+case $host in
+  local|device|duo) shown=$host ;;
+  auto:*) shown=auto:${label[${hosts[1]}]} ;;
+  *) shown=${label[${hosts[1]}]} ;;
+esac
 if (( slots == 2 )) && [[ $host == (local|device|duo|auto:*) ]]; then
   echo "plain-remote: PLAIN_REMOTE_SLOTS=2 needs one test Mac" >&2; exit 2
 fi
@@ -203,7 +215,7 @@ gone() { orphaned && { echo "plain-remote: parent gone; not running" >&2; exit 1
 # Called once per polling round: stop after PLAIN_REMOTE_TRY's one round or PLAIN_REMOTE_WAIT.
 give_up() {
   if (( try_once )) || (( wait_limit && EPOCHSECONDS - queued >= wait_limit )); then
-    echo "plain-remote: no free slot$( (( slots == 2 )) && echo s) on $host after $(( EPOCHSECONDS - queued ))s; not run" >&2
+    echo "plain-remote: no free slot$( (( slots == 2 )) && echo s) on $shown after $(( EPOCHSECONDS - queued ))s; not run" >&2
     exit 75
   fi
 }

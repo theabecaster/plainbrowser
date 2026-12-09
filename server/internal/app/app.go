@@ -33,6 +33,7 @@ import (
 	"plainbrowser.com/server/internal/mail"
 	"plainbrowser.com/server/internal/nearby"
 	"plainbrowser.com/server/internal/ratelimit"
+	"plainbrowser.com/server/internal/reportalerts"
 	"plainbrowser.com/server/internal/web"
 	"plainbrowser.com/server/internal/webauthn"
 )
@@ -527,6 +528,26 @@ func (a *App) buildAuth() error {
 	}})
 	a.Jobs.Add(jobs.Job{Name: "report_reminder", Interval: time.Hour, Run: a.Devs.RemindReports})
 	a.Jobs.Add(jobs.Job{Name: "expire_reports", Interval: 24 * time.Hour, Run: a.Devs.ExpireReports})
+	// Report alerts and the automatic hold (moderation §6.1a, §5.5).
+	rules := cfg.ReportAlerts
+	if rules == (config.ReportAlerts{}) {
+		rules = config.DefaultReportAlerts()
+	}
+	alerts := &reportalerts.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Mail: deps.Mail, Rules: rules}
+	switch _, off := deps.Mail.(mail.Off); {
+	case cfg.ReportAlertEmail == "":
+		deps.Log.Info("report alerts: no email (PLAIN_REPORT_ALERT_EMAIL is not set); see plain-server reports summary")
+	case off:
+		deps.Log.Warn("report alerts: no email (mail is off, PLAIN_MAIL)")
+	default:
+		alerts.To = cfg.ReportAlertEmail
+		deps.Log.Info("report alerts: email on")
+	}
+	a.Cmts.Hold = alerts.HoldRule()
+	wake := func() { a.Jobs.Wake("report_alerts") }
+	a.Cmts.ReportStored, a.Devs.ReportStored, a.AIRep.ReportStored = wake, wake, wake
+	a.Jobs.Add(jobs.Job{Name: "report_alerts", Interval: time.Minute, Run: alerts.Alert})
+	a.Jobs.Add(jobs.Job{Name: "report_digest", Interval: time.Hour, Run: alerts.Digest})
 	a.Jobs.Add(jobs.Job{Name: "expire_limits", Interval: time.Hour, Run: func(ctx context.Context) error {
 		if err := a.Devs.ExpireTyping(ctx); err != nil {
 			return err

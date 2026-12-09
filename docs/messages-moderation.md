@@ -70,8 +70,12 @@ Report categories. The reporter picks one; the number is the manifest's `categor
 
 Any other value is refused `400 malformed`. The category only sorts the owner's list (6.2).
 
-Site Comments adds one rule to the terms, for public comments only: "10. **Others' work.** No
-copying long passages of articles or other people's work." Its report category is 5.
+Site Comments adds two rules to the terms, for public comments only: "10. **Others' work.** No
+copying long passages of articles or other people's work." and "11. **Explicit content in
+public.** No sexual content, nudity or graphic violence." (`docs/terms.md`). Their report
+categories are 5 and 3. `comments remove --rule` and `ban --rule` take 1 to 11; a ban that rests
+on a Messages report (`--report`) takes 1 to 9 only, since 10 and 11 are Site Comments rules
+(2026-12-09). The app's ban notice names rules 1 to 9 and says "Plain's rules" for 10 and 11.
 
 ## 4. Limits on the server
 
@@ -198,6 +202,26 @@ The server does not verify items at receipt and tells the reported accounts noth
 unverified report costs at most 2 MiB; 10 a day per account and `max_accounts` bound the total
 (section 13).
 
+### 5.5 The automatic hold (Site Comments, 2026-12-09)
+
+A report never hides anything alone. Several do: once 3 counted accounts have an open report of
+a visible comment, the server holds it (`held`: hidden from everyone, its sub-thread too,
+reversible), writes `comments auto-hold` with the comment id and the count to `ops_log`, and the
+next alert says "held automatically". A person then restores it (`comments restore`, which closes
+its reports with `no_action`) or removes it. Nothing else is automatic: no ban, no removal.
+
+- A reporter counts when its account is active, not banned, at least 7 days old when it
+  reported (the age Site Comments already treats as new), and not blocked by the comment's
+  author. One report per account per comment (the table's unique key), so K is K people.
+- Only open reports count: after a restore, the same reporters cannot hold it again; it takes K
+  new ones.
+- At most 20 automatic holds a UTC day; past that, reports only alert.
+- The hold runs right after the report commits; the alert job's sweep (every minute) holds any
+  the request missed. K is `PLAIN_AUTO_HOLD_REPORTERS` (default 3; 0 turns the hold off; 1 is
+  refused).
+- Messages and AI summary reports have no automatic hold: messages are private and
+  end-to-end encrypted, and a summary is on the reporter's phone only.
+
 ## 6. The owner's review, by hand
 
 ### 6.1 How the owner learns of a report
@@ -212,8 +236,36 @@ unverified report costs at most 2 MiB; 10 a day per account and `max_accounts` b
 - If a report is still `open` 20 hours after receipt, one more push: "Report waiting". Then
   none for that report. The hourly `report_reminder` job (operations 5.4) sends it and sets the
   report's `reminded_at` in the same transaction that claims it, so it is sent at most once.
-- A push can fail. The owner runs `plain-server reports list` every day; that routine, not the
-  push, is what the response target of section 10 rests on.
+- A push can fail. The owner runs `plain-server reports summary` (or the moderation terminal
+  app, `docs/moderation-cli.md`) every day; that routine, not the push or the email, is what the
+  response target of section 10 rests on.
+
+### 6.1a Email alerts and the daily digest (2026-12-09)
+
+Optional: only when `PLAIN_REPORT_ALERT_EMAIL` is set. Unset, nothing is mailed and the start
+logs one line saying so. Code: `server/internal/reportalerts`; values: `config.DefaultReportAlerts`.
+
+- **Alert.** The `report_alerts` job runs every minute and is woken after each stored report
+  (Messages, comment and AI summary reports). It mails the open reports no alert has named yet
+  (`alerted_at` NULL): at once after a quiet spell, otherwise 15 minutes after the last alert, so
+  a burst is one mail with a count. At most 8 alert mails a UTC day: with the sign-in budget of
+  90 that keeps the service under Resend's free 100. Past the cap, reports wait for the next
+  day's first alert and the digest.
+- **What an alert holds.** Per report: its id, kind, category, age, and the commands to act.
+  Messages: the reported handles and the item count, never a message or the note ("open with
+  `reports show`"). Comments: the host, the author's handle, the comment's public text as kept at
+  report time, and its state (visible, held, held automatically). AI summary reports: the
+  feature and reason only; the summary, page and search are the reporter's. Never the reporter or
+  the reporter's note. Every value a person wrote is escaped onto one line (6.3's rule), so a
+  comment cannot forge a command line in the mail. Text only, no HTML; the subject holds counts
+  only.
+- **Outage.** A send never runs in a report request, so a mail outage never fails or slows one.
+  A failed send marks nothing and is retried after 1, 2, 4 … up to 30 minutes; meanwhile the job
+  stays failed in `job_runs`, so `/readyz` shows `job` and `plain-server status` shows it.
+- **Digest.** The `report_digest` job (hourly) sends once a UTC day from 14:00 UTC: "N open
+  reports, oldest X hours", every open report's id, kind and age, the held comments, and a
+  `LATE` line first when a report is 20 hours old or more. Nothing when nothing is open or held.
+  A failed digest is tried again the next hour.
 
 ### 6.2 The commands
 
@@ -225,11 +277,13 @@ database (operations 9.5) writes nothing anywhere.
 
 | Command | Does |
 |---|---|
+| `reports summary` | Counts by kind and state, open reports by age (20 to 24 hours and over 24 hours are the late ones), held comments, the alert email's state |
+| `log [--limit n] [--before <id>]` | The moderation log (`ops_log`), newest first |
 | `reports list` | Every report that is `open` or on hold: category 1, then 2, then the rest; oldest first inside each. Columns: id, state, age, category, reporter handle, reported handles, item count, `hold` |
 | `reports show <id>` | The report (6.3) |
 | `reports close <id> --outcome no_action\|banned [--note <text>]` | Sets `state = closed` (rule below the table) |
 | `reports hold <id> on\|off --reason <text>` | Section 9 |
-| `ban <account_id\|@handle> --rule <1-9> (--report <id> \| --reason <text>)` | 7.1 |
+| `ban <account_id\|@handle> --rule <1-11> (--report <id> \| --comment-report <id> \| --reason <text>)` | 7.1. With `--report`, rules 1 to 9 |
 | `unban <account_id>` | 7.6 |
 | `invite mint [--count n]`, `invite hold <@handle>`, `invite release <@handle>` | Section 8; 7.5 |
 | `away <RFC 3339 time>\|off`, `gate off` | 7.4, section 8 |
@@ -243,7 +297,8 @@ comment id or the host, never a comment's text:
 | `reports list`, `reports show\|close\|hold <id>` | Also cover comment reports (`kind` `comment`), listed after the others |
 | `comments show <id>` | The comment, its host, author, reports, and its parent for a reply (6.3's escaping) |
 | `comments hold <id>` | `visible` to `held`: hidden from all, its sub-thread too |
-| `comments remove <id> --rule <1-10>` | To `removed`, for good; closes its reports |
+| `comments held` | Every held comment, who held it (`auto` or `operator`) and its open reports |
+| `comments remove <id> --rule <1-11>` | To `removed`, for good; closes its reports |
 | `comments restore <id>` | `held` to `visible` only; closes its reports with `no_action` |
 | `ban … --comment-report <id>` | 7.1 with a comment report as the evidence: the reported comment's author must be the account |
 | `comments host <host> open\|slow\|off [--reason <text>]` | The per-host switch |
@@ -252,6 +307,9 @@ comment id or the host, never a comment's text:
 
 `reports close --outcome banned` is refused unless at least one of the report's
 `reported_account_ids` is banned. Closing is otherwise free: it records the owner's decision.
+
+The read commands (`reports list|show|summary`, `comments show|held`, `log`) take `--json` for
+the moderation terminal app: the shapes are in `docs/moderation-cli.md`.
 
 ### 6.3 What `reports show` prints
 
@@ -481,7 +539,8 @@ read replaces this procedure before the first public build (section 14).
 | Every report | The owner reads it and closes it, with or without a ban, within 24 hours of receipt (plan) |
 | Appeals | 14 days |
 
-One person keeps this: the push, and `reports list` once a day. While the owner cannot do
+One person keeps this: the push, the email alert and digest when an address is set (6.1a), and
+`reports summary` once a day. While the owner cannot do
 that, the owner sets the away switch first (no new accounts) and tells the alpha group;
 reports then wait for the owner's return, and the 24 hours run from it. That is the honest
 alpha commitment. A second person and a faster class for severe reports are conditions of the
@@ -492,7 +551,7 @@ first public build (section 14).
 | Requirement | How Plain meets it | Phase |
 |---|---|---|
 | A method for filtering objectionable material | Requests (one message until accepted; a link card in it may carry its picture, owner 2026-12-07), the limits of section 4, and from phase 2 Apple's Sensitive Content Analysis for images. Plain does not scan encrypted content; the review notes say so | 1 (requests, limits), 2 (images) |
-| A way to report offensive content with a timely response | In-app Report (section 5); 24 hours (section 10) | 1 |
+| A way to report offensive content with a timely response | In-app Report (section 5); 24 hours (section 10); a push, an optional email alert and digest (6.1a); several reports hold a comment until a person looks (5.5) | 1 |
 | The ability to block abusive users | Block (4.3) | 1 |
 | Published contact information | The support address on `plainbrowser.com/support` (also the App Store Connect support URL), shown on the ban notice | 1 |
 | Terms that do not tolerate objectionable content | Section 3, linked from the Passport screen | 1 |

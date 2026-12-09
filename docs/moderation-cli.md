@@ -212,3 +212,27 @@ status, then refreshes with the commands above.
   with `--report` (a Messages report) the rule is 1 to 9; rules 10 and 11 are Site Comments
   rules (`docs/terms.md`).
 - `unban <account_id>`
+
+## Receiving mail at plainbrowser.com (for `PLAIN_REPORT_ALERT_EMAIL`)
+
+The alert email is optional. The address can be any inbox, including a personal one, with no DNS
+work. For an address at `plainbrowser.com`, the domain's DNS is on Cloudflare (nameservers
+`micah` and `perla.ns.cloudflare.com`), and on 2026-12-09 the apex already has Cloudflare Email
+Routing's records: `MX` `route1`, `route2`, `route3.mx.cloudflare.net` and the `TXT`
+`v=spf1 include:_spf.mx.cloudflare.net ~all`. Resend's sending records are on
+`send.plainbrowser.com` and `resend._domainkey`, so routing does not touch sending. What is
+missing is a rule that delivers an address somewhere. The lead, in the Cloudflare dashboard:
+
+1. `plainbrowser.com`, Email, Email Routing. If it says the records are not set, let it add
+   them (it adds only the three `MX` and the `TXT` above).
+2. Destination addresses: add the inbox that should receive the alerts. Cloudflare mails it a
+   link; open it. An unverified destination receives nothing.
+3. Routing rules, Custom addresses: create `reports@plainbrowser.com`, action "Send to an
+   email", destination the inbox from step 2. Leave the catch-all off (it would forward spam).
+4. Test: from any mailbox, send to `reports@plainbrowser.com`; it arrives in the inbox.
+5. Railway, production, `plain-server`: set `PLAIN_REPORT_ALERT_EMAIL=reports@plainbrowser.com`
+   and redeploy. The start log says "report alerts: email on". The first alert comes with the
+   next report; `plain-server reports summary` shows `alert email on`.
+
+Forwarded alerts pass DMARC on Resend's DKIM signature (`d=plainbrowser.com`); if one lands in
+spam, mark it not spam once.

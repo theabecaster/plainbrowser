@@ -45,13 +45,13 @@ re-checked against the code by a second set of auditors. Section 13 lists what w
 | 1 | Localization | Everyone (40–100 languages) | large | English only. About 866 `String(localized:)` calls, but menus, bar buttons, key commands, the gallery bar, notifications and all of `PlainShare` are hard-coded. No string catalog. One `en.lproj` with a single push key. Also the proper fix for Accept-Language, and it unlocks the RTL layout code and per-app language. |
 | 2 | Share extension saves nothing | Chrome, Firefox, Edge, Brave | medium | `PlainShare` sends a link or text into a Messages chat, inside the sheet. No Add to Reading List, no Add to Favorites, no images or files. Signed out it does nothing useful (section 2). |
 | 3 | Add to Home Screen | Safari, Chrome, Edge, Firefox, DDG | small | The share sheet passes a URL item only (`ShellUI/BrowserViewController.swift:2357-2372`). It needs the tab's `WKWebView` or `SFAddToHomeScreenActivityItem`. |
-| 4 | Listen to Page | Safari, Edge, Samsung, Opera | medium | Done on branch `listen-to-page` (2026-12-09): the page sheet's row and the pill's glyph (docs/decisions.md, "Listen to Page"). |
-| 5 | Link tracking parameters | Safari, Brave, Firefox, DDG | small | No stripping of `utm_`, `fbclid`, `gclid`; no clean copy. |
+| 4 | Listen to Page | Safari, Edge, Samsung, Opera | medium | Done (2026-12-09): the page sheet's row and the pill's glyph (docs/decisions.md, "Listen to Page"). |
+| 5 | Link tracking parameters | Safari, Brave, Firefox, DDG | small | Done (2026-12-09, web-content-fixes): copied and shared links drop click ids, campaign tags and share ids; links from other apps and typed addresses load without click ids. A page's own links are left as written (docs/decisions.md, "Link tracking parameters"). |
 | 6 | Inline completion in the address field | Safari, Chrome, Firefox, Edge, Brave | medium | Deferred, not rejected (`docs/decisions.md:2093-2095`). |
 | 7 | Default page zoom for all sites | Safari, Chrome Android, Samsung, Edge | small | Per site only; falls back to 100% (`WebEngine/WebViewPool.swift:1280-1300`). |
-| 8 | Calendar, contact and AR files | Safari, Chrome | small each | `.ics`, `.vcf` and `.usdz` land in Downloads and open in Quick Look. No Calendar, Contacts or AR hand-off. Wallet passes are done. |
-| 9 | Phone numbers and addresses are not tappable | Safari | one line | `dataDetectorTypes` is not set (`WebEngine/WebViewPool.swift:366`). |
-| 10 | Image long-press menu | Safari, Chrome | small | Save Image and Copy Image only (`WebEngine/LinkMenuRules.swift:5-9`). No Share, Open Image in New Tab, Look Up, Copy Subject or search by image. |
+| 8 | Calendar, contact and AR files | Safari, Chrome | small each | Done (2026-12-09, web-content-fixes): Add to Calendar, New Contact and AR Quick Look sheets (docs/decisions.md, "Calendar, contact and AR files"). |
+| 9 | Phone numbers and addresses are not tappable | Safari | one line | Done (2026-12-09, web-content-fixes): phone numbers, addresses, dates and flights (docs/decisions.md, "Phone numbers and addresses in pages"). |
+| 10 | Image long-press menu | Safari, Chrome | small | Done where public API allows (2026-12-09, web-content-fixes): a lone picture gets WebKit's menu (Share, Save to Photos, Copy, Copy Subject, Look Up); a linked picture adds Copy Subject and Look Up when found. Open Image in New Tab needs private API (docs/decisions.md, "The image menu"). |
 | 11 | Silent popup blocking | Chrome, Firefox, Edge | medium | No notice and no per-site allow (`WebEngine/WebViewPool.swift:388`, `:1928-1931`). |
 | 12 | Save-password offer | Safari, Chrome, Firefox, Edge | large | Deliberately out (`docs/decisions.md:922-927`, `FixedChoices.swift:400-406`). iOS gives no public way to write a password into the Passwords app for an arbitrary site. It needs Plain's own password store and a credential provider extension. Plain's AutoFill script already sees sent forms. |
 | 13 | Half-built tab features | Safari, Chrome | small each | Pinned tabs: model, ordering and the Close All rule exist (`BrowserCore/TabStore.swift:666`), no Pin action anywhere. Audio: `Tab.isPlayingAudibly` is tracked, no indicator. Recently closed: 25 batches kept, the focus sheet shows 2, no full list. |
@@ -136,7 +136,6 @@ re-checked against the code by a second set of auditors. Section 13 lists what w
 
 **Missing**
 
-- Link tracking parameter stripping and clean copy.
 - Global Privacy Control (`WKWebpagePreferences.globalPrivacyControlEnabled`, iOS 27).
 - Fingerprinting protection.
 - Filter list updates between app releases (lists are bundled).

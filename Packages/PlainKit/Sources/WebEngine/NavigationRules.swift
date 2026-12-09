@@ -144,12 +144,15 @@ nonisolated enum NavigationRules {
     /// and anything else WebKit renders show inline. Subframes download only on an explicit
     /// attachment, so an ad iframe can't drop a file by serving an odd type. A pass downloads so
     /// it goes through the page's own session (cookies, a POST's answer); the download offers it
-    /// to Wallet when it ends (`DownloadCoordinator`), and the page stays where it was.
+    /// to Wallet when it ends (`DownloadCoordinator`), and the page stays where it was. A calendar
+    /// file, contact card or 3D model (`isSystemFile`) does the same for its system sheet, even as
+    /// `text/plain` that WebKit would show as text.
     static func responseDecision(
-        isMainFrame: Bool, canShowMIMEType: Bool, contentDisposition: String?, isWalletPass: Bool = false
+        isMainFrame: Bool, canShowMIMEType: Bool, contentDisposition: String?, isWalletPass: Bool = false,
+        isSystemFile: Bool = false
     ) -> ResponseDecision {
         if isAttachment(contentDisposition: contentDisposition) { return .download }
-        if isMainFrame, isWalletPass { return .download }
+        if isMainFrame, isWalletPass || isSystemFile { return .download }
         if canShowMIMEType { return .allow }
         return isMainFrame ? .download : .cancel
     }
@@ -194,11 +197,23 @@ nonisolated enum NavigationRules {
 
     /// A download file name that is safe to write: no path separators, no leading dots, not empty.
     static func sanitizedFilename(_ name: String) -> String {
-        let cleaned = name
+        // One path component: no folder separator, and no control character (a line break or a
+        // NUL in a name a server sent).
+        let cleaned = String(String.UnicodeScalarView(name.unicodeScalars.map {
+            CharacterSet.controlCharacters.contains($0) ? "_" : $0
+        }))
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: ":", with: "_")
             .trimmingCharacters(in: CharacterSet(charactersIn: ". ").union(.whitespacesAndNewlines))
-        return cleaned.isEmpty ? "download" : String(cleaned.prefix(200))
+        guard !cleaned.isEmpty else { return "download" }
+        // At most 200 bytes, cut between characters: a file name may be 255 bytes, and a kind's
+        // extension may still be added.
+        var short = ""
+        for character in cleaned {
+            guard short.utf8.count + character.utf8.count <= 200 else { break }
+            short.append(character)
+        }
+        return short
     }
 }
 

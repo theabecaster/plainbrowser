@@ -1352,7 +1352,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 })
             }
             actions.append(UIAction(title: MessagesWording.copyLink, image: UIImage(glyph: .copyLink)) { [weak self] _ in
-                UIPasteboard.plain.url = card.url
+                UIPasteboard.plain.url = LinkTracking.cleaned(card.url, for: .sharing)
                 Signposts.signposter.emitEvent(Signposts.messagesCopy)
                 Haptic.success.play(in: self?.view)
             })

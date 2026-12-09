@@ -374,6 +374,8 @@ public final class WebViewPool {
         configuration.mediaTypesRequiringUserActionForPlayback = .audio
         // Pinch zoom works on every page, as in Safari.
         configuration.ignoresViewportScaleLimits = true
+        // Phone numbers, addresses, dates and flights in the text become tappable, as in Safari.
+        configuration.dataDetectorTypes = EngineChoices.dataDetectorTypes
         // Screen Time's website limits: since iOS 26 every WKWebView runs Screen Time's webpage
         // controller itself (usage, and a parent's limit covers the page with the system's
         // blocking view, as in Safari). A second `STWebpageController` of Plain's per web view
@@ -644,6 +646,8 @@ public final class WebViewPool {
         // A preview shows the site as its tab would: without the items hidden there.
         controller.addUserScript(hiddenItemsScript(isPrivate: isPrivate))
         configuration.userContentController = controller
+        // Nothing in a preview can be tapped: finding phone numbers there would be wasted work.
+        configuration.dataDetectorTypes = []
         let webView = WKWebView(frame: .zero, configuration: configuration)
         applyBaseInterfaceStyle(to: webView)
         return (webView, controller)

@@ -121,6 +121,25 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
+    /// The frame strip of fast taps, the motion slowed to 15% so screenshots can follow it:
+    /// three taps (open, turned around, open again), four (ends closed), and Done mid-way.
+    /// On request only: `TEST_RUNNER_PLAIN_CAPTURE=1`.
+    func testCaptureFastTapsStrip() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        // 900 ms at 15% is a tap every 135 ms of the motion's own time.
+        let script = "3@900;4@900;2@900d600"
+        let app = launch(["-PlainMessagesTaps", script, "-PlainAnimationSpeed", "0.15"])
+        let report = app.descendants(matching: .any)["debug.messagesTaps"].firstMatch
+        XCTAssertTrue(report.waitFor(timeout: 30), "the script's report")
+        for run in 1...3 {
+            guard waitUntil(timeout: 40, { report.label == "run \(run)" }) else { continue }
+            for frame in 0..<28 {
+                attachMainScreen(String(format: "taps-run%d-%02d", run, frame))
+            }
+        }
+        app.terminate()
+    }
+
     // MARK: Helpers
 
     /// Waits for the script's end and returns its report.

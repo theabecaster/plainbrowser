@@ -103,8 +103,11 @@ extension BrowserViewController {
         let selected = rules.messagesButtonSelected
         buttonBar.setMessages(selected: selected, unread: unread)
         if let item = barItems[.messages] {
-            let image = UIImage(glyph: selected ? .messagesShown : .messages)
-            if item.image != image { item.image = image }
+            // The system bar's item keeps one image: selected is the system's own look
+            // (`isSelected`). Changing the item's image makes the bar rebuild its button, and the
+            // next tap, if it comes fast, is lost (measured 2026-12-09 on the Duo closed: with the
+            // image swapped, every second tap of a fast run did nothing; `isSelected` and the
+            // badge cost no tap). A symbol transition (`setSymbolImage`) loses it too.
             if item.isSelected != selected { item.isSelected = selected }
             let dot = unread.showsDot && !selected
             if (item.badge != nil) != dot { item.badge = dot ? .indicator() : nil }

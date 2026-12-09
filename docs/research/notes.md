@@ -352,5 +352,12 @@ Why the bar's Messages button could disagree with the screen, and what makes tha
   the identity "the value of this property is undefined"; set under a translation it moves the
   center the other way, so the return to the identity left the view one screen up. Bounds and
   center are the properties to set under a transform.
+- **A system bar item's image and the next tap (measured 2026-12-09, iPhone Duo simulator, iOS
+  27.2, closed: the vertical bar).** `tap(withNumberOfTaps:)` on the Messages item, the action
+  toggling Messages and the face applied in the same turn. With `item.image` swapped (outline,
+  filled): 2 taps end open, 3 closed, so the second tap never reached the action. With only
+  `isSelected` changed, or only `badge`: 2 end closed, 3 open, every tap arrives. With
+  `setSymbolImage(_:contentTransition: .replace)`: lost again. Plain's own `UIButton` in the top
+  bar (iPad) gets every tap whatever its configuration's image does.
 - **Not verified:** the exact iOS version of `updateProperties()` from a primary page (the
   observation page names it beside iOS 26); what objc.io wrote on this.

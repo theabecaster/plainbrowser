@@ -14323,6 +14323,14 @@ thing", and "research how to do this properly and fix it properly"
   - **No completion writes state or draws a face.** `setSidePane` no longer sets the button
     after the fact; the divider's close and the edge swipe's slide back are covered by the same
     newest-run rule.
+- **The Duo's vertical bar keeps one glyph.** With the state right, real double taps on the
+  Duo's outer screen still ended open: every second tap of a fast run did nothing. Measured by
+  leaving out one change at a time: the system bar rebuilds an item's button when its `image`
+  changes and the next fast tap is lost; `isSelected` and the badge cost no tap;
+  `setSymbolImage` loses it too. So the system bar's Messages item keeps the outline glyph and
+  shows selected with the system's own look. Plain's own bars (the phone bar, the top bar) draw
+  their button themselves and keep the filled glyph in the accent. Cost: on the Duo closed the
+  selected glyph is the outline, not the filled one.
 - **Why not `present`/`dismiss`, an animator or a library.** None of these surfaces was a
   presented controller, so no call was being dropped; they are views Plain owns. Apps that use
   `present` drop or queue a tap mid-way (DuckDuckGo, Signal, Firefox: notes); none turns the

@@ -20,6 +20,8 @@ import UIKit
 //   shown:  Messages' view is on screen (not hidden, opaque, inside the window, at rest).
 //   page:   a touch on the page reaches the page.
 //   mid:    `ok` unless, at any frame of the run, the button's face and the state differed.
+//   frames: the run's frames on the main thread, how many came later than one and a half frame
+//           times, and the longest wait in ms (the toggle's hitches, as the simulator shows them).
 extension BrowserViewController {
     public func debugMessagesTaps(_ script: String?) {
         guard let script, !script.isEmpty else { return }
@@ -70,7 +72,8 @@ extension BrowserViewController {
                 report.accessibilityLabel = "rest"
                 lines.append(
                     "\(run.name) want=\(want ? 1 : 0) button=\(debugMessagesButtonSelected ? 1 : 0) owner=\(isMessagesOpen ? 1 : 0) "
-                        + "shown=\(debugMessagesShown ? 1 : 0) page=\(debugPageTakesTouches ? 1 : 0) mid=\(mid) view=\(debugMessagesViewState)"
+                        + "shown=\(debugMessagesShown ? 1 : 0) page=\(debugPageTakesTouches ? 1 : 0) mid=\(mid) "
+                        + "frames=\(watch.frames),late\(watch.late),worst\(Int((watch.worst * 1000).rounded())) view=\(debugMessagesViewState)"
                 )
                 report.accessibilityValue = lines.joined(separator: "\n")
                 if isMessagesOpen || debugMessagesShown {
@@ -145,6 +148,10 @@ extension BrowserViewController {
 private final class DebugFrameWatch: NSObject {
     private var link: CADisplayLink?
     private let each: () -> Void
+    private var last: CFTimeInterval = 0
+    private(set) var frames = 0
+    private(set) var late = 0
+    private(set) var worst: CFTimeInterval = 0
 
     init(each: @escaping () -> Void) {
         self.each = each
@@ -154,7 +161,16 @@ private final class DebugFrameWatch: NSObject {
         self.link = link
     }
 
-    @objc private func tick() { each() }
+    @objc private func tick(_ link: CADisplayLink) {
+        if last > 0 {
+            let waited = link.timestamp - last
+            frames += 1
+            if waited > link.duration * 1.5 { late += 1 }
+            worst = max(worst, waited)
+        }
+        last = link.timestamp
+        each()
+    }
 
     func stop() {
         link?.invalidate()

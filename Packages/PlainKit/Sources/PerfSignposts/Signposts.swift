@@ -572,6 +572,9 @@ public enum Signposts {
     /// Event: the system's sheet shown for a file a page sent (Add to Calendar, New Contact, AR
     /// Quick Look); the message is the kind.
     public static let systemFileShow: StaticString = "systemFile.show"
+    /// Event: tracking parameters removed from a link; the message is where ("copy", "share",
+    /// "open": a link from another app or the address field).
+    public static let linkTrackingRemoved: StaticString = "linkTracking.removed"
     /// Event: a tab's web content process terminated.
     public static let tabCrash: StaticString = "tab.crash"
     /// Event: a page's passkey request failed because Plain can't use passkeys yet (no

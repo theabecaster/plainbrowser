@@ -229,6 +229,26 @@ struct CompletenessTests {
         #expect(titles(link.menu(suggested: found) { _ in }) == [["Copy Link"]])
     }
 
+    /// Copy Link and Share leave out the link's tracking parameters; the rest of it stays.
+    @Test func copiedAndSharedLinksLeaveOutTrackingParameters() async throws {
+        let harness = try await Harness(route: M4Pages.route)
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/linked")
+        let pasteboard = UIPasteboard.withUniqueName()
+        defer { UIPasteboard.remove(withName: pasteboard.name) }
+        harness.pool.pasteboard = pasteboard
+        let tracked = URL(string: "https://shop.example/item?id=4&utm_source=mail&fbclid=IwAR0")!
+        let element = LinkElement(linkURL: tracked, imageURL: nil)
+
+        harness.pool.perform(.copyLink, on: element, in: tab)
+        #expect(pasteboard.url == URL(string: "https://shop.example/item?id=4"))
+        harness.pool.perform(.share, on: element, in: tab)
+        #expect(harness.host.sharedLinks == [URL(string: "https://shop.example/item?id=4")!])
+        // Open in a new tab goes where the link goes, as it was.
+        harness.pool.perform(.openInNewTab, on: element, in: tab)
+        #expect(harness.host.openedLinks.map(\.url) == [tracked])
+    }
+
     @Test func previewLoadsTheLinkInItsOwnWebView() async throws {
         let rules = RecordingRules()
         let harness = try await Harness(contentRules: rules, route: M4Pages.route)

@@ -42,7 +42,10 @@ extension BrowserViewController {
     /// load's redirect hops are offered to apps until the page commits (a tracker link that ends
     /// in an app), and the tab closes when one takes it.
     @discardableResult
-    func showArrival(_ url: URL, offersRedirects: Bool) -> Tab {
+    func showArrival(_ link: URL, offersRedirects: Bool) -> Tab {
+        // Without its click identifiers (`LinkTracking`), as Safari loads a link from Mail or
+        // Messages. An app that claims the link got it as it was sent, before this.
+        let url = LinkTracking.cleanedNoting(link, for: .navigation, at: "open")
         let tab = arrivalTab()
         if offersRedirects {
             tab.loadFromOutside(url, closesTabOnHandoff: true)

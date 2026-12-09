@@ -999,7 +999,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         // An address the person typed: corrected if its site can't be found. A search is not.
         let typed: String? = if case .url = input { text.trimmingCharacters(in: .whitespacesAndNewlines) } else { nil }
-        load(url, kind: .typed, typed: typed)
+        // A pasted or typed address loads without its click identifiers (`LinkTracking`); a
+        // search is the engine's own address and stays as it is.
+        let destination = typed == nil ? url : LinkTracking.cleanedNoting(url, for: .navigation, at: "open")
+        load(destination, kind: .typed, typed: typed)
         signposter.endInterval(Signposts.addressSubmit, state, "loaded")
         return false
     }
@@ -2360,7 +2363,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         Signposts.signposter.emitEvent(Signposts.share)
         // The page's title heads the sheet, as in Safari; a failed page has only the address tried.
         let title = currentTab.flatMap { $0.loadError == nil && !$0.title.isEmpty ? $0.title : nil }
-        let item = PageShareItem(url: url, title: title)
+        // Without its tracking parameters (`LinkTracking`).
+        let item = PageShareItem(url: LinkTracking.cleanedNoting(url, for: .sharing, at: "share"), title: title)
         // Print and Save as PDF live here, where Safari and Chrome keep them (state rules §4).
         let sheet = UIActivityViewController(activityItems: [item], applicationActivities: exportActivities(currentRules()))
         sheet.completionWithItemsHandler = { [weak self, weak sheet] type, completed, _, _ in

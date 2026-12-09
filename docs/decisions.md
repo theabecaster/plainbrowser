@@ -13485,3 +13485,29 @@ what the sheet needs (feature-gap audit, section 3, row 8).
   real model in the simulator (`WebContentTests`). The simulator's Quick Look shows the model's
   file card, not the 3D view; the 3D and AR views are checked on a device.
 - **Signposts:** `systemFile.load` (the frameworks), `systemFile.read`, `systemFile.show`.
+
+## Link tracking parameters (2026-12-09, web-content-fixes)
+
+Owner: strip known tracking parameters from links the person copies or shares; strip them from
+navigations only where it is safe; one list with its source; no setting (feature-gap audit,
+section 3, row 5).
+
+- **One list:** `FixedChoices+LinkTracking.swift`. Click identifiers (`gclid`, `fbclid`,
+  `msclkid` and 30 more, from Brave's query filter, which Firefox's and DuckDuckGo's lists match
+  closely) are tied to the person who clicked. Campaign tags (`utm_*`, Matomo's, Piwik's, Adobe's,
+  Mailchimp's campaign, `_gl`) say where a link came from. Share ids (`si` on YouTube and Spotify,
+  `igsh` on Instagram) name who pressed Share and go only on those sites. `mkt_tok` stays: Marketo's
+  unsubscribe pages need it.
+- **Clean copy and share:** every Copy Link and Share Plain offers (the link menu, the page sheet's
+  Copy Link and Share, the address field's Copy, the tab gallery, Post View, a message card's Copy
+  Link) removes all three kinds. Only those names go: every other parameter keeps its value, order
+  and encoding; an address with nothing to remove is unchanged.
+- **Navigations: click identifiers only, and only loads Plain starts itself:** a link another app
+  opens in Plain (as Safari does for links from Mail and Messages), and an address pasted or typed
+  into the field (a search is never changed). Campaign tags stay in navigations: sites read them
+  for their own counts, and they don't identify anyone.
+- **Not stripped from a page's own links or redirects.** Rewriting a tap inside a page would change
+  the request the site made: a universal link's handoff, a redirect that checks its own address,
+  a sign-in flow's state. So taps, redirects and the search engine's own result links load as the
+  page wrote them. A link the person then copies or shares is still clean.
+- **Signpost:** `linkTracking.removed` (where: copy, share, open), only when something was removed.

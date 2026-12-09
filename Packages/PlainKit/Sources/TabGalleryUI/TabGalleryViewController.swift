@@ -1188,7 +1188,9 @@ public final class TabGalleryViewController: UIViewController {
 
     private func share(_ item: TabGalleryItem, from view: UIView) {
         guard let url = item.url else { return }
-        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        let sheet = UIActivityViewController(
+            activityItems: [LinkTracking.cleanedNoting(url, for: .sharing, at: "share")], applicationActivities: nil
+        )
         sheet.popoverPresentationController?.sourceView = view
         present(sheet, animated: true)
     }
@@ -1716,7 +1718,7 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
         if let url = item.url {
             top.append(UIAction(title: "Copy Link", image: UIImage(systemName: "link")) { _ in
                 Signposts.signposter.emitEvent(Signposts.galleryCopyLink)
-                UIPasteboard.plain.url = url
+                UIPasteboard.plain.url = LinkTracking.cleanedNoting(url, for: .sharing, at: "copy")
                 Haptic.success.play()
             })
             top.append(UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in

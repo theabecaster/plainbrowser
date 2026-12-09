@@ -261,12 +261,13 @@ extension WebViewPool {
             host?.tab(tab, open: link, placement: placement)
         case .copyLink:
             guard let link else { return }
-            pasteboard.url = link
+            // Without its tracking parameters (`LinkTracking`): the copy goes to other people.
+            pasteboard.url = LinkTracking.cleanedNoting(link, for: .sharing, at: "copy")
             host?.tab(tab, didComplete: .copyLink, succeeded: true)
         case .share:
             guard let link, let webView = existingWebView(for: tab) else { return }
             let center = CGRect(x: webView.bounds.midX, y: webView.bounds.midY, width: 1, height: 1)
-            host?.tab(tab, share: link, from: webView, sourceRect: center)
+            host?.tab(tab, share: LinkTracking.cleanedNoting(link, for: .sharing, at: "share"), from: webView, sourceRect: center)
         case .downloadLinkedFile:
             guard let link else { return }
             startDownload(link, from: tab)

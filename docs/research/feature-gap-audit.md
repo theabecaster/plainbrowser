@@ -46,7 +46,7 @@ re-checked against the code by a second set of auditors. Section 13 lists what w
 | 2 | Share extension saves nothing | Chrome, Firefox, Edge, Brave | medium | `PlainShare` sends a link or text into a Messages chat, inside the sheet. No Add to Reading List, no Add to Favorites, no images or files. Signed out it does nothing useful (section 2). |
 | 3 | Add to Home Screen | Safari, Chrome, Edge, Firefox, DDG | small | The share sheet passes a URL item only (`ShellUI/BrowserViewController.swift:2357-2372`). It needs the tab's `WKWebView` or `SFAddToHomeScreenActivityItem`. |
 | 4 | Listen to Page | Safari, Edge, Samsung, Opera | medium | No `AVSpeechSynthesizer`. The reader text is already extracted. |
-| 5 | Link tracking parameters | Safari, Brave, Firefox, DDG | small | No stripping of `utm_`, `fbclid`, `gclid`; no clean copy. |
+| 5 | Link tracking parameters | Safari, Brave, Firefox, DDG | small | Done (2026-12-09, web-content-fixes): copied and shared links drop click ids, campaign tags and share ids; links from other apps and typed addresses load without click ids. A page's own links are left as written (docs/decisions.md, "Link tracking parameters"). |
 | 6 | Inline completion in the address field | Safari, Chrome, Firefox, Edge, Brave | medium | Deferred, not rejected (`docs/decisions.md:2093-2095`). |
 | 7 | Default page zoom for all sites | Safari, Chrome Android, Samsung, Edge | small | Per site only; falls back to 100% (`WebEngine/WebViewPool.swift:1280-1300`). |
 | 8 | Calendar, contact and AR files | Safari, Chrome | small each | Done (2026-12-09, web-content-fixes): Add to Calendar, New Contact and AR Quick Look sheets (docs/decisions.md, "Calendar, contact and AR files"). |
@@ -136,7 +136,6 @@ re-checked against the code by a second set of auditors. Section 13 lists what w
 
 **Missing**
 
-- Link tracking parameter stripping and clean copy.
 - Global Privacy Control (`WKWebpagePreferences.globalPrivacyControlEnabled`, iOS 27).
 - Fingerprinting protection.
 - Filter list updates between app releases (lists are bundled).

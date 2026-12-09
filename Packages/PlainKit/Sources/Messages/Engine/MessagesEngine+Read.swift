@@ -426,20 +426,7 @@ extension MessagesEngine {
             var countdownPeople = [String: MessageItem.Sender]()
             var countdownMembers = Set<String>()
             if !countdowns.isEmpty {
-                for r in try Row.fetchAll(
-                    db,
-                    sql: """
-                        SELECT c.account_id, c.handle, c.display_name, (SELECT 1 FROM member m WHERE m.conversation_id = ? AND m.contact_id = c.id
-                          AND m.left_version IS NULL LIMIT 1) AS current, c.state FROM contact c
-                        WHERE c.id IN (SELECT contact_id FROM member WHERE conversation_id = ?)
-                        """,
-                    arguments: [conversationRow, conversationRow]
-                ) {
-                    let account: String = r["account_id"]
-                    countdownPeople[account] = .init(accountID: account, handle: r["handle"], name: r["display_name"], isMe: account == me)
-                    // Current members, not blocked, not deleted accounts: who a Nudge may name.
-                    if (r["current"] as Int64?) == 1, (r["state"] as Int64) != 2, (r["state"] as Int64) != 3 { countdownMembers.insert(account) }
-                }
+                (countdownPeople, countdownMembers) = try Self.countdownPeople(conversationRow: conversationRow, me: me, in: db)
             }
             var files = [Int64: (name: String?, state: Int64)]()
             for r in try Row.fetchAll(

@@ -414,6 +414,27 @@ public final class MessagesService {
         try await backend.changeCountdown(messageID: message.id, conversationID: message.conversationID, change: change, words: words)
     }
 
+    /// An answer from a notification's button (chat-timer-plan §5.2): by ids, Plain may have just
+    /// been launched in the background.
+    public func answerCountdown(_ answer: CountdownAnswer, messageID: String, conversationID: String) async throws {
+        try await backend.answerCountdown(answer, messageID: messageID, conversationID: conversationID)
+    }
+
+    /// The countdowns the reminder and Live Activity planners look at (chat-timer-plan §13.3).
+    public func countdownReminderInputs() async -> [CountdownReminderInput] { await backend.countdownReminderInputs() }
+
+    public func noteCountdownReminders(armed: [String: UInt64], cleared: [String], consumed: [String], suppressed: [String]) async {
+        await backend.noteCountdownReminders(armed: armed, cleared: cleared, consumed: consumed, suppressed: suppressed)
+    }
+
+    public func countdownNudgeHandles(key: String, conversationID: String) async -> [String] {
+        await backend.countdownNudgeHandles(key: key, conversationID: conversationID)
+    }
+
+    public func noteCountdownActivity(key: String, activityID: String?, dismissed: Bool) async {
+        await backend.noteCountdownActivity(key: key, activityID: activityID, dismissed: dismissed)
+    }
+
     /// Removes a message from this device only.
     public func deleteLocally(_ message: MessageItem) {
         if let thread = threads[message.conversationID]?.thread, thread.takeUnsaved(message.id) != nil {

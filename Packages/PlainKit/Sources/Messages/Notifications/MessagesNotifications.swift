@@ -46,6 +46,9 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private var sweepAgain = false
     /// The incoming requests' askers the request rows were last cleared against.
     private var clearedRequests: Set<String>?
+    /// The countdowns' reminders are being reconciled (one at a time; another run follows).
+    private var countdownTask: Task<Void, Never>?
+    private var timeObserver: (any NSObjectProtocol)?
 
     /// - Parameters:
     ///   - secrets: the shared Keychain store (for the push refs that name rows); nil in a
@@ -76,7 +79,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         // owner's badge and delivered notifications.
         guard !TestIsolation.isActive else { return n }
         n.center.delegate = n
-        n.center.setNotificationCategories([category, requestCategory])
+        n.center.setNotificationCategories(Set([category, requestCategory] + CountdownNotifications.categories))
         n.token = earlyToken
         n.observe()
         n.watchHandoff()
@@ -86,6 +89,12 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             forName: Notification.Name("UIApplicationDidBecomeActiveNotification"), object: nil, queue: .main
         ) { _ in
             Task { @MainActor in MessagesNotifications.current?.appBecameActive() }
+        }
+        // A time change: every pending reminder is set again from server time (chat-timer-plan §14.8 R21).
+        n.timeObserver = NotificationCenter.default.addObserver(
+            forName: Notification.Name("UIApplicationSignificantTimeChangeNotification"), object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in MessagesNotifications.current?.reconcileCountdowns(force: true) }
         }
         return n
     }
@@ -206,6 +215,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             clear(conversations: read)
             followHiding()
             reconcileRequests()
+            reconcileCountdowns()
         }
         let badge = NotificationBadge.rule(account: service.account, connection: service.connection, unread: service.unreadCount)
         if badge == .clear {
@@ -265,6 +275,27 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         // A request row delivered while Plain was away, after its request was answered, goes now.
         clearedRequests = nil
         reconcileRequests()
+        reconcileCountdowns()
+    }
+
+    /// The reminders at zero follow the countdowns (chat-timer-plan §13.3): coalesced, so a burst
+    /// of changes makes one pass. `force`: every pending one is set again (a time change, R21).
+    func reconcileCountdowns(force: Bool = false) {
+        guard !TestIsolation.isActive else { return }
+        countdownTask?.cancel()
+        countdownTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard let self, !Task.isCancelled else { return }
+            if force {
+                let ids = await self.center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(CountdownNotifications.reminderPrefix) }
+                // Plain's own removal: the planner arms them again with the new interval.
+                self.center.removePendingNotificationRequests(withIdentifiers: ids)
+                await self.service.noteCountdownReminders(
+                    armed: [:], cleared: ids.map { String($0.dropFirst(CountdownNotifications.reminderPrefix.count)) }, consumed: [], suppressed: []
+                )
+            }
+            await CountdownReminders.reconcile(service: self.service, center: self.center)
+        }
     }
 
     private func didRegister(token: Data) {
@@ -408,7 +439,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
         nonisolated(unsafe) let done = completionHandler
-        Task { @MainActor in done([]) }
+        // The one exception (chat-timer-plan §5.2): the reminder at zero shows while Plain is
+        // active, since Plain is often open on a page.
+        let reminder = notification.request.identifier.hasPrefix(CountdownNotifications.reminderPrefix)
+        Task { @MainActor in done(reminder ? [.banner, .list, .sound] : []) }
     }
 
     public nonisolated func userNotificationCenter(
@@ -430,6 +464,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         let thread: String
         let action: String
         let text: String?
+        /// A countdown's row: its message (client id); a reminder: its countdown's key.
+        var message: String?
+        var countdownKey: String?
+        var identifier = ""
 
         init(_ response: UNNotificationResponse) {
             let content = response.notification.request.content
@@ -438,6 +476,17 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             thread = content.threadIdentifier
             action = response.actionIdentifier
             text = (response as? UNTextInputNotificationResponse)?.userText
+            message = content.userInfo[CountdownNotifications.messageKey] as? String
+            countdownKey = content.userInfo[CountdownNotifications.keyKey] as? String
+            identifier = response.notification.request.identifier
+        }
+
+        init(category: String, conversation: String?, thread: String, action: String, text: String?) {
+            self.category = category
+            self.conversation = conversation
+            self.thread = thread
+            self.action = action
+            self.text = text
         }
     }
 
@@ -450,7 +499,15 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             openRequests()
             return
         }
-        guard response.category == NotificationChoices.category else { return }
+        if response.category == CountdownNotifications.category, let answer = CountdownNotifications.answer(forAction: response.action) {
+            await answerCountdown(answer, response: response)
+            return
+        }
+        if response.category == CountdownNotifications.senderReminderCategory || response.category == CountdownNotifications.reminderCategory {
+            await openReminder(response)
+            return
+        }
+        guard response.category == NotificationChoices.category || response.category == CountdownNotifications.category else { return }
         await handle(action: response.action, text: response.text, conversation: response.conversation, thread: response.thread)
     }
 
@@ -481,6 +538,38 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         default:
             break
         }
+    }
+
+    /// In, Late or Can't from a countdown's row (chat-timer-plan §5.2): answered in the background
+    /// like Reply, usable on a locked phone (D7). On a countdown that ended or stopped it does
+    /// nothing but take the stale row away (§14.8 R14).
+    private func answerCountdown(_ answer: CountdownAnswer, response: ReceivedResponse) async {
+        guard let message = response.message, let conversation = response.conversation else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "notification")
+        let end = keepAlive()
+        defer { end() }
+        do {
+            try await service.answerCountdown(answer, messageID: message, conversationID: conversation)
+            _ = await service.sendDueNow(within: TimeInterval(NotificationChoices.replyWait))
+        } catch {
+            center.removeDeliveredNotifications(withIdentifiers: [response.identifier])
+        }
+        reconcileCountdowns()
+    }
+
+    /// A tap on a reminder opens its chat; the sender's Nudge first puts the mentions of who said
+    /// Late or nothing into the chat's draft, for the sender to finish and send (§4.1, L5).
+    private func openReminder(_ response: ReceivedResponse) async {
+        guard let conversation = response.conversation else { return }
+        if response.action == CountdownNotifications.nudgeAction, let key = response.countdownKey {
+            let handles = await service.countdownNudgeHandles(key: key, conversationID: conversation)
+            if !handles.isEmpty {
+                Signposts.signposter.emitEvent(Signposts.messagesCountdownNudge, "\(handles.count)")
+                service.setDraft(handles.map { "@" + $0 }.joined(separator: " ") + " ", for: conversation)
+            }
+        }
+        Signposts.signposter.emitEvent(Signposts.messagesNotificationOpen)
+        open(conversation)
     }
 
     /// A reply that did not reach the outbox says so, in one row (never silent): kept as the

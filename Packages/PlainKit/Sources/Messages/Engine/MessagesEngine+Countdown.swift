@@ -324,11 +324,155 @@ extension MessagesEngine {
                 quietAccount: emoji == nil ? nil : ref.author.uuidString
             )
             try Self.enqueue(content, kind: .reaction, clientID: client, conversationRow: ref.conversationRow, messageID: ref.rowID, nowMs: now, in: db)
+            // A tap here is fresh consent: it ends a leave's or a block's suppression (§14.8 R28).
+            try db.execute(sql: "UPDATE countdown_local SET suppressed = 0 WHERE key = ?", arguments: [read.key])
             return nil
         }
         if let outcome { throw outcome }
         emit(.messagesChanged(conversationID: conversationID))
         wakeOutbox()
+    }
+}
+
+extension MessagesEngine {
+    /// Every countdown that may still need a reminder or a card on this phone (running, or ended
+    /// less than the settle ago), with what the planner needs (chat-timer-plan §13.3, §14.8 R18).
+    func countdownReminderInputs() async -> [CountdownReminderInput] {
+        guard let store, let own else { return [] }
+        let me = own.account.uuidString
+        let serverNow = serverNowMs
+        let settleMs = UInt64(CountdownChoices.settleSeconds) * 1000
+        return (try? await store.read { db -> [CountdownReminderInput] in
+            let conversations = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT DISTINCT c.id, c.server_id, c.kind, c.state, c.title, c.push_ref, c.hides_media FROM countdown d
+                    JOIN conversation c ON c.id = d.conversation_id WHERE d.void = 0
+                    """
+            )
+            let marks = try Set(Row.fetchAll(db, sql: "SELECT conversation, message FROM hidden_mark").map { "\($0["conversation"] as String)/\($0["message"] as String)" })
+            var out = [CountdownReminderInput]()
+            for c in conversations {
+                let row: Int64 = c["id"]
+                let ids = try Int64.fetchAll(db, sql: "SELECT message_id FROM countdown WHERE conversation_id = ? AND void = 0", arguments: [row])
+                let reads = try Self.readCountdowns(ids, conversationRow: row, me: me, in: db)
+                for (messageID, read) in reads {
+                    guard let state = read.state, state.end + settleMs > serverNow else { continue }
+                    guard let m = try Row.fetchOne(
+                        db,
+                        sql: """
+                            SELECT m.body, m.kind, a.handle, a.display_name, a.state AS contact_state FROM message m JOIN contact a ON a.id = m.author_id
+                            WHERE m.id = ?
+                            """,
+                        arguments: [messageID]
+                    ) else { continue }
+                    let local = try Row.fetchOne(db, sql: "SELECT scheduled_for, fired, dismissed, suppressed FROM countdown_local WHERE key = ?", arguments: [read.key])
+                    let senderName = ShownName.of(name: m["display_name"], handle: (m["handle"] as String?) ?? "")
+                    let isGroup = (c["kind"] as Int64) == 1
+                    let hidden = marks.contains("\(c["server_id"] as String)/\(read.client.uuidString)")
+                        || ((c["hides_media"] as Int64) == 1 && (m["kind"] as Int64) == StoredMessageKind.card.rawValue)
+                    let names = state.answers.filter { $0.value == .going }.keys.compactMap { id -> String? in
+                        guard let r = try? Row.fetchOne(db, sql: "SELECT handle, display_name FROM contact WHERE account_id = ?", arguments: [id.uuidString])
+                        else { return nil }
+                        return ShownName.of(name: r["display_name"], handle: (r["handle"] as String?) ?? "")
+                    }.sorted()
+                    let phase: CountdownReminderInput.Phase = switch state.phase(now: serverNow) {
+                    case .running: .running
+                    case .ended: .ended
+                    default: .stopped
+                    }
+                    out.append(CountdownReminderInput(
+                        key: read.key, conversationID: c["server_id"], thread: c["push_ref"],
+                        title: isGroup ? ((c["title"] as String?) ?? senderName) : senderName, senderName: senderName, isGroup: isGroup,
+                        label: CountdownBody.display((m["body"] as String?) ?? "", line: read.line), isHidden: hidden,
+                        isMine: read.sender == own.account, myAnswer: read.myAnswer, phase: phase, endServerMs: state.end, sender: read.sender.uuidString,
+                        seq: read.origin?.seq ?? 0, goingNames: names,
+                        member: (c["state"] as Int64) == StoredConversationState.active.rawValue,
+                        senderBlocked: (m["contact_state"] as Int64) == 2,
+                        armed: (local?["scheduled_for"] as Int64?) != nil, consumed: (local?["fired"] as Int64?) == 1,
+                        suppressed: (local?["suppressed"] as Int64?) == 1, dismissed: (local?["dismissed"] as Int64?) == 1
+                    ))
+                }
+            }
+            return out
+        }) ?? []
+    }
+
+    /// The handles a Nudge would mention for the countdown `key` (§14 L5): from zero until
+    /// settle, current members who answered Late or nothing. Empty otherwise.
+    func countdownNudgeHandles(key: String, conversationID: String) async -> [String] {
+        guard let store, let own, let conversation = ID16(uuidString: conversationID) else { return [] }
+        let me = own.account.uuidString
+        let now = serverNowMs
+        return (try? await store.read { db -> [String] in
+            guard let row = try db.conversationRowID(conversation) else { return [] }
+            let ids = try Int64.fetchAll(db, sql: "SELECT message_id FROM countdown WHERE conversation_id = ? AND void = 0", arguments: [row])
+            guard let read = try Self.readCountdowns(ids, conversationRow: row, me: me, in: db).values.first(where: { $0.key == key }) else { return [] }
+            let (people, members) = try Self.countdownPeople(conversationRow: row, me: me, in: db)
+            return Self.countdownItem(read, me: me, now: now, wall: { $0 }, people: people, members: members)?.nudgeHandles ?? []
+        }) ?? []
+    }
+
+    /// Who a countdown's faces and Nudge may name: every member the chat had, and the current,
+    /// unblocked, undeleted ones.
+    nonisolated static func countdownPeople(conversationRow: Int64, me: String, in db: Database) throws -> ([String: MessageItem.Sender], Set<String>) {
+        var people = [String: MessageItem.Sender]()
+        var members = Set<String>()
+        for r in try Row.fetchAll(
+            db,
+            sql: """
+                SELECT c.account_id, c.handle, c.display_name, (SELECT 1 FROM member m WHERE m.conversation_id = ? AND m.contact_id = c.id
+                  AND m.left_version IS NULL LIMIT 1) AS current, c.state FROM contact c
+                WHERE c.id IN (SELECT contact_id FROM member WHERE conversation_id = ?)
+                """,
+            arguments: [conversationRow, conversationRow]
+        ) {
+            let account: String = r["account_id"]
+            people[account] = .init(accountID: account, handle: r["handle"], name: r["display_name"], isMe: account == me)
+            if (r["current"] as Int64?) == 1, (r["state"] as Int64) != 2, (r["state"] as Int64) != 3 { members.insert(account) }
+        }
+        return (people, members)
+    }
+
+    /// A Live Activity this phone started or saw go (§13.4): its id, or a seen dismissal (R8).
+    func noteCountdownActivity(key: String, activityID: String?, dismissed: Bool) async {
+        guard let store else { return }
+        try? await store.write { db in
+            try db.execute(
+                sql: """
+                    INSERT INTO countdown_local (key, activity_id, dismissed) VALUES (?, ?, ?)
+                    ON CONFLICT (key) DO UPDATE SET activity_id = excluded.activity_id, dismissed = max(countdown_local.dismissed, excluded.dismissed)
+                    """,
+                arguments: [key, activityID, dismissed ? 1 : 0]
+            )
+        }
+    }
+
+    /// What the reminder reconciler did: keys armed (with their end, server ms), cleared by Plain,
+    /// consumed (vanished while armed, §14.8 R3), and suppressed (a leave or a block, R4).
+    func noteCountdownReminders(armed: [String: UInt64], cleared: [String], consumed: [String], suppressed: [String]) async {
+        guard let store else { return }
+        try? await store.write { db in
+            for (key, end) in armed {
+                try db.execute(
+                    sql: "INSERT INTO countdown_local (key, scheduled_for) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET scheduled_for = excluded.scheduled_for",
+                    arguments: [key, Int64(end)]
+                )
+            }
+            for key in cleared { try db.execute(sql: "UPDATE countdown_local SET scheduled_for = NULL WHERE key = ?", arguments: [key]) }
+            for key in consumed {
+                try db.execute(
+                    sql: "INSERT INTO countdown_local (key, fired) VALUES (?, 1) ON CONFLICT (key) DO UPDATE SET fired = 1, scheduled_for = NULL",
+                    arguments: [key]
+                )
+            }
+            for key in suppressed {
+                try db.execute(
+                    sql: "INSERT INTO countdown_local (key, suppressed) VALUES (?, 1) ON CONFLICT (key) DO UPDATE SET suppressed = 1",
+                    arguments: [key]
+                )
+            }
+        }
     }
 }
 

@@ -34,6 +34,14 @@ public enum NotificationPresenter {
             for: decision, original: original, files: environment.files,
             picture: NotificationPictureLoad.live(api: environment.api, secrets: secrets), recheck: { processor.stillShows($0, session: session) }
         )
+        // A cancel or a newer countdown removes the pending reminder it is about (remove-only,
+        // chat-timer-plan §14.8 R1). Best effort: a push the extension never sees removes nothing.
+        if case .show(let plan) = decision, plan.countdown != nil {
+            let center = UNUserNotificationCenter.current()
+            let pending = await center.pendingNotificationRequests()
+            let ids = CountdownNotifications.removals(for: plan, pending: pending, nowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000)))
+            if !ids.isEmpty { center.removePendingNotificationRequests(withIdentifiers: ids) }
+        }
         // Signed out while the push was opened (its fetch, its picture): badge 0 and nothing of
         // the account, as if it had come after.
         if decision != .untouched, let now = MessagesSessionFile.read(environment.files.session), !now.signedIn {
@@ -220,6 +228,8 @@ public enum NotificationPresenter {
         c.sound = plan.sound ? (original.sound ?? .default) : nil
         c.interruptionLevel = plan.passive ? .passive : .active
         c.categoryIdentifier = NotificationChoices.category
+        // A countdown's row gets In, Late, Can't and the time left (chat-timer-plan §5.2).
+        CountdownNotifications.decorate(c, plan: plan, nowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000)))
         if let conversation = plan.conversation {
             c.userInfo[NotificationChoices.conversationKey] = conversation.uuidString
             // What the row was made with: every later sweep judges it against the chat's hiding.

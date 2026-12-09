@@ -309,7 +309,8 @@ final class MessagesStore: Sendable {
                   fired INTEGER NOT NULL DEFAULT 0,
                   activity_id TEXT,
                   activity_boot INTEGER,
-                  dismissed INTEGER NOT NULL DEFAULT 0
+                  dismissed INTEGER NOT NULL DEFAULT 0,
+                  suppressed INTEGER NOT NULL DEFAULT 0
                 ) WITHOUT ROWID;
                 ALTER TABLE reaction ADD COLUMN answer TEXT;
                 """)

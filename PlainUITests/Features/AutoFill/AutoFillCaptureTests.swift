@@ -91,7 +91,7 @@ final class AutoFillCaptureTests: XCTestCase {
         pause(0.8)
         attachEveryScreen("autofill-add-card-bar")
         suggestion(in: app).tap()
-        XCTAssertTrue(app.textFields["autoFill.field.number"].waitFor(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "autoFill.field.number").firstMatch.waitFor(timeout: 5))
         pause(0.8)
         attachEveryScreen("autofill-add-card-sheet")
     }
@@ -153,7 +153,7 @@ final class AutoFillCaptureTests: XCTestCase {
         pause(0.6)
         attachEveryScreen("autofill-settings")
         app.buttons["autoFill.card.4242"].tap()
-        XCTAssertTrue(app.textFields["autoFill.field.number"].waitFor(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "autoFill.field.number").firstMatch.waitFor(timeout: 5))
         pause(0.6)
         attachEveryScreen("autofill-card-editor")
         app.buttons["BackButton"].firstMatch.tap()
@@ -162,6 +162,74 @@ final class AutoFillCaptureTests: XCTestCase {
         XCTAssertTrue(app.textFields["autoFill.field.givenName"].waitFor(timeout: 3))
         pause(0.8)
         attachEveryScreen("autofill-address-editor")
+    }
+
+    /// Settings > AutoFill in each of its states (owner, 2026-12-09: "too wordy"): nothing saved,
+    /// a new card, a saved address opened, and a device with no passcode.
+    func testCaptureSettingsStates() throws {
+        var app = launchToSettings(seed: "")
+        XCTAssertTrue(reveal(app.buttons["autoFill.addCard"], in: app))
+        pause(0.6)
+        attachEveryScreen("autofill-settings-empty")
+        app.buttons["autoFill.addCard"].tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "autoFill.field.number").firstMatch.waitFor(timeout: 3))
+        pause(0.8)
+        attachEveryScreen("autofill-card-new")
+        app.terminate()
+
+        app = launchToSettings(seed: "address,cards")
+        let address = app.buttons["autoFill.address.Ada Lovelace"]
+        XCTAssertTrue(reveal(address, in: app))
+        address.tap()
+        XCTAssertTrue(app.textFields["autoFill.field.givenName"].waitFor(timeout: 3))
+        pause(0.8)
+        attachEveryScreen("autofill-address-edit")
+        app.terminate()
+
+        app = launchToSettings(seed: "address", extra: ["-PlainAutoFillAuth", "none"])
+        XCTAssertTrue(reveal(app.buttons["autoFill.addCard"], in: app))
+        pause(0.6)
+        attachEveryScreen("autofill-settings-no-passcode")
+        // At the accessibility sizes the line is under the fold: the list's end shows it whole.
+        app.otherElements["settingsSheet"].swipeUp()
+        pause(0.6)
+        attachEveryScreen("autofill-settings-no-passcode-end")
+    }
+
+    /// Scrolls Settings until `element` is on screen (the accessibility text sizes push rows down).
+    private func reveal(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
+        _ = element.waitFor(timeout: 3)
+        for _ in 0..<5 where !(element.exists && element.isHittable) {
+            app.otherElements["settingsSheet"].swipeUp()
+        }
+        return element.waitFor(timeout: 2) && element.isHittable
+    }
+
+    /// Plain with `seed` saved, on Settings > AutoFill, from the start screen.
+    private func launchToSettings(seed: String, extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainAutoFillSeed", seed] + extra
+        app.launch()
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 10))
+        if app.textFields["searchField"].hasKeyboardFocus { app.closeSearchSheet() }
+        XCTAssertTrue(app.buttons["more"].waitFor(timeout: 3))
+        app.buttons["more"].tap()
+        XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
+        app.buttons["menu.settings"].tap()
+        let row = app.buttons["settings.autoFill"]
+        let sheet = app.otherElements["settingsSheet"]
+        for _ in 0..<5 where !(row.exists && row.isHittable) { sheet.swipeUp() }
+        XCTAssertTrue(row.waitFor(timeout: 2))
+        // At the accessibility sizes the row can rest half under the pinned header: its lower
+        // edge takes the tap, and a tap the header took is tried again lower on the screen.
+        let opened = app.buttons["autoFill.addAddress"]
+        for _ in 0..<3 {
+            row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
+            if opened.waitFor(timeout: 2) { break }
+            sheet.swipeDown()
+        }
+        XCTAssertTrue(opened.exists, "Settings > AutoFill did not open")
+        return app
     }
 
     func testCapturePrivate() throws {

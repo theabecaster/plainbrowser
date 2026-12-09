@@ -1148,7 +1148,8 @@ sources: docs/research/notes.md, "Page appearance, both ways".
 - **The menu reads as three themes:** Dark "Light sites turn dark", Light "Dark sites turn light",
   Off "As the site made it". Light is offered on every site (the "made only in dark" line and the
   disabled state are gone). Settings' footer: "Shows websites dark, light or as they were made,
-  apart from Plain's own colors. Change one site from the address bar." The area past a converted
+  apart from Plain's own colors. Change one site from the address bar." (Removed 2026-12-09,
+  "Settings: no explanatory footers".) The area past a converted
   page's edges (and the strip under the status bar) takes the page's own converted background,
   tint included. The glyphs stay (moon, sun, slashed circle): they already name a theme each.
 - **Cost** (numbers in docs/research/notes.md): on a 6,300-element page the light direction
@@ -1208,7 +1209,8 @@ below; its engine, suggestion and per-site memory stay.
 - **Settings:** the Dark Pages switch becomes **Page Appearance** (Off, Dark, Light), the default,
   under Appearance, footer "Shows websites dark, light or as they were made, apart from Plain's
   own colors. Change one site from the address bar." Appearance's footers now speak of Plain's own
-  colors only ("Plain's own colors stay dark"), so the two rows never claim each other's job. It
+  colors only ("Plain's own colors stay dark"), so the two rows never claim each other's job (both footers
+  removed 2026-12-09, "Settings: no explanatory footers"). It
   stays because the default needs a place that isn't a page, and it replaces the switch rather
   than adding a row.
 - **The status bar belongs to the page.** On phones the page runs under the status bar (as in
@@ -14311,3 +14313,51 @@ before and after contact sheets, counts.md).
   isolated runs, and checks the pixels of both of the capsule's ends against the paper. There the
   button is drawn but takes no touch, and an isolated run refuses any paste, so a test never reads
   the general pasteboard.
+## Settings: no explanatory footers (2026-12-09, autofill-quiet)
+
+Owner, on the Duo, about Settings > AutoFill: "too wordy… it's info the user isn't even asking
+about at the moment, might create doubt" and "I don't like the hints under the sections, just
+provide the feature; if the user wants all that info they can go to the privacy policy."
+
+**Rule** (docs/ui-reference.md, "Settings"): a screen is its title, its controls and its field
+labels. A line shows only when the user must act or cannot act: an error, or a blocked state in
+one short line, only in that state. A value that needs a sentence gets a clearer name, not a
+footer. No "i" buttons or info sheets. How a feature works, where data
+lives, what syncs and what Plain never does belong to the privacy policy.
+
+**AutoFill, removed:** Settings' row footer "Plain fills addresses and cards into forms with a
+tap."; under Addresses "Addresses sync with iCloud Keychain."; under Cards "Cards stay on this
+device. iOS confirms it's you before one is filled or shown, and Plain never saves the security
+code."; under the card editor's fields "Plain never saves the security code.". **Kept:** the
+no-passcode line, shorter: "Set a passcode to save cards." (was "…on this device…"), shown only
+when there is no passcode, the one state where Add Card can't work and the user can fix it; the
+editors' problem lines ("Check the card number.", "Check the expiry date.", a failed save);
+the error row; every behavior and gate (the Face ID ask, no security code field or storage, the
+passcode requirement) exactly as before. The prompts outside Settings (the save toast, "Saved to
+AutoFill", the bar's failure lines, the system ask's "Fill Visa •••• 4242") already say only what
+happened or what to do, and stay.
+
+**Elsewhere in Settings, removed as clearly redundant:** Search Engine's "Searches from the
+address bar use this engine." (the row says it); App Icon's "The icon on your Home Screen." (the
+title says it); Clear History and Data's "Removes your history, cookies and website data from
+this device." (its confirmation says the same, fuller, at the tap); Import's "Another browser on
+this device, or a file such as Safari's export." under "Choose Browser or File…" (the button says
+it).
+
+**Second pass, the same day** (coordinator: the owner's rule is general): removed Tab Layout's
+"Where your tabs show on this wide screen. The Tabs button shows them all."; Archive Tabs' four
+lines ("Tabs you haven't opened in a week move to the archive.", …; the values "After 12
+Hours", "After 1 Day", "After 1 Week", "Never" under "Archive Tabs" say it); Appearance's three
+("Plain's own colors follow the light or dark setting in Display & Brightness.", "…stay light.",
+"…stay dark."; System, Light and Dark are clear by name); Page Appearance's "Shows websites dark,
+light or as they were made, apart from Plain's own colors. Change one site from the address
+bar." (all of it: "Page" in the name already sets it apart from Appearance, its neighbour);
+Privacy Report's row line "Trackers Plain blocked in the last 30 days, on this device." and the
+report's "Known trackers Plain stopped from loading. The report stays on this device and is
+removed with Clear History and Data." and "Known trackers Plain stopped from loading on this
+page. Private tabs are never added to Last 30 Days."; Import's "Safari's export, or a bookmarks
+or history file from another browser." and "Pages you already have aren't added twice.". **Kept:**
+Tab Layout's blocked state, cut to "This screen is too narrow for a tab list." (the row is
+dimmed and must say why); the custom engine's "%s" line (needed to fill the field); Import's
+"Save it in Files, then choose it below." (a step); Import's destination line when the pages go
+somewhere other than this window's list ("Into Work."); About's license line.

@@ -445,6 +445,7 @@
       "classes": [
         "AppearanceTests",
         "FeatureSheetTests",
+        "SettingsCaptureTests",
         "EmptyTabCardTests/testNewTabCardFollowsTheAppearance"
       ]
     },

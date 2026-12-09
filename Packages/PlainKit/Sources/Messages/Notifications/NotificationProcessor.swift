@@ -306,6 +306,12 @@ public enum NotificationRows {
         }
     }
 
+    /// What the extension's sweep judges by: each chat of its snapshot. No snapshot: no chat, so
+    /// with `complete` every row that shows a message goes (Codex code round 10).
+    public static func chats(in snapshot: TrustSnapshot?) -> [ID16: Hiding] {
+        Dictionary((snapshot?.conversations ?? []).map { ($0.id, Hiding($0)) }, uniquingKeysWith: { a, _ in a })
+    }
+
     /// The rows to remove: each row of a chat in `chats` that shows what the chat hides now. A
     /// chat missing from `chats` is left alone when `complete` is false (the app's list may still
     /// be loading); when `chats` is the whole truth (`complete`: the extension's snapshot, which

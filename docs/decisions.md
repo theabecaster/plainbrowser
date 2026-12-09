@@ -13350,15 +13350,17 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; wording and motion: doc
   of the extension. Plain also sweeps after each snapshot the engine writes (the Darwin
   notification it posts), so a write that ends after the list was published is seen to. The
   extension's sweep also takes message rows of a chat its snapshot leaves out (past the size
-  limit, where it shows nothing). A snapshot that cannot be written while a chat hides more than
-  the file on disk takes that file away: the extension then shows "New message" for every push
-  until the next write (round 9). A row without that record (an older build's) goes from any
+  limit, where it shows nothing). A snapshot that cannot be built or written (the store's read,
+  this account's own key data, the file key, the write) takes the file on disk away, whatever
+  changed: the extension, signed in with no snapshot, removes every delivered row that shows a
+  message and shows "New message" for the push, until the next write (rounds 9 and 10). A row without that record (an older build's) goes from any
   chat that hides something. This replaced a sweep protocol with a stored confirmation time, a retry timer and a
   60-second window, where each review round found a new race (code rounds 6 to 8). What it
-  cannot close: a row whose last check read the snapshot just before the write and that iOS
-  delivers just after the app's sweep stays until the next sweep (the next push, Plain's next
-  return or the next hiding change). Nothing runs at that moment without a timer: iOS tells no
-  process when another delivers a row, except Plain in the foreground, where rows never show.
+  cannot close, accepted (lead, 2026-12-08): a row whose last check read the snapshot just
+  before the write and that iOS delivers just after the app's sweep stays until the next sweep
+  (the next push, Plain's next return or the next hiding change). Nothing runs at that moment
+  without a timer: iOS tells no process when another delivers a row, except Plain in the
+  foreground, where rows never show.
   A value set ahead ends only by the change that set it (a token per change,
   never the value), and a mark counts as published once the list's marks hold it (round 6). A Hide Again over a reply shown with its
   quote covers the quote in that frame too (round 5).

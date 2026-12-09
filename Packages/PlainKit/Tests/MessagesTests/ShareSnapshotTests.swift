@@ -90,26 +90,33 @@ import Testing
         await pair.stop()
     }
 
-    /// Codex code round 9: a snapshot that cannot be written while a chat hides more does not
-    /// leave the older file for the notification extension (which would show the caption of a
-    /// photo sent to a Hide Media chat): the file goes, the extension fails closed, and the next
-    /// write puts the snapshot back with the hiding in it.
-    @Test func aSnapshotThatCannotBeWrittenWhileAChatHidesMoreTakesTheOldOneAway() async throws {
+    /// Codex code rounds 9 and 10: a snapshot that cannot be written does not leave the older
+    /// file for the notification extension (which would show the caption of a photo sent to a
+    /// Hide Media chat): the file goes on any failed write, the extension fails closed, and the
+    /// next write puts the snapshot back with the hiding in it.
+    @Test func aSnapshotThatCannotBeWrittenTakesTheOldOneAway() async throws {
         let shared = Self.folder()
         defer { try? FileManager.default.removeItem(at: shared.root.deletingLastPathComponent()) }
         let pair = try await Pair.make(shared: shared)
         try await eventually("Ben is a target") { Self.titles(shared, pair.ana) == ["ben"] }
-        // The next write cannot land: a folder with something in it stands where the file goes.
         let path = shared.trustSnapshot
-        try FileManager.default.removeItem(at: path)
-        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
-        try Data("x".utf8).write(to: path.appending(path: "blocker"))
+        // The next write cannot land: a folder with something in it stands where the file goes.
+        @Sendable func block() throws {
+            try? FileManager.default.removeItem(at: path)
+            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: path.appending(path: "blocker"))
+        }
         @Sendable func isFolder() -> Bool {
             var folder: ObjCBool = false
             return FileManager.default.fileExists(atPath: path.path, isDirectory: &folder) && folder.boolValue
         }
+        // Any change that writes it, hiding or not: here a new group (the order changes).
+        try block()
+        _ = try await pair.ana.engine.createGroup(name: "Trip", memberAccountIDs: [await pair.ben.accountID])
+        try await eventually("what stood there is gone, for a new group") { !isFolder() }
+        try block()
         #expect(await pair.ana.engine.setHidesMedia(true, conversationID: pair.conversation))
-        try await eventually("what stood there is gone") { !isFolder() }
+        try await eventually("what stood there is gone, for Hide Media") { !isFolder() }
         // The next write: the snapshot again, with Hide Media in it.
         _ = await pair.ana.send("back", in: pair.conversation)
         let chat = try #require(ID16(uuidString: pair.conversation))
@@ -120,26 +127,6 @@ import Testing
             return snapshot.conversation(chat)?.hidesMedia == true
         }
         await pair.stop()
-    }
-
-    /// Only a write that would hide more than the file on disk takes it away.
-    @Test func onlyMoreHidingCounts() {
-        let base = SnapshotInputs(generation: 1, order: ["a"], blocked: [], hidden: ["a"], marked: ["a": ["m"]])
-        var same = base
-        same.generation = 2
-        #expect(!same.hidesMore(than: base))
-        var less = base
-        less.hidden = []
-        less.marked = [:]
-        #expect(!less.hidesMore(than: base))
-        var media = base
-        media.hidden = ["a", "b"]
-        #expect(media.hidesMore(than: base))
-        var mark = base
-        mark.marked = ["a": ["m", "n"]]
-        #expect(mark.hidesMore(than: base))
-        #expect(base.hidesMore(than: nil))
-        #expect(!SnapshotInputs(generation: 0, order: [], blocked: []).hidesMore(than: nil))
     }
 }
 

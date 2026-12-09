@@ -177,10 +177,12 @@ public enum NotificationPresenter {
 
     /// Removes the delivered rows that show what their chat hides now, by the snapshot as it
     /// reads at this moment (`NotificationRows.revealing`), and those of a chat the snapshot
-    /// leaves out. No snapshot, no sweep: the app's sweeps judge them by its own list.
+    /// leaves out. Signed in with no snapshot to read (the app took it away when it could not
+    /// write one, or it was never written): every row that shows a message goes, as nothing says
+    /// what may be hidden now; this push then shows "New message" (`decide` fails closed).
     static func removeRevealing(files: MessagesSharedFiles, secrets: any SecretStore, session: MessagesSessionFile?) async {
-        guard let session, let snapshot = files.snapshot(secrets: secrets, session: session) else { return }
-        let chats = Dictionary(snapshot.conversations.map { ($0.id, NotificationRows.Hiding($0)) }, uniquingKeysWith: { a, _ in a })
+        guard let session, session.signedIn else { return }
+        let chats = NotificationRows.chats(in: files.snapshot(secrets: secrets, session: session))
         let center = UNUserNotificationCenter.current()
         let gone = NotificationRows.revealing(await center.deliveredNotifications().compactMap(shown), chats: chats, complete: true)
         if !gone.isEmpty { center.removeDeliveredNotifications(withIdentifiers: gone) }

@@ -163,7 +163,10 @@ extension MessagesEngine: HandoffOutbox {
                 out.marked[row["conversation"], default: []].insert(row["message"])
             }
             return out
-        }) else { return }
+        }) else {
+            failClosed(files: files, own: own)
+            return
+        }
         let inputs = SnapshotInputs(
             generation: read.generation, order: read.conversations.map(\.id), blocked: read.blocked,
             hidden: Set(read.conversations.filter(\.hides).map(\.id)), marked: read.marked
@@ -196,7 +199,10 @@ extension MessagesEngine: HandoffOutbox {
                 hiddenMessages: Set((read.marked[c.id] ?? []).compactMap(ID16.init(uuidString:)))
             ))
         }
-        guard let selfList = await pin(of: own.account)?.head else { return }
+        guard let selfList = await pin(of: own.account)?.head else {
+            failClosed(files: files, own: own)
+            return
+        }
         // The snapshot key: 32 random bytes in the shared Keychain group, made once.
         var key = (try? config.secrets.read(.snapshotKey)).flatMap { $0 }
         if key == nil {
@@ -212,7 +218,7 @@ extension MessagesEngine: HandoffOutbox {
         // and nothing of the old session is put back.
         guard self.own?.account == own.account, self.own?.device == own.device, session?.enrolled == true else { return }
         guard let key, let bytes = snapshot.file(key: key) else {
-            failClosed(inputs, files: files)
+            failClosed(files: files, own: own)
             return
         }
         do {
@@ -223,17 +229,19 @@ extension MessagesEngine: HandoffOutbox {
             }
         } catch {
             Self.log.error("trust snapshot write failed: \(String(describing: error), privacy: .public)")
-            failClosed(inputs, files: files)
+            failClosed(files: files, own: own)
         }
     }
 
-    /// A snapshot that could not be written while a chat hides more than the one on disk says:
-    /// the file on disk goes, so the extension shows "New message" for every push (it fails
-    /// closed without a snapshot) rather than a caption or a hidden message the old file lets
-    /// through. The next write puts it back (Codex code round 9).
-    private func failClosed(_ inputs: SnapshotInputs, files: MessagesSharedFiles) {
-        guard inputs.hidesMore(than: snapshotInputs) else { return }
+    /// A snapshot that could not be built or written (the store's read, this account's own key
+    /// data, the file key, the write): the file on disk goes, whatever changed, as it may let
+    /// through what is hidden now (a caption in a chat that turned on Hide Media, a message
+    /// marked hidden). Without it the extension removes its message rows and shows "New message"
+    /// for every push; the next write puts it back (Codex code rounds 9 and 10).
+    private func failClosed(files: MessagesSharedFiles, own: OwnIdentity) {
         snapshotInputs = nil
+        // Signed out, or another sign-in, meanwhile: the sign-out deleted the file already.
+        guard self.own?.account == own.account, self.own?.device == own.device else { return }
         do {
             if FileManager.default.fileExists(atPath: files.trustSnapshot.path) {
                 try FileManager.default.removeItem(at: files.trustSnapshot)
@@ -328,11 +336,4 @@ struct SnapshotInputs: Equatable, Sendable {
     /// read them, so a change writes the snapshot again.
     var hidden: Set<String> = []
     var marked: [String: Set<String>] = [:]
-
-    /// A chat hides something `written` does not: Hide Media on, or a mark it lacks. Nothing known
-    /// written counts as hiding nothing.
-    func hidesMore(than written: SnapshotInputs?) -> Bool {
-        let was = written ?? SnapshotInputs(generation: 0, order: [], blocked: [])
-        return !hidden.isSubset(of: was.hidden) || marked.contains { chat, marks in !marks.isSubset(of: was.marked[chat] ?? []) }
-    }
 }

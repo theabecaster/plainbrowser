@@ -4,6 +4,22 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Hidden messages, open items from the last review (2026-12-08, branch `hidden-media`):**
+  - The Share sheet says signed out while the trust snapshot is gone (Plain removes it when it
+    cannot write a new one, so notifications fail closed), and an open sheet does not load again
+    when the file comes back. Fix: tell "no snapshot yet" from "signed out" in
+    `ShareSession.state()` and reload on the engine's trust notification. Not a few lines in
+    `ShareViewController`, so left for its own change. Rare: needs a failed snapshot write.
+  - A disk that fails both the snapshot's write and its removal, while reads still work, leaves
+    the old snapshot for the notification extension: pushes and its sweeps judge by the hiding
+    from before (Codex code round 11, finding 1). Fix: on a failed removal, take the snapshot
+    key out of the shared Keychain so the old file no longer verifies, and check that it went.
+  - A snapshot key that fails to read and then fails to save is signed with anyway: the file is
+    written and counted as written, but the extension cannot verify it once the Keychain
+    recovers, so it removes message rows and shows "New message" until the next change or
+    forced write (round 11, finding 2). Fix: tell a missing key from a failed read, publish only
+    with a saved key, and leave `snapshotInputs` unset otherwise.
+
 - **Launch splash: the shape inside the P changed as the dawn cleared (2026-12-08, branch
   `intro-p-shape`):** fixed, not merged. As the dawn left the P's counter, its cut edge rolled
   back unevenly: fully on the left and bottom, tapering to nothing over thirty-four degrees on

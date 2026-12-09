@@ -143,6 +143,27 @@ import Testing
         #expect(try sweep() == ["row0", "row1"])
     }
 
+    /// Codex code round 10: signed in with no snapshot to read (the app took it away when it
+    /// could not write one), the extension's sweep takes every row that shows a message, keeps a
+    /// row that shows none, and the push itself shows only "New message".
+    @Test func withNoSnapshotEveryMessageRowGoesAndThePushSaysNewMessage() async throws {
+        let w = try World()
+        let text = try await plan(w, Data(NotificationsTests.text("just between us").utf8))
+        let rows = [
+            NotificationRows.Shown(identifier: "text", conversation: text.conversation, made: NotificationRows.Made(text)),
+            NotificationRows.Shown(identifier: "draft", conversation: text.conversation, made: NotificationRows.Made()),
+            NotificationRows.Shown(identifier: "old", conversation: text.conversation, made: nil),
+        ]
+        let session = try #require(MessagesSessionFile.read(w.files.session))
+        #expect(NotificationRows.revealing(rows, chats: NotificationRows.chats(in: w.files.snapshot(secrets: w.secrets, session: session)), complete: true).isEmpty)
+        try FileManager.default.removeItem(at: w.files.trustSnapshot)
+        let none = NotificationRows.chats(in: w.files.snapshot(secrets: w.secrets, session: session))
+        #expect(none.isEmpty)
+        #expect(Set(NotificationRows.revealing(rows, chats: none, complete: true)) == ["text", "old"])
+        let sealed = try w.seal(NotificationsTests.text("another"), from: w.ana, in: w.dm)
+        #expect(await w.decide(w.push(sealed, k: "m", conversation: w.dm)) == .show(.generic))
+    }
+
     @Test func theSnapshotCarriesBothFlags() throws {
         let w = try World(dmHidesMedia: true, dmHasHidden: true)
         let session = try #require(MessagesSessionFile.read(w.files.session))

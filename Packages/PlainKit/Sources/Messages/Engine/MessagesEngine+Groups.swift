@@ -31,9 +31,10 @@ extension MessagesEngine {
             }
         } catch { throw surfaced(error) }
         guard let chain = MembershipChain(created: signed, actorKey: deviceKey.publicKey) else { throw MessagesError.notAllowed }
-        chains[conversation] = chain
         let account = own.account
-        try await store.write { db in
+        // The chain counts once it is stored. A failed write leaves no group here; its create
+        // commit's queue row brings it (`handleCommit`).
+        do { try await store.write("messages.createGroup") { db -> Void in
             try self.insertConversation(chain, state: .active, mutedUntil: nil, generation: nil, in: db, nowMs: now, own: account)
             guard let row = try db.conversationRowID(conversation) else { return }
             if !cleaned.isEmpty {
@@ -45,7 +46,8 @@ extension MessagesEngine {
                 )
                 try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row, messageID: nil, nowMs: now, in: db)
             }
-        }
+        } } catch { throw surfaced(error) }
+        chains[conversation] = chain
         await sendProfileIfNeeded(conversation)
         await publishAll()
         wakeOutbox()
@@ -88,10 +90,13 @@ extension MessagesEngine {
         // Leaving (declining a group request is leaving) is stored here first, whatever the server
         // then answers or echoes: this group is never again a reason to sign an accept with no
         // tap (protocol §10A).
+        // Not stored: nothing is sent, and the person can try again.
         if case .leave = change {
-            _ = try? await store.write { db in
-                try db.execute(sql: "UPDATE conversation SET \(Self.refusedSQL) WHERE server_id = ? AND kind = 1", arguments: [conversation.uuidString])
-            }
+            do {
+                try await store.write("messages.refuseOnLeave") { db -> Void in
+                    try db.execute(sql: "UPDATE conversation SET \(Self.refusedSQL) WHERE server_id = ? AND kind = 1", arguments: [conversation.uuidString])
+                }
+            } catch { throw surfaced(error) }
         }
         // A commit that lost a race is built again on the new state, once (protocol §10 "Ordering").
         for attempt in 0..<2 {
@@ -162,17 +167,23 @@ extension MessagesEngine {
                 headVersion: signed.commit.newVersion, commits: [signed], actorKey: { [trust] a, d in trust[a]?.historicalDeviceKey(d) }
             )
             let account = own.account
-            if decision == .reseal { chains[conversation] = chain }
             let moved = chain
             let left = op == .leave
-            let title = try await store.write { db -> String? in
+            // The send state moves in memory once it is stored; a failed write leaves the chain
+            // as stored, and the commit's own queue row moves it.
+            let title: String?
+            do { title = try await store.write("messages.changeGroup") { db -> String? in
                 if decision == .reseal { try self.saveChain(moved, in: db, nowMs: now, own: account) }
                 guard let row = try db.conversationRowID(conversation) else { return nil }
                 guard left else { return try String.fetchOne(db, sql: "SELECT title FROM conversation WHERE id = ?", arguments: [row]) }
                 try Self.clearConversation(row, in: db)
                 try db.execute(sql: "UPDATE conversation SET state = 3 WHERE id = ?", arguments: [row])
                 return nil
+            } } catch {
+                chains[conversation] = nil
+                throw surfaced(error)
             }
+            if decision == .reseal { chains[conversation] = moved }
             // People just added see the group's name, not a list of handles (M25).
             if op == .add, decision == .reseal, let title, !title.isEmpty {
                 await sendGroupName(title, conversation: conversation, hash: signed.commitHash)

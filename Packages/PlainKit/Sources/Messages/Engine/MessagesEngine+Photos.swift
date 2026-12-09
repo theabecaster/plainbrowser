@@ -66,7 +66,9 @@ extension MessagesEngine {
         let margin = UInt64(FixedChoices.messagesProfilePhotoMargin * 1000)
         // Whether the DM waits, as of now; `mayPost` decides again when the item is posted.
         let waits = waitsSQL()
-        let needsUpload = (try? await store.write { db -> Bool in
+        // Lost, `profile_sent` still says what is owed, and the next message, connect or photo
+        // check sends it.
+        let needsUpload = (await store.attempt("messages.profileQueue") { db -> Bool in
             guard let row = try Row.fetchOne(
                 db, sql: """
                     SELECT c.id, c.profile_sent, c.state, \(waits) AS waits, c.profile_photo_ref, c.profile_photo_hash, c.profile_photo_expires
@@ -123,7 +125,7 @@ extension MessagesEngine {
     /// The profile goes to a conversation again (people were added): the photo under the ref
     /// already sent there while the server keeps it.
     func resendProfile(to conversation: ID16) async {
-        _ = try? await store?.write { db in
+        await store?.attempt("messages.profileAgain") { db -> Void in
             try db.execute(sql: "UPDATE conversation SET profile_sent = 0 WHERE server_id = ? AND profile_sent = 1", arguments: [conversation.uuidString])
         }
         await sendProfileIfNeeded(conversation)
@@ -158,7 +160,7 @@ extension MessagesEngine {
         } catch {
             // A request not yet accepted (`request_pending`), the day's quota, no network: the
             // name goes now and the photo at the next try (`checkProfilePhotos`).
-            Self.log.error("profile photo upload failed: \(String(describing: error), privacy: .public)")
+            Self.logFailure("messages.profilePhotoUpload", error)
         }
         // Changed while it went up: decide again with the new one.
         guard photoForFriends()?.hash == photo.hash, let session else {
@@ -171,7 +173,7 @@ extension MessagesEngine {
         let expiresAt = uploaded?.expiresAt
         // Decided again, as at the start: the DM may wait now.
         let waits = waitsSQL(), goesWith: Bool? = withMessage ? true : nil
-        _ = try? await store.write { db in
+        await store.attempt("messages.profilePhotoQueue") { db -> Void in
             guard let row = try Row.fetchOne(db, sql: "SELECT c.id, c.profile_sent, c.state, \(waits) AS waits FROM conversation c WHERE c.server_id = ?", arguments: [conversation.uuidString]),
                   (row["state"] as Int64) == StoredConversationState.active.rawValue,
                   withMessage || (row["waits"] as Int64) == 0,
@@ -218,7 +220,7 @@ extension MessagesEngine {
         photoCheckAt = now
         let soon = Int64(now + UInt64(FixedChoices.messagesProfilePhotoMargin * 1000))
         let hasPhoto = photoForFriends() != nil
-        let work = try? await store.write { db -> (send: [String], fetch: [Int64]) in
+        let work = await store.attempt("messages.photoCheck") { db -> (send: [String], fetch: [Int64]) in
             // Once per device: conversations that heard the name before photos went to friends
             // (an update from a build without them) get the photo too.
             if try db.engineValue("photos.backfilled") == nil {
@@ -331,7 +333,7 @@ extension MessagesEngine {
         defer { photoFetches.remove(server) }
         func mark(_ state: Int64) async {
             guard sessionEpoch == epoch else { return }
-            _ = try? await store.write { db in
+            await store.attempt("messages.friendPhoto") { db -> Void in
                 try db.execute(
                     sql: "UPDATE attachment SET state = ?, updated_at = ? WHERE id = ? AND server_id = ? AND state = 0",
                     arguments: [state, Int64(now), id, server.uuidString]
@@ -371,12 +373,12 @@ extension MessagesEngine {
             await sweepAttachmentFiles()
         } catch let error as APIError where error.isUnknownOutcome {
             // Tried again at the next check.
-            Self.log.error("profile photo fetch failed: \(String(describing: error), privacy: .public)")
+            Self.logFailure("messages.profilePhotoFetch", error)
         } catch let error as APIError where error.status == 410 || error.status == 404 {
             await mark(4)
         } catch let error as APIError where error.status == 401 || error.status == 403 || error.status == 429 {
             // A session to renew, a wait: tried again at the next check.
-            Self.log.error("profile photo fetch refused: \(String(describing: error), privacy: .public)")
+            Self.logFailure("messages.profilePhotoFetchRefused", error)
         } catch is URLError {
             // No network, a timeout: tried again at the next check.
         } catch {

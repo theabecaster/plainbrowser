@@ -490,7 +490,7 @@ public final class TeamChat {
 }
 
 /// The help log on disk: this phone only (§10.1).
-struct TeamLogFile: Codable, Sendable {
+nonisolated struct TeamLogFile: Codable, Sendable {
     var entries: [TeamEntry]
     var consent: TeamConsent?
     var reports: [Date]

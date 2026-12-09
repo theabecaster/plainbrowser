@@ -6,7 +6,7 @@ import Foundation
 // verified Plain Team account with the shipped account key (`FixedChoices.plainTeam`).
 
 /// The `team` member of a `text` body from Plain Team.
-public struct TeamMark: Sendable, Equatable, Codable {
+public struct TeamMark: Sendable, Hashable, Codable {
     public enum By: String, Sendable, Codable { case assistant, owner }
     public enum Kind: String, Sendable, Codable { case welcome, answer, reply, fixed }
 

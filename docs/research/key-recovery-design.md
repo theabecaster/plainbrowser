@@ -75,12 +75,12 @@ Rules:
   is for them. Was "They arrive on their own from a device that shares your iCloud Keychain."
   (true, but a person on another Apple Account could not tell it did not apply to them).
 - **Use Another Device only when a join can work.** The server answers `can_join` with the
-  account status an unbound session already reads (§4.5): true when any device of the account is
-  not signed out (dormant counts: an idle phone in a drawer still holds the key), false for review
-  accounts and when none is left. An older server sends no field: the button is not offered. If
-  none of those devices runs a build that can scan (each device reports `joins` with its account
-  status reads; `can_join` is then `update`, not `ready`), the QR screen's line becomes "Update Plain on your other device, then open
-  Messages and tap Scan Code."; the updated device finds the live code by itself (§4.1).
+  account status an unbound session already reads (§4.5). `ready`: a device of the account that
+  is not signed out can scan (dormant counts: an idle phone in a drawer still holds the key).
+  `update`: such devices exist, but none runs a build that can scan; the button shows, and the QR
+  screen's line becomes "Update Plain on your other device, then open Messages and tap Scan
+  Code." (the updated device finds the live code by itself, §4.1). `none`: no device left, or a
+  review account; the button is not offered. An older server sends no field: not offered.
 - **While the card shows, the phone keeps looking** in iCloud Keychain every 2 s, on every screen
   of this flow (the QR screen too). The key arriving ends any join in progress and goes to Ready.
 
@@ -121,7 +121,7 @@ Motion (`docs/ui-motion.md` tokens only):
 | J14 | **Server down** | "Can't reach Plain. Trying again.", retried every 10 s in front (`messagesEnrollRetryDelay`) | none | the card |
 | J15 | **Banned account** | the Passport's banned notice (as built); no card | as built | — |
 | J16 | **Account deleted elsewhere** | the sign-in offer with "Your account was deleted from another device." (as built) | sign in to make a new one | — |
-| J17 | **App Review**, a reviewer's fresh phone, review address and fixed code | 10 s, the card with **Start Fresh** filled (never Use Another Device: `can_join` is false), confirm, ready; Plain Team says hello to the new key within seconds | Start Fresh | ready |
+| J17 | **App Review**, a reviewer's fresh phone, review address and fixed code | 10 s, the card with **Start Fresh** filled (never Use Another Device: `can_join` is `none`), confirm, ready; Plain Team says hello to the new key within seconds | Start Fresh | ready |
 | J18 | **iPad** | the same journeys; "iPhone" becomes "iPad" from `UIDevice.current.userInterfaceIdiom`; on the other device, the new device's kind comes from the code | as on iPhone | as on iPhone |
 | J19 | **Share sheet**, Messages not ready | the Messages part shows one line, "Finish setting up Messages in Plain.", no friends; Read Later and Add to Favorites work | none in the sheet (an extension cannot open its app); the next Plain launch shows the card | — |
 | J20 | **Site Comments**, Messages not ready | reading works; the composer is **Finish Setting Up to Comment** (as built), opening the Passport's card. From step 1b a phone still setting up may comment and the button goes | Finish Setting Up | — |
@@ -573,7 +573,7 @@ minor. Neon: 13 blocking, 6 minor. Taken, all of them except where noted:
 - **Rotation, cancel and the join cap trapped the user** (both): one live join per session,
   replaced first, deleted on Cancel and on leaving; limits raised; states for every failure (§4.2,
   §4.5).
-- **Dormant is not keyless** (both): dormant devices count; `can_join` comes from the server, false
+- **Dormant is not keyless** (both): dormant devices count; `can_join` comes from the server, `none`
   for review accounts (§2, §4.5).
 - **Too many devices was a dead end** (Codex): Start Fresh under Try Again (§2); the picker stays
   step 3.

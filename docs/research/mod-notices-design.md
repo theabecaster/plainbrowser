@@ -824,6 +824,18 @@ Where the build differs from the text above, and why:
   before any comment row (Delete Account's order); `reports close` rechecks under the report's
   lock; `status` lists bans without decisions and decisions without bans; one 10-second limit
   covers all of an account's devices; only a revision's first acknowledgment moves `seen_at`.
+- After round 3: one lock order on every path, written at the top of `modevents` (accounts,
+  guard, root and comment, reports, decisions) and tested by racing the paths; a move starts
+  over when a reporter joined after it read the reporters. The backfill decides each target
+  again in its own transaction under the live paths' locks, from what is true then, and tells the
+  person as the live command would (a reversal of a shown removal pushes); it is safe at any
+  time and the daily `expire_mod_events` job runs it, so the deploy has no "wait for the old
+  build" step. A report a decision rests on is kept from the previous build's retention through
+  the column that build already honours (`hold_released_at`, moved to 7 days before the 180-day
+  cap and put back after; `report_keeps`), never through the safety-or-legal `hold` flag, which
+  stays the operator's. Reports carry a revision (`rev`, moved by a trigger on any build's
+  change of state or outcome); `reports close --rev` refuses a stale close. `appeals reverse`
+  needs the bucket only for a ban.
 
 ## 16. Sources
 

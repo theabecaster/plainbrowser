@@ -209,6 +209,19 @@ Delete Account knows nothing of them, so 0018 makes their rows go with the accou
 it that delete failed on the new foreign keys; `TestUpgradeFromProduction` covers both). Its
 streams drop the new `history` and `settings` events; a phone catches up at its next sync.
 
+**0032 (moderation decisions) during the overlap.** No step waits for the old build to stop.
+0032 adds a `rev` column (constant default, no rewrite) and a trigger to the three report tables:
+each takes a brief lock on its table only, capped at 3 seconds and retried like 0018. The old
+build knows nothing of decisions: a ban, unban, hold or removal it makes in the overlap has none.
+The daily `expire_mod_events` job runs the backfill, which gives each its decision or repairs it
+(and tells the person as the live command would) within a day; `plain-server notices backfill`
+does the same at once and is safe to run at any time, beside every live command (each target
+under the locks the live paths take). The old build's `expire_reports` cannot delete a report a
+decision rests on: the new build moves that report's `hold_released_at` to 7 days before the
+decision's 180-day cap, which the old query already honours, and puts it back once no decision
+needs the report. Its `reports close` moves the report's `rev` (the trigger), so a close typed
+on the new build against an older revision is refused.
+
 ### Fix forward
 
 Once a deploy has migrated, the old build cannot start again (`db.ErrSchemaAhead`). So:

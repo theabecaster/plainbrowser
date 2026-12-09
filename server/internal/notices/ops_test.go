@@ -98,7 +98,7 @@ func TestCapabilitiesAndB64(t *testing.T) {
 	for _, c := range caps["capabilities"].([]any) {
 		names = append(names, c.(string))
 	}
-	if strings.Join(names, " ") != "b64 sites guards targets appeals silent mistake history notices" || caps["env"] != "prod" ||
+	if strings.Join(names, " ") != "b64 sites guards targets appeals silent mistake history report_rev notices" || caps["env"] != "prod" ||
 		caps["version"] != "test" || len(caps["tells"].([]any)) != 3 {
 		t.Fatalf("capabilities: %v", caps)
 	}

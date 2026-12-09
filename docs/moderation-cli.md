@@ -7,6 +7,10 @@ it was; `--json` is additive. `mod-notices` adds decisions, appeals, an account'
 target checks and repeat guards on every change, `capabilities` and `comments sites`
 (docs/research/mod-notices-design.md).
 
+Changes for a client after the third code review (2026-12-09): every `Report` has `rev`, and
+`reports close` needs `--rev` (capability `report_rev`); `appeals reverse` of a comment's
+decision no longer needs the bucket; `notices backfill` is safe at any time and also runs daily.
+
 ## Rules
 
 - `--json` is a flag without a value, anywhere on the command line. With it the command prints
@@ -53,7 +57,7 @@ never removed within `v` 1.
 
 ```json
 {"v": 1, "version": "<commit or dev>", "env": "prod" | "dev",
- "capabilities": ["b64", "sites", "guards", "targets", "appeals", "silent", "mistake", "history", "notices"],
+ "capabilities": ["b64", "sites", "guards", "targets", "appeals", "silent", "mistake", "history", "report_rev", "notices"],
  "tells": ["app", "push", "email"]}
 ```
 
@@ -67,6 +71,7 @@ never removed within `v` 1.
 | `silent` | `comments remove --silent`, `comments unsilence` |
 | `mistake` | `--mistake` on `comments restore` and `unban` |
 | `history` | `account history`, `Repeat` on `reports show`, `comments show`, `appeals show` |
+| `report_rev` | every `Report` has `rev`, and `reports close` needs `--rev <rev>` (below). Without it (an older server) send no `--rev` |
 | `notices` | listed only while the app's routes are on: a person is told in the app. `tells` names the channels: `[]` (off: nobody is told now; the decision waits for the routes), `["app"]`, or `["app", "push", "email"]` |
 
 Without `--json` it prints the names, one a line.
@@ -91,6 +96,9 @@ Report = {
   "kind": "message" | "comment" | "ai",
   "state": "open" | "closed",
   "outcome": null | "no_action" | "banned" | "removed",
+  "rev": 1,                         // the report's revision: pass as reports close --rev. It rises
+                                    // whenever its state or outcome changes (a close, or a comment
+                                    // move that closes it), by any build
   "received_at": "<time>",
   "age_s": 3600,
   "category": 1..5 | null,          // message and comment: 1 child safety, 2 threats or self-harm,
@@ -353,8 +361,8 @@ Nothing changed` on stderr with exit 1. Every change below:
 
 | Command | Line | A repeat |
 |---|---|---|
-| `reports close <id> --outcome no_action\|banned [--note <text>]` | `closed: <outcome>` | `closed: <outcome> (already; nothing changed)` (exit 0); another outcome changes it |
-| `reports hold <id> on\|off --reason <text>` | `hold on\|off` | sets the same |
+| `reports close <id> --outcome no_action\|banned --rev <n> [--note <text>]` | `closed: <outcome>  rev <n>` | `closed: <outcome>  rev <n> (already; nothing changed)` (exit 0, whatever `--rev`); another outcome with a stale `--rev` is refused: `the report is at revision n, not m` |
+| `reports hold <id> on\|off --reason <text>` | `hold on\|off` | sets the same. `off` on a report a decision still rests on keeps it until that decision's hold ends |
 | `comments hold <id> --account <a>` | `<id>: held …` | `<id>: already held; nothing changed` (exit 0) |
 | `comments remove <id> --account <a> --rule <1-11> [--rev <n>] [--silent --reason <text>]` | `<id>: removed (rule n) …` | refused: `the comment is already removed` (or `deleted`) |
 | `comments restore <id> --account <a> [--rev <n>] [--mistake]` | `<id>: visible …` | refused: `it is visible` |
@@ -363,7 +371,7 @@ Nothing changed` on stderr with exit 1. Every change below:
 | `unban <account_id\|@handle> [--rev <n>] [--mistake]` | `<id>: unbanned  @handle  decision <id> …` | `<id>: not banned` (exit 0; a leftover `banned/` object is removed and said) |
 | `appeals uphold <event_id> --account <a> --rev <n> [--answer kept\|rule\|context] [--note <text>] [--rule <1-11>]` | `<event_id>: upheld …` | refused: `no appeal of the current decision waits` |
 | `appeals reverse <event_id> --account <a> --rev <n> [--note <text>]` | `<event_id>: reversed …` | refused: `no appeal of the current decision waits` |
-| `notices backfill` | the counts | adds nothing the second time |
+| `notices backfill` | the counts | changes nothing the second time; safe at any time (each target under its own locks); the daily `expire_mod_events` job runs it too |
 
 - `comments remove` takes a visible or held comment. On a held one with a decision it is the
   same decision moving to removed (`--rev` needed), refused while an appeal of the hold waits
@@ -390,6 +398,13 @@ Nothing changed` on stderr with exit 1. Every change below:
   quote anyone else." before its line. Cleaned (line breaks to spaces, control, format and bidi
   characters dropped, trimmed), then refused when over 280 characters, when it holds a link or
   anything shaped like a domain, or an `@handle` other than the person's own.
+- `reports close` needs `--rev`: the report's `rev` as read (`reports list|show --json`, or the
+  `rev` in `reports show`'s first line). A close whose `--rev` is not the report's current one is
+  refused, so a close typed before another close, a comment move or a previous build's close
+  never overwrites it. The same outcome again changes nothing (a retry after a lost answer). The
+  close, the reporter's entry and the `ops_log` row are one transaction.
+- `appeals reverse` of a ban needs the bucket (`PLAIN_BUCKET_*`) where the command runs; of a
+  comment it does not. `ban` and `unban` always need it (refused before anything runs).
 - `ban` with `--report` (a Messages report) takes rules 1 to 9; rules 10 and 11 are Site
   Comments rules (`docs/terms.md`). `ban` refuses `--silent` and `--mistake`.
 - Who decides is `PLAIN_OPERATOR` where the command runs (default `owner`), recorded on every

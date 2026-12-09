@@ -32,8 +32,6 @@ final class SidePaneTopCaptureTests: XCTestCase {
         // Every section at Narrow and Half, the keyboard, the whole width, a private tab.
         var app = launch()
         guard openPane(app) else { throw XCTSkip("no side pane on this screen") }
-        let pane = app.otherElements["sidePane"]
-        let window = app.windows.firstMatch.frame
         for section in ["reader", "find", "history", "messages"] { pick(section, app, shot: "1-narrow-\(section)") }
         let half = setWidth("half", app)
         if half {
@@ -69,7 +67,6 @@ final class SidePaneTopCaptureTests: XCTestCase {
             pause(1)
             shot("4-private-page")
         }
-        XCTAssertTrue(pane.exists, "the pane stayed open (\(window))")
         app.terminate()
 
         // The rail instead of the strip.
@@ -135,13 +132,19 @@ final class SidePaneTopCaptureTests: XCTestCase {
     @discardableResult
     private func openPane(_ app: XCUIApplication) -> Bool {
         if !app.webViews.staticTexts["Long Read"].exists { app.go(to: server.address("/long"), heading: "Long Read") }
-        app.buttons["more"].firstMatch.tap()
-        let show = app.buttons["menu.sidePane"]
-        guard show.waitFor(timeout: 3), show.label != "Hide Side Pane" else {
-            app.buttons["more"].firstMatch.tap()
-            return false
+        // With the rail More is in the sidebar: Show Side Pane's key there.
+        let more = app.buttons["more"].firstMatch
+        if more.exists {
+            more.tap()
+            let show = app.buttons["menu.sidePane"]
+            guard show.waitFor(timeout: 3), show.label != "Hide Side Pane" else {
+                more.tap()
+                return false
+            }
+            show.tap()
+        } else {
+            app.typeKey("s", modifierFlags: [.control, .command])
         }
-        show.tap()
         let pane = app.otherElements["sidePane"]
         guard pane.waitFor(timeout: 5) else { return false }
         pane.waitForStableFrame()

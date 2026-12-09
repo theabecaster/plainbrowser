@@ -40,6 +40,9 @@ struct SidePaneHeaderPlacement: Equatable {
     /// How far the header's trailing end (`statusLine`) or the buttons' (`buttonsOnStatusLine`)
     /// keep in from the column's trailing edge, past where they would sit without the status items.
     var trailingClearance: CGFloat
+    /// From the column's leading edge to the buttons' trailing end on the status line
+    /// (`buttonsOnStatusLine`): the column's width less `trailingClearance`. 0 otherwise.
+    var buttonsEnd: CGFloat = 0
 
     /// The placement for a column shown at `shown` (screen coordinates, physical left to right)
     /// under the bar described by `geometry`.
@@ -74,7 +77,10 @@ struct SidePaneHeaderPlacement: Equatable {
             return Self(arrangement: .statusLine, top: geometry.rowTop, buttonsTop: geometry.rowTop, trailingClearance: clearance)
         }
         if room >= buttonsWidth {
-            return Self(arrangement: .buttonsOnStatusLine, top: under, buttonsTop: geometry.rowTop, trailingClearance: clearance)
+            return Self(
+                arrangement: .buttonsOnStatusLine, top: under, buttonsTop: geometry.rowTop, trailingClearance: clearance,
+                buttonsEnd: room
+            )
         }
         return fallback
     }

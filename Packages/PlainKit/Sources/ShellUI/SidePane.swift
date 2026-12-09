@@ -74,8 +74,14 @@ final class SidePaneController: UIViewController {
     /// Expand and close: at the header's trailing end on its row, or on the status line above it
     /// just before the status items (`buttonsOnStatusLine`). Not inside the header, so a touch
     /// on them there still lands.
-    private var buttonsTrailing: NSLayoutConstraint!
+    private var buttonsAtHeaderEnd: NSLayoutConstraint!
+    /// On the status line the buttons end a fixed distance from the pane's leading edge (the
+    /// column's width less the status items' clearance), never from the header's end, which
+    /// keeps a minimum width while the divider drags the pane thinner.
+    private var buttonsOnLine: NSLayoutConstraint!
     private var buttonsCenterY: NSLayoutConstraint!
+    /// The pane's width in view while the divider moves (`setVisibleWidthWhileMoving`).
+    private var movingWidth: CGFloat?
     /// The picker to the header's end, where the buttons sit on the row above.
     private var pickerToEnd: NSLayoutConstraint!
     /// The content's trailing edge, swapped for a fixed width while the divider moves
@@ -204,9 +210,10 @@ final class SidePaneController: UIViewController {
         expandHidden = picker.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: SidePaneMetrics.pickerIntoButton)
         expandHidden.isActive = true
         pickerToEnd = picker.trailingAnchor.constraint(equalTo: header.trailingAnchor)
-        buttonsTrailing = closeButton.trailingAnchor.constraint(equalTo: header.trailingAnchor)
+        buttonsAtHeaderEnd = closeButton.trailingAnchor.constraint(equalTo: header.trailingAnchor)
+        buttonsOnLine = closeButton.trailingAnchor.constraint(equalTo: view.leadingAnchor)
         buttonsCenterY = closeButton.centerYAnchor.constraint(equalTo: header.centerYAnchor)
-        NSLayoutConstraint.activate([buttonsTrailing, buttonsCenterY])
+        NSLayoutConstraint.activate([buttonsAtHeaderEnd, buttonsCenterY])
     }
 
     /// The divider is moving: the content keeps its width (clipped by the column, or with paper
@@ -238,6 +245,7 @@ final class SidePaneController: UIViewController {
     /// narrowed). Only the header's three controls lay out per frame; the content stays frozen.
     func setVisibleWidthWhileMoving(_ width: CGFloat) {
         guard isViewLoaded, headerWidth.isActive else { return }
+        movingWidth = width
         let header = max(SidePaneMetrics.minimumHeaderWidth, width - headerLeading.constant - headerTrailingInset)
         if headerWidth.constant != header { headerWidth.constant = header }
     }
@@ -261,6 +269,7 @@ final class SidePaneController: UIViewController {
         contentTrailing.isActive = true
         contentUnderHeader.isActive = true
         headerTrailing.isActive = true
+        movingWidth = nil
     }
 
     /// The content's width now (frozen or not).
@@ -295,7 +304,9 @@ final class SidePaneController: UIViewController {
         loadViewIfNeeded()
         let buttons = 2 * Metrics.tapTarget - SidePaneMetrics.buttonOverlap
         let row = max(SidePaneMetrics.minimumHeaderWidth, picker.glyphsWidth - SidePaneMetrics.pickerIntoButton + buttons)
-        return (headerLeading.constant + row, headerLeading.constant + buttons)
+        // From the column's edge: partly folded the paper's extra run across the fold
+        // (`leadingInset`) lies before the column, not in it.
+        return (SidePaneMetrics.margin + row, SidePaneMetrics.margin + buttons)
     }
 
     /// Places the header against the top bar and the status items: its top, and on the status
@@ -309,20 +320,23 @@ final class SidePaneController: UIViewController {
         let trailingInset = placement.arrangement == .statusLine
             ? max(SidePaneMetrics.headerTrailing, placement.trailingClearance)
             : SidePaneMetrics.headerTrailing
-        let buttonsInset = placement.arrangement == .buttonsOnStatusLine
-            ? -max(0, placement.trailingClearance - trailingInset)
-            : 0
+        let onLine = placement.arrangement == .buttonsOnStatusLine
+        let buttonsEnd = leadingInset + placement.buttonsEnd
         let buttonsRise = placement.buttonsTop - placement.top
         if headerTop.constant != placement.top { headerTop.constant = placement.top }
         if headerTrailingInset != trailingInset {
-            // While the divider moves the header's width is its own and follows at the next frame
-            // (`setVisibleWidthWhileMoving`, which reads this inset).
             headerTrailingInset = trailingInset
             headerTrailing.constant = -trailingInset
+            // While the divider moves the header's width is its own: it takes the new inset now,
+            // so the change below lays out (and glides) to the header's real end.
+            if let movingWidth { setVisibleWidthWhileMoving(movingWidth) }
         }
-        if buttonsTrailing.constant != buttonsInset { buttonsTrailing.constant = buttonsInset }
+        if buttonsOnLine.constant != buttonsEnd { buttonsOnLine.constant = buttonsEnd }
         if buttonsCenterY.constant != buttonsRise { buttonsCenterY.constant = buttonsRise }
         guard changed else { return }
+        // Off first, so the two never hold the button at once.
+        (onLine ? buttonsAtHeaderEnd : buttonsOnLine)?.isActive = false
+        (onLine ? buttonsOnLine : buttonsAtHeaderEnd)?.isActive = true
         applyPickerEnd()
         guard animated, view.window != nil, !Motion.prefersCrossfade else { return }
         UIView.animate(Motion.quick) { self.view.layoutIfNeeded() }

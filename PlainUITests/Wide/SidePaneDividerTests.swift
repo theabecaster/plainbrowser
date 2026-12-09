@@ -114,10 +114,15 @@ final class SidePaneDividerTests: XCTestCase {
         XCTAssertTrue(isWidth(pane, 0.3, of: window, rightToLeft: rightToLeft), "opens Narrow at its edge (\(pane.frame))")
         checkHeader("Narrow")
         let narrowPicker = picker.frame.width
+        // Beside the status items at Narrow (the Duo's inner screen) the buttons sit on their row
+        // above the picker, which then has the header's whole width.
+        let narrowButtonsAbove = close.frame.maxY <= picker.frame.minY + 1
         drag(divider, by: wider * (window.width * 0.5 - pane.frame.width))
         wait({ self.isWidth(pane, 0.5, of: window, rightToLeft: rightToLeft) }, "the pane rests at Half (\(pane.frame))")
         checkHeader("Half")
-        XCTAssertGreaterThan(picker.frame.width, narrowPicker + 50, "the picker grew with the pane")
+        if !narrowButtonsAbove {
+            XCTAssertGreaterThan(picker.frame.width, narrowPicker + 50, "the picker grew with the pane")
+        }
         // At Half the header is on the address bar's row, beside the status items where they sit
         // over the pane (owner, 2026-12-09: "it should be on the same line as the address bar").
         let pill = app.buttons["addressPill"].firstMatch

@@ -33,6 +33,9 @@ public final class TabSessionWriter: TabPersistence {
         /// compares with the rows instead.
         var written: TabSession?
         var lastError: (any Error)?
+        /// A batch every try of which rolled back, taken by the next write, which runs after it in
+        /// the chain: so its changes land before every change that came after them.
+        var carry: [TabChange] = []
     }
 
     private let state = Mutex(State())
@@ -62,9 +65,9 @@ public final class TabSessionWriter: TabPersistence {
         }
     }
 
-    private func schedule(_ state: inout State) {
+    private func schedule(_ state: inout State, after wait: Duration? = nil) {
         guard state.scheduled == nil else { return }
-        let delay = delay
+        let delay = wait ?? self.delay
         state.scheduled = Task.detached(priority: .utility) { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
@@ -106,12 +109,16 @@ public final class TabSessionWriter: TabPersistence {
         state.withLock { state in
             state.scheduled?.cancel()
             state.scheduled = nil
-            guard !state.pending.isEmpty else { return }
-            let batch = state.pending
+            guard !state.pending.isEmpty || !state.carry.isEmpty else { return }
+            let buffered = state.pending
             state.pending = []
             let previous = state.lastWrite
             state.lastWrite = Task.detached(priority: .utility) { [self] in
                 await previous?.value
+                let batch = self.state.withLock { state in
+                    defer { state.carry = [] }
+                    return state.carry + buffered
+                }
                 await write(batch)
             }
         }
@@ -139,8 +146,18 @@ public final class TabSessionWriter: TabPersistence {
                 state.withLock { $0.lastError = error }
                 if attempt < FixedChoices.tabWriteAttempts {
                     try? await Task.sleep(for: FixedChoices.tabWriteRetryDelay)
+                } else {
+                    WriteFailures.note("tabs.session", error)
                 }
             }
+        }
+        // Every try rolled back: the batch is kept and goes first in the next write (a batch
+        // already waiting behind this one, the next change, `flush()`, or a retry after
+        // `storeWriteRetryDelay`), so an archive or a session is not lost to a full disk, and
+        // nothing newer is undone by it.
+        state.withLock { state in
+            state.carry = batch + state.carry
+            schedule(&state, after: FixedChoices.storeWriteRetryDelay)
         }
     }
 

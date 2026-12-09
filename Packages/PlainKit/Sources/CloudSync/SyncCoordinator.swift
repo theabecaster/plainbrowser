@@ -198,7 +198,7 @@ public actor SyncCoordinator {
         inflight = [:]
         lastDeviceSend = nil
         for (_, database) in await databases() {
-            try? await database.stopSyncTracking()
+            do { try await database.stopSyncTracking() } catch { WriteFailures.note("sync.stopTracking", error) }
         }
         await host?.otherDevicesChanged()
         await host?.syncRunning(false)
@@ -273,7 +273,7 @@ public actor SyncCoordinator {
                 switch snapshot.value {
                 case .excluded:
                     // Never sent to this account, and never deleted there either.
-                    try? await database.markSyncSent(entity, revision: change.revision)
+                    do { try await database.markSyncSent(entity, revision: change.revision) } catch { WriteFailures.note("sync.markSent", error) }
                     continue
                 case .gone:
                     if let known {
@@ -284,7 +284,7 @@ public actor SyncCoordinator {
                             zoneDeletes.append(SyncZone.profile(gone))
                         }
                     } else {
-                        try? await database.markSyncSent(entity, revision: change.revision)
+                        do { try await database.markSyncSent(entity, revision: change.revision) } catch { WriteFailures.note("sync.markSent", error) }
                     }
                     continue
                 case .value(let value):
@@ -299,7 +299,7 @@ public actor SyncCoordinator {
                 let id = CKRecord.ID(recordName: name, zoneID: zone)
                 // The same value as last sent or applied: nothing to send (an echo of a fetched change).
                 if snapshot.lastHash == payload.fingerprint, snapshot.systemFields != nil {
-                    try? await database.markSyncSent(entity, revision: change.revision)
+                    do { try await database.markSyncSent(entity, revision: change.revision) } catch { WriteFailures.note("sync.markSent", error) }
                     // iCloud holds this value already: records merged into it can go.
                     let losers = (try? await database.takeSyncLosers(winner: name)) ?? []
                     deletes += losers.map { CKRecord.ID(recordName: $0, zoneID: zone) }
@@ -377,7 +377,7 @@ public actor SyncCoordinator {
                 transport?.addPending(saves: [], deletes: losers.map { CKRecord.ID(recordName: $0, zoneID: id.zoneID) })
             }
             if let entity = try? await database.syncEntity(forRecordName: id.recordName) {
-                if let revision = sent?.revision { try? await database.markSyncSent(entity, revision: revision) }
+                if let revision = sent?.revision { do { try await database.markSyncSent(entity, revision: revision) } catch { WriteFailures.note("sync.markSent", error) } }
                 if entity.kind == .device { lastDeviceSend = now() }
             }
         }
@@ -396,8 +396,8 @@ public actor SyncCoordinator {
         guard let (_, database) = await database(for: id.zoneID) else { return }
         let sent = inflight.removeValue(forKey: id)
         if let entity = try? await database.syncEntity(forRecordName: id.recordName) {
-            try? await database.forgetSyncRecord(id.recordName)
-            if let revision = sent?.revision { try? await database.markSyncSent(entity, revision: revision) }
+            do { try await database.forgetSyncRecord(id.recordName) } catch { WriteFailures.note("sync.forgetRecord", error) }
+            if let revision = sent?.revision { do { try await database.markSyncSent(entity, revision: revision) } catch { WriteFailures.note("sync.markSent", error) } }
         }
     }
 
@@ -419,7 +419,7 @@ public actor SyncCoordinator {
             } else {
                 transport?.addPending(zoneSaves: [id.zoneID], zoneDeletes: [])
                 if let (_, database) = await database(for: id.zoneID) {
-                    try? await database.markEverythingForSync(now: now())
+                    await markEverything(database, zone: id.zoneID)
                 }
                 await pushOutbox()
             }
@@ -430,8 +430,8 @@ public actor SyncCoordinator {
             else { return }
             inflight[id] = nil
             transport?.removePending(saves: [id])
-            try? await database.forgetSyncRecord(id.recordName)
-            try? await database.markForSync(entity, at: now())
+            do { try await database.forgetSyncRecord(id.recordName) } catch { WriteFailures.note("sync.forgetRecord", error) }
+            do { try await database.markForSync(entity, at: now()) } catch { WriteFailures.note("sync.markForSync", error) }
             await pushOutbox()
         case .quotaExceeded:
             await host?.iCloudFull()
@@ -447,7 +447,7 @@ public actor SyncCoordinator {
             else { return }
             // Only the change this request carried; a newer one (a fix) still goes.
             if let revision = inflight.removeValue(forKey: id)?.revision {
-                try? await database.markSyncSent(entity, revision: revision)
+                do { try await database.markSyncSent(entity, revision: revision) } catch { WriteFailures.note("sync.markSent", error) }
             }
         }
     }
@@ -531,7 +531,7 @@ public actor SyncCoordinator {
                 try await write()
                 return
             } catch {
-                if attempt < 2 { try? await Task.sleep(for: .milliseconds(200)) }
+                if attempt < 2 { try? await Task.sleep(for: .milliseconds(200)) } else { WriteFailures.note("sync.applyFetched", error) }
             }
         }
         mustRefetch = true
@@ -556,9 +556,29 @@ public actor SyncCoordinator {
         for zone in zones {
             guard let profile = SyncZone.profileID(of: zone), profiles.contains(profile) else { continue }
             transport?.addPending(zoneSaves: [zone], zoneDeletes: [])
-            if let (_, database) = await database(for: zone) { try? await database.markEverythingForSync(now: now()) }
+            if let (_, database) = await database(for: zone) { await markEverything(database, zone: zone) }
         }
         await pushOutbox()
+    }
+
+    /// Everything in `database` goes up again (a zone lost or reset in iCloud). Not stored, it is
+    /// tried again after a rest (`storeWriteRetryDelay`) until it lands, then pushed: iCloud's
+    /// copy is never left without the data this device holds.
+    private func markEverything(_ database: AppDatabase, zone: CKRecordZone.ID) async {
+        do {
+            try await database.markEverythingForSync(now: now())
+        } catch {
+            WriteFailures.note("sync.markEverything", error)
+            // The engine's state is not saved past this, so a quit before the retry lands
+            // fetches the reset again at the next launch and marks everything then.
+            mustRefetch = true
+            Task {
+                try? await Task.sleep(for: FixedChoices.storeWriteRetryDelay)
+                guard await self.isRunning, let (_, database) = await self.database(for: zone) else { return }
+                await self.markEverything(database, zone: zone)
+                await self.pushOutbox()
+            }
+        }
     }
 
     /// A zone was deleted in iCloud. A profile's zone: the profile was deleted on another device.
@@ -571,7 +591,7 @@ public actor SyncCoordinator {
             return
         }
         transport?.addPending(zoneSaves: [zone], zoneDeletes: [])
-        if let (_, database) = await database(for: zone) { try? await database.markEverythingForSync(now: now()) }
+        if let (_, database) = await database(for: zone) { await markEverything(database, zone: zone) }
         await pushOutbox()
     }
 
@@ -579,7 +599,7 @@ public actor SyncCoordinator {
     /// deleted there. This device keeps its data and syncs only what changes from now on.
     public func purged() async {
         guard isRunning else { return }
-        for (_, database) in await databases() { try? await database.stopSyncTracking() }
+        for (_, database) in await databases() { do { try await database.stopSyncTracking() } catch { WriteFailures.note("sync.stopTracking", error) } }
         for task in observers.values { task.cancel() }
         observers = [:]
         inflight = [:]
@@ -598,7 +618,7 @@ public actor SyncCoordinator {
     /// from this device (the local copy is the user's only one).
     public func encryptedDataReset(_ zone: CKRecordZone.ID) async {
         transport?.addPending(zoneSaves: [zone], zoneDeletes: [])
-        if let (_, database) = await database(for: zone) { try? await database.markEverythingForSync(now: now()) }
+        if let (_, database) = await database(for: zone) { await markEverything(database, zone: zone) }
         await pushOutbox()
     }
 

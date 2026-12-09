@@ -18,6 +18,9 @@ extension MessagesEngine {
     /// Writes a contact's pin: the whole pin as one record (read back as it is), and beside it the
     /// accepted chain, its devices and the key state that the snapshot and the lists read.
     /// `notice`: the row of a change settled without waiting (`KeyNotice`).
+    ///
+    /// A failed write is logged (`WriteFailures`); the pin stays in memory, as before. Dropping
+    /// it there would also drop a hold the store does not have yet.
     func saveTrust(_ t: ContactTrust, notice: KeyNotice? = nil) async {
         let wasChanged = trust[t.accountID]?.state == .changed
         // History records parked for this sender (a device not learned yet, a key change not
@@ -40,7 +43,7 @@ extension MessagesEngine {
         let removed = t.removed
         let record = t.record()
         let live = Set(head.list.devices.map(\.deviceID))
-        let saved = try? await store.write { db -> (noted: [String], retry: Bool) in
+        let saved = await store.attempt("messages.saveTrust") { db -> (noted: [String], retry: Bool) in
             let contact = try db.contactID(account, nowMs: now)
             try db.execute(
                 sql: """
@@ -158,7 +161,8 @@ extension MessagesEngine {
         guard !changed.isEmpty else { return }
         let now = nowMs
         let found = changed
-        let noted = (try? await store.write { db -> [String] in
+        // Lost, the next publish finds the rows still missing and asks again.
+        let noted = (await store.attempt("messages.reconcileKeyNotices") { db -> [String] in
             var out: [String] = []
             for c in found {
                 guard let contact = try db.int("SELECT id FROM contact WHERE account_id = ?", [c.account.uuidString]) else { continue }
@@ -393,7 +397,8 @@ extension MessagesEngine {
     func noteHandle(_ handle: String?, of account: ID16) async {
         guard let store, let handle else { return }
         let now = nowMs
-        _ = try? await store.write { db in
+        // A hint: the handle comes again with the next list or lookup.
+        await store.attempt("messages.noteHandle") { db -> Void in
             let contact = try db.contactID(account, nowMs: now)
             try db.execute(sql: "UPDATE contact SET handle = ? WHERE id = ? AND handle IS NOT ?", arguments: [handle, contact, handle])
         }

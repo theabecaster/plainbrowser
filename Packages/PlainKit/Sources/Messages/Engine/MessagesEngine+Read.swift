@@ -595,7 +595,8 @@ extension MessagesEngine {
         await boot()
         guard let store else { return false }
         let now = nowMs
-        let kept = try? await store.write { db -> Bool in
+        // Not stored: false, and the caller says the reply was not sent.
+        let kept = await store.attempt("messages.keepReply") { db -> Bool in
             if let conversation = conversationID.flatMap(ID16.init(uuidString:)), let id = try db.conversationRowID(conversation) {
                 try Self.appendDraft(text, conversationRow: id, nowMs: now, in: db)
                 return true
@@ -616,7 +617,8 @@ extension MessagesEngine {
     func adoptWaitingReplies() async {
         guard let store, let secret = (try? config.secrets.read(.pushSecret)) ?? nil else { return }
         let now = nowMs
-        let changed = try? await store.write { db -> Bool in
+        // Lost, the replies keep waiting and are adopted at the next connection.
+        let changed = await store.attempt("messages.adoptReplies") { db -> Bool in
             guard let data = try db.engineValue(Self.waitingRepliesKey),
                   let waiting = try? JSONDecoder().decode([WaitingReply].self, from: data), !waiting.isEmpty
             else { return false }

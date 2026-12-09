@@ -101,7 +101,7 @@ Test vectors (input URL, key): `https://www.NYTimes.com/a/b?c` → `nytimes.com`
 `m.example.com`; `https://www.com/` → `www.com`;
 `https://bücher.de/` → `xn--bcher-kva.de`; `https://example.com.:443/` → `example.com`;
 `http://example.com:8080/` → none; `https://192.168.1.1/` → none; `https://[::1]/` → none;
-`https://printer.local/` → none; `https://payroll.corp/` → none; `https://box.tail8657d0.ts.net/`
+`https://printer.local/` → none; `https://payroll.corp/` → none; `https://box.tail1234.ts.net/`
 → none; `https://u:p@example.com/` → none; `file:///a` → none; a private tab → none.
 
 ## 5. Privacy

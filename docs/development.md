@@ -9,9 +9,9 @@ Xcode 27.2+, XcodeGen (`brew install xcodegen`) and `jq`. Every script runs from
 | `scripts/build.sh` | `xcodegen generate`, then a Debug simulator build of the app and UI tests (no simulator needed), for this Mac's architecture only (arm64). Log: `build/build.log`. |
 | `scripts/check.sh [--merge\|--all] [--dry-run] [--wide] [--host <name>]` | The way to test a change: picks the tests it needs and runs them on a test Mac through the job queue. Tier 1 by default, `--merge` before `dev`, `--all` nightly and before TestFlight. See `docs/testing.md`. |
 | `scripts/test.sh` | What `check.sh` runs on the test Mac: `swift test`, PlainKit's tests on an iOS simulator (`--package-ios`), and a test plan (`--plan`, `--only`) on `plain-duo`, `plain-17` or `plain-ipad` (`--devices`). Failed tests run once more; a pass then is reported FLAKY. With no options: all of `swift test`, then the Smoke plan on the Duo and iPhone 17. Simulators are clones of the Mac's templates (see "Simulators"), deleted afterwards; `KEEP_SIMS=1` keeps them; `PLAIN_SIM_PREFIX=plain-x` renames them. |
-| `scripts/perf-ab.sh <base> [<candidate>]` | The perf gate before `dev` while the Duo is away: both builds measured in turns on one simulator of a test Mac. Measures only what the diff can move. See "Perf A/B". |
+| `scripts/perf-ab.sh <base> [<candidate>]` | The simulator perf A/B, run against the tag `perf-baseline`: both builds measured in turns on one simulator of a test Mac. It runs alongside a merge or a release and never holds one. Measures only what the diff can move. See "Perf A/B". |
 | `~/.claude/scripts/plain-remote.zsh <host> <lane> '<cmd>'` | The shared job queue every build and test job goes through (source: `scripts/lib/plain-remote.zsh`; install with `scripts/install-plain-remote.sh`). See "Test Macs". |
-| `scripts/perf-gate.sh` | The perf tests (Perf test plan, Release). `--device` for the phone: the device gate, once in the device pass. The simulator mode (the default) is trend only since 2026-12-04. Appends a row to `docs/perf-log.md`. See below. |
+| `scripts/perf-gate.sh` | The perf tests (Perf test plan, Release). `--device` for the phone: the device gate, once at the end of a body of work, on the spare test iPhone. The simulator mode (the default) is trend only since 2026-12-04. Appends a row to `docs/perf-log.md`. See below. |
 | `scripts/install-duo.sh [--no-launch] [build]` | Release build for the device as "Plain Dev" (`dev.abrahamgonzalez.plainbrowser.dev`), installed beside the TestFlight app, never over it, then launch. `perf-gate.sh --device` uses the same id. Best effort: an install that fails (phone locked or unreachable) prints a note and exits 0; launch is skipped on a locked phone. `--no-launch` installs only. |
 | `scripts/matrix.sh [--quick\|--full] [--rows <ids>] [--out <dir>] [--host <name>\|--local] [-only-testing:<test>]` | The device matrix (`docs/device-matrix.md`): the capture tests, and the UI tests you name, on one `plain-matrix-<row>` simulator per screen class and setting, one at a time; a contact sheet per screen in `<out>/sheets/`. Runs on the test Mac (`PLAIN_TEST_HOST`) when one is set; see "Test Macs". |
 | `scripts/ci.sh [--tests '<test> ...'] [--matrix quick\|full] [--rows <ids>] [--no-smoke] [--no-unit]` | The same checks on GitHub's free hosted runners instead of a test Mac: `swift test`, the Smoke plan sharded over several runners on the Duo and iPhone 17 simulators, and, when asked, matrix rows (one runner each; sheets made here in `build/ci-matrix`). Pushes HEAD's tree as one parentless commit to `ci/<lane>`, waits, then deletes the branch and the run. See "GitHub Actions". |
@@ -52,11 +52,19 @@ lines.
 
 ## Test Macs
 
-Every build and test job runs on a test Mac (m6desk or macdesk), never on this one, so the owner
-can keep working here. Every job goes through the shared queue, `~/.claude/scripts/plain-remote.zsh
-<host> <lane> '<command>'`: two job slots per test Mac, one job per lane at a time, build and tests
-batched into one job. `scripts/check.sh` uses it for you. Set `PLAIN_TEST_HOST` to its ssh host name in `scripts/local.env` (gitignored; never commit a
-machine name) or the environment. `scripts/matrix.sh` then runs there and brings the results back:
+Every build, test and perf job runs on a test Mac (test Mac 1 or test Mac 2), never on this one,
+so the owner can keep working here. Every job goes through the shared queue,
+`~/.claude/scripts/plain-remote.zsh <host> <lane> '<command>'`: two job slots per test Mac, one job
+per lane at a time, build and tests batched into one job. `scripts/check.sh` uses it for you.
+
+The repo never names a machine. The test Macs are aliases in the gitignored `scripts/local.env`:
+`PLAIN_BUILD_HOSTS="mac1=<ssh host> mac2=<ssh host>"`, in the order jobs prefer them (mac1 is the
+default and the Device Hub host). Lanes and docs say `mac1` and `mac2` (test Mac 1 and 2); a test
+Mac's ssh host name works too. Logs and the queue's messages show the alias (`remote` for an ssh host it does not list). When a worktree's
+`local.env` has no `PLAIN_BUILD_HOSTS`, the main checkout's is used. Below, `<mac1>` stands for
+test Mac 1's ssh host name (for plain `ssh` and `rsync`). Set `PLAIN_TEST_HOST` to an alias in
+`scripts/local.env` or the environment, and `scripts/matrix.sh` runs there and brings the results
+back:
 
 ```sh
 scripts/matrix.sh --quick --out build/matrix        # on PLAIN_TEST_HOST when set
@@ -69,13 +77,13 @@ scripts/matrix.sh --quick --local                   # on this Mac, outside the s
 Every job, from an agent or a script, goes through one queue: `scripts/lib/plain-remote.zsh`,
 installed as `~/.claude/scripts/plain-remote.zsh` (the path sessions call) by
 `scripts/install-plain-remote.sh`, which checks the syntax and replaces the file atomically (jobs
-already running keep their copy). `scripts/lib/remote.zsh` (`matrix.sh --host`) and
-`scripts/perf-ab.sh` call the repo copy, so the slot protocol lives in one file.
+already running keep their copy). `scripts/lib/remote.zsh` (`matrix.sh --host`),
+`scripts/perf-ab.sh` and `scripts/check.sh` call the repo copy, so the slot protocol lives in one file.
 
 ```sh
-~/.claude/scripts/plain-remote.zsh m6desk <lane> 'scripts/build.sh && cd Packages/PlainKit && swift test --filter X'
-rsync -az m6desk:plain-lanes/<lane>/build/<path> build/      # bring results back
-ssh m6desk 'rm -rf ~/plain-lanes/<lane>'                     # once, when the lane's work is done
+~/.claude/scripts/plain-remote.zsh mac1 <lane> 'scripts/build.sh && cd Packages/PlainKit && swift test --filter X'
+rsync -az <mac1>:plain-lanes/<lane>/build/<path> build/      # bring results back
+ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the lane's work is done
 ```
 
 - This Mac (`local`, or `auto:<name>` while it is free) has one job slot shared by every lane:
@@ -165,6 +173,11 @@ never use a larger runner label (`-large`, `-xlarge`), which is billed. Why and 
 
 ## Device setup
 
+The device is the spare test iPhone (an iPhone 14 Pro) wired to the owner's Mac; device jobs go
+through the queue's `device` host (`~/.claude/scripts/plain-remote.zsh device <lane> '<cmd>'`), one
+at a time. The owner's own Duo is never used unless he says it is free; then Plain Dev only,
+launched silently, no settings changed, nothing deleted (the queue's `duo` host).
+
 The device scripts read the phone's UDID from `PLAIN_DEVICE`, or from `scripts/local.env`
 (gitignored):
 
@@ -216,10 +229,10 @@ Xcode with the team's Apple ID and build it once for the device with `-allowProv
 Xcode Cloud's managed signing uses the registered IDs.
 On 2026-12-06 the Messages extensions needed the same: `.share` was registered and App Groups
 switched on for `.notifications` and `.share` through the API, then a device build with
-`-allowProvisioningUpdates` on macdesk (Xcode signed in there) attached the group and made their
+`-allowProvisioningUpdates` on test Mac 2 (Xcode signed in there) attached the group and made their
 development profiles. This Mac's Xcode has no account, so those two profiles were copied from
-macdesk's `~/Library/Developer/Xcode/UserData/Provisioning Profiles`; the archive then signs here.
-Over plain ssh, macdesk's login keychain is locked (`errSecInternalComponent`), so archives stay
+Test Mac 2's `~/Library/Developer/Xcode/UserData/Provisioning Profiles`; the archive then signs here.
+Over plain ssh, test Mac 2's login keychain is locked (`errSecInternalComponent`), so archives stay
 on this Mac.
 
 Simulator builds sign without a team, and the group works there too. Tests:
@@ -273,7 +286,7 @@ does not match.
 | `memoryMB` | `testMemoryWithTenTabs`: `XCTMemoryMetric`'s absolute physical footprint of the app process with ten local pages in tabs, after the gallery shows them. WebKit's processes are not counted. |
 | `heavyHitchMsPerS` | `testHeavyPageScrollHitches`: `XCTHitchMetric` while scrolling TestServer `/big` (6,300 elements, 4,000 rules) with Appearance set to Dark, so dark pages darken it. Device only. |
 
-- **Simulator (default):** trend only since 2026-12-04; the gate is the A/B below. Runs on the `plain-perf-duo` simulator (iPhone Duo; `PLAIN_SIM_PREFIX`
+- **Simulator (default):** trend only since 2026-12-04; the A/B below is the simulator check. Runs on the `plain-perf-duo` simulator (iPhone Duo; `PLAIN_SIM_PREFIX`
   renames it), shut down afterwards and deleted when the run created it. Fails on a test failure or on a regression of more than 20%
   (`simRegressionTolerance` in `perf/budgets.json`) against the previous `sim` row for the same
   metric. Simulator numbers are not comparable to the device budgets.
@@ -311,17 +324,20 @@ them, with the keyboard-start parts of focus and New Tab, under "report only"
 
 Exit codes: 0 pass, 1 budget breach, regression or test failure, 2 device not ready.
 
-## Perf A/B (the gate while the Duo is away)
+## Perf A/B
 
-Since 2026-12-04 the perf gate before `dev` is `scripts/perf-ab.sh`; `perf-gate.sh --device` runs
-once at the end, in the device pass (`docs/device-matrix.md`). Why and how it decides:
+`scripts/perf-ab.sh perf-baseline` measures a change against the tag `perf-baseline` (not
+`origin/dev`, not the last release). The lead runs it alongside the merge and the TestFlight build:
+it never holds either, and a metric it finds worse gets a quick follow-up build, so nothing slower
+stays on `dev` (`docs/workflow.md`, "Perf and devices"). `perf-gate.sh --device` runs once at the
+end of a body of work (`docs/device-matrix.md`, "Device pass"). Why and how it decides:
 `docs/research/sim-accuracy.md`.
 
 ```sh
-scripts/perf-ab.sh origin/dev                       # HEAD against dev: what the diff can move
-scripts/perf-ab.sh origin/dev --dry-run             # only print what it would measure
-scripts/perf-ab.sh origin/dev HEAD --host macdesk   # pin the test Mac (default auto, picked once)
-scripts/perf-ab.sh origin/dev --tests testLaunch,testKeystrokeToSuggestions --rounds 4
+scripts/perf-ab.sh perf-baseline                    # HEAD against the baseline: what the diff can move
+scripts/perf-ab.sh perf-baseline --dry-run          # only print what it would measure
+scripts/perf-ab.sh perf-baseline HEAD --host mac2   # pin the test Mac (default auto, picked once)
+scripts/perf-ab.sh perf-baseline --tests testLaunch,testKeystrokeToSuggestions --rounds 4
 ```
 
 - Run it from this Mac (it only ships trees and waits) or any checkout with both refs; it never
@@ -341,7 +357,7 @@ scripts/perf-ab.sh origin/dev --tests testLaunch,testKeystrokeToSuggestions --ro
 - **Base cache**: the base build is kept per base commit on each test Mac
   (`~/plain-lanes/.perf-base/<sha>/`, `simAb.baseCacheMB` in all, least recently used out first)
   and reused only when its key matches: the commit, the build settings, the Xcode and simulator
-  SDK builds. A/Bs against the same `dev` commit then build only the candidate.
+  SDK builds. A/Bs against the same base (the `perf-baseline` tag) then build only the candidate.
 - Time: every simulator test takes about 10 min per build per round, so 3 rounds of all of them
   take about 60 min plus extra rounds for inconclusive metrics; the four launch tests alone take
   less than half of that. The builds take 1 to 2 min each, the candidate's only on a cache hit.
@@ -358,7 +374,8 @@ scripts/perf-ab.sh origin/dev --tests testLaunch,testKeystrokeToSuggestions --ro
 - Exit codes: 0 nothing worse (or nothing to measure), 1 a metric worse or a test the candidate
   failed and the base passed, 2 build or setup failure, 3 the host stayed busy (refused, try again
   or the other Mac) or the deadline passed, 4 a metric still inconclusive after the last round or
-  a test the base failed. 1 and 4 block a merge to `dev`.
+  a test the base failed. 1 and 4 call for a quick follow-up fix; they never hold a merge or a
+  release. The report and `docs/perf-log.md` name the test Mac by its alias.
 
 ## Simulators
 
@@ -374,7 +391,7 @@ simulator made once per Mac, booted once until its setup was done, and shut down
 disable background daemons no job needs (Apple Intelligence, Siri, speech, Fitness, photo
 analysis: `SIM_QUIET_LABELS`) and the wallpaper (poster) extensions the iOS 27.2 runtime keeps
 relaunching; clones inherit it. An idle booted simulator went from 178 to about 8 CPU-seconds per
-minute (macdesk, 2026-12-06), and Settings, the Home Screen and screenshots still work. Below 25 GB free no v3 is made and an existing v1 template is
+minute (test Mac 2, 2026-12-06), and Settings, the Home Screen and screenshots still work. Below 25 GB free no v3 is made and an existing v1 template is
 cloned instead. Each clone is
 its own full copy; nothing boots or changes a template after it is made, so no state is shared
 between jobs. Your own scripts can do the same: `source scripts/lib/sim.zsh; udid=$(sim_new
@@ -445,6 +462,8 @@ runs only: no drag lift under the menu).
 ## TestFlight
 
 Every TestFlight build keeps version 0.1.0 with a new build number: a new version would put each build through a full Beta App Review, while builds of a known version pass at once (owner, 2026-12-07). The App Store version is 1.0.0, set by hand.
+
+Ship when the tests pass: the perf A/B runs alongside and never holds a build. A bug testers hit gets a small hotfix lane: the fix, `dev`, `main`, and a TestFlight build, quickly.
 
 `scripts/testflight.sh <notes-file> [--build N] [--skip-upload] [--cloud | --auto] [--dry-run]` ships the current checkout:
 

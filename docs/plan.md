@@ -99,7 +99,7 @@ SystemSync and WidgetUI. `docs/architecture.md` has the current map.
 4. **Main thread is for UI only.** No disk, network, database, JSON or image decoding on the main thread. Storage calls are `async`, and heavy work is `@concurrent`. A debug-build check flags main-thread I/O.
 5. **Every user-visible interaction has a signpost** (`PerfSignposts`): launch, URL bar focus, keystroke → suggestions shown, tab switch, gallery open/close, fold/unfold settle, page commit and finish. If an interaction has no signpost, it is not done.
 6. **Performance is part of every change.**
-   - Every milestone and every later change runs the perf gate on the Duo before it merges. A budget breach blocks the merge, the same as a failing test.
+   - Every change to app sources gets the simulator perf A/B against the tag `perf-baseline`, alongside the merge. It never holds a release; a regression is fixed in a quick follow-up build, so nothing slower stays on `dev`. The device gate runs once at the end of a body of work (owner, 2026-12-09; was: the perf gate on the Duo blocks every merge).
    - Each merge records its numbers in `docs/perf-log.md`, so a slowdown can be traced to the exact merge.
    - Any new dependency, animation or background work states its perf cost in the merge notes.
 7. **No speculative abstraction.** No DI framework, no coordinator framework, no reactive framework. Plain Swift types, initializer injection, `@Observable` and `async/await`.
@@ -315,10 +315,9 @@ Now: built as Summarize Page and Browse for Me (`Intelligence`, docs/research/br
 ## 9. How the overnight build runs
 
 - I orchestrate from this Mac, one implementation agent per milestone, in order (M0 to M4). I review each milestone's diff before it merges.
-- Machines: the Mac paired with the Duo does all device installs and on-device perf tests. Other build Macs only add simulator and build capacity. They are shared with other work, so check load and running simulators before using one, work in your own build folder, and never touch other simulators or folders.
+- Machines: the owner's Mac has the spare test iPhone for device installs and on-device perf tests, once at the end of a body of work; the owner's Duo only when he says it is free. The test Macs run every build, simulator test and perf job through the shared job queue. They are shared with other work, so check load and running simulators before using one, work in your own build folder, and never touch other simulators or folders.
 - UI framework choice (reviewed 2026-11-26): no TCA, because its per-event store actions add overhead on scroll and gesture paths. Not all-SwiftUI, because the web view is UIKit anyway and the hot paths need direct control. Optional proof: in M2, build the tab gallery in both UIKit and SwiftUI and keep whichever passes the hitch budget.
-- Every milestone must pass: `swift test`, simulator UI smoke tests (outer + inner + regular iPhone sizes), perf gate on the Duo, then install on the Duo and take screenshots of both screens.
-- Each passing milestone gets installed, so the Duo always holds the newest working build.
+- Every milestone must pass: `swift test` and simulator UI smoke tests (outer + inner + regular iPhone sizes), with screenshots of both Duo screens on the simulator. The perf A/B runs alongside; the device checks come once at the end (owner, 2026-12-09; was: the perf gate and an install on the Duo for every milestone).
 - If a milestone fails its gate after a few fix attempts, I stop at the last good build and write down exactly what failed.
 - Morning: a short report with what shipped, budget numbers per milestone, screenshots, and known issues.
 

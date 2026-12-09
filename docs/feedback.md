@@ -197,7 +197,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   "Composers"): on a hardware keyboard Return sends, Shift-Return makes a new line, and text still
   being composed keeps Return. `ComposerTextView` already does this. The UI tests
   (`KeyboardReturnTests/testComposerReturn`, `testCommentsComposerReturn`) skip on the test Macs'
-  simulators, which give the typed key to no text view (both skipped again on macdesk, 2026-12-08).
+  simulators, which give the typed key to no text view (both skipped again on test Mac 2, 2026-12-08).
   `ComposerReturnKeyTests` (FeatureUITests, iOS simulator) now reads the composer's key commands
   and performs them as UIKit does: Return sends, Shift- and Option-Return add a line, composed
   text and a read-only chat take no Return. It always runs.

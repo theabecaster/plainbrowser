@@ -233,7 +233,7 @@ indicator), 13 mini (375x812), 17 (402x874) and 18 Pro Max (440x956). The pages 
 (`developer.apple.com`, a long host on purpose), plus the local test server for Forward ("Not
 Secure — localhost"). Dark is Plain's Appearance and Page Appearance set to Dark, so the pill also
 carries the moon: its narrowest case. They are kept in the session scratchpad, not committed
-(`$PB` = `/private/tmp/claude-501/-Users-theabecaster-plainbrowser/98754455-8f3a-4208-af6d-6e628dbf83a5/scratchpad/phonebar`):
+(`$PB` = `<scratchpad>/phonebar`):
 
 | What | Path |
 |---|---|

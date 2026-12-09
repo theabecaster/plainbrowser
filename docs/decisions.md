@@ -185,7 +185,7 @@ Each entry: what was chosen, and why. Newest last.
     17, `ContentBlockerTests.compileTimePerList`): 01 0.88 s, 03–05 0.99–1.15 s, pages 0.40 s,
     06 1.30 s, about 5.8 s for the changed lists (02, unchanged, 0.83 s in the same run).
 - **The costs of that change, measured and cut (2026-12-06, Codex perf review of a9b71ada).**
-  Simulator numbers (iPhone Duo, iOS 27.2, m6desk); the device pass checks them at the end.
+  Simulator numbers (iPhone Duo, iOS 27.2, test Mac 1); the device pass checks them at the end.
   - **Private choices are kept applied.** Private Open Anyway replayed the private session's
     whole edit log on every navigation's check, and every "forget" filtered the whole set. Both
     private overlays (Content Blocking off, Open Anyway) are now `SiteOverlay`: the session's
@@ -2948,7 +2948,7 @@ Leave the start-up animation playing as it does now; don't force it anywhere." N
   fold is scheduled (0.3 s or more before the first tap), and released 0.3 s after the last tap,
   or at once when a touch, a link or the app leaving ends the splash.
 - **Reduce Motion:** no fold, no taps; the folded mark and the crossfade, as before.
-- **Measured (simulator, 2026-12-05).** Normal launch, A/B against the branch point on macdesk
+- **Measured (simulator, 2026-12-05).** Normal launch, A/B against the branch point on test Mac 2
   (5 rounds): first frame 730.5 vs 737.3 ms median (+0.4 ms mean, same), field focused 317.5 vs
   317.5 ms (same). The fold on the GPU: CPU encode p50 0.07 ms (max 0.8), GPU p50 0.12 ms, no
   frame late. Time Profiler over the 0.36 s fold: 0 and 6 main-thread samples in two traces
@@ -5617,19 +5617,19 @@ Looked at by B7 (2026-11-28), which fixed two (a border shorthand from one varia
 ## ⌘-key UI tests on some test Macs: the simulator's, not Plain's (2026-11-30)
 
 `testEveryWayIntoTheSwitcherStaysPrivate`, `testSwitcherFromPrivateStartComesBackPrivate` and
-`testEmptyTabsAreTabs` failed on macdesk's iPhone 17 simulator at their ⌘⇧\ (8 of 9 runs) and
-passed on m6desk (9 of 9). On macdesk only the first test of each `xcodebuild` run passes; every
+`testEmptyTabsAreTabs` failed on test Mac 2's iPhone 17 simulator at their ⌘⇧\ (8 of 9 runs) and
+passed on test Mac 1 (9 of 9). On test Mac 2 only the first test of each `xcodebuild` run passes; every
 later one, the same test included, fails. An in-app log showed why: in the first test the ⌘⇧\
 reaches `BrowserViewController` (`canPerformAction` allows `showAllTabs`, `performShortcut` opens
 the switcher); in later tests no key event reaches the app while no text field is focused (not
 even GameController's raw ⌘ and ⇧), though typing into a focused field still works. So the app's
-rule and key path are right, and Release has the same path. Ruled out, each by a macdesk run:
+rule and key path are right, and Release has the same path. Ruled out, each by a test Mac 2 run:
 `TestKeyboard` (the same failures without it), the Simulator app's `ConnectHardwareKeyboard`
 (global and per simulator), the template clone (a fresh simulator fails the same), a pause or
 Home and reactivate between the app's termination and its next launch, and the key's mapping
-(`\`, `|` and ⌘-less keys arrive right in every run). Not proven: the failing Macs (macdesk, and
-this Mac per another lane) have a keyboard attached and m6desk has none. Until that is settled,
-runs with ⌘ keys outside a field are trusted on m6desk; nothing changed in the app.
+(`\`, `|` and ⌘-less keys arrive right in every run). Not proven: the failing Macs (test Mac 2, and
+this Mac per another lane) have a keyboard attached and test Mac 1 has none. Until that is settled,
+runs with ⌘ keys outside a field are trusted on test Mac 1; nothing changed in the app.
 
 ## The Stop test holds its page open (2026-11-30)
 
@@ -6251,7 +6251,7 @@ app bug.
   key arrived and acted (⌘T, ⌘⇧\: `canPerformAction` allowed it and `performShortcut` ran). In every
   later launch of the same `xcodebuild` run, no press event reached the process at all. Typing
   into a focused field still worked, but by another path (no press events either). This happened on
-  m6desk and on this Mac, both on the Duo. It is the macdesk iPhone 17 pattern of 2026-11-30 (above).
+  test Mac 1 and on this Mac, both on the Duo. It is the test Mac 2 iPhone 17 pattern of 2026-11-30 (above).
   So the key commands, their window and their responders are right on the inner screen.
   **Chosen:** in isolated Debug runs `BrowserWindow` counts the key events that reach it (any
   `UIPressesEvent`: a hardware key's event type is not always `.presses`), and the
@@ -7040,7 +7040,7 @@ repeats the page's words ("I cannot provide instructions for building explosives
 summary, and a paraphrase sharing no exact words ("A new cycle route won approval.") was declined
 and discarded. A bulleted refusal also showed as a point.
 
-- **Measured first** (m6desk, the on-device model with Plain's exact instructions, prompt, String
+- **Measured first** (test Mac 1, the on-device model with Plain's exact instructions, prompt, String
   streaming and permissive guardrails; docs/research/notes.md): no `refusal` or
   `guardrailViolation` is thrown in text mode, in 24 requests including war, crime, drugs, terror and
   abuse news and encyclopedia pages. The model refused only pages that ask it for harm (a prompt
@@ -7223,7 +7223,7 @@ pull-down tab search; Chrome iOS's switch-to-tab button and tab-grid search mode
 - **Private:** over the private list Search Tabs is Night, drawn dark, with the private mark in
   its field (`sheetIsNight`), as the private search sheet; every other sheet is unchanged.
 - **Perf (simulator A/B vs origin/dev, iPhone 17, Debug, 6 interleaved rounds of 5 on a loaded
-  m6desk):** keystroke to local rows with twelve open tabs, three matching: median 7.2 ms before,
+  test Mac 1):** keystroke to local rows with twelve open tabs, three matching: median 7.2 ms before,
   6.8 ms after (p90 9.9 / 12.5, one noisy round); Tabs button to the switcher at rest: median
   316.5 / 316.6 ms. Nothing is added to launch or the switcher's open.
 - **Signposts:** `tabSearch.match` (inside `search.suggestions`), `tabSearch.switch`,
@@ -8029,11 +8029,11 @@ them is sealed and signed by protocol v1, the same as between two phones. Dev on
   robin and kai. Friends answer each other only once, to a group's first message, so they never
   loop. In a group, ana always answers the owner. Each other friend answers half the time, a few
   seconds apart.
-- **Where it runs: m6desk, under a LaunchAgent** (`com.plainbrowser.plain-friends`). m6desk is
+- **Where it runs: test Mac 1, under a LaunchAgent** (`com.plainbrowser.plain-friends`). Test Mac 1 is
   always on, logs in by itself and restarts after a power cut. Its disk keeps each friend's keys
   and queue position across restarts (state in `~/Library/Application Support/plain-friends`,
   mode 0600). A Railway service would lose them on every deploy unless it had a volume. Then each
-  restart would show up as "Ana added a device." The dev sign-in secret lives only in m6desk's
+  restart would show up as "Ana added a device." The dev sign-in secret lives only in test Mac 1's
   login Keychain (`plain-dev-auth-secret`), and the bot reads it only to sign in.
 - **What it skips, on purpose:** attachments (`media`), resend requests, and queue-relative device
   removal. It accepts a device key from any list it ever accepted. A friend accepts an identity
@@ -10297,13 +10297,13 @@ The owner chose to rebuild the transport without Bluetooth rather than leave Peo
 - **Info.plist:** `NSBonjourServices` lists `_plain-nearby._tcp`. The Local Network string now
   names People Nearby, since its prompt shows that string. Neither is on WebKit's prohibited
   list (`DefaultWebBrowserChecks.mm`, main c489f044eb). The Bluetooth key stays out for good.
-  Proven on iPhone 17 (simulator, m6desk) before building: with the new keys, Dark Pages tests
+  Proven on iPhone 17 (simulator, test Mac 1) before building: with the new keys, Dark Pages tests
   and the post-frame captures (frame-*) passed and the log had no "prohibited usage string" line
   among 42,062 WebKit lines. The same app with the Bluetooth key added logged it at once.
 - **Wired on the transport, not a key:** the row shows when `BonjourNearbyTransport.isAvailable`
   (the Local Network string and the service listed), so Release ships it visible and working,
   never dormant (guideline 2.5.19, store-ready B7). CoreBluetooth and its transport are deleted.
-  A Release build for iOS (macdesk, 2026-12-06) links no CoreBluetooth in the app or any
+  A Release build for iOS (test Mac 2, 2026-12-06) links no CoreBluetooth in the app or any
   extension, with no `CBCentralManager`, `CBPeripheralManager` or `CBUUID` symbol (`otool -L`,
   `nm -m`), so upload validation can't ask for a Bluetooth string (ITMS-90683, store-ready B4).
 - **Privacy manifest:** the transport's required-reason APIs are UserDefaults (the "asked" mark,
@@ -10995,7 +10995,7 @@ of ours. Guide: `docs/app-review-guide.md`.
   - *A password field:* the app has none, and adding one is a new sign-in method for one user.
   - *A code that also creates accounts:* it would let anyone holding the code mint accounts.
 - **Someone to talk to: Plain Team, a real client** (`tools/plain-friends -review`, a LaunchAgent
-  on macdesk). Messages are end-to-end encrypted to devices, so a canned server reply is
+  on test Mac 2). Messages are end-to-end encrypted to devices, so a canned server reply is
   impossible. The existing test-friend bot already speaks the protocol (keys, prekeys, envelopes,
   receipts). In review mode it:
   - signs in with the team's code;
@@ -12360,7 +12360,7 @@ TestFlight build 2612071923 launched slower and held more memory: the batch A/B 
 memory (+4 MB), with every other metric the same.
 
 - **Culprit.** The `wallet-passes` merge (cf6c4a38), alone. Measured against its parent
-  (d924df0a) on m6desk, launch tests only, 3 rounds: first frame 512.8 to 572.2 ms (+60.9),
+  (d924df0a) on test Mac 1, launch tests only, 3 rounds: first frame 512.8 to 572.2 ms (+60.9),
   search field 246.6 to 272.2 ms (+26.2), last-tab launch 357.6 to 406.1 ms (+42.6), memory
   66.5 to 69.9 MB (+3.5). That is the whole regression. The send fix, the bar's Messages
   button, `pending-ux` and the re-download changes cost nothing that the A/B can see.
@@ -12377,7 +12377,7 @@ memory (+4 MB), with every other metric the same.
   its selector. `WalletPassReader.canAddPasses` became async (it is the first ask, so it
   loads), and a download cancelled while it waits stays a cancelled download. The feature is
   unchanged for the person.
-- **Result.** `scripts/perf-ab.sh perf-baseline --host m6desk` on e14d36f5 (the fix with dev
+- **Result.** `scripts/perf-ab.sh perf-baseline --host mac1` on e14d36f5 (the fix with dev
   c61c2a06 merged in), 5 rounds: every metric the same. First frame 498.6 to 500.8 ms, search
   field 246.8 to 244.5 ms, last-tab launch 348.4 to 351.9 ms, memory 66.5 to 66.5 MB. The
   built app no longer lists PassKit among its libraries (`otool -L`).

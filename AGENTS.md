@@ -15,8 +15,9 @@ Plain is an iOS web browser built for speed and feel. It has a UIKit shell, uses
 
 - **Opinionated and simple.** Plain makes the decisions in its internal logic. Users get the fewest possible settings and options. Add a setting only when no single default can be right for most people, and prefer a smart automatic behavior over a toggle. Per-site choices are remembered automatically, not configured. Options live in menus on the thing they act on. Every value Plain decides goes in `FixedChoices.swift` with a reason. See `docs/ui-reference.md`.
 - **Every control earns its place in the current state.** See `docs/state-rules.md`.
-- **Tests gate every change.** Test with `scripts/check.sh`: tier 1 every fix round, `--merge` before `dev`, `--all` nightly and before TestFlight. It runs on a test Mac through the job queue; never run `swift test`, `xcodebuild` or simulators on the owner's Mac. A failing test blocks the change; a FLAKY one is reported, never ignored. See `docs/testing.md`.
-- **Performance is a requirement.** A change to app sources runs the perf gate before it lands on `dev`; `check.sh --merge` says when. While the Duo is unavailable (since 2026-12-04) the gate is the simulator A/B, `scripts/perf-ab.sh origin/dev`: exit 1 or 4 blocks the change, the same as a failing test. The device gate, `scripts/perf-gate.sh --device`, runs once at the end, in the device pass (`docs/research/sim-accuracy.md`, `docs/device-matrix.md`). Budgets live in `perf/budgets.json`.
+- **Tests gate every change.** Test with `scripts/check.sh`: tier 1 (the suites the change touches) every fix round, `--merge` before `dev`, `--all` nightly and before TestFlight. Every build, test and perf job runs on a test Mac through the shared job queue (`~/.claude/scripts/plain-remote.zsh`); never run `swift test`, `xcodebuild` or simulators on the owner's Mac. A failing test blocks the change; a FLAKY one is reported, never ignored. See `docs/testing.md`.
+- **Performance is a requirement, and it never holds a release.** Nothing slower stays on `dev`. A change to app sources gets the simulator A/B against the tag `perf-baseline`, `scripts/perf-ab.sh perf-baseline` (`check.sh --merge` says when). It runs alongside: a TestFlight build ships when the tests pass, and a metric the A/B finds worse (exit 1 or 4) is fixed in a quick follow-up build. Perf runs on simulators; the device gate, `scripts/perf-gate.sh --device`, runs once at the end of a body of work (`docs/device-matrix.md`, "Device pass"). Budgets live in `perf/budgets.json`.
+- **Devices come last.** Device tests use the spare test iPhone on the owner's Mac. The owner's own Duo is never used unless he says it is free; then Plain Dev only, launched silently, no settings changed, nothing deleted.
 - **Layers point one way:** UI → WebEngine/ContentBlocking/Reader → Storage → BrowserCore. `BrowserCore` and `Storage` never import UIKit or WebKit.
 - **One owner per piece of state.** `TabStore` owns tabs. Each `Tab` owns its own state. The web view pool owns every `WKWebView`; UI code never creates one.
 - **The main thread is for UI only.** No disk, network, database or decoding work on it.
@@ -26,11 +27,12 @@ Plain is an iOS web browser built for speed and feel. It has a UIKit shell, uses
 - **Every screen we support.** Every UI change runs `scripts/matrix.sh --quick` for the screens and states it touches (`--rows` and `-only-testing:` narrow it) before it is handed back, and the lead reads the contact sheets. The full matrix runs before each TestFlight release when the machine allows. See `docs/device-matrix.md`.
 - **Layout comes from size classes and view bounds.** Never use `UIScreen.main`, device model or orientation.
 - **Simulators:** create your own, named `plain-*`, and never touch other simulators.
-- **Clean up when you finish.** Shut down and delete the simulators you created. Remove build output, test results, traces and screenshots you made. Remove your worktrees and merged branches. Leave the repo, its folders and the machine clean and ready for the next person.
+- **Clean up when you finish.** Shut down and delete the simulators you created. Remove build output, test results, traces and screenshots you made. Remove your worktrees and merged branches. Leave the repo, its folders and the machine clean and ready for the next person. Proof and deliverables are kept, in `build/<name>-proof/` (gitignored) or in `docs/`, never only in a temp folder.
 
 ## Git
 
-- `main` is the latest release. `dev` is where work happens. Commit to `dev`, and merge into `main` only for a release.
+- `dev` is where work happens, and it feeds TestFlight. `main` is the latest release. Commit to `dev`, and merge into `main` only for a release. After the App Store launch, production fixes go on `release/<version>` branches.
+- A bug TestFlight testers hit gets a small hotfix lane: fix, `dev`, `main`, a TestFlight build, quickly.
 - Commit small and often, then push.
-- Never commit secrets, device IDs or machine names. Local values go in the gitignored `scripts/local.env`.
+- Never commit secrets, device IDs or machine names. Local values go in the gitignored `scripts/local.env`; the test Macs are `mac1` and `mac2` there (`PLAIN_BUILD_HOSTS`), and docs call them test Mac 1 and test Mac 2.
 - License: AGPL-3.0-only. Code from other projects must use a compatible license, recorded in `docs/decisions.md`.

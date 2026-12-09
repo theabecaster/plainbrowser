@@ -63,14 +63,6 @@ NOTES=$(<$NOTES_FILE)
 "${0:A:h}/../tools/autoconsent/check.sh" || true
 # The commit being released should have a green tier-2 result (docs/testing.md). A warning only.
 "${0:A:h}/check.sh" --status HEAD || true
-# Plain Team's help ships only once the lead has read what changed in it since the last TestFlight
-# build (scripts/help-build.sh --diff, then --approve; docs/research/team-friend-design.md §5.2).
-# Xcode Cloud archives the committed bundle unstamped, so for it an article not out yet also stops.
-if (( ! SKIP_UPLOAD )); then
-  help_gate=(--gate); [[ $WHERE != local ]] && help_gate+=(--cloud)
-  "${0:A:h}/help-build.sh" $help_gate \
-    || die "the help changed and is not approved: scripts/help-build.sh --diff, then --approve"
-fi
 
 for v in ASC_KEY_ID ASC_ISS TESTFLIGHT_APP_ID TESTFLIGHT_GROUP_ID; do
   [[ -n ${(P)v:-} ]] || die "$v is not set (environment or scripts/local.env)"
@@ -202,6 +194,22 @@ if [[ $WHERE == cloud ]]; then
   fi
 fi
 [[ $WHERE == cloud ]] || use_group $TESTFLIGHT_GROUP_ID
+# Plain Team's help ships only once the lead has read what changed in it since the last TestFlight
+# build (scripts/help-build.sh --diff, then --approve; docs/research/team-friend-design.md §5.2).
+# Checked once the build's place is known. Xcode Cloud archives the committed bundle unstamped, so
+# an article not out yet (exit 3) sends an --auto build here, where stamping leaves it out.
+if (( ! SKIP_UPLOAD )); then
+  help_rc=0
+  if [[ $WHERE == cloud ]]; then "${0:A:h}/help-build.sh" --gate --cloud || help_rc=$?
+  else "${0:A:h}/help-build.sh" --gate || help_rc=$?; fi
+  if (( help_rc == 3 && CLOUD_FALLBACK )); then
+    WHERE=local; use_group $TESTFLIGHT_GROUP_ID; say "help not out yet is in the bundle: archiving here, where the build leaves it out"
+  elif (( help_rc == 3 )); then
+    die "--cloud would ship help that is not out yet; archive here (no --cloud) to leave it out"
+  elif (( help_rc )); then
+    die "the help changed and is not approved: scripts/help-build.sh --diff, then --approve"
+  fi
+fi
 if [[ $WHERE == cloud ]]; then say "Xcode Cloud build of $BRANCH $(git rev-parse --short HEAD) for $APP, group ${GROUP% *}"
 else say "build $BUILD of $BRANCH $(git rev-parse --short HEAD) for $APP, group ${GROUP% *}"; fi
 

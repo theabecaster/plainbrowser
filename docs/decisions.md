@@ -13427,3 +13427,64 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; wording and motion: doc
 - **Left out on purpose:** a per-message exception inside a Hide Media chat (turn it off, then
   Hide what matters); covering one shown message alone (Hide Again covers all, in one place); an
   intro or tip (owner: "no update intro needed").
+
+## Share sheet: Read Later and Add to Favorites (2026-12-09, share-saves)
+
+The feature gap audit (docs/research/feature-gap-audit.md, section 2 "Share sheet, signed out" and
+section 3 row 2) found that "Plain" in another app's share sheet could only send into a chat.
+Signed out it offered Save for Later, which wrote a record (`HandoffStore.publishSaved`) that no
+code ever read: the share was lost after 7 days. It could not keep a page at all.
+
+- **Chosen: Read Later and Add to Favorites under the link, signed in or not.** Two tiles side by
+  side (the symbol over the name; stacked rows at the accessibility sizes), for any web link, in
+  every state: with the faces when there is someone to send to, and alone with one line saying
+  why there is nobody (signed out, the session ended, banned, nobody listed yet) otherwise. A
+  first-time user who never signs in to Messages gets two choices that work. The names are the
+  app's own: the page sheet's "Read Later" and the keyboard's "Add to Favorites"; the confirmation
+  is the app's toast, "Added to Reading List" / "Added to Favorites", 1.5 s, then the sheet closes.
+- **One concept, not two: Save for Later is gone.** It was a Messages-only holding place (kept 7
+  days, "offered once after sign-in", which was never built). Read Later puts the page where every
+  other kept page is, the reading list, and it syncs to iCloud. Shared text (no link) has no place
+  but a chat, so it gets no save tiles; signed out it says what sending needs, with Cancel.
+- **How the page reaches the store: a file, never the database.** The extension writes one small
+  JSON record per save in the App Group's `ShareSaves/` folder (`ShareSaveInbox`, PlainShared):
+  written under a `.tmp-` name, `fsync`ed, renamed (atomic), the folder `fsync`ed, then a Darwin
+  notification (`<app group>.share-saves`) tells a running Plain to look. The app imports at launch
+  once its database is open, at each return to the foreground and on that notification
+  (`ShareSaveImport`, SystemSync), with ordinary `AppDatabase` writes (`saveForLater`,
+  `addFavorite`), so the sync triggers send them to iCloud like any other change. A file that
+  cannot be read now is kept for the next look; only one read whole that is not a record is
+  removed. The extension offers the two only for an address it can write (64 KB at most), so
+  nothing it confirms is refused later. The extension never opens SQLite: a second writer in a process iOS
+  may suspend holding a file lock risks the 0xdead10cc kill and a torn database. Rejected: an App
+  Group copy of the database (two writers), and handing the page over through a `plainbrowser:`
+  link (an extension cannot open its app).
+- **The profile: always the default one.** The extension cannot know which profile the person
+  means, and a question in the sheet would be a setting nobody wants. Following "the window the
+  user was in last" (as the widgets do) raced at launch and on a switch: a save could land in
+  whichever profile happened to be open (Codex round 1). A fixed destination is predictable.
+- **A replay changes nothing.** A record is deleted only after the write, so a crash in between
+  imports it again. A reading list item added at or after the save's time is that save (or a
+  later one) and is left alone, read or not; an older item is saved again and moves to the top as
+  unread, as Read Later does in the app. An existing favorite stays as it was.
+- **Old Save for Later records are picked up.** `Messages/Handoff/saved-*/record.json` from shipped
+  builds become Reading List items, whatever their age (Messages' import stopped sweeping them
+  after 7 days, so nothing deletes them first). A note with a link in it saves that link, with the
+  whole note as the item's excerpt. Several notes for one page are merged, oldest first, never
+  overwritten; a note that is already a whole paragraph of the excerpt is not added again. A note
+  with no link has no place in Plain: it is left in its folder, never deleted by this import
+  (owner, 2026-12-09).
+- **While someone is picked, a send is under way or waits for Try Again, the tiles are off:**
+  keeping the page closes the sheet, which would silently drop the picks.
+- **Left out: Open in Plain.** iOS gives a share extension no way to open its own app
+  (`NSExtensionContext.open` works only for Today widgets and iMessage apps); the known workaround
+  walks the responder chain to `UIApplication`, which is unsupported behavior (its old form broke
+  in iOS 18) that App Review can reject. With Plain as the default browser, the link itself already
+  opens in Plain from the sharing app.
+- **Network:** Read Later and Add to Favorites send nothing anywhere; the record stays on the
+  phone until Plain reads it.
+
+Fixed values: `FixedChoices.shareSaveTempLife` (1 hour), `FixedChoices.shareSaveImportDelay`
+(none), `ShareChoices.savedHoldMs` (1.5 s). Signpost `share.save`. Tests: `ShareSavesTests`
+(round trip, duplicates and re-import, pruning, old records, sync outbox, a save written while
+Plain runs) and `ShareSheetTests`.

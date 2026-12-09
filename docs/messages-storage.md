@@ -1102,15 +1102,14 @@ Accepted limits:
   record's job is done, and a record that outlives its import would be imported again. Accepted
   limit: when the copy came first (step 1), the extension's local media is not kept; the
   attachments download like received ones (S12.3) while the server holds them.
-- **S6.22 Save for Later, signed out.** Signed out, the extension writes a different record,
-  `Handoff/saved-<uuid>/` (durable rename): format version, the content and payloads, created
-  time; no client id, generation or conversation. It is never imported or sent by itself. The
-  plan: after sign-in the composer offers it once, and sending it is an ordinary new send with a
-  new client id. **Not built yet (known gap, 2026-12-09):** the app never reads these records
-  (`HandoffStore.saved(nowMs:)` has no caller), so a saved share waits unseen until it expires;
-  see `docs/research/feature-gap-audit.md`, section 2. It is deleted when used or discarded, or,
-  once 7 days old, at the next import (`importAll`, which runs only while signed in; UX plan §4). `.tmp-*` directories older than
-  1 hour are deleted (an extension killed mid-write).
+- **S6.22 Save for Later, signed out (retired 2026-12-09).** Builds up to 2026-12-08 wrote, signed
+  out, `Handoff/saved-<uuid>/record.json` (durable rename: version, the content, created time; no
+  client id, generation or conversation), which nothing read. The extension now offers Read Later
+  and Add to Favorites instead, signed in or not, through the App Group's `ShareSaves/` folder
+  (docs/decisions.md, "Share sheet: Read Later and Add to Favorites"). The app's share-saves import
+  reads the old records with a link into the reading list, whatever their age, and deletes them
+  (a note with no link stays); Messages' import leaves `saved-*` alone. `.tmp-*` directories older than 1 hour are deleted (an extension
+  killed mid-write).
 
 ### Drafts
 
@@ -1532,7 +1531,6 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | Concurrent downloads | 3 | S12.3 |
 | Trust snapshot | 1 MB | S6.19 |
 | Handoff `.tmp` age | 1 hour | S6.22 |
-| Save for Later | 7 days | S6.22 |
 | Draft write delay | 1 s | S6.23 |
 | Migration time on the 100k fixture | 500 ms | S7.4 |
 

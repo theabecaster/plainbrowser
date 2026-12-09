@@ -84,6 +84,59 @@ extension AppDatabase {
         }
     }
 
+    /// A page kept from another app's share sheet (`ShareSaveImport`), saved at `date`, in one
+    /// write so nothing lands between the check and the save. `notes` are the shares' notes for
+    /// this page, oldest first (shipped Save for Later records; new saves have none). An item
+    /// added at or after `date` is that save, replayed, or a later one: it stays as it is, read or
+    /// not, and the notes it lacks go before its excerpt (they are older). An older item, or none,
+    /// is saved as `saveForLater` saves it: at the top, unread, the notes it lacks after its
+    /// excerpt. Notes are merged, never overwritten, and a note already there (a whole paragraph
+    /// of the excerpt) is not added again.
+    @discardableResult
+    public func keepShared(url: URL, title: String?, notes: [String] = [], at date: Date) async throws -> ReadingListItem {
+        try await writer.write { db in
+            let title = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if var item = try Self.readingListItem(url: url, in: db), item.addedAt.timeIntervalSince(date) > -0.001 {
+                let merged = Self.merged(item.excerpt, notes, newer: false)
+                if merged != item.excerpt {
+                    item.excerpt = merged
+                    try item.save(db)
+                }
+                return item
+            }
+            var item = try Self.readingListItem(url: url, in: db)
+                ?? ReadingListItem(
+                    id: nil, url: url, address: HistoryPlace.searchableAddress(url), title: nil,
+                    siteName: nil, excerpt: nil, addedAt: date, readAt: nil, copyLength: nil
+                )
+            if let title, !title.isEmpty { item.title = title }
+            item.excerpt = Self.merged(item.excerpt, notes, newer: true)
+            item.addedAt = date
+            item.readAt = nil
+            try item.save(db)
+            return item
+        }
+    }
+
+    /// The `notes` (oldest first) that `excerpt` does not hold yet, joined to it as paragraphs:
+    /// after it when `newer`, else before it.
+    static func merged(_ excerpt: String?, _ notes: [String], newer: Bool) -> String? {
+        var added: [String] = []
+        for note in notes where !note.isEmpty && !holds(excerpt, note) && !added.contains(note) {
+            added.append(note)
+        }
+        guard !added.isEmpty else { return excerpt }
+        let base = excerpt.flatMap { $0.isEmpty ? nil : $0 }.map { [$0] } ?? []
+        return (newer ? base + added : added + base).joined(separator: "\n\n")
+    }
+
+    /// Whether `note` is a whole paragraph (or run of paragraphs) of `excerpt`, not just text in it.
+    static func holds(_ excerpt: String?, _ note: String) -> Bool {
+        guard let excerpt else { return false }
+        return excerpt == note || excerpt.hasPrefix(note + "\n\n") || excerpt.hasSuffix("\n\n" + note)
+            || excerpt.contains("\n\n" + note + "\n\n")
+    }
+
     /// The reading list item for exactly `url`, or nil when the page is not saved.
     public func readingListItem(for url: URL) async throws -> ReadingListItem? {
         try await writer.read { db in

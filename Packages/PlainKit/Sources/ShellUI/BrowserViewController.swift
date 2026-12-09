@@ -1112,24 +1112,23 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 guard let self, !Task.isCancelled else { return }
                 // The completion comes from these rows, and its row goes nearest the field, so
                 // the two always agree and Return opens what both show.
-                var leading: InlineCompletion?
-                var items = Self.rows(tabs: tabs, suggestions: suggestions)
+                var candidate: InlineCompletion?
                 if completes {
                     let pages = suggestions.compactMap { if case .page(let url, _, _, _) = $0 { url } else { nil } }
-                    var candidate = InlineCompletion.make(typed: query, pages: pages, tabs: tabPages, engines: engines)
-                    if let found = candidate {
-                        let led = Self.rows(tabs: tabs, suggestions: suggestions, leading: found.key)
-                        // The row nearest the field must open the very page Return opens: a tab
-                        // kept in its place (another scheme, `www.`) is not that page.
-                        if led.first?.pageURL.map(Self.withoutFragment) == Self.withoutFragment(found.url) {
-                            items = led
-                        } else {
-                            candidate = nil
-                        }
-                    }
-                    leading = completion?.offer(candidate, for: query)
+                    candidate = InlineCompletion.make(typed: query, pages: pages, tabs: tabPages, engines: engines)
                 }
-                if leading == nil, completes { items = Self.rows(tabs: tabs, suggestions: suggestions) }
+                // One pass over the rows on a keystroke: a second only when the completion fell.
+                var items = Self.rows(tabs: tabs, suggestions: suggestions, leading: candidate?.key)
+                if let found = candidate {
+                    // The row nearest the field must open the very page Return opens: a tab kept
+                    // in its place (another scheme, `www.`) is not that page.
+                    let agrees = items.first?.pageURL.map(Self.withoutFragment) == Self.withoutFragment(found.url)
+                    if completion?.offer(agrees ? found : nil, for: query) == nil {
+                        items = Self.rows(tabs: tabs, suggestions: suggestions)
+                    }
+                } else if completes {
+                    completion?.offer(nil, for: query)
+                }
                 self.sheet.show(items: items)
                 if !shown {
                     shown = true

@@ -14548,10 +14548,15 @@ receives the way the app does (`docs/messages-api.md` §6, client rules), in `st
   row, under the conversation's blur, as in Messages, Signal and Telegram, where the transcript
   behind a held message blurs or dims and nothing in it moves or goes.
 - **Rows wait under a menu.** A message arriving while a menu was up reloaded the list
-  (`apply`), which can give the lifted row's cell to another message. While a menu is up, and
-  for 0.45 s into its close (`FixedChoices.messagesMenuRowsHold`: the message is back in its row
-  by 0.3 s; the system's own callback comes at about 1 s, too late for Undo Send's row), a new
-  set of rows is kept and shown after. A change in place is not held: it fills the rows that
+  (`apply`), which can give the lifted row's cell to another message. From the press until the system reports
+  the menu's close over (about 1 s after the close begins, 0.7 s after the blur has cleared: it
+  keeps the lifted view until then), a new set of rows is kept and shown after. A timer was
+  tried (0.45 s, when the message looks landed) and dropped in review: the system still holds
+  the view then, so a reload would detach the bubble from its row. A press let go before its
+  menu shows gives the rows back after 1.5 s (`FixedChoices.messagesMenuPressWait`); should the
+  close never be reported, 3 s after it began (`messagesMenuRowsHold`). Hide covers the waiting
+  rows too, so they never bring back what was covered. Known cost: Undo Send's row, and a
+  reaction's pill picked from the menu, show about 0.7 s after the blur clears, as on dev. A change in place is not held: it fills the rows that
   are there. The row a message returns to is found by the message's id, not the index path
   the menu opened on.
 - **Not chosen:** a preview of Plain's own (a snapshot, or a second copy of the bubble): it

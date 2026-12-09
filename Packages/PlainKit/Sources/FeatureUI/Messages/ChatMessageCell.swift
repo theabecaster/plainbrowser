@@ -170,7 +170,7 @@ final class ChatMessageCell: UICollectionViewCell {
     /// lifts this view and nothing else, so the row's furniture (the sender's name and face, the
     /// footer, who has read it, earlier versions) stays where it is behind the menu. It fills
     /// `body`, so its parts keep the row's own coordinates.
-    let liftView = UIView()
+    let liftView = LiftView()
     private let lineLabel = UILabel()
     private let nameLabel = UILabel()
     private let avatar = ChatAvatarView()
@@ -260,6 +260,7 @@ final class ChatMessageCell: UICollectionViewCell {
         replyGlyph.tintColor = Palette.inkSecondary
         replyGlyph.contentMode = .center
         replyGlyph.alpha = 0
+        liftView.home = body
         for view in [lineLabel, nameLabel, avatar, liftView, footerLabel] {
             body.addSubview(view)
         }
@@ -916,6 +917,17 @@ final class ChatMessageCell: UICollectionViewCell {
         } completion: {
             Motion.animate(Motion.zoomReturn) { view.transform = .identity }
         }
+    }
+}
+
+/// The part of a row a hold lifts. The system may keep it for the length of a menu; back in its
+/// row it fills the row again, whatever the row became meanwhile.
+final class LiftView: UIView {
+    weak var home: UIView?
+
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        if let home, superview === home, frame != home.bounds { frame = home.bounds }
     }
 }
 

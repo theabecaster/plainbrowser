@@ -97,9 +97,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// message under the menu and drop the message onto the wrong place.
     private var menuHoldsRows = false
     /// The newest rows measured while a menu held them back: shown when the message has landed.
-    private var rowsAfterMenu: [ChatRowLayout]?
-    /// Which menu holds the rows: a menu opened before the last one's drop ended keeps its hold.
+    /// Hide covers them too (`revoke`), so they never bring back what was just covered.
+    var rowsAfterMenu: [ChatRowLayout]?
+    /// Which press holds the rows: a menu opened before the last one's drop ended keeps its hold.
     private var menuHold = 0
+    /// The held press's menu is on screen (a press let go before that gives the rows back).
+    private var menuShown = false
     /// The hold's signposts (`messages.menu.lift`, `messages.menu.drop`).
     private var menuLiftInterval: OSSignpostIntervalState?
     private var menuDropInterval: OSSignpostIntervalState?
@@ -326,6 +329,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        // A menu cut off by leaving: nothing waits on it any longer.
+        endMenuLift()
+        endMenuDrop()
+        releaseRows(heldBy: menuHold)
         isInNavigation = false
         updateVisibility()
         saveDraftNow()
@@ -1489,9 +1496,20 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         focusedAtPress = composer.textView.isFirstResponder
         menuMessage = message.id
-        // A press let go before its menu showed never ended its interval: it ends here.
         endMenuLift()
         menuLiftInterval = Signposts.signposter.beginInterval(Signposts.messagesMenuLift)
+        // The rows wait from the press on: the message is already lifting. A press let go
+        // before its menu shows is never reported, so the wait ends by itself then.
+        menuHold += 1
+        menuHoldsRows = true
+        menuShown = false
+        let hold = menuHold
+        DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.messagesMenuPressWait) { [weak self] in
+            guard let self, hold == self.menuHold, !self.menuShown else { return }
+            self.endMenuLift()
+            self.endMenuDrop()
+            self.releaseRows(heldBy: hold)
+        }
         return UIContextMenuConfiguration(identifier: message.id as NSUUID, previewProvider: nil) { [weak self] _ in
             self?.menu(for: message)
         }
@@ -1504,8 +1522,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         animator: (any UIContextMenuInteractionAnimating)?
     ) {
         menuLeftConversation = false
-        menuHold += 1
         menuHoldsRows = true
+        menuShown = true
         showMenuBackdrop(animator)
         if let animator { animator.addCompletion { [weak self] in self?.endMenuLift() } } else { endMenuLift() }
         guard focusedAtPress || composer.textView.isFirstResponder else { return }
@@ -1526,19 +1544,22 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         endMenuLift()
         endMenuDrop()
         menuDropInterval = Signposts.signposter.beginInterval(Signposts.messagesMenuDrop)
-        // The message lands in the row it left; then what arrived meanwhile comes in.
+        // The message lands in the row it left; then what arrived meanwhile comes in. The
+        // system keeps the lifted message until it reports the close over, so the rows wait for
+        // that report, however long the blur has been gone.
         let hold = menuHold
         let landed = { [weak self] in
-            guard let self else { return }
+            guard let self, hold == self.menuHold else { return }
             self.endMenuDrop()
             self.releaseRows(heldBy: hold)
         }
         if let animator {
             animator.addCompletion(landed)
-            // The message is back in its row well before the system says the close is over
-            // (about 1 s): what waited (Undo Send's row going, a message that came) shows then.
+            // Should the system never report it, the conversation still catches up.
             DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.messagesMenuRowsHold) { [weak self] in
-                self?.releaseRows(heldBy: hold)
+                guard let self, hold == self.menuHold else { return }
+                self.endMenuDrop()
+                self.releaseRows(heldBy: hold)
             }
         } else {
             landed()
@@ -1564,10 +1585,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         Signposts.signposter.endInterval(Signposts.messagesMenuDrop, interval)
     }
 
-    /// The menu that held the rows has closed: the newest rows measured meanwhile show now.
+    /// The press that held the rows is over: the newest rows measured meanwhile show now.
     private func releaseRows(heldBy hold: Int) {
         guard menuHoldsRows, hold == menuHold else { return }
         menuHoldsRows = false
+        menuShown = false
         guard let held = rowsAfterMenu else { return }
         rowsAfterMenu = nil
         apply(held)

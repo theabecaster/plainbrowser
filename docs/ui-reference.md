@@ -127,9 +127,9 @@ Every text field lays out on every screen Plain supports with the keyboard up
   caption and its reactions) rises out of its row in its own outline; the system's lift, shadow
   and haptic, nothing of Plain's added. Everything else in the row stays where it is and blurs
   with the conversation behind the menu: the sender's face and name, the state under the
-  message, the faces of who read it, earlier versions. No row comes or goes while the menu is
-  up: a message that arrives then comes in as the held message lands (0.45 s into the close,
-  `FixedChoices.messagesMenuRowsHold`), so it lands in the row it left. A change in place (a
+  message, the faces of who read it, earlier versions. No row comes or goes from the press
+  until the menu has closed: a message that arrives then comes in once the system reports the
+  close over (about 1 s after it begins), so the held message lands in the row it left. A change in place (a
   reaction, who read it) shows at once. Text with no bubble (emoji alone) lifts with no plate and no
   shadow. Reduce Motion: the system's own crossfade.
 - **A link's card in Messages (2026-12-07; docs/research/post-previews.md).** Top line: the

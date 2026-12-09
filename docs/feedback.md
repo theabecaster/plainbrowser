@@ -25,8 +25,9 @@ Feedback from testing the app, newest first. Each item stays here until it ships
      row sat at the index path the menu opened on. Fix: the row is found by the message's id.
   4. `ConversationViewController.swift:635` and `:700`: a message that arrived (or a row that
      went) while the menu was up reloaded the list, which hands the lifted row's cell to
-     another message under the menu. Fix: no row comes or goes while a menu is up; those rows
-     show 0.45 s into the menu's close (`FixedChoices.messagesMenuRowsHold`). Changes in place
+     another message under the menu. Fix: no row comes or goes from the press until the system
+     reports the menu's close over; those rows show then (`rowsAfterMenu`). Hide covers the
+     waiting rows too. Changes in place
      (a reaction, who read it) still show at once.
   5. `ConversationViewController.swift:1574`: text with no bubble (emoji alone) lifted as a
      square with a shadow around it. Fix: no shadow path where there is no plate.

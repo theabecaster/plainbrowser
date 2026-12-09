@@ -901,6 +901,7 @@ extension MessagesEngine {
             return through
         } } catch { throw surfaced(error) }
         await cancelOrphanedUploads()
+        await pruneGroupPhotoUploads()
         await sweepAttachmentFiles()
         // The App Group holds only what the store names now, whatever the snapshot's inputs say.
         await writeTrustSnapshotIfNeeded(force: true)

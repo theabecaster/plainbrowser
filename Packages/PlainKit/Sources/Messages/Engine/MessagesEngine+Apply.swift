@@ -59,9 +59,21 @@ extension MessagesEngine {
             // (a photo's record carries its key).
             var ignored = false
             if case .groupMeta = body,
-               let state = try db.int("SELECT state FROM conversation WHERE server_id = ?", [fields.conversationID.uuidString]),
-               state == StoredConversationState.deleted.rawValue || state == StoredConversationState.left.rawValue {
-                ignored = true
+               let c = try Row.fetchOne(db, sql: "SELECT state, cleared_seq FROM conversation WHERE server_id = ?", arguments: [fields.conversationID.uuidString]) {
+                let state: Int64 = c["state"]
+                // Also one from before a delete that only arrives now (it waited for a key): the
+                // chat may be back, but what was cleared stays cleared.
+                if state == StoredConversationState.deleted.rawValue || state == StoredConversationState.left.rawValue
+                    || fields.seq <= UInt64(max(0, c["cleared_seq"] as Int64)) {
+                    ignored = true
+                    // Its record, wherever it is (another phone of the account may have kept
+                    // it before it knew), leaves the history log.
+                    if let id = record?.id ?? history?.recordID {
+                        try db.execute(sql: "DELETE FROM history_out WHERE record_id = ?", arguments: [id])
+                        try db.execute(sql: "INSERT OR IGNORE INTO history_forget (record_id) VALUES (?)", arguments: [id])
+                        result.forgot = true
+                    }
+                }
             }
             if let record, !ignored {
                 try db.execute(
@@ -664,7 +676,7 @@ extension MessagesEngine {
             return result
         }
 
-        if !result.forget.isEmpty { Task { await self.flushHistory() } }
+        if !result.forget.isEmpty || result.forgot { Task { await self.flushHistory() } }
         if let account = result.acceptedBy {
             noteAccept(fields.conversationID)
             didAccept(fields.conversationID, by: account)
@@ -690,7 +702,11 @@ extension MessagesEngine {
         // A held message released outside a queue batch (an Accept) is read now.
         if result.readNow, heldID != nil { await flushReceipts() }
         if result.wake { wakeOutbox() }
-        if result.erased { await sweepAttachmentFiles() }
+        if result.erased {
+            await sweepAttachmentFiles()
+            // The App Group holds only what the store names now.
+            await writeTrustSnapshotIfNeeded(force: true)
+        }
         await applyParked(result.parked, conversation: fields.conversationID)
     }
 
@@ -803,6 +819,8 @@ extension MessagesEngine {
         var groupPhotoFetch: Int64?
         /// A group's photo was removed or replaced: its file may go.
         var groupPhotoGone = false
+        /// A record was marked to leave the history log: the log is flushed.
+        var forgot = false
         /// This account's photo is owed to the conversation: try it again.
         var photoOwed = false
         /// A friend's photo was removed: its file may go.
@@ -889,6 +907,10 @@ extension MessagesEngine {
         let forget = try forgetTargets(id, server: server, through: through, in: db)
         try db.execute(sql: "UPDATE conversation SET cleared_seq = ? WHERE id = ?", arguments: [Int64(through), id])
         try retireDeletions(server, through: through, in: db)
+        // The group's name and photo given up to there go, whether or not the chat itself
+        // stays (a newer message, or something unsent here, keeps the chat; a name or photo
+        // given after the delete stands).
+        try forgetGroupWords(id, server: server, through: through, queued: false, keys: nil, in: db)
         try db.execute(sql: "DELETE FROM message WHERE conversation_id = ? AND seq IS NOT NULL AND seq <= ?", arguments: [id, Int64(through)])
         try clearKeyNotices(id, through: Int64(through), in: db)
         if UInt64(row["last_seq"] as Int64) <= through { try hideCleared(id, in: db) }
@@ -949,11 +971,15 @@ extension MessagesEngine {
                 """,
             arguments: [id, id]
         )
+        // A group's name and photo, and all they leave (`forgetGroupWords`: the caller forgets
+        // the chat's records in the history log itself, with every message's).
+        if let server = (try String.fetchOne(db, sql: "SELECT server_id FROM conversation WHERE id = ?", arguments: [id])).flatMap(ID16.init(uuidString:)) {
+            try forgetGroupWords(id, server: server, through: nil, queued: true, keys: nil, in: db)
+        }
         try db.execute(sql: "DELETE FROM message WHERE conversation_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM outbox WHERE conversation_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM pending_effect WHERE conversation_id = ?", arguments: [id])
-        try dropGroupPhoto(id, in: db)
         try clearKeyNotices(id, through: db.int("SELECT cleared_seq FROM conversation WHERE id = ?", [id]) ?? Int64.max, in: db)
         if let row = try Row.fetchOne(db, sql: "SELECT server_id, cleared_seq FROM conversation WHERE id = ?", arguments: [id]),
            let server = ID16(uuidString: row["server_id"] as String) {

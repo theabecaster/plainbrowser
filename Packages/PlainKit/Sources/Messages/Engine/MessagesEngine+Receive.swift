@@ -860,6 +860,11 @@ extension MessagesEngine {
                 return nil
             }
             if c.fillGap(missing, before: row.seq, actorKey: { [trust] a, d in trust[a]?.currentDeviceKey(d) }) {
+                // Stored, as a gap filled for a held envelope is: a commit that took this
+                // account out of the group is acted on now (the group's photo and name go),
+                // not only when its own row comes.
+                let moved = c, account = own.account, leavingKeys = accountDataKeys(), at = nowMs
+                await store.attempt("messages.saveFilledChain") { db -> Void in try self.saveChain(moved, in: db, nowMs: at, own: account, keys: leavingKeys) }
                 chain = c
                 chains[conversation] = c
                 outcome = check()

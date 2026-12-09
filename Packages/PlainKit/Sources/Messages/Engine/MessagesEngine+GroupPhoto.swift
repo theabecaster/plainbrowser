@@ -163,6 +163,100 @@ extension MessagesEngine {
     /// names, so the same picture is one file).
     nonisolated static func avatarFile(_ hash: Bytes32) -> String { "avatar-\(hash.hex).jpg" }
 
+    // MARK: Forgetting
+
+    /// Everything a group's name and photo leave on this phone, and the one place that removes
+    /// it. Used when this account is out of the group (`saveChain`: a leave on another phone,
+    /// a removal), when the chat is deleted or left here or its request declined
+    /// (`clearConversation`), and when another phone of the account deleted it (`applyClear`,
+    /// `hideCleared`).
+    ///
+    /// `through`: nil for all of it; else only the words ordered at or below that `seq` (a
+    /// delete made on another phone clears up to there: a name or a photo given after it
+    /// stands). `queued`: also this phone's own words still in the outbox (not for a delete
+    /// from another phone: what this phone is about to say is newer).
+    ///
+    /// The list:
+    /// - the conversation's columns: the photo's word (`photo_seq`, `photo_hash`, `photo_by`,
+    ///   `photo_repeat`, `photo_fresh_until`), the photo shown and the one on its way, `title`
+    ///   and `title_seq`;
+    /// - the photo's attachment rows, which hold the key of the server's copy;
+    /// - its files: `Attachments/avatar-<hash>.jpg` (a row's delete notes it for the sweep;
+    ///   a file written for a change still in the outbox is noted here), and the App Group's
+    ///   copy (gone at the forced snapshot write every caller makes after its transaction);
+    /// - the lines that say a name or a photo, and their records in the account's history log
+    ///   (`keys`; a caller that forgets all the chat's messages itself passes nil);
+    /// - this phone's `group_meta` rows in the outbox, sent or failed or waiting: they carry
+    ///   the name, or the photo's ref with its key;
+    /// - envelopes and history records of the conversation that wait, opened, for a key or a
+    ///   commit (`held_envelope`, `history_inbox`): a `group_meta` among them carries the same;
+    /// - in memory, the note of this phone's uploads (`pruneGroupPhotoUploads`, after the
+    ///   transaction).
+    nonisolated static func forgetGroupWords(
+        _ row: Int64, server: ID16, through: UInt64?, queued: Bool, keys: AccountData.Keys?, in db: Database
+    ) throws {
+        guard let c = try Row.fetchOne(db, sql: "SELECT kind, photo_seq, title_seq FROM conversation WHERE id = ?", arguments: [row]), (c["kind"] as Int64) == 1
+        else { return }
+        let limit = through.map { Int64(clamping: $0) }
+        // The lines, and their records.
+        let lines = "kind = \(StoredMessageKind.system.rawValue) AND (instr(CAST(card_data AS TEXT), '\"renamed\"') > 0 OR instr(CAST(card_data AS TEXT), '\"photo\"') > 0)"
+        let within = limit.map { "AND m.seq IS NOT NULL AND m.seq <= \($0)" } ?? ""
+        let targets = try Row.fetchAll(
+            db,
+            sql: "SELECT m.seq, m.author_device, m.client_id, c.account_id FROM message m JOIN contact c ON c.id = m.author_id WHERE m.conversation_id = ? AND \(lines.replacingOccurrences(of: "kind =", with: "m.kind =")) \(within)",
+            arguments: [row]
+        ).compactMap { r -> ForgetTarget? in
+            guard let author = ID16(uuidString: r["account_id"] as String), let client = ID16(blob: r["client_id"] as Data) else { return nil }
+            return ForgetTarget(
+                conversation: server, seq: (r["seq"] as Int64?).map { UInt64($0) }, author: author,
+                device: (r["author_device"] as String?).flatMap(ID16.init(uuidString:)), client: client
+            )
+        }
+        try noteForget(targets, keys: keys, in: db)
+        try db.execute(
+            sql: "DELETE FROM message WHERE conversation_id = ? AND \(lines) \(limit.map { "AND seq IS NOT NULL AND seq <= \($0)" } ?? "")", arguments: [row]
+        )
+        // The photo: its word, its rows (with the key), and by them its files.
+        if limit == nil || (c["photo_seq"] as Int64) <= limit! { try dropGroupPhoto(row, in: db) }
+        // The name.
+        if limit == nil || (c["title_seq"] as Int64) <= limit! {
+            try db.execute(sql: "UPDATE conversation SET title = NULL, title_seq = 0 WHERE id = ?", arguments: [row])
+        }
+        // This phone's own words still in the outbox, and the picture's file written for one.
+        if queued {
+            for r in try Row.fetchAll(db, sql: "SELECT id, content FROM outbox WHERE conversation_id = ? AND kind = ?", arguments: [row, StoredOutboxKind.control.rawValue]) {
+                guard let content = try? JSONDecoder().decode(OutboxContent.self, from: r["content"] as Data),
+                      case .groupMeta(_, let change)? = try? Body.parse(content.body)
+                else { continue }
+                if case .photo(_, let hash, _) = change {
+                    try db.execute(sql: "INSERT OR IGNORE INTO file_removal (name) VALUES (?)", arguments: [avatarFile(hash)])
+                }
+                try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [r["id"] as Int64])
+            }
+        }
+        // What waits opened for a key or a commit.
+        let held = limit.map { "AND seq <= \($0)" } ?? ""
+        try db.execute(sql: "DELETE FROM held_envelope WHERE conversation_server_id = ? \(held)", arguments: [server.uuidString])
+        try db.execute(sql: "DELETE FROM history_inbox WHERE conversation_server_id = ? \(held)", arguments: [server.uuidString])
+    }
+
+    /// The note of this phone's uploads keeps only those whose change is still in the outbox
+    /// (after a group's words were forgotten).
+    func pruneGroupPhotoUploads() async {
+        guard let store, !groupPhotoUploads.isEmpty else { return }
+        let queued = (try? await store.read { db -> Set<ID16> in
+            var ids = Set<ID16>()
+            for data in try Data.fetchAll(db, sql: "SELECT content FROM outbox WHERE kind = ?", arguments: [StoredOutboxKind.control.rawValue]) {
+                if let content = try? JSONDecoder().decode(OutboxContent.self, from: data), case .groupMeta(_, .photo(let ref, _, _))? = try? Body.parse(content.body) {
+                    ids.insert(ref.id)
+                }
+            }
+            return ids
+        }) ?? nil
+        guard let queued else { return }
+        groupPhotoUploads = groupPhotoUploads.filter { queued.contains($0.key) }
+    }
+
     // MARK: Changing
 
     /// Sets the group's photo (`jpeg`, a square as the profile's own, made to fit

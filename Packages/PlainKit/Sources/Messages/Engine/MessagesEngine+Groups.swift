@@ -200,6 +200,7 @@ extension MessagesEngine {
             // The group's photo goes to them when this add comes back in the queue (`handleCommit`).
             // A chat left has no photo here any more: its file goes now.
             if left {
+                await pruneGroupPhotoUploads()
                 await sweepAttachmentFiles()
                 await writeTrustSnapshotIfNeeded(force: true)
                 Task { await self.flushHistory() }

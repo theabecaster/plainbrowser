@@ -466,7 +466,10 @@ extension MessagesEngine {
         for conversation in applied?.hidden ?? [] { emit(.messagesChanged(conversationID: conversation)) }
         if !cleared.isEmpty {
             await cancelOrphanedUploads()
+            await pruneGroupPhotoUploads()
             await sweepAttachmentFiles()
+            // The App Group holds only what the store names now.
+            await writeTrustSnapshotIfNeeded(force: true)
         }
         if wasOn, !receipts {
             // Turned off on another phone: this one stops showing typing too.
@@ -547,10 +550,12 @@ extension MessagesEngine {
         // Deleted on another phone of the account: the group's photo goes here too, and its
         // name (the row stays, the chat does not). Also the photo of a group already left: its
         // row holds the key of the server's copy. Not while the chat stays (something unsent).
-        guard let state = try db.int("SELECT state FROM conversation WHERE id = ?", [id]) else { return }
-        if state == StoredConversationState.deleted.rawValue || state == StoredConversationState.left.rawValue { try dropGroupPhoto(id, in: db) }
+        guard let r = try Row.fetchOne(db, sql: "SELECT state, server_id FROM conversation WHERE id = ?", arguments: [id]),
+              let server = ID16(uuidString: r["server_id"] as String)
+        else { return }
+        let state: Int64 = r["state"]
         if state == StoredConversationState.deleted.rawValue || state == StoredConversationState.left.rawValue {
-            try db.execute(sql: "UPDATE conversation SET title = NULL, title_seq = 0 WHERE id = ? AND kind = 1", arguments: [id])
+            try forgetGroupWords(id, server: server, through: nil, queued: true, keys: nil, in: db)
         }
     }
 

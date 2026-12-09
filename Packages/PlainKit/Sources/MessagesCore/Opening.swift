@@ -215,7 +215,7 @@ public enum Opening {
         if body.kind != .resend, p.body.count > MessagesRules.maxBodyBytes || p.bucket == MessagesRules.resendBucket {
             return .failed(.malformed)
         }
-        if case .groupMeta(let commit, _, _) = body, commit != h.membershipHash { return .failed(.malformed) }
+        if case .groupMeta(let commit, _) = body, commit != h.membershipHash { return .failed(.malformed) }
         // `ephemeral` envelopes are never queued.
         if place != nil, h.envelopeClass == .ephemeral { return .failed(.malformed) }
 
@@ -227,9 +227,11 @@ public enum Opening {
         case .needCommits: return .needCommits
         case .notMember: return .failed(.notMember)
         case .fork: return .failed(.membershipFork)
-        case .member(let isAdmin):
-            // "The sender MUST be an admin at that version. Else `malformed`" (§9 `group_meta`).
-            if case .groupMeta = body, !isAdmin { return .failed(.malformed) }
+        case .member:
+            // Any member names the group and sets its photo (§9 `group_meta`, 2026-12-09; before,
+            // admins only): being a member at the version that covers the row's `seq` is the
+            // whole check, so someone removed changes nothing after their removal.
+            break
         }
         let notify = EnvelopeMatrix.effectiveNotify(
             row?.notify ?? h.notify, header: h, body: body, ownAccount: own.account, ownHandle: own.handle

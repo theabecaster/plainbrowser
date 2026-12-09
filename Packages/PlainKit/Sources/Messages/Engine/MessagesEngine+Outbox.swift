@@ -483,6 +483,9 @@ extension MessagesEngine {
                 guard await store.attempt("messages.dropRefusedControl", { db -> Void in
                     try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
                 }) != nil else { return false }
+                // A refused change to a group's photo or name: whoever waits hears, and
+                // nothing of the photo stays.
+                if item.kind == .control { groupChangeRefused(item) }
                 changed = false
             } else {
                 guard await markFailed(item, error: why) else { return false }
@@ -547,6 +550,13 @@ extension MessagesEngine {
         case .account: copyTo.map { [own.account, $0] } ?? [content.toAccount.flatMap(ID16.init(uuidString:))].compactMap { $0 }
         case .own: [own.account]
         }
+        // A word about a group's photo or name for one account (an answer to its ask) goes only
+        // to a member at the state it is sealed at: someone removed since it was queued gets
+        // nothing (a photo's ref carries its key).
+        if item.kind == .control, content.audience == .account, case .groupMeta? = try? Body.parse(content.body),
+           !members.allSatisfy({ state.role(of: $0) != nil }) {
+            throw SealRefusal.cannotSend("not_member")
+        }
         let others = copyTo.map { to in state.members.map(\.account).filter { $0 != to && $0 != own.account } } ?? []
         // Lists and prekeys: fetched when unknown or older than an hour (a prekey window is a week).
         let now = nowMs
@@ -593,13 +603,17 @@ extension MessagesEngine {
         } catch { throw SealRefusal.cannotSend(error.reason) }
     }
 
-    /// What an item seals at a membership state. A group name describes the commit its envelope
+    /// What an item seals at a membership state. A group name or photo describes the commit its envelope
     /// is sealed at (protocol §9 `group_meta`): one queued before a membership change, or resealed
     /// after a 409, names the state it is sealed at now, or every recipient refuses it.
     nonisolated static func sealedContent(_ content: OutboxContent, kind: StoredOutboxKind, at hash: Bytes32) -> OutboxContent {
-        guard kind == .control, case .groupMeta(let commit, let name, nil)? = try? Body.parse(content.body), commit != hash else { return content }
+        guard kind == .control, case .groupMeta(let commit, _)? = try? Body.parse(content.body), commit != hash,
+              // The same body with the new commit: a name, or a photo with its ref.
+              var object = (try? JSONSerialization.jsonObject(with: content.body)) as? [String: Any]
+        else { return content }
+        object["commit"] = Base64URL.encode(hash.raw)
         var rebound = content
-        rebound.body = BodyEncoder.groupMeta(commit: hash, name: name)
+        rebound.body = BodyEncoder.json(object)
         return rebound
     }
 

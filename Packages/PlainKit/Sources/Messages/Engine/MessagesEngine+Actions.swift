@@ -131,6 +131,8 @@ extension MessagesEngine {
         await sendProfileIfNeeded(conversation)
         await recheckHeldInConversation(conversation)
         await publishAll()
+        // A group's photo is fetched from Accept on, never before.
+        Task { await self.fetchPendingGroupPhotos() }
         emit(.messagesChanged(conversationID: conversation.uuidString))
     }
 
@@ -880,7 +882,11 @@ extension MessagesEngine {
             guard let row = try Row.fetchOne(db, sql: "SELECT id, last_seq, ingest_seq FROM conversation WHERE server_id = ?", arguments: [conversationID])
             else { return nil }
             let id: Int64 = row["id"]
-            let through = UInt64(max(row["last_seq"] as Int64, row["ingest_seq"] as Int64))
+            // Up to the newest row this device holds: a name or a photo change read from the
+            // history log sits above `last_seq` and `ingest_seq` (neither follows it), and its
+            // record carries the photo's key.
+            let newest = try db.int("SELECT max(seq) FROM message WHERE conversation_id = ?", [id]) ?? 0
+            let through = UInt64(max(row["last_seq"] as Int64, row["ingest_seq"] as Int64, newest))
             let forget = try Self.forgetTargets(id, server: conversation, through: through, in: db)
             try Self.clearConversation(id, in: db)
             try db.execute(sql: "UPDATE conversation SET state = 3, \(Self.refusedSQL) WHERE id = ? AND state IN (0, 1)", arguments: [id])
@@ -895,7 +901,10 @@ extension MessagesEngine {
             return through
         } } catch { throw surfaced(error) }
         await cancelOrphanedUploads()
+        await pruneGroupPhotoUploads()
         await sweepAttachmentFiles()
+        // The App Group holds only what the store names now, whatever the snapshot's inputs say.
+        await writeTrustSnapshotIfNeeded(force: true)
         if deleted != nil {
             Task { await self.flushHistory() }
             Task { await self.syncSettings() }

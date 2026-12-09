@@ -28,6 +28,48 @@ then. Read this before every Messages release; remove an entry only when its fix
 - **Card pictures past 30 days:** link card images aren't kept past the server's 30-day
   attachment life (messages-account-data.md §5).
 - **Pin limit:** reaching the pin limit says nothing.
+- **Group photos and older builds:** a phone on a build before group photos (2026-12-09) shows no
+  group photo, and keeps the name it had when a member who is no admin renames the group. It
+  does not send the photo to people it adds: they get it from whoever changed it last, or by
+  asking. When it says the group's name again it sends no `of`, so it can put back a name a
+  member had just changed (its own name stands as the newest on every phone).
+- **Group photo still on its way:** after 20 s Info says "The photo changes once it's sent." and
+  frees the menu, so a second change can be queued behind the first.
+- **No group photo or name for up to about three weeks after a restore:** nothing asks for
+  them (asks were removed, lead 2026-12-09). A phone whose stored ref was gone when it came
+  (a restore after the server deleted the copy, a deleted chat that came back) shows no photo,
+  and a group name it only ever had from a repeat is not in its history log, until someone
+  changes them, adds a member from a phone that holds them, or a member's phone sends its
+  fresh copy of the photo (each phone on a day between the 16th and the 23rd after the last
+  upload). The account's own other phone sends both at once when it is online.
+- **A removed member's change is refused by the membership check, tested at the core only:** the
+  engine harness's server refuses a removed member's post before any member sees it, so no
+  engine test injects a signed photo or name from a removed member at a later `seq`
+  (`SealOpenTests.groupMetaNamesItsOwnCommitAndNeedsAMember` covers the verdict).
+- **Group photo and name, left open by the reviews (2026-12-09):** (a) a word that won at an
+  order only through a false `of` is not in the history log, so a restored phone can show the
+  honest word of that order until a repeat comes; (b) an add that waited for its actor's key
+  (a held commit) sends no photo or name when it is applied; (c) Info keeps "The photo changes
+  once it's sent." after the photo landed, until Info is opened again; (d) a ref's `expires_at`
+  is not bounded from below, so a member can make phones upload fresh copies early; (e) each
+  photo word starts its own fetch task with no cap; (f) envelopes and history records that
+  wait, opened, for a key or a commit (`held_envelope`, `history_inbox`, `history_wait`) are
+  not cleared with a group: a `group_meta` among them can hold a name or a photo's key until
+  it drains (and is then ignored) or expires; clearing them lost ordinary messages; (g) two phones of
+  one account that use the same client id for two different sends make one line for both, so
+  the second record is not forgotten with the chat (it takes a broken or changed sender on
+  the user's own account); (h) a new ref for the picture held takes the place of a fetch under
+  way: either order has a case where a member with a bad ref delays the picture, and that
+  member can change the photo anyway; (i) a group this account was removed from shows no
+  photo or name (it showed the last ones before): the phone drops them when it learns it is out.
+- **A member with a changed app can change a group's photo or name without a line:** a repeat's
+  `of` can't be checked, so one sent with `of` at its own `seq` is the newest word on every
+  phone, with no line saying who (protocol §9, "Known limit"). Any member may change them
+  anyway; the line is what is missing. Closing it needs the change itself to travel, signed,
+  with every repeat.
+- **No photo at group creation:** New Group asks for people and a name; the photo is set in Info.
+- **A group photo can't be reported as a picture:** Report on the chat reports the group and the
+  messages chosen; reports carry no profile or group photos (they carry message envelopes).
 - **"Removed" vs "left":** when several membership changes apply at once, a read-only chat can say
   "removed" when you left (fix-delivery report).
 - **Second bubble for copies:** a message resent to someone after they accepted shows as a second

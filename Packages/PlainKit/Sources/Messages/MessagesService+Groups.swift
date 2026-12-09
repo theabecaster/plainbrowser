@@ -54,9 +54,19 @@ extension MessagesService {
         try await backend.changeGroup(conversationID: conversationID, change: .leave)
     }
 
-    /// Admins only. The empty name clears it (the group then shows its members).
-    public func renameGroup(_ conversationID: String, name: String) async throws {
+    /// Any member. The empty name clears it (the group then shows its members).
+    @discardableResult
+    public func renameGroup(_ conversationID: String, name: String) async throws -> Bool {
         try await backend.renameGroup(conversationID: conversationID, name: name)
+    }
+
+    /// Any member. Sets the group's photo (a square JPEG, as the profile's own), or with nil
+    /// removes it. Everyone in the group gets it sealed, as they get a friend's photo, and it
+    /// shows here once the group has it: true then, false while it is still on its way (it is
+    /// sent when it can be). With no network at the start it throws and nothing is sent.
+    @discardableResult
+    public func setGroupPhoto(_ conversationID: String, jpeg: Data?) async throws -> Bool {
+        try await backend.setGroupPhoto(conversationID: conversationID, jpeg: jpeg)
     }
 }
 

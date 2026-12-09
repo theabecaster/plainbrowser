@@ -63,13 +63,16 @@ struct ChatInfoView: View {
         let summary = summary
         let members = model.members(of: conversation)
         let canManage = model.capabilities.contains(.groups) && (members.first { $0.isMe }?.isAdmin ?? false)
+        // The name and the photo are any member's to change (owner, 2026-12-09); members and
+        // admins stay the admins'.
+        let canEdit = model.capabilities.contains(.groups) && (summary?.isGroup ?? false) && !(summary?.isReadOnly ?? true)
+            && members.contains { $0.isMe }
         List {
             if let summary {
                 Section {
                     VStack(spacing: Spacing.s) {
-                        ChatAvatar(summary: summary)
-                            .frame(width: 84, height: 84)
-                            .accessibilityHidden(true)
+                        // A group's picture is its photo's control (`GroupPhotoControl`).
+                        GroupPhotoControl(model: model, summary: summary, canEdit: canEdit)
                         // The person's name, large, with the username under it (the Passport's
                         // header); a name that arrives (their accept) replaces the handle in place.
                         Text(summary.title)
@@ -88,9 +91,9 @@ struct ChatInfoView: View {
                     .padding(.vertical, Spacing.s)
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
-                    .accessibilityElement(children: .combine)
+                    .accessibilityElement(children: canEdit ? .contain : .combine)
                 }
-                if summary.isGroup, canManage {
+                if summary.isGroup, canEdit {
                     Section {
                         TextField(MessagesWording.groupName, text: $name)
                             .focused($nameFocused)

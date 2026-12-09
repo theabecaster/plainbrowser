@@ -140,7 +140,7 @@ extension MessagesEngine: HandoffOutbox {
             var handle = ""
             var contacts: [(account: String, handle: String, name: String, photo: String?)] = []
             var blocked: Set<String> = []
-            var conversations: [(id: String, kind: Int64, state: Int64, title: String?, muted: Int64?, hides: Bool)] = []
+            var conversations: [(id: String, kind: Int64, state: Int64, title: String?, muted: Int64?, hides: Bool, photo: String?)] = []
             var marked: [String: Set<String>] = [:]
         }
         guard let read = try? await store.read({ db -> Read in
@@ -157,8 +157,15 @@ extension MessagesEngine: HandoffOutbox {
                     """
             ).map { ($0["account_id"], $0["handle"] ?? "", $0["display_name"] ?? "", $0["file_name"]) }
             out.conversations = try Row.fetchAll(
-                db, sql: "SELECT server_id, kind, state, title, muted_until, hides_media FROM conversation WHERE state IN (0, 1) ORDER BY last_activity_at DESC"
-            ).map { ($0["server_id"], $0["kind"], $0["state"], $0["title"], $0["muted_until"], ($0["hides_media"] as Int64) == 1) }
+                db,
+                // A group's photo, once this account accepted the group (a request shows none).
+                sql: """
+                    SELECT c.server_id, c.kind, c.state, c.title, c.muted_until, c.hides_media, a.file_name FROM conversation c
+                    LEFT JOIN attachment a ON a.id = c.avatar_attachment_id AND a.state = 2 AND c.kind = 1 AND c.state = 0
+                      AND c.photo_hash IS NOT NULL AND a.file_name = 'avatar-' || lower(hex(c.photo_hash)) || '.jpg'
+                    WHERE c.state IN (0, 1) ORDER BY c.last_activity_at DESC
+                    """
+            ).map { ($0["server_id"], $0["kind"], $0["state"], $0["title"], $0["muted_until"], ($0["hides_media"] as Int64) == 1, $0["file_name"]) }
             for row in try Row.fetchAll(db, sql: "SELECT conversation, message FROM hidden_mark") {
                 out.marked[row["conversation"], default: []].insert(row["message"])
             }
@@ -169,7 +176,8 @@ extension MessagesEngine: HandoffOutbox {
         }
         let inputs = SnapshotInputs(
             generation: read.generation, order: read.conversations.map(\.id), blocked: read.blocked,
-            hidden: Set(read.conversations.filter(\.hides).map(\.id)), marked: read.marked
+            hidden: Set(read.conversations.filter(\.hides).map(\.id)), marked: read.marked,
+            shown: read.conversations.map { "\($0.id)|\($0.title ?? "")|\($0.photo ?? "")" } + read.contacts.map { "\($0.account)|\($0.name)|\($0.photo ?? "")" }
         )
         guard inputs != snapshotInputs else { return }
 
@@ -186,19 +194,26 @@ extension MessagesEngine: HandoffOutbox {
             }
             contacts.append(TrustSnapshot.Contact(pin, handle: c.handle, name: c.name, avatar: avatar, blocked: read.blocked.contains(c.account)))
         }
-        keepExtensionAvatars(avatars)
         var conversations = [TrustSnapshot.Conversation]()
         for c in read.conversations {
             guard let id = ID16(uuidString: c.id), let chain = await chain(of: id) else { continue }
             let state = chain.receiveState
+            // A group's photo is the notification's and the share sheet's picture of it.
+            var avatar: String?
+            if let file = c.photo, file.hasPrefix("avatar-"), file.hasSuffix(".jpg") {
+                let name = String(file.dropFirst("avatar-".count).dropLast(".jpg".count))
+                avatars[name] = file
+                avatar = name
+            }
             conversations.append(TrustSnapshot.Conversation(
-                id: id, kind: chain.kind, name: c.title, avatar: nil, membershipVersion: state.version, membershipHash: state.hash,
+                id: id, kind: chain.kind, name: c.title, avatar: avatar, membershipVersion: state.version, membershipHash: state.hash,
                 members: state.members, state: c.state == StoredConversationState.request.rawValue ? .request : .accepted,
                 mutedUntil: c.muted.map { $0 == Int64.max ? UInt64(Int64.max) : UInt64(max(0, $0)) },
                 hidesMedia: c.hides, hasHidden: read.marked[c.id] != nil,
                 hiddenMessages: Set((read.marked[c.id] ?? []).compactMap(ID16.init(uuidString:)))
             ))
         }
+        keepExtensionAvatars(avatars)
         guard let selfList = await pin(of: own.account)?.head else {
             failClosed(files: files, own: own)
             return
@@ -336,4 +351,8 @@ struct SnapshotInputs: Equatable, Sendable {
     /// read them, so a change writes the snapshot again.
     var hidden: Set<String> = []
     var marked: [String: Set<String>] = [:]
+    /// Each conversation's and friend's name and photo as the snapshot shows them: a photo
+    /// removed or a name changed writes it again, and the App Group's copies follow (a photo
+    /// that left does not stay there until some other change).
+    var shown: [String] = []
 }

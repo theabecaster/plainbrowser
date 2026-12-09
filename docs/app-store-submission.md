@@ -624,6 +624,29 @@ and share sheet has a popover anchor; no analytics or third-party SDK; group pho
 and read receipts are end-to-end encrypted, and no feature of the day adds a server data type
 except the summary report.
 
+**iPad (it is in the target, so it is reviewed):**
+
+- Wording: no string says "iPhone" on an iPad any more (table above).
+- Popovers: all 5 action sheets and 8 share sheets set a source view or item, with a fallback
+  where the first choice can be missing (read in code; list in
+  `build/store-1-0-proof/review-risk-audit.md`, row 4.5).
+- Run on iPad simulators through the queue: the Wide plan on an iPad Pro 13-inch, every test
+  passing (16 of them only on a second, quiet Mac: the first ran under a load average over 120
+  and stalled); the package tests for FeatureUI and SystemIntegration on an iPad (462 passed);
+  the matrix rows `ipad-mini` and `ipad-pro-land` with the iPad and page-sheet captures (12 of
+  13 tests each; `MoreMenuCaptureTests.testCaptureMoreMenu1Pages` ran out of its 5 minutes in
+  an idle wait on both, after its screens were taken). The sheets were read: the page sheet as
+  a popover with Comments and Listen to Page, Listen's controls, Site Settings, the intro. No
+  crash report on either test Mac.
+- **Not exercised on an iPad at run time:** the share sheets, Close All, a chat's Mute, Report,
+  and signing in with the review account. The phone's UI tests for them do not find their
+  controls in the iPad's layout (they fail on their own assumptions, not on a crash), and the
+  review account must not be touched from here. They are in "Lead-only checks", 3.
+- Worth a look by the design lead: the first intro screen in landscape on the 13-inch iPad
+  (`build/store-1-0-proof/matrix-ipad/sheets/focus-20-intro.png`).
+- Verdict: nothing found that breaks on iPad. Shipping iPhone-only is not needed on this
+  evidence; the lead's fresh-install pass on an iPad is still the proof for the sheets.
+
 **New features and the server's data:** group photo and name, group read faces, typing, hidden
 messages and Hide Media: no new type (encrypted; the server sees sizes and timing it already
 saw). Share-sheet saves, pop-ups, inline completion, clean links, Listen to Page, Add to Home

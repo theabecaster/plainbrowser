@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 )
@@ -21,7 +22,7 @@ type Help struct {
 	Strings  []string                       // optional: the build's control names
 
 	index *bm25Index
-	known string // every control name the build's help writes, for the path check
+	names map[string]bool // folded control names the build's help writes, for the path check
 }
 
 // HelpArticle is one article of the bundle.
@@ -71,8 +72,8 @@ func ParseHelpJSON(data []byte) (*Help, error) {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("help bundle: %w", err)
 	}
-	if raw.Build <= 0 || len(raw.Articles) == 0 {
-		return nil, fmt.Errorf("help bundle: missing build or articles")
+	if raw.Build < 0 || len(raw.Articles) == 0 {
+		return nil, fmt.Errorf("help bundle: bad build or no articles")
 	}
 	h := &Help{Build: raw.Build, Articles: raw.Articles, Places: raw.Places, Strings: raw.Strings,
 		Phrases: map[string]map[string][]string{}, Lines: map[string]map[string]string{}}
@@ -227,25 +228,95 @@ func firstSentences(text string, n, max int) string {
 	return strings.TrimSpace(out)
 }
 
-// prepare builds the search index and the known-names text.
+// prepare builds the search index and the set of control names: the
+// build's string table when the bundle has one, every article title, every
+// step of a › path and every **bolded** name the articles write (the help
+// lint checks those against the app's strings), and every run of capitalised
+// words inside a sentence (not its first word, where any word is capitalised).
 func (h *Help) prepare() {
 	h.index = newBM25(h.Articles)
-	var b strings.Builder
-	for _, a := range h.Articles {
-		b.WriteString(a.Title)
-		b.WriteByte('\n')
-		for _, m := range []map[string]string{a.Answer, a.Body} {
-			for _, s := range m {
-				b.WriteString(s)
-				b.WriteByte('\n')
-			}
+	h.names = map[string]bool{}
+	add := func(name string) {
+		if name = strings.Trim(strings.TrimSpace(name), namePunct); name != "" {
+			h.names[nameKey(name)] = true
 		}
 	}
 	for _, s := range h.Strings {
-		b.WriteString(s)
-		b.WriteByte('\n')
+		add(s)
 	}
-	h.known = b.String()
+	for _, a := range h.Articles {
+		add(a.Title)
+		for _, m := range []map[string]string{a.Answer, a.Body} {
+			for _, text := range m {
+				h.addNamesFrom(Normalize(text), add)
+			}
+		}
+	}
+}
+
+var reBold = regexp.MustCompile(`\*\*([^*]+)\*\*`)
+
+func (h *Help) addNamesFrom(text string, add func(string)) {
+	for _, m := range reBold.FindAllStringSubmatch(text, -1) {
+		add(m[1])
+	}
+	for _, sentence := range splitSentences(text) {
+		parts := rePath.Split(sentence, -1)
+		if len(parts) > 1 {
+			for k, part := range parts {
+				switch {
+				case k == 0:
+					for _, c := range firstStep(part) {
+						add(c)
+					}
+				case k == len(parts)-1:
+					add(lastStep(part))
+				default:
+					add(part)
+				}
+			}
+		}
+		// Capitalised runs inside the sentence, and every shorter run in them.
+		words := strings.Fields(sentence)
+		var run []string
+		flush := func() {
+			for i := range run {
+				for j := i + 1; j <= len(run) && j-i <= 6; j++ {
+					if !connectors[strings.ToLower(run[i])] && !connectors[strings.ToLower(run[j-1])] {
+						add(strings.Join(run[i:j], " "))
+					}
+				}
+			}
+			run = nil
+		}
+		for k, w := range words {
+			bare := strings.Trim(w, namePunct)
+			if k > 0 && bare != "" && (capital(bare) || (len(run) > 0 && connectors[strings.ToLower(bare)])) {
+				run = append(run, bare)
+			} else {
+				flush()
+			}
+			if strings.ContainsAny(w[len(w)-1:], namePunct) {
+				flush()
+			}
+		}
+		flush()
+	}
+}
+
+// nameKey folds a name for comparison: case, and spaces.
+func nameKey(name string) string {
+	return strings.ToLower(strings.Join(strings.Fields(name), " "))
+}
+
+// hasName reports whether name is one of the build's control names, ignoring
+// case; a name the app shows with a trailing "…" matches without it.
+func (h *Help) hasName(name string) bool {
+	if name == "" {
+		return false
+	}
+	k := nameKey(name)
+	return h.names[k] || h.names[strings.TrimSuffix(k, "…")] || h.names[k+"…"]
 }
 
 // HasPlace reports whether id is one of the build's place ids.
@@ -282,8 +353,21 @@ var defaultLines = map[string]map[string]string{
 	},
 	"offTopic": {
 		"en": "I only help with Plain. Anything there?",
-		"es": "Solo ayudo con Plain. ¿Algo de eso?",
+		"es": "Solo ayudo con Plain. ¿Algo de Plain?",
 	},
+	// The rest as in docs/help/lines.json, for a bundle without them.
+	"passOn": {"en": "I'll pass it to Abe.", "es": "Se lo paso a Abe."},
+	"thanks": {"en": "Any time.", "es": "Cuando quieras."},
+	"hello":  {"en": "Hi. Ask me anything about Plain.", "es": "Hola. Pregúntame lo que quieras sobre Plain."},
+	"who": {
+		"en": "I'm Plain's automatic help. I answer from Plain's help and can open things for you; Abe reads what you send him.",
+		"es": "Soy la ayuda automática de Plain. Respondo con la ayuda de Plain y puedo abrirte las cosas; Abe lee lo que le envías.",
+	},
+	"person": {
+		"en": "No, I answer automatically. When you need a person, I'll pass it to Abe, and his replies show his name.",
+		"es": "No, respondo automáticamente. Si necesitas a una persona, se lo paso a Abe, y sus respuestas llevan su nombre.",
+	},
+	"rough": {"en": "Sorry it's been rough. What were you trying to do?", "es": "Siento que esté siendo difícil. ¿Qué intentabas hacer?"},
 }
 
 // HelpSource gives the help of a build, or false for a build it does not know.

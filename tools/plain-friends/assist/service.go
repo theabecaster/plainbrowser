@@ -122,14 +122,20 @@ func (c *Config) fill() {
 type Question struct {
 	Account, Device, ID, Text, Lang, Provider string
 	Build, Epoch                              int64
-	Expires                                   time.Time
+	Expires                                   time.Time // the app's expiry: sent + 5 s
+	Received                                  time.Time // the server's time on the queue row; zero if unknown
 }
+
+// QuestionLifetime is how long a question lives after the server queued it
+// (§18: expires is sent time + 5 s).
+const QuestionLifetime = 5 * time.Second
 
 // Outcome is what the bot core sends. Send false means send nothing: the app
 // shows layer 1 after its own 6 s wait.
 type Outcome struct {
 	Send                     bool
 	Kind, Text, Place, Offer string
+	Deadline                 time.Time // deliver only before this
 }
 
 // Consent is a team_consent body (§18).
@@ -275,23 +281,20 @@ func (s *Service) migrate(ctx context.Context) error {
 }
 
 // Handle answers one question, or decides to send nothing. An error means a
-// database failure; the bot core treats it like Send false and logs it.
+// database failure; the bot core treats it like Send false and logs it. The
+// Outcome's Deadline is the one deadline of §4.5 for this question: the core
+// must not deliver an answer after it.
 func (s *Service) Handle(ctx context.Context, q Question) (Outcome, error) {
-	now := s.now()
-	if err := s.purge(ctx, now); err != nil {
+	start := s.now()
+	if err := s.purge(ctx, start); err != nil {
 		return Outcome{}, err
 	}
-	if s.cfg.Off || s.ans == nil {
-		return Outcome{}, nil
-	}
-	if q.Expires.IsZero() || !now.Before(q.Expires) {
+	deadline := questionDeadline(q, start)
+	if s.cfg.Off || s.ans == nil || !start.Before(deadline) {
 		return Outcome{}, nil
 	}
 	n := utf8.RuneCountInString(q.Text)
-	if q.Account == "" || n == 0 || n > MaxQuestionChars {
-		return Outcome{}, nil
-	}
-	if q.Provider != s.ans.Provider() {
+	if q.Account == "" || n == 0 || n > MaxQuestionChars || q.Provider != s.ans.Provider() {
 		return Outcome{}, nil
 	}
 	ok, err := s.consented(ctx, q.Account, q.Provider, q.Epoch)
@@ -306,38 +309,44 @@ func (s *Service) Handle(ctx context.Context, q Question) (Outcome, error) {
 		return Outcome{}, nil
 	}
 	lang := q.Lang
-	if lang == "" {
+	if lang != "es" {
 		lang = "en"
 	}
-
-	// The danger phrases are matched on the phone and never sent; this is a
-	// second net for a build whose list missed one (§11).
-	if h.matchesPhrase("danger", lang, q.Text) {
-		return Outcome{Send: true, Kind: KindSafety, Text: h.Line(KindSafety, lang)}, nil
+	// Danger, "tell Abe" and small talk are answered here and never reach the
+	// provider (§4.5): the app does this first, the bot is the second net.
+	if d := h.Classify(q.Text); d != "" {
+		o := h.localOutcome(d, lang)
+		o.Deadline = deadline
+		return o, nil
 	}
 
-	thread, err := s.thread(ctx, q.Account, q.Epoch, now)
+	thread, err := s.thread(ctx, q.Account, q.Epoch, start)
 	if err != nil {
 		return Outcome{}, err
 	}
 	req := BuildRequest(h, q.Text, lang, thread)
 
-	// At most MaxConcurrent calls at once; wait for a slot at most SlotWait,
-	// so a short burst queues and a long one falls back to layer 1.
+	// Everything from here, the wait for a call slot included, runs under the
+	// question's deadline.
+	dctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
 	slotTimer := time.NewTimer(SlotWait)
 	select {
 	case s.slots <- struct{}{}:
 		slotTimer.Stop()
 		defer func() { <-s.slots }()
 	case <-slotTimer.C:
-		s.drop(now)
+		s.drop(start)
 		return Outcome{}, nil
-	case <-ctx.Done():
+	case <-dctx.Done():
 		slotTimer.Stop()
 		return Outcome{}, nil
 	}
-	now = s.now()
-	callID, reserved, err := s.reserve(ctx, q.Account, req, now)
+	now := s.now()
+	if !now.Before(deadline) {
+		return Outcome{}, nil
+	}
+	callID, perAttempt, err := s.reserve(ctx, q.Account, req, now)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -345,35 +354,59 @@ func (s *Service) Handle(ctx context.Context, q Question) (Outcome, error) {
 		s.drop(now)
 		return Outcome{}, nil
 	}
-
-	callCtx, cancel := context.WithDeadline(ctx, q.Expires)
-	defer cancel()
-	reply, callErr := s.ans.Answer(callCtx, req)
-	actual := reserved // a failed call may still be billed: keep the worst case
-	if callErr == nil {
-		actual = s.price.Cost(reply.Usage)
-	} else if u, ok := UsageOf(callErr); ok {
-		actual = s.price.Cost(u)
+	reply, callErr := s.ans.Answer(dctx, req)
+	// Settle what the attempts used; an attempt that reported nothing keeps
+	// its worst case, and a call nothing is known about keeps all of it.
+	actual := perAttempt * MaxAttempts
+	if u, unknown, ok := Spent(reply, callErr); ok {
+		actual = s.price.Cost(u) + int64(unknown)*perAttempt
 	}
-	if err := s.settle(ctx, callID, actual); err != nil {
+	if err := s.settle(context.WithoutCancel(ctx), callID, actual); err != nil {
 		return Outcome{}, err
 	}
 	if callErr != nil {
-		s.cfg.Logf("assist: no answer: %v", callErr)
+		s.cfg.Logf("assist: no answer from %s: %v", s.ans.Provider(), callErr)
 		return Outcome{}, nil
 	}
-	if !s.now().Before(q.Expires) {
-		return Outcome{}, nil // past the expiry: send nothing, store nothing
+	if !s.now().Before(deadline) {
+		return Outcome{}, nil // past the deadline: send nothing, store nothing
 	}
 	c := Check(reply, req, h)
 	if !c.Send {
-		s.cfg.Logf("assist: reply refused by the checks: %s", c.Reason)
+		s.cfg.Logf("assist: reply refused by the checks: %s", category(c.Reason))
 		return Outcome{}, nil
 	}
-	if err := s.remember(ctx, q.Account, q.Epoch, q.Text, c.Text, now); err != nil {
+	if err := s.remember(ctx, q.Account, q.Epoch, q.Text, c.Text, start); err != nil {
 		return Outcome{}, err
 	}
-	return Outcome{Send: true, Kind: c.Kind, Text: c.Text, Place: c.Place, Offer: c.Offer}, nil
+	return Outcome{Send: true, Kind: c.Kind, Text: c.Text, Place: c.Place, Offer: c.Offer, Deadline: deadline}, nil
+}
+
+// questionDeadline is the earliest of the question's expiry (sent + 5 s, from
+// the app), QuestionLifetime after the server's time on its queue row, and
+// CallDeadline after the bot started on it. A client cannot stretch it: the
+// server time and the bot's own budget bound it whatever the app sends.
+func questionDeadline(q Question, start time.Time) time.Time {
+	d := start.Add(CallDeadline)
+	if !q.Received.IsZero() && q.Received.Add(QuestionLifetime).Before(d) {
+		d = q.Received.Add(QuestionLifetime)
+	}
+	if q.Expires.IsZero() {
+		return start // no expiry: already late
+	}
+	if q.Expires.Before(d) {
+		d = q.Expires
+	}
+	return d
+}
+
+// category is the part of a check's reason that is safe to log: never the
+// model's words, which can echo the person's.
+func category(reason string) string {
+	if i := strings.Index(reason, ":"); i >= 0 {
+		return reason[:i]
+	}
+	return reason
 }
 
 func (s *Service) drop(now time.Time) {
@@ -386,29 +419,6 @@ func (s *Service) drop(now time.Time) {
 		}
 	}
 	s.dropped[day]++
-}
-
-func (h *Help) matchesPhrase(group, lang, text string) bool {
-	if h == nil {
-		return false
-	}
-	byLang := h.Phrases[group]
-	if byLang == nil {
-		return false
-	}
-	t := " " + strings.Join(Words(text), " ") + " "
-	for _, l := range []string{lang, "en"} {
-		for _, p := range byLang[l] {
-			p = strings.Join(Words(p), " ")
-			if p != "" && strings.Contains(t, " "+p+" ") {
-				return true
-			}
-		}
-		if l == "en" {
-			break
-		}
-	}
-	return false
 }
 
 func (s *Service) consented(ctx context.Context, account, provider string, epoch int64) (bool, error) {
@@ -538,6 +548,13 @@ func (s *Service) remember(ctx context.Context, account string, epoch int64, que
 	})
 }
 
+// Maintain deletes what layer 2 must not keep: AI thread turns older than 24
+// hours, and spend rows older than two months. The bot core calls it at start
+// and every hour, whether or not layer 2 is on (Handle and Status also run it).
+func (s *Service) Maintain(ctx context.Context) error {
+	return s.purge(ctx, s.now())
+}
+
 // purge deletes AI thread turns older than 24 hours and spend rows older than
 // two months.
 func (s *Service) purge(ctx context.Context, now time.Time) error {
@@ -548,33 +565,51 @@ func (s *Service) purge(ctx context.Context, now time.Time) error {
 	return err
 }
 
-// EstimateTokens is a deliberately high token count for text: one token per
-// two bytes plus a little. Every tokenizer in use makes fewer, so a
-// reservation made with it is a true worst case.
+// EstimateTokens is the token count used to keep the AI thread within
+// MaxThreadTokens: one token per two bytes, a little above what the
+// providers' tokenizers make for prose.
 func EstimateTokens(text string) int {
 	return len(text)/2 + 4
 }
 
-// worstCase is the most a request can cost: every input token uncached at the
-// input price, and MaxOutputTokens out.
-func (s *Service) worstCase(req Request) int64 {
-	in := EstimateTokens(Instructions) + EstimateTokens(Prompt(req)) + EstimateTokens(SchemaText(req.Places)) + 50
-	return s.price.Cost(Usage{In: in, Out: MaxOutputTokens})
+// MaxTokens is an upper bound on the tokens text can make: every token is at
+// least one byte, so the byte count bounds them under any tokenizer.
+func MaxTokens(text string) int {
+	return len(text) + 4
 }
 
-// reserve checks every cap and records the worst case in one transaction.
-// It returns 0 when a cap is reached.
+// attemptWorst is the most one attempt can cost: every input token at the
+// higher of the input and cache-write prices (the instructions are marked
+// for caching), plus MaxOutputTokens out, plus room for the request's own
+// framing.
+func (s *Service) attemptWorst(req Request) int64 {
+	in := int64(MaxTokens(Instructions) + MaxTokens(Prompt(req)) + MaxTokens(SchemaText(req.Places)) + 200)
+	inPrice := s.price.In
+	if s.price.CacheWrite > inPrice {
+		inPrice = s.price.CacheWrite
+	}
+	return in*inPrice + int64(MaxOutputTokens)*s.price.Out
+}
+
+// reserve checks every cap and records the worst case of every attempt (the
+// call and its one retry) in one transaction. It returns the row id, 0 when a
+// cap is reached, and the worst case of one attempt.
 func (s *Service) reserve(ctx context.Context, account string, req Request, now time.Time) (int64, int64, error) {
-	worst := s.worstCase(req)
+	perAttempt := s.attemptWorst(req)
+	worst := perAttempt * MaxAttempts
 	var id int64
 	err := s.writeTx(ctx, func(tx *sql.Conn) error {
 		day, month := now.UTC().Format("2006-01-02"), now.UTC().Format("2006-01")
 		var daySpend, monthSpend int64
 		var dayCalls, personDay, personMinute int
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(COALESCE(actual_nusd, reserved_nusd)), 0), COUNT(*),
-		COALESCE(SUM(CASE WHEN account = ? THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN account = ? AND at > ? THEN 1 ELSE 0 END), 0)
-		FROM assist_calls WHERE day = ?`, account, account, now.Add(-time.Minute).Unix(), day).Scan(&daySpend, &dayCalls, &personDay, &personMinute); err != nil {
+		COALESCE(SUM(CASE WHEN account = ? THEN 1 ELSE 0 END), 0)
+		FROM assist_calls WHERE day = ?`, account, day).Scan(&daySpend, &dayCalls, &personDay); err != nil {
+			return err
+		}
+		// The minute is a sliding window, across midnight too.
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM assist_calls WHERE account = ? AND at > ?`,
+			account, now.Add(-time.Minute).Unix()).Scan(&personMinute); err != nil {
 			return err
 		}
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(COALESCE(actual_nusd, reserved_nusd)), 0) FROM assist_calls WHERE month = ?`, month).Scan(&monthSpend); err != nil {
@@ -599,7 +634,7 @@ func (s *Service) reserve(ctx context.Context, account string, req Request, now 
 	if err != nil || id == 0 {
 		return 0, 0, err
 	}
-	return id, worst, nil
+	return id, perAttempt, nil
 }
 
 func (s *Service) settle(ctx context.Context, id, actual int64) error {

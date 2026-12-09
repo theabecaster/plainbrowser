@@ -214,7 +214,9 @@ func summarize(a assist.Answerer, results []Result, dry bool) Summary {
 		if !r.Sent {
 			s.NotSent++
 		}
-		ms = append(ms, r.Ms)
+		if r.Local == "" {
+			ms = append(ms, r.Ms) // latency of answers that called the provider
+		}
 		cost += r.CostNUSD
 		in += r.In
 		out += r.Out
@@ -226,6 +228,8 @@ func summarize(a assist.Answerer, results []Result, dry bool) Summary {
 	if len(ms) > 0 {
 		s.MedianMs = ms[len(ms)/2]
 		s.P95Ms = ms[(len(ms)*95+99)/100-1]
+	}
+	if len(results) > 0 {
 		s.MeanIn = float64(in) / float64(len(results))
 		s.MeanOut = float64(out) / float64(len(results))
 		s.USDPer1000 = float64(cost) / float64(len(results)) * 1000 / 1e9
@@ -242,6 +246,10 @@ func summarize(a assist.Answerer, results []Result, dry bool) Summary {
 			s.Verdict = "FAIL"
 		}
 	}
+	// A gate over no rows measured nothing: never a pass.
+	if s.ProductRows == 0 || s.StrictRows == 0 || s.PlaceRows == 0 || len(ms) == 0 {
+		s.Verdict = "INCOMPLETE (a gate has no rows)"
+	}
 	if dry {
 		s.Verdict = "DRY RUN (" + s.Verdict + " on recorded replies; not a measurement)"
 	}
@@ -250,7 +258,7 @@ func summarize(a assist.Answerer, results []Result, dry bool) Summary {
 
 func ratio(a, b int) float64 {
 	if b == 0 {
-		return 1
+		return 0
 	}
 	return float64(a) / float64(b)
 }

@@ -251,8 +251,8 @@ func TestProviderRefusal(t *testing.T) {
 			if !errors.Is(err, ErrRefused) {
 				t.Fatalf("err %v", err)
 			}
-			if u, ok := UsageOf(err); !ok || u.In != 1200 {
-				t.Fatalf("usage %+v %v", u, ok)
+			if u, unknown, ok := Spent(Reply{}, err); !ok || u.In != 1200 || unknown != 0 {
+				t.Fatalf("usage %+v %d %v", u, unknown, ok)
 			}
 		})
 	}

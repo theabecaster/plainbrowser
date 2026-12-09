@@ -14471,3 +14471,62 @@ nothing."
   value per commit (`inMemoryACommitQueuedBeforeTheFetchGivesNoSecondValue` forces that order). A
   pool may still repeat a value; it never loses a commit (`docs/research/own-sqlite-design.md`
   §4). Users: none; the only consumer schedules a sync push, and a repeat asks for the same push.
+
+## Plain Team listens on the event stream (2026-12-09, bot-stream)
+
+The review bot (`tools/plain-friends -review`, Plain Team) polled `GET /v1/queue` every 1.5 s,
+day and night: 54,146 requests in 24 h on production, all from it. Phones never poll; the bot now
+receives the way the app does (`docs/messages-api.md` §6, client rules), in `stream.go`:
+
+- **Page, then hold the stream.** On start, after a new sign-in and after `resync` it reads the
+  queue to its head, then holds one `GET /v1/events` from its last processed row. A `row` event is
+  processed like a queue row; a repeated `q` is skipped. Rows waiting together share one
+  acknowledgement, saved before it is sent, as before. A lost acknowledgement goes again with
+  the next batch and before the next connect.
+- **Reconnects** follow client rule 6: 0.5, 1, 2, 5, 15, 30 s (then 30 s), ±20 % jitter, reset
+  after a stream stayed up 60 s; a 503's `Retry-After` is honoured; 60 s without a byte ends a
+  stream. `rollover` reconnects at once. A `rollover` or `resync` within 10 s of a connect backs
+  off instead, so a server loop can't become a request loop. A row that fails for now (network,
+  5xx) drops the stream and reconnects from the last processed row, which brings it again.
+- **The safety poll** (one queue read every 5 minutes) runs only while no stream is up. It keeps
+  messages arriving, late, if the stream route breaks.
+- **`replaced` stops that friend; a process whose friends were all replaced exits 0**, with a
+  log line saying another instance took over (Plain Team is one friend, so it exits). With two
+  instances of the three dev friends, each keeps the friends it still holds. The LaunchAgent now
+  restarts the bot after every other exit (`KeepAlive` `SuccessfulExit` false, 30 s throttle);
+  a signal exits 1, so a stray `kill` does not leave it down. With plain `KeepAlive`, two
+  instances would take turns closing each other's stream every 10 s.
+- **Never acknowledged past the saved cursor.** A failed state save ends the process (exit 1;
+  the LaunchAgent restarts it from the disk, every 30 s while the disk stays broken, each time
+  with a `FATAL` log line; `health` shows the start count): what it did is ahead of its saved
+  replay records, and only a restart from the disk can't answer a message twice. The stop is
+  process-wide (`fatal.go`): every friend stops taking rows and sends its replies already due,
+  5 s for all of them, then the process exits. A reply scheduled but not yet due at that moment
+  is lost; that was already so whenever the process stopped. A catch-up reads at most 5
+  pages before jobs run; the heartbeat is written between pages and rows.
+- **`revoked` and 401** never reopen the stream with that session. The bot is not a person who
+  can be asked to sign in, so, as before, a queue answer of 401 makes it sign in again as a new
+  device (with its 1 s to 5 min backoff). If the queue still answers, the stream is tried again
+  after 5 minutes and the safety poll covers the gap.
+- **A database restore is an operator step**, not handled by the bot (lead, 2026-12-09). A
+  cursor above the server's queue (`ack_ahead` on a connect or an acknowledgement) stops the
+  friend, since a later acknowledgement could delete renumbered rows unread. The halt is saved
+  in the state file (`Halted`): a restart makes no request at all, not even a sign-in, and exits
+  2, so `health` says NOT OK; the LaunchAgent's 30 s restarts stay local; `launchagent.sh new-device` (the binary's `-new-device`) forgets the session so
+  the next start enrolls a new device, whose queue starts at row 1.
+- **Observable:** `<state>/<name>.heartbeat.json`, rewritten every minute: state, connected
+  since, last row, last error, requests in the last hour; no content or secrets.
+  `launchagent.sh health` (and `scripts/review-bot-status.sh` from this Mac) checks the agent, the
+  process, the heartbeat's age, the stream and that the Mac never sleeps. How the lead uses it:
+  `docs/app-review-guide.md`, "Keeping Plain Team up".
+- **Volume after:** about 4 stream connects an hour (the 14-minute rollover), plus one
+  acknowledgement per batch of messages. The review mode's own lookups are unchanged and now
+  the larger part: the `@plain.review` handle every 2 minutes (30 an hour), and while that account
+  has no keys its devices every 15 s (240 an hour), so the hello comes within 15 s of the
+  reviewer's sign-in. Left as it was; a follow-up could greet on the reviewer's first
+  `device_list` row, if the server queues one to a friend, instead of asking.
+- **Tests:** `tools/plain-friends/stream_test.go`, a fake server: paging on start, rows and a
+  repeated `q`, `resync`, a dropped and a silent stream, `rollover` (at once, and backed off when
+  it loops), `replaced`, `revoked`, the fallback poll's pace, the heartbeat. `TestE2E` passed
+  against a local server (`server/scripts/with-local-server.sh`) with the three friends on the
+  stream.

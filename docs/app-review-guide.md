@@ -224,7 +224,9 @@ The codes are already generated: `scripts/review-account.sh generate` stored
    - Remove the copied binary: `ssh <mac2> rm /tmp/plain-friends`; also delete the local
      `/tmp/plain-friends`.
    - `ssh <mac2> 'sh -s -- --review logs' < tools/plain-friends/launchagent.sh` must show
-     "ready as @plain.team" and "seeded 3 comments on plainbrowser.com".
+     "ready as @plain.team", "event stream connected" and "seeded 3 comments on
+     plainbrowser.com".
+   - `scripts/review-bot-status.sh` must end with `OK` (see "Keeping Plain Team up").
 5. **Check from a phone:**
    - Sign in to the reviewer account with the code.
    - The hello must arrive and a reply must come.
@@ -238,7 +240,8 @@ The codes are already generated: `scripts/review-account.sh generate` stored
    - Notes: from `docs/app-store-submission.md`, with the code pasted on its "Sign-in code" line
      (Apple asks for authentication codes in the notes).
 7. **During review:**
-   - Keep the bot running. `plain-server review status` shows both accounts.
+   - Keep the bot running: `scripts/review-bot-status.sh` must say `OK` (see "Keeping Plain Team
+     up"). `plain-server review status` shows both accounts.
    - The logs show `kind: review_sign_in` lines: each sign-in, wrong code and lockout.
    - A lockout ("review sign-in locked for the day") means someone guessed codes. Run
      `scripts/review-account.sh rotate` (new codes, same addresses), then step 2,
@@ -248,6 +251,60 @@ The codes are already generated: `scripts/review-account.sh generate` stored
 8. **After approval:** leave everything in place for the next version's review. To turn the
    review sign-in off, delete the four variables and stop the bot
    (`launchagent.sh --review uninstall`).
+
+### Keeping Plain Team up
+
+App Review depends on Plain Team: a reviewer who writes and gets no answer sees a broken feature.
+The bot must run for the whole review, and test Mac 2 must never sleep (`sudo pmset -a sleep 0`;
+a sleeping Mac drops the bot off the network).
+
+**How it gets messages.** Like the app: on start it reads the queue to its end, then holds one
+event stream (`GET /v1/events`, `docs/messages-api.md` §6) and handles each message as it arrives.
+It reconnects with the documented backoff (0.5 s up to 30 s, ±20 %) and at once after the
+server's 14-minute rollover. It reads the queue again only after a `resync`, and once every 5
+minutes while no stream can be opened. Requests per hour, idle: about 4 stream connects and 30
+handle lookups; while `@plain.review` has no keys yet, also 240 key checks (one every 15 s, so
+the hello comes within 15 s of the reviewer's sign-in). Each message adds one acknowledgement.
+Before 2026-12-09 it polled the queue every 1.5 s: about 2,300 requests an hour.
+
+**Check it** from this Mac: `scripts/review-bot-status.sh` (default host `mac2`). It prints:
+
+- `agent: loaded`: the LaunchAgent `com.plainbrowser.plain-review-friend` is loaded;
+- `process: alive, pid …`;
+- `heartbeat: fresh, … s old`: the bot rewrites
+  `~/Library/Application Support/plain-review-friend/team.heartbeat.json` every minute. The file
+  shows the state (`connected`, `connecting`, `reconnecting`, `catching up`, `fallback poll`,
+  `signing in`), when the stream connected, when the last message came, the last error and the
+  requests in the last hour. It holds no message, key, code or token;
+- `sleep: never`;
+- then `OK` (exit 0), or `NOT OK` (exit 1) with the line that failed.
+
+**Restart it:** `ssh <mac2> 'sh -s -- --review restart' < tools/plain-friends/launchagent.sh`,
+or install again (step 4), which also restarts it. Logs: `ssh <mac2> 'sh -s -- --review logs 100'
+< tools/plain-friends/launchagent.sh`.
+
+**What the failures mean:**
+
+- `process: NOT running` and the heartbeat's state `stopped: replaced by another instance`:
+  another copy of the bot opened the stream with the same state (a manual run, or the state
+  copied to another Mac). The LaunchAgent restarts the bot only after a failure, so the two never
+  take turns. Stop the other copy, then restart this one.
+- State `signing in` with an error: the session ended. The bot signs in again by itself, as a new
+  device, waiting up to 5 minutes between tries. A wrong code (after `rotate`) needs
+  `bot-keychain mac2` and a restart.
+- State `reconnecting` or `fallback poll` for more than a few minutes: the server's stream is
+  down; messages still arrive, up to 5 minutes late. Check `/readyz` and the server logs.
+- `heartbeat: STALE` with the process alive: the bot is stuck. Restart it.
+- The agent line says it started many times, and the logs show `FATAL: cannot save the state`:
+  the disk can't be written. The bot stops rather than run ahead of its saved state (which
+  could answer a message twice), after sending the replies already due, and the LaunchAgent
+  starts it again every 30 s. Free the disk.
+- After a **server database restore**, the bot's queue position can be above the server's
+  queue: the state says `halted: restore, run new-device` and the last error `ack_ahead`. It
+  stops reading and acknowledging (an acknowledgement could delete renumbered messages unread),
+  and the halt is saved: each restart exits at once without a request, and `health` says NOT
+  OK, until you run new-device. Move it to a new device (keys kept, a new queue from row 1):
+  `ssh <mac2> 'sh -s -- --review new-device' < tools/plain-friends/launchagent.sh`.
 
 ### Testing the review accounts
 

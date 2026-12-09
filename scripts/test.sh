@@ -99,13 +99,15 @@ sim_for() {
 # Every UI test launch must use throwaway state, wherever it runs. Refuse otherwise.
 scripts/lib/check-isolation.zsh
 
-# True when the swift test run recorded every test its filter selects (none were cut off by a
-# crash): a second try of the failures alone is fair only then.
+# True when the swift test run ended every test its filter selects (none were cut off by a
+# crash): a second try of the failures alone is fair only then. Prints the counts. A failed test
+# never stops the run: SwiftPM runs each target's bundle to its end, then the next. Swift
+# Testing's cases come from its xUnit file, XCTest's from the log (SwiftPM 6.4 writes no XCTest
+# xUnit file); counting both against the whole list read every failure as a stopped run, so no
+# failure ever got its second try (lane flaky-load, 2026-12-09).
 swift_complete() {
-  local listed ran
-  listed=$(cd Packages/PlainKit && swift test list --skip-build 2>/dev/null | grep -cE "${${filter[2]:-.}}") || return 1
-  read ran _ <<<"$(python3 $results swift-count build/test/swift*.xml(N))"
-  (( ${ran:-0} >= listed ))
+  (cd Packages/PlainKit && swift test list --skip-build 2>/dev/null) > build/test/swift-list.txt || return 1
+  python3 $results swift-complete build/test/swift-list.txt "${filter[2]:-.}" build/test/swift.log build/test/swift*.xml(N)
 }
 
 # --- swift test (macOS) ---
@@ -115,17 +117,17 @@ if [[ $swift != none ]]; then
   rm -f build/test/swift*.xml(N)
   label="swift test${filter:+ ($swift)}"
   if (cd Packages/PlainKit && swift test $filter --xunit-output $ROOT/build/test/swift.xml) > build/test/swift.log 2>&1; then
-    read run bad <<<"$(python3 $results swift-count build/test/swift*.xml(N))"
+    read run bad <<<"$(python3 $results swift-count build/test/swift.log build/test/swift*.xml(N))"
     note "PASS $label: $run tests"
   else
-    fails=(${(f)"$(python3 $results swift-failed build/test/swift*.xml(N) | sort -u)"})
+    fails=(${(f)"$(python3 $results swift-failed build/test/swift.log build/test/swift*.xml(N))"})
     if (( ! ${#fails} )); then
       failed=1
       note "FAIL $label: no test failed, so the build or the runner did (build/test/swift.log)"
       grep -E 'error:' build/test/swift.log | sort -u | head -15 || true
-    elif (( retry )) && ! swift_complete; then
+    elif (( retry )) && ! counts=$(swift_complete); then
       failed=1
-      note "FAIL $label: ${#fails} failed, and the run stopped before every test ran (build/test/swift.log)"
+      note "FAIL $label: ${#fails} failed, and the run stopped before every test ran (${counts:-no list}; build/test/swift.log)"
       print -l -- ${fails/#/  } | sed 's/\\//g' | tee -a $summary
     elif (( retry )); then
       rm -rf build/test/swift-rerun && mkdir -p build/test/swift-rerun
@@ -134,8 +136,8 @@ if [[ $swift != none ]]; then
       # so the pattern ends at a slash or the end, never at the end alone.
       (cd Packages/PlainKit && swift test --skip-build --filter "^(${(j:|:)fails})(/|\$)" \
         --xunit-output $ROOT/build/test/swift-rerun/swift.xml) > build/test/swift-rerun.log 2>&1 || rerun_rc=$?
-      again=(${(f)"$(python3 $results swift-failed build/test/swift-rerun/swift*.xml(N) | sort -u)"})
-      read rerun_run _ <<<"$(python3 $results swift-count build/test/swift-rerun/swift*.xml(N))"
+      again=(${(f)"$(python3 $results swift-failed build/test/swift-rerun.log build/test/swift-rerun/swift*.xml(N))"})
+      read rerun_run _ <<<"$(python3 $results swift-count build/test/swift-rerun.log build/test/swift-rerun/swift*.xml(N))"
       # FLAKY only when the second run ended cleanly and ran every failed test.
       if (( rerun_rc || ${#again} || ${rerun_run:-0} < ${#fails} )); then
         failed=1

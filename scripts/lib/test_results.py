@@ -3,8 +3,15 @@
 
     test_results.py xcresult-failed <bundle.xcresult>      -only-testing ids that failed, one per line
     test_results.py xcresult-count <bundle.xcresult>       "<passed> <failed> <skipped> <seconds>"
-    test_results.py swift-failed <xunit.xml>...            swift test --filter ids that failed (escaped)
-    test_results.py swift-count <xunit.xml>...             "<run> <failed>"
+    test_results.py swift-failed <swift.log> <xunit.xml>... swift test --filter ids that failed (escaped)
+    test_results.py swift-count <swift.log> <xunit.xml>...  "<run> <failed>"
+    test_results.py swift-complete <list> <pattern> <swift.log> <xunit.xml>...
+                                                            exit 0 when the run reached every listed
+                                                            test the pattern selects
+
+`swift test` on SwiftPM 6.4 runs each test target's bundle in its own process and writes the
+xUnit file for Swift Testing only (swift-swift-testing.xml); its XCTest cases (about 36) are read
+from the log's "Test Case '-[Module.Class test]' passed|failed|skipped" lines.
 """
 import json
 import re
@@ -59,9 +66,35 @@ def swift_cases(paths):
 def swift_id(cls, name):
     # The test's id as `swift test --filter` matches it: Module.Suite/test. Swift Testing joins
     # nested suites with slashes where xUnit's classname has periods, and adds the test's source
-    # location as one more component (`/File.swift:12:6`), which test.sh's pattern allows.
+    # location as one more component (`/File.swift:12:6`), which test.sh's pattern allows. A test
+    # outside any suite is Module.test() (`swift test list` spells it so).
     module, _, suites = cls.partition(".")
-    return f"{module}.{suites.replace('.', '/')}/{name}" if suites else f"{cls}/{name}"
+    return f"{module}.{suites.replace('.', '/')}/{name}" if suites else f"{cls}.{name}"
+
+
+XCTEST_LINE = re.compile(r"^Test Case '-\[(\S+) (\S+)\]' (passed|failed|skipped)")
+
+
+def xctest_cases(log):
+    # XCTest's own end line per case: (Module.Class, test, failed).
+    cases = []
+    try:
+        with open(log, errors="replace") as f:
+            for line in f:
+                m = XCTEST_LINE.match(line)
+                if m:
+                    cases.append((m.group(1), m.group(2), m.group(3) == "failed"))
+    except OSError:
+        pass
+    return cases
+
+
+def swift_all(args):
+    # Every case the run ended, as (filter id, failed, is_xctest).
+    log, xmls = args[0], args[1:]
+    out = [(swift_id(c, n), bad, False) for c, n, bad in swift_cases(xmls)]
+    out += [(f"{c}/{n}", bad, True) for c, n, bad in xctest_cases(log)]
+    return out
 
 
 def main():
@@ -79,12 +112,23 @@ def main():
         count = lambda r: sum(1 for _, x in cases if x == r)
         print(count("Passed") + count("Expected Failure"), count("Failed"), count("Skipped"), seconds)
     elif cmd == "swift-failed":
-        for cls, name, failed in swift_cases(args):
-            if failed:
-                print(re.escape(swift_id(cls, name)))
+        for ident in sorted({i for i, failed, _ in swift_all(args) if failed}):
+            print(re.escape(ident))
     elif cmd == "swift-count":
-        cases = swift_cases(args)
-        print(len(cases), sum(1 for c in cases if c[2]))
+        cases = swift_all(args)
+        print(len(cases), sum(1 for c in cases if c[1]))
+    elif cmd == "swift-complete":
+        # Counted per kind: a listed Swift Testing test ends with ")", an XCTest one does not.
+        listed, pattern, rest = args[0], re.compile(args[1]), args[2:]
+        with open(listed) as f:
+            ids = [line.strip() for line in f if line.strip() and pattern.search(line.strip())]
+        want_st = sum(1 for i in ids if i.endswith(")"))
+        want_xc = len(ids) - want_st
+        cases = swift_all(rest)
+        ran_xc = sum(1 for c in cases if c[2])
+        ran_st = len(cases) - ran_xc
+        print(f"Swift Testing {ran_st} of {want_st}, XCTest {ran_xc} of {want_xc}")
+        sys.exit(0 if ids and ran_st >= want_st and ran_xc >= want_xc else 1)
     else:
         sys.exit(f"unknown command {cmd}")
 

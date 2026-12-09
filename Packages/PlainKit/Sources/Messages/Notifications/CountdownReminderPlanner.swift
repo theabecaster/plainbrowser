@@ -191,6 +191,10 @@ public enum CountdownReminderPlanner {
 /// most `CountdownChoices.maxActivities`, running ones by soonest end (ties by key) ahead of "Now"
 /// cards before settle. Pure; the app applies it.
 public enum CountdownActivityPlanner {
+    /// Whether a card may carry the label and names (§14.8 R17): Show Previews Always, and the
+    /// message not hidden. Otherwise "Countdown" and the time, no name of any kind.
+    public static func showsWords(previewsAlways: Bool, isHidden: Bool) -> Bool { previewsAlways && !isHidden }
+
     public struct Card: Equatable, Sendable {
         public var input: CountdownReminderInput
         /// Zero passed: the card says "Now".

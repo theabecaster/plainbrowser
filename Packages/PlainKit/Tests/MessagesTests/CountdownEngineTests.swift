@@ -116,6 +116,24 @@ import Testing
         await stop([ana, ben])
     }
 
+    /// T16, T21: an edit changes the words, never the countdown; a reply's quote shows the words
+    /// without the line old builds read.
+    @Test func editChangesLabelOnly() async throws {
+        let ana = try await person("ana"), ben = try await person("ben")
+        let group = try await group(of: ana, with: [ben])
+        let id = await sendCountdown(ana, "I'm on", seconds: 600, in: group)
+        try await eventually("Ben has it") { await countdown(ben, id, in: group)?.phase == .running }
+        let end = await countdown(ben, id, in: group)?.end
+        _ = await ben.send("same", in: group, replyTo: id)
+        try await eventually("the quote is the words") {
+            await ben.engine.messages(conversationID: group, limit: 200).items.first { $0.text == "same" }?.reply?.text == "I'm on"
+        }
+        try await ana.engine.edit(messageID: id, conversationID: group, text: "I'm on now\n⏱ 10 min")
+        try await eventually("the new words") { await ben.engine.messages(conversationID: group, limit: 200).items.first { $0.id == id }?.text == "I'm on now" }
+        #expect(await countdown(ben, id, in: group)?.end == end)
+        await stop([ana, ben])
+    }
+
     /// L1: a newer countdown by the same sender replaces the older one on every phone.
     @Test func newerReplacesOlder() async throws {
         let ana = try await person("ana"), ben = try await person("ben")

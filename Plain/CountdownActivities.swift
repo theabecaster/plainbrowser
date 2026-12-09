@@ -82,7 +82,7 @@ enum CountdownActivities {
         var records: [String: CountdownActivityRecord] = [:]
         for card in plan.show {
             let i = card.input
-            let words = previewsAlways && !i.isHidden
+            let words = CountdownActivityPlanner.showsWords(previewsAlways: previewsAlways, isHidden: i.isHidden)
             records[i.key] = CountdownActivityRecord(
                 key: i.key, conversationID: i.conversationID, messageID: i.messageID, label: words ? i.label : nil,
                 sender: words && !i.isMine ? i.senderName : nil,

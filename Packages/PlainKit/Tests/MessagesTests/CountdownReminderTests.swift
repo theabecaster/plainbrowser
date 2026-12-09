@@ -162,6 +162,43 @@ import Testing
         #expect(r?.body.contains("I'm on") == false)
     }
 
+    /// P16, R27: the sender who leaves: removed and suppressed for good (a sender cannot answer).
+    @Test func senderLeaves() {
+        let p = Self.plan([Self.input(answer: nil, mine: true, member: false)], pending: [Self.id])
+        #expect(p.removePending == [Self.id])
+        #expect(p.suppressed == ["k1"])
+    }
+
+    /// P11: signed out, the engine has no countdowns: every reminder of the namespace goes.
+    @Test func signOutRemovesAll() {
+        let p = Self.plan([], pending: [Self.id, CountdownNotifications.reminderID("k2")], delivered: [Self.id])
+        #expect(Set(p.removePending) == [Self.id, CountdownNotifications.reminderID("k2")])
+        #expect(p.removeDelivered == [Self.id])
+    }
+
+    /// V7, R17: a card's words only with Show Previews Always and a message not hidden.
+    @Test func lockScreenRedaction() {
+        #expect(CountdownActivityPlanner.showsWords(previewsAlways: true, isHidden: false))
+        #expect(!CountdownActivityPlanner.showsWords(previewsAlways: false, isHidden: false))
+        #expect(!CountdownActivityPlanner.showsWords(previewsAlways: true, isHidden: true))
+    }
+
+    /// V5: nothing about a countdown is logged: the countdown sources write no log line.
+    @Test func countdownLogsCarryNoFields() throws {
+        let sources = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Sources").standardizedFileURL
+        let files = [
+            "MessagesCore/Countdown.swift", "MessagesCore/ServerClock.swift", "Messages/Engine/MessagesEngine+Countdown.swift",
+            "Messages/Engine/ServerTime.swift", "Messages/Notifications/CountdownNotifications.swift", "Messages/Notifications/CountdownReminders.swift",
+            "Messages/Notifications/CountdownReminderPlanner.swift",
+        ]
+        for file in files {
+            let text = try String(contentsOf: sources.appending(path: file), encoding: .utf8)
+            for needle in ["print(", "Logger(", "os_log(", "NSLog(", ".log("] {
+                #expect(!text.contains(needle), "\(file) logs (\(needle))")
+            }
+        }
+    }
+
     // MARK: Live Activities
 
     static func cards(_ inputs: [CountdownReminderInput], live: Set<String> = [], canStart: Bool = true) -> (show: [String], end: [String]) {

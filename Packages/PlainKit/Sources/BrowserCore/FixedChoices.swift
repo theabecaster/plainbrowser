@@ -966,6 +966,10 @@ public enum FixedChoices {
     /// rides out a passing lock without holding later saves for long.
     public static let tabWriteAttempts = 3
     public static let tabWriteRetryDelay = Duration.milliseconds(100)
+    /// A per-site choice whose write failed (a full disk, an I/O error) goes again after this
+    /// rest, with the writes after it, until it lands: long enough not to spin while the disk
+    /// stays full, short enough that a freed disk keeps the choice before most people quit.
+    public static let choiceWriteRetryDelay = Duration.seconds(15)
     /// How long a tab stays in the archive before it clears itself, with its state file; the page
     /// stays in History. One archive that tidies itself, not a second place for stale tabs to
     /// learn (docs/decisions.md, "The archive clears itself after 30 days"). With the week

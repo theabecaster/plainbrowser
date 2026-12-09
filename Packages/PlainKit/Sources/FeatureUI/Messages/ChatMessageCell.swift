@@ -255,6 +255,9 @@ final class ChatMessageCell: UICollectionViewCell {
         return label
     }()
     private var hasCountdownViews = false
+    /// The message whose capsules were showing: an answer turns them into faces in place, in a
+    /// crossfade (ui-motion §4.2: the content changes, the place does not).
+    private var capsulesShownFor: UUID?
     /// The countdown shown, and whether its time already said "Now" (the flip plays once).
     private(set) var countdown: ChatCountdown?
     private var countdownSaidNow = false
@@ -318,6 +321,7 @@ final class ChatMessageCell: UICollectionViewCell {
         if hasSeenView { seenView.clear() }
         countdown = nil
         countdownSaidNow = false
+        capsulesShownFor = nil
         // A row reused as a separator or a notice never shows the last bubble's spinner.
         footerSpinner.stopAnimating()
         footerGlyph.isHidden = true
@@ -963,7 +967,20 @@ final class ChatMessageCell: UICollectionViewCell {
             countdownTime.numberOfLines = 0
             countdownTime.text = layout.countdownRecord
         }
-        // The answers row: capsules or faces.
+        // The answers row: capsules or faces. Capsules that give way to faces on the same message
+        // fade as the faces come (`Motion.crossfadeDuration`), never pop.
+        let answered = capsulesShownFor == message.id && layout.answerCapsules.isEmpty && window != nil
+        if answered {
+            for capsule in countdownCapsules where !capsule.isHidden {
+                guard let ghost = capsule.snapshotView(afterScreenUpdates: false) else { continue }
+                ghost.frame = capsule.frame
+                body.addSubview(ghost)
+                UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) {
+                    ghost.alpha = 0
+                } completion: { _ in ghost.removeFromSuperview() }
+            }
+        }
+        capsulesShownFor = layout.answerCapsules.isEmpty ? nil : message.id
         while countdownCapsules.count < layout.answerCapsules.count {
             // Drawn here, tapped through the conversation's tap (`part(at:)`): its recognizer
             // would cancel a button's own touch.
@@ -1015,6 +1032,12 @@ final class ChatMessageCell: UICollectionViewCell {
             let frame = body.convert(placed(layout.answerFaces[i].frame), to: answersButton)
             face.frame = frame
             face.show(c.answers[i], side: frame.width)
+        }
+        if answered, !answersButton.isHidden {
+            answersButton.alpha = 0
+            UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) { self.answersButton.alpha = 1 }
+        } else {
+            answersButton.alpha = 1
         }
         countdownMore.isHidden = layout.answerMore == nil
         if let more = layout.answerMore {

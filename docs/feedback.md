@@ -52,6 +52,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   whole header does not fit beside them and stays under them, as before. Device check: inner
   screen, pane at Half on Messages, then Narrow, then upright. docs/decisions.md, "The side
   pane's header on the status line".
+
+- **A picture can't be pasted into a message (TestFlight friend, 2026-12-09):** built on branch
+  `paste-image`, for the next TestFlight once merged. Paste in a chat's field now takes photos
+  and videos (from Photos, Safari, a screenshot's Copy; several at once): they wait in the
+  tray as picked ones do, and words pasted beside them go into the field. ⌘V and, on an iPad, a
+  drop do the same. docs/decisions.md, "Messages: pasting photos into the composer".
 - **A group should show who has read a message, the way Instagram does (2026-12-09):** built on
   branch `group-seen`, for the next TestFlight once merged. Each member's face stands under the
   last message they read and glides down as they read on; four faces, then "+N"; tap them for

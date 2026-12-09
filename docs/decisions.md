@@ -14678,3 +14678,35 @@ went to the owner's phone (at most one per 10 minutes), and nothing else acted. 
   names rules 1 to 9 and falls back to "Plain's rules" for 10 and 11 (app unchanged).
 - **Machine-readable CLI:** `--json` on `reports list|show|summary`, `comments show|held` and
   the new `log`; human output unchanged. New: `reports summary`, `comments held`, `log`.
+
+## Messages: pasting photos into the composer (2026-12-09, paste-image)
+
+A TestFlight friend could not paste a picture into a message. The composer's field was a plain
+text view, and a plain text view offers no Paste while the pasteboard holds only a picture.
+
+- **Paste takes photos and videos**, what the photo picker hands over: from Photos, Safari, a
+  screenshot's Copy, another app; several at once; a GIF as a picked one (the engine sends its
+  first frame today). They go the picker's own way
+  (`ChatAttachmentPicking.take`): copied into Plain's folder, a small picture made off the main
+  thread, then the tray, with the same limit (10), the same lines ("Up to 10 photos and videos
+  go in one message.", "That item couldn't be opened.") and the same send. No new wording, no
+  new motion: the tray's own.
+- **Words beside a picture go into the field**, where the caret is. An item that is itself a
+  picture goes as the picture alone: a web image copied in Safari also carries its address, and
+  Messages attaches only the picture too.
+- **Files and other kinds do nothing.** A copied file has many forms (a web page is text, HTML
+  and an archive at once), so guessing would attach things nobody meant. Files stays in +.
+- **Nothing is read before the person pastes.** Whether Paste shows is judged by the
+  pasteboard's kinds (`UIPasteboard.holdsMedia`: `hasImages` and the movie types), which shows
+  no paste alert. The content is read in `paste(_:)` only, from the general pasteboard, the one
+  the text system's own Paste reads (`UIPasteboard.pasted`; an isolated test run reads it too,
+  since reading changes nothing of the owner's).
+- **A paste is for the message being written.** Photos that are ready after that message went,
+  or after an edit began, are dropped quietly and their copies deleted; so are the words, and
+  words whose text changed before they were read (never put where the caret went since). What
+  the tray can't take (it is full) is deleted too.
+- **A drop does the same on an iPad** (`UIDropInteraction` on the composer, photos and videos
+  only; words dragged onto the field stay the text view's own).
+- **Where words only go, pictures are ignored quietly:** an edit of a sent message, a read-only
+  chat, Site Comments and the report's note (plain text fields, unchanged).
+

@@ -78,9 +78,11 @@ extension Signposts {
     public static let messagesCheckCode: StaticString = "messages.checkCode"
 
     // Photos, videos and files (media-ui lane, 2026-12-07).
-    /// Event: the composer's attach menu picked a source (message: photos, camera, files).
+    /// Event: the composer's attach menu picked a source (message: photos, camera, files), or
+    /// photos or videos were pasted into the field or dropped on it (message: paste, drop).
     public static let messagesAttach: StaticString = "messages.attach"
-    /// Interval: picked items made ready for the tray (copies, small pictures), from the picker's close.
+    /// Interval: picked items made ready for the tray (copies, small pictures), from the picker's close,
+    /// the paste or the drop.
     public static let messagesPick: StaticString = "messages.pick"
     /// Event: photos, videos or files sent (message: how many).
     public static let messagesSendMedia: StaticString = "messages.sendMedia"

@@ -160,7 +160,11 @@ Plain reads it as the frame goes away, which WebKit does not always deliver).
 - **The Keychain's guard on hardware** (`AutoFillDeviceTests`, the test iPhone, a passcode set):
   a card saves, is listed (brand, last four) without an ask, and its number is refused without
   one, both through the store and by a raw `SecItemCopyMatching` with interaction not allowed.
-  The probe's card and address are removed afterwards.
+  The probe's card and address are removed afterwards. Since 2026-12-09 it also checks the
+  access group: new items are in the app's own group (`<team>.<bundle id>`), an address written
+  the old way (no group: the shared one) moves to it, and a card written the old way stays until
+  a copy is in the app's group, so nothing asks at launch (docs/decisions.md, "AutoFill: the
+  app's own Keychain group").
 - **Not checked on hardware, needs a person holding the phone:** the Face ID sheet itself between
   the tap and the fill (whether the page keeps its focused frame while the sheet is up; the
   engine holds the form either way), Scan Card on a real card (test numbers only), and the

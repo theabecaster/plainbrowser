@@ -13921,3 +13921,46 @@ before and after contact sheets, counts.md).
   `menu.zoomIn`, `menu.zoomOut`, `menu.zoomReset`, `menu.hideItems`, `menu.hiddenItems` and
   `menu.showHiddenItems` are inside Site Settings (helper `openSiteSettings()`); the percent's
   label is "Zoom, 100%" as before. `PageSheetModel.Row.stepper` and `onChips` are gone.
+
+## AutoFill: the app's own Keychain group (2026-12-09, autofill-keychain-group)
+
+A finding from another lane, verified against dev 865f0c5f: `KeychainAutoFillStore` wrote its
+items with no `kSecAttrAccessGroup`. An item without a group goes to the default group, the first
+entry of the app's `keychain-access-groups`, and the app has one entry,
+`$(AppIdentifierPrefix)$(PLAIN_KEYCHAIN_GROUP)`, the group Messages shares with `PlainShare` and
+`PlainNotifications` (their entitlements list the same string). So both extensions could read
+every saved address (`WhenUnlocked`, synced) and every card summary (brand, last four, expiry;
+`WhenUnlockedThisDeviceOnly`) while the phone is unlocked. The card itself is also in that group,
+but behind `.userPresence`: reading it shows the Face ID sheet, from whichever process asks.
+
+- **What changed.** Every AutoFill item is written to the app's own group, `<team>.<bundle id>`
+  (`FixedChoices.autoFillKeychainAppOnly`). That is the application identifier, which iOS adds to
+  every app's groups without an entitlement entry, and which no extension holds (each has its own
+  id). Messages already keeps the account key there (`MessagesSharedEnvironment.appKeychainGroup`),
+  so no entitlement, capability or profile changes, for Plain or Plain Dev, and the default group
+  stays the shared one, so no other item moves. The team prefix is read from `PlainKeychainGroup`
+  in the Info.plist; a build signed with no team has none and keeps the old behavior.
+- **The move, once.** A little after launch (`autoFillMoveDelay`, 10 s), or before the first
+  AutoFill call if that comes sooner, on the store's queue: each address and card summary outside
+  the app's group is read, added to the app's group with the same data, accessibility and sync
+  flag, and the old copy deleted only after the add went through. An account in both groups (a
+  move cut short by a crash, or an older build on another device that edited the old copy) shows
+  once in every list: the copy changed last; the move then keeps that one and deletes the other.
+  A failed add or delete is logged through `WriteFailures` (site and `OSStatus` only) and leaves
+  the old copy, which still lists and fills; the next launch tries again. A locked phone can't
+  list addresses: the next AutoFill call tries then.
+- **Cards move at their next fill, never at launch.** Reading a card's data is what asks for Face
+  ID, and an attribute update of an access-controlled item may ask too, so the launch move never
+  touches a card's data. When the user taps a saved card, the one read the fill already needs
+  (one ask) finds the old copy; the same bytes are added to the app's group with the same
+  `.userPresence` access control (adding asks nothing) and the old copy deleted. A card already in
+  the app's group loses any old copy at the next launch, by attributes alone. Until a card is
+  used it stays where it was, still behind the Keychain's own ask.
+- **Writes and deletes.** Saving updates or adds the app's copy, then deletes any other copy;
+  deleting removes every copy in every group. Lists count an account once, so the limits hold.
+- **Unchanged:** the security code is never stored, cards stay behind `.userPresence` and
+  `WhenPasscodeSetThisDeviceOnly`, addresses still sync, isolated test runs never touch the
+  Keychain.
+- **Proof.** `AutoFillKeychainMoveTests` (a Keychain in memory with access groups, as iOS keeps
+  them); on hardware, `AutoFillDeviceTests` now checks that new items land in the app's group, and
+  that an old-style address moves and an old-style card waits for its fill.

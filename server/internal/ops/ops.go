@@ -53,6 +53,7 @@ plain-server unban <account_id>
 plain-server invite mint [--count n] | invite hold <@handle> | invite release <@handle>
 plain-server away <RFC 3339 time>|off
 plain-server gate off
+plain-server accounts cap [<n>]   (no number: show max_accounts and the active accounts; n is 1 to 1,000,000 and not below the active count)
 plain-server moderators add|remove <@handle>
 plain-server comments show <id> [--database <url>]
 plain-server comments hold <id> | comments remove <id> --rule <1-10> | comments restore <id>
@@ -139,6 +140,10 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 	case "gate":
 		if arg(1) == "off" {
 			return e.gateOff(ctx)
+		}
+	case "accounts":
+		if arg(1) == "cap" && len(pos) <= 3 {
+			return e.accountsCap(ctx, arg(2))
 		}
 	case "testers":
 		return e.testers(ctx, pos[1:], flags["invites"])
@@ -567,6 +572,49 @@ func (e *Env) away(ctx context.Context, when string) error {
 	}
 	e.printf("away: %s\n", when)
 	return e.logRow(ctx, "away", nil, nil, nil, when)
+}
+
+// accountsCap shows settings.max_accounts and the active accounts, or sets
+// the cap. A cap below the active count is refused: it would close sign-up
+// at once without the owner meaning to.
+func (e *Env) accountsCap(ctx context.Context, value string) error {
+	if value == "" {
+		var limit, active int
+		if err := e.Pool.QueryRow(ctx, `SELECT (SELECT max_accounts FROM settings), (SELECT count(*) FROM accounts WHERE state = 'active')`).Scan(&limit, &active); err != nil {
+			return err
+		}
+		e.printf("max_accounts: %d\nactive accounts: %d\n", limit, active)
+		return nil
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 1 || n > 1_000_000 {
+		return errors.New("accounts cap <n>: n is a whole number from 1 to 1,000,000")
+	}
+	tx, err := e.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	// The settings row is auth's lock 2: lock it so no creation passes the
+	// old cap while the count is read.
+	var old, active int
+	if err := tx.QueryRow(ctx, `SELECT max_accounts FROM settings FOR UPDATE`).Scan(&old); err != nil {
+		return err
+	}
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM accounts WHERE state = 'active'`).Scan(&active); err != nil {
+		return err
+	}
+	if n < active {
+		return fmt.Errorf("accounts cap %d is below the %d active accounts", n, active)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE settings SET max_accounts = $1`, n); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	e.printf("max_accounts: %d -> %d\n", old, n)
+	return e.logRow(ctx, "accounts cap", nil, nil, nil, fmt.Sprintf("%d -> %d", old, n))
 }
 
 // gateOff lifts the invite gate. The server never lifts it by itself.

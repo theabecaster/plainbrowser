@@ -19,7 +19,7 @@ var (
 	limFinishFail   = ratelimit.Rule{Bucket: "auth_finish_fail", Limit: 30, Window: time.Hour}
 	limCredFail     = ratelimit.Rule{Bucket: "passkey_fail", Limit: 10, Window: time.Hour}
 	limCreatedAddr  = ratelimit.Rule{Bucket: "accounts_addr", Limit: 5, Window: 24 * time.Hour}
-	limCreatedAll   = ratelimit.Rule{Bucket: "accounts_all", Limit: 50, Window: 24 * time.Hour}
+	limCreatedAll   = ratelimit.Rule{Bucket: "accounts_all", Limit: 500, Window: 24 * time.Hour}
 	limInviteSub    = ratelimit.Rule{Bucket: "invite_fail_sub", Limit: 5, Window: time.Hour}
 	limInviteAddr   = ratelimit.Rule{Bucket: "invite_fail_addr", Limit: 20, Window: time.Hour}
 	limInviteDay    = ratelimit.Rule{Bucket: "invite_fail_day", Limit: 500, Window: 24 * time.Hour}

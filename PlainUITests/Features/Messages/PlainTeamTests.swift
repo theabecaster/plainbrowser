@@ -5,9 +5,7 @@ import XCTest
 /// `team-untrusted`; docs/research/team-friend-design.md §2): the labels, the bylines, answers
 /// with their cards, Send to Abe, the consent card, and a Plain Team whose key is not the
 /// shipped one. Debug builds.
-///
-/// With `PLAIN_CAPTURE=1`, `testCaptureAnswerArriving` shoots the frame strip of an answer and its
-/// card arriving, at a quarter speed.
+/// Captures and frame strips: `PlainTeamCaptureTests`.
 @MainActor
 final class PlainTeamTests: XCTestCase {
     override func setUp() async throws {
@@ -87,23 +85,6 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "can't be reached safely")).firstMatch.waitFor(timeout: 3),
                       "it says so")
         shot("team-untrusted")
-    }
-
-    /// The frame strip: a question, then its answer and card arriving together.
-    func testCaptureAnswerArriving() throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
-        let app = launch("team", extra: ["-PlainAnimationSpeed", "0.25"])
-        XCTAssertTrue(open(app), "Plain Team opens")
-        let field = app.textViews["chat.composer.field"].firstMatch
-        field.tap()
-        field.typeText("can I save my credit card")
-        app.buttons["chat.composer.send"].firstMatch.tap()
-        let start = Date()
-        var index = 0
-        while Date().timeIntervalSince(start) < 4 {
-            shot(String(format: "team-arrive-%02d", index))
-            index += 1
-        }
     }
 
     // MARK: Helpers

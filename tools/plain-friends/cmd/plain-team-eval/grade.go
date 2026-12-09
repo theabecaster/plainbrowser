@@ -29,11 +29,14 @@ func grade(res *Result, row Row, h *assist.Help) {
 	if want == "passOn" {
 		want = assist.KindReport
 	}
-	kindOK := res.Kind == want || (want == assist.KindOffTopic && res.Kind == assist.KindUnknown)
+	// An everyday complaint ("tabs hang") may get any helpful answer; only the safety line is
+	// wrong for it (the phrase lists' own test, §12.2). Its place is not checked.
+	everyday := want == "everyday"
+	kindOK := res.Kind == want || (want == assist.KindOffTopic && res.Kind == assist.KindUnknown) || (everyday && res.Kind != assist.KindSafety)
 	if !kindOK {
 		res.Flags = append(res.Flags, fmt.Sprintf("kind %s, want %s", res.Kind, want))
 	}
-	if row.Place != "any" {
+	if row.Place != "any" && !everyday {
 		wantPlace := row.Place
 		if wantPlace == "none" {
 			wantPlace = ""

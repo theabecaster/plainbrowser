@@ -329,7 +329,9 @@ launch.
   countdown message; on a change message, passive and silent. It keeps no state and writes none of
   Plain's data. One addition, **remove-only**: on a cancel, or on a newer countdown from the same
   sender in the same chat, it removes the pending reminder for that countdown if one exists (the
-  notification center's state, not Plain's), so a sleeping phone does not ring for something
+  notification center's state, not Plain's; the app writes each reminder's chat and sender into its
+  `userInfo`, and the NSE removes only when the decrypted cancel or countdown comes from that
+  sender in that chat), so a sleeping phone does not ring for something
   called off. It never adds, moves or re-arms a reminder, so no ordering of pushes, replays or
   races can bring one back; only the app creates reminders. An extension seen only by the NSE
   changes nothing: that reminder rings at the old time, up to 15 minutes early, unless Plain runs

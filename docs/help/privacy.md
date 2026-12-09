@@ -6,8 +6,8 @@ kind: privacy
 since: 2612091530
 changed: {}
 ---
-Your browsing stays on your iPhone, and in your own iCloud if it's on. Plain blocks trackers on every site, sells nothing, and summaries and translations are made on your iPhone.
+Your history, tabs and website data stay on your iPhone, and in your own iCloud if it's on. Plain blocks trackers on every site, sells nothing, and summaries and translations are made on your iPhone.
 
 Only Messages, Site Comments and reporting a summary use Plain's server, and only when you use them. The full policy is Settings › About › Privacy Policy.
 <!-- es -->
-Tu navegación se queda en tu iPhone, y en tu iCloud si lo usas. Plain bloquea rastreadores y no vende nada.
+Tu historial, pestañas y datos de sitios se quedan en tu iPhone, y en tu iCloud si lo usas. Plain bloquea rastreadores y no vende nada.

@@ -733,11 +733,11 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Touch and hold your message. Edit works for 15 minutes after you send it; Undo Send works for 2 minutes and leaves You unsent a message.",
+    "en": "Touch and hold your message. Edit works for 15 minutes after you send it; Undo Send works for 2 minutes and leaves \"You unsent a message.\" in its place.",
     "es": "Mantén pulsado tu mensaje. Edit funciona 15 minutos después de enviarlo; Undo Send, 2 minutos."
    },
    "body": {
-    "en": "Touch and hold your message. Edit works for 15 minutes after you send it; Undo Send works for 2 minutes and leaves You unsent a message.",
+    "en": "Touch and hold your message. Edit works for 15 minutes after you send it; Undo Send works for 2 minutes and leaves \"You unsent a message.\" in its place.",
     "es": "Mantén pulsado tu mensaje. Edit funciona 15 minutos después de enviarlo; Undo Send, 2 minutos."
    },
    "changed": []
@@ -1884,12 +1884,12 @@
    "kind": "privacy",
    "since": 2612091530,
    "answer": {
-    "en": "Your browsing stays on your iPhone, and in your own iCloud if it's on. Plain blocks trackers on every site, sells nothing, and summaries and translations are made on your iPhone.",
-    "es": "Tu navegación se queda en tu iPhone, y en tu iCloud si lo usas. Plain bloquea rastreadores y no vende nada."
+    "en": "Your history, tabs and website data stay on your iPhone, and in your own iCloud if it's on. Plain blocks trackers on every site, sells nothing, and summaries and translations are made on your iPhone.",
+    "es": "Tu historial, pestañas y datos de sitios se quedan en tu iPhone, y en tu iCloud si lo usas. Plain bloquea rastreadores y no vende nada."
    },
    "body": {
-    "en": "Your browsing stays on your iPhone, and in your own iCloud if it's on. Plain blocks trackers on every site, sells nothing, and summaries and translations are made on your iPhone.\n\nOnly Messages, Site Comments and reporting a summary use Plain's server, and only when you use them. The full policy is Settings › About › Privacy Policy.",
-    "es": "Tu navegación se queda en tu iPhone, y en tu iCloud si lo usas. Plain bloquea rastreadores y no vende nada."
+    "en": "Your history, tabs and website data stay on your iPhone, and in your own iCloud if it's on. Plain blocks trackers on every site, sells nothing, and summaries and translations are made on your iPhone.\n\nOnly Messages, Site Comments and reporting a summary use Plain's server, and only when you use them. The full policy is Settings › About › Privacy Policy.",
+    "es": "Tu historial, pestañas y datos de sitios se quedan en tu iPhone, y en tu iCloud si lo usas. Plain bloquea rastreadores y no vende nada."
    },
    "changed": []
   },

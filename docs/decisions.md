@@ -13632,6 +13632,13 @@ research it and use the same method." The research, with dated sources and what 
   is not taken as sent; a store that cannot be read retries instead of dropping the read; one
   face move at a time; a face leaving rides with its row; covered messages keep the VoiceOver
   "Seen by" action.
+- **Review round 3 and the design round (Codex).** Round 3: no blocking from Codex or Neon;
+  their minors were fixed (a leaving face follows its row to its new place; an earlier page keeps
+  a glide's start; tests prove the read arrived). Design: on the Duo's outer screen a field took
+  the keyboard back under the "Seen by" list; the keyboard now goes down in every window while
+  it is open. Kept, against two minors: faces stay at the trailing edge under every message, as
+  Instagram's do, not beside the bubble; and 16 pt at the default text size (Instagram's are
+  about that small), growing with the text, with a 44 pt target.
 - **Not changed.** Receipt retries on a write failure keep dev's behavior. The history log keeps
   group reads like any receipt, so a new phone gets the faces back.
 - **Cost.** Faces are placed when the page is read off the main thread (`placeFaces`: one

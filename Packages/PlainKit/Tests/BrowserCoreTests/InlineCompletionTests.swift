@@ -45,9 +45,32 @@ import Testing
         #expect(suffix("exa", example) == "mple.com")
         #expect(suffix("www.exa", example) == "mple.com")
         #expect(suffix("https://exa", example) == "mple.com")
-        #expect(suffix("http://www.exa", example) == "mple.com")
+        #expect(suffix("https://www.exa", example) == "mple.com")
         #expect(complete("https://www.exa", example)?.text == "https://www.example.com")
         #expect(complete("exa", example)?.url.absoluteString == "https://www.example.com/")
+    }
+
+    @Test func aTypedSchemeOrWwwMustBeThePages() {
+        // What Return opens is what the field reads: never http for a typed https, never a host
+        // without www. for a typed www.
+        let plain = [page("http://example.com/", frecency: 3)]
+        #expect(suffix("https://exa", plain) == nil)
+        #expect(suffix("http://exa", plain) == "mple.com")
+        #expect(suffix("HTTP://exa", plain) == "mple.com")
+        #expect(suffix("www.exa", plain) == nil)
+        #expect(suffix("exa", plain) == "mple.com")
+    }
+
+    @Test func aPathMatchesLetterForLetter() {
+        let docs = [page("https://site.example/DocsPage", frecency: 3)]
+        #expect(suffix("site.example/Docs", docs) == "Page")
+        #expect(suffix("SITE.example/Docs", docs) == "Page")
+        #expect(suffix("site.example/docs", docs) == nil)
+        let completion = InlineCompletion(typed: "site.example/D", suffix: "ocsPage", url: URL(string: "https://site.example/DocsPage")!)
+        #expect(completion.narrowed(to: "site.example/Do")?.suffix == "csPage")
+        #expect(completion.narrowed(to: "site.example/DO") == nil)
+        let host = InlineCompletion(typed: "https://www.Ex", suffix: "ample.com", url: URL(string: "https://www.example.com/")!)
+        #expect(host.narrowed(to: "https://www.ExA")?.suffix == "mple.com")
     }
 
     @Test func keepsTheTypedCase() {

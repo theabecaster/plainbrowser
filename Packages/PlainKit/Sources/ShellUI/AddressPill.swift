@@ -1938,9 +1938,19 @@ final class AddressPill: UIView {
         set { addressField.onCompletionKey = newValue }
     }
 
-    /// The change the field is making comes from Paste (the edit menu, the keyboard's shortcuts
-    /// bar or ⌘V).
-    var isPasting: Bool { addressField.isPasting }
+    /// The change the field is making is a key's: the keyboard (on screen or hardware) inserting
+    /// text, not a paste, a drop or a dictated phrase. A paste, even one whose items arrive later,
+    /// never comes through the keys' insertion.
+    var isKeystroke: Bool {
+        addressField.isKeyInsertion && !addressField.isPasting && textField.textInputMode?.primaryLanguage != "dictation"
+    }
+
+    /// The drawn completion no longer fits where it belongs (the field narrowed, the text scrolled):
+    /// it must go, so Return and Backspace never act on what can't be seen.
+    var onCompletionUndrawable: () -> Void {
+        get { addressField.onCompletionUndrawable }
+        set { addressField.onCompletionUndrawable = newValue }
+    }
 
     private var addressField: AddressField {
         // swiftlint:disable:next force_cast
@@ -2145,7 +2155,10 @@ private final class AddressField: UITextField, InlineCompletionField {
     var onEscape: () -> Void = {}
     var onDeleteBackward: () -> Bool = { false }
     var onCompletionKey: (InlineCompletionKey) -> Bool = { _ in false }
+    var onCompletionUndrawable: () -> Void = {}
     private(set) var isPasting = false
+    /// Inside the keyboard's `insertText`: a key, typed or hardware.
+    private(set) var isKeyInsertion = false
     /// The pill hides the caret while the sheet grows (`holdSelectionHighlight`).
     var holdsCaret = false {
         didSet { applyCaret() }
@@ -2174,6 +2187,12 @@ private final class AddressField: UITextField, InlineCompletionField {
             return
         }
         super.pressesBegan(presses, with: event)
+    }
+
+    override func insertText(_ text: String) {
+        isKeyInsertion = true
+        defer { isKeyInsertion = false }
+        super.insertText(text)
     }
 
     override func deleteBackward() {
@@ -2255,7 +2274,8 @@ private final class AddressField: UITextField, InlineCompletionField {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if completion != nil { layoutCompletion() }
+        guard completion != nil else { return }
+        if canDrawCompletion { layoutCompletion() } else { onCompletionUndrawable() }
     }
 
     override func tintColorDidChange() {

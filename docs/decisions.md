@@ -13426,18 +13426,25 @@ do; Return goes to github.com. No setting.
   that does. Its row moves nearest the field (a tab row too), so what Return opens is the row
   under the field and the text in it. Return loads it in the same tab, like any typed address
   ("Return still loads what was typed"), and teaches the typed text that page as a picked row does.
+  The drawn text and the page agree letter for letter: a scheme or `www.` the user typed must be
+  the page's, and past the host the typed letters must match the page's case (only the host
+  ignores case), so Return, Right Arrow then Return, and the row open one page.
 - **Hosts first.** While the text is still a host only a site's root completes; a path completes
   only once the typed text reaches past the host. A text that is already a row's whole address
   completes nothing. A deep page picked before for this text (adaptive history) stays the top row
   and nothing is completed, rather than the field and the row disagreeing.
 - **Never a search, never private.** Never into a query string, never to a results page of the
-  catalog's engines or the user's own (`isResultsPage`, by the template up to `%s`), never from
+  catalog's engines, the one in use or the user's own custom engine even while another is chosen
+  (`completionEngines`, `isResultsPage` by the template up to `%s`; a custom template the user
+  replaced is forgotten with it), never from
   the engine's suggestions (only page rows count), never for text with a space. A private field
   completes from history and favorites but never from its open tabs: a page seen only in a
   private tab is never completed (private tabs write no history).
-- **Only right after a keystroke at the end.** One character typed at the end of the text (or
-  over a selection that ran to the end: the first letter over the page's selected address). Not
-  after a paste, dictation, a drop, a deletion or Plain changing the text, and nothing while an
+- **Only right after a keystroke at the end.** One character the keyboard inserts (the field's
+  `insertText`, on screen or hardware) at the end of the text, or over a selection that ran to the
+  end (the first letter over the page's selected address). Not after a paste (even one whose items
+  arrive later: it never comes through `insertText`), dictation (`textInputMode` "dictation", and a
+  dictated phrase is longer than one character), a drop, a deletion or Plain changing the text, and nothing while an
   input method has marked text (Japanese, Chinese, Korean): those keystrokes are the method's.
   A character typed along the completion narrows it at once, before its rows arrive, so it
   never blinks. One Backspace takes it away; the same text is not completed again until the
@@ -13445,7 +13452,9 @@ do; Return goes to github.com. No setting.
   closes the field). A caret moved, a selection made or Browse for Me armed takes it away.
 - **Where it can't be drawn, it isn't there.** Text laid out from the other end (right-to-left
   scripts, a right-aligned field) or scrolled, or with no room after it, gets no completion: the
-  top row still offers the page. Right-to-left letters are refused up front too.
+  top row still offers the page. Right-to-left letters are refused up front too. A completion
+  that stops fitting (the window narrowed, the text scrolled) goes at once, and Return and
+  Backspace never act on one that can't be seen.
 - **VoiceOver** hears the whole address once per new completion, at low priority, after the
   letter it echoes; narrowing says nothing new.
 - **Perf.** The completion is a few string comparisons on rows already in memory, inside

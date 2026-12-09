@@ -45,7 +45,7 @@ enum InlineCompletionKey: Equatable {
 /// When the address field shows an inline completion (docs/decisions.md, "Inline completion").
 ///
 /// Only right after the user typed one character at the text's end (a key, or typing over a
-/// selection that ran to the end): never after a paste, dictation, a deletion, an edit in the
+/// selection that ran to the end): never after a paste, a drop, dictation, a deletion, an edit in the
 /// middle or a change Plain made itself, and never while an input method composes. One Backspace
 /// takes the completion away and nothing comes back for that text until the next character is
 /// typed. A character that runs along the completion narrows it at once, before the keystroke's
@@ -71,10 +71,11 @@ final class InlineCompletionController {
     }
 
     /// The field is about to replace `range` of `text` with `replacement` (the text field
-    /// delegate's `shouldChangeCharactersIn`). `isPaste`, `isDictation`: where it comes from.
-    func willChange(_ text: String, range: NSRange, replacement: String, isPaste: Bool, isDictation: Bool) {
+    /// delegate's `shouldChangeCharactersIn`). `isKeystroke`: the keyboard is inserting it (not a
+    /// paste, a drop or dictation).
+    func willChange(_ text: String, range: NSRange, replacement: String, isKeystroke: Bool) {
         let length = (text as NSString).length
-        changeIsTyping = !isPaste && !isDictation && field?.hasMarkedText == false
+        changeIsTyping = isKeystroke && field?.hasMarkedText == false
             && range.location != NSNotFound && NSMaxRange(range) == length
             && replacement.count == 1 && !replacement.contains(where: \.isNewline)
     }
@@ -119,6 +120,11 @@ final class InlineCompletionController {
     /// Backspace. True when it took the completion away (the field's text stays as typed).
     func deleteBackward() -> Bool {
         guard shown != nil else { return false }
+        // Out of sight, Backspace is the field's own.
+        guard current != nil else {
+            drawingLost()
+            return false
+        }
         typedText = nil
         hide()
         return true
@@ -140,10 +146,20 @@ final class InlineCompletionController {
         return true
     }
 
-    /// The completion Return goes to: the one drawn, while the field still holds what it completes.
+    /// The completion Return goes to: the one drawn, while the field still holds what it completes
+    /// and it can still be seen there.
     var current: InlineCompletion? {
-        guard let shown, let field, field.text ?? "" == shown.typed, !field.hasMarkedText else { return nil }
+        guard let shown, let field, field.text ?? "" == shown.typed, !field.hasMarkedText, field.isCaretAtEnd,
+              field.canDrawCompletion
+        else { return nil }
         return shown
+    }
+
+    /// The field can no longer draw it (narrowed, scrolled): it goes, as if dismissed.
+    func drawingLost() {
+        guard shown != nil else { return }
+        typedText = nil
+        hide()
     }
 
     /// The selection moved: a caret put elsewhere, a selection made or an input method starting

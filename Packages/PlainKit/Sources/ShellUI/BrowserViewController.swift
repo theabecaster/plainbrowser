@@ -1019,10 +1019,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     public func textField(
         _ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String
     ) -> Bool {
-        focusUI.completion?.willChange(
-            textField.text ?? "", range: range, replacement: string, isPaste: pill.isPasting,
-            isDictation: textField.textInputMode?.primaryLanguage == "dictation"
-        )
+        focusUI.completion?.willChange(textField.text ?? "", range: range, replacement: string, isKeystroke: pill.isKeystroke)
         if let opened = focusUI.pendingSelection {
             focusUI.pendingSelection = nil
             if textField.text == opened, textField.markedTextRange == nil {
@@ -1105,7 +1102,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // field's (a page seen only in a private tab is never completed), and never a search.
         let completes = completion != nil && !focusUI.browseArmed
         let tabPages = isPrivate ? [] : tabs.map(\.candidate.url)
-        let engines = SearchEngine.catalog + [data.searchEngine]
+        let engines = data.completionEngines
         // Immediate: the body runs now, inside this keystroke's handling, up to the database
         // read, so the read overlaps the rest of UIKit's work on the keystroke instead of waiting
         // for it in the main queue first. Only the rows' arrival waits for the main thread.
@@ -1147,6 +1144,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             ]))
         }
         focusUI.completion = completion
+        pill.onCompletionUndrawable = { completion.drawingLost() }
         pill.onDeleteBackward = {
             guard completion.deleteBackward() else { return false }
             Signposts.signposter.emitEvent(Signposts.inlineCompletion, "backspace")
@@ -1154,7 +1152,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         pill.onCompletionKey = { [weak self] key in
             guard completion.handle(key) else { return false }
-            Signposts.signposter.emitEvent(Signposts.inlineCompletion, key == .accept ? "accept" : "dismiss")
+            if key == .accept {
+                Signposts.signposter.emitEvent(Signposts.inlineCompletion, "accept")
+            } else {
+                Signposts.signposter.emitEvent(Signposts.inlineCompletion, "dismiss")
+            }
             // Taken: the rows follow the whole address, as if it had been typed.
             if key == .accept { self?.queryChanged() }
             return true

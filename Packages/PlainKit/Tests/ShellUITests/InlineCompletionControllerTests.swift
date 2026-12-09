@@ -50,9 +50,9 @@ private final class FakeField: InlineCompletionField {
 
     /// One change as UIKit makes it: the delegate asked first, then the text and caret change,
     /// then `.editingChanged`.
-    private func change(_ range: NSRange, to replacement: String, paste: Bool = false, dictation: Bool = false) {
+    private func change(_ range: NSRange, to replacement: String, keystroke: Bool = true) {
         let text = field.text ?? ""
-        controller.willChange(text, range: range, replacement: replacement, isPaste: paste, isDictation: dictation)
+        controller.willChange(text, range: range, replacement: replacement, isKeystroke: keystroke)
         field.text = (text as NSString).replacingCharacters(in: range, with: replacement)
         field.selection = NSRange(location: range.location + (replacement as NSString).length, length: 0)
         controller.textDidChange()
@@ -175,19 +175,19 @@ private final class FakeField: InlineCompletionField {
     // MARK: Where the text comes from
 
     @Test func aPasteNeverCompletes() {
-        change(NSRange(location: 0, length: 0), to: "git", paste: true)
+        change(NSRange(location: 0, length: 0), to: "git", keystroke: false)
         rows(for: "git")
         #expect(field.drawn == nil)
         // Not even a one-letter paste.
         field.text = ""
         field.selection = NSRange(location: 0, length: 0)
-        change(NSRange(location: 0, length: 0), to: "g", paste: true)
+        change(NSRange(location: 0, length: 0), to: "g", keystroke: false)
         rows(for: "g")
         #expect(field.drawn == nil)
     }
 
     @Test func dictationNeverCompletes() {
-        change(NSRange(location: 0, length: 0), to: "g", dictation: true)
+        change(NSRange(location: 0, length: 0), to: "g", keystroke: false)
         rows(for: "g")
         #expect(field.drawn == nil)
     }
@@ -213,7 +213,7 @@ private final class FakeField: InlineCompletionField {
 
     @Test func nothingWhileAnInputMethodComposes() {
         // Japanese romaji: "g" goes in as marked text.
-        controller.willChange("", range: NSRange(location: 0, length: 0), replacement: "g", isPaste: false, isDictation: false)
+        controller.willChange("", range: NSRange(location: 0, length: 0), replacement: "g", isKeystroke: true)
         field.text = "g"
         field.marked = NSRange(location: 0, length: 1)
         field.selection = NSRange(location: 1, length: 0)
@@ -222,7 +222,7 @@ private final class FakeField: InlineCompletionField {
         #expect(field.drawn == nil)
         #expect(field.draws == 0)
         // The next key while composing.
-        controller.willChange("g", range: NSRange(location: 0, length: 1), replacement: "gi", isPaste: false, isDictation: false)
+        controller.willChange("g", range: NSRange(location: 0, length: 1), replacement: "gi", isKeystroke: true)
         field.text = "gi"
         field.marked = NSRange(location: 0, length: 2)
         controller.textDidChange()
@@ -347,6 +347,26 @@ private final class FakeField: InlineCompletionField {
         #expect(field.text == "github")
         type(".", pages: [URL(string: "https://github.blog/")!])
         #expect(heard.lines == ["github.com", "github.blog"])
+    }
+
+    @Test func aCompletionThatCanNoLongerBeSeenIsGone() {
+        type("git")
+        field.drawable = false
+        // Return and Backspace never act on it.
+        #expect(controller.current == nil)
+        #expect(!controller.deleteBackward())
+        #expect(field.drawn == nil)
+        field.drawable = true
+        rows(for: "git")
+        #expect(field.drawn == nil, "not back until the user types again")
+    }
+
+    @Test func layoutThatLosesItTakesItAway() {
+        type("git")
+        controller.drawingLost()
+        #expect(field.drawn == nil)
+        #expect(controller.current == nil)
+        #expect(!controller.handle(.accept))
     }
 
     @Test func resetForgetsEverything() {

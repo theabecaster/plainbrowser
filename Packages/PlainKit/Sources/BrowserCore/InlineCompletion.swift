@@ -57,19 +57,58 @@ public struct InlineCompletion: Hashable, Sendable {
         return completion(of: typed, prefix: prefix, to: source, engines: engines)
     }
 
-    /// `typed` completed to `url`'s address, or nil when the rules above refuse it.
+    /// `typed` completed to `url`'s address, or nil when the rules above refuse it. The drawn text
+    /// and the page must agree: a scheme or `www.` the user typed must be the page's, and a path
+    /// matches letter for letter (only the host ignores case), so Return, Right Arrow then Return,
+    /// and the row all open the same page.
     private static func completion(of typed: String, prefix: String, to url: URL, engines: [SearchEngine]) -> InlineCompletion? {
-        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let bare = Bare(typed), bare.text.lowercased() == prefix
+        else { return nil }
+        if let typedScheme = bare.scheme, typedScheme != scheme { return nil }
+        if bare.hasWWW, URLComponents(url: url, resolvingAgainstBaseURL: false)?.host?.lowercased().hasPrefix("www.") != true {
+            return nil
+        }
         let key = AddressBarSuggestions.addressKey(url)
         let lower = key.lowercased()
         // Characters line up one for one (an ASCII address), so the suffix is cut where the text ends.
         guard lower.count == key.count, lower.hasPrefix(prefix), lower != prefix else { return nil }
         let isHost = !prefix.contains("/") && !prefix.contains("?")
         if isHost, AddressBarSuggestions.siteKey(key) != key { return nil }
+        if !isHost {
+            // Past the host the typed letters must be the page's own.
+            let host = AddressBarSuggestions.siteKey(bare.text).count
+            guard key.dropFirst(host).hasPrefix(bare.text.dropFirst(host)) else { return nil }
+        }
         let suffix = String(key.dropFirst(prefix.count))
         guard !suffix.contains("?"), !prefix.contains("?") else { return nil }
         guard !engines.contains(where: { isResultsPage(url, of: $0) }) else { return nil }
         return InlineCompletion(typed: typed, suffix: suffix, url: url)
+    }
+
+    /// Typed text with the scheme and `www.` set aside, as typed (case kept).
+    struct Bare {
+        /// "http" or "https" when typed.
+        var scheme: String?
+        var hasWWW = false
+        var text: String
+
+        init?(_ typed: String) {
+            var text = Substring(typed)
+            for scheme in ["https", "http"] {
+                if let range = text.range(of: scheme + "://", options: [.anchored, .caseInsensitive]) {
+                    self.scheme = scheme
+                    text = text[range.upperBound...]
+                    break
+                }
+            }
+            if let range = text.range(of: "www.", options: [.anchored, .caseInsensitive]) {
+                hasWWW = true
+                text = text[range.upperBound...]
+            }
+            guard !text.isEmpty else { return nil }
+            self.text = String(text)
+        }
     }
 
     /// `url` starts like `engine`'s results page up to where the query goes, whether the query is
@@ -102,9 +141,16 @@ public struct InlineCompletion: Hashable, Sendable {
         let added = Array(text.dropFirst(typed.count))
         let rest = Array(suffix)
         guard added.count < rest.count else { return nil }
-        for (typedCharacter, suffixCharacter) in zip(added, rest)
-        where typedCharacter.lowercased() != suffixCharacter.lowercased() {
-            return nil
+        // Where the host ends in the whole text: letters before it match in any case, the path's
+        // letter for letter (as `make` matches them).
+        let whole = Array(self.text)
+        let start = whole.count - (Bare(self.text)?.text.count ?? whole.count)
+        let hostEnd = whole[start...].firstIndex(where: { $0 == "/" || $0 == "?" }) ?? whole.count
+        for (offset, (typedCharacter, suffixCharacter)) in zip(added, rest).enumerated() {
+            let same = typed.count + offset < hostEnd
+                ? typedCharacter.lowercased() == suffixCharacter.lowercased()
+                : typedCharacter == suffixCharacter
+            if !same { return nil }
         }
         return InlineCompletion(typed: text, suffix: String(rest.dropFirst(added.count)), url: url)
     }

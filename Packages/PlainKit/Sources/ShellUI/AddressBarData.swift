@@ -56,6 +56,9 @@ public struct PageMarks: Hashable, Sendable {
 public protocol AddressBarData: AnyObject {
     /// The engine Return searches with.
     var searchEngine: SearchEngine { get }
+    /// Every engine whose results pages the field never completes to (`InlineCompletion`): the
+    /// catalog, the engine in use and the user's own engine even while another is chosen.
+    var completionEngines: [SearchEngine] { get }
     /// Suggestions for `query`, delivered through `update`: local pages first (fast), then again
     /// with the engine's suggestions merged in. Stops quietly when the calling task is cancelled.
     /// `isPrivate`: the asking window's tab is private (no remote suggestions), passed with each
@@ -127,6 +130,8 @@ public protocol AddressBarData: AnyObject {
 }
 
 extension AddressBarData {
+    public var completionEngines: [SearchEngine] { SearchEngine.catalog + [searchEngine] }
+
     public func trackersBlocked(_ trackers: [String], onHost host: String, at date: Date, profile: ProfileID) {}
     public func knownHosts(profile: ProfileID) async -> Set<String> { [] }
 
@@ -169,6 +174,11 @@ public final class LiveAddressBarData: AddressBarData {
     private var hasFirstFrame = false
     private var preconnectAfterFirstFrame = false
     public var searchEngine: SearchEngine { settings.searchEngine }
+    /// The user's own engine, kept when another is chosen (read once the database is attached).
+    private var savedCustomEngine: SearchEngine?
+    public var completionEngines: [SearchEngine] {
+        SearchEngine.catalog + [settings.searchEngine] + [savedCustomEngine].compactMap(\.self)
+    }
     /// The main database: settings, and Personal's history and favorites.
     private var database: AppDatabase?
     /// Every other profile's history database (`ProfileDataLocation`), opened on first use.
@@ -208,6 +218,7 @@ public final class LiveAddressBarData: AddressBarData {
         let edits = settingsEdits
         // A failed read leaves the settings unread (nil to the shell), so nothing launch kept, such
         // as Dark Pages' switch, is replaced by a default.
+        if let custom = try? await database.savedCustomSearchEngine(), savedCustomEngine == nil { savedCustomEngine = custom }
         guard let stored = try? await database.settings() else { return }
         if edits == settingsEdits { settings = stored }
         hasSettings = true
@@ -218,6 +229,7 @@ public final class LiveAddressBarData: AddressBarData {
     public func apply(_ settings: BrowserSettings) {
         settingsEdits += 1
         self.settings = settings
+        if settings.searchEngine.isCustom { savedCustomEngine = settings.searchEngine }
         hasSettings = true
         settingsDidChange()
     }

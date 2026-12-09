@@ -60,7 +60,8 @@ extension MessagesEngine {
         guard let store, let own else { return }
         // Two of these overlap (this suspends between its read and its lists going out): the
         // one that began later read the store later, so the earlier one's lists are not sent
-        // after it. Without this an older list could land last, and a photo just fetched, or a
+        // after its lists went out (a later one that failed to read sends nothing, and the
+        // earlier one's still go). Without this an older list could land last, and a photo just fetched, or a
         // name just changed, stayed unseen until the next change (the cause of the profile
         // photo tests' timeouts under load).
         publishGeneration &+= 1
@@ -285,7 +286,9 @@ extension MessagesEngine {
         // The extension's snapshot first: once the list says a chat hides more and its delivered
         // rows go, a push the extension starts reads that already (Codex code round 6).
         await writeTrustSnapshotIfNeeded()
-        guard generation == publishGeneration else { return }
+        // Signed out meanwhile: nothing of that account goes out.
+        guard generation > publishedGeneration, self.store === store, self.own?.account == own.account else { return }
+        publishedGeneration = generation
         emit(.conversations(lists.conversations))
         emit(.requests(lists.requests))
         emit(.friends(lists.friends))
@@ -422,7 +425,7 @@ extension MessagesEngine {
                 let sortKey: Int64 = r["sort_key"]
                 // Directly: with nothing between them, a join, a leave or a key change included.
                 if photoLine, let last = lastPhotoLine, last.account == (r["account_id"] as String),
-                   !notices.contains(where: { $0.sortKey > last.sortKey && $0.sortKey <= sortKey }) {
+                   !notices.contains(where: { $0.sortKey >= last.sortKey && $0.sortKey < sortKey }) {
                     coalesced.insert(last.id)
                 }
                 lastPhotoLine = photoLine ? (r["id"], r["account_id"], sortKey) : nil

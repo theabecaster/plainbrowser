@@ -544,6 +544,8 @@ extension MessagesEngine {
                 """,
             arguments: [id, id]
         )
+        // Deleted on another phone of the account: the group's photo goes here too.
+        if db.changesCount > 0 { try dropGroupPhoto(id, in: db) }
     }
 
     /// The record as last applied, again: a conversation that just arrived gets its pin, mark and

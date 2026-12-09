@@ -15,15 +15,42 @@ extension MessagesEngine {
     // MARK: Receiving
 
     /// A `group_meta` says something about the group's photo: a photo (`photo`) or none (nil).
-    /// The newest word wins, by `seq`. A new photo becomes the one on its way (the one shown
-    /// stays until it is here); the same photo again (by its hash) changes nothing shown.
-    /// Returns the attachment row to fetch.
+    ///
+    /// A **change** (`of` nil) is ordered at its `seq`: the newest wins, and at the same `seq` it
+    /// takes the place of a word that only a repeat brought. A **repeat** says again what the
+    /// change at `of` said; nobody can check that claim, so it is taken only where it can do no
+    /// harm: by a device with no word at all (added later, new, or one that missed the change);
+    /// from an admin, when it is newer than the word held (an admin can remove everyone anyway);
+    /// and from anyone when it names the very word held, where all it can do is bring a ref
+    /// that still works (the picture is checked against the hash held). So a repeat never
+    /// replaces a change a device saw itself.
+    ///
+    /// A new photo becomes the one on its way (the one shown stays until it is here). Returns
+    /// the attachment row to fetch.
     nonisolated static func applyGroupPhoto(
-        _ photo: (ref: AttachmentRef, hash: Bytes32)?, conversation: Int64, by author: Int64, seq: UInt64, now: UInt64, in db: Database
+        _ photo: (ref: AttachmentRef, hash: Bytes32)?, conversation: Int64, by author: Int64, seq: UInt64, of: UInt64? = nil, fromAdmin: Bool = false,
+        now: UInt64, in db: Database
     ) throws -> Int64? {
-        guard let row = try Row.fetchOne(db, sql: "SELECT photo_seq, avatar_attachment_id, photo_pending_id FROM conversation WHERE id = ?", arguments: [conversation]),
-              Int64(seq) > (row["photo_seq"] as Int64)
-        else { return nil }
+        guard let row = try Row.fetchOne(
+            db, sql: "SELECT photo_seq, photo_hash, photo_provisional, avatar_attachment_id, photo_pending_id FROM conversation WHERE id = ?", arguments: [conversation]
+        ) else { return nil }
+        let held = UInt64(max(0, row["photo_seq"] as Int64))
+        let provisional = (row["photo_provisional"] as Int64) != 0
+        // A repeat is ordered where the change it repeats was, never above its own envelope.
+        let order = min(of ?? seq, seq)
+        if of == nil {
+            guard order > held || (order == held && provisional) else { return nil }
+        } else if order == held, held > 0, (row["photo_hash"] as Data?) == photo?.hash.raw {
+            // The word held, said again: only a ref for a picture this device still lacks.
+            guard let photo else { return nil }
+            return try Self.repairGroupPhoto(photo, conversation: conversation, row: row, now: now, in: db)
+        } else {
+            guard order > held, held == 0 || fromAdmin else { return nil }
+        }
+        let seq = order
+        let said = of == nil ? 0 : 1
+        // Who said a repeat is not who set the photo: that stays unknown.
+        let author: Int64? = of == nil ? author : nil
         let shown: Int64? = row["avatar_attachment_id"], pending: Int64? = row["photo_pending_id"]
         func drop(_ id: Int64?) throws {
             guard let id else { return }
@@ -32,24 +59,50 @@ extension MessagesEngine {
         guard let photo else {
             try db.execute(
                 sql: """
-                    UPDATE conversation SET photo_seq = ?, photo_by = ?, photo_hash = NULL, avatar_attachment_id = NULL, photo_pending_id = NULL, photo_repeat = 0
+                    UPDATE conversation SET photo_seq = ?, photo_by = ?, photo_hash = NULL, avatar_attachment_id = NULL, photo_pending_id = NULL, photo_repeat = 0,
+                      photo_provisional = ?
                     WHERE id = ?
                     """,
-                arguments: [Int64(seq), author, conversation]
+                arguments: [Int64(seq), author, said, conversation]
             )
             try drop(shown)
             try drop(pending)
             return nil
         }
-        let ref = photo.ref
+        // What is on its way is for this picture when the word held named it already.
+        let sameWord = (row["photo_hash"] as Data?) == photo.hash.raw
         // Who set the photo stays who first named this picture: sending it again is not setting it.
         try db.execute(
             sql: """
-                UPDATE conversation SET photo_seq = ?, photo_by = CASE WHEN photo_hash IS ? THEN coalesce(photo_by, ?) ELSE ? END, photo_hash = ?
+                UPDATE conversation SET photo_seq = ?, photo_by = CASE WHEN photo_hash IS ? THEN coalesce(photo_by, ?) ELSE ? END, photo_hash = ?,
+                  photo_provisional = ?
                 WHERE id = ?
                 """,
-            arguments: [Int64(seq), photo.hash.raw, author, author, photo.hash.raw, conversation]
+            arguments: [Int64(seq), photo.hash.raw, author, author, photo.hash.raw, said, conversation]
         )
+        return try Self.wantGroupPhoto(photo, conversation: conversation, shown: shown, pending: pending, same: sameWord, now: now, in: db)
+    }
+
+    /// The word held, said again under another ref: taken only while this device has no copy of
+    /// the picture and none on its way (the ref it had expired, or its fetch was refused).
+    private nonisolated static func repairGroupPhoto(
+        _ photo: (ref: AttachmentRef, hash: Bytes32), conversation: Int64, row: Row, now: UInt64, in db: Database
+    ) throws -> Int64? {
+        let shown: Int64? = row["avatar_attachment_id"], pending: Int64? = row["photo_pending_id"]
+        if let pending, try db.int("SELECT 1 FROM attachment WHERE id = ? AND state = 0 AND expires_at > ?", [pending, Int64(now)]) != nil { return nil }
+        return try Self.wantGroupPhoto(photo, conversation: conversation, shown: shown, pending: pending, same: true, now: now, in: db)
+    }
+
+    /// Makes `photo` the one on its way, unless it is the one shown. Returns the row to fetch.
+    /// `same`: the word held before named this picture too.
+    private nonisolated static func wantGroupPhoto(
+        _ photo: (ref: AttachmentRef, hash: Bytes32), conversation: Int64, shown: Int64?, pending: Int64?, same: Bool, now: UInt64, in db: Database
+    ) throws -> Int64? {
+        let ref = photo.ref
+        func drop(_ id: Int64?) throws {
+            guard let id else { return }
+            try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [id])
+        }
         // Only a picture this device would keep: a JPEG or PNG within the limit (§9), not yet
         // deleted on the server.
         let limit = UInt64(AttachmentCipher.sealedLength(plaintextLength: MessagesRules.profilePhotoMaxBytes))
@@ -65,7 +118,15 @@ extension MessagesEngine {
             }
             return nil
         }
-        guard usable else { return nil }
+        guard usable else {
+            // Nothing to fetch under this ref. A fetch on its way for another picture goes; one
+            // for this picture stays (a repeat brought a ref that works before this word came).
+            if pending != nil, !same {
+                try db.execute(sql: "UPDATE conversation SET photo_pending_id = NULL WHERE id = ?", arguments: [conversation])
+                try drop(pending)
+            }
+            return nil
+        }
         // The same ref again while it is on its way.
         if let pending, try String.fetchOne(db, sql: "SELECT server_id FROM attachment WHERE id = ? AND state = 0", arguments: [pending]) == ref.id.uuidString {
             return nil
@@ -97,9 +158,12 @@ extension MessagesEngine {
     /// device until the group has the change: the photo goes up, its `group_meta` is posted, and
     /// what comes back from the server (at its `seq`, as for every member) is what sets it here.
     /// So this device never shows a photo the group did not get, and never runs ahead of a
-    /// change someone else made at the same moment. Throws when the change did not get through
-    /// (`offline`: no network, no answer in `messagesGroupPhotoWait`); nothing then stays queued.
-    func setGroupPhoto(conversationID: String, jpeg: Data?) async throws {
+    /// change someone else made at the same moment. Returns true once the change is applied
+    /// here, false when it is still on its way after `messagesGroupPhotoWait` (it stays in the
+    /// outbox and lands when it can: the caller says so, and never that it failed). Throws when
+    /// nothing was sent: no network at the start (`offline`), or the server refused it.
+    @discardableResult
+    func setGroupPhoto(conversationID: String, jpeg: Data?) async throws -> Bool {
         guard let own, let store, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         guard let chain = await chain(of: conversation), chain.kind == .group else { throw MessagesError.notFound }
         guard chain.sendRefusal(for: own.account) == nil else { throw MessagesError.notAllowed }
@@ -115,13 +179,17 @@ extension MessagesEngine {
             else { throw MessagesError.notAllowed }
             let hash = Crypto.sha256(fitted)
             let uploaded: Uploaded
+            let epoch = sessionEpoch
             do { uploaded = try await uploadSealed(fitted, conversation: conversation, kind: .image) } catch { throw surfaced(error) }
+            guard sessionEpoch == epoch else { throw MessagesError.notSignedIn }
             guard let made = uploaded.ref(w: size.w, h: size.h), let directory = attachmentsDirectory() else { throw MessagesError.notAllowed }
+            // Only a ref this device uploaded itself is adopted from its own file.
+            groupPhotoUploads.insert(uploaded.id)
             // This device's own copy, under the picture's name: when the change comes back it
             // is here already and is not downloaded (`fetchProfilePhoto`). Best effort.
             let path = directory.appending(path: Self.avatarFile(hash))
             do {
-                if !FileManager.default.fileExists(atPath: path.path) { try fitted.write(to: path, options: .atomic) }
+                if (try? Data(contentsOf: path)).map({ Crypto.sha256($0) }) != hash { try fitted.write(to: path, options: .atomic) }
             } catch { Self.logFailure("messages.groupPhotoFile", error) }
             (ref, photoHash) = (made, hash)
         }
@@ -145,46 +213,59 @@ extension MessagesEngine {
                 return true
             }
         } catch { throw surfaced(error) }
-        guard queued else { return }
+        guard queued else { return true }
         wakeOutbox()
-        try await groupPhotoLanded(client, in: conversation, store: store)
+        return try await groupPhotoLanded(client, in: conversation, store: store)
     }
 
-    /// Waits until the change `client` came back from the server and is applied here (its line
-    /// is in the conversation, and its photo is the one shown or lost to a newer one). When it
-    /// was refused, or no answer came in `messagesGroupPhotoWait`, it is taken out of the outbox
-    /// and this throws: a change the person was told did not happen is not sent later. (A post
-    /// already on its way at that moment can still land; its line then says so.)
-    private func groupPhotoLanded(_ client: ID16, in conversation: ID16, store: MessagesStore) async throws {
-        struct Seen: Sendable { var landed = false, settled = false, refused = false }
-        func look(cancel: Bool) async -> Seen {
-            (await store.attempt("messages.groupPhotoLanded") { db -> Seen in
-                var seen = Seen()
-                guard let row = try Row.fetchOne(db, sql: "SELECT id, photo_pending_id FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString])
-                else { return seen }
-                seen.landed = try db.int("SELECT 1 FROM message WHERE conversation_id = ? AND client_id = ?", [row["id"] as Int64, client.bytes]) != nil
-                seen.settled = (row["photo_pending_id"] as Int64?) == nil
-                seen.refused = try db.int("SELECT 1 FROM outbox WHERE client_id = ? AND state = 3", [client.bytes]) != nil
-                if cancel, !seen.landed { try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [client.bytes]) }
-                return seen
-            }) ?? Seen()
-        }
+    /// Waits until the change `client` came back from the server and is applied here: true.
+    /// False when `messagesGroupPhotoWait` passed first, or the wait could not go on (the task
+    /// was cancelled, the store could not be read): the change is still in the outbox, or
+    /// posted with its echo on the way, and nothing is claimed about it. Throws `notAllowed`
+    /// only for a change the server refused (the outbox drops a refused control, and says so
+    /// in `groupPhotoRefused`); an item that got no answer is not that (the outbox tries it
+    /// again).
+    private func groupPhotoLanded(_ client: ID16, in conversation: ID16, store: MessagesStore) async throws -> Bool {
+        struct Seen: Sendable { var landed = false, settled = false }
+        let epoch = sessionEpoch
         let clock = ContinuousClock()
         let deadline = clock.now + .seconds(FixedChoices.messagesGroupPhotoWait)
         var landedAt: ContinuousClock.Instant?
         while true {
-            let seen = await look(cancel: false)
+            guard sessionEpoch == epoch else { throw MessagesError.notSignedIn }
+            guard !Task.isCancelled, self.store === store else { return false }
+            let seen: Seen
+            do {
+                seen = try await store.read { db -> Seen in
+                    var seen = Seen()
+                    guard let row = try Row.fetchOne(db, sql: "SELECT id, photo_pending_id FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString])
+                    else { return seen }
+                    // The change's line (kept for every change, shown or not).
+                    seen.landed = try db.int("SELECT 1 FROM message WHERE conversation_id = ? AND client_id = ?", [row["id"] as Int64, client.bytes]) != nil
+                    seen.settled = (row["photo_pending_id"] as Int64?) == nil
+                    return seen
+                }
+            } catch {
+                // The store could not say: nothing is claimed.
+                Self.logFailure("messages.groupPhotoLanded", error)
+                return false
+            }
             if seen.landed {
                 // Its own picture is on this device: shown within moments. Not waited for long.
-                if seen.settled { return }
                 let since = landedAt ?? clock.now
                 landedAt = since
-                if clock.now - since > .seconds(2) { return }
-            } else if seen.refused || clock.now >= deadline {
-                if await look(cancel: true).landed { return }
-                throw seen.refused ? MessagesError.notAllowed : MessagesError.offline
+                if seen.settled || clock.now - since > .seconds(2) {
+                    // What the screens show is this change before the caller hears of it.
+                    await publishAll()
+                    return true
+                }
+            } else if groupPhotoRefused.remove(client) != nil {
+                // The server refused it, and it left the outbox (`settle`): nothing was sent.
+                throw MessagesError.notAllowed
+            } else if clock.now >= deadline {
+                return false
             }
-            try? await Task.sleep(for: .milliseconds(40))
+            do { try await Task.sleep(for: .milliseconds(40)) } catch { return false }
         }
     }
 
@@ -206,7 +287,8 @@ extension MessagesEngine {
             let row: Int64, attachment: Int64, hash: Bytes32, file: String, mime: String, w: Int, h: Int, seq: UInt64
             let server: ID16?, key: Data?, digest: Bytes32?, size: Int, expires: UInt64
         }
-        let held = (try? await store.read { db -> Held? in
+        let held: Held?
+        do { held = try await store.read { db -> Held? in
             guard let r = try Row.fetchOne(
                 db,
                 sql: """
@@ -223,7 +305,11 @@ extension MessagesEngine {
                 digest: (r["sha256"] as Data?).flatMap(Bytes32.init), size: Int(r["byte_size"] as Int64),
                 expires: UInt64(max(0, (r["expires_at"] as Int64?) ?? 0))
             )
-        }) ?? nil
+        } } catch {
+            // This device's own failure: what is owed stays owed.
+            Self.logFailure("messages.repeatGroupPhotoRead", error)
+            return
+        }
         guard let held else {
             // No photo here to send: nothing is owed. When the newest word is that the group
             // has none, that word goes again instead (a repeat of an older photo that reaches
@@ -339,8 +425,6 @@ extension MessagesEngine {
         }
     }
 
-    nonisolated static let groupPhotoAskedKey = "groupPhoto.asked"
-
     /// With the profile photos' check (a connect, at most every `messagesProfilePhotoCheck`):
     /// group photos still to fetch are fetched, ones owed again are sent, and ones this account
     /// keeps whose ref the server deletes within the margin go up again.
@@ -364,13 +448,16 @@ extension MessagesEngine {
                 )
             )
         }) ?? (fetch: [], owed: [], aging: [])
-        // Once per device: a phone that ran a build from before group photos refused the changes
-        // that came then. Its groups with no word about a photo are asked for theirs.
-        let unasked: [String]? = (try? await store.read { db -> [String]? in
-            guard try db.engineValue(Self.groupPhotoAskedKey) == nil else { return nil }
-            return try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE kind = 1 AND state = 0 AND photo_seq = 0")
-        }) ?? nil
-        if let unasked { await askForGroupPhotos(unasked.compactMap(ID16.init(uuidString:)), once: Self.groupPhotoAskedKey) }
+        // Groups this device has no word about a photo for: a phone that ran a build from
+        // before group photos refused the changes that came then, and an answer can be lost.
+        // Asked at this check, a few times at most for a group.
+        let wordless: [String] = (try? await store.read { db in
+            try String.fetchAll(
+                db, sql: "SELECT server_id FROM conversation WHERE kind = 1 AND state = 0 AND photo_seq = 0 AND photo_asked < ?",
+                arguments: [FixedChoices.messagesGroupPhotoAsks]
+            )
+        }) ?? []
+        await askForGroupPhotos(wordless.compactMap(ID16.init(uuidString:)))
         for id in work.fetch { await fetchProfilePhoto(id) }
         for conversation in work.owed.compactMap(ID16.init(uuidString:)) { await repeatGroupPhoto(conversation) }
         for conversation in work.aging.compactMap(ID16.init(uuidString:)) where await keepsGroupPhoto(conversation) {
@@ -381,35 +468,60 @@ extension MessagesEngine {
     // MARK: Asking for it
 
     /// A member's phone asked for the photo (`want_photo`): this account sends it again when it
-    /// keeps it, at most once per `messagesGroupPhotoAnswerEvery` for a group.
+    /// keeps it, at most once per `messagesGroupPhotoAnswerEvery` for a group. An ask inside
+    /// that time is answered when it ends, not dropped.
     func answerGroupPhotoWanted(_ conversation: ID16) async {
-        let now = nowMs
-        if let last = groupPhotoAnswered[conversation], now < last + UInt64(FixedChoices.messagesGroupPhotoAnswerEvery * 1000) { return }
         guard await keepsGroupPhoto(conversation) else { return }
-        groupPhotoAnswered[conversation] = now
+        let now = nowMs
+        let every = UInt64(FixedChoices.messagesGroupPhotoAnswerEvery * 1000)
+        if let last = groupPhotoAnswered[conversation], now < last + every {
+            guard groupPhotoAnswerOwed.insert(conversation).inserted else { return }
+            let wait = TimeInterval(last + every - now) / 1000
+            let epoch = sessionEpoch
+            Task { [weak self, sleep = config.sleep] in
+                await sleep(wait)
+                await self?.answerOwedGroupPhoto(conversation, epoch: epoch)
+            }
+            return
+        }
+        // Asked again while that was looked up: one answer.
+        if let last = groupPhotoAnswered[conversation], nowMs < last + every { return }
+        groupPhotoAnswered[conversation] = nowMs
         await repeatGroupPhoto(conversation)
     }
 
-    /// Asks these groups for their photo, where this device has no word about it.
-    func askForGroupPhotos(_ conversations: [ID16], once key: String? = nil) async {
+    private func answerOwedGroupPhoto(_ conversation: ID16, epoch: Int) async {
+        groupPhotoAnswerOwed.remove(conversation)
+        guard sessionEpoch == epoch else { return }
+        groupPhotoAnswered[conversation] = nil
+        await answerGroupPhotoWanted(conversation)
+    }
+
+    /// Asks these groups for their photo, where this device has no word about it and has asked
+    /// fewer than `messagesGroupPhotoAsks` times (a group that never had a photo has nothing
+    /// to answer with, so the asking ends).
+    func askForGroupPhotos(_ conversations: [ID16]) async {
         guard let store, let own, session?.enrolled == true else { return }
         var bodies: [(ID16, Data)] = []
         for conversation in conversations {
             guard let chain = await chain(of: conversation), chain.kind == .group, chain.sendRefusal(for: own.account) == nil else { continue }
             bodies.append((conversation, BodyEncoder.groupPhotoWanted(commit: chain.sendState.hash)))
         }
+        guard !bodies.isEmpty else { return }
         let now = nowMs
         let asked = bodies
         let sent = await store.attempt("messages.askForGroupPhotos") { db -> Bool in
             var any = false
             for (conversation, body) in asked {
-                guard let row = try db.int("SELECT id FROM conversation WHERE server_id = ? AND kind = 1 AND state = 0 AND photo_seq = 0", [conversation.uuidString])
-                else { continue }
+                guard let row = try db.int(
+                    "SELECT id FROM conversation WHERE server_id = ? AND kind = 1 AND state = 0 AND photo_seq = 0 AND photo_asked < ?",
+                    [conversation.uuidString, FixedChoices.messagesGroupPhotoAsks]
+                ) else { continue }
                 let content = OutboxContent(body: body, envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
                 try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row, messageID: nil, nowMs: now, in: db)
+                try db.execute(sql: "UPDATE conversation SET photo_asked = photo_asked + 1 WHERE id = ?", arguments: [row])
                 any = true
             }
-            if let key { try db.setEngineValue(key, Data([1])) }
             return any
         }
         if sent == true { wakeOutbox() }

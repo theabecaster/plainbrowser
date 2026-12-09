@@ -27,12 +27,16 @@ struct GroupPhotoControl: View {
     @State private var choosesPhoto = false
     @State private var takesPhoto = false
     @State private var cropping: CropSource?
+    /// The changes on their way, kept past this view: Info closed and opened again still waits.
+    private var changes: GroupPhotoChanges { GroupPhotoChanges.shared }
     /// The photo on its way to the group.
-    @State private var sending: UIImage?
+    private var sending: UIImage? { changes.underway[summary.id] ?? nil }
     /// A change (a photo, or its removal) is on its way: one at a time, the menu waits.
-    @State private var busy = false
+    private var busy: Bool { changes.underway[summary.id] != nil }
     /// The last change could not be sent; the line under the picture says so until the next try.
     @State private var failed: ChatFailure?
+    /// The last change is still on its way: the line says it shows once it is sent.
+    @State private var pending = false
     /// The camera is off for Plain, or restricted.
     @State private var cameraNote: String?
     @State private var work: Task<Void, Never>?
@@ -53,7 +57,7 @@ struct GroupPhotoControl: View {
                 }
                 .accessibilityIdentifier("chat.info.photoMenu")
                 .disabled(busy)
-                if let line = failed.map(MessagesWording.groupPhotoFailed) ?? cameraNote {
+                if let line = failed.map(MessagesWording.groupPhotoFailed) ?? (pending ? MessagesWording.groupPhotoPending : cameraNote) {
                     Text(line)
                         .font(.footnote)
                         .foregroundStyle(Style.inkSecondary)
@@ -63,6 +67,7 @@ struct GroupPhotoControl: View {
                 }
             }
             .animation(.linear(duration: Motion.crossfadeDuration), value: failed)
+            .animation(.linear(duration: Motion.crossfadeDuration), value: pending)
             .animation(.linear(duration: Motion.crossfadeDuration), value: cameraNote)
             // The system's picker: out of process, no permission asked (as the profile's).
             .photosPicker(isPresented: $choosesPhoto, selection: $picked, matching: .images, photoLibrary: .shared())
@@ -92,7 +97,7 @@ struct GroupPhotoControl: View {
                 #if DEBUG
                 // `-PlainMessagesGroupPhoto crop`: Info opens with a made-up photo in the crop
                 // circle (the simulator's picker can't be driven by a capture); Choose sends it.
-                if GroupPhotoDebug.mode?.hasSuffix("crop") == true || GroupPhotoDebug.mode == "crop-fails", !GroupPhotoDebug.opened, let image = FixturePhotos.landscape() {
+                if GroupPhotoDebug.mode?.hasSuffix("crop") == true || GroupPhotoDebug.mode == "crop-fails" || GroupPhotoDebug.mode == "crop-pending", !GroupPhotoDebug.opened, let image = FixturePhotos.landscape() {
                     GroupPhotoDebug.opened = true
                     cropping = CropSource(image: image)
                 }
@@ -204,10 +209,15 @@ struct GroupPhotoControl: View {
         work?.cancel()
         work = Task {
             let interval = Signposts.signposter.beginInterval(Signposts.messagesGroupPhotoCrop)
-            let square = await Task.detached(priority: .userInitiated) { PassportPhoto.square(image, crop: crop) }.value
+            // The preview is decoded there too, never on the main thread.
+            let made = await Task.detached(priority: .userInitiated) { () -> (jpeg: Data, preview: Preview)? in
+                guard let jpeg = PassportPhoto.square(image, crop: crop) else { return nil }
+                let decoded = UIImage(data: jpeg)
+                return (jpeg, Preview(image: decoded?.preparingForDisplay() ?? decoded))
+            }.value
             Signposts.signposter.endInterval(Signposts.messagesGroupPhotoCrop, interval)
-            guard !Task.isCancelled, let square else { return }
-            send(square, preview: UIImage(data: square))
+            guard !Task.isCancelled, let made else { return }
+            send(made.jpeg, preview: made.preview.image)
         }
     }
 
@@ -215,25 +225,44 @@ struct GroupPhotoControl: View {
         failed = nil
         cameraNote = nil
         guard !busy else { return }
-        sending = preview
-        busy = true
-        let model = model, conversation = summary.id
+        // A photo still being made ready gives way to this change.
+        work?.cancel()
+        cropping = nil
+        pending = false
+        let model = model, conversation = summary.id, changes = changes
+        changes.underway[conversation] = .some(preview)
         // Not the view's own task: the change goes on if the sheet closes meanwhile.
         Task { @MainActor in
             let interval = Signposts.signposter.beginInterval(Signposts.messagesGroupPhotoSet)
-            let refused = await model.setPhoto(jpeg, for: conversation)
+            let result = await model.setPhoto(jpeg, for: conversation)
             Signposts.signposter.endInterval(Signposts.messagesGroupPhotoSet, interval)
-            busy = false
-            sending = nil
-            failed = refused
+            changes.underway[conversation] = nil
+            switch result {
+            case .changed: break
+            case .pending: pending = true
+            case .failed(let why): failed = why
+            }
         }
     }
+}
+
+/// A decoded picture, handed from the thread that decoded it to the main one.
+private struct Preview: @unchecked Sendable { let image: UIImage? }
+
+/// The group photo changes on their way, by group, with the picture each shows meanwhile (none
+/// for a removal). Not a view's own state: a change goes on when Info closes, and Info opened
+/// again must not start a second one over it.
+@MainActor @Observable
+final class GroupPhotoChanges {
+    static let shared = GroupPhotoChanges()
+    var underway: [UUID: UIImage?] = [:]
 }
 
 #if DEBUG
 /// `-PlainMessagesGroupPhoto <mode>` (Debug builds, with `-PlainMessagesDesign`), for captures and
 /// UI tests: `preset` gives the list's first group a made-up photo; `crop` opens Info's crop
-/// circle on a made-up photo; `crop-fails` the same, and the send fails as with no network;
+/// circle on a made-up photo; `crop-fails` the same, and the send fails as with no network; `crop-pending` the same,
+/// and the change is still on its way;
 /// `preset-crop` both.
 enum GroupPhotoDebug {
     static var mode: String? {

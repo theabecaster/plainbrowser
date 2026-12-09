@@ -257,12 +257,18 @@ final class MessagesStore: Sendable {
             // does; `photo_hash` is the picture that word named (SHA-256 of its bytes; NULL for
             // none), `photo_by` who said it, and `photo_repeat` 1 while this device owes the
             // group the photo again (a member added, a new phone) and could not send it yet.
+            // `photo_provisional` is 1 while the word held came from a repeat (the change itself
+            // was not seen: it takes the place at the same `seq` when it comes), and
+            // `photo_asked` counts the times this device asked the group for a photo it has no
+            // word about (`messagesGroupPhotoAsks` at most).
             try db.execute(sql: """
                 ALTER TABLE conversation ADD COLUMN photo_pending_id INTEGER;
                 ALTER TABLE conversation ADD COLUMN photo_seq INTEGER NOT NULL DEFAULT 0;
                 ALTER TABLE conversation ADD COLUMN photo_hash BLOB;
                 ALTER TABLE conversation ADD COLUMN photo_by INTEGER;
                 ALTER TABLE conversation ADD COLUMN photo_repeat INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE conversation ADD COLUMN photo_provisional INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE conversation ADD COLUMN photo_asked INTEGER NOT NULL DEFAULT 0;
                 """)
         }
         return m

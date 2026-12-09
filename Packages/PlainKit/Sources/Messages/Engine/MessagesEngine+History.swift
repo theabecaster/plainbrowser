@@ -60,10 +60,12 @@ extension MessagesEngine {
     }
 
     /// What the log keeps (§9C): messages and their effects, receipts, names, group names and
-    /// the account's own `sync`. Not `typing`, resends, or `met`.
+    /// photos, and the account's own `sync`. Not `typing`, resends, `met`, or a `want_photo`.
     nonisolated static func isRecorded(_ body: Body, met: Bool) -> Bool {
         switch body {
         case .text, .card, .media, .file, .unknown: !met
+        // Asking a group for its photo changes nothing: not kept.
+        case .groupMeta(_, .wantPhoto): false
         case .reaction, .editText, .editCard, .unsend, .receipt, .profile, .groupMeta, .sync: true
         case .resendRequest, .resend, .typing: false
         }

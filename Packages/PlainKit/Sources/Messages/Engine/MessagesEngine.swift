@@ -247,6 +247,16 @@ actor MessagesEngine: MessagesBackend {
     var groupPhotoRepeats: Set<ID16> = []
     /// When this device last answered a `want_photo`, by group (`answerGroupPhotoWanted`).
     var groupPhotoAnswered: [ID16: UInt64] = [:]
+    /// Photo changes of this device's that the server refused (`setGroupPhoto` waits on them).
+    var groupPhotoRefused: Set<ID16> = []
+    /// Attachments this device uploaded for a group's photo: only these are adopted from this
+    /// device's own file when their change comes back (another member's ref is downloaded and
+    /// opened, so a ref that does not hold the picture is never kept).
+    var groupPhotoUploads: Set<ID16> = []
+    /// Groups with an answer waiting for that time to end.
+    var groupPhotoAnswerOwed: Set<ID16> = []
+    /// The newest `publishAll` whose lists went out.
+    var publishedGeneration: UInt64 = 0
     /// The photos last published to the interface, by account id.
     var photosPublished: [String: ProfilePhotoFile]?
     /// When the last pass over expiring and owed photos ran.

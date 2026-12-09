@@ -356,10 +356,11 @@ extension MessagesEngine {
                 return
             }
             guard sessionEpoch == epoch, let directory = attachmentsDirectory() else { return }
-            // The picture is on this device already under its name (this device set it, or a
-            // friend or another group shows the same one): no download.
+            // This device set this photo: its own copy is under the picture's name, and the ref
+            // is its own upload, so nothing is downloaded. Anyone else's ref is downloaded and
+            // opened: one that does not hold the picture is never kept or sent on.
             var plain: Data?
-            if let named, let hash = Bytes32(named), let held = try? Data(contentsOf: directory.appending(path: Self.avatarFile(hash))), Crypto.sha256(held) == hash {
+            if groupPhotoUploads.remove(server) != nil, let named, let hash = Bytes32(named), let held = try? Data(contentsOf: directory.appending(path: Self.avatarFile(hash))), Crypto.sha256(held) == hash {
                 plain = held
             }
             if plain == nil {
@@ -385,7 +386,9 @@ extension MessagesEngine {
             // From here a failure is this device's own (the disk, the store): the photo is the
             // right one, and it is tried again at the next check, never dropped.
             do {
-                if !FileManager.default.fileExists(atPath: path.path) { try plain.write(to: path, options: .atomic) }
+                // The file under this name is this picture, or it is replaced: the name is the
+                // picture's hash, and what shows is read from the file.
+                if (try? Data(contentsOf: path)).map({ Crypto.sha256($0) }) != plainHash { try plain.write(to: path, options: .atomic) }
                 copyAvatarForExtensions(plain, name: hex)
                 shown = try await store.write { db -> Bool in
                     guard try db.int("SELECT 1 FROM attachment WHERE id = ? AND server_id = ?", [id, server.uuidString]) != nil else { return false }

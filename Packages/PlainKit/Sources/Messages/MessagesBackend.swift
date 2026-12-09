@@ -132,7 +132,8 @@ protocol MessagesBackend: Sendable {
     func changeGroup(conversationID: String, change: GroupChange) async throws
     func renameGroup(conversationID: String, name: String) async throws
     /// Nil removes the photo.
-    func setGroupPhoto(conversationID: String, jpeg: Data?) async throws
+    /// True once the change is applied; false while it is still on its way (it is sent when it can be).
+    func setGroupPhoto(conversationID: String, jpeg: Data?) async throws -> Bool
 
     // Messages.
     /// The newest `limit` messages, oldest first, whether older ones exist, and the highest

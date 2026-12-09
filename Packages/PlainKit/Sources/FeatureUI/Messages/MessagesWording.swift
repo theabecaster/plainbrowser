@@ -174,6 +174,8 @@ nonisolated enum MessagesWording {
     static func groupPhotoFailed(_ failure: ChatFailure) -> String {
         failure == .offline ? String(localized: "You're offline. The photo didn't change.") : String(localized: "Couldn't change the photo.")
     }
+    /// The change is posted or waiting to be: it shows once the group has it.
+    static let groupPhotoPending = String(localized: "The photo changes once it's sent.")
     static let groupNameOptional = String(localized: "Group name (optional)")
     static let admin = String(localized: "Admin")
     static let to = String(localized: "To")

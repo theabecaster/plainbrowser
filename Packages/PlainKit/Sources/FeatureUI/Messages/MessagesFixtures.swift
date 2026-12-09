@@ -437,12 +437,17 @@ public final class MessagesFixtureModel: MessagesUIModel {
         update(conversation) { $0.title = name }
     }
 
-    public func setPhoto(_ jpeg: Data?, for conversation: UUID) async -> ChatFailure? {
+    public func setPhoto(_ jpeg: Data?, for conversation: UUID) async -> GroupPhotoResult {
         #if DEBUG && os(iOS)
         // `-PlainMessagesGroupPhoto crop-fails`: the failure line's capture.
         if GroupPhotoDebug.mode == "crop-fails" {
             try? await Task.sleep(for: .milliseconds(600))
-            return .offline
+            return .failed(.offline)
+        }
+        // `crop-pending`: the line when it is still on its way.
+        if GroupPhotoDebug.mode == "crop-pending" {
+            try? await Task.sleep(for: .milliseconds(600))
+            return .pending
         }
         // Long enough to see the photo going.
         if GroupPhotoDebug.mode != nil { try? await Task.sleep(for: .milliseconds(600)) }
@@ -461,7 +466,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
             history[conversation]?.removeLast()
         }
         history[conversation, default: []].append(ChatMessage(id: UUID(), kind: .notice, sender: me, isOwn: true, text: line, date: Date()))
-        return nil
+        return .changed
     }
 
     public func add(_ people: [UUID], to conversation: UUID) {

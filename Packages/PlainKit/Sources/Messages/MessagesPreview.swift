@@ -551,7 +551,7 @@ actor PreviewBackend: MessagesBackend {
     }
 
     /// The fixtures' group photos, kept as files in the temporary folder (avatars read files).
-    func setGroupPhoto(conversationID: String, jpeg: Data?) throws {
+    func setGroupPhoto(conversationID: String, jpeg: Data?) throws -> Bool {
         guard byID[conversationID] != nil else { throw MessagesError.notFound }
         if let jpeg {
             let id = Crypto.sha256(jpeg).hex
@@ -562,6 +562,7 @@ actor PreviewBackend: MessagesBackend {
             groupPhotos[conversationID.lowercased()] = nil
         }
         emit(.photos(groupPhotos))
+        return true
     }
 
     func messages(conversationID: String, limit: Int) -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) {

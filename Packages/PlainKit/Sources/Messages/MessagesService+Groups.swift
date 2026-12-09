@@ -60,9 +60,11 @@ extension MessagesService {
     }
 
     /// Any member. Sets the group's photo (a square JPEG, as the profile's own), or with nil
-    /// removes it. The photo goes up before this returns: with no network it throws and nothing
-    /// changes. Everyone in the group gets it sealed, as they get a friend's photo.
-    public func setGroupPhoto(_ conversationID: String, jpeg: Data?) async throws {
+    /// removes it. Everyone in the group gets it sealed, as they get a friend's photo, and it
+    /// shows here once the group has it: true then, false while it is still on its way (it is
+    /// sent when it can be). With no network at the start it throws and nothing is sent.
+    @discardableResult
+    public func setGroupPhoto(_ conversationID: String, jpeg: Data?) async throws -> Bool {
         try await backend.setGroupPhoto(conversationID: conversationID, jpeg: jpeg)
     }
 }

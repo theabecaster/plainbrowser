@@ -23,6 +23,21 @@ extension MessagesEngine {
         let evidence = SignedBlob.encode(opened.plaintext.headerBytes, SignedBlob.encode(opened.plaintext.body, opened.plaintext.sig))
         let notify = opened.notify
         let body = opened.body
+        // A repeat of a group's photo is taken from an admin where a member's is not
+        // (`applyGroupPhoto`): the sender's role at the version that covers the row's `seq`.
+        var senderIsAdmin = false
+        if case .groupMeta(_, let change) = body {
+            switch change {
+            case .name, .wantPhoto: break
+            case .photo, .noPhoto:
+                if case .member(isAdmin: true)? = await chain(of: fields.conversationID)?.check(
+                    version: header.membershipVersion, hash: header.membershipHash, sender: fields.senderAccount, seq: fields.seq
+                ) {
+                    senderIsAdmin = true
+                }
+            }
+        }
+        let fromAdmin = senderIsAdmin
         // What this device accepted goes to the account's history log, once (§9C); a record read
         // from the log is not written again.
         // One read of the account's keys, for the record and for what the effect erases.
@@ -581,10 +596,9 @@ extension MessagesEngine {
                     return result
                 case .name: return result
                 }
-                // A repeat is ordered where the change it repeats was, never above its own
-                // envelope: one that arrives after a newer change undoes nothing.
-                let order = min(of ?? fields.seq, fields.seq)
-                result.groupPhotoFetch = try Self.applyGroupPhoto(photo, conversation: conversationID, by: author, seq: order, now: now, in: db)
+                result.groupPhotoFetch = try Self.applyGroupPhoto(
+                    photo, conversation: conversationID, by: author, seq: fields.seq, of: of, fromAdmin: fromAdmin, now: now, in: db
+                )
                 result.groupPhotoGone = photo == nil
                 // And one line where it happened, for a change: a repeat (to someone added, to a
                 // new phone, before the server's copy goes) is no line. By the name's rule, the
@@ -907,6 +921,22 @@ extension MessagesEngine {
         )
     }
 
+    /// A group's photo goes with its chat (its row, with the key of the server's copy; the file
+    /// at the next sweep): a group that comes back has no word about a photo, and asks for it.
+    nonisolated static func dropGroupPhoto(_ id: Int64, in db: Database) throws {
+        let held = try Row.fetchOne(db, sql: "SELECT avatar_attachment_id, photo_pending_id FROM conversation WHERE id = ?", arguments: [id])
+        let photos = [held?["avatar_attachment_id"] as Int64?, held?["photo_pending_id"] as Int64?].compactMap { $0 }
+        try db.execute(
+            sql: """
+                UPDATE conversation SET avatar_attachment_id = NULL, photo_pending_id = NULL, photo_hash = NULL, photo_by = NULL, photo_seq = 0, photo_repeat = 0,
+                  photo_provisional = 0, photo_asked = 0
+                WHERE id = ?
+                """,
+            arguments: [id]
+        )
+        for photo in photos { try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [photo]) }
+    }
+
     /// Delete on this account: every message goes; replay keys and `cleared_seq` keep them gone.
     nonisolated static func clearConversation(_ id: Int64, in db: Database) throws {
         try db.execute(sql: "UPDATE conversation SET cleared_seq = max(cleared_seq, last_seq, ingest_seq), unread_count = 0 WHERE id = ?", arguments: [id])
@@ -914,18 +944,7 @@ extension MessagesEngine {
         try db.execute(sql: "DELETE FROM outbox WHERE conversation_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM pending_effect WHERE conversation_id = ?", arguments: [id])
-        // A group's photo goes with the chat (its file, and the key of the server's copy): a
-        // group that comes back has no word about a photo, and asks for it.
-        let held = try Row.fetchOne(db, sql: "SELECT avatar_attachment_id, photo_pending_id FROM conversation WHERE id = ?", arguments: [id])
-        let photos = [held?["avatar_attachment_id"] as Int64?, held?["photo_pending_id"] as Int64?].compactMap { $0 }
-        try db.execute(
-            sql: """
-                UPDATE conversation SET avatar_attachment_id = NULL, photo_pending_id = NULL, photo_hash = NULL, photo_by = NULL, photo_seq = 0, photo_repeat = 0
-                WHERE id = ?
-                """,
-            arguments: [id]
-        )
-        for photo in photos { try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [photo]) }
+        try dropGroupPhoto(id, in: db)
         try clearKeyNotices(id, through: db.int("SELECT cleared_seq FROM conversation WHERE id = ?", [id]) ?? Int64.max, in: db)
         if let row = try Row.fetchOne(db, sql: "SELECT server_id, cleared_seq FROM conversation WHERE id = ?", arguments: [id]),
            let server = ID16(uuidString: row["server_id"] as String) {

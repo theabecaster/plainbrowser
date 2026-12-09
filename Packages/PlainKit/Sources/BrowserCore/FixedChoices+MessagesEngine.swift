@@ -192,13 +192,17 @@ extension FixedChoices {
     /// picture pipeline, one set of numbers. While a picked photo goes up, Info shows it under
     /// this much black, so it reads as not there yet without hiding what was picked.
     public static let messagesGroupPhotoSendingDim = 0.35
-    /// How long a change to a group's photo waits for the server to take it before Info says it
-    /// did not change: longer than a slow post on a weak signal, shorter than a person waits
-    /// at a spinner.
+    /// How long Info waits for a change to a group's photo to come back from the server before
+    /// it says the photo changes once it is sent: longer than a slow post on a weak signal,
+    /// shorter than a person waits at a spinner.
     public static let messagesGroupPhotoWait: TimeInterval = 20
     /// A phone that asks a group for its photo gets it from a keeper at most this often, so a
     /// member who asks again and again costs the others nothing.
     public static let messagesGroupPhotoAnswerEvery: TimeInterval = 60
+    /// How many times a device asks a group for a photo it has no word about, one connect check
+    /// apart: enough that a lost answer is asked for again, few enough that a group that never
+    /// had a photo (nobody has anything to answer with) is left alone after a day.
+    public static let messagesGroupPhotoAsks = 3
     /// Sign Out first sends what the account does not have yet (settings, history, a saved
     /// name), waiting at most this long: the erase never hangs on a slow network, and what did
     /// not go is kept with the pending sign-out and sent later. A few round trips fit.

@@ -1,0 +1,186 @@
+import XCTest
+
+/// The More menu (the page sheet) in every state that changes it, for the device matrix's contact
+/// sheets (docs/device-matrix.md) and the More menu audit (2026-12-09). Each shot is
+/// `mm<nn>-<state>`; for each one the log gets a line per control in the sheet, in the order
+/// VoiceOver meets them (`MM|<state>|…`), and one line saying whether the sheet scrolls
+/// (`MM|<state>|fit|…`). Not a test of behavior: it skips itself unless `PLAIN_CAPTURE=1`
+/// reaches the runner, as the other capture tests do.
+@MainActor
+final class MoreMenuCaptureTests: XCTestCase {
+    private var server: TestServer!
+
+    override func setUpWithError() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        server = try startTestServer()
+    }
+
+    /// The start screen, an ordinary page, an article (Reader and Summarize), the reader open, a
+    /// foreign article (Translate).
+    func testCaptureMoreMenu1Pages() throws {
+        let app = launch(["-PlainSeedArchive", "-PlainTestSummaries", "-PlainTestTranslator"])
+        app.closeSearchSheet()
+        pause(1)
+        capture(app, "mm01-start")
+
+        app.go(to: server.address("/long"), heading: "Long Read")
+        pause(1.5)
+        capture(app, "mm02-page")
+
+        app.go(to: server.address("/article"), heading: "The Quiet Page")
+        // Reader's check and Summarize's model answer after the load.
+        pause(2.5)
+        capture(app, "mm03-article")
+
+        openSheet(app)
+        let reader = app.buttons["menu.reader"].firstMatch
+        if reader.waitFor(timeout: 2) {
+            reader.tap()
+            _ = app.webViews["readerView"].waitFor(timeout: 5)
+            pause(1.5)
+            capture(app, "mm04-reader")
+            openSheet(app)
+            if app.buttons["menu.reader"].firstMatch.waitFor(timeout: 2) { app.buttons["menu.reader"].firstMatch.tap() }
+            pause(1)
+        } else {
+            closeSheet(app)
+        }
+
+        app.go(to: server.address("/french-article"), heading: "La page tranquille")
+        pause(2.5)
+        capture(app, "mm05-foreign")
+    }
+
+    /// Loading, a failed load, a page Plain's blocking stopped, a PDF, with a download in the
+    /// list, with a closed tab to reopen, and a private tab.
+    func testCaptureMoreMenu2States() throws {
+        let app = launch(["-PlainSeedArchive"])
+        app.go(to: server.address("/a"), heading: "Page A")
+        app.submit(server.address("/slow"))
+        pause(1.2)
+        capture(app, "mm06-loading")
+        pause(7)
+
+        app.submit("127.0.0.1:9/nothing-here")
+        pause(4)
+        capture(app, "mm07-failed")
+
+        // A fresh simulator compiles the lists at first launch: until the pages list is in, the
+        // page still opens, so try again until it is blocked (BlockedPageCaptureTests).
+        let message = app.staticTexts["Plain's ad and tracker blocking stopped this page."]
+        for _ in 0..<8 where !message.exists {
+            app.submit(server.address("/_meetups/r.php?click_id=1"))
+            if message.waitFor(timeout: 6) { break }
+            pause(3)
+        }
+        pause(1)
+        capture(app, "mm08-blocked")
+
+        app.submit(server.address("/dl/report.pdf"))
+        pause(3)
+        capture(app, "mm09-pdf")
+
+        app.go(to: server.address("/downloads"), heading: "Downloads")
+        let link = app.webViews.links["Attachment"]
+        if link.waitFor(timeout: 5) {
+            _ = waitUntil(timeout: 5) { link.isHittable }
+            link.tap()
+            pause(3)
+        }
+        capture(app, "mm10-downloads")
+
+        // A second tab, closed: Reopen Closed Tab applies.
+        app.buttons["tabs"].firstMatch.press(forDuration: 1)
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
+        app.go(to: server.address("/b"), heading: "Page B")
+        app.buttons["tabs"].firstMatch.press(forDuration: 1)
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Close Tab'")).firstMatch.tap()
+        pause(1.5)
+        capture(app, "mm11-closed-tab")
+
+        app.buttons["tabs"].firstMatch.press(forDuration: 1)
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch.tap()
+        pause(1)
+        app.go(to: server.address("/c"), heading: "Page C")
+        pause(1)
+        capture(app, "mm12-private")
+    }
+
+    /// Signed in to Messages with conversations, on a site with Site Comments, an article: the
+    /// tallest everyday sheet (Send in Plain, Site Comments, Reader and Summarize, the archive).
+    func testCaptureMoreMenu3SignedIn() throws {
+        let app = launch(["-PlainMessagesFixtures", "-PlainTestComments", "loaded", "-PlainSeedArchive", "-PlainTestSummaries"])
+        app.go(to: server.address("/article"), heading: "The Quiet Page")
+        pause(3)
+        capture(app, "mm13-signed-in")
+    }
+
+    /// The Duo's inner screen and other wide windows: a split, and the side pane open.
+    func testCaptureMoreMenu4Wide() throws {
+        try skipUnlessAWideWindowIsPossible()
+        let pages = [server.address("/article"), server.address("/b")].joined(separator: ",")
+        let app = launch(["-PlainOpen", pages, "-PlainSplit"])
+        pause(3)
+        try XCTSkipUnless(app.chromeOnTop, "a wide window only")
+        capture(app, "mm14-split")
+        app.terminate()
+
+        let side = launch(["-PlainOpen", server.address("/article"), "-PlainSidePane", "history"])
+        pause(6)
+        capture(side, "mm15-side-pane")
+    }
+
+    // MARK: Helpers
+
+    private func launch(_ arguments: [String]) -> XCUIApplication {
+        let app = XCUIApplication.isolated()
+        app.launchArguments += arguments
+        app.launch()
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 8) || app.buttons["addressPill"].waitFor(timeout: 4))
+        return app
+    }
+
+    private func openSheet(_ app: XCUIApplication) {
+        let more = app.buttons["more"].firstMatch
+        if more.waitFor(timeout: 2), more.isHittable {
+            more.tap()
+        } else {
+            // The skinny bar has no More: a long press on the pill opens the same sheet.
+            app.buttons["addressPill"].firstMatch.press(forDuration: 0.8)
+        }
+        _ = app.otherElements["pageSheet"].waitFor(timeout: 3)
+        pause(1)
+    }
+
+    private func closeSheet(_ app: XCUIApplication) {
+        guard app.otherElements["pageSheet"].exists else { return }
+        app.tapOutsideOverlay()
+        _ = app.otherElements["pageSheet"].waitForAbsence(timeout: 3)
+        pause(0.6)
+    }
+
+    /// Opens More, takes the shot, logs the sheet's controls and whether it scrolls, closes it.
+    private func capture(_ app: XCUIApplication, _ name: String) {
+        openSheet(app)
+        attachEveryScreen(name)
+        let sheet = app.otherElements["pageSheet"]
+        if sheet.exists {
+            let frame = sheet.frame
+            let window = app.windowFrame
+            // What shows of the sheet: its frame, cut by the window.
+            let visible = frame.intersection(window)
+            let controls = sheet.descendants(matching: .button).allElementsBoundByIndex
+            var lowest: CGFloat = 0
+            for (index, control) in controls.enumerated() {
+                let f = control.frame
+                lowest = max(lowest, f.maxY)
+                print("MM|\(name)|\(index)|\(control.identifier)|\(control.label)|\(Int(f.minX)),\(Int(f.minY)),\(Int(f.width)),\(Int(f.height))")
+            }
+            let scrolls = lowest > visible.maxY + 1
+            print("MM|\(name)|fit|controls=\(controls.count)|sheet=\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width)),\(Int(frame.height))|window=\(Int(window.width))x\(Int(window.height))|lowest=\(Int(lowest))|scrolls=\(scrolls)")
+        } else {
+            print("MM|\(name)|fit|no sheet")
+        }
+        closeSheet(app)
+    }
+}

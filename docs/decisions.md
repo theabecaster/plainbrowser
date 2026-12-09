@@ -14651,3 +14651,62 @@ Owner decision, 2026-12-09. Two numbers rise for launch.
   (`PLAIN_DB_VOLUME_BYTES`, `disk` at 85 %); report storage worst case 10 x 2 MiB x 5,000 = 100 GiB
   a day (was 4 GiB), which the `disk` check and bans cover. The 50 GiB attachment budget is about
   10 MiB an account and holds.
+
+## Reports: email alerts, a daily digest, an automatic hold, rule 11 (2026-12-09, report-alerts)
+
+The owner asked what really happens to a reported comment. Before: a report was stored, a push
+went to the owner's phone (at most one per 10 minutes), and nothing else acted. Now
+(`docs/messages-moderation.md` §5.5, §6.1a; `docs/moderation-cli.md`):
+
+- **Email is optional** (owner, 2026-12-09): the moderation terminal app (lane `mod-tui`) over
+  `railway ssh` is the main way to see reports; email is second. `PLAIN_REPORT_ALERT_EMAIL`
+  unset means no mail and one start log line. Alerts coalesce (15 minutes) and cap at 8 a day,
+  so with the sign-in budget of 90 the service stays under Resend's free 100 a day. Sends run in
+  a job, never in a report request; a failed send marks nothing and retries with a growing wait,
+  and the failing job turns `/readyz` red. Reports carry `alerted_at` (migration 0030, additive).
+- **What an email may hold:** ids, kinds, categories, ages, reported handles, and a comment's
+  public text and host. Never a message, a reporter, a note, or an AI summary's text, page or
+  search. The privacy policy's processor line now says Resend carries these alerts.
+- **Automatic hold, Site Comments only:** 3 reporters whose accounts are active, unbanned, 7+
+  days old and not blocked by the author hold the comment until a person restores or removes it;
+  20 a day at most; logged in `ops_log` as `comments auto-hold`. Why not automatic removal or
+  bans: a brigade of old accounts could then silence someone for good; a hold is reversible and
+  bounded by the 24-hour review. Why not Messages: messages are private and encrypted.
+- **Rule 11:** the terms list 11 rules; `comments remove` and `ban` took 1 to 10 and 1 to 9.
+  Both take 1 to 11 now; a ban resting on a Messages report keeps 1 to 9 (10 and 11 are Site
+  Comments rules). No column has a range constraint, so no migration. The app's ban notice
+  names rules 1 to 9 and falls back to "Plain's rules" for 10 and 11 (app unchanged).
+- **Machine-readable CLI:** `--json` on `reports list|show|summary`, `comments show|held` and
+  the new `log`; human output unchanged. New: `reports summary`, `comments held`, `log`.
+
+## Messages: pasting photos into the composer (2026-12-09, paste-image)
+
+A TestFlight friend could not paste a picture into a message. The composer's field was a plain
+text view, and a plain text view offers no Paste while the pasteboard holds only a picture.
+
+- **Paste takes photos and videos**, what the photo picker hands over: from Photos, Safari, a
+  screenshot's Copy, another app; several at once; a GIF as a picked one (the engine sends its
+  first frame today). They go the picker's own way
+  (`ChatAttachmentPicking.take`): copied into Plain's folder, a small picture made off the main
+  thread, then the tray, with the same limit (10), the same lines ("Up to 10 photos and videos
+  go in one message.", "That item couldn't be opened.") and the same send. No new wording, no
+  new motion: the tray's own.
+- **Words beside a picture go into the field**, where the caret is. An item that is itself a
+  picture goes as the picture alone: a web image copied in Safari also carries its address, and
+  Messages attaches only the picture too.
+- **Files and other kinds do nothing.** A copied file has many forms (a web page is text, HTML
+  and an archive at once), so guessing would attach things nobody meant. Files stays in +.
+- **Nothing is read before the person pastes.** Whether Paste shows is judged by the
+  pasteboard's kinds (`UIPasteboard.holdsMedia`: `hasImages` and the movie types), which shows
+  no paste alert. The content is read in `paste(_:)` only, from the general pasteboard, the one
+  the text system's own Paste reads (`UIPasteboard.pasted`; an isolated test run reads it too,
+  since reading changes nothing of the owner's).
+- **A paste is for the message being written.** Photos that are ready after that message went,
+  or after an edit began, are dropped quietly and their copies deleted; so are the words, and
+  words whose text changed before they were read (never put where the caret went since). What
+  the tray can't take (it is full) is deleted too.
+- **A drop does the same on an iPad** (`UIDropInteraction` on the composer, photos and videos
+  only; words dragged onto the field stay the text view's own).
+- **Where words only go, pictures are ignored quietly:** an edit of a sent message, a read-only
+  chat, Site Comments and the report's note (plain text fields, unchanged).
+

@@ -420,6 +420,31 @@ func TestUpgradeFromProduction(t *testing.T) {
 	if _, err := pool.Exec(ctx, `DELETE FROM accounts WHERE id = $1`, other); err != nil {
 		t.Fatalf("the old build's delete with group_declines rows: %v", err)
 	}
+	// 0031 during the overlap (a new device's journey): the old build's enrollment insert leaves
+	// supports_joins at its default, and a Start Fresh notice or a join of an account never holds
+	// the old build's delete (no foreign keys; the new build's delete removes them).
+	third := [16]byte{0xAC, 3}
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`,
+		third, append(make([]byte, 15), 3)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO devices (device_id, account_id, device_key, added_in) VALUES ($1, $2, $3, 1)`,
+		[16]byte{0xDE, 3}, third, make([]byte, 32)); err != nil {
+		t.Fatalf("the old build's enrollment insert: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO start_fresh_mail (account_id, started_at) VALUES ($1, now())`, third); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO device_joins (join_id, account_id, session_id, kind, commit, created_at, expires_at)
+		VALUES ($1, $2, $2, 1, $3, now(), now() + interval '10 minutes')`, make([]byte, 16), third, make([]byte, 32)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM devices WHERE account_id = $1`, third); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM accounts WHERE id = $1`, third); err != nil {
+		t.Fatalf("the old build's delete with a notice and a join: %v", err)
+	}
 }
 
 // productionSums are the checksums of migrations 1 to 26 as production applied them

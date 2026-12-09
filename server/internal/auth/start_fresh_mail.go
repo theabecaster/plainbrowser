@@ -93,7 +93,7 @@ func StartFreshMessage(to, handle string, at time.Time, domain string) mail.Mess
 	}
 	when := at.UTC().Format("January 2, 2006 at 15:04 UTC")
 	first := "Messages for " + who + " started fresh on a new device on " + when + ". Your other devices were signed out of Messages."
-	second := "If this wasn't you, secure this email account first, then open Plain and sign in again."
+	second := "If this wasn't you, secure this email account, then sign in to Plain again."
 	// The footer names Plain without its domain: mail apps turn a bare
 	// domain into a link, and this notice carries none.
 	text := first + "\n\n" + second + "\n\nPlain\n"

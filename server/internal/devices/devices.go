@@ -62,6 +62,9 @@ type Service struct {
 	// OnReplaced runs after an account-key replacement commits (it wakes
 	// the start_fresh_mail job); nil: nothing.
 	OnReplaced func()
+	// ReportStored is called after a report commits (the alert job's
+	// wake). It must not block. Nil: nothing.
+	ReportStored func()
 }
 
 var b64 = base64.RawURLEncoding.Strict()

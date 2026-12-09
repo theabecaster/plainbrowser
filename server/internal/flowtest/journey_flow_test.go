@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"plainbrowser.com/server/internal/config"
 )
 
 // Step 1b of a new device's journey (docs/research/key-recovery-design.md
@@ -102,9 +104,11 @@ func TestStartFreshEmailsTheAccountOnce(t *testing.T) {
 	if m.To != "ana@example.com" || m.Subject != "Messages started fresh on a new device" {
 		t.Fatalf("email %q to %q", m.Subject, m.To)
 	}
-	want := "Messages for @ana started fresh on a new device on " + at.UTC().Format("January 2, 2006 at 15:04 UTC") + "."
-	if !strings.Contains(m.Text, want) {
-		t.Fatalf("text %q lacks %q", m.Text, want)
+	// The lead's exact words (2026-12-09).
+	want := "Messages for @ana started fresh on a new device on " + at.UTC().Format("January 2, 2006 at 15:04 UTC") +
+		". Your other devices were signed out of Messages.\n\nIf this wasn't you, secure this email account, then sign in to Plain again.\n\nPlain\n"
+	if m.Text != want {
+		t.Fatalf("text %q, want %q", m.Text, want)
 	}
 	// Text only: no link, no button, nothing that leads to a sign-in page.
 	for _, part := range []string{m.Text, m.HTML} {
@@ -148,5 +152,36 @@ func TestStartFreshNoticeGoesWithTheAccount(t *testing.T) {
 	e.want(e.call("POST", "/v1/account/delete", d2.token, map[string]any{}), 200, "")
 	if n := e.count(`SELECT count(*) FROM start_fresh_mail`); n != 0 {
 		t.Fatalf("%d notices outlived the account", n)
+	}
+}
+
+// The daily send budget spent: Start Fresh still works, its notice is
+// skipped and logged, and nothing waits to be sent later.
+func TestStartFreshWithTheEmailBudgetSpent(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.restart(func(c *config.Config) { c.MailDailyBudget = 1 })
+	ana, _ := e.emailPerson("ana@example.com", "ana")
+	ben, _ := e.emailPerson("ben@example.com", "ben")
+	anaTok := e.freshSignIn("ana@example.com")
+	benTok := e.freshSignIn("ben@example.com")
+	e.limitsOn() // from here the budget counts: one email a day
+	_, r := ana.replaceKey(anaTok)
+	e.want(r, 200, "")
+	before := len(e.mail.Sent())
+	e.run("start_fresh_mail")
+	if len(e.mail.Sent()) != before+1 {
+		t.Fatal("the first notice was not sent")
+	}
+	_, r = ben.replaceKey(benTok)
+	e.want(r, 200, "") // never held by the budget
+	e.run("start_fresh_mail")
+	if len(e.mail.Sent()) != before+1 {
+		t.Fatal("a notice went past the spent budget")
+	}
+	if !strings.Contains(e.logs.String(), `"for":"start_fresh"`) {
+		t.Fatal("the skipped notice was not logged")
+	}
+	if n := e.count(`SELECT count(*) FROM start_fresh_mail`); n != 0 {
+		t.Fatalf("%d notices wait for tomorrow", n)
 	}
 }

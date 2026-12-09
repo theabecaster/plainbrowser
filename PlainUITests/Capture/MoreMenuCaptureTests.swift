@@ -126,6 +126,32 @@ final class MoreMenuCaptureTests: XCTestCase {
         capture(app, "mm13-signed-in")
     }
 
+    /// Listen to Page on an article: idle (its row, above Site Settings), then playing (the same
+    /// row as its controls, "Playing" under it), then the controls' menu open over the sheet.
+    func testCaptureMoreMenu6Listen() throws {
+        let app = launch(["-PlainTestSummaries"])
+        app.go(to: server.address("/article"), heading: "The Quiet Page")
+        pause(2.5)
+        capture(app, "mm18-listen-idle")
+        openSheet(app)
+        let row = app.buttons["menu.listen"].firstMatch
+        guard row.waitFor(timeout: 3) else { return XCTFail("an article has Listen to Page") }
+        row.tap()
+        _ = app.buttons["pill.listen"].waitFor(timeout: 3)
+        pause(1.5)
+        capture(app, "mm19-listen-playing")
+        openSheet(app)
+        let controls = app.buttons["menu.listenControls"].firstMatch
+        if controls.waitFor(timeout: 3) {
+            controls.tap()
+            pause(1)
+            attachEveryScreen("mm19b-listen-controls")
+            app.tapOutsideOverlay()
+            pause(0.8)
+        }
+        closeSheet(app)
+    }
+
     /// Right to left (Arabic layout direction, English words): the sheet mirrors, chevrons turn.
     func testCaptureMoreMenu5RightToLeft() throws {
         let app = launch(["-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES", "-PlainTestSummaries"])

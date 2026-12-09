@@ -289,9 +289,9 @@ func TestReportCloseRepeat(t *testing.T) {
 	ana, ben := e.user("ana"), e.user("ben")
 	c := e.post(ana, "x")
 	r := e.report(ben, c)
-	e.mustOps("reports", "close", r.String(), "--outcome", "no_action")
+	e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", "1")
 	before := e.snapshot()
-	if out := e.mustOps("reports", "close", r.String(), "--outcome", "no_action"); !strings.Contains(out, "already") {
+	if out := e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", "1"); !strings.Contains(out, "already") {
 		t.Fatalf("repeat: %s", out)
 	}
 	if e.snapshot() != before || e.count(`SELECT count(*) FROM ops_log WHERE command = 'reports close no_action'`) != 1 ||

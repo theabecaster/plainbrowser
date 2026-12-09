@@ -123,6 +123,7 @@ type reportJSON struct {
 	Kind          string      `json:"kind"`
 	State         string      `json:"state"`
 	Outcome       *string     `json:"outcome"`
+	Rev           int         `json:"rev"` // reports close --rev
 	ReceivedAt    jtime       `json:"received_at"`
 	AgeS          int64       `json:"age_s"`
 	Category      *int        `json:"category"`
@@ -145,7 +146,7 @@ func (e *Env) alerted(ctx context.Context, table, column string, id ids.ID) bool
 func (e *Env) messageReportJSON(ctx context.Context, r *reportRow) reportJSON {
 	now := e.Clock.Now()
 	cat, items := r.Category, r.Items
-	j := reportJSON{ID: r.ID, Kind: "message", State: r.State, Outcome: r.Outcome, ReceivedAt: jt(r.Received), AgeS: ageS(now, r.Received),
+	j := reportJSON{ID: r.ID, Kind: "message", State: r.State, Outcome: r.Outcome, Rev: r.Rev, ReceivedAt: jt(r.Received), AgeS: ageS(now, r.Received),
 		Category: &cat, RetentionHold: r.Hold, Alerted: e.alerted(ctx, "reports", "report_id", r.ID), Items: &items, Reported: []acct{}}
 	rep := e.acct(ctx, r.Reporter)
 	j.Reporter = &rep
@@ -158,7 +159,7 @@ func (e *Env) messageReportJSON(ctx context.Context, r *reportRow) reportJSON {
 func (e *Env) commentReportJSON(ctx context.Context, r *commentReport) (reportJSON, error) {
 	now := e.Clock.Now()
 	cat := r.Category
-	j := reportJSON{ID: r.ID, Kind: "comment", State: r.State, Outcome: r.Outcome, ReceivedAt: jt(r.Created), AgeS: ageS(now, r.Created),
+	j := reportJSON{ID: r.ID, Kind: "comment", State: r.State, Outcome: r.Outcome, Rev: r.Rev, ReceivedAt: jt(r.Created), AgeS: ageS(now, r.Created),
 		Category: &cat, RetentionHold: r.Hold, Alerted: e.alerted(ctx, "comment_reports", "id", r.ID), Reported: []acct{}}
 	rep := e.acct(ctx, r.Reporter)
 	j.Reporter = &rep
@@ -187,7 +188,7 @@ func (e *Env) commentReportJSON(ctx context.Context, r *commentReport) (reportJS
 func (e *Env) aiReportJSON(ctx context.Context, r *aiReport) reportJSON {
 	now := e.Clock.Now()
 	reason := r.Reason
-	return reportJSON{ID: r.ID, Kind: "ai", State: r.State, Outcome: r.Outcome, ReceivedAt: jt(r.Received), AgeS: ageS(now, r.Received),
+	return reportJSON{ID: r.ID, Kind: "ai", State: r.State, Outcome: r.Outcome, Rev: r.Rev, ReceivedAt: jt(r.Received), AgeS: ageS(now, r.Received),
 		Reason: &reason, Alerted: e.alerted(ctx, "ai_reports", "report_id", r.ID), Reported: []acct{},
 		AI: &aiRef{Feature: r.Feature, Model: devices.Safe(r.Model), Platform: r.Platform}}
 }

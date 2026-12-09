@@ -49,11 +49,15 @@ func result(c *row, state string) *Result {
 	return &Result{Comment: c.ID, Host: c.Host, Author: c.Account, Body: c.Body, State: state}
 }
 
-// moveGuarded runs one operator move under design §6's locks: the author
-// is read without a lock, the author's guard is taken (the lock a
-// deletion of that account and the author's own writes also take), then
-// the comment's root and the comment; if the author changed in between,
-// the transaction starts over.
+// moveGuarded runs one operator move under the lock order of package
+// modevents: the comment's open reporters' account rows (their quiet
+// entries are written when the move closes their reports; Delete Account
+// takes an account row before any comment), then the author's guard (the
+// lock a deletion of that account and the author's own writes also take),
+// then the comment's root and the comment, then the comment's reports. The
+// author and the reporters are read without a lock first; if either
+// changed before the comment's lock (a new report locks the comment, so the
+// set is fixed from there), the transaction starts over.
 func moveGuarded(ctx context.Context, pool db.Beginner, id ids.ID, fn func(tx pgx.Tx, c, root *row) error) error {
 	return db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		var author *ids.ID
@@ -64,11 +68,15 @@ func moveGuarded(ctx context.Context, pool db.Beginner, id ids.ID, fn func(tx pg
 		if err != nil {
 			return err
 		}
-		// The accounts of the comment's open reporters, before any comment
-		// lock (the order Delete Account takes them in): closing their
-		// reports writes their quiet entries under those rows.
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id IN (SELECT reporter FROM comment_reports
-			WHERE comment_id = $1 AND state = 'open') ORDER BY id FOR KEY SHARE`, id); err != nil {
+		reporters, err := collectIDs(tx.Query(ctx, `SELECT DISTINCT reporter FROM comment_reports WHERE comment_id = $1 AND state = 'open'
+			ORDER BY reporter`, id))
+		if err != nil {
+			return err
+		}
+		if reporters == nil {
+			reporters = []ids.ID{} // NOT (x = ANY(NULL)) would hide a new reporter
+		}
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = ANY($1) ORDER BY id FOR KEY SHARE`, reporters); err != nil {
 			return err
 		}
 		if author != nil {
@@ -85,6 +93,20 @@ func moveGuarded(ctx context.Context, pool db.Beginner, id ids.ID, fn func(tx pg
 		}
 		if !sameAccount(c.Account, author) {
 			return errStartOver
+		}
+		// A reporter who reported after the first read: its account row was
+		// not taken, and taking it now, under the comment, could wait on its
+		// Delete Account, which waits on this comment's root.
+		var joined bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM comment_reports WHERE comment_id = $1 AND state = 'open'
+			AND NOT (reporter = ANY($2)))`, id, reporters).Scan(&joined); err != nil {
+			return err
+		}
+		if joined {
+			return errStartOver
+		}
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM comment_reports WHERE comment_id = $1 ORDER BY id FOR UPDATE`, id); err != nil {
+			return err
 		}
 		return fn(tx, c, root)
 	})

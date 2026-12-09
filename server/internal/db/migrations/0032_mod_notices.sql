@@ -2,16 +2,38 @@
 -- another lane's (new-device-journey); this one is independent of it.
 -- One event per restriction of a person's comment or account, the person's
 -- appeals, the reports a decision rests on, and the notices still to send.
--- Additive only: new tables, no foreign key to a table the previous build
--- writes, so its Delete Account and its moderation commands keep working
--- during the deploy overlap. What they do then without an event is
--- repaired by `plain-server notices backfill` and the daily retention job
--- (events of accounts that no longer exist go).
+-- Additive only: new tables, one defaulted column, no foreign key to a table
+-- the previous build writes, so its Delete Account and its moderation
+-- commands keep working during the deploy overlap. What they do then
+-- without an event is repaired by the daily expire_mod_events job (and by
+-- `plain-server notices backfill`, safe to run at any time).
 
--- Nothing here alters an existing table, so no ACCESS EXCLUSIVE lock is
--- taken on one; the backfill only reads. The cap is kept as in 0030: past
--- 3 seconds of waiting this migration rolls back and db.Migrate tries again.
+-- The only change to existing tables is a revision on the three report
+-- tables (below): a NOT NULL column with a constant default (no rewrite)
+-- and a trigger. Their brief ACCESS EXCLUSIVE lock is on the report
+-- tables only, never on accounts or comments. The cap is kept as in 0030:
+-- past 3 seconds of waiting this migration rolls back and db.Migrate tries
+-- again.
 SET LOCAL lock_timeout = '3s';
+
+-- A report's revision: it rises whenever its state or outcome changes, by
+-- any build (the trigger also counts the previous build's closes during the
+-- deploy overlap). `reports close --rev` must name it, so a delayed close
+-- never overwrites a newer one.
+ALTER TABLE reports ADD COLUMN rev integer NOT NULL DEFAULT 1;
+ALTER TABLE comment_reports ADD COLUMN rev integer NOT NULL DEFAULT 1;
+ALTER TABLE ai_reports ADD COLUMN rev integer NOT NULL DEFAULT 1;
+CREATE FUNCTION report_rev() RETURNS trigger AS $$
+BEGIN
+    NEW.rev := OLD.rev + 1;
+    RETURN NEW;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER reports_rev BEFORE UPDATE ON reports FOR EACH ROW
+    WHEN (OLD.state IS DISTINCT FROM NEW.state OR OLD.outcome IS DISTINCT FROM NEW.outcome) EXECUTE FUNCTION report_rev();
+CREATE TRIGGER comment_reports_rev BEFORE UPDATE ON comment_reports FOR EACH ROW
+    WHEN (OLD.state IS DISTINCT FROM NEW.state OR OLD.outcome IS DISTINCT FROM NEW.outcome) EXECUTE FUNCTION report_rev();
+CREATE TRIGGER ai_reports_rev BEFORE UPDATE ON ai_reports FOR EACH ROW
+    WHEN (OLD.state IS DISTINCT FROM NEW.state OR OLD.outcome IS DISTINCT FROM NEW.outcome) EXECUTE FUNCTION report_rev();
 
 CREATE TABLE mod_events (
     id            uuid PRIMARY KEY,
@@ -96,6 +118,18 @@ CREATE TABLE report_holds (
 );
 CREATE INDEX report_holds_event ON report_holds (event_id);
 
+-- A report a decision rests on is also kept from the previous build's
+-- expire_reports, which knows nothing of report_holds but skips a report
+-- released from a hold less than 7 days ago: its hold_released_at is moved
+-- to 7 days before the hold's cap (180 days after the decision). This
+-- remembers the value it had, put back by the retention job once no
+-- decision rests on the report.
+CREATE TABLE report_keeps (
+    report_id        uuid PRIMARY KEY,
+    prev_released_at timestamptz,
+    kept_until       timestamptz NOT NULL
+);
+
 -- Pushes and emails still to send, each held 10 minutes so a mistake can
 -- be retracted before anything leaves.
 CREATE TABLE mod_outbox (
@@ -173,3 +207,16 @@ JOIN LATERAL (SELECT x.report_id FROM sanctions x WHERE x.account_id = e.account
     ORDER BY x.at DESC, x.id DESC LIMIT 1) s ON s.report_id IS NOT NULL
 WHERE e.backfilled AND e.kind = 'ban' AND e.at > now() - interval '180 days'
 ON CONFLICT DO NOTHING;
+
+-- The reports those decisions rest on are kept from the previous build's
+-- retention too (report_keeps above).
+INSERT INTO report_keeps (report_id, prev_released_at, kept_until)
+SELECT r.report_id, r.hold_released_at, max(h.at) + interval '173 days'
+FROM report_holds h JOIN reports r ON r.report_id = h.report_id GROUP BY r.report_id, r.hold_released_at
+UNION ALL
+SELECT r.id, r.hold_released_at, max(h.at) + interval '173 days'
+FROM report_holds h JOIN comment_reports r ON r.id = h.report_id GROUP BY r.id, r.hold_released_at;
+UPDATE reports r SET hold_released_at = k.kept_until FROM report_keeps k
+WHERE r.report_id = k.report_id AND (r.hold_released_at IS NULL OR r.hold_released_at < k.kept_until);
+UPDATE comment_reports r SET hold_released_at = k.kept_until FROM report_keeps k
+WHERE r.id = k.report_id AND (r.hold_released_at IS NULL OR r.hold_released_at < k.kept_until);

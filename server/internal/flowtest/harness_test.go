@@ -616,7 +616,8 @@ func (e *env) bindAlive(token string) {
 
 // withTarget adds what an operator reads before a change: --account (the
 // comment's author, or the account) and --rev when there is a decision.
-// Tests of the target check pass their own; the others predate it.
+// reports close gets the report's --rev. Tests of the target check pass
+// their own; the others predate it.
 func withTarget(q interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }, args []string) []string {
@@ -650,6 +651,13 @@ func withTarget(q interface {
 		var rev int
 		if q.QueryRow(ctx, `SELECT e.rev FROM mod_events e WHERE e.kind = 'ban' AND e.state = 'active' AND (e.account_id::text = $1
 			OR e.account_id = (SELECT id FROM accounts WHERE '@' || handle = $1))`, args[1]).Scan(&rev) == nil {
+			args = append(append([]string(nil), args...), "--rev", strconv.Itoa(rev))
+		}
+	}
+	if len(args) >= 3 && args[0] == "reports" && args[1] == "close" && !has("--rev") {
+		var rev int
+		if q.QueryRow(ctx, `SELECT rev FROM reports WHERE report_id::text = $1 UNION ALL SELECT rev FROM comment_reports WHERE id::text = $1
+			UNION ALL SELECT rev FROM ai_reports WHERE report_id::text = $1`, args[2]).Scan(&rev) == nil {
 			args = append(append([]string(nil), args...), "--rev", strconv.Itoa(rev))
 		}
 	}

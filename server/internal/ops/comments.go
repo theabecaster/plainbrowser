@@ -11,10 +11,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"plainbrowser.com/server/internal/comments"
-	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/ids"
-	"plainbrowser.com/server/internal/modevents"
 )
 
 // The Site Comments commands (site-comments §10). Like the others, each
@@ -315,6 +313,7 @@ type commentReport struct {
 	State    string
 	Outcome  *string
 	Hold     bool
+	Rev      int
 }
 
 func (r *commentReport) status() string {
@@ -325,14 +324,14 @@ func (r *commentReport) status() string {
 }
 
 func (e *Env) commentReports(ctx context.Context, where string, args ...any) ([]*commentReport, error) {
-	rows, err := e.Pool.Query(ctx, `SELECT id, comment_id, reporter, category, note, host, author, body_copy, created_at, state, outcome, hold
+	rows, err := e.Pool.Query(ctx, `SELECT id, comment_id, reporter, category, note, host, author, body_copy, created_at, state, outcome, hold, rev
 		FROM comment_reports WHERE `+where, args...)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (*commentReport, error) {
 		var r commentReport
-		err := row.Scan(&r.ID, &r.Comment, &r.Reporter, &r.Category, &r.Note, &r.Host, &r.Author, &r.Body, &r.Created, &r.State, &r.Outcome, &r.Hold)
+		err := row.Scan(&r.ID, &r.Comment, &r.Reporter, &r.Category, &r.Note, &r.Host, &r.Author, &r.Body, &r.Created, &r.State, &r.Outcome, &r.Hold, &r.Rev)
 		return &r, err
 	})
 }
@@ -378,7 +377,7 @@ func (e *Env) commentReportsList(ctx context.Context) error {
 // commentReportShow is `reports show` for a comment report.
 func (e *Env) commentReportShow(ctx context.Context, r *commentReport) error {
 	now := e.Clock.Now()
-	e.printf("Comment report %s  %s  category %d  received %s ago\n", r.ID, r.status(), r.Category, age(now, r.Created))
+	e.printf("Comment report %s  %s  rev %d  category %d  received %s ago\n", r.ID, r.status(), r.Rev, r.Category, age(now, r.Created))
 	if r.Hold {
 		e.printf("ON HOLD\n")
 	}
@@ -403,11 +402,7 @@ func (e *Env) commentReportShow(ctx context.Context, r *commentReport) error {
 }
 
 // commentReportClose is `reports close` for a comment report.
-func (e *Env) commentReportClose(ctx context.Context, r *commentReport, outcome, text string) error {
-	if r.State == "closed" && r.Outcome != nil && *r.Outcome == outcome {
-		e.printf("closed: %s (already; nothing changed)\n", outcome)
-		return nil
-	}
+func (e *Env) commentReportClose(ctx context.Context, r *commentReport, outcome, text string, rev *int) error {
 	if outcome == "banned" {
 		banned := 0
 		if r.Author != nil {
@@ -416,39 +411,13 @@ func (e *Env) commentReportClose(ctx context.Context, r *commentReport, outcome,
 				return err
 			}
 		}
-		if banned == 0 {
+		if banned == 0 && !(r.State == "closed" && r.Outcome != nil && *r.Outcome == outcome) {
 			return errors.New("refused: the reported comment's author is not banned")
 		}
 	}
-	now := e.Clock.Now()
-	same := false
-	if err := db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR KEY SHARE`, r.Reporter); err != nil {
-			return err
-		}
-		var state string
-		var was *string
-		if err := tx.QueryRow(ctx, `SELECT state, outcome FROM comment_reports WHERE id = $1 FOR UPDATE`, r.ID).Scan(&state, &was); err != nil {
-			return err
-		}
-		if same = state == "closed" && was != nil && *was == outcome; same {
-			return nil
-		}
-		if _, err := tx.Exec(ctx, `UPDATE comment_reports SET state = 'closed', outcome = $2, closed_at = $3 WHERE id = $1`,
-			r.ID, outcome, now); err != nil {
-			return err
-		}
-		host := r.Host
-		return modevents.ReportOutcome(ctx, tx, r.Reporter, r.ID, r.Created, &host, outcome == "banned", now)
-	}); err != nil {
-		return err
-	}
-	if same {
-		e.printf("closed: %s (already; nothing changed)\n", outcome)
-		return nil
-	}
-	e.printf("closed: %s\n", outcome)
-	return e.logRow(ctx, "reports close "+outcome, nil, &r.ID, nil, text)
+	host := r.Host
+	return e.closeReport(ctx, closing{table: "comment_reports", idColumn: "id", id: r.ID, reporter: &r.Reporter, received: r.Created, host: &host},
+		outcome, text, rev)
 }
 
 // commentReportHold is `reports hold` for a comment report.
@@ -457,7 +426,7 @@ func (e *Env) commentReportHold(ctx context.Context, r *commentReport, onOff, re
 	if onOff == "on" {
 		_, err = e.Pool.Exec(ctx, `UPDATE comment_reports SET hold = true, hold_reason = $2 WHERE id = $1`, r.ID, reason)
 	} else {
-		_, err = e.Pool.Exec(ctx, `UPDATE comment_reports SET hold = false, hold_released_at = $2 WHERE id = $1 AND hold`, r.ID, e.Clock.Now())
+		err = releaseHold(ctx, e.Pool, "comment_reports", "id", r.ID, e.Clock.Now())
 	}
 	if err != nil {
 		return err

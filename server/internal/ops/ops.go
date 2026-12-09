@@ -57,6 +57,18 @@ type Env struct {
 	ServerEnv string
 	// Version names the build (capabilities).
 	Version string
+	// NoBucket: no bucket is configured where the command runs
+	// (PLAIN_BUCKET_* unset); Bucket is then a memory stand-in, and a
+	// command that changes a ban's banned/ object is refused.
+	NoBucket bool
+}
+
+// NeedsBucket reports whether a command always changes a banned/ object
+// (ban, unban), so plain-server refuses it before anything runs without a
+// bucket. appeals reverse needs one only for a ban's decision, which it
+// learns after reading the decision (Env.NoBucket).
+func NeedsBucket(args []string) bool {
+	return len(args) > 0 && (args[0] == "ban" || args[0] == "unban")
 }
 
 func (e *Env) operator() string {
@@ -73,7 +85,7 @@ plain-server words encode < list.txt > value   (PLAIN_BLOCKED_WORDS from a word 
 plain-server status [--database <url>]
 plain-server capabilities [--json]   (what this build offers to a client of the --json contract)
 plain-server reports list|show <id>|summary [--json] [--database <url>]   (Messages, comment and AI summary reports)
-plain-server reports close <id> --outcome no_action|banned [--note <text>]
+plain-server reports close <id> --outcome no_action|banned --rev <n> [--note <text>]   (--rev: the report's revision as read; the same outcome again: no change)
 plain-server reports hold <id> on|off --reason <text>
 plain-server ban <account_id|@handle> --rule <1-11> (--report <id> | --comment-report <id> | --reason <text>)   (--report: rules 1-9; a banned account: no change)
 plain-server unban <account_id|@handle> [--rev <n>] [--mistake]   (not banned: no change)
@@ -220,7 +232,7 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 		case "summary":
 			return e.reportsSummary(ctx)
 		case "close":
-			return e.reportsClose(ctx, arg(2), flags["outcome"], flags["note"])
+			return e.reportsClose(ctx, arg(2), flags)
 		case "hold":
 			return e.reportsHold(ctx, arg(2), arg(3), flags["reason"])
 		}
@@ -312,13 +324,14 @@ type reportRow struct {
 	Reported []ids.ID
 	Items    int
 	Request  []byte
+	Rev      int
 }
 
-const reportColumns = `reporter, report_id, state, outcome, category, hold, received_at, reported, items, request`
+const reportColumns = `reporter, report_id, state, outcome, category, hold, received_at, reported, items, request, rev`
 
 func scanReport(row pgx.Row) (*reportRow, error) {
 	var r reportRow
-	err := row.Scan(&r.Reporter, &r.ID, &r.State, &r.Outcome, &r.Category, &r.Hold, &r.Received, &r.Reported, &r.Items, &r.Request)
+	err := row.Scan(&r.Reporter, &r.ID, &r.State, &r.Outcome, &r.Category, &r.Hold, &r.Received, &r.Reported, &r.Items, &r.Request, &r.Rev)
 	return &r, err
 }
 
@@ -391,7 +404,7 @@ func (e *Env) reportsShow(ctx context.Context, id string) error {
 		return errors.New("the stored request does not parse")
 	}
 	now := e.Clock.Now()
-	e.printf("Report %s  %s  category %d  received %s ago\n", r.ID, r.State, r.Category, age(now, r.Received))
+	e.printf("Report %s  %s  rev %d  category %d  received %s ago\n", r.ID, r.State, r.Rev, r.Category, age(now, r.Received))
 	if r.Outcome != nil {
 		e.printf("Outcome: %s\n", *r.Outcome)
 	}
@@ -486,30 +499,34 @@ func (e *Env) logRow(ctx context.Context, command string, account, report *ids.I
 }
 
 // reportsClose records the owner's decision. --outcome banned is refused
-// unless at least one of the report's reported accounts is banned.
-func (e *Env) reportsClose(ctx context.Context, id, outcome, note string) error {
+// unless at least one of the report's reported accounts is banned. --rev
+// is the report's revision as read (reports show, reports list --json):
+// a close of a report that changed since is refused, so a delayed close
+// never overwrites a newer one; the same outcome again changes nothing.
+func (e *Env) reportsClose(ctx context.Context, id string, flags map[string]string) error {
+	outcome, note := flags["outcome"], flags["note"]
 	if outcome != "no_action" && outcome != "banned" {
 		return errors.New("--outcome is no_action or banned")
+	}
+	rev, err := optRev(flags)
+	if err != nil {
+		return err
 	}
 	if ar, err := e.aiReportByID(ctx, id); err != nil {
 		return err
 	} else if ar != nil {
-		return e.aiReportClose(ctx, ar, outcome, note)
+		return e.aiReportClose(ctx, ar, outcome, note, rev)
 	}
 	if cr, err := e.commentReport(ctx, id); err != nil {
 		return err
 	} else if cr != nil {
-		return e.commentReportClose(ctx, cr, outcome, note)
+		return e.commentReportClose(ctx, cr, outcome, note, rev)
 	}
 	r, err := e.report(ctx, id)
 	if err != nil {
 		return err
 	}
-	if r.State == "closed" && r.Outcome != nil && *r.Outcome == outcome {
-		e.printf("closed: %s (already; nothing changed)\n", outcome)
-		return nil
-	}
-	if outcome == "banned" {
+	if outcome == "banned" && !(r.State == "closed" && r.Outcome != nil && *r.Outcome == outcome) {
 		var banned int
 		if err := e.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM accounts WHERE id = ANY($1) AND banned_at IS NOT NULL)
 			+ (SELECT count(*) FROM tombstones WHERE account_id = ANY($1))`, r.Reported).Scan(&banned); err != nil {
@@ -519,42 +536,81 @@ func (e *Env) reportsClose(ctx context.Context, id, outcome, note string) error 
 			return errors.New("refused: none of the report's accounts is banned")
 		}
 	}
+	return e.closeReport(ctx, closing{table: "reports", idColumn: "report_id", id: r.ID, reporter: &r.Reporter, received: r.Received, note: true},
+		outcome, note, rev)
+}
+
+// closing is one report as reports close changes it.
+type closing struct {
+	table, idColumn string
+	id              ids.ID
+	// reporter gets the quiet entry; nil for an AI report (no account).
+	reporter *ids.ID
+	received time.Time
+	host     *string
+	// note: the table keeps the operator's note (Messages reports).
+	note bool
+}
+
+// closeReport is reports close's one transaction, in modevents' lock
+// order: the reporter's account row, the report, then the reporter's
+// entry; the log row too, so no close commits unlogged. Under the report's
+// lock: the same outcome again changes nothing (a repeat after a lost
+// answer, whatever --rev it carries); another outcome needs --rev equal to
+// the report's revision.
+func (e *Env) closeReport(ctx context.Context, c closing, outcome, note string, rev *int) error {
+	if rev == nil {
+		return errors.New("--rev <n> is needed: the report's revision as you read it (reports show)")
+	}
 	var n *string
 	if note != "" {
 		n = &note
 	}
-	// The close and the reporter's quiet entry (design §11 step 5) are one
-	// transaction.
 	now := e.Clock.Now()
-	same := false
+	same, after := false, 0
 	if err := db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		// The reporter's row first (Delete Account's order), then the report,
-		// read again under its lock: a repeat changes nothing.
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR KEY SHARE`, r.Reporter); err != nil {
-			return err
+		if c.reporter != nil {
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR KEY SHARE`, *c.reporter); err != nil {
+				return err
+			}
 		}
 		var state string
 		var was *string
-		if err := tx.QueryRow(ctx, `SELECT state, outcome FROM reports WHERE report_id = $1 FOR UPDATE`, r.ID).Scan(&state, &was); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT state, outcome, rev FROM `+c.table+` WHERE `+c.idColumn+` = $1 FOR UPDATE`, c.id).
+			Scan(&state, &was, &after); err != nil {
 			return err
 		}
 		if same = state == "closed" && was != nil && *was == outcome; same {
 			return nil
 		}
-		if _, err := tx.Exec(ctx, `UPDATE reports SET state = 'closed', outcome = $2, note = $3, closed_at = $4 WHERE report_id = $1`,
-			r.ID, outcome, n, now); err != nil {
+		if after != *rev {
+			return fmt.Errorf("refused: the report is at revision %d, not %d (read it again). Nothing changed", after, *rev)
+		}
+		set := `state = 'closed', outcome = $2, closed_at = $3`
+		args := []any{c.id, outcome, now}
+		if c.note {
+			set += `, note = $4`
+			args = append(args, n)
+		}
+		if err := tx.QueryRow(ctx, `UPDATE `+c.table+` SET `+set+` WHERE `+c.idColumn+` = $1 RETURNING rev`, args...).Scan(&after); err != nil {
 			return err
 		}
-		return modevents.ReportOutcome(ctx, tx, r.Reporter, r.ID, r.Received, nil, outcome == "banned", now)
+		if c.reporter != nil {
+			if err := modevents.ReportOutcome(ctx, tx, *c.reporter, c.id, c.received, c.host, outcome == "banned", now); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO ops_log (at, command, report_id, note) VALUES ($1, $2, $3, $4)`, now, "reports close "+outcome, c.id, n)
+		return err
 	}); err != nil {
 		return err
 	}
 	if same {
-		e.printf("closed: %s (already; nothing changed)\n", outcome)
+		e.printf("closed: %s  rev %d (already; nothing changed)\n", outcome, after)
 		return nil
 	}
-	e.printf("closed: %s\n", outcome)
-	return e.logRow(ctx, "reports close "+outcome, nil, &r.ID, nil, note)
+	e.printf("closed: %s  rev %d\n", outcome, after)
+	return nil
 }
 
 // reportsHold sets or lifts the flag the retention job skips.
@@ -575,13 +631,39 @@ func (e *Env) reportsHold(ctx context.Context, id, onOff, reason string) error {
 	if onOff == "on" {
 		_, err = e.Pool.Exec(ctx, `UPDATE reports SET hold = true, hold_reason = $2 WHERE report_id = $1`, r.ID, reason)
 	} else {
-		_, err = e.Pool.Exec(ctx, `UPDATE reports SET hold = false, hold_released_at = $2 WHERE report_id = $1 AND hold`, r.ID, now)
+		err = releaseHold(ctx, e.Pool, "reports", "report_id", r.ID, now)
 	}
 	if err != nil {
 		return err
 	}
 	e.printf("hold %s\n", onOff)
 	return e.logRow(ctx, "reports hold "+onOff, nil, &r.ID, nil, reason)
+}
+
+// releaseHold lifts a report's hold: retention may delete it 7 days after
+// the release. A report a moderation decision still rests on stays kept
+// until that hold's own date (modevents.KeepReports, report_keeps), which
+// the release does not shorten; the release time becomes what the keep
+// puts back when the decision no longer needs the report.
+func releaseHold(ctx context.Context, pool *pgxpool.Pool, table, idColumn string, id ids.ID, now time.Time) error {
+	return db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		var keep *time.Time
+		if err := tx.QueryRow(ctx, `SELECT hold_released_at FROM `+table+` WHERE `+idColumn+` = $1 AND hold FOR UPDATE`, id).Scan(new(*time.Time)); errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `UPDATE report_keeps SET prev_released_at = $2 WHERE report_id = $1 RETURNING kept_until`, id, now).Scan(&keep); err != nil &&
+			!errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		at := now
+		if keep != nil && keep.After(now) {
+			at = *keep
+		}
+		_, err := tx.Exec(ctx, `UPDATE `+table+` SET hold = false, hold_released_at = $2 WHERE `+idColumn+` = $1`, id, at)
+		return err
+	})
 }
 
 // The rules of docs/terms.md: 1 to 9 everywhere, 10 and 11 in Site

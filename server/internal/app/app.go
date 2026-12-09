@@ -567,8 +567,15 @@ func (a *App) buildAuth() error {
 		Push: deps.Push, Topic: cfg.APNs.Topic, Mail: deps.Mail, WebHost: cfg.WebHost}
 	deps.Log.Info("moderation notices", slog.String("mode", modeName(cfg.ModNotices)))
 	a.Jobs.Add(jobs.Job{Name: "mod_notices", Interval: time.Minute, Run: a.Notes.Send})
+	// The daily retention, then the backfill: what a previous build did
+	// during a deploy (a ban, an unban, a hold or a removal without its
+	// decision) is repaired within a day, with no step for the operator.
 	a.Jobs.Add(jobs.Job{Name: "expire_mod_events", Interval: 24 * time.Hour, Run: func(ctx context.Context) error {
-		return modevents.Expire(ctx, a.Pool, deps.Clock.Now())
+		if err := modevents.Expire(ctx, a.Pool, deps.Clock.Now()); err != nil {
+			return err
+		}
+		_, err := comments.BackfillDecisions(ctx, a.Pool, deps.Clock.Now())
+		return err
 	}})
 	a.Jobs.Add(jobs.Job{Name: "expire_limits", Interval: time.Hour, Run: func(ctx context.Context) error {
 		if err := a.Devs.ExpireTyping(ctx); err != nil {

@@ -16,7 +16,6 @@ import (
 
 	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/comments"
-	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/modevents"
@@ -565,6 +564,9 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 		if rule != nil || code != "" {
 			return errors.New("refused: --rule and --answer are for appeals uphold. Nothing changed")
 		}
+		if e.NoBucket {
+			return errors.New("appeals reverse of a ban lifts it, which needs the bucket (PLAIN_BUCKET_*). Nothing changed")
+		}
 		res, err := e.Auth.Unban(ctx, *account, auth.Unbanning{Rev: rev, Event: &id, Note: note, By: e.operator(), RequireAppeal: true})
 		if err != nil {
 			return err
@@ -693,14 +695,12 @@ func (e *Env) accountHistory(ctx context.Context, who string) error {
 	return nil
 }
 
-// noticesBackfill is `notices backfill`: modevents.Backfill, logged.
+// noticesBackfill is `notices backfill`: comments.BackfillDecisions, one
+// target per transaction under the live paths' locks, so it is safe at any
+// time (the daily expire_mod_events job runs it too), logged.
 func (e *Env) noticesBackfill(ctx context.Context) error {
-	var c modevents.Counts
-	if err := db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		var err error
-		c, err = modevents.Backfill(ctx, tx, e.Clock.Now())
-		return err
-	}); err != nil {
+	c, err := comments.BackfillDecisions(ctx, e.Pool, e.Clock.Now())
+	if err != nil {
 		return err
 	}
 	e.printf("%s\n", c)

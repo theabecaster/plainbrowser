@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -93,6 +94,10 @@ func Tx(ctx context.Context, pool Beginner, opts pgx.TxOptions, fn func(pgx.Tx) 
 		if err == nil || !Retryable(err) {
 			return err
 		}
+		var pg interface{ SQLState() string }
+		if errors.As(err, &pg) && pg.SQLState() == "40P01" {
+			deadlocks.Add(1)
+		}
 		if attempt >= MaxRetries {
 			return fmt.Errorf("%w: %w", ErrRetriesExhausted, err)
 		}
@@ -123,6 +128,15 @@ func runTx(ctx context.Context, pool Beginner, opts pgx.TxOptions, fn func(pgx.T
 	}
 	return tx.Commit(ctx)
 }
+
+// deadlocks counts the transactions Tx ran again after Postgres broke a
+// deadlock: zero on paths that keep modevents' lock order.
+var deadlocks atomic.Int64
+
+// Deadlocks is how many transactions Tx ran again after a deadlock since
+// the process started. Tests read it before and after paths that must
+// never deadlock.
+func Deadlocks() int64 { return deadlocks.Load() }
 
 // Retryable reports a deadlock (40P01) or serialization failure (40001).
 func Retryable(err error) bool {

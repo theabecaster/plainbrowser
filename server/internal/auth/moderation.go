@@ -136,16 +136,6 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID, 
 			if tags, _, err = s.methodTags(ctx, tx, id); err != nil {
 				return err
 			}
-			// An active ban decision on an account that is not banned (a
-			// previous build lifted the ban): repaired before anything is
-			// written, so the new decision can be recorded.
-			if stale, err := modevents.ActiveBan(ctx, tx, id); err != nil {
-				return err
-			} else if stale != nil {
-				if err := modevents.RepairStaleBan(ctx, tx, stale, now); err != nil {
-					return err
-				}
-			}
 		case hasCase:
 			tags = caseTags
 			handleTag = caseHandleTag
@@ -208,6 +198,25 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID, 
 		if s.BanStep != nil {
 			if err := s.BanStep(ctx, tx, id, false); err != nil {
 				return err
+			}
+		}
+		if a != nil {
+			// modevents' lock order: the comments (the ban's step), then the
+			// report the ban rests on, then the decisions. An active ban
+			// decision on an account that is not banned (a previous build
+			// lifted the ban) is repaired first, so the new one can be
+			// recorded.
+			if report != nil {
+				if err := modevents.KeepReports(ctx, tx, []ids.ID{*report}, now); err != nil {
+					return err
+				}
+			}
+			if stale, err := modevents.ActiveBan(ctx, tx, id); err != nil {
+				return err
+			} else if stale != nil {
+				if err := modevents.RepairStaleBan(ctx, tx, stale, now); err != nil {
+					return err
+				}
 			}
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM pending_cases WHERE account_id = $1`, id); err != nil {
@@ -338,6 +347,13 @@ func (s *Service) Unban(ctx context.Context, id ids.ID, u Unbanning) (UnbanResul
 			}
 			return nil
 		}
+		// modevents' lock order: the comments (the unban's step) before the
+		// decision.
+		if s.UnbanStep != nil && banned {
+			if err := s.UnbanStep(ctx, tx, id); err != nil {
+				return err
+			}
+		}
 		var ev *modevents.Event
 		if a != nil {
 			if ev, err = modevents.ActiveBan(ctx, tx, id); err != nil {
@@ -364,11 +380,6 @@ func (s *Service) Unban(ctx context.Context, id ids.ID, u Unbanning) (UnbanResul
 		retract := false
 		if u.Mistake && ev != nil {
 			if retract, err = modevents.Retractable(ctx, tx, ev); err != nil {
-				return err
-			}
-		}
-		if s.UnbanStep != nil && banned {
-			if err := s.UnbanStep(ctx, tx, id); err != nil {
 				return err
 			}
 		}

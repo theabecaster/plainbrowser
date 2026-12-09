@@ -155,6 +155,9 @@ final class SidePaneController: UIViewController {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
+        // VoiceOver reads the header as one row wherever the buttons sit: the picker, expand,
+        // close, then the section.
+        view.accessibilityElements = [header, expandButton, closeButton, content]
         headerTop = header.topAnchor.constraint(equalTo: view.topAnchor)
         let pixel = 1 / max(traitCollection.displayScale, 1)
         headerLeading = header.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: SidePaneMetrics.margin)

@@ -203,6 +203,68 @@ import Testing
         await end(w.ana)
     }
 
+    /// A task started during a round carries the round's mark (`Task {}` inherits it). When it
+    /// calls `publishAll` after that round and the pump have ended, it still gets a round.
+    @Test func aTaskStartedInARoundThatCallsLaterStillGetsARound() async throws {
+        let w = try await world()
+        let ana = w.ana, group = w.group
+        await w.gate.duringEachRound { round in
+            guard round == 1 else { return }
+            Task {
+                // Long after: the pump is gone.
+                while await ana.engine.publishPump != nil { try? await Task.sleep(for: .milliseconds(5)) }
+                let store = await ana.engine.store
+                try? await store?.write { db in try db.execute(sql: "UPDATE conversation SET title = 'S1' WHERE server_id = ?", arguments: [group]) }
+                await ana.engine.publishAll()
+            }
+        }
+        await w.ana.engine.publishAll()
+        try await shows(w.ana, w.group, "S1")
+        #expect(await w.gate.rounds == 2)
+        await end(w.ana)
+    }
+
+    /// A caller that waits and is cancelled still comes back when its round ends: once, and
+    /// the pump goes on.
+    @Test func aCancelledCallerComesBackCleanly() async throws {
+        let w = try await world()
+        let before = await w.ana.engine.publishRequested
+        await w.gate.hold(at: .afterRead)
+        let a = Task { await w.ana.engine.publishAll() }
+        try await eventually("A holds its read", seconds: 30) { await w.gate.isHeld }
+        try await rename(w.ana, w.group, to: "S1")
+        let b = Task { await w.ana.engine.publishAll() }
+        try await entered(w.ana, 2, since: before)
+        b.cancel()
+        a.cancel()
+        await w.gate.release()
+        await a.value
+        await b.value
+        try await shows(w.ana, w.group, "S1")
+        try await rename(w.ana, w.group, to: "S2")
+        await w.ana.engine.publishAll()
+        try await shows(w.ana, w.group, "S2")
+        await end(w.ana)
+    }
+
+    /// The account signs out while a round holds what it read: nothing of that account goes
+    /// out afterwards, and the caller comes back.
+    @Test func signingOutDuringARoundSendsNothingOfTheOldAccount() async throws {
+        let w = try await world()
+        try await rename(w.ana, w.group, to: "S1")
+        await w.gate.hold(at: .afterRead)
+        let a = Task { await w.ana.engine.publishAll() }
+        try await eventually("A holds its read", seconds: 30) { await w.gate.isHeld }
+        await w.ana.engine.signOut()
+        try await eventually("signed out", seconds: 30) { await w.ana.probe.conversations.isEmpty }
+        await w.gate.release()
+        await a.value
+        try await quiet(w.ana)
+        // The S1 it had read never shows: the lists stay the signed-out ones.
+        #expect(await w.ana.probe.conversations.isEmpty)
+        await end(w.ana)
+    }
+
     /// A round that can't read sends nothing, and ends the wait of the calls it covered; the
     /// next call publishes. Also when the round that fails is the one a waiting call got.
     @Test func aRoundThatCouldNotReadEndsItsCallersWaitAndTheNextCallPublishes() async throws {

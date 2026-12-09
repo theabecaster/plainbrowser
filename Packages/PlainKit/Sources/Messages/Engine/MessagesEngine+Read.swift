@@ -71,12 +71,17 @@ extension MessagesEngine {
     /// publishes). A caller waits for at most the round under way and one more, never for calls
     /// that come after it. A call made from inside a round (a round's own work reaches back
     /// here, through the trust snapshot) only asks for another round and returns: waiting
-    /// there would wait for itself.
+    /// there would wait for itself. For the same reason a round's work must never await a
+    /// detached task that calls this: that task does not carry the round's mark, so it would
+    /// wait for a round that cannot start until the one awaiting it ends.
     func publishAll() async {
         publishRequested &+= 1
         let mine = publishRequested
-        if PublishRound.inside { return }
+        // The pump runs if it does not: a task started during a round carries the round's mark
+        // with it (`Task {}` inherits it) and may call this long after that round and the pump
+        // ended. The mark only means "do not wait".
         if publishPump == nil { publishPump = Task { await self.pumpPublishes() } }
+        if PublishRound.inside { return }
         await withCheckedContinuation { publishWaiters.append((target: mine, done: $0)) }
     }
 

@@ -25,7 +25,11 @@ public struct PasswordSite: Hashable, Sendable {
     public init?(url: URL) {
         guard url.scheme?.lowercased() == "https" else { return nil }
         guard url.user == nil, url.password == nil else { return nil }
-        guard var host = url.host(percentEncoded: true)?.lowercased(), !host.isEmpty else { return nil }
+        // The host as it goes on the wire: an international name in its `xn--` form.
+        // (`URL.host` gives such a name back in Unicode.)
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: true),
+              var host = components.encodedHost?.lowercased(), !host.isEmpty
+        else { return nil }
         if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
         guard Self.isHost(host) else { return nil }
         if let port = url.port {

@@ -34,6 +34,40 @@ final class GroupPhotoCaptureTests: XCTestCase {
         }
     }
 
+    /// The list's search results, and Send in Plain's grid on a page: a group with a photo
+    /// shows it in both.
+    func testCapture3SearchAndSend() throws {
+        let app = launch("preset")
+        let search = app.descendants(matching: .any).matching(identifier: "messages.search").firstMatch
+        XCTAssertTrue(search.waitFor(timeout: 10), "the list has a search field")
+        search.tap()
+        search.typeText("Run")
+        pause(1.5)
+        shot("group-photo-search")
+        app.terminate()
+
+        let server = try TestServer()
+        try server.start()
+        defer { server.stop() }
+        let page = XCUIApplication.introSeen()
+        page.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainFixturePhotos", "-PlainMessagesGroupPhoto", "preset"]
+        page.launch()
+        let field = page.textFields["searchField"]
+        XCTAssertTrue(field.waitFor(timeout: 20))
+        field.typeText(server.address("/long") + "\n")
+        XCTAssertTrue(page.webViews.staticTexts["Long Read"].waitFor(timeout: 30))
+        let more = page.buttons["more"].firstMatch
+        XCTAssertTrue(more.waitFor(timeout: 10))
+        more.tap()
+        let send = page.buttons["menu.sendInPlain"].firstMatch
+        XCTAssertTrue(send.waitFor(timeout: 10), "a page with someone to send to has Send in Plain")
+        send.tap()
+        XCTAssertTrue(page.descendants(matching: .any).matching(identifier: "sendPage.person").firstMatch.waitFor(timeout: 10))
+        pause(1.5)
+        shot("group-photo-send")
+        page.terminate()
+    }
+
     /// The crop circle from Info, the photo going, and landed; then the line when it can't go.
     func testCapture2Change() throws {
         let app = launch("crop")

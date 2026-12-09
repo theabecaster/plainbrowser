@@ -207,8 +207,8 @@ show the `.fast` rate in effect.
 
 | Signpost (median of 5) | Before | After |
 |---|---|---|
-| `gallery.show` (tap → page at rest on its card) | 499 ms | 333 ms (macdesk under load 25-170: 333) |
-| `gallery.openTab` (card tap → page at rest) | 514 ms | 346 ms (macdesk: 352) |
+| `gallery.show` (tap → page at rest on its card) | 499 ms | 333 ms (test Mac 2 under load 25-170: 333) |
+| `gallery.openTab` (card tap → page at rest) | 514 ms | 346 ms (test Mac 2: 352) |
 | `gallery.showFirstFrame` | 33 ms | 33 ms (unchanged: the pipeline floor) |
 | `gallery.openTabFirstFrame` | 50 ms | 50 ms (unchanged: see §4.2) |
 | `tab.swipeSettle` | 281 ms | 297 ms (unchanged spring) |

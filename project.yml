@@ -176,7 +176,8 @@ targets:
         PLAIN_MESSAGES_API_HOST__dev: api.dev.plainbrowser.com
         PLAIN_MESSAGES_API_HOST: $(PLAIN_MESSAGES_API_HOST_$(PLAIN_BUNDLE_SUFFIX:identifier))
   # "Plain" in every app's share sheet (docs/research/messages-placement.md §4): a link into a
-  # Plain chat. It writes handoff records to the App Group; the app's outbox sends them.
+  # Plain chat. It seals and posts the message itself (docs/decisions.md, "Share sheet: Send
+  # sends"); a record it could not send goes through the App Group to the app's outbox.
   PlainShare:
     type: app-extension
     platform: iOS
@@ -192,6 +193,9 @@ targets:
         product: DesignSystem
       - package: PlainKit
         product: PerfSignposts
+      # Read Later and Add to Favorites: the App Group's share-saves inbox (Foundation only).
+      - package: PlainKit
+        product: PlainShared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.abrahamgonzalez.plainbrowser$(PLAIN_BUNDLE_SUFFIX).share

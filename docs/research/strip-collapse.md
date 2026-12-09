@@ -319,7 +319,7 @@ exactly these:
   top latches; strip glued to the band on 3 screens; all under the line when tucked, never drawn
   above it; alpha; page numbers (Duo 117/73, clip 73; iPad 112/54, clip 74).
   `DuoLayoutTests` clock tests now read `stripVisibleTop`.
-- UI (`PlainUITests/StripCollapseTests.swift`, `-PlainTabLayout above -PlainOpen /a,/b,/long`):
+- UI (`PlainUITests/Wide/StripCollapseTests.swift`, `-PlainTabLayout above -PlainOpen /a,/b,/long`):
   `testStripCollapsesWithTheFieldAndComesBackAtThePageTop`, `testBandTapBringsTheStripBack` (the
   bar state read from the pill's height: under 40 collapsed, over 42 expanded),
   `testCaptureStripCollapse` (`PLAIN_CAPTURE=1`), `testCollapsePerf` (`PLAIN_PERF=1`: hitch, scroll
@@ -328,7 +328,7 @@ exactly these:
 
 **Capture plan:** record the inner display (`simctl io enumerate`, the 2007 px port) or the iPad's
 main display while `testCaptureStripCollapse` runs; cut 60 fps frames of the top 480 px with
-ffmpeg (test Macs: macdesk has ffmpeg), keep the frames that change: the slow drag (about 6 s into
+ffmpeg (test Macs: test Mac 2 has ffmpeg), keep the frames that change: the slow drag (about 6 s into
 the test's step log offset), the flick, the move up mid-page, the flicks back to the top. Stills
 come from the test's attachments (Duo PNGs are stored rotated: `magick -auto-orient`). A/B: build
 dev without the change by reversing the branch's `Packages/PlainKit/Sources` diff, run

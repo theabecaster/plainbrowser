@@ -29,6 +29,8 @@ public final class FeatureSheets {
     /// read back) before anything the next visit does.
     private var settingsModel: SettingsModel?
     private var favoritesModel: FavoritesModel?
+    /// The Reading List on screen, if any, so pages kept from another app show as they arrive.
+    private weak var readingListModel: ReadingListModel?
     #if os(iOS)
     /// Settings > AutoFill, over the app's one store; the shell sets it.
     var autoFillModel: AutoFillSettingsModel?
@@ -211,7 +213,18 @@ public final class FeatureSheets {
     func readingList(onOpen: @escaping (URL) -> Void, onDone: @escaping () -> Void) -> UIViewController? {
         guard let database = activeDatabase else { return nil }
         let model = ReadingListModel(store: database)
+        readingListModel = model
         return Self.sheet(ReadingListView(model: model, onOpen: onOpen, onDone: onDone), identifier: "readingListSheet")
+    }
+
+    /// Pages kept from another app's share sheet reached the store: an open Reading List or
+    /// Favorites sheet reads it again (each read waits for the edits already made there).
+    func shareSavesArrived() {
+        let lists = (readingListModel, favoritesModel)
+        Task { @MainActor in
+            await lists.0?.load()
+            await lists.1?.load()
+        }
     }
 
     /// The Favorites sheet: a tap opens a favorite; `startsEditing` opens it with the reorder

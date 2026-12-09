@@ -1,6 +1,10 @@
 # Messages: sharing your Passport in person
 
-Status: research and design, draft 4, 2026-12-04, branch `msg-nearby`. Docs only: no app or
+**Built:** the Passport's QR code (`FeatureUI/Passport/PassportQR.swift`) and People Nearby
+(the `Nearby` module, `FeatureUI/Nearby`). Where this draft and the code differ, the code and
+`docs/decisions.md` win.
+
+Original status: research and design, draft 4, 2026-12-04, branch `msg-nearby`. Docs only: no app or
 server code. Owner, 2026-12-04: "add a way to share your profile with BLE or QR code or both;
 make the UI elegant and sexy." Owner clarifications the same day: "elegant and sexy" means
 Plain's own style (its materials, type, spacing, `Motion` values and haptics), no new effects;
@@ -738,11 +742,13 @@ covered (found card, My Code), the app leaves the foreground, or the scanner clo
 
 ### Simulator (automated)
 
-- **Grammar (unit):** shared vectors (`docs/messages-fixtures/plain-code-vectors.json`) for both
+- **Grammar (unit):** shared vectors for both
   transports: every rule of section 4 (scheme, host case, port, user info, query, trailing slash,
   `%` anywhere, handle rules, upper case, `k`/`n` lengths, alphabets and non-canonical last
   characters, order, duplicates, unknown members, missing `k`, `n` without `k`), the 96- and
   100-byte maxima. The `/@` page script's `k` check runs the same vectors in the server's tests.
+  (As built: no shared vectors file was made; the app's grammar cases are in
+  `Packages/PlainKit/Tests/FeatureUITests/Passport/PassportRulesTests.swift`.)
 - **QR round trip (unit):** render each handle length 3 to 20, with and without `n`, at each
   screen's pixel size; decode with Vision (`VNDetectBarcodesRequest`, which runs on the
   simulator); the string comes back equal; module size is whole pixels; quiet zone is 4 modules;

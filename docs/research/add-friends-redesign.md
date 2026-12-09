@@ -28,7 +28,7 @@ changes stay in the conversation ("hold only verified friends").
 ## 1. Today: every way to add someone
 
 Captured on iPhone 17, light, from `messages` at dfdc9539 with the Passport's scripted scenes and
-Messages' made-up data (`PlainUITests/AddFriendsCaptureTests`). Contact sheets:
+Messages' made-up data (`PlainUITests/Features/Messages/AddFriendsCaptureTests`). Contact sheets:
 `img/add-friends-redesign/before-1-passport-add.jpg`, `before-2-code-scan-requests.jpg`,
 `before-3-nearby-entry.jpg`, `before-4-web-handle.png`. The simulator has no camera, so Scan a Code
 is hidden on the Passport and Add a Friend in these captures (the scanner was captured with a fixture

@@ -104,7 +104,7 @@ Only Safari hands off links that arrive from outside and their redirects. That i
 
 ## 3. Measured in the simulator
 
-Probe app (scratch, deleted): iOS 27.2 simulator, iPhone 17 Pro, on m6desk. Each row is a fresh
+Probe app (scratch, deleted): iOS 27.2 simulator, iPhone 17 Pro, on test Mac 1. Each row is a fresh
 launch; times are from the call to the completion handler.
 
 | Call | Result | Time (2 launches) |

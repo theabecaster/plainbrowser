@@ -104,7 +104,7 @@ func TestValidKey(t *testing.T) {
 	}
 	for _, h := range []string{"", "com", "www.nytimes.com", "NYTimes.com", "nytimes.com.", "bücher.de", "example.com:443",
 		"https://example.com", "example.com/a", "192.168.1.1", "::1", "[::1]", "localhost", "a.localhost", "printer.local",
-		"payroll.corp", "box.tail8657d0.ts.net", "nas.internal", "router.lan", "x.home.arpa", "x.arpa", "x.onion", "x.test",
+		"payroll.corp", "box.tail1234.ts.net", "nas.internal", "router.lan", "x.home.arpa", "x.arpa", "x.onion", "x.test",
 		"x.example", "x.invalid", "example.notatld", "example..com", ".example.com", "-a.example.com", "a-.example.com",
 		"exa mple.com", "exa_mple.com", "xn--.com", "xn--a.com", "xn--bcher-kva-.de", "ab--c.com", "u@example.com",
 		strings.Repeat("a", 64) + ".com", "xn--bcher-KVA.de", "ｅｘａｍｐｌｅ.com", "example。com"} {

@@ -259,7 +259,7 @@ Measured on the test Macs on 2026-12-06 (audit: build/ empty at every job start,
   `build/`). Jobs ended with `rm -rf build/...`, used a new lane name per job, or removed the lane
   after each job. Fix: one lane name per worktree, keep `build/`, remove the lane once at the end
   (`docs/development.md`, "Test Macs"); the queue removes lanes idle for 2 days, so nobody needs
-  to clean after each job. Measured (macdesk, one lane, two jobs in a row, load 36): `scripts/build.sh` 54 s, then 4 s.
+  to clean after each job. Measured (test Mac 2, one lane, two jobs in a row, load 36): `scripts/build.sh` 54 s, then 4 s.
 - **One queue:** `scripts/lib/plain-remote.zsh` (installed as `~/.claude/scripts/plain-remote.zsh`
   by `scripts/install-plain-remote.sh`) is the only slot implementation; `lib/remote.zsh` and
   `perf-ab.sh` call it. It no longer syncs `.claude` (265 MB of other worktrees), logs every job
@@ -268,7 +268,7 @@ Measured on the test Macs on 2026-12-06 (audit: build/ empty at every job start,
 - **Perf A/B:** builds in one slot, then measures holding both (never one idle while waiting for
   the other); the base build is cached per commit per host; it measures only the metrics the diff
   can move and nothing for a diff without app code. Of the last 60 merges into `dev`, 5 changed
-  no app code. Measured end to end on macdesk (testLaunch, 2 rounds, `--force`): the build job
+  no app code. Measured end to end on test Mac 2 (testLaunch, 2 rounds, `--force`): the build job
   took 220 s (both Release builds, cold); the base cache entry is 246 MB, and the same key hits on
   the next run; the rounds job then waited 40 min for both slots while holding neither (other
   lanes' jobs, one of 1.5 h, kept one slot busy), refused with exit 3 and removed its folder.
@@ -276,9 +276,9 @@ Measured on the test Macs on 2026-12-06 (audit: build/ empty at every job start,
 - **Simulator template v3** (`scripts/lib/sim.zsh`; v2 lacked the poster fix): 30 Apple Intelligence, Siri, speech,
   Fitness, photo analysis and similar daemons disabled with `launchctl disable`, and the wallpaper
   (poster) extensions turned off with `pluginkit -e ignore`; both survive reboots and clones.
-  Idle booted iPhone 17 simulator, CPU-seconds used per minute (macdesk, 45 s after boot): 178
+  Idle booted iPhone 17 simulator, CPU-seconds used per minute (test Mac 2, 45 s after boot): 178
   as cloned, 8 with the posters off (two boots); 1.5 with PosterBoard itself off too, which v2
-  does not do (the Home Screen needs it). A/A on m6desk, one job, same Debug build, TabsTests
+  does not do (the Home Screen needs it). A/A on test Mac 1, one job, same Debug build, TabsTests
   (6 tests) in the order v1, v2, v2, v1: 227, 197, 195 and 197 s; per test within 1 s of each
   other except the first run (the first boot of the job, under the v2 template's own first boot,
   load 58). Simulator processes used 549 and 232 CPU-seconds on v1, 294 and 227 on v2. So v2

@@ -7,6 +7,11 @@ come back on another site. While dark pages is applied to a page, a small indica
 address field says so, and a tap turns it off or back on for that site. The app's own theme is
 never touched. Earlier work: docs/research/dark-mode.md (the engine).
 
+**Superseded (noted 2026-12-09):** the opt-in below became Page Appearance (Dark, Light or Off for
+websites, learned from the first pick) on 2026-11-28: section 7 of this note, and
+`docs/decisions.md`, "Page appearance: Dark, Light or Off for websites, learned from the first
+pick".
+
 Marks: [V] read at the source, [S] secondary reporting, [M] measured here.
 
 ## 1. How it works today (before this change)
@@ -413,7 +418,7 @@ had excluded a site (see Migration); profile-scoped site choices (kept shared, a
 - `WebEngineTests/DarkPagesTests`: 26 of 26, with the off-by-default cases (only reported, the
   switch on darkens without a reload, a site on and off by hand, own dark designs native, light
   colors read nothing, a check lost to a light/dark switch comes back).
-- `PlainUITests/DarkPagesUITests`: 5 of 5 (Turn On darkens and the indicator toggles per site;
+- `PlainUITests/Features/Pages/DarkPagesUITests`: 5 of 5 (Turn On darkens and the indicator toggles per site;
   No Thanks is final; ignored comes back on another site next session; light colors show nothing;
   an own dark design shows nothing), and `AppearanceTests` relaunch.
 - Script per page, `/big` (6,300 elements, 24,000 rules) and `/apple-big`, medians of 7 on a

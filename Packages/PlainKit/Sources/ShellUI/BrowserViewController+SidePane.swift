@@ -243,7 +243,7 @@ extension BrowserViewController {
     /// The width of an active fold that ends where `column` starts (book pose: the page on one
     /// side, the pane's column on the other), else 0.
     func foldBefore(_ column: CGRect) -> CGFloat {
-        guard let division = view.reservedRegions(kind: .division, options: .includeInactive).first, division.isActive,
+        guard let division = view.foldRegion, division.isActive,
               let fold = DuoLayout.verticalFold(division.frame), abs(column.minX - fold.maxX) < 0.5 else { return 0 }
         return fold.width
     }

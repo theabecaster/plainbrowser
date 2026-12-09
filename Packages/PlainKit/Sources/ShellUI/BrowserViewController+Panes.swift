@@ -156,8 +156,8 @@ extension BrowserViewController {
             x: safe.left, y: safe.top,
             width: max(0, bounds.width - safe.left - safe.right), height: max(0, bounds.height - safe.top)
         )
-        let division = view.reservedRegions(kind: .division, options: .includeInactive).first
-        var occlusions = view.reservedRegions(kind: .occlusion).map(\.frame)
+        let division = view.foldRegion
+        var occlusions = view.occlusionRegions().map(\.frame)
         #if DEBUG
         // The simulator's resizable window (`devicectl device appResize`, the stand-in for the
         // inner screen while Device Hub can't be driven) reports the outer screen's sensor regions.

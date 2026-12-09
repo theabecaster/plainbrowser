@@ -254,7 +254,7 @@ extension BrowserViewController {
         #endif
         let safe = view.safeAreaInsets
         let adapted = view.edgeInsets(for: .safeArea(cornerAdaptation: .horizontal))
-        let regions = view.reservedRegions(kind: .occlusion, options: .includeInactive)
+        let regions = view.occlusionRegions(includeInactive: true)
         var corners = regions.map { StatusCorner.Region(frame: $0.frame, reserved: $0.frame.inset(by: $0.margins)) }
         #if DEBUG
         if let region = Self.debugStatusRegion { corners = [StatusCorner.Region(frame: region)] }
@@ -356,7 +356,7 @@ extension BrowserViewController {
     /// change, so the device's numbers can be read back from the console (`duo` category, notice
     /// level, so it is kept on the device). Not per layout pass.
     private func logStatusZone(
-        safe: UIEdgeInsets, adapted: UIEdgeInsets, regions: [UIView.ReservedRegion],
+        safe: UIEdgeInsets, adapted: UIEdgeInsets, regions: [ScreenRegion],
         corner: (rect: CGRect, source: StatusCorner.Source)?
     ) {
         // The values are read here; the text is made and logged off the main thread: describing
@@ -451,7 +451,7 @@ extension BrowserViewController {
     /// The layout switched between the top bar and the bottom row (a fold, an unfold, a rotation
     /// into or out of a wide window): the system's vertical bar, the buttons and the pill follow.
     func topBarModeDidChange() {
-        setNeedsUpdateOfVerticalBarConfiguration()
+        if #available(iOS 27.1, *) { setNeedsUpdateOfVerticalBarConfiguration() }
         updatePillRestConstraint()
         // The top bar always shows Back and Forward, dimmed when they have nothing to do.
         updateButtons()
@@ -1044,6 +1044,6 @@ struct StatusZoneReading: Equatable {
     var safe: UIEdgeInsets
     var adapted: UIEdgeInsets
     /// Frames, margins and whether each is active: a change to any can move the corner.
-    var occlusions: [UIView.ReservedRegion]
+    var occlusions: [ScreenRegion]
 }
 #endif

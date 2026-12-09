@@ -20,7 +20,7 @@ public enum WindowControls {
         // compared with the window's bounds only to tell a window from full screen.
         guard let window = view.window, let screen = window.windowScene?.screen,
               window.bounds.width < screen.bounds.width - 1 || window.bounds.height < screen.bounds.height - 1,
-              view.traitCollection.verticalBarEdge == .unspecified else { return 0 }
+              view.traitCollection.verticalBarSide == .none else { return 0 }
         let safe = view.safeAreaInsets
         let plainTop = safe.top - added
         let vertical = view.edgeInsets(for: .safeArea(cornerAdaptation: .vertical))

@@ -91,13 +91,16 @@ public final class IntroViewController: UIViewController {
         view.accessibilityIdentifier = "intro"
         // UIKit's own answer to "does this phone fold": a hinge interaction gets a hinge only in a
         // hierarchy that has one (nil elsewhere). It only reads; nothing here follows the angle.
-        view.addInteraction(UIHingeInteraction { [weak self] _, update in
-            guard let self else { return }
-            self.hasHinge = update.hinge != nil
-            // Folding partway or flat again moves the columns onto or off the crease
-            // (`reservedRegions(kind: .division)`, read in the layout pass).
-            self.view.setNeedsLayout()
-        })
+        // iOS 27.1 and later: 27.0 runs on no phone that folds (27.1 shipped for the Duo only).
+        if #available(iOS 27.1, *) {
+            view.addInteraction(UIHingeInteraction { [weak self] _, update in
+                guard let self else { return }
+                self.hasHinge = update.hinge != nil
+                // Folding partway or flat again moves the columns onto or off the crease
+                // (`reservedRegions(kind: .division)`, read in the layout pass).
+                self.view.setNeedsLayout()
+            })
+        }
         let ground = IntroPaper.makeGround()
         ground.frame = view.bounds
         ground.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -204,7 +207,7 @@ public final class IntroViewController: UIViewController {
         let widthRegular = traits.horizontalSizeClass == .regular
         let heightRegular = traits.verticalSizeClass == .regular
         guard widthRegular, heightRegular else { return .phone }
-        let division = view.reservedRegions(kind: .division, options: .includeInactive).first
+        let division = view.foldRegion
         // A vertical crease only (book pose); a horizontal one (tabletop) needs no layout of its own.
         let fold = division.map(\.frame).flatMap { $0.height > $0.width ? Double($0.minX)...Double($0.maxX) : nil }
         guard let columns = IntroRules.columns(
@@ -254,7 +257,7 @@ public final class IntroViewController: UIViewController {
         // A fold or unfold changes the traits and the bounds together, so this pass sees it.
         let traits = traitCollection
         let canUnfold = IntroRules.showsUnfoldRow(
-            hasHinge: hasHinge, hasVerticalBarEdge: traits.verticalBarEdge != .unspecified,
+            hasHinge: hasHinge, hasVerticalBarEdge: traits.verticalBarSide != .none,
             widthRegular: traits.horizontalSizeClass == .regular, heightRegular: traits.verticalSizeClass == .regular
         )
         if model.canUnfold != canUnfold { model.canUnfold = canUnfold }

@@ -264,7 +264,7 @@ public final class TabGalleryViewController: UIViewController {
         super.viewDidLayoutSubviews()
         let bounds = view.bounds
         let safe = view.safeAreaInsets
-        let barEdge = traitCollection.verticalBarEdge
+        let barEdge = traitCollection.verticalBarSide
         let rightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
         let barOnLeft = (barEdge == .leading && !rightToLeft) || (barEdge == .trailing && rightToLeft)
         let barOnRight = (barEdge == .trailing && !rightToLeft) || (barEdge == .leading && rightToLeft)
@@ -349,7 +349,7 @@ public final class TabGalleryViewController: UIViewController {
     private func occludedTop(within clip: CGRect) -> CGFloat {
         let bounds = view.bounds
         var top: CGFloat = 0
-        for region in view.reservedRegions(kind: .occlusion) {
+        for region in view.occlusionRegions() {
             let frame = region.frame
             guard frame.maxX > clip.minX, frame.minX < clip.maxX, frame.minY < bounds.height / 4 else { continue }
             top = max(top, frame.maxY)

@@ -468,7 +468,13 @@ private final class PairHost: UIViewController {
 /// inner portrait), the focused pane's slot shows alone, so its web view keeps its parent (the
 /// slot's container) through a fold; only the slot moves between the hosts.
 final class PanesController {
-    let arrangement = UIArrangementViewController()
+    /// The `UIArrangementViewController` (iOS 27.1) on 27.1 and later; a plain stand-in on 27.0,
+    /// which runs on no phone that folds (27.1 shipped for the Duo only), so nothing is ever
+    /// partly folded there and the stand-in only keeps the host list the same.
+    let arrangement: UIViewController = {
+        if #available(iOS 27.1, *) { return UIArrangementViewController() }
+        return UIViewController()
+    }()
     /// Holds a flat split's two panes.
     private let pair = PairHost()
     /// Holds a lone pane, filling `view`.
@@ -500,7 +506,11 @@ final class PanesController {
     /// Shows `slotsToShow` (one or two slot indices), a split's primary `primaryWidth` wide, side
     /// by side (nil: partly folded, the arrangement places them beside the fold). Does nothing
     /// when nothing changed.
-    func show(_ slotsToShow: [Int], primaryWidth: CGFloat?) {
+    func show(_ slotsToShow: [Int], primaryWidth requestedWidth: CGFloat?) {
+        // iOS 27.0 never reports a fold, so the layout never asks for the arrangement there; if it
+        // did, halves side by side are the flat split's answer.
+        var primaryWidth = requestedWidth
+        if #unavailable(iOS 27.1), primaryWidth == nil, slotsToShow.count == 2 { primaryWidth = view.bounds.width / 2 }
         guard slotsToShow != shown || (slotsToShow.count == 2 && primaryWidth != self.primaryWidth) else { return }
         let previous = shown
         let wasArranged = previous.count == 2 && self.primaryWidth == nil
@@ -510,7 +520,7 @@ final class PanesController {
 
         // Out of the arrangement unless it keeps the same two panes (a partly folded split).
         let staysArranged = wasArranged && slotsToShow.count == 2 && primaryWidth == nil && previous == slotsToShow
-        if wasArranged, !staysArranged {
+        if wasArranged, !staysArranged, #available(iOS 27.1, *), let arrangement = arrangement as? UIArrangementViewController {
             arrangement.setViewController(nil, for: .secondary)
             arrangement.setViewController(nil, for: .primary)
         }
@@ -549,7 +559,9 @@ final class PanesController {
             return
         }
 
-        // Partly folded: the arrangement puts one pane on each side of the crease.
+        // Partly folded: the arrangement puts one pane on each side of the crease. Only a phone
+        // that folds gets here, and every one runs iOS 27.1 or later.
+        guard #available(iOS 27.1, *), let arrangement = arrangement as? UIArrangementViewController else { return }
         var arrangementValue = UISplitArrangement.split.axes(.horizontal)
         var primary = arrangementValue.defaultViewProperties
         var secondary = arrangementValue.defaultViewProperties

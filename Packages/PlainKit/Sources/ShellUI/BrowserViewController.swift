@@ -323,9 +323,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         applyEditingLayout(launchOpensSearch, animated: false)
 
         var traits: [UITrait] = [UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]
-        traits += UITraitCollection.systemTraitsAffectingVerticalBarEdge
+        if #available(iOS 27.1, *) { traits += UITraitCollection.systemTraitsAffectingVerticalBarEdge }
         registerForTraitChanges(traits) { (controller: BrowserViewController, _) in
-            controller.setNeedsUpdateOfVerticalBarConfiguration()
+            if #available(iOS 27.1, *) { controller.setNeedsUpdateOfVerticalBarConfiguration() }
             controller.updateBarMode()
             controller.view.setNeedsLayout()
         }
@@ -573,9 +573,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 button.addAction(action, for: .primaryActionTriggered)
                 item = UIBarButtonItem(primaryAction: action)
             }
-            item.axisBehavior = .verticalPreferred
-            // Back, Forward and Tabs overflow last (docs/research/design-audit.md, Duo).
-            item.visibilityPriority = kind == .more ? .standard : .high
+            // The vertical bar is iOS 27.1's (the Duo); 27.0 has none, so its items never go there.
+            if #available(iOS 27.1, *) {
+                item.axisBehavior = .verticalPreferred
+                // Back, Forward and Tabs overflow last (docs/research/design-audit.md, Duo).
+                item.visibilityPriority = kind == .more ? .standard : .high
+            }
             item.accessibilityIdentifier = kind.identifier
             item.isEnabled = false
             barItems[kind] = item
@@ -588,7 +591,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     private func updateBarMode() {
         // `verticalBarEdge` keeps the system's edge while the vertical bar is disabled (a wide
         // screen's top bar, `+TopBar`): it is in use only where Plain leaves it on.
-        let vertical = traitCollection.verticalBarEdge != .unspecified && preferredVerticalBarBehavior == .automatic
+        let vertical = traitCollection.verticalBarSide != .none && !wantsHorizontalBars
         let changed = vertical != usesVerticalBar || pillOnBar.isActive == pillOnEdge.isActive
         usesVerticalBar = vertical
         if changed { updateStatusBarForStart() }
@@ -733,7 +736,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// The vertical bar's column (the safe area's side the system's bar takes) gets its ground,
     /// edge to edge; hidden wherever the bar is not in use.
     private func placeVerticalBarGround() {
-        let edge = traitCollection.verticalBarEdge
+        let edge = traitCollection.verticalBarSide
         let safe = view.safeAreaInsets
         let bounds = view.bounds
         let onRight = (edge == .trailing) != (view.effectiveUserInterfaceLayoutDirection == .rightToLeft)
@@ -778,6 +781,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     /// Off where the top bar holds the buttons (`+TopBar`): the Duo's inner screen, as Safari.
+    @available(iOS 27.1, *)
     override public var preferredVerticalBarBehavior: UIVerticalBarBehavior {
         wantsHorizontalBars ? .disabled : .automatic
     }

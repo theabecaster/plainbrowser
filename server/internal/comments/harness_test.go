@@ -65,11 +65,18 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	return newEnvWith(t, wordlist.Default())
+	return newEnvWith(t, nil)
 }
 
-// newEnvWith is newEnv with the word list a config.Load chose.
-func newEnvWith(t *testing.T, words wordlist.List) *env {
+// newEnvWords is newEnv with the word list a config.Load chose.
+func newEnvWords(t *testing.T, words wordlist.List) *env {
+	t.Helper()
+	return newEnvWith(t, func(c *config.Config, _ *app.Deps) { c.BlockedWords = words })
+}
+
+// newEnvWith is newEnv with a change to the configuration or the
+// dependencies before the start.
+func newEnvWith(t *testing.T, change func(*config.Config, *app.Deps)) *env {
 	t.Helper()
 	e := &env{t: t, clock: clock.NewFake(t0), logs: &syncBuffer{}}
 	e.bucket = bucket.NewMemory(e.clock.Now)
@@ -77,9 +84,12 @@ func newEnvWith(t *testing.T, words wordlist.List) *env {
 		RateKey: bytes.Repeat([]byte{1}, 32), TombstoneKey: bytes.Repeat([]byte{2}, 32),
 		TrustProxyHeader: true, LogLevel: "info", ShutdownGrace: 5 * time.Second,
 		WebHost: "plainbrowser.com", APIHost: "api.plainbrowser.com",
-		BlockedWords: words}
-	a, err := app.Start(context.Background(), cfg, app.Deps{Log: slog.New(slog.NewJSONHandler(e.logs, nil)),
-		Clock: e.clock, Bucket: e.bucket, ManualJobs: true})
+		BlockedWords: wordlist.Default()}
+	deps := app.Deps{Log: slog.New(slog.NewJSONHandler(e.logs, nil)), Clock: e.clock, Bucket: e.bucket, ManualJobs: true}
+	if change != nil {
+		change(&cfg, &deps)
+	}
+	a, err := app.Start(context.Background(), cfg, deps)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -30,7 +30,7 @@ func TestWordListFromVariable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := newEnvWith(t, cfg.BlockedWords)
+	e := newEnvWords(t, cfg.BlockedWords)
 	ana, host := e.old("ana"), "example.com"
 	e.want(e.tryPost(ana, host, "a FROBNITZ here"), 422, "blocked_text")
 	e.want(e.tryPost(ana, host, "the zqxv tokens"), 422, "blocked_text")
@@ -56,7 +56,7 @@ func (e *env) blockedCount(u *user) int {
 // clean one too, until the next day. Clean posts never count, a retry of a
 // stored comment still answers it, and other accounts are not touched.
 func TestBlockedTextLimit(t *testing.T) {
-	e := newEnvWith(t, wordlist.List{Source: wordlist.SourceEnv, Entries: []string{"frobnitz"}})
+	e := newEnvWords(t, wordlist.List{Source: wordlist.SourceEnv, Entries: []string{"frobnitz"}})
 	ana, ben, host := e.old("ana"), e.old("ben"), "example.com"
 	id := ids.NewV7(e.clock.Now())
 	first := e.want(e.call("POST", "/v1/comments", ana.token, postBody(id, host, "a stored comment", nil, nil)), 201, "")
@@ -95,7 +95,7 @@ func TestBlockedTextLimit(t *testing.T) {
 // exactly 3 blocked_text and 5 rate_limited, and the count stops at 10.
 // Below the limit none is lost to a race.
 func TestBlockedTextConcurrent(t *testing.T) {
-	e := newEnvWith(t, wordlist.List{Source: wordlist.SourceEnv, Entries: []string{"frobnitz"}})
+	e := newEnvWords(t, wordlist.List{Source: wordlist.SourceEnv, Entries: []string{"frobnitz"}})
 	ana, ben := e.old("ana"), e.old("ben")
 	burst := func(u *user, n int) map[int]int {
 		statuses := make([]int, n)
@@ -130,7 +130,7 @@ func TestBlockedTextConcurrent(t *testing.T) {
 // A refusal whose count cannot be saved answers a server error, never
 // blocked_text: an uncounted refusal would be a free probe.
 func TestBlockedTextCountFailure(t *testing.T) {
-	e := newEnvWith(t, wordlist.List{Source: wordlist.SourceEnv, Entries: []string{"frobnitz"}})
+	e := newEnvWords(t, wordlist.List{Source: wordlist.SourceEnv, Entries: []string{"frobnitz"}})
 	ana := e.old("ana")
 	e.exec(`CREATE FUNCTION refuse_blocked() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN IF NEW.bucket = 'comment_blocked' THEN RAISE EXCEPTION 'refused'; END IF; RETURN NEW; END $$`)

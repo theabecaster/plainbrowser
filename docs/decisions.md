@@ -2174,9 +2174,10 @@ history next to the page. Research: `docs/research/duo-pane-windows.md`.
   screen. The pane takes the second pane's place (that pane keeps its page out of sight, with no
   relayout), the first pane is focused and is the page it serves; Swap, Close Pane and Open in
   Other Pane wait until it closes. The sidebar stays a rail while the pane is open.
-- **With the status row:** the pane runs from the top edge like the page; its header sits under
-  the status items where they are over the column (the Duo's top-trailing clock and battery), and
-  on the top bar's row where nothing is in the way.
+- **With the status row:** the pane runs from the top edge like the page; its header sits on the
+  top bar's row where nothing is in the way, and beside the status items where they are over the
+  column (the Duo's top-trailing clock and battery), ending before them (2026-12-09: "The side
+  pane's header on the status line"; it sat under them until then).
 - **Sections:** Reader (the focused page's article in a reader web view from the pool, the same
   renderer as Show Reader; a link opens in the page), Find (a list of matches with the words
   around them; a tap scrolls the page to the match and marks it; Return goes to the next) and
@@ -14564,3 +14565,182 @@ tuning moves private (owner, 2026-12-09). Design and reviews: `docs/research/pri
 - **No threshold moves**: no automatic hold, reporter weight or eligibility exists; every
   other limit is stated in the server's own answers. A new automatic action is added as a
   private variable with a public default.
+
+## Delete Account as quiet red words (2026-12-09, delete-account-style lane)
+
+Owner, 2026-12-09, on the Passport: "see if there's a more elegant way, maybe Delete Account
+becomes a text-only button… the text can be red to keep the same overall idea portrayed in a
+better style; don't change the rest of the buttons."
+
+- **Was:** a second row in Sign Out's card, red text in a white row with a hairline between them,
+  so the two read as one pair and sat a row's height apart.
+- **Now:** Sign Out keeps its card, alone. Delete Account is red words in the body's regular
+  weight under it, with no fill, border or card (`QuietDestructiveButtonStyle`), the last thing
+  on the screen. A rule for the rest of the app: docs/ui-reference.md, "Quiet destructive actions".
+- **Centered, not leading.** Leading words under the last card sit where a section's footer sits
+  and read as a note, not a button; centered they read as the screen's closing action. The
+  screen's own objects (the card, the scan row) are centered, and the banned Passport's Delete
+  Account is already centered red words.
+- **Apart, so it is never hit by mistake:** 48 pt under Sign Out's card, in that section's footer
+  (at least 24 pt between Sign Out's row and the target, checked by `PassportDeleteAccountTests`),
+  and a target of the words plus 16 pt each side, at least 44 pt tall, never the full width, so a
+  tap beside it does nothing. Not a row of its own: a List row's button takes taps across the
+  whole row (the first try measured a 343 pt target on the SE), a footer's only its own frame. A press dims the words on `Motion.quick`, as the sheet header's
+  controls do.
+- **Still findable:** never in a menu or behind a disclosure; App Store 5.1.1(v) asks for account
+  deletion in the app. It is one scroll below Sign Out wherever Sign Out is.
+- **Unchanged:** the confirmation ("Your Passport, username and messages are deleted. Friends keep
+  their copies." with Delete Account), the code alert and fresh sign-in ("Delete Account: the code
+  step could not be answered", above), the identifier
+  `passportDelete`, the progress (now beside the words, so they never move) and the failure line
+  (now under the words, centered). Sign Out and every other control are as they were. The banned
+  Passport's buttons are untouched.
+
+## The side pane's header on the status line (2026-12-09, side-pane-top lane)
+
+Owner, on the Duo's inner screen in landscape with the pane open at Half: "the side pane top bar
+wastes too much space; it should be on the same line as the address bar on top and have the
+phone status icons work with our design". The header (picker, Full Width, ×) sat under the status
+items wherever they were over the pane's column (decision "Duo inner screen: the side pane",
+"With the status row"), so the pane gave a whole row (48 pt) to paper beside the clock, level
+with the page's tab strip, and its content started at 126 pt instead of 78.
+
+- **Cause.** `sidePaneHeaderTop` put the header at `max(rowBottom, corner.maxY) + 4` whenever the
+  status corner (`StatusCorner`, read from the status items' own occlusion region: x 807–951 of
+  951 in landscape, 525–669 of 669 upright, y 0–82) overlapped the column. The corner is not a
+  safe-area band across the width: the system keeps it to the top-trailing 124 pt (the items at
+  x 831–924, y 27–69), and the top bar already shares that row with it.
+- **The rule** (`SidePaneHeaderPlacement`, plain values, `SidePaneHeaderPlacementTests`):
+  1. Nothing over the column (iPad, a right-to-left pane at the left edge): the bar's row, as before.
+  2. The status items over the column's trailing end and room beside them for the whole header,
+     the picker's four glyphs at full size plus Full Width and × (`SidePaneController.headerRoom`,
+     274 pt with the margin): the header on the bar's row, ending
+     `FixedChoices.sidePaneStatusItemsGap` (16 pt) before the items. Landscape Half (476 pt,
+     335 pt beside the items) and wider beside the page.
+  3. Otherwise the whole header under the items, as before: landscape Narrow (285 pt) and
+     upright (250 pt). 4. The bar over the column (the whole width, a drag past the page's
+     minimum): under the bar's row, as before.
+- **One row, never split.** A first build put Full Width and × alone beside the clock at Narrow
+  and upright with the picker on the row under them. The design review (Codex, 2026-12-09)
+  called it broken: no height came back, the two buttons read as part of the system's cluster
+  and lost the picker they belong with. The header moves as one piece or not at all.
+- **16 pt from the clock, not the bar's 8:** the bar's More ends a row of the bar's own buttons;
+  the pane's × right beside the time read as one of the system's items. The close symbol sits
+  about 30 pt from the time.
+- **Why expand and × stay at the trailing end** rather than moving to the pane's leading side:
+  they keep the place they have at every width and on every screen (iPad, upright, Narrow), the
+  seam's handle and its menu stay alone at the leading edge (the handle's menu has the same Full
+  Width and Hide Side Pane, so two sets there would read as one control), and the picker keeps
+  starting on the pane's margin. Rejected: hiding the status items while the pane is open (the
+  time and battery matter more than 48 pt), and a pull-down for the sections at Narrow (one tap
+  more to a place, against "the pane's places, one tap apart").
+- **Cost:** at Half the header is 320 pt instead of 459, so "Messages", the longest word, no
+  longer fits beside the other glyphs and its segment shows the glyph alone, selected (the
+  picker's rule: a word shows whole or not at all). Reader, Find and History keep their word.
+  Narrow and upright are as before: the cost of a row there is the price of a whole header.
+- **The status items' ground** is the pane's paper (the pane runs from the top edge, over the
+  bar's band): nothing new is drawn behind them. Their style now follows that paper wherever the
+  open pane covers their corner, the whole width and a moving divider included
+  (`SidePaneUIState.holdsStatusItems`): over a private start screen the window asked for light
+  items, which vanished on Paper in light mode. Left as they were (Codex round 3, not fixed in
+  this lane): during the pane's closing slide and an interactive edge-swipe open the style
+  follows the pane's resting state, so for those 0.3 s a private start screen's light items can
+  sit on the sliding paper; and an iPad's full-width status bar over a pane with the whole width
+  is unchanged (no corner is read there).
+- **Motion.** Opening, closing and rotating decide the row for the resting column, so the header
+  never changes rows while the pane slides. While the divider moves (a drag, a settle from the
+  menu, a double tap or a key) a header on the status line leaves it the moment it no longer
+  fits (gliding on `Motion.quick`), and a header under the items stays there until the pane
+  rests, then rises with the rest's own layout (`Motion.sidePaneArm`): one move per drag, never
+  back and forth at the line. The content holds its top while the divider moves, as before.
+  Reduce Motion: the settle is a crossfade and the change happens inside it.
+- **Simulator vs device.** Device Hub's Duo simulator reports the same status region and draws the
+  items at the same place as the owner's screenshot (calibrated in "Duo inner screen: the bar in
+  the status row"), so the captures place the header as the device will. What a simulator can't
+  show: the real time's width (a wider "12:00" stays inside the 20 pt padding), the silent-mode
+  bell above the time (the owner's screenshot has one; it sits over the time, not to its left)
+  and the battery ring's colors. Device check: the inner screen in landscape with the pane at
+  Half on Messages (header on the address bar's row, × clear of the time), then Narrow and
+  upright (header under the items, as before).
+- **Left as it was:** at the accessibility text sizes Full Width's arrows and × nearly touch
+  (their targets overlap by `sidePaneHeaderButtonOverlap`, the symbols grow to XXXL); the same
+  before this change.
+
+## Sign-up caps for the App Store launch: 500 a day, 5,000 in total (2026-12-09, signup-caps)
+
+Owner decision, 2026-12-09. Two numbers rise for launch.
+
+- **Per day:** the service-wide accounts with a handle a day go from 50 to 500 (`limCreatedAll` in
+  `server/internal/auth/limits.go`). `accounts_day` on `/readyz` follows it (80 % = 400). No other
+  code reads the number.
+- **In total:** `max_accounts` goes from 200 to 5,000. It is a database setting (`settings`
+  row, schema default 200 in migration 0002), not code, so this branch does not change it: the lead
+  runs `railway ssh -- ./plain-server accounts cap 5000` on production (new operator command; no
+  number shows the cap and the active count; below the active count is refused; logged in `ops_log`). `accounts_cap` (90 %) follows it.
+- **Unchanged:** 5 accounts a day per address; the mail budget of 90 sign-in emails a day
+  (`PLAIN_MAIL_DAILY_BUDGET`, Resend's free tier). Email sign-ups stay bounded by those 90 emails a
+  day; passkey and Apple sign-ups are not.
+- **Budgets sized for 200 that may need to rise (not changed here):** the 8 GiB server history cap
+  is 1.6 MiB an account at 5,000 (worst case 64 MiB each); the Postgres volume
+  (`PLAIN_DB_VOLUME_BYTES`, `disk` at 85 %); report storage worst case 10 x 2 MiB x 5,000 = 100 GiB
+  a day (was 4 GiB), which the `disk` check and bans cover. The 50 GiB attachment budget is about
+  10 MiB an account and holds.
+
+## Reports: email alerts, a daily digest, an automatic hold, rule 11 (2026-12-09, report-alerts)
+
+The owner asked what really happens to a reported comment. Before: a report was stored, a push
+went to the owner's phone (at most one per 10 minutes), and nothing else acted. Now
+(`docs/messages-moderation.md` §5.5, §6.1a; `docs/moderation-cli.md`):
+
+- **Email is optional** (owner, 2026-12-09): the moderation terminal app (lane `mod-tui`) over
+  `railway ssh` is the main way to see reports; email is second. `PLAIN_REPORT_ALERT_EMAIL`
+  unset means no mail and one start log line. Alerts coalesce (15 minutes) and cap at 8 a day,
+  so with the sign-in budget of 90 the service stays under Resend's free 100 a day. Sends run in
+  a job, never in a report request; a failed send marks nothing and retries with a growing wait,
+  and the failing job turns `/readyz` red. Reports carry `alerted_at` (migration 0030, additive).
+- **What an email may hold:** ids, kinds, categories, ages, reported handles, and a comment's
+  public text and host. Never a message, a reporter, a note, or an AI summary's text, page or
+  search. The privacy policy's processor line now says Resend carries these alerts.
+- **Automatic hold, Site Comments only:** 3 reporters whose accounts are active, unbanned, 7+
+  days old and not blocked by the author hold the comment until a person restores or removes it;
+  20 a day at most; logged in `ops_log` as `comments auto-hold`. Why not automatic removal or
+  bans: a brigade of old accounts could then silence someone for good; a hold is reversible and
+  bounded by the 24-hour review. Why not Messages: messages are private and encrypted.
+- **Rule 11:** the terms list 11 rules; `comments remove` and `ban` took 1 to 10 and 1 to 9.
+  Both take 1 to 11 now; a ban resting on a Messages report keeps 1 to 9 (10 and 11 are Site
+  Comments rules). No column has a range constraint, so no migration. The app's ban notice
+  names rules 1 to 9 and falls back to "Plain's rules" for 10 and 11 (app unchanged).
+- **Machine-readable CLI:** `--json` on `reports list|show|summary`, `comments show|held` and
+  the new `log`; human output unchanged. New: `reports summary`, `comments held`, `log`.
+
+## Messages: pasting photos into the composer (2026-12-09, paste-image)
+
+A TestFlight friend could not paste a picture into a message. The composer's field was a plain
+text view, and a plain text view offers no Paste while the pasteboard holds only a picture.
+
+- **Paste takes photos and videos**, what the photo picker hands over: from Photos, Safari, a
+  screenshot's Copy, another app; several at once; a GIF as a picked one (the engine sends its
+  first frame today). They go the picker's own way
+  (`ChatAttachmentPicking.take`): copied into Plain's folder, a small picture made off the main
+  thread, then the tray, with the same limit (10), the same lines ("Up to 10 photos and videos
+  go in one message.", "That item couldn't be opened.") and the same send. No new wording, no
+  new motion: the tray's own.
+- **Words beside a picture go into the field**, where the caret is. An item that is itself a
+  picture goes as the picture alone: a web image copied in Safari also carries its address, and
+  Messages attaches only the picture too.
+- **Files and other kinds do nothing.** A copied file has many forms (a web page is text, HTML
+  and an archive at once), so guessing would attach things nobody meant. Files stays in +.
+- **Nothing is read before the person pastes.** Whether Paste shows is judged by the
+  pasteboard's kinds (`UIPasteboard.holdsMedia`: `hasImages` and the movie types), which shows
+  no paste alert. The content is read in `paste(_:)` only, from the general pasteboard, the one
+  the text system's own Paste reads (`UIPasteboard.pasted`; an isolated test run reads it too,
+  since reading changes nothing of the owner's).
+- **A paste is for the message being written.** Photos that are ready after that message went,
+  or after an edit began, are dropped quietly and their copies deleted; so are the words, and
+  words whose text changed before they were read (never put where the caret went since). What
+  the tray can't take (it is full) is deleted too.
+- **A drop does the same on an iPad** (`UIDropInteraction` on the composer, photos and videos
+  only; words dragged onto the field stay the text view's own).
+- **Where words only go, pictures are ignored quietly:** an edit of a sent message, a read-only
+  chat, Site Comments and the report's note (plain text fields, unchanged).
+

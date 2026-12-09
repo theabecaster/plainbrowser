@@ -517,8 +517,8 @@ func (s *Service) HandleUnlike(w http.ResponseWriter, r *http.Request) error {
 
 // HandleReport is POST /v1/comments/{id}/report (§10). One report per
 // reporter per comment: a repeat, with any report_id, answers the first
-// and changes nothing. A report never hides anything by itself. It works
-// in every mode.
+// and changes nothing. One report never hides anything by itself; the
+// automatic hold needs several (moderation §5.5). It works in every mode.
 func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -606,10 +606,23 @@ func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	// After the commit, the owner push. A failure never fails the report.
-	if stored && s.OwnerPush != nil {
-		if err := s.OwnerPush(context.WithoutCancel(ctx)); err != nil {
-			s.Log.Error("comment report", "kind", "owner_push")
+	// After the commit: the automatic hold, the owner push and the alert
+	// job's wake. A failure never fails the report; the alert job tries
+	// the hold again within a minute.
+	if stored {
+		bg := context.WithoutCancel(ctx)
+		hctx, cancel := context.WithTimeout(bg, 5*time.Second)
+		if _, err := AutoHold(hctx, s.Pool, id, s.Hold, s.now()); err != nil {
+			s.Log.Error("comment report", "kind", "auto_hold")
+		}
+		cancel()
+		if s.OwnerPush != nil {
+			if err := s.OwnerPush(bg); err != nil {
+				s.Log.Error("comment report", "kind", "owner_push")
+			}
+		}
+		if s.ReportStored != nil {
+			s.ReportStored()
 		}
 	}
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"report_id": answer, "status": "received"})

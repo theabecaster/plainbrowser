@@ -160,7 +160,7 @@ func command(args []string) int {
 	}
 	c := clock.System{}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	env := &ops.Env{Pool: pool, Bucket: store, Clock: c, Out: os.Stdout, ReadOnly: readOnly,
+	env := &ops.Env{Pool: pool, Bucket: store, Clock: c, Out: os.Stdout, ReadOnly: readOnly, AlertEmailSet: cfg.ReportAlertEmail != "",
 		// A ban also deletes the account's Site Comments likes, and its
 		// replies stop counting until an unban.
 		Auth: &auth.Service{Pool: pool, Clock: c, Log: log, Bucket: store, Cfg: auth.Config{Env: cfg.Env, TombstoneKey: cfg.TombstoneKey, Review: reviewSignIns(cfg)},

@@ -585,7 +585,8 @@ extension BrowserViewController {
             if isMessagesOpen, let carried { sidePaneUI.controller?.messages?.open(carried, animated: false) }
             // A zoom's end wrote the state without moving the pane (the window widened while
             // it ran): the pane's column follows the state.
-            if acted, !sidePaneUI.isAnimating, (duo.layout?.sidePaneColumn != nil) != sidePaneUI.isRequested {
+            if !sidePaneUI.isAnimating, (duo.layout?.sidePaneColumn != nil) != sidePaneUI.isRequested {
+                acted = true
                 if sidePaneUI.controller != nil {
                     setSidePane(open: sidePaneUI.isRequested, flicked: false, animated: false)
                 } else {

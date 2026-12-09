@@ -170,14 +170,16 @@ extension BrowserViewController {
             // It ended (Stop, the last paragraph, Next past it): an open menu of its controls
             // closes, and the sheet's row turns back into Listen to Page.
             pill.listenButton?.contextMenuInteraction?.dismissMenu()
-            pageSheet?.retireMenu(identified: "menu.listenControls")
+            pageSheet?.retireMenu(identified: "menu.listenControls", replacement: "menu.listen")
             return
         }
         // An open menu shows the new state (Pause became Play) without closing: the pill's, or
         // the page sheet's row's, whose subtitle follows.
+        let pillRoot = listenUI.pillMenu?.title ?? ""
         pill.listenButton?.contextMenuInteraction?.updateVisibleMenu { [weak self] menu in
             guard let self, ListenPlayer.ifMade?.isActive == true else { return menu }
-            return menu.replacingChildren(listenMenuElements(source: "pill"))
+            // Speed open: its own choices stay, never the root's in its place.
+            return PageSheetController.updated(menu, root: pillRoot, children: listenMenuElements(source: "pill"))
         }
         let subtitle = player.face == .paused ? String(localized: "Paused") : String(localized: "Playing")
         pageSheet?.refreshMenu(identified: "menu.listenControls", subtitle: subtitle, children: listenMenuElements(source: "sheet"))

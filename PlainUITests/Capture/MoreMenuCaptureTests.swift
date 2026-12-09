@@ -136,19 +136,23 @@ final class MoreMenuCaptureTests: XCTestCase {
         openSheet(app)
         let row = app.buttons["menu.listen"].firstMatch
         guard row.waitFor(timeout: 3) else { return XCTFail("an article has Listen to Page") }
+        // Listen's row heads the page rows, above Site Settings.
+        let site = app.buttons["menu.siteSettings"].firstMatch
+        if site.exists { XCTAssertLessThan(row.frame.minY, site.frame.minY, "Listen above Site Settings") }
         row.tap()
-        _ = app.buttons["pill.listen"].waitFor(timeout: 3)
+        let glyph = app.buttons["pill.listen"]
+        XCTAssertTrue(glyph.waitFor(timeout: 3), "it reads")
         pause(1.5)
         capture(app, "mm19-listen-playing")
         openSheet(app)
         let controls = app.buttons["menu.listenControls"].firstMatch
-        if controls.waitFor(timeout: 3) {
-            controls.tap()
-            pause(1)
-            attachEveryScreen("mm19b-listen-controls")
-            app.tapOutsideOverlay()
-            pause(0.8)
-        }
+        XCTAssertTrue(controls.waitFor(timeout: 3), "the row is the controls while the page is read")
+        controls.tap()
+        XCTAssertTrue(app.buttons["Pause"].firstMatch.waitFor(timeout: 3), "the controls' menu is open")
+        pause(1)
+        attachEveryScreen("mm19b-listen-controls")
+        app.tapOutsideOverlay()
+        pause(0.8)
         closeSheet(app)
     }
 

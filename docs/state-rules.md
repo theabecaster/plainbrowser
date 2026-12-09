@@ -339,7 +339,8 @@ simplified", 2026-12-09). Columns are states of the tab on screen.
 4. What acts on something else lives there: tab items with the tabs (the tabs menu, the switcher,
    the start screen), per-site choices in Site Settings. The sheet keeps only what acts on the
    page on screen, plus the app's places (Settings has no other touch path).
-5. No "More" inside More: only Site Settings and Other Windows open a menu. A new page action
+5. No "More" inside More: only Site Settings, Other Windows and, while a page is read, Listen's
+   controls open a menu. A new page action
    takes a tile only if it is used more than Find, Reader or Share; otherwise it is a page row
    that shows only where it applies (Listen to Page, above Site Settings).
 6. The default sheet on a page fits the SE and the Duo's outer screen at the default text size
@@ -354,7 +355,8 @@ last; a tile whose mode is on (Hide Reader, Show Original) shows in the accent; 
 chips: Add to Favorites, Read Later (Remove from Reading List once saved), Send in Plain ("Send")
 and Site Comments ("Comments"); then the page's rows: Listen to Page on an article (while this
 page is read, the same row is its controls), Site Settings (Zoom, Hide Distracting Items, Desktop Site, blocking,
-cookie banners, Page Appearance, permissions; a choice closes the sheet, a zoom step keeps it),
+cookie banners, Page Appearance captioned "Appearance" under the site's name, permissions; a
+choice closes the sheet, a zoom step keeps it open and redraws it),
 Save PDF to Files; then the window's chips (Open in Other Pane or Swap Panes and Close Pane, Side
 Pane, Other Windows) where a wide screen has them; then Leave Private on a private tab;
 Downloads; then the places: New Tab first where the bar has no "+" (the phone bar, on a page,

@@ -202,7 +202,7 @@ final class PageSheetController: UIViewController {
         button.menu = dismissing(menu.replacingChildren(children))
         button.contextMenuInteraction?.updateVisibleMenu { [weak self] visible in
             guard let self else { return visible }
-            return dismissing(visible.replacingChildren(children))
+            return dismissing(Self.updated(visible, root: menu.title, children: children))
         }
         guard let subtitle, button.configuration?.attributedSubtitle.map({ String($0.characters) }) != subtitle else { return }
         button.configuration?.attributedSubtitle = AttributedString(subtitle, attributes: AttributeContainer([
@@ -211,12 +211,44 @@ final class PageSheetController: UIViewController {
         button.accessibilityLabel = [menu.title, subtitle].joined(separator: ", ")
     }
 
+    /// The visible menu with new choices: the root's own, or, when the person went into one of
+    /// its submenus (Listen's Speed), that submenu's new choices, never the root's in its place.
+    static func updated(_ visible: UIMenu, root: String, children: [UIMenuElement]) -> UIMenu {
+        guard visible.title != root,
+              let submenu = children.lazy.compactMap({ $0 as? UIMenu }).first(where: { $0.title == visible.title })
+        else { return visible.replacingChildren(children) }
+        return visible.replacingChildren(submenu.children)
+    }
+
     /// The row menu `identifier` is gone from the shell's state (Listen ended): its open menu
-    /// closes and the sheet is built again, so it never offers dead choices.
-    func retireMenu(identified identifier: String) {
+    /// closes and the row `replacement` from a new model takes its place (Listen to Page), so it
+    /// never offers dead choices and a menu open elsewhere in the sheet (Site Settings) stays.
+    func retireMenu(identified identifier: String, replacement: String) {
         guard isViewLoaded, let button = Self.button(identified: identifier, in: view) else { return }
         button.contextMenuInteraction?.dismissMenu()
-        reload()
+        guard let index = stack.arrangedSubviews.firstIndex(where: { $0 === button || button.isDescendant(of: $0) }) else {
+            return reload()
+        }
+        let model = build()
+        UIView.performWithoutAnimation {
+            stack.arrangedSubviews[index].removeFromSuperview()
+            menuButtons[identifier] = nil
+            if let row = model.rows.first(where: { Self.identifier(of: $0) == replacement }) {
+                stack.insertArrangedSubview(view(for: row), at: index)
+            }
+            view.layoutIfNeeded()
+        }
+        let width = view.bounds.width > 0 ? view.bounds.width : 360
+        preferredContentSize = CGSize(width: 360, height: fittingHeight(width: width))
+    }
+
+    /// A full-width row's accessibility identifier (chips have none of their own).
+    private static func identifier(of row: PageSheetModel.Row) -> String? {
+        switch row {
+        case .action(let action, _): action.accessibilityIdentifier
+        case .menu(let menu): menu.accessibilityIdentifier
+        case .chips: nil
+        }
     }
 
     private static func button(identified identifier: String, in view: UIView) -> UIButton? {

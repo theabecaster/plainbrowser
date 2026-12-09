@@ -50,7 +50,7 @@ final class FeatureSheetTests: XCTestCase {
         // A page, so More is the page sheet; a cold simulator's first page can take a while.
         type(app, server.address("/a") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 30), "page \"Page A\" did not show")
-        pageMenu(app, pick: "more.archivedTabs")
+        app.pickInTabsMenu("menu.archivedTabs")
         let sheet = app.otherElements["archiveSheet"]
         XCTAssertTrue(sheet.waitFor(timeout: 3))
         XCTAssertTrue(sheet.staticTexts["Today"].waitFor(timeout: 3))

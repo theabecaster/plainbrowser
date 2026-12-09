@@ -179,7 +179,6 @@ final class TabCloseTests: XCTestCase {
         app.buttons["more"].tap()
         let leave = app.buttons["more.leavePrivate"]
         XCTAssertTrue(leave.waitFor(timeout: 3), "Leave Private on a private page")
-        XCTAssertFalse(app.buttons["more.newPrivateTab"].exists)
         leave.tap()
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 3) && field.hasKeyboardFocus, "a regular tab's field")
@@ -413,8 +412,8 @@ final class TabCloseTests: XCTestCase {
         app.waitForPage("Page C")
         XCTAssertFalse(tabsMenuHas(app, "menu.reopenClosedTab"), "no tab undo in private")
         app.buttons["more"].tap()
-        XCTAssertTrue(app.buttons["more.newPrivateTab"].waitFor(timeout: 3) || app.buttons["more.leavePrivate"].exists)
-        XCTAssertFalse(app.buttons["more.reopenClosedTab"].exists, "More has no Reopen Closed Tab in private")
+        XCTAssertTrue(app.buttons["more.leavePrivate"].waitFor(timeout: 3), "More has Leave Private in private")
+        XCTAssertFalse(app.buttons["menu.reopenClosedTab"].exists, "More has no Reopen Closed Tab")
     }
 
     // MARK: Lane 10: Close Other Tabs

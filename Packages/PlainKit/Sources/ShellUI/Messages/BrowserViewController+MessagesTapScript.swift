@@ -50,7 +50,9 @@ extension BrowserViewController {
             return (String(run), count, gap, then)
         }
         let arguments = ProcessInfo.processInfo.arguments
-        let link = arguments.firstIndex(of: "-PlainMessagesTapsLink").flatMap { URL(string: arguments[$0 + 1]) }
+        let link = arguments.firstIndex(of: "-PlainMessagesTapsLink").flatMap { index in
+            arguments.indices.contains(index + 1) ? URL(string: arguments[index + 1]) : nil
+        }
         let report = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
         report.isAccessibilityElement = true
         report.accessibilityIdentifier = "debug.messagesTaps"

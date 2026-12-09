@@ -70,6 +70,8 @@ extension BrowserViewController {
         // (principle 1).
         let isPrivate = showsPrivateMode
         endAddressEditing()
+        // The page is what was asked for: Messages over it gives it back.
+        messagesGiveWayToPage()
         let previous = currentTab?.id
         let tab = tabForArrivingContent(private: isPrivate)
         AppLinkCenter.shared.notePrevious(previous, for: tab)

@@ -628,11 +628,12 @@ extension BrowserViewController {
     /// behind the one on screen, or a tab that changes under Messages by itself (one closed):
     /// those never call this. Messages keeps its place: opened again, it is on the same chat,
     /// where it was.
-    func messagesGiveWayToPage() {
-        // A card's zoom is already putting a page on screen.
-        guard messagesUI.zoom == nil else { return }
+    func messagesGiveWayToPage(animated: Bool = true) {
+        // A card's zoom into its tab is already putting a page on screen. (The post viewer's
+        // own zoom is not: the viewer goes with Messages, `hideMessagesSurface`.)
+        guard messagesUI.zoom == nil || isShowingPostViewer else { return }
         if isMessagesSurfaceOpen {
-            hideMessagesSurface(animated: true)
+            hideMessagesSurface(animated: animated)
         } else if isSidePaneShown {
             showPageBesideSidePane()
         }

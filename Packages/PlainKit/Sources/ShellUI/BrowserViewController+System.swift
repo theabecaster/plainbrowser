@@ -23,6 +23,8 @@ extension BrowserViewController {
         if case .open(let url, _) = command, PassportLinkCenter.shared.take(url) { return }
         // A comment's link (`plainbrowser.com/c#<host>/<id>`) opens its thread, not a page.
         if case .open(let url, _) = command, let target = SiteCommentLink.target(of: url), siteCommentsHooks.messages != nil {
+            // Its thread opens over its site's page: Messages over that page goes first.
+            messagesGiveWayToPage(animated: false)
             return openSiteComments(host: target.host, comment: target.comment)
         }
         if case .open(let url, let origin) = command {
@@ -31,8 +33,9 @@ extension BrowserViewController {
         let root = navigationController ?? self
         // Not animated: the app is coming forward, and the gallery checks for a sheet at once.
         if root.presentedViewController != nil { root.dismiss(animated: false) }
-        // New Tab, Search, Show Tabs from outside act on the browser: Messages over it goes.
-        messagesGiveWayToPage()
+        // New Tab, Search, Show Tabs from outside act on the browser: Messages over it goes, at
+        // once, as the sheet above did (the search field or the switcher comes up next).
+        messagesGiveWayToPage(animated: false)
         switch command {
         case .focusSearch, .newTab, .newPrivateTab:
             // The window's fallback on screen is the new tab when it is of that mode

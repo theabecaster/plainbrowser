@@ -458,6 +458,14 @@ extension MessagesEngine {
                 await writeTrustSnapshotIfNeeded(force: true)
                 return
             }
+            // The row names the file from now on. A sweep that ran while the write above waited
+            // may have removed it (the same picture's file had just been left by a group or a
+            // friend, and no row named it yet): written again, so what the row names is there.
+            if shown, (try? Data(contentsOf: path)).map({ Crypto.sha256($0) }) != plainHash {
+                do { try plain.write(to: path, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) } catch {
+                    Self.logFailure("messages.profilePhotoKeep", error)
+                }
+            }
             // In the App Group only once the store says the photo is still wanted (the chat may
             // have been deleted while it came).
             if shown { copyAvatarForExtensions(plain, name: hex) }

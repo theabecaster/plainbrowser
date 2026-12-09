@@ -815,7 +815,7 @@ extension MessagesEngine {
             // here, with the state, the group's photo goes (its row holds the key of the
             // server's copy; the file at the sweep that follows), and its name, the lines that
             // say them, and their records in the account's history log.
-            if chain.kind == .group { try Self.forgetGroupWords(row, server: chain.conversationID, through: nil, queued: true, keys: keys, in: db) }
+            if chain.kind == .group { try Self.forgetGroupWords(row, server: chain.conversationID, through: nil, keys: keys, in: db) }
             Task { await self.sweepAfterLeaving() }
         } else {
             // Added back to a group this account was removed from.

@@ -169,12 +169,12 @@ extension MessagesEngine {
     /// it. Used when this account is out of the group (`saveChain`: a leave on another phone,
     /// a removal), when the chat is deleted or left here or its request declined
     /// (`clearConversation`), and when another phone of the account deleted it (`applyClear`:
-    /// there always up to the deleted `seq`, never beyond, and never this phone's queued words).
+    /// up to the deleted `seq` while the chat stays visible, and all of it when the delete
+    /// leaves the chat deleted here too: a deleted chat keeps no name or photo).
     ///
     /// `through`: nil for all of it; else only the words ordered at or below that `seq` (a
-    /// delete made on another phone clears up to there: a name or a photo given after it
-    /// stands). `queued`: also this phone's own words still in the outbox (not for a delete
-    /// from another phone: what this phone is about to say is newer).
+    /// delete made on another phone that leaves the chat visible clears up to there: a name or
+    /// a photo given after it stands, and so does a change this phone has not sent yet).
     ///
     /// The list:
     /// - the conversation's columns: the photo's word (`photo_seq`, `photo_hash`, `photo_by`,
@@ -198,11 +198,12 @@ extension MessagesEngine {
     /// another phone). A `group_meta` among them can hold a name or a photo's key until it
     /// drains or expires; when it is opened, `applyBody` ignores it for a chat that is deleted
     /// or left, or at or below `cleared_seq`, and keeps nothing.
-    nonisolated static func forgetGroupWords(
-        _ row: Int64, server: ID16, through: UInt64?, queued: Bool, keys: AccountData.Keys?, in db: Database
-    ) throws {
+    /// Returns the lines it removed, as what the history log is to forget (for a caller that
+    /// does the forgetting itself, with the chat's other records).
+    @discardableResult
+    nonisolated static func forgetGroupWords(_ row: Int64, server: ID16, through: UInt64?, keys: AccountData.Keys?, in db: Database) throws -> [ForgetTarget] {
         guard let c = try Row.fetchOne(db, sql: "SELECT kind, photo_seq, title_seq FROM conversation WHERE id = ?", arguments: [row]), (c["kind"] as Int64) == 1
-        else { return }
+        else { return [] }
         let limit = through.map { Int64(clamping: $0) }
         // The lines, and their records.
         let lines = "kind = \(StoredMessageKind.system.rawValue) AND (instr(CAST(card_data AS TEXT), '\"renamed\"') > 0 OR instr(CAST(card_data AS TEXT), '\"photo\"') > 0)"
@@ -228,18 +229,27 @@ extension MessagesEngine {
         if limit == nil || (c["title_seq"] as Int64) <= limit! {
             try db.execute(sql: "UPDATE conversation SET title = NULL, title_seq = 0 WHERE id = ?", arguments: [row])
         }
-        // This phone's own words still in the outbox, and the picture's file written for one.
-        if queued {
-            for r in try Row.fetchAll(db, sql: "SELECT id, content FROM outbox WHERE conversation_id = ? AND kind = ?", arguments: [row, StoredOutboxKind.control.rawValue]) {
-                guard let content = try? JSONDecoder().decode(OutboxContent.self, from: r["content"] as Data),
-                      case .groupMeta(_, let change)? = try? Body.parse(content.body)
-                else { continue }
-                if case .photo(_, let hash, _) = change {
-                    try db.execute(sql: "INSERT OR IGNORE INTO file_removal (name) VALUES (?)", arguments: [avatarFile(hash)])
-                }
-                try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [r["id"] as Int64])
+        // This phone's own words in the outbox, waiting or failed: all of them, or with
+        // `through` those that only say again a word at or below it (a change this phone has
+        // not sent yet is newer than the delete, and stays). And the picture's file written
+        // for a photo among them (the sweep removes it only if no row names it).
+        for r in try Row.fetchAll(db, sql: "SELECT id, content FROM outbox WHERE conversation_id = ? AND kind = ?", arguments: [row, StoredOutboxKind.control.rawValue]) {
+            guard let content = try? JSONDecoder().decode(OutboxContent.self, from: r["content"] as Data),
+                  case .groupMeta(_, let change)? = try? Body.parse(content.body)
+            else { continue }
+            let of: UInt64? = switch change {
+            case .photo(_, _, let of), .noPhoto(let of), .name(_, let of): of
+            case .wantPhoto: 0
             }
+            if let through {
+                guard let of, of <= through else { continue }
+            }
+            if case .photo(_, let hash, _) = change {
+                try db.execute(sql: "INSERT OR IGNORE INTO file_removal (name) VALUES (?)", arguments: [avatarFile(hash)])
+            }
+            try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [r["id"] as Int64])
         }
+        return targets
     }
 
     /// The note of this phone's uploads keeps only those whose change is still in the outbox

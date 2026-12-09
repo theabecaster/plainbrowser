@@ -763,20 +763,40 @@ extension MessagesEngine {
         }
     }
 
-    /// Unsend removes the picture's file with its row: files no attachment row names are deleted.
+    /// The files something still names, in one read (one snapshot of the store): every
+    /// attachment row's file, and the picture of a group photo this phone set whose change is
+    /// still in the outbox (it has no row yet, and stays while its change waits). Nil when the
+    /// store could not be read: nothing is then removed.
+    private func namedAttachmentFiles() async -> Set<String>? {
+        guard let store else { return nil }
+        return try? await store.read { db -> Set<String> in
+            var names = try String.fetchSet(db, sql: "SELECT file_name FROM attachment WHERE file_name IS NOT NULL")
+            for data in try Data.fetchAll(db, sql: "SELECT content FROM outbox WHERE kind = ?", arguments: [StoredOutboxKind.control.rawValue]) {
+                if let content = try? JSONDecoder().decode(OutboxContent.self, from: data), case .groupMeta(_, .photo(_, let hash, _))? = try? Body.parse(content.body) {
+                    names.insert(Self.avatarFile(hash))
+                }
+            }
+            return names
+        }
+    }
+
+    /// Unsend removes the picture's file with its row: files nothing names are deleted. What
+    /// names a file is read in one snapshot, and read again, fresh, right before each file is
+    /// removed: a picture's file is shared by its hash (a friend's photo and a group's can be
+    /// the same file), and between two reads it can pass from one that named it to another.
     func sweepAttachmentFiles() async {
         guard let store, let directory = attachmentsFolder() else { return }
         // The files of rows that went (S12.5), at once: unsent words and pictures never wait.
-        if let gone = try? await store.read({ db in
-            try String.fetchAll(db, sql: "SELECT name FROM file_removal WHERE name NOT IN (SELECT file_name FROM attachment WHERE file_name IS NOT NULL)")
-        }), !gone.isEmpty {
+        if let marked = try? await store.read({ db in try String.fetchAll(db, sql: "SELECT name FROM file_removal") }), !marked.isEmpty {
             // A record goes only once its file is gone and no send's copy can still write it: a
             // delete or Undo Send during a send's copy keeps it until the copy ends, so a crash
             // between the copy and its own cleanup still finds the file at the next start; an
             // unlink that failed is tried again (security round 3, 2026-12-07).
             let copying = !copyingMessages.isEmpty || copiesStarting > 0
             var done: [String] = []
-            for name in gone where !name.contains("..") {
+            for name in marked where !name.contains("..") {
+                // Named again (or still): the file stays, and its mark waits.
+                guard let named = await namedAttachmentFiles(), !named.contains(name) else { continue }
                 // Gone means removed now or not there (ENOENT); any other failure keeps the record.
                 var removed = false
                 do {
@@ -795,19 +815,7 @@ extension MessagesEngine {
                 }
             }
         }
-        guard var names = try? await store.read({ db in try String.fetchSet(db, sql: "SELECT file_name FROM attachment WHERE file_name IS NOT NULL") })
-        else { return }
-        // A group photo this phone set, still in the outbox: its picture's file has no row
-        // yet, and stays while its change waits (offline for more than a minute, say). Any
-        // other `avatar-…` file no row names goes below, like every unnamed file.
-        let queued = (try? await store.read { db -> [String] in
-            try Data.fetchAll(db, sql: "SELECT content FROM outbox WHERE kind = ?", arguments: [StoredOutboxKind.control.rawValue]).compactMap { data in
-                guard let content = try? JSONDecoder().decode(OutboxContent.self, from: data), case .groupMeta(_, .photo(_, let hash, _))? = try? Body.parse(content.body)
-                else { return nil }
-                return Self.avatarFile(hash)
-            }
-        }) ?? []
-        names.formUnion(queued)
+        guard let names = await namedAttachmentFiles() else { return }
         let fm = FileManager.default
         // Names are relative to `Attachments/` ("Outgoing/<name>" for a file on its way up).
         let files = ((try? fm.contentsOfDirectory(atPath: directory.path)) ?? []).filter { $0 != "Outgoing" }
@@ -818,7 +826,10 @@ extension MessagesEngine {
             guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else { continue }
             // A file just written may not have its row yet (an upload or download in progress).
             let written = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
-            if Date().timeIntervalSince(written) > 60 { try? fm.removeItem(at: url) }
+            guard Date().timeIntervalSince(written) > 60 else { continue }
+            // Still nothing names it, now.
+            guard let named = await namedAttachmentFiles(), !named.contains(file) else { continue }
+            try? fm.removeItem(at: url)
         }
     }
 
@@ -934,12 +945,20 @@ extension MessagesEngine {
         // The group's name and photo given up to there go, whether or not the chat itself
         // stays (a newer message, or something unsent here, keeps the chat; a name or photo
         // given after the delete stands).
-        try forgetGroupWords(id, server: server, through: through, queued: false, keys: nil, in: db)
+        try forgetGroupWords(id, server: server, through: through, keys: nil, in: db)
         try db.execute(sql: "DELETE FROM message WHERE conversation_id = ? AND seq IS NOT NULL AND seq <= ?", arguments: [id, Int64(through)])
         try clearKeyNotices(id, through: Int64(through), in: db)
         if UInt64(row["last_seq"] as Int64) <= through { try hideCleared(id, in: db) }
+        // The delete left the chat deleted here too: a deleted chat keeps no name or photo,
+        // whatever their order (one given after the delete would stay with no screen to
+        // remove it from), as when it is deleted on this phone. Their lines' records leave
+        // the history log with the rest.
+        var words: [ForgetTarget] = []
+        if try db.int("SELECT state FROM conversation WHERE id = ?", [id]) == StoredConversationState.deleted.rawValue {
+            words = try forgetGroupWords(id, server: server, through: nil, keys: nil, in: db)
+        }
         try recountUnread(id, in: db)
-        return forget
+        return forget + words
     }
 
     /// The name lines (or, with `photo`, the photo lines) nearest a `seq` on each side, with the
@@ -998,7 +1017,7 @@ extension MessagesEngine {
         // A group's name and photo, and all they leave (`forgetGroupWords`: the caller forgets
         // the chat's records in the history log itself, with every message's).
         if let server = (try String.fetchOne(db, sql: "SELECT server_id FROM conversation WHERE id = ?", arguments: [id])).flatMap(ID16.init(uuidString:)) {
-            try forgetGroupWords(id, server: server, through: nil, queued: true, keys: nil, in: db)
+            try forgetGroupWords(id, server: server, through: nil, keys: nil, in: db)
         }
         try db.execute(sql: "DELETE FROM message WHERE conversation_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM outbox WHERE conversation_id = ?", arguments: [id])

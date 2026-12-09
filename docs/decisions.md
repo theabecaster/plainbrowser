@@ -13429,3 +13429,22 @@ into links (feature-gap audit, section 3, row 9).
 - **Cost:** WebKit runs detection in the web content process after the page loads, off Plain's
   main thread; the setting adds no work to Plain's own code. The lead's simulator A/B measures
   page loads. The link preview's web view sets no detectors (nothing in a preview is tapped).
+
+## The image menu (2026-12-09, web-content-fixes)
+
+Owner: add Share, Open Image in New Tab, and Copy Subject / Look Up where a public API allows them,
+under docs/ui-reference.md's menu rules (feature-gap audit, section 3, row 10).
+
+- **A picture that is no link gets WebKit's own picture menu**: Share, Save to Photos, Copy, Copy
+  Subject and Look Up. That is the menu Safari shows. Plain can't change it: WebKit asks the app's
+  `WKUIDelegate` for a menu only for links (`WKContextMenuElementInfo` carries a link address and
+  nothing else); a lone picture never reaches Plain (checked in the iOS 27.2 simulator: the
+  delegate is not called). Changing that menu needs WebKit's private delegate, which Plain does
+  not use. So **Open Image in New Tab is not offered**: no public API reaches that menu.
+- **A linked picture keeps Plain's menu**: the link's items first (Open, Copy Link, Share,
+  Download File), then Save Image and Copy Image. Where the device found something in the picture,
+  WebKit's own Copy Subject and Look Up join as the last section, taken from the menu WebKit
+  would have shown (`LinkMenu.imageIntelligence`), with Apple's titles and run by WebKit: Plain
+  runs no analysis. WebKit leaves Look Up untitled when it found nothing (the simulator does), so
+  only titled, visible ones count. No second Share (the link's Share is the one people expect),
+  and no Open Image in New Tab: the linked picture's menu already has eight items.

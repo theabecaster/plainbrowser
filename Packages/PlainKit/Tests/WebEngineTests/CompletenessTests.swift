@@ -206,6 +206,29 @@ struct CompletenessTests {
         #expect(pasteboard.data(forPasteboardType: UTType.png.identifier) == M4Pages.png)
     }
 
+    /// A linked picture's menu takes WebKit's Copy Subject and Look Up, in that order, as its last
+    /// section, only when WebKit titled and shows them (with nothing found, Look Up comes untitled).
+    @Test func linkedPictureTakesWebKitsCopySubjectAndLookUp() {
+        let element = LinkElement(linkURL: URL(string: "https://example.com/a")!, imageURL: URL(string: "https://example.com/p.png")!)
+        let menu = LinkMenu(element: element, sections: [[.copyLink], [.copyImage]])
+        func action(_ id: String, _ title: String, hidden: Bool = false) -> UIAction {
+            UIAction(title: title, identifier: UIAction.Identifier(id), attributes: hidden ? .hidden : []) { _ in }
+        }
+        let found: [UIMenuElement] = [
+            action("WKElementActionTypeOpen", "Open"),
+            UIMenu(options: .displayInline, children: [
+                action("WKElementActionTypeRevealImage", "Look Up"), action("WKElementActionTypeCopyCroppedImage", "Copy Subject"),
+            ]),
+        ]
+        let titles = { (menu: UIMenu) in menu.children.map { ($0 as? UIMenu)?.children.map(\.title) ?? [] } }
+        #expect(titles(menu.menu(suggested: found) { _ in }) == [["Copy Link"], ["Copy Image"], ["Copy Subject", "Look Up"]])
+        let nothing: [UIMenuElement] = [action("WKElementActionTypeRevealImage", ""), action("WKElementActionTypeCopyCroppedImage", "Copy Subject", hidden: true)]
+        #expect(titles(menu.menu(suggested: nothing) { _ in }) == [["Copy Link"], ["Copy Image"]])
+        // A plain link never takes them.
+        let link = LinkMenu(element: LinkElement(linkURL: element.linkURL, imageURL: nil), sections: [[.copyLink]])
+        #expect(titles(link.menu(suggested: found) { _ in }) == [["Copy Link"]])
+    }
+
     @Test func previewLoadsTheLinkInItsOwnWebView() async throws {
         let rules = RecordingRules()
         let harness = try await Harness(contentRules: rules, route: M4Pages.route)

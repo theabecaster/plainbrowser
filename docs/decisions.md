@@ -14530,3 +14530,22 @@ receives the way the app does (`docs/messages-api.md` §6, client rules), in `st
   it loops), `replaced`, `revoked`, the fallback poll's pace, the heartbeat. `TestE2E` passed
   against a local server (`server/scripts/with-local-server.sh`) with the three friends on the
   stream.
+
+## Sign-up caps for the App Store launch: 500 a day, 5,000 in total (2026-12-09, signup-caps)
+
+Owner decision, 2026-12-09. Two numbers rise for launch.
+
+- **Per day:** the service-wide accounts with a handle a day go from 50 to 500 (`limCreatedAll` in
+  `server/internal/auth/limits.go`). `accounts_day` on `/readyz` follows it (80 % = 400). No other
+  code reads the number.
+- **In total:** `max_accounts` goes from 200 to 5,000. It is a database setting (`settings`
+  row, schema default 200 in migration 0002), not code, so this branch does not change it: the lead
+  runs `UPDATE settings SET max_accounts = 5000` on production. `accounts_cap` (90 %) follows it.
+- **Unchanged:** 5 accounts a day per address; the mail budget of 90 sign-in emails a day
+  (`PLAIN_MAIL_DAILY_BUDGET`, Resend's free tier). Email sign-ups stay bounded by those 90 emails a
+  day; passkey and Apple sign-ups are not.
+- **Budgets sized for 200 that may need to rise (not changed here):** the 8 GiB server history cap
+  is 1.6 MiB an account at 5,000 (worst case 64 MiB each); the Postgres volume
+  (`PLAIN_DB_VOLUME_BYTES`, `disk` at 85 %); report storage worst case 10 x 2 MiB x 5,000 = 100 GiB
+  a day (was 4 GiB), which the `disk` check and bans cover. The 50 GiB attachment budget is about
+  10 MiB an account and holds.

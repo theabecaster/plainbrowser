@@ -151,7 +151,7 @@ func TestAccountsCapAlert(t *testing.T) {
 	}
 }
 
-// N19: the service's 50 accounts a day count only accounts that get a
+// N19: the service's 500 accounts a day count only accounts that get a
 // handle, so sign-ups that stop at the handle step never close sign-up;
 // "accounts_day" shows at 80 %; past the limit a new account is refused
 // with signups_paused, and an account already made can still finish.
@@ -161,7 +161,7 @@ func TestDailyAccountsCountHandles(t *testing.T) {
 	e.limitsOn()
 	ctx := context.Background()
 	day := e.clock.Now().UTC().Truncate(24 * time.Hour)
-	e.exec(`INSERT INTO rate_limits (bucket, key, window_start, window_end, n) VALUES ('accounts_all', 'service', $1, $2, 38)`, day, day.Add(24*time.Hour))
+	e.exec(`INSERT INTO rate_limits (bucket, key, window_start, window_end, n) VALUES ('accounts_all', 'service', $1, $2, 398)`, day, day.Add(24*time.Hour))
 	var pending []string
 	for i := 0; i < 15; i++ {
 		pending = append(pending, e.emailSignIn(fmt.Sprintf("p%d@example.com", i), 201))
@@ -177,6 +177,7 @@ func TestDailyAccountsCountHandles(t *testing.T) {
 	if !slices.Contains(e.app.Health.Codes(), "accounts_day") {
 		t.Fatalf("no accounts_day at 80 %%: %v", e.app.Health.Codes())
 	}
+	e.exec(`UPDATE rate_limits SET n = 490 WHERE bucket = 'accounts_all' AND key = 'service'`)
 	for i := 2; i < 12; i++ {
 		e.setHandle(pending[i], fmt.Sprintf("person%d", i))
 	}

@@ -443,7 +443,7 @@ are the numbers and the policy they use.
 | Refused to mint or redeem | An inviter with `invite_hold`, a banned inviter |
 | Attempt limit | 5 failed codes an hour per Apple subject in sign-up, 20 an hour per source address; after 500 failures in a UTC day every redeem attempt is delayed 2 seconds until that day ends. The wire's invite preview counts as an attempt (wire §11) |
 | Linkage | Each account records its inviter (`invited_by`) |
-| Cap | `max_accounts`, default 200. Auth's one-row counter enforces it under lock |
+| Cap | `max_accounts`, default 200 (production 5,000 from 2026-12-09). Auth's one-row counter enforces it under lock |
 | Away | 7.4 |
 | Lifting | Lifted 2026-12-05 by the owner (migration `0012`, every environment). Turning it back on: `UPDATE settings SET invite_gate = true` |
 
@@ -519,7 +519,7 @@ first public build (section 14).
 |---|---|
 | Rate limits | 4.1 |
 | Report | 1 to 10 chosen, at most 50 items, 64 KiB an item, 2 MiB a request, 1 to 5 reported accounts, note 280 scalars |
-| Report storage, estimate | 10 a day × 2 MiB × `max_accounts` 200 = 4 GiB a day, more if accounts are deleted and replaced the same day. The database disk check (operations 9.2) fires long before the volume fills, and the owner bans the flooding accounts |
+| Report storage, estimate | 10 a day × 2 MiB × `max_accounts` 5,000 = 100 GiB a day (4 GiB at the old 200), more if accounts are deleted and replaced the same day. The database disk check (operations 9.2) fires long before the volume fills, and the owner bans the flooding accounts |
 | Owner push | 1 per 10 minutes; 1 "Report waiting" per report at 20 hours |
 | Retention | Section 9 |
 | Invites | Section 8 |

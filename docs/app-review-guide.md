@@ -194,7 +194,7 @@ How it works:
 `server-prod` 4984374b with the four `PLAIN_REVIEW_*` variables; `./plain-server review status`
 shows `@plain.review` and `@plain.team`, friends, **both with keys published**; the bot's
 LaunchAgent on test Mac 2 is running and answered the reviewer account on 2026-12-08. Sign-ups
-are open (invite gate off, 7 of 200 accounts), the away switch is off, comments are on, and
+are open (invite gate off, 7 of 200 accounts on that date; the cap is 5,000 from 2026-12-09), the away switch is off, comments are on, and
 plainbrowser.com's thread has Plain Team's comments. **Left for the lead:** the reviewer account
 already has a key from that test, so run the reset and `review setup` of step 5 last, after the
 1.0 build is attached and nobody will sign in to it again; then step 6. Also add the owner as

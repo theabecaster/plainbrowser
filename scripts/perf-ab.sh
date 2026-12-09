@@ -242,7 +242,7 @@ base_sha=$(git rev-parse --verify "$base_ref^{commit}") || exit 2
 cand_sha=$(git rev-parse --verify "$cand_ref^{commit}") || exit 2
 rounds=${rounds:-$(jq -r .simAb.rounds $BUDGETS)}
 max_rounds=${max_rounds:-$(jq -r .simAb.maxRounds $BUDGETS)}
-[[ $rounds == <-> && $max_rounds == <-> ]] && (( rounds >= 2 )) || { print -u2 "--rounds must be 2 or more"; exit 2; }
+[[ $rounds == <-> && $max_rounds == <-> ]] && (( rounds >= 2 )) || { print -u2 -- "--rounds must be 2 or more"; exit 2; }
 (( max_rounds >= rounds )) || max_rounds=$rounds
 
 # What the diff can move. App code (simAb.appCode) is what goes into the measured app; a diff
@@ -307,7 +307,7 @@ if [[ $host == auto ]]; then
   host=$best
 fi
 # host: the test Mac's alias (what reports and the log say); ssh_host: what ssh and the queue get.
-resolved=$(build_host $host) || { print -u2 "--host must be a test Mac or auto (never this Mac or the device)"; exit 2; }
+resolved=$(build_host $host) || { print -u2 -- "--host must be a test Mac or auto (never this Mac or the device)"; exit 2; }
 host=${resolved%% *} ssh_host=${resolved#* }
 lane=$(remote_lane)
 stamp=$(date +%Y%m%d-%H%M%S)-$$

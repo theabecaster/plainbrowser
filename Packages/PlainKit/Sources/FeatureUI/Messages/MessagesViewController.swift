@@ -55,6 +55,9 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     /// Check Code on a key change row: the Passport's scanner, whose match accepts the new key
     /// as verified. Nil: the row offers Accept only.
     public var onCheckCode: ((ChatPerson) -> Void)?
+    /// The window's places, for Plain Team's cards (docs/research/team-friend-design.md §6): what
+    /// a card shows and where its Open goes. Set by the shell; the conversation reads it here.
+    public weak var helpPlaces: (any HelpPlaceOpening)?
 
     private let model: any MessagesUIModel
     private let style: Style

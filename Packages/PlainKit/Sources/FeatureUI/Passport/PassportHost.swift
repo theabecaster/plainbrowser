@@ -103,6 +103,20 @@ public final class PassportHost {
     private var emailDraft: PassportFlow.EmailDraft?
 
     public var isInstalled: Bool { service != nil }
+
+    /// Runs once the Passport's sheet is up and settled (at once when it already shows): where a
+    /// Plain Team card's mark goes out (`PassportCoordinator.placeMark`).
+    public func whenShown(_ action: @escaping () -> Void) {
+        if presented?.presentingViewController != nil, presented?.isBeingPresented == false { return action() }
+        afterShown = action
+    }
+
+    private var afterShown: (() -> Void)?
+
+    private func takeAfterShown() -> (() -> Void)? {
+        defer { afterShown = nil }
+        return afterShown
+    }
     /// The account the Passport shows, for Settings' first row: the same one, so the row and the
     /// Passport never disagree. Nil until installed.
     public var installedService: (any PassportService)? { service }
@@ -218,8 +232,9 @@ public final class PassportHost {
         host.modalPresentationStyle = .formSheet
         host.view.accessibilityIdentifier = "passportSheet"
         presented = host
-        top.present(host, animated: true) {
+        top.present(host, animated: true) { [weak self] in
             Signposts.signposter.endInterval(Signposts.passportOpen, interval)
+            self?.takeAfterShown()?()
         }
     }
 
@@ -295,6 +310,16 @@ public final class PassportHost {
     /// account key, installed but not shown, for the Messages list's Start Fresh to open.
     public static let debugArgument = "-PlainPassport"
     public static let listDebugScenario = "setup-list"
+    /// `-PlainPassport installed`: signed in and ready, nothing shown.
+    public static let installedDebugScenario = "installed"
+
+    /// Blocked, Read Receipts and Notifications as made-up rows (their sheets are empty).
+    static var debugEntries: [PassportEntry] {
+        [("messages.blocked", "Blocked", Glyph.block.rawValue, "None"), ("messages.readReceipts", "Read Receipts", "checkmark.message", "On"),
+         ("messages.notifications", "Notifications", "bell", "On")].map { id, title, image, value in
+            PassportEntry(id: id, title: title, systemImage: image, value: { value }, makeViewController: { UIViewController() })
+        }
+    }
 
     public static var debugScenario: String? {
         let arguments = ProcessInfo.processInfo.arguments
@@ -351,6 +376,12 @@ public final class PassportHost {
         }
         // The Messages list opens it (its Start Fresh).
         if name == Self.listDebugScenario { return }
+        // Installed, signed in, not shown: a Plain Team card opens it (the help places' UI tests),
+        // with the safety lane's rows as the engine's Passport has them.
+        if name == Self.installedDebugScenario {
+            entries = { Self.debugEntries }
+            return
+        }
         guard let coordinator = present() else { return }
         // The request menu's items, as the engine's Passport has them (they open nothing here).
         coordinator.onReportRequest = { _ in }

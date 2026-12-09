@@ -46,7 +46,6 @@ final class MentionsTests: XCTestCase {
         pause(1)
         shot("mention-sent")
         // A tap on the name opens the person with no request: Noor is a friend, so her chat.
-        app.keyboards.firstMatch.exists ? app.swipeDown() : ()
         let frame = sent.frame
         sent.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.width - 140, dy: frame.height / 2)).tap()
         XCTAssertTrue(bubble("See you at the market", in: app).waitFor(timeout: 5), "the tap opens Noor's chat")

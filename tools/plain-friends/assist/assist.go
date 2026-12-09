@@ -1,0 +1,138 @@
+// Package assist is layer 2 of Plain Team (docs/research/team-friend-design.md
+// §4.5, §18): one call to a cheap cloud model per question, grounded in the
+// three help articles the bot's own search found, with structured output and
+// output checks in code. The bot core calls Service.Handle; the eval harness
+// (cmd/plain-team-eval) calls the same Answer function, so a provider switch
+// is judged by the same numbers.
+//
+// Nothing in this package is secret except the provider key, which is read
+// from the environment and never logged, stored or sent anywhere but the
+// provider's own endpoint.
+package assist
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// Reply kinds, the eval's kinds (§18; the eval's passOn is KindReport).
+const (
+	KindAnswer    = "answer"
+	KindClarify   = "clarify"
+	KindUnknown   = "unknown"
+	KindOffTopic  = "offTopic"
+	KindSafety    = "safety"
+	KindReport    = "report"
+	KindIdentity  = "identity"
+	KindSmallTalk = "smalltalk"
+)
+
+// Kinds lists every kind the model may return, in schema order.
+var Kinds = []string{KindAnswer, KindClarify, KindUnknown, KindOffTopic, KindSafety, KindReport, KindIdentity, KindSmallTalk}
+
+// OfferReport asks the app to show the Send to Abe card under the answer.
+const OfferReport = "report"
+
+// noneValue stands for "no place" and "no offer" in the schema's enums, so
+// every member is required and no provider has to support nullable enums.
+const noneValue = "none"
+
+// Fixed limits from the design (§4.5). They are not configuration: changing
+// one changes what the eval measured.
+const (
+	MaxOutputTokens  = 400                     // max_tokens on every call
+	CallDeadline     = 4500 * time.Millisecond // whole answer, retry included
+	RetryMinimumLeft = 2 * time.Second         // retry a 429/5xx only with this much left
+	MaxQuestionChars = 500                     // team_q text limit (§18)
+	MaxReplyChars    = 350                     // longer replies are refused
+	MaxThreadTurns   = 6                       // AI thread: turns kept
+	MaxThreadTokens  = 2000                    // AI thread: estimated tokens kept
+	ThreadLifetime   = 24 * time.Hour          // AI thread rows are deleted after this
+	TopArticles      = 3                       // articles sent per question
+)
+
+// Turn is one message of the person's AI thread. Role is "user" or
+// "assistant"; the last turn of a Request is the question being answered.
+type Turn struct {
+	Role string
+	Text string
+}
+
+// Article is one help article as the model sees it.
+type Article struct {
+	ID     string
+	Title  string
+	Place  string // catalog id, or "" for none
+	Kind   string
+	Answer string // the article's short answer, in the request's language
+	Body   string // the whole article, in the request's language
+}
+
+// Request is everything one answer is made from (§18).
+type Request struct {
+	Turns    []Turn
+	Articles []Article
+	Places   []string // the places the reply may name: the articles' places
+	Lang     string   // "en", "es"
+}
+
+// Usage is what the provider billed for one answer, retry included.
+type Usage struct {
+	In           int // input tokens, cached and cache-write ones included
+	CachedIn     int // input tokens read from the provider's cache
+	CacheWriteIn int // input tokens written to the provider's cache
+	Out          int // output tokens, reasoning included
+}
+
+// Reply is the model's structured answer (§18). Place and Offer are "" when
+// the model chose none.
+type Reply struct {
+	Kind  string
+	Text  string
+	Place string
+	Offer string
+	Usage Usage
+}
+
+// Answerer is one provider and model. Answer makes one structured call under
+// the context's deadline, with at most one retry (see call.go).
+type Answerer interface {
+	Answer(ctx context.Context, req Request) (Reply, error)
+	Provider() string
+	Model() string
+}
+
+// ErrRefused means the provider declined (a refusal stop reason or a safety
+// block). The bot sends nothing; the app shows layer 1.
+var ErrRefused = errors.New("assist: provider refused")
+
+// ErrMalformed means the provider answered with something that is not the
+// schema's JSON. The bot sends nothing.
+var ErrMalformed = errors.New("assist: malformed reply")
+
+// StatusError is a provider HTTP error. Usage is unknown for these.
+type StatusError struct {
+	Provider string
+	Status   int
+	Body     string // first bytes of the provider's error body, for logs; never holds the key
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("assist: %s answered HTTP %d: %s", e.Provider, e.Status, e.Body)
+}
+
+// retryable reports whether one retry may help: rate limited or a server error.
+func (e *StatusError) retryable() bool {
+	return e.Status == 429 || e.Status >= 500
+}
+
+// RefusalError carries the usage of a refused call, so the spend still settles.
+type RefusalError struct {
+	Usage  Usage
+	Reason string
+}
+
+func (e *RefusalError) Error() string { return "assist: provider refused: " + e.Reason }
+func (e *RefusalError) Unwrap() error { return ErrRefused }

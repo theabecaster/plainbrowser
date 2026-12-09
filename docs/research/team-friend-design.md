@@ -331,7 +331,9 @@ eyes hurt") so it does not fire on them.
 
 ### 4.4 Provider comparison
 
-Prices from each provider's own pages, fetched 2026-12-09 (URLs in §16). Latency is third-party
+Prices from each provider's own pages, fetched 2026-12-09 (URLs in §16). The three layer 2
+candidates were checked again at build time, the same day, by the `team-friend-assist` lane
+(rows marked "verified at build"; sources in §16, "Build-time checks"). Latency is third-party
 (Artificial Analysis) unless measured; no provider key was available. "Warm" assumes 15K tokens
 of help cached plus 1K fresh and 150 out per answer; "cold" misses the cache every time;
 "retrieval" sends only the three articles, the instructions and a short thread (about 4K tokens,
@@ -340,9 +342,10 @@ no cache needed), which is the recommended way.
 | Model | $/M in · cached · out | Trains on API data | Retention | EU | Schema output | Latency | $/10K answers: warm · cold · retrieval (~4K in) |
 |---|---|---|---|---|---|---|---|
 | **Apple on-device (AFM 3)** | $0 | Never leaves | None | n/a | `@Generable` | **Measured (Mac): 1.05 s first words** | $0 — **fails the bar** |
-| OpenAI `gpt-6-luna` | 0.10 · 0.01 · 0.50 | No | Abuse logs up to 30 days; zero retention via sales | EU endpoint via sales, +10 % | Strict, enum | 1.4 s first token, 110 tok/s | $3.30 · $17.50 · $4.75 |
-| Anthropic `claude-haiku-5-5` | 0.10 · 0.01 · 0.50 | No | Docs: not kept by default; privacy center: deleted within 30 days (conflict) | No EU inference | Yes, enum | 257 tok/s; first token 6.5 s *with thinking on* (off: unmeasured) | $3.30 · $17.50 · $4.75 |
-| Google `gemini-2.5-flash-lite` (paid tier only) | 0.10 · 0.01 · 0.40 | Paid: no. **Free tier: yes, with human review** | 55 days abuse logs | Paid tier may serve EEA | Subset, enum | 0.4 s, 319 tok/s | $3.10 · $16.60 · $4.60 |
+| OpenAI `gpt-6-luna` (verified at build) | 0.10 · 0.01 · 0.50 (cache write 0.125) | No | Abuse logs up to 30 days; zero retention only with OpenAI's approval; Responses `store` defaults to true (30 days), the bot sends `store: false` | EU endpoint via sales, +10 % | Strict json_schema, enum; reasoning model, effort `none` is its lowest | 1.4 s first token, 110 tok/s | $3.30 · $17.50 · $4.75 |
+| Anthropic `claude-haiku-5-5` (verified at build) | 0.10 · 0.01 · 0.50 (5-min cache write 0.125), prompts ≤ 100K | No ("never used for model training without your express permission") | Still conflicting: docs say not kept by default; privacy center says deleted within 30 days; flagged content up to 2 years | No EU inference | `output_config.format` json_schema, enum (case not guaranteed: the bot folds it); no `temperature` (non-default values are a 400) | 257 tok/s; first token 6.5 s *with thinking on* (off: unmeasured) | $3.30 · $17.50 · $4.75 |
+| Google `gemini-3.1-flash-lite` (paid tier only; verified at build) | 0.25 · 0.025 · 1.50 (thinking included) | Paid: no. **Free tier: yes, with human review** | 55 days abuse logs; zero retention only on Vertex AI | Paid tier may serve EEA | `responseJsonSchema`, enum; thinking cannot be turned off (`thinkingLevel: minimal`) | UNMEASURED | $8.50 · $42.25 · $12.25 |
+| Google `gemini-2.5-flash-lite` (paid tier only) | 0.10 · 0.01 · 0.40 | Paid: no. **Free tier: yes, with human review** | 55 days abuse logs | Paid tier may serve EEA | Subset, enum | 0.4 s, 319 tok/s | $3.10 · $16.60 · $4.60. **Build check: open only to projects that already used 2.5 models; a new project gets 3.1 Flash-Lite (row above)** |
 | Groq `openai/gpt-oss-20b` | 0.17 · 0.09 · 0.36 | No | None by default | UNVERIFIED | Strict | ~1,000 tok/s (Groq's claim) | $16.70 · $27.70 · $7.35 |
 | Mistral `ministral-3-8b` | 0.15 · ~90 % off · 0.15 | **Free mode may train; opt-out needed** | UNVERIFIED | EU endpoint | Strict | UNMEASURED | ~$4 · $24 · $6.20 |
 | DeepSeek `deepseek-flash` | 0.30 · 0.006 · 1.20 | **Yes (its policy)**; data in China | While the account exists | No | No schema mode | UNMEASURED | out on data terms |
@@ -369,8 +372,10 @@ seconds.
 1. OpenAI `gpt-6-luna`: fast first token, strict enum, no training, 30-day abuse logs.
 2. Claude Haiku 5.5: same price, no training; first-token time with thinking off unmeasured;
    retention pages conflict.
-3. Gemini 2.5 Flash-Lite, paid tier: fastest, but 55-day logs, and the free tier must never be
-   used.
+3. Gemini 3.1 Flash-Lite, paid tier: 2.5 Flash-Lite is closed to new projects (build check),
+   so Gemini's real price is $0.25 / $1.50, about 2.6 times the other two; 55-day logs, thinking
+   that cannot be turned off, and the free tier must never be used. Google now calls
+   `generateContent` a legacy API (still supported).
 The fallback is whichever of the first two passes second.
 
 ### 4.5 Layer 2 design (after v1)
@@ -421,17 +426,49 @@ The fallback is whichever of the first two passes second.
 - **Interface:** one function, `answer(turns, articles, places) → {kind, text, place}`; provider
   and model are host variables; the eval harness calls the same function, so a switch is judged
   by the same numbers.
-- **The key, made by the owner himself:**
-  - OpenAI: platform.openai.com → his organization → Projects → New project "Plain Team" → API
-    keys → Create (restricted) → the project's Limits → monthly budget $10. OpenAI documents
-    project budgets that stop requests, but users report some acting only as alerts: the lead
-    checks it with a test before layer 2 goes live, and the bot's own reservation is the wall
-    that is known to hold.
-  - Anthropic: platform.claude.com → Settings → Workspaces → New workspace "Plain Team" → Limits
-    → spend limit $10 → API keys → Create key in that workspace.
+- **The key, made by the owner himself:** see §4.6.
 
-  The lead sets it once on the bot's service (`railway variables set --service plain-team
-  PLAIN_TEAM_AI_KEY` from stdin, `--skip-deploys`). Never in the repository, a chat or a log.
+### 4.6 Keys the owner creates (for the lead)
+
+Verified on each provider's own pages on 2026-12-09 (§16, "Build-time checks"). Ask for the
+**OpenAI key first** (provisional rank 1, and its spend limit is a documented hard stop), then the
+**Anthropic key** (same price; the eval picks between them). Gemini only if both fail the eval:
+its new-project price is about 2.6 times theirs.
+
+| Provider | Where the owner creates the key | Spend limit at $10 a month | Notes |
+|---|---|---|---|
+| OpenAI | platform.openai.com → his organization → Projects → new project "Plain Team" → API keys (platform.openai.com/api-keys) → Create, as a **service account** key for that project | Project settings → Limits → Edit spend limit → $10, **Enforce a hard limit** (requests then get a 429 `project_spend_limit_exceeded`; OpenAI says enforcement is not instant, so it can run slightly over). A key can also carry its own hard limit on the API keys page | API data is not trained on; abuse logs up to 30 days |
+| Anthropic | platform.claude.com → Settings → Workspaces → new workspace "Plain Team" → API keys (platform.claude.com/keys/api-keys) → Create key, scope: that workspace (a **service account** key is the current kind; workspace keys are legacy) | platform.claude.com/spending/spend-limits → Workspace limits → "Plain Team" → Monthly spend limit $10 (a hard stop: requests get a 400 "You have reached your specified workspace API usage limits") | Retention pages still disagree (§10.7) |
+| Gemini (only if needed) | aistudio.google.com/apikey, on a Google Cloud project **with billing on** (paid tier; the free tier trains on prompts) | aistudio.google.com/spend → Monthly spend cap $10 (Google calls it experimental; it can overshoot for about 10 minutes) | New keys are "auth keys" since 2026-05-28 |
+
+On the bot host (`plain-team` service), set from stdin, never in the repository, a chat or a
+log (`railway variables set --service plain-team <NAME> --skip-deploys`):
+
+| Variable | Value |
+|---|---|
+| `PLAIN_TEAM_AI_PROVIDER` | `openai`, `anthropic` or `gemini` (unset: layer 2 off) |
+| `PLAIN_TEAM_AI_MODEL` | optional; default `gpt-6-luna`, `claude-haiku-5-5`, `gemini-3.1-flash-lite` |
+| `PLAIN_TEAM_AI_KEY` | the key (secret) |
+| `PLAIN_TEAM_AI` | `off` stops every provider call at once (the kill switch) |
+| `PLAIN_TEAM_AI_DAILY_USD`, `PLAIN_TEAM_AI_MONTHLY_USD` | optional; defaults 0.50 and 10 (the bot's own wall, under the provider's) |
+| `PLAIN_TEAM_HELP_DIR` | the folder of `help-<build>.json`, one per shipped build |
+
+For the eval on a lead machine (never on the bot host): `PLAIN_TEAM_EVAL_OPENAI_KEY`,
+`PLAIN_TEAM_EVAL_ANTHROPIC_KEY`, `PLAIN_TEAM_EVAL_GEMINI_KEY` (optional
+`PLAIN_TEAM_EVAL_<PROVIDER>_MODEL`), then `cd tools/plain-friends && go run
+./cmd/plain-team-eval -out ~/plainbrowser/build/<lane>-proof/eval`. The same key may serve both
+uses; a separate eval key keeps eval spend out of the bot's $10.
+
+**Build notes (lane `team-friend-assist`).** Package `tools/plain-friends/assist`. Sampling:
+neither `gpt-6-luna` (OpenAI's guide says to leave `temperature` out for its current models) nor
+Haiku 5.5 (non-default sampling values are a 400) takes a temperature, so their answers are not
+guaranteed identical run to run; reasoning is off or lowest (OpenAI effort `none`; Anthropic
+thinking disabled at effort `low`; Gemini `thinkingLevel: minimal`, temperature 0), and the schema
+and fixed instructions carry the consistency. The Go SDK for Anthropic is
+`github.com/anthropics/anthropic-sdk-go/v2` with no credential read from the host's environment;
+OpenAI (Responses API) and Gemini (`generateContent`, key in the `x-goog-api-key` header) are plain
+HTTPS. Retrieval for a follow-up keeps the earlier question's best article in the third slot.
+The bot also matches the bundle's `danger` phrases as a second net, without calling the provider.
 
 ## 5. The help: a user-facing source, right for each version
 
@@ -1237,6 +1274,37 @@ code, built as its own binary (`plain-team`).
 - Mistral: docs.mistral.ai/inference/pricing, legal.mistral.ai/terms/commercial-terms-of-service, docs.mistral.ai/inference/regional-inference
 - DeepSeek: api-docs.deepseek.com/quick_start/pricing, cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html
 - Third-party latency: artificialanalysis.ai/models/claude-haiku-5-5, /gpt-6-luna, /gemini-2-5-flash-lite
+- **Build-time checks (lane `team-friend-assist`, fetched 2026-12-09):**
+  - OpenAI: https://developers.openai.com/api/docs/models/gpt-6-luna (id, prices, reasoning efforts);
+    https://developers.openai.com/api/docs/pricing ; https://developers.openai.com/api/docs/deprecations
+    (`gpt-5-nano`, cheaper, shuts down 2026-12-11, replaced by `gpt-6-luna`);
+    https://developers.openai.com/api/docs/guides/migrate-to-responses (Responses recommended);
+    https://developers.openai.com/api/docs/guides/structured-outputs (strict schema, enum, refusal
+    item); https://developers.openai.com/api/reference/resources/responses/methods/create (usage,
+    `max_output_tokens`, `store`); https://developers.openai.com/api/docs/guides/latest-model
+    (leave `temperature` out); https://developers.openai.com/api/docs/guides/your-data (no training,
+    30-day abuse logs, zero retention by approval); https://developers.openai.com/api/docs/guides/spend-limits
+    (hard limit, 429 `project_spend_limit_exceeded`); https://developers.openai.com/api/docs/guides/api-keys
+  - Anthropic: the `claude-api` skill's Go SDK reference (package, client, `output_config`, refusal
+    stop reason, thinking and sampling rules for Haiku 5.5) and the SDK source
+    (`anthropic-sdk-go/v2` v2.20.0); https://platform.claude.com/docs/en/about-claude/models/overview ;
+    https://platform.claude.com/docs/en/about-claude/pricing ;
+    https://platform.claude.com/docs/en/manage-claude/api-and-data-retention ;
+    https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data
+    (updated 2026-07-01); https://platform.claude.com/docs/en/manage-claude/workspaces ;
+    https://platform.claude.com/docs/en/api/rate-limits ; https://platform.claude.com/docs/en/manage-claude/api-keys ;
+    https://platform.claude.com/docs/en/build-with-claude/structured-outputs
+  - Google: https://aistudio.google.com/docs/pricing (ai.google.dev/gemini-api/docs/pricing
+    redirects there); https://aistudio.google.com/docs/models and /docs/models/gemini-3.1-flash-lite ;
+    https://aistudio.google.com/docs/deprecations ; https://aistudio.google.com/llms.txt
+    (`generateContent` is "legacy"); https://aistudio.google.com/docs/thinking ;
+    https://aistudio.google.com/docs/structured-output ;
+    https://aistudio.google.com/api-reference/generate-content/generate-content (generationConfig,
+    blockReason, usageMetadata); https://aistudio.google.com/docs/terms ; /docs/usage-policies ;
+    /docs/zdr ; /docs/billing ; /docs/api-key
+  - Not verified: whether `gpt-6-luna` accepts `temperature` (left out); which error a Gemini
+    project spend cap returns; Anthropic's retention for data that is not flagged (two pages
+    disagree); whether a new Google project can still get `gemini-2.5-flash-lite`.
 - Railway: docs.railway.com/reference/pricing/plans ; Resend: https://resend.com/pricing
 - Self-hosting speed: github.com/ggml-org/llama.cpp/discussions/4167
 - Foundation Models: docs/research/browse-for-me.md ("Foundation Models facts used", with Apple's links); devices: https://www.apple.com/ios/feature-availability/ and MacRumors, "Which iPhones support every iOS 27 feature" (2026-09-09)

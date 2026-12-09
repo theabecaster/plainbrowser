@@ -1514,6 +1514,7 @@ import Testing
         }
 
         // A pass held on its upload.
+        #expect(await ana.engine.historyFlushWaiters.isEmpty)
         await server.hold("/v1/history/records", of: "ana")
         try await seed("one")
         let first = Task { await ana.engine.flushHistory() }
@@ -1553,11 +1554,17 @@ import Testing
             let held = await server.waitingCount("/v1/history/records")
             return flushing && held > 0
         }
-        let started = ContinuousClock.now
-        await ana2.engine.signOut()
-        #expect(ContinuousClock.now - started < .seconds(5), "the flush is bounded (3 s)")
-        try await eventually("signed out") { await ana2.probe.account == .signedOut }
+        // Watched from outside, so a Sign Out that hangs fails here instead of holding the test.
+        let ended = Flag()
+        let leaving = Task {
+            await ana2.engine.signOut()
+            ended.set()
+        }
+        let bounded = (try? await eventually("Sign Out ended", seconds: 5) { ended.isSet }) != nil
         await server.release("/v1/history/records")
+        #expect(bounded, "the flush is bounded (3 s)")
+        await leaving.value
+        try await eventually("signed out") { await ana2.probe.account == .signedOut }
         await running.value
         await ana2.engine.retryPendingSignOut()
         try await eventually("the sign-out completed") { await ana2.engine.pendingSignOutIDs().isEmpty }

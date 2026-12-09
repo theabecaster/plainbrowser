@@ -131,13 +131,19 @@ extension MessagesEngine {
         historyFlushing = false
     }
 
+    /// One pass, bound to the session it began under: its store, its keys, and the token of that
+    /// session only. A pass that outlives a Sign Out (Sign Out waits for it at most
+    /// `messagesSignOutFlushWait`) stops at its next step, so it never seals with one account's
+    /// keys into another's store or log.
     private func flushHistoryOnce() async {
         guard let store, let keys = accountDataKeys() else { return }
+        let epoch = sessionEpoch
         // Forgetting first, whatever happens to uploads: an unsend must not wait on a full log.
-        await flushForgets()
-        await seedHistory(keys)
+        await flushForgets(store, epoch: epoch)
+        guard sessionEpoch == epoch else { return }
+        await seedHistory(keys, store: store)
         for _ in 0..<1000 {
-            guard let token else { return }
+            guard sessionEpoch == epoch, let token else { return }
             let rows = (try? await store.read { db in
                 try Row.fetchAll(db, sql: "SELECT record_id, record FROM history_out ORDER BY created_at, record_id LIMIT 100")
                     .map { (id: $0["record_id"] as Data, plain: $0["record"] as Data) }
@@ -161,6 +167,7 @@ extension MessagesEngine {
                     return
                 }
             }
+            guard sessionEpoch == epoch else { return }
             let done = rows.map(\.id)
             // Lost, they go up again later (the server keeps one copy per id); this flush stops,
             // so the same batch is not sent again and again while writes fail.
@@ -174,10 +181,9 @@ extension MessagesEngine {
         }
     }
 
-    private func flushForgets() async {
-        guard let store else { return }
+    private func flushForgets(_ store: MessagesStore, epoch: Int) async {
         for _ in 0..<100 {
-            guard let token else { return }
+            guard sessionEpoch == epoch, let token else { return }
             let ids = (try? await store.read { db in try Data.fetchAll(db, sql: "SELECT record_id FROM history_forget LIMIT 200") }) ?? []
             guard !ids.isEmpty else { break }
             do {
@@ -194,6 +200,7 @@ extension MessagesEngine {
                 guard refused else { return }
                 Self.log.error("history: a forget batch was refused (\(Self.publicCode(error.code), privacy: .public)); dropped")
             }
+            guard sessionEpoch == epoch else { return }
             // Lost, the same ids are forgotten again later; this flush stops.
             guard await store.attempt("messages.historyForgotten", { db -> Void in
                 for id in ids { try db.execute(sql: "DELETE FROM history_forget WHERE record_id = ?", arguments: [id]) }
@@ -412,8 +419,7 @@ extension MessagesEngine {
 
     /// Messages stored before the log existed go up once as snapshot records, a batch per run, so
     /// the first new phone after this release still gets the old chats (§9C "Snapshots").
-    private func seedHistory(_ keys: AccountData.Keys) async {
-        guard let store else { return }
+    private func seedHistory(_ keys: AccountData.Keys, store: MessagesStore) async {
         let now = Int64(nowMs)
         for _ in 0..<1000 {
             // Lost, the seeding stops here and goes on at the next run.

@@ -181,6 +181,29 @@ final class TabGalleryFeelTests: XCTestCase {
         XCTAssertEqual(gallery.scrollView.transform, .identity)
     }
 
+    /// The release goes on from the finger's last frame at its pace: no frame in which the page
+    /// stands still, and none that moves it by two frames' worth. (Both happened: springs started
+    /// ahead of the frame being drawn stood still for a frame; springs counted in frames stepped
+    /// twice into the first.)
+    func testTheReleasesFirstFramesKeepThePace() async throws {
+        let table = try await trace(Script.all[1])
+        let rows = table.split(separator: "\n").dropFirst().filter { !$0.hasPrefix("#") }
+            .map { $0.split(separator: ",").map { Double($0) ?? 0 } }
+        let release = try XCTUnwrap(rows.firstIndex { $0[2] == 1 })
+        try XCTSkipIf(release < 4 || rows.count < release + 6, "too few frames traced")
+        let frames = Array(rows[(release - 3)...(release + 5)])
+        let length = frames[0][1]
+        // A frame the test host dropped moves the page by two frames' worth honestly.
+        try XCTSkipIf(zip(frames, frames.dropFirst()).contains { $1[0] - $0[0] > length * 1.5 }, "a frame was dropped")
+        // The page's width as shown (column 14) shrinks all the way through a release that opens.
+        let steps = zip(frames, frames.dropFirst()).map { $0[14] - $1[14] }
+        for index in 1 ..< steps.count - 1 {
+            let around = [steps[index - 1], steps[index + 1]]
+            XCTAssertGreaterThan(steps[index], 0.4 * around.min()!, "frame \(index) of \(steps): the page stood still")
+            XCTAssertLessThan(steps[index], 1.6 * around.max()!, "frame \(index) of \(steps): the page stepped twice")
+        }
+    }
+
     /// A turn-around mid-flight (a tap on the moving page) starts from the page as it is set
     /// for the frame being drawn: the turn itself moves nothing, the next frame does. Started
     /// from the clock's "now" instead, it moved the page on by part of a frame twice.

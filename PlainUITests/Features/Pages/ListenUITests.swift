@@ -15,7 +15,8 @@ final class ListenUITests: XCTestCase {
         let app = XCUIApplication.introSeen()
         app.launchArguments += extra
         app.launch()
-        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 10))
+        // The search field, or the pill of a tab already open (a private launch's).
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 10) || app.buttons["addressPill"].waitFor(timeout: 5))
         return app
     }
 

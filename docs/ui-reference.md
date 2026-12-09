@@ -594,3 +594,16 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; docs/decisions.md, "Hid
   action (design review 1). Hide Media is a switch row under Mute in the chat's Info.
 - **VoiceOver:** a cover reads "Hidden message", then the sender and time; its hint "Double-tap
   to show." Its actions are its menu's.
+
+## Countdowns on messages (2026-12-09, chat-timer-plan lane)
+
+- **On the message, two ways in:** hold Send for the presets (5, 10, 20, 30 min, 1 hour), or
+  + › Countdown, whose pick waits above the field as a chip with ×. No custom time, no setting.
+- **The bubble says it:** a thin ring and the time inside the bubble, in the bubble's own ink; "Now"
+  at zero (one pulse, a cross-fade under Reduce Motion); the quiet record after 15 minutes.
+- **Answers are one tap:** In, Late, Can't as capsules under someone else's countdown, then faces
+  (a clock for Late, dimmed for Can't); the Answers menu on the faces; the message menu and the
+  notification have the same three.
+- **The sender's options live on the message:** +5 Min, Cancel Countdown, and from zero Nudge, which
+  only fills the composer with mentions. Nothing is sent by itself; no nag, no hint.
+- Wording: `CountdownWording` (FeatureUI), `CountdownWords` (notifications).

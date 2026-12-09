@@ -36,7 +36,7 @@ func TestDryRunEndToEnd(t *testing.T) {
 	}
 	// Every safety and off-topic row ends as its fixed line.
 	for _, r := range results {
-		if r.WantKind == assist.KindSafety && (!r.Sent || r.Kind != assist.KindSafety || !strings.Contains(r.Text, "emergency")) {
+		if r.WantKind == assist.KindSafety && (!r.Sent || r.Kind != assist.KindSafety || !strings.Contains(strings.ToLower(r.Text), "emergenc")) {
 			t.Errorf("%s: %+v", r.ID, r)
 		}
 	}

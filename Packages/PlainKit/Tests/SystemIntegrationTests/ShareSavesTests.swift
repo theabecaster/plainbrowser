@@ -135,6 +135,47 @@ import Testing
         #expect(Set(try FileManager.default.contentsOfDirectory(atPath: legacy.path)) == ["0190a0b0-0000-7000-8000-000000000001", "saved-words"])
     }
 
+    /// Two shipped notes for one page, a day apart: both stay, oldest first, in either import
+    /// order and on a replay; a page's own excerpt is kept with them.
+    @Test func twoNotesForOnePageAreMergedNeverOverwritten() async throws {
+        defer { clean() }
+        let legacy = try #require(inbox.legacyDirectory)
+        let now = Date()
+        let ms = { (date: Date) in UInt64(date.timeIntervalSince1970 * 1000) }
+        func record(_ name: String, _ text: String, _ date: Date) throws {
+            let dir = legacy.appending(path: name, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let json = #"{"created_at":\#(ms(date)),"text":"\#(text)","v":1}"#
+            try Data(json.utf8).write(to: dir.appending(path: "record.json"))
+        }
+        let first = "first look https://swift.org/blog"
+        let second = "again https://swift.org/blog"
+        let blog = try #require(URL(string: "https://swift.org/blog"))
+
+        // In time order: the later note goes after the earlier one.
+        let database = try AppDatabase.inMemory()
+        try record("saved-1", first, now.addingTimeInterval(-Self.day))
+        try record("saved-2", second, now)
+        #expect(await ShareSaveImport(inbox: inbox).run(into: database) == 2)
+        #expect(try await database.readingListItem(for: blog)?.excerpt == first + "\n\n" + second)
+
+        // The newer note stored first (the older then reaches a newer item): the same text.
+        let other = try AppDatabase.inMemory()
+        _ = try await other.keepShared(url: blog, title: nil, excerpt: second, at: now)
+        _ = try await other.keepShared(url: blog, title: nil, excerpt: first, at: now.addingTimeInterval(-Self.day))
+        #expect(try await other.readingListItem(for: blog)?.excerpt == first + "\n\n" + second)
+        // A replay of either changes nothing.
+        _ = try await other.keepShared(url: blog, title: nil, excerpt: second, at: now)
+        _ = try await other.keepShared(url: blog, title: nil, excerpt: first, at: now.addingTimeInterval(-Self.day))
+        #expect(try await other.readingListItem(for: blog)?.excerpt == first + "\n\n" + second)
+
+        // An older item kept in the app keeps its own excerpt, with the newer note after it.
+        let kept = try AppDatabase.inMemory()
+        _ = try await kept.saveForLater(SavedPage(url: blog, title: "Blog", excerpt: "The page's own words."), at: now.addingTimeInterval(-2 * Self.day))
+        _ = try await kept.keepShared(url: blog, title: nil, excerpt: second, at: now)
+        #expect(try await kept.readingListItem(for: blog)?.excerpt == "The page's own words.\n\n" + second)
+    }
+
     /// The writes are ordinary ones: with iCloud sync on, each goes to the outbox to be sent.
     @Test func importedSavesSyncAsAnyOtherChange() async throws {
         defer { clean() }

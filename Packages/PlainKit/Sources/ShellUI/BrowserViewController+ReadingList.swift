@@ -108,9 +108,11 @@ extension BrowserViewController {
 
 extension BrowserViewController {
     /// Pages kept from another app's share sheet reached the store (Read Later, Add to
-    /// Favorites): the favorites over the keyboard and the page sheet read them again.
+    /// Favorites): the favorites over the keyboard, the page sheet and an open Reading List or
+    /// Favorites sheet read them again.
     public func shareSavesArrived() {
         refreshFocusContent()
+        sheets.shareSavesArrived()
     }
 }
 #endif

@@ -87,15 +87,18 @@ extension AppDatabase {
     /// A page kept from another app's share sheet (`ShareSaveImport`), saved at `date`, in one
     /// write so nothing lands between the check and the save. An item added at or after `date`
     /// is that save, replayed, or a later one: it stays as it is, read or not, and only takes
-    /// `excerpt` if it has none (or adds it after its own, when different). An older item, or
-    /// none, is saved as `saveForLater` saves it: at the top, unread.
+    /// `excerpt` if it has none (or puts it before its own, when different: it is older). An
+    /// older item, or none, is saved as `saveForLater` saves it: at the top, unread, with
+    /// `excerpt` after its own. Notes are merged, never overwritten (two shipped Save for Later
+    /// notes for one page both stay, oldest first).
     @discardableResult
     public func keepShared(url: URL, title: String?, excerpt: String?, at date: Date) async throws -> ReadingListItem {
         try await writer.write { db in
             let title = title?.trimmingCharacters(in: .whitespacesAndNewlines)
             if var item = try Self.readingListItem(url: url, in: db), item.addedAt.timeIntervalSince(date) > -0.001 {
-                if let excerpt, !excerpt.isEmpty, item.excerpt != excerpt, item.excerpt?.contains(excerpt) != true {
-                    item.excerpt = item.excerpt.map { $0 + "\n\n" + excerpt } ?? excerpt
+                let merged = Self.merged(item.excerpt, excerpt, newer: false)
+                if merged != item.excerpt {
+                    item.excerpt = merged
                     try item.save(db)
                 }
                 return item
@@ -106,12 +109,20 @@ extension AppDatabase {
                     siteName: nil, excerpt: nil, addedAt: date, readAt: nil, copyLength: nil
                 )
             if let title, !title.isEmpty { item.title = title }
-            if let excerpt, !excerpt.isEmpty { item.excerpt = excerpt }
+            item.excerpt = Self.merged(item.excerpt, excerpt, newer: true)
             item.addedAt = date
             item.readAt = nil
             try item.save(db)
             return item
         }
+    }
+
+    /// `note` joined to `excerpt` in time order (after it when `newer`), unless empty or already
+    /// there.
+    static func merged(_ excerpt: String?, _ note: String?, newer: Bool) -> String? {
+        guard let note, !note.isEmpty, excerpt?.contains(note) != true else { return excerpt }
+        guard let excerpt, !excerpt.isEmpty else { return note }
+        return newer ? excerpt + "\n\n" + note : note + "\n\n" + excerpt
     }
 
     /// The reading list item for exactly `url`, or nil when the page is not saved.

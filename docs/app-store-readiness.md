@@ -115,13 +115,11 @@ analytics, product personalization, other purposes: **none**. Every collected ty
 | Usage Data: Advertising Data, Other Usage Data | No | No analytics |
 | Diagnostics: Other Diagnostic Data | **Yes, not linked** (conservative; published 2026-12-08) | The server's request log: route, status, duration and an error code, with no account, device or address. No crash reporting of Plain's own. Crash Data and Performance Data: No |
 
-**Reporting a summary and the label (owner decides, 2026-12-09).** The label published on
-2026-12-08 has neither Browsing History nor Search History. Apple lets a developer leave out data
-from optional, infrequent feedback the person chooses to send each time, but its wording also asks
-that the form show the person's name or account, and this report is anonymous on purpose. Plain's
-answer of record is the conservative one, in the two rows above; the owner publishes them, or
-decides to rely on Apple's exception (`docs/app-store-submission.md`, item 3). The summary's text
-and reason are Other User Content, already on the label.
+**Reporting a summary and the label (2026-12-09).** The label published on 2026-12-08 has
+neither Browsing History nor Search History; the owner adds both, not linked, before Submit
+(`docs/app-store-submission.md`, item 3). Apple's optional-disclosure rule for feedback forms is
+not relied on: it asks that the form show the person's name or account, and this report is
+anonymous on purpose. The summary's text and reason are Other User Content, already on the label.
 
 The app's `PrivacyInfo.xcprivacy` lists the same collected types (11 since 2026-12-09: the eight
 linked ones, and Browsing History, Search History and Other Diagnostic Data, not linked). AutoFill (2026-12-07) changes no answer and adds nothing to the manifest: it collects nothing, uses no required-reason API beyond UserDefaults (already declared: the count of save offers let pass), and the Keychain and LocalAuthentication need no declaration.

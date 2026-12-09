@@ -104,9 +104,9 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Websites you allow can use the camera for calls and photos. In Messages, Plain uses it to take photos and videos you send, your profile photo or a group's photo, and to scan a friend's code. AutoFill uses it to read a card you scan.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Websites you allow can use the microphone, for calls and voice. The microphone in the search field turns what you say into text on your phone. In Messages, it records the sound of videos you take.</string>
+	<string>Websites you allow can use the microphone, for calls and voice. The microphone in the search field turns what you say into text on your device. In Messages, it records the sound of videos you take.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>The microphone in the search field turns what you say into text. It happens on your phone; nothing you say is sent anywhere.</string>
+	<string>The microphone in the search field turns what you say into text. It happens on your device; nothing you say is sent anywhere.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Websites you allow can see your location, for maps and places nearby.</string>
 	<!-- Never NSBluetoothAlwaysUsageDescription: WebKit treats it as a prohibited usage string for

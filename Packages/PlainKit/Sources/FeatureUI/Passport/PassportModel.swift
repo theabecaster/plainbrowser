@@ -401,7 +401,8 @@ public final class PassportFixtureService: PassportService {
         )
         leo.text = "Hey, it's Leo from the climbing gym. This is the trail."
         leo.card = MessageCard(
-            url: URL(string: "https://www.alltrails.com/trail/us/california/mist-trail")!, title: "Mist Trail to Vernal Fall",
+            // A made-up site: this scene is in the App Store screenshots, which show no real brand.
+            url: URL(string: "https://longwalk.example/trails/mist-ridge")!, title: "Mist Ridge Loop",
             imageAspect: 16.0 / 9.0, imageFile: fixtureCardPicture()
         )
         service.requests = [

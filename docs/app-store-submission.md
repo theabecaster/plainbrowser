@@ -68,21 +68,18 @@ Checked in App Store Connect on 2026-12-08: items 3 (App Privacy, published with
      Location, Sensitive Info, Browsing History, Search History, Purchases, Audio Data, Gameplay,
      Customer Support, Advertising Data, Other Usage Data, Crash Data, Performance Data, Other Data.
    - Press **Publish**. The table matches `Plain/PrivacyInfo.xcprivacy` and `docs/app-store-readiness.md`.
-   - **Reporting a summary (found 2026-12-09; the owner decides before Submit).** The Report row
+   - **Reporting a summary (found 2026-12-09): two more types, before Submit.** The Report row
      on a summary (on `dev` since 2026-12-08) sends Plain's server the summary's text, a reason
      and the page's address, or for Browse for Me the search and the addresses it was written
      from: no account, no device id, kept 90 days (`docs/privacy.md`, "Reporting a summary").
-     The published label has neither Browsing History nor Search History. Two honest choices:
-     - **(a) Add them (recommended, 2 minutes):** tick **Browsing History** and **Search
-       History**, each App Functionality, **not linked** to the user, no tracking, and Publish.
-       The product page then shows both under "Data Not Linked to You". The manifest already
-       says so.
-     - **(b) Leave the label:** Apple's "optional disclosure" rule covers feedback that is
-       infrequent, optional and sent by the person's own choice each time. Its wording also asks
-       that the form show the person's name or account; this report has none, on purpose. Many
-       apps rely on the rule for feedback forms; it is a judgment, not a certainty.
-     App Review does not compare the label with a server, so neither choice risks this
-     submission; (a) is the one nobody can call wrong later.
+     The label published on 2026-12-08 has neither type. **Owner: tick Browsing History and
+     Search History, each App Functionality, not linked to the user, no tracking, and Publish.**
+     The product page then shows both under "Data Not Linked to You"; the manifest already says
+     so. Not relied on: Apple's "optional disclosure" rule for feedback forms asks that the form
+     show the person's name or account, and this report is anonymous on purpose (Codex round 1
+     and the risk audit both read it this way). If the owner would rather not show Browsing
+     History on a browser's label, the other honest way is a build whose report sends no
+     address or search; that is a product change, not a label choice.
 4. **EU Digital Services Act trader status** (web UI only, Account Holder or Admin). Business >
    Compliance, then per app. Price alone doesn't decide it: a trader is anyone acting for purposes
    of their trade, business, craft or profession (Apple's DSA guidance). A trader must publish an
@@ -171,7 +168,7 @@ purchases and needs no account to browse; whether it must adopt those APIs is th
 | Release | **Manually release this version** (was "automatically after approval"): approval never publishes by itself |
 | Description | Below |
 
-Description (2,043 of 4,000):
+Description (2,075 of 4,000):
 
 ```
 Plain is a web browser that stays out of the way. It opens fast, scrolls smoothly and keeps its controls small and quiet, so the page gets the screen.
@@ -186,7 +183,7 @@ TABS
 Tabs as cards, or as a strip or sidebar on wide screens. Swipe the address bar to move between them. Tabs you leave for a week move to a searchable archive.
 
 PRIVATE TABS
-Private visits stay out of your history, and their site data is cleared when you close your last private tab. On a device with a passcode, private tabs lock when you leave Plain, and Face ID, Touch ID or your passcode opens them again.
+Private visits stay out of your history, and their site data is cleared when you close your last private tab. On a device with a passcode, private tabs lock when you leave Plain (unless one is playing sound or video), and Face ID, Touch ID or your passcode opens them again.
 
 MESSAGES
 Chat with friends and groups right in Plain, and send them the page you are on. What you send is end-to-end encrypted: only the devices in the conversation can read it, and Plain's server can't, unless you report a message. Add friends by username, by scanning their code, or with People Nearby. Messages is optional and needs a free account. Browsing never does.
@@ -198,7 +195,7 @@ MADE FOR IPHONE DUO AND IPAD
 Unfold for two pages side by side, your tabs in a sidebar, and Reader beside the page.
 
 AND THE REST
-Page Appearance shows any site dark or light. Listen to Page reads an article aloud, with the screen locked too. Find on Page, Translate, Zoom, Favorites, Reading List, History and Profiles. Summarize Page and Browse for Me, written on your phone by Apple Intelligence where your phone supports it. iCloud syncs your tabs, favorites, reading list and recent history, encrypted on your device first. Widgets, and keyboard shortcuts when a keyboard is attached.
+Page Appearance shows any site dark or light. Listen to Page reads an article aloud, with the screen locked too. Find on Page, Translate, Zoom, Favorites, Reading List, History and Profiles. Summarize Page and Browse for Me, written on your device by Apple Intelligence where it supports it. iCloud syncs your tabs, favorites, reading list and recent history, encrypted on your device first. Widgets, and keyboard shortcuts when a keyboard is attached.
 
 PRIVACY
 No analytics, no ads, no tracking. Browsing needs no account and doesn't use a server of Plain's.
@@ -234,51 +231,52 @@ Set in App Store Connect when the build is chosen. The review accounts and why t
 | User name | The reviewer's address: `scripts/review-account.sh address` (Keychain `plain-review-account`). It is never written in the repo |
 | Password | The reviewer's fixed 6-digit code: `scripts/review-account.sh code` copies it to the clipboard |
 | Attachment | `~/plainbrowser/build/review-video/plain-review-demo-v3.mp4` on the owner's Mac, 103 seconds, recorded 2026-12-08 (guide, Gap 3): the bar's Messages button, the sign-in with the address and code blurred, Plain Team's hello and reply, a YouTube post in Post View sent to Plain Team with Send in Plain as a link card, Site Comments on plainbrowser.com, and Settings > AutoFill. Gitignored, so it stays outside the repo; the lead attaches it |
-| Notes | Below (3864 bytes of 4,000 with the placeholder; the pasted code is shorter) |
+| Notes | Below (3890 bytes of 4,000 with the placeholder; the pasted code is shorter) |
 
 ```
-Plain is a web browser for iPhone and iPad (iOS 27.2 or later), free, with no purchases or ads. Browsing needs no account. Messages (end-to-end encrypted chat) and posting Site Comments need a free account: please use the demo account.
+Plain is a web browser for iPhone and iPad (iOS and iPadOS 27.2 or later). Free, no purchases, no ads. Browsing needs no account. Messages (end-to-end encrypted chat) and posting Site Comments need a free account: please use the demo account.
 
 SIGN IN (no email is sent)
-1. Tap Messages (two speech bubbles) beside the address field. It is on every screen.
-2. Tap Continue with Email, type the User Name above, then tap the arrow beside it (or Return).
+1. Tap Messages (two speech bubbles) beside the address field.
+2. Tap Continue with Email, type the User Name above, tap the arrow beside it.
 3. Type the Password above as the 6-digit code. It is this address's fixed code and never expires. No email arrives, whatever the screen says.
 Sign-in code: <paste at submission>
-The account is @plain.review. Notifications are optional. If Messages says "Your messages haven't come from your other device", tap that line, then Set Up on This iPhone, and confirm.
+The account is @plain.review. If Messages says "Your messages haven't come from your other device", tap that line, then Set Up on This iPhone, and confirm.
 
 MESSAGES
-About 15 seconds after you sign in, Plain Team (@plain.team), an automatic test account, opens a chat and says hello. Reply, send a photo or a link, or touch and hold a message to react, reply or hide it. Only the devices in the chat can decrypt it, not our server; a report shares the reported messages with us.
-Add Friends (person+ button in Messages): by username, or Show My Code and Scan Code. Nearby needs two phones, each signed in to a different account, on the same Wi-Fi: on both, open Add Friends, tap Turn On under Nearby and allow Local Network.
+About 15 seconds after sign-in, Plain Team (@plain.team), an automatic test account, says hello. Reply, send a photo or link, or touch and hold a message. Add Friends (person+ button): by username or code. Nearby needs two devices with different accounts on one Wi-Fi.
 
 SITE COMMENTS
-Open plainbrowser.com in a regular (not private) tab. Tap the comment bubble in the address field, or More (•••), then Comments. Plain Team's comments are there.
+Open plainbrowser.com/support in a regular (not private) tab. Tap the comment bubble in the address field, or More (•••), then Comments. A site's owner can ask us to turn its comments off.
 
-REPORT AND BLOCK (Guideline 1.2)
-- Message: touch and hold, Report…
-- Chat: tap its name at the top, or touch and hold it in the list: Report… or Block @username. A group has Report… and Leave Group.
-- Friend request: its •••, Report… or Block @username.
-- Comment: touch and hold, Report or Block @username (their comments leave at once).
-The Terms (plainbrowser.com/terms), agreed at sign-in, do not tolerate objectionable content or abusive users. We act on every report within 24 hours: we remove what breaks the rules and end the author's account. Comments pass a word and link filter. Messages can't be scanned (end-to-end encrypted), so a stranger's request carries one message until accepted, and sending is rate-limited.
+USER CONTENT (1.2)
+- Terms (plainbrowser.com/terms), agreed at sign-in: no tolerance for objectionable content or abusive users.
+- Filter: public comments pass a word and link filter. Messages are end-to-end encrypted, so our server cannot read or filter them; instead a stranger's request carries one message until accepted, and sending is rate-limited.
+- Report: touch and hold someone else's message or comment (Plain Team's), Report. A chat: tap its name, Report…. A friend request: its •••. A report sends us the messages you pick.
+- Block: same menus, Block @username. Their comments leave at once and they can't message you. A group has Report… and Leave Group.
+- We act on every report within 24 hours: we remove the content and end the account.
+- Contact: Settings > About > Support.
 
 DELETE ACCOUNT
-Messages, your picture (top right), Delete Account (last row). It may ask for the same code again. It deletes the account and its data, comments included. If you delete the demo account early, write to us and we will restore it within hours.
+Messages, your picture (top right), Delete Account (last row). It may ask for the same code. If you delete the demo account, write to us and we restore it within hours.
 
 DEFAULT BROWSER
-Settings > Apps > Default Apps > Browser App > Plain. Links from other apps then open in Plain.
+Settings > Apps > Default Apps > Browser App > Plain. Links open straight to their page. One exception: a link to a single post on YouTube, X, Instagram, TikTok, Reddit, Threads, Facebook or Spotify opens in Post View, the platform's own official embed of that post under a header; Show Website in the header loads the page. Links an installed app claims still open in that app.
 
-BACKGROUND AUDIO (UIBackgroundModes: audio)
-Two things play in the background, both started by the user and audible:
-1. A page's sound or video, as in Safari, with lock screen controls, picture in picture and AirPlay.
-2. Listen to Page: open an article, tap More (•••), then Listen to Page. The system voice reads it and keeps reading with the screen locked, with lock screen controls. To stop: the headphones in the address field, then Stop Listening.
+BACKGROUND AUDIO
+Open en.wikipedia.org/wiki/Web_browser, tap More (•••), then Listen to Page. Lock the screen: the system voice keeps reading, with Now Playing controls on the lock screen. To stop: the headphones in the address field, Stop Listening. A page's own audio also plays on, as in Safari; a video pauses when you leave Plain unless it is in Picture in Picture.
 
 NOTIFICATIONS
-Optional. Known limit in 1.0: a notification already delivered stays on screen when its message is later unsent or edited, until Plain is opened; the chat always shows the current state. An update will fix it (it needs the notification filtering entitlement, which we have requested).
+Optional. Known limit in 1.0: a delivered notification stays on screen when its message is later unsent or edited; the chat shows the current state. An update fixes it (it needs the notification filtering entitlement, which we have requested).
+
+AI
+Summarize Page and Browse for Me are written on the device by Apple Intelligence (Foundation Models), and show only where it is on. No page text or personal data goes to any AI service. Browse for Me sends the search to DuckDuckGo or Bing, as any search does.
 
 PERMISSIONS
-Asked only when needed: camera, microphone or location when a website asks; the camera to scan a friend's code or a card, or take a photo in a chat; the microphone and on-device speech recognition to dictate a search; Face ID for private tabs, hidden messages and saved cards; Local Network for Nearby.
+Asked only on use: camera, microphone or location when a website asks; the camera for a friend's code, a card or a chat photo; the microphone to dictate a search; Face ID for private tabs, hidden messages and saved cards; Local Network for Nearby.
 
 ENCRYPTION
-Only what is built into iOS (CryptoKit, Security, URLSession). ITSAppUsesNonExemptEncryption is NO.
+Only what iOS provides (CryptoKit, Security, URLSession). ITSAppUsesNonExemptEncryption is NO.
 ```
 
 Every path above was checked against the code on 2026-12-07 and again on 2026-12-09 (`dev` ec890a58):
@@ -301,9 +299,27 @@ Sign-ups must stay open and under `max_accounts`, and the away switch off, while
 ### Export compliance
 
 `ITSAppUsesNonExemptEncryption = NO` in `Plain/Info.plist`; every uploaded build reads
-`usesNonExemptEncryption: false`, so App Store Connect asks nothing at submission. Plain uses only
-the operating system's encryption (decision in `docs/app-store-readiness.md`, "Export compliance").
-If a crypto library is ever added: set it to YES and answer the questions.
+`usesNonExemptEncryption: false`, so App Store Connect asks nothing at submission.
+
+- **Why NO.** Apple's table gives "no documentation required" for an app whose "encryption is
+  limited to that within the Apple operating system". Plain's code imports only CryptoKit and
+  Security for cryptography (ChaChaPoly, AES-GCM, HPKE of RFC 9180, Curve25519, HKDF, HMAC,
+  SHA-2) and URLSession for TLS: no CommonCrypto, no crypto library, no algorithm written in the
+  app (PlainKit has no remote package). Messages' protocol is Plain's own arrangement of those
+  standard primitives, published in `docs/messages-protocol.md`; that is not a proprietary
+  algorithm.
+- **What is not certain.** Apple has published nothing on a protocol of one's own built from the
+  operating system's primitives. `NO` is the defensible reading, not a ruling.
+- **If App Store Connect or a reviewer asks:** "Yes, the app uses encryption: only the
+  encryption within Apple's operating system (CryptoKit, Security, URLSession), standard
+  algorithms, none proprietary; message encryption uses HPKE (RFC 9180) from CryptoKit." No
+  documents.
+- **Fallbacks, in order:** (1) answer as above; (2) if Apple wants the "standard algorithm not
+  provided by the OS" row, set the key to YES, answer the questions, and take France out of
+  availability the same day (minutes, the owner's click) while the French declaration (ANSSI) is
+  filed; (3) the US side (annual self-classification, the open-source notice) is part of the
+  lawyer's read and blocks nothing in review.
+- If a crypto library is ever added: set the key to YES and answer the questions.
 
 ### Accessibility Nutrition Labels (drafts, Owner publishes)
 
@@ -313,6 +329,26 @@ checked: **Dark Interface**, **Larger Text** (the matrix's AX3 rows), **Reduced 
 Differentiate Without Color, Captions and Audio Descriptions are No until someone runs Apple's
 evaluation criteria over the common tasks. Publish from App Store Connect > Accessibility, or
 `PATCH /v1/accessibilityDeclarations/<id>` with `publish: true`.
+
+## Post View and the default-browser rule (the owner decides)
+
+- **Today:** a link to a single post on YouTube, X, Instagram, TikTok, Reddit, Threads, Facebook
+  or Spotify that arrives from another app (Plain as default browser), a chat, another site or
+  the address field opens in Post View: the platform's official embed under Plain's header, with
+  Show Website for the real page. An installed app that claims the link gets it first.
+- **The rule:** a default browser "must navigate directly to the specified destination and
+  render the expected web content". No rejection for this was found, either way; what is at
+  stake if a reviewer objects is the entitlement.
+- **Option A (keep, what 1.0 does unless the owner says otherwise):** the notes' DEFAULT BROWSER
+  block says it plainly, and the reply is ready (`build/store-1-0-proof/review-risk-audit.md`,
+  question 6).
+- **Option B (safest):** a link that arrives from another app loads the real page and offers
+  Post View in the pill, as Reader is offered; Post View stays automatic for chat links, cards
+  and typed addresses. A small change in `NavigationRules`' Post View decision, one lane.
+- **Recommendation:** B before Submit if a day is available, else A now with B built and ready
+  as the answer to a rejection. A costs at most one review round; nobody loses the entitlement
+  on a first notice.
+- Nothing was changed in the app for this (lead's instruction, 2026-12-09).
 
 ## Screenshots
 

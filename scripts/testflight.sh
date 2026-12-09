@@ -50,6 +50,8 @@ done
 (( SKIP_UPLOAD )) && [[ -z $BUILD ]] && die "--skip-upload needs --build"
 (( SKIP_UPLOAD )) && [[ $WHERE != local ]] && die "--skip-upload builds nothing, so it takes no --cloud or --auto"
 [[ -n $BUILD && $WHERE != local ]] && die "--build is for local builds; Xcode Cloud numbers its own"
+# Xcode Cloud's workflow uploads internal-only builds, which the App Store never takes.
+(( STORE )) && [[ $WHERE != local ]] && die "--app-store builds on this Mac: Xcode Cloud builds are internal-only (no --cloud or --auto)"
 BUILD=${BUILD:-$(date +%y%m%d%H%M)}
 [[ $BUILD =~ '^[0-9]+$' ]] || die "build number '$BUILD' must be digits"
 [[ -f $NOTES_FILE ]] || die "no notes file at $NOTES_FILE"
@@ -142,8 +144,9 @@ store_attach() {
   asc PATCH "/v1/appStoreVersions/$STORE_ID/relationships/build" "{\"data\":{\"type\":\"builds\",\"id\":\"$ID\"}}" >/dev/null \
     || die "--app-store: could not put build $BUILD on version $STORE_VERSION"
   now=$(asc GET "/v1/appStoreVersions/$STORE_ID/build?fields%5Bbuilds%5D=version" | json 'd.data?.attributes?.version') || now=""
-  [[ $now == $BUILD ]] || die "--app-store: version $STORE_VERSION shows build ${now:-none}, not $BUILD"
-  say "App Store version $STORE_VERSION now has build $BUILD (was $STORE_NOW); not submitted"
+  [[ -n $now ]] || die "--app-store: Apple took build $BUILD for version $STORE_VERSION, but the read-back did not answer; check with: scripts/testflight.sh <notes> --app-store --dry-run"
+  [[ $now == $BUILD ]] || die "--app-store: version $STORE_VERSION shows build $now, not $BUILD; rerun with --app-store --skip-upload --build $BUILD"
+  say "App Store version $STORE_VERSION now has build $BUILD (was $STORE_NOW); not submitted for App Review. TestFlight steps follow; if one fails, the App Store version keeps this build"
 }
 
 # Why this Mac is too busy to archive, or nothing. Two xcodebuilds already compete for the CPU.

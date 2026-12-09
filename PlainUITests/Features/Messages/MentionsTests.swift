@@ -48,7 +48,7 @@ final class MentionsTests: XCTestCase {
         // A tap on the name opens the person with no request: the group's Info, where she is listed.
         let frame = sent.frame
         sent.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.width - 140, dy: frame.height / 2)).tap()
-        XCTAssertTrue(app.buttons["chat.info.add"].waitFor(timeout: 5), "the tap opens the group's Info")
+        XCTAssertTrue(app.descendants(matching: .any)["chat.info.name"].firstMatch.waitFor(timeout: 5), "the tap opens the group's Info")
     }
 
     /// Backspace right after a name takes the whole name; typing inside one turns it to words.
@@ -58,7 +58,10 @@ final class MentionsTests: XCTestCase {
         let field = app.textViews["chat.composer.field"]
         field.tap()
         field.typeText("hi @sa")
-        row("Sam Okafor", in: app).tap()
+        let sam = row("Sam Okafor", in: app)
+        XCTAssertTrue(sam.waitFor(timeout: 5), "Sam is offered")
+        pause(0.5)
+        sam.tap()
         XCTAssertEqual(field.value as? String, "hi Sam Okafor ")
         field.typeText(XCUIKeyboardKey.delete.rawValue)
         XCTAssertEqual(field.value as? String, "hi Sam Okafor")

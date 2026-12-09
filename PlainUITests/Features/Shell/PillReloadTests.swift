@@ -186,7 +186,8 @@ final class PillReloadTests: XCTestCase {
         app.buttons["more"].tap()
         let site = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Site Settings'")).firstMatch
         if site.waitFor(timeout: 2) { site.tap() }
-        let menu = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Page Appearance'")).firstMatch
+        // Captioned "Appearance" there, under the site's name (`menu.pageAppearance`).
+        let menu = app.buttons["menu.pageAppearance"].firstMatch
         XCTAssertTrue(menu.waitFor(timeout: 3), "Site Settings offers Page Appearance")
         menu.tap()
         let dark = app.buttons["pageAppearance.dark"]

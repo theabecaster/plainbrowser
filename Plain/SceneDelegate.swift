@@ -436,6 +436,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         browser.debugSlowMotion()
         if let delay = value(after: "-PlainSidebarToggleAfter").flatMap(Double.init) { browser.debugSidebarToggle(after: delay) }
         if let delay = value(after: "-PlainMessagesGlyphAfter").flatMap(Double.init) { browser.debugMessagesGlyph(after: delay) }
+        if let delay = value(after: "-PlainListenAfter").flatMap(Double.init) { browser.debugListen(after: delay) }
         browser.debugSidePane(value(after: "-PlainSidePane"), find: value(after: "-PlainFind"))
         browser.debugNewWindow(value(after: "-PlainNewWindow"))
         browser.debugTopWalk(value(after: "-PlainTopWalk"), step: value(after: "-PlainTopWalkStep").flatMap(Double.init))

@@ -34,6 +34,10 @@ struct PageSheetModel {
     /// Actions that start as the sheet starts to go rather than after (their bar takes its
     /// place: Hide Distracting Items), by accessibility identifier.
     var handsOver: Set<String> = []
+    /// Choices that keep their menu open and whose menu the sheet redraws from a new model after
+    /// them (Zoom's steps: the percent is the answer), by accessibility identifier. Other choices
+    /// that keep their menu open (Listen's) are redrawn by their owner.
+    var redrawsInPlace: Set<String> = []
     /// Big captioned tiles for the most used page actions, at most four.
     var tiles: [UIAction] = []
     var rows: [Row] = []
@@ -73,6 +77,8 @@ final class PageSheetController: UIViewController {
     private var menuButtons: [String: UIButton] = [:]
     /// The current model's hand-overs (`PageSheetModel.handsOver`).
     private var handsOver: Set<String> = []
+    /// The current model's in-place redraws (`PageSheetModel.redrawsInPlace`).
+    private var redrawsInPlace: Set<String> = []
 
     /// Closes the sheet and runs `action`: after the sheet has gone, or, for a hand-over (a mode
     /// whose own bar takes the sheet's place), as it starts to go, so the two pass in one motion.
@@ -138,6 +144,9 @@ final class PageSheetController: UIViewController {
             if let submenu = element as? UIMenu { return dismissing(submenu) }
             guard let action = element as? UIAction else { return element }
             if action.attributes.contains(.keepsMenuPresented) {
+                // Listen's Pause and skips: the shell redraws their menu itself (`refreshMenu`).
+                guard let id = action.accessibilityIdentifier, redrawsInPlace.contains(id) else { return element }
+                // Zoom's steps: the sheet redraws its menus from a new model.
                 let stays = UIAction(
                     title: action.title, subtitle: action.subtitle, image: action.image,
                     attributes: action.attributes, state: action.state
@@ -184,6 +193,38 @@ final class PageSheetController: UIViewController {
                 visible.title == fresh.title ? fresh : visible
             }
         }
+    }
+
+    /// Gives the row menu `identifier` new choices and a new subtitle, the open menu too (Listen's
+    /// Pause turning into Play in place, the row saying Paused); its choices still close the sheet.
+    func refreshMenu(identified identifier: String, subtitle: String?, children: [UIMenuElement]) {
+        guard isViewLoaded, let button = Self.button(identified: identifier, in: view), let menu = button.menu else { return }
+        button.menu = dismissing(menu.replacingChildren(children))
+        button.contextMenuInteraction?.updateVisibleMenu { [weak self] visible in
+            guard let self else { return visible }
+            return dismissing(visible.replacingChildren(children))
+        }
+        guard let subtitle, button.configuration?.attributedSubtitle.map({ String($0.characters) }) != subtitle else { return }
+        button.configuration?.attributedSubtitle = AttributedString(subtitle, attributes: AttributeContainer([
+            .font: UIFont.preferredFont(forTextStyle: .footnote), .foregroundColor: Palette.inkSecondary,
+        ]))
+        button.accessibilityLabel = [menu.title, subtitle].joined(separator: ", ")
+    }
+
+    /// The row menu `identifier` is gone from the shell's state (Listen ended): its open menu
+    /// closes and the sheet is built again, so it never offers dead choices.
+    func retireMenu(identified identifier: String) {
+        guard isViewLoaded, let button = Self.button(identified: identifier, in: view) else { return }
+        button.contextMenuInteraction?.dismissMenu()
+        reload()
+    }
+
+    private static func button(identified identifier: String, in view: UIView) -> UIButton? {
+        if let button = view as? UIButton, button.accessibilityIdentifier == identifier { return button }
+        for subview in view.subviews {
+            if let found = button(identified: identifier, in: subview) { return found }
+        }
+        return nil
     }
 
     override func viewDidLoad() {
@@ -290,6 +331,7 @@ final class PageSheetController: UIViewController {
             menuButtons = [:]
             if let address = model.address { stack.addArrangedSubview(addressRow(address)) }
             handsOver = model.handsOver
+            redrawsInPlace = model.redrawsInPlace
             if !model.tiles.isEmpty { stack.addArrangedSubview(tilesRow(model.tiles)) }
             for row in model.rows { stack.addArrangedSubview(view(for: row)) }
             view.layoutIfNeeded()

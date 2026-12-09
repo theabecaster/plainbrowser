@@ -93,6 +93,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// Messages on this window: its full-screen surface and the post tabs' ways back (`Messages/`).
     let messagesUI = MessagesShellState()
     let summaryUI = SummaryUIState()
+    /// Listen to Page in this window: the tab it reads and the pill's menu (`+Listen`).
+    let listenUI = ListenUIState()
     /// Site Comments in this window: the app's hooks, drafts and the open sheet (`SiteComments/`).
     let siteCommentsUI = SiteCommentsUIState()
     /// The gallery, the bar swipe, neighbour previews and the toast.
@@ -349,6 +351,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Which private sites were told a feature is off ends with the private session.
         session.privateSessionDidEnd = { [weak self] in self?.engineUI.privateAccessNotices = SystemAccessNoticeMemory() }
         session.summaries.onAvailabilityChange = { [weak self] in self?.summaryAvailabilityChanged() }
+        wireListen()
         session.pool.onTranslationFailed = { [weak self] tab in
             guard let self, tab === self.currentTab else { return }
             // The user waited for the translation: the warning, with its toast (haptics plan, §4.2).
@@ -2184,12 +2187,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         default: rows.append(.chips(chips))
         }
 
-        // The page's rows. Listen to Page goes first here, above Site Settings, when it lands
-        // (docs/state-rules.md §4: shown only on a page with readable text).
+        // The page's rows: Listen to Page first (or its controls while this page is read,
+        // `+Listen`), then Site Settings and Save PDF to Files.
+        if let listen = listenSheetRow(for: tab, rules: rules) { rows.append(listen) }
         if let site = siteSettingsMenu(for: tab, url: url, rules: rules) { rows.append(.menu(site)) }
         if rules.savePDF { rows += pdfMenuItems(for: tab).compactMap { ($0 as? UIAction).map { .action($0) } } }
         // The pick bar rises as the sheet goes down: one hand-over, the chrome never back between.
         model.handsOver.insert("menu.hideItems")
+        model.redrawsInPlace = ["menu.zoomOut", "menu.zoomReset", "menu.zoomIn"]
         model.rows = rows + tail
         return model
     }

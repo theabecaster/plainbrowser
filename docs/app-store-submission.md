@@ -229,6 +229,9 @@ Messages, your picture (top right), Delete Account (last row). It may ask for th
 DEFAULT BROWSER
 Settings > Apps > Default Apps > Browser App > Plain. Links from other apps then open in Plain, straight to the page.
 
+BACKGROUND AUDIO
+A page's sound and video, and Listen to Page (More, then Listen to Page on an article), keep playing with the screen locked.
+
 PERMISSIONS
 Asked only when needed: camera, microphone or location when a website asks; the camera to scan a friend's code or take a photo in a chat; Local Network for People Nearby.
 

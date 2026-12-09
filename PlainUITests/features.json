@@ -352,6 +352,17 @@
         "GestureTests/testPinchInOnTheReaderSummarizesIt"
       ]
     },
+    "listen": {
+      "about": "Listen to Page: the page sheet's row, the pill's glyph and its controls.",
+      "paths": [
+        "Packages/PlainKit/Sources/Listen/**",
+        "Packages/PlainKit/Sources/BrowserCore/Listen/**",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Listen.swift"
+      ],
+      "classes": [
+        "ListenUITests"
+      ]
+    },
     "downloads": {
       "about": "Downloads.",
       "paths": [

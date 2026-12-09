@@ -4,6 +4,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Listen to Page (2026-12-09, branch `listen-to-page`):** built and pushed, not merged. Left for
+  the device pass (the simulator has no real voice output or lock screen): the voice's rate at
+  0.75× (measured only on the Mac's voice, which would not slow below 0.91×), the lock screen and
+  AirPods controls, a call pausing and resuming it, and the soundtrack handing over.
+
 - **Hidden messages, open items from the last review (2026-12-08, branch `hidden-media`):**
   - The Share sheet says signed out while the trust snapshot is gone (Plain removes it when it
     cannot write a new one, so notifications fail closed), and an open sheet does not load again

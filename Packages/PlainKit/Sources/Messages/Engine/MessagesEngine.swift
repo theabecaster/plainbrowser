@@ -154,6 +154,8 @@ actor MessagesEngine: MessagesBackend {
     /// later write for that account fails, never the store's pin, until one commits.
     var pendingHolds: [ID16: ContactTrust] = [:]
     var holdRetries: Set<ID16> = []
+    /// A trust choice stored with its pin and not yet sent to the account (`noteTrustChoice`).
+    var trustChoiceUnsynced = false
     /// Drafts whose last write failed, by conversation, written again after a rest
     /// (`messagesWriteRetryDelay`) unless a newer draft lands first.
     var unsavedDrafts: [String: String] = [:]

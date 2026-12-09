@@ -131,7 +131,9 @@ extension MessagesEngine {
         if let floor, pendingHolds[account] == floor { pendingHolds[account] = nil }
         for conversation in saved.noted { emit(.messagesChanged(conversationID: conversation)) }
         if saved.retry { Task { await self.readHistory() } }
-        if saved.chose { Task { await self.syncSettings() } }
+        // It goes to the account where it did before it was stored here (`noteTrustChoice`, after
+        // what the Accept releases), so the account's other phones hear it at the same moment.
+        if saved.chose { trustChoiceUnsynced = true }
         return true
     }
 

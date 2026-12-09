@@ -162,6 +162,11 @@ extension MessagesEngine {
     /// change: the account's other devices follow. `automatic`: an unverified friend's new key
     /// taken by itself, which never overwrites a verified mark (`trustAuto`).
     func noteTrustChoice(_ account: ID16, automatic: Bool = false) async {
+        // A choice stored with its pin (`saveTrust(choice:)`) goes to the account now.
+        if trustChoiceUnsynced {
+            trustChoiceUnsynced = false
+            Task { await self.syncSettings() }
+        }
         guard let t = await pin(of: account), t.state != .changed else { return }
         let key = Base64URL.encode(t.pinnedKey.raw)
         let verified = t.state == .verified

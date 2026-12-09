@@ -81,9 +81,13 @@ public actor HistoryRecorder {
     /// A batch that failed to write (it rolled back whole), taken by the next batch write, which
     /// runs after it in the chain: so it lands before every change that came after it.
     private var carry: [HistoryChange] = []
-    /// What each recent delete or clear removes, by the generation it made, so a batch that was
-    /// on its way during one and failed keeps only what that delete left.
+    /// What each delete or clear removes, by the generation it made, so a batch that was on its
+    /// way during one and failed keeps only what that delete left. Kept while a batch taken
+    /// before it is still on its way (`inFlight`), then let go.
     private var removals: [(generation: Int, removes: (HistoryChange) -> Bool)] = []
+    /// The generation each batch on its way was taken at, by batch.
+    private var inFlight: [Int: Int] = [:]
+    private var batches = 0
 
     /// Queues an address-bar pick: the user typed `input` and picked the suggestion for `url`
     /// (adaptive history, see `InputHistory`).
@@ -140,8 +144,7 @@ public actor HistoryRecorder {
     private func remove(_ removes: @escaping (HistoryChange) -> Bool) {
         pending.removeAll(where: removes)
         carry.removeAll(where: removes)
-        removals.append((generation, removes))
-        if removals.count > 16 { removals.removeFirst(removals.count - 16) }
+        if !inFlight.isEmpty { removals.append((generation, removes)) }
     }
 
     private func enqueue(_ change: HistoryChange) {
@@ -170,6 +173,9 @@ public actor HistoryRecorder {
         // The buffer was filtered by every delete up to now; a failed batch in `carry`, by every
         // delete up to when it is taken (`remove`).
         let started = generation
+        batches += 1
+        let number = batches
+        inFlight[number] = started
         lastWrite = Task {
             await previous?.value
             // A failed batch before this one goes first, so a newer title is never overwritten.
@@ -182,6 +188,7 @@ public actor HistoryRecorder {
                 WriteFailures.note("history.batch", error)
                 self.keepFailed(batch, from: started)
             }
+            self.landed(number)
         }
     }
 
@@ -189,12 +196,16 @@ public actor HistoryRecorder {
     /// full disk or a lock held too long, and goes with the next batch write or `flush()`. What a
     /// delete or clear made since it was taken removes is left out.
     private func keepFailed(_ batch: [HistoryChange], from started: Int) {
-        // More deletes than `removals` holds since it was taken: which ones is unknown, so none
-        // of it comes back.
-        if generation > started, removals.first.map({ $0.generation > started + 1 }) ?? true { return }
         var kept = batch
         for removal in removals where removal.generation > started { kept.removeAll(where: removal.removes) }
         carry = kept + carry
+    }
+
+    /// A batch is done: deletes no batch on its way predates are let go.
+    private func landed(_ number: Int) {
+        inFlight[number] = nil
+        let oldest = inFlight.values.min()
+        removals.removeAll { removal in oldest.map { removal.generation <= $0 } ?? true }
     }
 
     /// Writes the buffer, then runs `operation` after it and every write already started, in the

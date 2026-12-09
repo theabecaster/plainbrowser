@@ -22,12 +22,16 @@ public struct ShareSave: Equatable, Sendable {
     public var title: String?
     /// When the person tapped: the reading list orders by it.
     public var savedAt: Date
+    /// Words that came with the link: only an older build's Save for Later note, kept as the
+    /// reading list item's excerpt so none of it is lost. The extension writes none.
+    public var note: String?
 
-    public init(place: Place, url: URL, title: String?, savedAt: Date) {
+    public init(place: Place, url: URL, title: String?, savedAt: Date, note: String? = nil) {
         self.place = place
         self.url = url
         self.title = title
         self.savedAt = savedAt
+        self.note = note
     }
 
     /// One version-1 record: `{"v":1,"place":…,"url":…,"title":…,"saved_at":<ms>}`.
@@ -99,8 +103,17 @@ public struct ShareSaveInbox: Sendable {
     /// Messages' `HandoffStore.savedPrefix` and `recordName`.
     static let legacyPrefix = "saved-"
     static let legacyRecord = "record.json"
-    /// A record is a few hundred bytes; anything far past that is not one.
-    static let maxBytes = 64 * 1024
+    /// A record is a few hundred bytes; past this it is not one. The extension never writes one
+    /// this large (`canHold`), so the app may treat a larger file as damaged.
+    static let maxBytes = 256 * 1024
+    /// The longest address the extension offers to keep: far past any real page's, well inside
+    /// `maxBytes` with a title beside it.
+    public static let maxURLBytes = 64 * 1024
+
+    /// A page the extension can write a record for: a web page whose address fits.
+    public static func canHold(_ url: URL) -> Bool {
+        isWebPage(url) && url.absoluteString.utf8.count <= maxURLBytes
+    }
 
     /// Only web pages are saved: what the reading list and favorites hold.
     public static func isWebPage(_ url: URL) -> Bool {
@@ -114,7 +127,8 @@ public struct ShareSaveInbox: Sendable {
     /// Throws when it could not be written whole (the phone is full, most often): nothing of it
     /// is left.
     public func write(_ save: ShareSave) throws {
-        guard Self.isWebPage(save.url) else { throw CocoaError(.fileWriteUnsupportedScheme) }
+        let json = save.json
+        guard Self.canHold(save.url), json.count <= Self.maxBytes else { throw CocoaError(.fileWriteUnsupportedScheme) }
         let fm = FileManager.default
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         var values = URLResourceValues()
@@ -123,7 +137,7 @@ public struct ShareSaveInbox: Sendable {
         try? dir.setResourceValues(values)
         let ms = UInt64(max(0, save.savedAt.timeIntervalSince1970 * 1000))
         let name = String(format: "%013llu", ms) + "-" + UUID().uuidString.lowercased() + Self.suffix
-        try DurableWrite.publish(save.json, at: directory.appending(path: name))
+        try DurableWrite.publish(json, at: directory.appending(path: name))
     }
 
     // MARK: Reading (the app)
@@ -152,11 +166,19 @@ public struct ShareSaveInbox: Sendable {
                 continue
             }
             guard name.hasSuffix(Self.suffix) else { continue }
-            guard let data = read(file), let save = ShareSave.parse(data) else {
-                try? fm.removeItem(at: file)
+            switch read(file) {
+            case .unreadable:
+                // Not readable now (locked, an I/O error): kept for the next look.
                 continue
+            case .tooLarge:
+                try? fm.removeItem(at: file)
+            case .data(let data):
+                guard let save = ShareSave.parse(data) else {
+                    try? fm.removeItem(at: file)
+                    continue
+                }
+                found.append(Pending(save: save, file: file))
             }
-            found.append(Pending(save: save, file: file))
         }
         found += legacy()
         return found.sorted { ($0.save.savedAt, $0.file.lastPathComponent) < ($1.save.savedAt, $1.file.lastPathComponent) }
@@ -164,31 +186,28 @@ public struct ShareSaveInbox: Sendable {
 
     /// The records shipped builds wrote for Save for Later, as Reading List saves, whatever their
     /// age (Messages no longer sweeps them). A record with a link is the link; a note with a link
-    /// in it is that link. A note with none has no place in the reading list or anywhere else in
-    /// Plain (no build ever read it either): it goes, as does a record that does not parse.
+    /// in it is that link, the note whole as the item's excerpt. Left where they are, untouched: a
+    /// note with no link (Plain has no place for it; it is never deleted here) and a record that
+    /// cannot be read now or does not parse.
     func legacy() -> [Pending] {
         guard let legacyDirectory else { return [] }
         let fm = FileManager.default
         return ((try? fm.contentsOfDirectory(atPath: legacyDirectory.path)) ?? []).filter { $0.hasPrefix(Self.legacyPrefix) }.compactMap { name in
             let folder = legacyDirectory.appending(path: name, directoryHint: .isDirectory)
-            guard let data = read(folder.appending(path: Self.legacyRecord)),
+            guard case .data(let data) = read(folder.appending(path: Self.legacyRecord)),
                   let f = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let created = (f["created_at"] as? NSNumber)?.uint64Value
-            else {
-                try? fm.removeItem(at: folder)
-                return nil
-            }
+            else { return nil }
             let title = (f["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let url = (f["url"] as? String).flatMap(URL.init(string:)).flatMap { Self.isWebPage($0) ? $0 : nil }
-                ?? (f["text"] as? String).flatMap(Self.firstLink(in:))
-            guard let url else {
-                try? fm.removeItem(at: folder)
-                return nil
-            }
+            let text = (f["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let link = (f["url"] as? String).flatMap(URL.init(string:)).flatMap { Self.canHold($0) ? $0 : nil }
+            guard let url = link ?? text.flatMap(Self.firstLink(in:)) else { return nil }
+            // The words that came with it, unless they are only the address.
+            let note = text.flatMap { $0.isEmpty || $0 == url.absoluteString ? nil : $0 }
             return Pending(
                 save: ShareSave(
                     place: .readingList, url: url, title: title?.isEmpty == false ? title : nil,
-                    savedAt: Date(timeIntervalSince1970: Double(created) / 1000)
+                    savedAt: Date(timeIntervalSince1970: Double(created) / 1000), note: note
                 ),
                 file: folder
             )
@@ -199,7 +218,7 @@ public struct ShareSaveInbox: Sendable {
     static func firstLink(in text: String) -> URL? {
         guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
         let range = NSRange(text.startIndex..., in: text)
-        return detector.matches(in: text, range: range).lazy.compactMap(\.url).first(where: isWebPage)
+        return detector.matches(in: text, range: range).lazy.compactMap(\.url).first(where: canHold)
     }
 
     /// The store has it: the record goes (a folder for an old Save for Later record).
@@ -212,11 +231,24 @@ public struct ShareSaveInbox: Sendable {
         ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []).filter { !$0.hasPrefix(Self.tmpPrefix) }.count
     }
 
-    private func read(_ file: URL) -> Data? {
-        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+    private enum Read {
+        case data(Data)
+        /// Past `maxBytes`: no writer's record.
+        case tooLarge
+        /// It could not be read now (not there, locked, an I/O error): never taken for damaged.
+        case unreadable
+    }
+
+    private func read(_ file: URL) -> Read {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return .unreadable }
         defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: Self.maxBytes + 1), data.count <= Self.maxBytes else { return nil }
-        return data
+        do {
+            // Nil at once: an empty file, which no writer leaves (it renames only whole records).
+            let data = try handle.read(upToCount: Self.maxBytes + 1) ?? Data()
+            return data.count > Self.maxBytes ? .tooLarge : .data(data)
+        } catch {
+            return .unreadable
+        }
     }
 
     // MARK: Telling the app

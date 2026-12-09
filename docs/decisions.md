@@ -13434,20 +13434,26 @@ code ever read: the share was lost after 7 days. It could not keep a page at all
   notification (`<app group>.share-saves`) tells a running Plain to look. The app imports at launch
   once its database is open, at each return to the foreground and on that notification
   (`ShareSaveImport`, SystemSync), with ordinary `AppDatabase` writes (`saveForLater`,
-  `addFavorite`), so the sync triggers send them to iCloud like any other change. A record is
-  deleted only after the write; a crash in between imports it again, which changes nothing
-  (saving a page already in the list moves it to the top as unread, as Read Later does; a favorite
-  that exists stays as it was). The extension never opens SQLite: a second writer in a process iOS
+  `addFavorite`), so the sync triggers send them to iCloud like any other change. A file that
+  cannot be read now is kept for the next look; only one read whole that is not a record is
+  removed. The extension offers the two only for an address it can write (64 KB at most), so
+  nothing it confirms is refused later. The extension never opens SQLite: a second writer in a process iOS
   may suspend holding a file lock risks the 0xdead10cc kill and a torn database. Rejected: an App
   Group copy of the database (two writers), and handing the page over through a `plainbrowser:`
   link (an extension cannot open its app).
-- **The profile:** the one whose favorites the widgets and Shortcuts follow, the window the user
-  was in last (as "Profiles, no tab groups" decides for them). The extension cannot ask, and a
-  question in the sheet would be a setting nobody wants.
+- **The profile: always the default one.** The extension cannot know which profile the person
+  means, and a question in the sheet would be a setting nobody wants. Following "the window the
+  user was in last" (as the widgets do) raced at launch and on a switch: a save could land in
+  whichever profile happened to be open (Codex round 1). A fixed destination is predictable.
+- **A replay changes nothing.** A record is deleted only after the write, so a crash in between
+  imports it again. A reading list item added at or after the save's time is that save (or a
+  later one) and is left alone, read or not; an older item is saved again and moves to the top as
+  unread, as Read Later does in the app. An existing favorite stays as it was.
 - **Old Save for Later records are picked up.** `Messages/Handoff/saved-*/record.json` from shipped
   builds become Reading List items, whatever their age (Messages' import stopped sweeping them
-  after 7 days, so nothing deletes them first). A note with a link in it saves that link. A note
-  with no link has no place anywhere in Plain and is deleted, as it would have been at 7 days.
+  after 7 days, so nothing deletes them first). A note with a link in it saves that link, with the
+  whole note as the item's excerpt. A note with no link has no place in Plain: it is left in its
+  folder, never deleted by this import (owner to decide whether it should be).
 - **While someone is picked, a send is under way or waits for Try Again, the tiles are off:**
   keeping the page closes the sheet, which would silently drop the picks.
 - **Left out: Open in Plain.** iOS gives a share extension no way to open its own app

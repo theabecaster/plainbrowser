@@ -440,7 +440,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     }
 
     /// A web link can be kept (Read Later, Add to Favorites), signed in or not.
-    private var canSave: Bool { saves != nil && content.url.map(ShareSaveInbox.isWebPage) == true }
+    private var canSave: Bool { saves != nil && content.url.map(ShareSaveInbox.canHold) == true }
     /// There is someone to send to: the faces, the search field and Send.
     private var hasPicker: Bool { phase == .ready && !targets.isEmpty && !content.isEmpty }
 

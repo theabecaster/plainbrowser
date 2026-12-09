@@ -151,16 +151,17 @@ final class AppServices {
         importShareSaves(after: FixedChoices.shareSaveImportDelay)
     }
 
-    /// Imports what the Share extension saved into the profile the widgets follow: the one the
-    /// user was in last (docs/decisions.md, "Share sheet: Read Later and Add to Favorites"). Off
-    /// the main thread; a window that shows favorites reads them again when something landed.
+    /// Imports what the Share extension saved into the default profile's database, always
+    /// (docs/decisions.md, "Share sheet: Read Later and Add to Favorites"): the extension cannot
+    /// say which profile, and a fixed one never sends a save to whichever profile a launch or a
+    /// switch happened to have open. Off the main thread; a window that shows favorites reads them
+    /// again when something landed.
     func importShareSaves(after delay: Duration = .zero) {
         guard let shareSaves, watchingShareSaves, let opening else { return }
-        let profile = followedFavorites ?? profileFavorites
         Task.detached(priority: .utility) { [weak self] in
             if delay > .zero { try? await Task.sleep(for: delay) }
             guard let main = await opening.value else { return }
-            let stored = await shareSaves.run(into: profile ?? main)
+            let stored = await shareSaves.run(into: main)
             guard stored > 0 else { return }
             await MainActor.run {
                 for browser in self?.browsers.allObjects ?? [] { browser.shareSavesArrived() }

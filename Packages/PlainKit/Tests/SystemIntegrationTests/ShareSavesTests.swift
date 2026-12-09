@@ -53,11 +53,16 @@ import Testing
         try FileManager.default.copyItem(at: inbox.directory, to: copy)
         let importer = ShareSaveImport(inbox: inbox)
         #expect(await importer.run(into: database) == 4)
+        // Read since: a replay must not make it unread or move it.
+        let read = try #require(try await database.readingListItem(for: Self.a))
+        try await database.setReadingListItemRead(id: try #require(read.id), at: now.addingTimeInterval(10))
         try FileManager.default.removeItem(at: inbox.directory)
         try FileManager.default.moveItem(at: copy, to: inbox.directory)
         #expect(await importer.run(into: database) == 4)
 
         #expect(try await database.readingList().map(\.url) == [Self.a], "one item, however often it was shared")
+        let after = try #require(try await database.readingListItem(for: Self.a))
+        #expect(after.isRead && after.addedAt == read.addedAt, "a replay changes nothing")
         let favorites = try await database.favorites()
         #expect(favorites.map(\.url) == [Self.b] && favorites.first?.title == "Mine", "an existing favorite stays as it was")
         #expect(inbox.count == 0)
@@ -74,6 +79,7 @@ import Testing
         let fresh = inbox.directory.appending(path: ".tmp-\(ms(now.addingTimeInterval(-60)))-b")
         let nameless = inbox.directory.appending(path: ".tmp-nameless")
         for file in [stale, fresh, nameless] { try Data("{\"v\":1".utf8).write(to: file) }
+        try Data().write(to: inbox.directory.appending(path: "0-empty.json"))
         // Damaged, from a newer build, and not a web page: removed, never imported.
         try Data("not json".utf8).write(to: inbox.directory.appending(path: "1-damaged.json"))
         try Data(#"{"v":2,"place":"favorites","url":"https://a.example","saved_at":1}"#.utf8).write(to: inbox.directory.appending(path: "2-newer.json"))
@@ -88,6 +94,10 @@ import Testing
         #expect(throws: (any Error).self) {
             try inbox.write(ShareSave(place: .favorites, url: URL(string: "mailto:a@b.c")!, title: nil, savedAt: now))
         }
+        // Nor what it could not read back: an address past the limit is refused, not lost later.
+        let long = try #require(URL(string: "https://example.com/?q=" + String(repeating: "a", count: ShareSaveInbox.maxURLBytes)))
+        #expect(!ShareSaveInbox.canHold(long))
+        #expect(throws: (any Error).self) { try inbox.write(ShareSave(place: .readingList, url: long, title: nil, savedAt: now)) }
     }
 
     /// What shipped builds left for Save for Later (signed out of Messages), which no build read:
@@ -114,8 +124,11 @@ import Testing
         let list = try await database.readingList()
         #expect(Set(list.map(\.url.absoluteString)) == ["https://example.com/a", "https://example.com/old", "https://swift.org/blog"])
         #expect(list.first { $0.url.absoluteString == "https://example.com/a" }?.title == "A page")
-        // Imported or with no link to keep: gone. Messages' record stays.
-        #expect(try FileManager.default.contentsOfDirectory(atPath: legacy.path) == ["0190a0b0-0000-7000-8000-000000000001"])
+        // The note around the link is kept whole, as the item's excerpt.
+        #expect(list.first { $0.url.absoluteString == "https://swift.org/blog" }?.excerpt == "look at https://swift.org/blog today")
+        // Imported: gone. A note with no link has no place in Plain and is never deleted here;
+        // Messages' record stays too.
+        #expect(Set(try FileManager.default.contentsOfDirectory(atPath: legacy.path)) == ["0190a0b0-0000-7000-8000-000000000001", "saved-words"])
     }
 
     /// The writes are ordinary ones: with iCloud sync on, each goes to the outbox to be sent.

@@ -477,7 +477,7 @@ final class ShareSheetTests: XCTestCase {
         assertSavesOnly(sheet, hint: ShareSession.bannedLine)
         XCTAssertFalse(sheet.cancelButton.isHidden)
         capture("share-banned")
-        let (text, _) = try await sheet(.ended(.banned), input: .init(url: nil, text: "hi"))
+        let (text, _) = try await self.sheet(.ended(.banned), input: .init(url: nil, text: "hi"))
         XCTAssertEqual(text.status.text, ShareSession.bannedLine)
         XCTAssertNil(text.status.actionTitle)
     }

@@ -1107,8 +1107,8 @@ Accepted limits:
   client id, generation or conversation), which nothing read. The extension now offers Read Later
   and Add to Favorites instead, signed in or not, through the App Group's `ShareSaves/` folder
   (docs/decisions.md, "Share sheet: Read Later and Add to Favorites"). The app's share-saves import
-  reads the old records into the reading list, whatever their age, and deletes them; Messages'
-  import leaves `saved-*` alone. `.tmp-*` directories older than 1 hour are deleted (an extension
+  reads the old records with a link into the reading list, whatever their age, and deletes them
+  (a note with no link stays); Messages' import leaves `saved-*` alone. `.tmp-*` directories older than 1 hour are deleted (an extension
   killed mid-write).
 
 ### Drafts

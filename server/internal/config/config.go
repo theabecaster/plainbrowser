@@ -94,6 +94,12 @@ type Config struct {
 	// APNs is the push provider key. KeyPEM empty: pushes are not sent (the
 	// jobs wait).
 	APNs APNs
+	// Countdowns is PLAIN_COUNTDOWNS=1: countdowns tier B (a Live Activity
+	// on friends' Lock Screens started by the server's push; plan
+	// docs/research/chat-timer-plan.md §5.3). Off by default: new starts
+	// and activity tokens are ignored, while countdowns already live still
+	// get their changes, zero, end and sweep.
+	Countdowns bool
 	// SupportEmail is PLAIN_SUPPORT_EMAIL: the address /support shows.
 	SupportEmail string
 	// RestoreID and DBMoved are PLAIN_RESTORE_ID and PLAIN_DB_MOVED
@@ -257,6 +263,7 @@ func Load(get Getenv) (Config, error) {
 		LogLevel:         def(get("PLAIN_LOG_LEVEL"), "info"),
 		TrustProxyHeader: get("PLAIN_TRUST_PROXY") == "1",
 		TrustCloudflare:  get("PLAIN_TRUST_CLOUDFLARE") == "1",
+		Countdowns:       get("PLAIN_COUNTDOWNS") == "1",
 		DBMaxConns:       20,
 		ShutdownGrace:    20 * time.Second,
 	}

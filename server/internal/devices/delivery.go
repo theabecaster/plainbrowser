@@ -25,6 +25,9 @@ type delivery struct {
 	// notify: each recipient account's strongest notify, after the ping cap.
 	notify map[ids.ID]uint8
 	muted  map[ids.ID]bool
+	// passive: devices that get a countdown's push-to-start; their message
+	// push is passive (countdowns.go).
+	passive map[ids.ID]bool
 	// pending, when > 0, is the DM request generation this message is the
 	// one pending message of.
 	pending int64

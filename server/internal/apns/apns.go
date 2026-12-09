@@ -209,7 +209,11 @@ type Config struct {
 	Now    func() time.Time  // nil: time.Now
 	// BaseURL overrides the host per environment, for tests only (e.g. {Sandbox: srv.URL}).
 	BaseURL map[Environment]string
-	HTTP    *http.Client // nil: an HTTP/2-only client with a 10 s per-request timeout
+	// ManageURL and BroadcastURL override the channel management and broadcast hosts
+	// the same way (tests, or a host Apple moves).
+	ManageURL    map[Environment]string
+	BroadcastURL map[Environment]string
+	HTTP         *http.Client // nil: an HTTP/2-only client with a 10 s per-request timeout
 }
 
 // Client is the real APNs provider client. Safe for concurrent use.
@@ -220,6 +224,9 @@ type Client struct {
 	now    func() time.Time
 	base   map[Environment]string
 	http   *http.Client
+	// manage and broadcast are the channel hosts [CHAN], [BCAST].
+	manage    map[Environment]string
+	broadcast map[Environment]string
 
 	mu       sync.Mutex // guards the cached provider token; held while minting
 	jwt      string
@@ -243,6 +250,7 @@ func New(cfg Config) (*Client, error) {
 	c := &Client{
 		teamID: cfg.TeamID, keyID: cfg.KeyID, key: cfg.Key,
 		now: cfg.Now, http: cfg.HTTP, base: map[Environment]string{},
+		manage: map[Environment]string{}, broadcast: map[Environment]string{},
 	}
 	if c.now == nil {
 		c.now = time.Now
@@ -255,6 +263,24 @@ func New(cfg Config) (*Client, error) {
 			return nil, errors.New("apns: base URL for an unknown environment")
 		}
 		c.base[env] = strings.TrimRight(u, "/")
+	}
+	for env, u := range defaultManage {
+		c.manage[env] = u
+	}
+	for env, u := range c.base {
+		// [BCAST]'s connection section: the same hosts as device pushes.
+		c.broadcast[env] = u
+	}
+	for _, o := range []struct {
+		dst map[Environment]string
+		src map[Environment]string
+	}{{c.manage, cfg.ManageURL}, {c.broadcast, cfg.BroadcastURL}} {
+		for env, u := range o.src {
+			if _, ok := defaultBase[env]; !ok {
+				return nil, errors.New("apns: base URL for an unknown environment")
+			}
+			o.dst[env] = strings.TrimRight(u, "/")
+		}
 	}
 	if c.http == nil {
 		c.http = defaultHTTPClient()
@@ -434,6 +460,249 @@ func scrub(err error) error {
 		return fmt.Errorf("apns: %s: %w", ue.Op, ue.Err)
 	}
 	return errors.New("apns: request failed")
+}
+
+// Broadcast push notifications (Live Activities on a channel, iOS 18). Each
+// line below was read on developer.apple.com on 2026-12-09:
+//
+//   - [CHAN] /documentation/usernotifications/sending-channel-management-requests-to-apns:
+//     channels are managed on "api-manage-broadcast.sandbox.push.apple.com:2195"
+//     (development) and "api-manage-broadcast.push.apple.com:2196" (production) over
+//     HTTP/2 with the same provider token; create is POST /1/apps/<bundleId>/channels
+//     with {"message-storage-policy": 0|1, "push-type": "LiveActivity"}, answered 201
+//     with the channel in the apns-channel-id header and an empty body; delete is
+//     DELETE /1/apps/<bundleId>/channels with apns-channel-id, answered 204. "Up to
+//     10,000 channels for your app in the development and production environment,
+//     respectively." "Channels can't be shared across environments." "Don't make
+//     assumptions on the channel ID size." "APNs may still deliver stored messages
+//     after you delete the channel." Most Recent Message Stored keeps a message "for
+//     a maximum duration of 8 hours".
+//   - [BCAST] /documentation/usernotifications/sending-broadcast-push-notification-requests-to-apns:
+//     POST /4/broadcasts/apps/<bundle ID> with apns-channel-id, apns-expiration
+//     (required; nonzero stores until then), apns-priority (10, 5 or 1) and
+//     apns-push-type liveactivity; payload at most 5 KB (5,120 bytes); 200 on success.
+//     UNVERIFIED, the host: the page's connection section names
+//     "api.sandbox.push.apple.com:443" and "api.push.apple.com:443", but its own
+//     sample request shows "host = api-broadcast.sandbox.push.apple.com". This client
+//     follows the connection section; the device check (plan §15 C12) settles it, and
+//     Config.BroadcastURL changes it without code.
+//   - Error reasons ([ERRS] /documentation/usernotifications/handling-error-responses-from-apns):
+//     400 MissingChannelId, BadChannelId, ChannelNotRegistered, CannotCreateChannelConfig
+//     (the channel limit), BadExpirationDate.
+
+// MaxBroadcastPayload is a broadcast's payload limit [BCAST].
+const MaxBroadcastPayload = 5120
+
+// maxChannelID bounds a channel id APNs hands back. Apple says not to assume its size
+// [CHAN]; 512 bytes leaves room while keeping a hostile answer out of the database.
+const maxChannelID = 512
+
+var defaultManage = map[Environment]string{
+	Sandbox:    "https://api-manage-broadcast.sandbox.push.apple.com:2195",
+	Production: "https://api-manage-broadcast.push.apple.com:2196",
+}
+
+// Broadcast is one push on a channel.
+type Broadcast struct {
+	Channel    string    // apns-channel-id
+	Priority   int       // apns-priority: 10, 5 or 1; 0 means 10
+	Expiration time.Time // apns-expiration, required by APNs; must not be zero here
+	Payload    []byte
+}
+
+// Broadcaster manages channels and sends on them.
+type Broadcaster interface {
+	// CreateChannel makes a Live Activity channel with the storage policy and returns
+	// its id. A Result that is not 201 comes back with an empty id and a nil error.
+	CreateChannel(ctx context.Context, env Environment, bundle string, storagePolicy int) (string, Result, error)
+	// DeleteChannel deletes a channel (204 on success).
+	DeleteChannel(ctx context.Context, env Environment, bundle, channel string) (Result, error)
+	// Broadcast sends one push on a channel (200 on success).
+	Broadcast(ctx context.Context, env Environment, bundle string, b Broadcast) (Result, error)
+	// ListChannels reads every channel of the app in env (200 on success).
+	ListChannels(ctx context.Context, env Environment, bundle string) ([]string, Result, error)
+}
+
+var _ Broadcaster = (*Client)(nil)
+
+// ValidateChannel checks a channel id: base64 text, 1 to 512 bytes.
+func ValidateChannel(s string) error {
+	if len(s) < 1 || len(s) > maxChannelID {
+		return invalid("channel id is not 1 to 512 bytes")
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '+' || c == '/' || c == '=' || c == '-' || c == '_') {
+			return invalid("channel id is not base64")
+		}
+	}
+	return nil
+}
+
+// ValidateBroadcast checks a broadcast the way Broadcast does before any network call.
+func ValidateBroadcast(env Environment, bundle string, b Broadcast) error {
+	if _, ok := defaultBase[env]; !ok {
+		return invalid("unknown environment")
+	}
+	if bundle == "" || !headerSafe(bundle) || strings.ContainsAny(bundle, "/?#% ") {
+		return invalid("bad bundle id")
+	}
+	if err := ValidateChannel(b.Channel); err != nil {
+		return err
+	}
+	if len(b.Payload) == 0 || len(b.Payload) > MaxBroadcastPayload {
+		return invalid("broadcast payload empty or over 5120 bytes")
+	}
+	if b.Priority != 0 && b.Priority != 1 && b.Priority != 5 && b.Priority != 10 {
+		return invalid("priority is not 0, 1, 5 or 10")
+	}
+	if b.Expiration.IsZero() || b.Expiration.Unix() <= 0 {
+		// Plain's channels store the most recent message (policy 1); a zero expiration
+		// would store nothing [BCAST], so it is refused here.
+		return invalid("a broadcast needs an expiration")
+	}
+	return nil
+}
+
+func (c *Client) manageURL(env Environment, bundle string) string {
+	return c.manage[env] + "/1/apps/" + bundle + "/channels"
+}
+
+// do sends one request with the provider token and reads the answer like Send.
+func (c *Client) do(ctx context.Context, method, url string, body []byte, header map[string]string) (Result, http.Header, error) {
+	jwt, err := c.providerToken()
+	if err != nil {
+		return Result{}, nil, err
+	}
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, url, rd)
+	if err != nil {
+		return Result{}, nil, errors.New("apns: building the request failed")
+	}
+	req.Header.Set("authorization", "bearer "+jwt)
+	for k, v := range header {
+		req.Header.Set(k, v)
+	}
+	if body != nil {
+		req.Header.Set("content-type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return Result{}, nil, scrub(err)
+	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrain))
+		resp.Body.Close()
+	}()
+	res := Result{Status: resp.StatusCode, ApnsID: resp.Header.Get("apns-request-id")}
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return res, resp.Header, nil
+	}
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+	res.Reason, _ = parseErrorBody(b)
+	if res.Status == http.StatusForbidden && (res.Reason == "ExpiredProviderToken" || res.Reason == "InvalidProviderToken") {
+		c.dropToken(jwt)
+	}
+	return res, resp.Header, nil
+}
+
+// CreateChannel implements Broadcaster [CHAN].
+func (c *Client) CreateChannel(ctx context.Context, env Environment, bundle string, storagePolicy int) (string, Result, error) {
+	if _, ok := defaultBase[env]; !ok || bundle == "" || !headerSafe(bundle) || strings.ContainsAny(bundle, "/?#% ") ||
+		(storagePolicy != 0 && storagePolicy != 1) {
+		return "", Result{}, invalid("bad channel request")
+	}
+	body, _ := json.Marshal(struct {
+		Policy   int    `json:"message-storage-policy"`
+		PushType string `json:"push-type"`
+	}{storagePolicy, "LiveActivity"})
+	res, h, err := c.do(ctx, http.MethodPost, c.manageURL(env, bundle), body, nil)
+	if err != nil || res.Status != http.StatusCreated {
+		return "", res, err
+	}
+	id := h.Get("apns-channel-id")
+	if ValidateChannel(id) != nil {
+		return "", Result{Status: http.StatusBadGateway, Reason: "BadChannelIdAnswer"}, nil
+	}
+	return id, res, nil
+}
+
+// DeleteChannel implements Broadcaster [CHAN].
+func (c *Client) DeleteChannel(ctx context.Context, env Environment, bundle, channel string) (Result, error) {
+	if _, ok := defaultBase[env]; !ok || ValidateChannel(channel) != nil || bundle == "" || !headerSafe(bundle) ||
+		strings.ContainsAny(bundle, "/?#% ") {
+		return Result{}, invalid("bad channel request")
+	}
+	res, _, err := c.do(ctx, http.MethodDelete, c.manageURL(env, bundle), nil, map[string]string{"apns-channel-id": channel})
+	return res, err
+}
+
+// ListChannels implements Broadcaster [CHAN] "Read all channel IDs for a bundle
+// ID": GET /1/apps/<bundleId>/all-channels, 200 with {"channels": [...]}.
+// UNVERIFIED: the page says both "the body of the response empty" and that the
+// body holds "channels"; this reads the body and takes an empty one as no list.
+func (c *Client) ListChannels(ctx context.Context, env Environment, bundle string) ([]string, Result, error) {
+	if _, ok := defaultBase[env]; !ok || bundle == "" || !headerSafe(bundle) || strings.ContainsAny(bundle, "/?#% ") {
+		return nil, Result{}, invalid("bad channel request")
+	}
+	jwt, err := c.providerToken()
+	if err != nil {
+		return nil, Result{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.manage[env]+"/1/apps/"+bundle+"/all-channels", nil)
+	if err != nil {
+		return nil, Result{}, errors.New("apns: building the request failed")
+	}
+	req.Header.Set("authorization", "bearer "+jwt)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, Result{}, scrub(err)
+	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrain))
+		resp.Body.Close()
+	}()
+	// 10,000 channels of at most 512 bytes each, quoted: bounded well below 8 MiB.
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	res := Result{Status: resp.StatusCode, ApnsID: resp.Header.Get("apns-request-id")}
+	if res.Status != http.StatusOK {
+		res.Reason, _ = parseErrorBody(body)
+		return nil, res, nil
+	}
+	var v struct {
+		Channels []string `json:"channels"`
+	}
+	if json.Unmarshal(body, &v) != nil {
+		return nil, Result{Status: http.StatusBadGateway, Reason: "BadListAnswer"}, nil
+	}
+	out := v.Channels[:0]
+	for _, id := range v.Channels {
+		if ValidateChannel(id) == nil {
+			out = append(out, id)
+		}
+	}
+	return out, res, nil
+}
+
+// Broadcast implements Broadcaster [BCAST]. No apns-topic: the path names the app.
+func (c *Client) Broadcast(ctx context.Context, env Environment, bundle string, b Broadcast) (Result, error) {
+	if err := ValidateBroadcast(env, bundle, b); err != nil {
+		return Result{}, err
+	}
+	priority := b.Priority
+	if priority == 0 {
+		priority = 10
+	}
+	res, _, err := c.do(ctx, http.MethodPost, c.broadcast[env]+"/4/broadcasts/apps/"+bundle, b.Payload, map[string]string{
+		"apns-channel-id": b.Channel,
+		"apns-push-type":  "liveactivity",
+		"apns-priority":   strconv.Itoa(priority),
+		"apns-expiration": strconv.FormatInt(b.Expiration.Unix(), 10),
+	})
+	return res, err
 }
 
 // parseErrorBody reads {"reason": "...", "timestamp": <ms>} leniently: a

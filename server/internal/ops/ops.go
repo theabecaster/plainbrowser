@@ -747,6 +747,26 @@ func (e *Env) status(ctx context.Context) error {
 	}
 	e.printf("\naccounts %d  open reports %d  held reports %d  failed attachment rows %d\n", accounts, open, held, failed)
 
+	// Countdowns tier B, the cost guard (docs/research/chat-timer-plan.md §5.5): what is live
+	// now, and the APNs requests of today and the last 7 days. Counts only, never a key.
+	var running, live, channels, pending int
+	if err := e.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM countdowns WHERE state = 'running'), (SELECT count(*) FROM countdowns),
+		(SELECT count(*) FROM countdown_channels), (SELECT count(*) FROM countdown_jobs WHERE done_at IS NULL)`).
+		Scan(&running, &live, &channels, &pending); err != nil {
+		return err
+	}
+	var starts, startPushes, channelPushes, calls, skipped, weekPushes int
+	if err := e.Pool.QueryRow(ctx, `SELECT coalesce(sum(starts) FILTER (WHERE day = $1::date), 0), coalesce(sum(start_pushes) FILTER (WHERE day = $1::date), 0),
+		coalesce(sum(channel_pushes) FILTER (WHERE day = $1::date), 0), coalesce(sum(channel_calls) FILTER (WHERE day = $1::date), 0),
+		coalesce(sum(skipped) FILTER (WHERE day = $1::date), 0), coalesce(sum(start_pushes + channel_pushes + channel_calls), 0)
+		FROM countdown_usage WHERE day > $1::date - 7`, e.Clock.Now().UTC().Format("2006-01-02")).
+		Scan(&starts, &startPushes, &channelPushes, &calls, &skipped, &weekPushes); err != nil {
+		return err
+	}
+	e.printf("countdowns: %d running, %d rows, %d channels (breaker 8000), %d jobs pending\n", running, live, channels, pending)
+	e.printf("  today: %d started, %d skipped, %d start pushes, %d channel pushes, %d channel calls; 7 days: %d APNs requests\n",
+		starts, skipped, startPushes, channelPushes, calls, weekPushes)
+
 	// The ban list against the database.
 	objects, err := e.Bucket.List(ctx, "banned/")
 	if err != nil {

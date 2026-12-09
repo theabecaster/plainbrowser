@@ -24,7 +24,7 @@ Plain does not tolerate objectionable content or abusive users. In Messages and 
 3. **Harassment.** No repeated unwanted contact after someone blocks you or asks you to stop. No targeting a person or a group for who they are.
 4. **Private images and information.** No intimate images of someone without their consent. No sharing someone's private details (address, phone, documents) to hurt them.
 5. **Sexual content sent to people who did not ask for it.**
-6. **Spam and scams.** No bulk or repeated unwanted messages, fake offers, phishing, malware or links meant to steal accounts or money.
+6. **Spam and scams.** No bulk or repeated unwanted messages, fake offers, phishing, malware or links meant to steal accounts or money. A countdown puts a card on your friends' Lock Screens: use it only for plans you share with them.
 7. **Illegal goods and services.**
 8. **Pretending to be someone else.** No handles or profiles meant to fool people.
 9. **Getting around Plain's limits or a ban.** No new accounts to avoid a ban, no tools that send in bulk.

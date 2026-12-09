@@ -129,9 +129,21 @@ Auth §4A owns the rules. The wire:
 | `GET /v1/accounts/{account_id}/devices` | — | 200, below. 404 `not_found` |
 | `GET /v1/accounts/{account_id}/devices/history?after=v&limit=n` | — | 200 `{"lists": [{"dl", "sig"}]}`: lists with version > `v`, ascending, `limit` ≤ 100 (default 100). Includes lists signed by retired keys (protocol §5, §10) |
 | `POST /v1/devices/me/prekeys` | `prekeys` [{`pk`, `sig`}], 1 to 10 | 200 `{"windows_ahead": n}`. A prekey identical to a stored one is a no-op; a different one overlapping a stored window is 400 `bad_window` |
-| `PUT /v1/devices/me/push` | `token` (hex), `environment` (`sandbox`, `production`: the APNs host of the profile the build was signed with, read by the app from that profile, not from its build configuration), `push_secret`, `filtering` (bool) | 204. A token names one install: any other device row holding the same token loses it in the same transaction |
-| `DELETE /v1/devices/me/push` | — | 204 |
+| `PUT /v1/devices/me/push` | `token` (hex), `environment` (`sandbox`, `production`: the APNs host of the profile the build was signed with, read by the app from that profile, not from its build configuration), `push_secret`, `filtering` (bool), optional `activity_token` (countdowns, §5 "Countdowns") | 204. A token names one install: any other device row holding the same token loses it (and its activity token) in the same transaction |
+| `DELETE /v1/devices/me/push` | — | 204. The activity token goes with the push token |
 | `GET /v1/handles/{handle}` | — | 200 `{"account_id", "handle"}`; 404 `not_found`. Exact match only. 60 lookups an hour per account |
+
+**`activity_token`** (countdowns tier B, plan `docs/research/chat-timer-plan.md` §5.3): the Live
+Activities push-to-start token from `Activity<CountdownActivityAttributes>.pushToStartTokenUpdates`,
+lowercase or uppercase hex of 16 to 100 bytes (200 hex characters, what the push client sends). Three states: **absent** keeps the stored one (old
+builds, plain token refreshes), **`null`** clears it (Live Activities turned off, Don't Allow), a
+**string** sets it. Another shape is 400 `malformed`. It follows the device's `environment` (no
+environment of its own) and goes whenever the push token goes: `DELETE`, sign-out, removal, the
+restore step, an APNs 410 on the alert token. Another device row holding the same activity token
+loses it. An APNs 410 (or `BadDeviceToken`, `DeviceTokenNotForTopic`) on a push-to-start clears
+only `activity_token`, and only if the stored one is still the one that failed. With the server's
+countdowns flag off (`PLAIN_COUNTDOWNS`), a string is accepted and not stored; `null` still clears.
+The app sends it at every `pushToStartTokenUpdates` yield, at sign-in and at device registration.
 
 `GET /v1/accounts/{account_id}/devices` answers:
 
@@ -264,7 +276,7 @@ account's devices accepted, kept once per record id, numbered per account by `po
 | `GET /v1/conversations/{id}` | — | `{"id", "kind", "membership_version", "last_seq", "members": [{"account_id", "role", "state"}], "muted_until"}` |
 | `GET /v1/conversations/{id}/commits?after=v&through=w&limit=n` | — | `{"membership_version", "commits": [{"seq", "commit", "sig"}]}`, versions in (`v`, `w`], ascending, `limit` ≤ 100 (default 100); `through` optional (default: head). Kept for the conversation's life |
 | `POST /v1/conversations/{id}/commits` | `commit`, `sig`, optional `bundle` (class `control`, at the commit's `new_version`, normally a `group_meta`) | 200 `{"seq", "membership_version", "bundle_seq", "duplicate"}`; `bundle_seq` is null without a bundle |
-| `POST /v1/bundles` | a bundle object | 200 `{"seq", "accepted_at", "duplicate"}` |
+| `POST /v1/bundles` | a bundle object, optional `countdown` or `countdown_change` ("Countdowns" below) | 200 `{"seq", "accepted_at", "duplicate"}`, plus `"countdown": "accepted"` or `"skipped"` when the bundle carried a countdown member (a duplicate answers what the first accept did) |
 | `POST /v1/conversations/{id}/typing` | `membership_version`, `envelopes` (class `ephemeral`, `ct` 528 bytes) | 202. Not stored; delivered to open streams only. 1 per 3 s per device per conversation |
 | `POST /v1/conversations/{id}/accept` | — or `{"proof": {"ap", "sig"}}` (§8, optional) | 204, or 200 `{"proof": true}` when the proof was checked and is stored. Ends this account's `request` state (§8) |
 | `DELETE /v1/conversations/{id}/request` | — | 204. DM requests only (§8) |
@@ -351,6 +363,50 @@ The server recomputes it; a mismatch is 400 `hash_mismatch`.
 
 Every refusal writes nothing, so the client may change the bundle and resend with the same
 `client_id`. Steps 4 to 10 run inside the transaction below, under its locks.
+
+### Countdowns (tier B)
+
+Plan `docs/research/chat-timer-plan.md` §5.3, §14.7 amendments, §14.8 R13, R15. Two optional
+top-level members of the bundle object, beside its envelopes and outside its hash:
+
+| Member | Shape | Rides on |
+|---|---|---|
+| `countdown` | `{"key", "duration_s"}`: `key` is the countdown's `countdownKey` = base64url(SHA-256(`label("plain.countdown.v1")` ‖ conversation id ‖ sender account ‖ client id)[0:16]) (22 characters; MessagesCore `CountdownBody.key`), `duration_s` an integer 60 to 14,400 | a `message` bundle whose non-`self` envelopes are all `normal` or `ping`, not an unsend |
+| `countdown_change` | `{"key", "add_s": 300}` (+5 Min), `{"key", "cancel": true}` or `{"key", "unsend": true}`: exactly one of the three | `add_s`, `cancel`: a `message` bundle (the change message). `unsend`: the countdown sender's unsend bundle of the countdown message itself (`retract_seq` = its seq) |
+
+**Never a refusal.** The bundle is checked and accepted exactly as without them. Countdown
+metadata the server does not take is **skipped**: the answer says `"countdown": "skipped"`, nothing
+is started or changed, the message's pushes are as usual, and the client never retries it. Skipped:
+a member out of shape (not an object, a missing or extra action, a key that is not 22 base64url
+characters, `duration_s` not an integer in range, `add_s` other than 300; any JSON number is
+accepted on the wire for `duration_s` and `add_s` so a bad number never refuses the message); both
+members at once; the wrong bundle class; a start whose `key` is not the key of (this
+conversation, the sending account, this bundle's `client_id`); a change whose key names no
+countdown, or one of another conversation or another sender; `add_s` or `cancel` when the
+countdown is not running at the bundle's `accepted_at` (cancelled, replaced, unsent, or past its
+end), a fourth extension; an `unsend` of a countdown already unsent or with another `retract_seq`;
+the quotas and the breaker below; the server flag off (starts only). Changes apply in `seq` order:
+the conversation lock serializes them, and each is checked against the end the server holds at
+that bundle's `accepted_at`. A JSON `null` member is the same as an absent one; a member name in
+another case is unknown and ignored, as every unknown member (S20).
+
+**End.** `ends_at` = the countdown message's `accepted_at` + `duration_s` + 300 s per accepted
+extension (at most 3). A valid newer start by the same sender in the same conversation ends the
+older running one (`replaced`) even when the newer is skipped for a quota or the flag, so the Lock
+Screen follows the bubbles (a start over the 4-an-hour cap is void on the phones too and replaces
+nothing).
+
+**Quotas** (all skip, never refuse): 4 starts an hour per sender per conversation (rolling); 12
+started a day per sender (rolling 24 h); at most 2 running per sender; a recipient device gets at
+most 6 starts an hour (beyond that the countdown is taken without that device); no new start with
+recipients while 8,000 channels are live (Apple allows 10,000 per environment).
+
+**Fan-out.** The push-to-start goes to every device the bundle itself was addressed to, of an
+account other than the sender's, whose account would get a push for a `normal` message now
+(accepted, not muted, not blocked either way, not banned), that has an `activity_token`. For those
+devices the message's own push is **passive** (list only, no sound, §13); everyone else gets the
+message's push as usual. No recipient device with a token: the countdown is recorded (for its
+changes and quotas) and nothing is sent.
 
 ### Locks and the accepting transaction
 
@@ -881,6 +937,30 @@ Headers: `apns-push-type: alert`, `apns-collapse-id` (`m.<ref>` or `p.<ref>`), `
 for alerts, mentions and filtered pushes; 5 for passive updates), `apns-expiration` (7 days for
 alerts; 0 otherwise), `apns-topic` (the environment's bundle id).
 
+**Countdown pushes** (tier B, §5 "Countdowns"; Apple pages read 2026-12-09, cited in
+`server/internal/countdowns` and `server/internal/apns`). Nothing in them is user content: `c` is
+the countdown key, `e` its end.
+
+| Push | Where | Headers | `aps` |
+|---|---|---|---|
+| Push-to-start, one per target device | `/3/device/<activity_token>` on the device's environment | `apns-push-type: liveactivity`, `apns-topic: <bundle id>.push-type.liveactivity`, `apns-priority: 10`, `apns-expiration`: the end (an offline phone never starts one that is over) | `timestamp` (now), `event: "start"`, `content-state` `{"e": <end, Unix s>}`, `stale-date` (the end), `attributes-type: "CountdownActivityAttributes"`, `attributes` `{"c": <key>}`, `alert` `{"title": {"loc-key": "COUNTDOWN"}, "body": {"loc-key": "COUNTDOWN"}}` (no `sound`), `input-push-channel`: the channel |
+| Channel create, once per countdown and environment used | `POST /1/apps/<bundle id>/channels` on `api-manage-broadcast[.sandbox].push.apple.com` (2196 production, 2195 sandbox) | provider token | body `{"message-storage-policy": 1, "push-type": "LiveActivity"}`; 201 with `apns-channel-id` |
+| +5 Min | `POST /4/broadcasts/apps/<bundle id>` on the device push host (UNVERIFIED host, see `apns.go`) | `apns-channel-id`, `apns-push-type: liveactivity`, `apns-priority: 10`, `apns-expiration`: the start + 8 h | `event: "update"`, `content-state` `{"e": <new end>}`, `stale-date` |
+| Zero | same, at the end (moved by each +5; dropped at cancel, replacement, unsend, account deletion) | same | `event: "update"`, `content-state` `{"e": <end>, "z": 1}` (drawn "Now") |
+| End | same, 15 min after zero, or at once after a cancel, replacement or unsend | same | `event: "end"`, `content-state` (`"z": 1` only when zero was reached), `dismissal-date`: now |
+| Channel delete | `DELETE /1/apps/<bundle id>/channels` with `apns-channel-id` | provider token | 204. At the start + 8 h (the sweep), or at once after the end when the sender's account is deleted |
+| Channel list | `GET /1/apps/<bundle id>/all-channels` | provider token | every 6 h (`countdown_reconcile`): a channel APNs holds that the database does not know is deleted (a crash between its creation and its row). Assumes no other server uses this bundle id |
+
+Retries: a push-to-start is sent at most once per device (a target is claimed before its push; no
+answer is not retried) and its job at most 5 times, never with under 30 s left; channel updates,
+zero, end and purges are retried until the start + 8 h (backoff 5 s, 20 s, 80 s, then every 5
+min). A banned sender's running countdowns are cancelled in the ban (their end goes at once). The
+countdown worker runs apart from the message push worker.
+
+No `alert` on any channel push. The content state is `{"e": Int, "z": Int?}`: `e` is Unix
+seconds, so the app's `ContentState` declares it as an integer, never a `Date` (the system decodes
+with a default `JSONDecoder`).
+
 ## 14. Errors
 
 | HTTP | `error` | Where | Client does |
@@ -943,6 +1023,7 @@ bundle (protocol §14), so the dedup key answers.
 | DM requests | 1 pending `message` bundle per sender per DM request |
 | Group requests | 5 pending per account from accounts it has not accepted |
 | Pings | 3 a minute per sender per conversation; the rest become `normal` |
+| Countdowns (tier B) | 4 starts an hour per sender per conversation, 12 a day per sender, 2 running per sender, 6 starts an hour per recipient device, 3 extensions, 8,000 live channels; all skip the countdown, never the message (§5 "Countdowns") |
 | Typing | 1 request per 3 s per device per conversation |
 | Handle lookups | 60 an hour per account |
 | People Nearby (§8A) | 60 publishes, 600 resolved ids and 900 `around` asks an hour per account; 16 ids a request; a token lives 10 minutes |

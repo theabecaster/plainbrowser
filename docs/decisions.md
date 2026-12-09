@@ -14983,3 +14983,48 @@ itself, its re-authentication and the trust policy are unchanged.
   before iCloud Keychain delivers loses the account's synced history; two Apple IDs cannot share
   one account until step 2; a friend who never verified moves to the new key with the quiet row
   only (owner, 2026-12-06).
+
+## Plain Team's places: the routes and the arrival mark (2026-12-09, team-friend-places)
+
+Part A's navigation for Plain Team (docs/research/team-friend-design.md §6.2, §6.3, §18). The
+catalog is `HelpPlace` (BrowserCore); the window opens it through `HelpPlaceOpening`, which the
+shell implements (`BrowserViewController+HelpPlaces`) and hands to `MessagesViewController.helpPlaces`
+in `makeMessagesController`, so the chat reaches the browser only through it.
+
+- **One route per id, availability checked again at the tap.** A place that no longer applies
+  (the tab closed since the card was drawn) plays "nothing there" and opens nothing; the card
+  says why (`HelpPlaceAvailability.line`). `helpPlaceContext()` reads the state rules the page
+  sheet itself uses (`pageSheetPlaces`), and "a regular page" is "Site Settings exists here".
+- **Which places stay over the chat.** On a phone Settings, the Passport and Messages' own screens
+  open over Messages (sheets; Done comes back to the chat as it was). Every other place (the page
+  sheet, Site Settings, the pill's Appearance, the switcher, Archived Tabs, History, Reading List,
+  Favorites, Downloads) is about pages: Messages goes first with its own button's motion
+  (`hideMessagesSurface`), then the place opens on the page; the Messages button brings the chat
+  back. History, Reading List, Favorites and Downloads count as page places because their rows
+  open pages, which would otherwise load under the chat. On wide screens Messages is the side pane
+  and stays: the place opens beside it (History as a sheet, so the pane keeps Messages), and a
+  pane that had the whole width steps down to Narrow first (`messagesMakeWayForPage`).
+- **The mark** (`PlaceMark`, `placeMarkRow`): the target comes into view (`Motion.content`), then
+  one pulse to `Motion.pulseScale` on `quick`, back on `zoomReturn`, the pressed wash
+  (`Palette.pressed`, the selection tint) in on `quick` and fading on `content`. A target wider
+  than 60% of the window (a full-width row) keeps its tint and does not scale: 4% of a row is
+  16 pt past its card. Reduce Motion: the tint alone. VoiceOver moves to the target
+  (`.layoutChanged`; `accessibilityFocused` in SwiftUI). It waits for the screen to rest first
+  (`FixedChoices.helpPlaceSettle`, 0.45 s: `surfaceArrive` and a few frames).
+- **Menus can't pulse.** UIKit draws them, so an item in Site Settings, the pill's Appearance menu
+  and the tabs menu is marked by opening the menu (`performPrimaryAction`, the tabs button's
+  long-press menu by the same call for that one time) and drawing the item's glyph in the accent
+  while it is open (`updateVisibleMenu`). Where the item is not in the menu on this page (Pop-ups
+  before a site tried one, a permission never asked, Reopen Closed Tab with nothing closed) the
+  control itself pulses instead. Site Settings itself (`page.siteSettings`) pulses its row.
+- **Places with nothing to mark** (`page.menu`, `tabs.switcher`, `tabs.archived`, the lists,
+  `messages`, `passport`): the screen is the arrival; VoiceOver moves to it. `tabs.private` slides
+  the switcher to its Private side with the switcher's own control, then pulses that side.
+  `messages.new` and `messages.addFriends` pulse the list's header button, never open the picker:
+  the person does the rest.
+- **Signpost** `team.place.open`, the tap to the mark, ended `marked`, `shown`, `missing`,
+  `unavailable` or `replaced` (a second Open before the first landed).
+- **Tests.** BrowserCoreTests `HelpPlaceTests` (availability and the catalog); UI tests
+  `HelpPlaceTests` (phone) and `HelpPlaceWideTests` (Wide plan) open every id, one launch each,
+  through `-PlainHelpPlace <id>` (Debug: Messages opens, then the place through Messages'
+  `helpPlaces`), and read the probe each mark leaves (`helpPlace.mark`).

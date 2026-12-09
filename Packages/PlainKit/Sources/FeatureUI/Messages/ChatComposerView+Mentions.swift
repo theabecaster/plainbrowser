@@ -111,8 +111,8 @@ extension ChatComposerView {
         for run in runs {
             // A token's first run whose words are its name stays; a copy of it (a paste) and a
             // run whose words changed become plain words. A name taken out and put back whole
-            // (Undo) is a name again.
-            if !keep.contains(run.token), let info = mentionTokens[run.token] ?? removedMentionTokens[run.token],
+            // (Undo) is a name again while its person is still offered here and the field has room.
+            if !keep.contains(run.token), let info = mentionTokens[run.token] ?? restorable(run.token),
                ns.substring(with: run.range) == info.name {
                 keep.insert(run.token)
                 if mentionTokens[run.token] == nil {
@@ -131,6 +131,15 @@ extension ChatComposerView {
             mentionTokens[token] = nil
         }
         if broken || restyle { restyleMentions() }
+    }
+
+    /// A name taken out earlier that may be a name again: its person is still offered (a member,
+    /// not blocked) and the field holds fewer than the most names a message carries.
+    private func restorable(_ token: String) -> (person: ChatPerson, name: String)? {
+        guard let info = removedMentionTokens[token], mentionTokens.count < MessageMentions.maxRanges,
+              mentionPeople.contains(where: { $0.id == info.person.id })
+        else { return nil }
+        return info
     }
 
     /// The field's look from its names: plain everywhere, a name's look on each kept run.

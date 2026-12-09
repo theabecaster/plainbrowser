@@ -473,7 +473,13 @@ extension MessagesEngine {
             else { return false }
             content.body = body
             content.pingAccounts = BodyEncoder.ids(kept).map(\.uuidString)
-            try db.execute(sql: "UPDATE message SET mentions = ? WHERE id = ?", arguments: [StoredMentions.bind(kept, to: text), message])
+            // The ranges keep the version they were checked at (a caption edited meanwhile was
+            // checked at its edit's), as an acknowledged edit's do.
+            let checkedAt = StoredMentions.version(caption?.mentions)
+            try db.execute(
+                sql: "UPDATE message SET mentions = ? WHERE id = ?",
+                arguments: [StoredMentions.bind(kept.map { StoredMention(range: $0, named: true) }, to: text, version: checkedAt), message]
+            )
             try db.execute(
                 sql: "UPDATE outbox SET content = ?, state = 1, next_attempt_at = ? WHERE id = ? AND client_id = ?",
                 arguments: [try JSONEncoder().encode(content), Int64(now), read.outboxID, client.bytes]

@@ -50,27 +50,57 @@ import UIKit
         view.keyCommands?.first { $0.input == input && $0.modifierFlags == [] }
     }
 
-    @Test func undoBringsADeletedNameBackAsAName() throws {
+    /// Backspace as the keyboard sends it: the delegate is asked first (a name goes whole there).
+    private func backspace(_ composer: ChatComposerView) {
+        let view = composer.textView
+        let caret = view.selectedRange.location
+        guard caret > 0 else { return }
+        let range = (view.text as NSString).rangeOfComposedCharacterSequence(at: caret - 1)
+        if composer.textView(view, shouldChangeTextIn: range, replacementText: "") { view.deleteBackward() }
+    }
+
+    /// Ends the run loop's turn, so each step is an Undo step of its own, as a keystroke is.
+    private func nextTurn() async {
+        try? await Task.sleep(for: .milliseconds(60))
+    }
+
+    @Test func undoBringsADeletedNameBackAsAName() async throws {
         let (composer, window) = composer()
         defer { window.isHidden = true }
         type("hi @sa", in: composer)
         #expect(!composer.mentionList.isHidden, "@sa offers Sam")
+        await nextTurn()
         composer.pickMention(Self.sam, how: "test")
         #expect(composer.text == "hi Sam Okafor ")
         #expect(composer.mentions.count == 1)
+        await nextTurn()
 
-        composer.textView.deleteBackward()
-        composer.textView.deleteBackward()
-        #expect(composer.text == "hi ", "Backspace at the name's end takes it whole")
+        backspace(composer)
+        await nextTurn()
+        backspace(composer)
+        await nextTurn()
+        // A text view's smart delete may take the space before it too (the keyboard keeps it).
+        #expect(composer.text.trimmingCharacters(in: .whitespaces) == "hi", "Backspace at the name's end takes it whole")
         #expect(composer.mentions.isEmpty)
 
         let undo = try #require(composer.textView.undoManager)
         #expect(undo.canUndo)
         undo.undo()
-        #expect(composer.text.hasPrefix("hi Sam Okafor"), "Undo puts the words back")
+        await nextTurn()
+        #expect(composer.text == "hi Sam Okafor", "Undo puts the words back")
         let back = try #require(composer.mentions.first, "and they are Sam's name again, not plain words")
         #expect(back.person == Self.sam.id && back.range == NSRange(location: 3, length: 10))
         #expect(composer.messageSnapshot().mentions.count == 1, "it goes as a mention")
+
+        // Someone no longer offered (left, blocked) comes back as words.
+        backspace(composer)
+        await nextTurn()
+        #expect(composer.text.trimmingCharacters(in: .whitespaces) == "hi")
+        composer.mentionPeople = [Self.noor]
+        undo.undo()
+        await nextTurn()
+        #expect(composer.text == "hi Sam Okafor")
+        #expect(composer.mentions.isEmpty, "Sam left: his name is words")
     }
 
     @Test func pastedWordsBesideANameArePlainWords() async throws {
@@ -97,6 +127,27 @@ import UIKit
         type("!", in: composer)
         #expect(composer.text == "Sam Okafor!")
         #expect(composer.mentions.count == 1 && composer.mentions.first?.range.length == 10)
+    }
+
+    /// Words still being read when the same words became a name: they are for a field that is
+    /// gone, and are not added (they would land inside the name and break it).
+    @Test func lateWordsAreDroppedWhenANameChangedUnderThem() async throws {
+        let (composer, window) = composer()
+        defer { window.isHidden = true }
+        composer.onMedia = { _, _ in }
+        type("hi Sam Okafor ", in: composer)
+        composer.textView.selectedRange = NSRange(location: 5, length: 0)
+        let late = NSItemProvider()
+        late.registerDataRepresentation(forTypeIdentifier: "public.utf8-plain-text", visibility: .all) { done in
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) { done(Data("late".utf8), nil) }
+            return nil
+        }
+        composer.textView.take([late, Self.photo()])
+        // The same words, now Sam's name (a draft restored, a pick that ends in the same text).
+        composer.setText("hi Sam Okafor ", mentions: [ChatComposerMention(person: Self.sam.id, range: NSRange(location: 3, length: 10))], people: [Self.sam])
+        try? await Task.sleep(for: .milliseconds(1200))
+        #expect(composer.text == "hi Sam Okafor ", "the late words are not added")
+        #expect(composer.mentions.count == 1, "and Sam stays a name")
     }
 
     @Test func aPhotoPastedWhileTheSuggestionsShowClosesThem() throws {

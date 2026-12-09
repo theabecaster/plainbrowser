@@ -560,10 +560,11 @@ extension MessagesEngine {
                 sql: "UPDATE message SET body = ?, edit_count = edit_count + 1, edited_at = ?, mentions = ? WHERE id = ?",
                 arguments: [cleaned, Int64(now), StoredMentions.bind(ranges.map { StoredMention(range: $0, named: true) }, to: cleaned, version: mentionVersion), ref.rowID]
             )
-            let content = OutboxContent(
+            var content = OutboxContent(
                 body: BodyEncoder.editText(target: ref.clientID, text: cleaned, ranges: ranges), envelopeClass: EnvelopeClass.control.rawValue,
                 audience: .members
             )
+            content.mentionVersion = mentionVersion
             try Self.enqueue(content, kind: .edit, clientID: client, conversationRow: ref.conversationRow, messageID: ref.rowID, nowMs: now, in: db)
             try Self.followCopies(
                 of: ref.rowID, conversationRow: ref.conversationRow, kind: .edit, editedText: cleaned, editedRanges: ranges, nowMs: now, in: db

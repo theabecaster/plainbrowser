@@ -140,6 +140,10 @@ import Testing
         try await eventually("Cy is in") { await cy.probe.conversations.contains { $0.id == group } }
         try await ana.engine.edit(messageID: id, conversationID: group, text: "hi cy", mentions: [OutgoingMention(accountID: cyID, range: NSRange(location: 3, length: 2))])
         try await eventually("Ben sees Cy named") { await item(ben, id, in: group)?.mentions.map(\.accountID) == [cyID] }
+        // The edit's acknowledgement keeps the version its ranges were checked at: Ana's own
+        // bubble still names Cy, who joined after the message went.
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(await item(ana, id, in: group)?.mentions.map(\.accountID) == [cyID])
         await stop([ana, ben, cy])
     }
 

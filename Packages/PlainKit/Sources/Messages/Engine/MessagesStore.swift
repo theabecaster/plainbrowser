@@ -421,6 +421,9 @@ struct OutboxContent: Codable, Sendable, Equatable {
     /// A `profile` that goes with a message of this account's: it may go to a DM that still
     /// waits for its accept (`MessagesEngine.mayPost`).
     var withMessage: Bool?
+    /// An edit's: the membership version its ranges were checked at, kept for its acknowledgement
+    /// (whatever the message's row holds by then).
+    var mentionVersion: UInt64?
 }
 
 /// The card members a message row keeps beside its indexed text columns (`message.card_data`).

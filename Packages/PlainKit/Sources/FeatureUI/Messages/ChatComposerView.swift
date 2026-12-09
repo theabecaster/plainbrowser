@@ -132,6 +132,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         textView.onMentionKey = { [weak self] key in self?.mentionKey(key) ?? false }
         textView.hasMentionList = { [weak self] in self.map { !$0.mentionList.isHidden } ?? false }
         textView.takesMedia = { [weak self] in self?.takesMedia ?? false }
+        textView.editRevision = { [weak self] in self?.revision ?? 0 }
         textView.onMedia = { [weak self] providers in
             // A photo pasted while the suggestions show: the person moved on from that `@`.
             self?.dismissMentionSuggestions()
@@ -922,6 +923,8 @@ final class ComposerTextView: UITextView {
     var takesMedia: () -> Bool = { false }
     /// The pasted photos' and videos' providers, in the pasteboard's order.
     var onMedia: ([NSItemProvider]) -> Void = { _ in }
+    /// The composer's count of changes to the text and its names (a pick leaves the words alone).
+    var editRevision: () -> Int = { 0 }
     /// The pasteboard Paste reads (tests give their own).
     var pasteboard: UIPasteboard = .pasted
     /// Which message the pasted words are for (`dropPendingWords`).
@@ -978,15 +981,17 @@ final class ComposerTextView: UITextView {
         let words = ItemProviders(list: providers.filter { !ChatAttachmentPicking.isMedia($0) })
         guard !words.list.isEmpty else { return }
         // The words are for the text as it was at the paste, where the caret was: a message that
-        // went, an edit begun or the text changed meanwhile, and they are not added.
+        // went, an edit begun, the text or its names changed meanwhile (a pick can leave the
+        // words as they were), and they are not added.
         let before = text ?? ""
         let range = selectedTextRange
         let generation = pasteGeneration
+        let revision = editRevision()
         Task { [weak self] in
             // Read off the main thread, as the photos are.
             let pasted = await Task.detached(priority: .userInitiated) { await ChatAttachmentPicking.words(from: words.list) }.value
             guard let self, !pasted.isEmpty, generation == self.pasteGeneration, self.isEditable, self.takesMedia(),
-                  self.text == before, self.markedTextRange == nil
+                  self.text == before, self.editRevision() == revision, self.markedTextRange == nil
             else { return }
             if let range { self.selectedTextRange = range }
             // Pasted words are plain words, never part of a name beside the caret.

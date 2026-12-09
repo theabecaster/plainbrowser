@@ -72,4 +72,25 @@ final class InlineCompletionTests: XCTestCase {
         field.typeText("\n")
         app.waitForPage("The Quiet Page", timeout: 15)
     }
+
+    /// While the page is read aloud the pill carries the Listen glyph at its leading end; editing
+    /// takes it away (`ControlRules.pillListen`), and the completion still follows the typed text.
+    /// The shot is for the matrix check (docs/device-matrix.md).
+    func testCompletionWhileListening() throws {
+        let app = try launchWithHistory()
+        app.go(to: server.address("/article"), heading: "The Quiet Page", timeout: 15)
+        let more = app.buttons["more"]
+        if more.waitFor(timeout: 2), more.isHittable { more.tap() } else { app.buttons["addressPill"].press(forDuration: 0.8) }
+        let listen = app.buttons["menu.listen"]
+        XCTAssertTrue(listen.waitFor(timeout: 3), "an article has Listen to Page")
+        listen.tap()
+        XCTAssertTrue(app.buttons["pill.listen"].waitFor(timeout: 3), "the glyph shows while it reads")
+        attachMainScreen("inline-listen-0-glyph")
+        let typed = server.address("/a")
+        let field = type(typed, in: app)
+        attachMainScreen("inline-listen-1-completion")
+        XCTAssertEqual(field.value as? String, typed, "the completion is drawn, not typed")
+        field.typeText("\n")
+        app.waitForPage("The Quiet Page", timeout: 15)
+    }
 }

@@ -36,6 +36,8 @@ extension MessagesEngine {
     @discardableResult
     func saveTrust(_ t: ContactTrust, notice: KeyNotice? = nil, choice: Bool = false) async -> Bool {
         let wasChanged = trust[t.accountID]?.state == .changed
+        // A hold not stored yet that this pin was built on: its commit ends it (`saveHold`).
+        let floor = pendingHolds[t.accountID]
         // History records parked for this sender (a device not learned yet, a key change not
         // accepted yet) are tried again once its pin moves (review N7).
         let moved = trust[t.accountID] != t
@@ -121,10 +123,12 @@ extension MessagesEngine {
             return ([], retry, chose)
         }
         guard let saved else {
-            if trust[account] == t { trust[account] = nil }
+            // Back to the store's pin, or to a hold the store does not have yet (`saveHold`).
+            if trust[account] == t { trust[account] = pendingHolds[account] }
             trustWriteFailures += 1
             return false
         }
+        if let floor, pendingHolds[account] == floor { pendingHolds[account] = nil }
         for conversation in saved.noted { emit(.messagesChanged(conversationID: conversation)) }
         if saved.retry { Task { await self.readHistory() } }
         if saved.chose { Task { await self.syncSettings() } }
@@ -252,6 +256,11 @@ extension MessagesEngine {
     /// from its stored chain, taken as accepted.
     func pin(of account: ID16) async -> ContactTrust? {
         if let t = trust[account] { return t }
+        // A hold the store does not have yet comes before the store's pin (`saveHold`).
+        if let hold = pendingHolds[account] {
+            trust[account] = hold
+            return hold
+        }
         guard let store else { return nil }
         struct Loaded: Sendable {
             var record: Data?
@@ -659,21 +668,29 @@ extension MessagesEngine {
     /// account wants held, so dropping the hold would let a send seal to it, or a message from
     /// it be taken, until the next settings read. Its write goes again after a rest until it
     /// lands or the pin moves on (an Accept, a newer list: their own writes store it).
+    /// The hold is kept in `pendingHolds` until a write for that account commits: a later write
+    /// that fails (a list taken meanwhile) falls back to it, never to the store's pin.
     func saveHold(_ hold: ContactTrust) async -> Bool {
+        pendingHolds[hold.accountID] = hold
         if await saveTrust(hold) { return true }
-        trust[hold.accountID] = hold
-        Task { [weak self, sleep = config.sleep] in
-            await sleep(FixedChoices.messagesWriteRetryDelay)
-            await self?.retryHold(hold)
-        }
+        scheduleHoldRetry(hold.accountID)
         return false
     }
 
-    private func retryHold(_ hold: ContactTrust) async {
-        // No pin in memory: a later write built on the hold failed and dropped it, so the store's
-        // pin (without the hold) would be read back; the hold goes again.
-        guard store != nil, trust[hold.accountID].map({ $0 == hold }) ?? true else { return }
-        _ = await saveHold(hold)
+    private func scheduleHoldRetry(_ account: ID16) {
+        guard holdRetries.insert(account).inserted else { return }
+        Task { [weak self, sleep = config.sleep] in
+            await sleep(FixedChoices.messagesWriteRetryDelay)
+            await self?.retryHold(account)
+        }
+    }
+
+    /// What memory holds for the account goes: the hold, or a pin built on it since (a list
+    /// taken meanwhile). Its commit ends the hold's debt.
+    private func retryHold(_ account: ID16) async {
+        holdRetries.remove(account)
+        guard store != nil, let hold = pendingHolds[account] else { return }
+        if await !saveTrust(trust[account] ?? hold) { scheduleHoldRetry(account) }
     }
 
     /// The row's Accept (`MessagesBackend`): the plain Accept of protocol §6, unverified. A

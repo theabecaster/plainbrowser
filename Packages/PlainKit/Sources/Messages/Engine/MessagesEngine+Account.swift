@@ -549,6 +549,7 @@ extension MessagesEngine {
         deviceKey = key
         own = OwnIdentity(account: account, device: device, handle: session.handle)
         trust = [:]
+        pendingHolds = [:]
         resetTyping()
         chains = [:]
         offered = [:]
@@ -1335,6 +1336,7 @@ extension MessagesEngine {
         deviceKey = nil
         own = nil
         trust = [:]
+        pendingHolds = [:]
         resetTyping()
         chains = [:]
         offered = [:]

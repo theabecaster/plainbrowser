@@ -142,21 +142,29 @@ extension MessagesEngine {
         defer { photoUploading = false }
         while !photoUploadQueue.isEmpty {
             let conversation = photoUploadQueue.removeFirst()
-            await uploadProfilePhoto(conversation, withMessage: photoUploadsWithMessage.remove(conversation) != nil)
+            let done = await uploadProfilePhoto(conversation, withMessage: photoUploadsWithMessage.remove(conversation) != nil)
+            // An announcement that waited for this upload (`announceUploads`) may be done now. One
+            // whose write failed stays owed, for the next connect.
+            if !done {
+                announceUploads.insert(conversation)
+            } else if !photoUploadQueue.contains(conversation) {
+                announceUploads.remove(conversation)
+                finishProfileAnnounceIfDone()
+            }
         }
     }
 
-    private func uploadProfilePhoto(_ conversation: ID16, withMessage: Bool) async {
+    /// False when its write failed, so the profile is still owed there.
+    private func uploadProfilePhoto(_ conversation: ID16, withMessage: Bool) async -> Bool {
         guard let store, let photo = photoForFriends() else {
             // Removed meanwhile: the plain path says so.
-            await sendProfileIfNeeded(conversation)
-            return
+            return await sendProfileIfNeeded(conversation)
         }
         // Asked for twice (a message, then the accept) while an upload ran: the first one sent it.
         let sent = try? await store.read { db in
             try db.int("SELECT profile_sent FROM conversation WHERE server_id = ?", [conversation.uuidString])
         }
-        if sent == 1 { return }
+        if sent == 1 { return true }
         var uploaded: Uploaded?
         do {
             uploaded = try await uploadSealed(photo.jpeg, conversation: conversation, kind: .image)
@@ -167,8 +175,7 @@ extension MessagesEngine {
         }
         // Changed while it went up: decide again with the new one.
         guard photoForFriends()?.hash == photo.hash, let session else {
-            await sendProfileIfNeeded(conversation)
-            return
+            return await sendProfileIfNeeded(conversation)
         }
         let name = session.profileName
         let now = nowMs
@@ -210,21 +217,27 @@ extension MessagesEngine {
                 try db.execute(sql: "UPDATE conversation SET profile_sent = 2 WHERE id = ?", arguments: [rowID])
             }
         }
-        // Not stored: tried again after a rest with the photo already up; still not stored, the
-        // conversation is owed at the next connect (`resumeProfileAnnounce`), which uploads once more.
+        // Not stored: owed in the session at once (a quit during the rest keeps it), and tried
+        // again after a rest with the photo already up, while the name and photo are still these
+        // (a newer name or photo is its own announcement's work: this one stops). Still not
+        // stored, the next connect (`resumeProfileAnnounce`) uploads once more.
         var stored = false
         for attempt in 1 ... 3 {
+            if attempt > 1 {
+                await config.sleep(FixedChoices.messagesWriteRetryDelay)
+                guard photoForFriends()?.hash == photo.hash, self.session?.profileName == name else { return true }
+            }
             if await store.attempt("messages.profilePhotoQueue", { db -> Void in try queue(db) }) != nil {
                 stored = true
                 break
             }
-            if attempt < 3 { await config.sleep(FixedChoices.messagesWriteRetryDelay) }
-        }
-        if !stored, self.session?.profileAnnounceOwed == nil {
-            self.session?.profileAnnounceOwed = ProfileAnnounceOwed(removed: false, marked: true)
-            saveSession()
+            if self.session?.profileAnnounceOwed == nil {
+                self.session?.profileAnnounceOwed = ProfileAnnounceOwed(removed: false, marked: true)
+                saveSession()
+            }
         }
         wakeOutbox()
+        return stored
     }
 
     /// At a connect, at most every `messagesProfilePhotoCheck`: photos owed to conversations (a

@@ -139,7 +139,8 @@ import Testing
     }
 
     /// A pin that holds a key back (the account wants it verified first) still holds it while its
-    /// write fails: nothing is sealed to that key meanwhile. The write goes again until it lands.
+    /// write fails, through later failed writes too: nothing is sealed to that key meanwhile. The
+    /// write goes again until it lands.
     @Test func aHoldThatCannotBeStoredStillHolds() async throws {
         let pair = try await Pair.make()
         let ben = try #require(ID16(uuidString: await pair.ben.accountID))
@@ -151,6 +152,10 @@ import Testing
         #expect(await !pair.ana.engine.saveHold(held))
         #expect(await pair.ana.engine.trust[ben] == held)
         #expect(await pair.ana.storedKeyState(of: ben) == 0)
+        // A later write that fails (here the trusted pin again) falls back to the hold, never to
+        // the store's trusted pin.
+        #expect(await !pair.ana.engine.saveTrust(pinned))
+        #expect(await pair.ana.engine.pin(of: ben) == held)
 
         try await pair.ana.healWrites(.update, on: "contact")
         try await eventually("the hold is stored") { await pair.ana.storedKeyState(of: ben) == 2 }

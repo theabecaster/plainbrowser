@@ -124,24 +124,37 @@ extension MessagesEngine {
     /// skipped, `sendProfileIfNeeded`). The debt ends only when every queueing was stored.
     private func queueProfileAnnounce() async {
         guard let store, let owed = session?.profileAnnounceOwed, owed.marked else { return }
+        profileAnnouncing = true
+        defer { profileAnnouncing = false }
         guard let conversations = try? await store.read({ db in try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE state = 0") })
         else {
             retryProfileAnnounceLater()
             return
         }
         var stored = true
-        for c in conversations.compactMap(ID16.init(uuidString:)) where await !sendProfileIfNeeded(c, removed: owed.removed) {
-            stored = false
+        announceUploads = []
+        for c in conversations.compactMap(ID16.init(uuidString:)) {
+            if await !sendProfileIfNeeded(c, removed: owed.removed) {
+                stored = false
+            } else if photoUploadQueue.contains(c) {
+                // Queued for its photo's upload: owed until that upload's write lands.
+                announceUploads.insert(c)
+            }
         }
         guard stored else {
             retryProfileAnnounceLater()
             return
         }
-        // A newer announcement that started meanwhile keeps its own debt.
-        if session?.profileAnnounceOwed == owed {
-            session?.profileAnnounceOwed = nil
-            saveSession()
-        }
+        profileAnnouncing = false
+        finishProfileAnnounceIfDone()
+    }
+
+    /// The debt ends once every conversation's profile is queued, uploads included, and no
+    /// announcement is being queued now. A newer announcement keeps its own debt (`marked` false).
+    func finishProfileAnnounceIfDone() {
+        guard !profileAnnouncing, announceUploads.isEmpty, session?.profileAnnounceOwed?.marked == true else { return }
+        session?.profileAnnounceOwed = nil
+        saveSession()
     }
 
     private func retryProfileAnnounceLater() {

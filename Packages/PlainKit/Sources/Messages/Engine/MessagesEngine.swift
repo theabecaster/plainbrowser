@@ -150,6 +150,10 @@ actor MessagesEngine: MessagesBackend {
     /// Counts `saveTrust` writes that failed, so a caller that must not go on without its pin
     /// stored (a queue row) can tell.
     var trustWriteFailures = 0
+    /// Holds whose write failed (`saveHold`), by account: the floor memory falls back to when a
+    /// later write for that account fails, never the store's pin, until one commits.
+    var pendingHolds: [ID16: ContactTrust] = [:]
+    var holdRetries: Set<ID16> = []
     /// Drafts whose last write failed, by conversation, written again after a rest
     /// (`messagesWriteRetryDelay`) unless a newer draft lands first.
     var unsavedDrafts: [String: String] = [:]
@@ -158,6 +162,11 @@ actor MessagesEngine: MessagesBackend {
     var draftRetryScheduled = false
     var receiptRetryScheduled = false
     var profileAnnounceRetryScheduled = false
+    /// An announcement's queueing is running (`queueProfileAnnounce`).
+    var profileAnnouncing = false
+    /// Conversations whose profile an announcement queued for a photo upload: the debt stays
+    /// until each upload's write lands (`runPhotoUploads`).
+    var announceUploads: Set<ID16> = []
     /// The prekeys last fetched for an account's devices, and when.
     var offered: [ID16: (at: UInt64, devices: [ID16: AudiencePlanner.Offered])] = [:]
 

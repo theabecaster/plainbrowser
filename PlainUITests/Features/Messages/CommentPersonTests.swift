@@ -253,11 +253,21 @@ enum CommentPersonScene {
     /// the top rather than pull the sheet down. An element the list already has goes straight
     /// the way it lies.
     static func reveal(_ element: XCUIElement, in app: XCUIApplication) -> XCUIElement {
-        if element.waitFor(timeout: 3), element.isHittable { return element }
+        // On screen means between the sheet's header and the composer: XCUITest calls a row under
+        // the composer hittable, and a tap there lands on the field.
+        func onScreen() -> Bool {
+            guard element.exists, element.isHittable else { return false }
+            let field = app.descendants(matching: .any)["siteComments.field"].firstMatch
+            let bottom = field.exists ? field.frame.minY : sheet(in: app).frame.maxY
+            let dones = app.buttons.matching(identifier: "Done").allElementsBoundByIndex.filter(\.exists)
+            let top = dones.map(\.frame.maxY).min() ?? sheet(in: app).frame.minY
+            return element.frame.minY >= top && element.frame.maxY <= bottom
+        }
+        _ = element.waitFor(timeout: 3)
         // A sheet still leaving over the thread (a card, a report) leaves it covered a moment.
         let deadline = Date().addingTimeInterval(2)
-        while element.exists, !element.isHittable, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
-        if element.exists, element.isHittable { return element }
+        while !onScreen(), Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        if onScreen() { return element }
         let sheet = sheet(in: app)
         // The thread's first comment on screen: the list is at its top, and a drag down there
         // would pull the sheet down instead.
@@ -267,7 +277,7 @@ enum CommentPersonScene {
         var downward = true
         var flipped = false
         for _ in 0..<24 {
-            if element.exists, element.isHittable { break }
+            if onScreen() { break }
             if element.exists, !element.frame.isEmpty { downward = element.frame.midY > sheet.frame.midY }
             if !downward, first.exists, first.isHittable { break }
             let before = shown()

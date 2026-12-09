@@ -584,15 +584,16 @@ What changes in the design (each carried into §13 and §14):
 1. **The prompt is the first thing a person meets.** Every phone shows "Allow Live Activities from
    Plain?" under the first countdown on its Lock Screen, whoever started it, and keeps asking until
    answered. Plain never adds words of its own to it. Don't Allow turns Plain's Live Activities off
-   (Live Activities off: §14, S2). Tier B is still worth building: the card shows while undecided.
+   (Live Activities off: §14, S2; what Don't Allow does next is untested: §15 C13). Tier B is still worth building: the card shows while undecided.
 2. **Zero needs a redraw.** The system does not redraw at the stale date, so the card would sit at
    0:00. The view draws its ring and time from `Text(timerInterval:)` and a ring that closes by
    itself, so 0:00 with a closed ring is the zero state on a card nobody updated; "Now" shows when
-   Plain or the server updates it (tier B sends one update on the channel at zero, §14 S9).
+   Plain or the server updates it (tier B sends one update on the channel at zero, `"z": 1`, §14 S9).
 3. **No per-device update token while undecided**, which confirms the channel design (§5.3): a
    channel needs no token.
-4. **A woken app after a force-quit** means the label reaches every pushed card in about a second
-   wherever Plain can open the message; the "Countdown"-only card is the offline case.
+4. **A woken app after a force-quit** (observed on this phone, not promised) let the label reach the
+   pushed card in about a second; the design does not depend on it: without a wake the card stays
+   "Countdown" and the time until Plain runs (§14 S7).
 5. **The NSE can move a reminder**, but stays remove-only as reviewed in round 3 (a move by the NSE
    could be replayed out of order); a background push could wake the app instead, which tier A does
    not need.
@@ -636,232 +637,322 @@ Names in this lane: the lane's **step B** is tier A plus D1, D2 and D4; its **st
 
 ## 13. State machines
 
-Every phone computes a countdown's state with one pure function, `CountdownTimeline`
-(MessagesCore), from the encrypted log: the countdown message, its change messages and its
-answers, each with its conversation `seq` and server time `at`, plus "now" in server time. The same
-inputs give the same state on every phone, in any arrival order. The local effects (reminder, Live
-Activity, buttons) follow from that state and this phone's facts (`CountdownEligibility`). The
-server's copy (tier B) follows the messages and never overrides them.
+Revised after edge-case review round 1 (§14.7). Every phone computes a countdown's shared state with
+one pure function, `CountdownTimeline` (MessagesCore): a **fold in `seq` order** over the countdown
+message and its stored events (changes, answers, plain reactions, unsend), each with its
+conversation `seq` and server time `at`. No event is ever lost to arrival order: events are stored
+when they arrive and the fold is run again whenever one lands, so the same events give the same
+result on every phone. "Ended" is not something the fold stores: it is `server now ≥ end`, read
+after the fold. What this phone did (scheduled, fired, started, dismissed) is a separate local
+record (`countdown_local`), never part of the shared state.
 
-### 13.1 The countdown (one per message)
+### 13.1 The countdown (shared; one per message)
 
-States: **created → running → (extended)* → ended | cancelled | replaced | unsent**, plus
-**void** (never a countdown) and **expired-unseen** (a phone that first opens it after its end).
-`end` = the countdown message's `at` + `duration_s` + 300 s × accepted extensions.
+Shared states: **void** (never a countdown), **running** (`now < end`), **ended** (`now ≥ end`),
+**cancelled**, **replaced**, **unsent**. `end` = the countdown message's `at` + `duration_s` + 300 s
+× the extensions accepted so far in the fold.
 
-| From | Event | Who may | Condition | To | Illegal / ignored |
+| From | Event (in `seq` order) | Who may | Accepted when | To | Otherwise |
 |---|---|---|---|---|---|
-| — | message with a `countdown` member opened | its sender (any device of the account) | `60 ≤ duration_s ≤ 14,400`, an integer; class `message`, kind `text` or `card`; within the sender's limits (§4.5: 4 an hour in the chat, 12 a day across chats, counted in `seq` order); the conversation is accepted for this phone | **running** | anything else: **void** (the message shows as text, nothing else) |
-| — | the same, but this phone first opens it at or after `end` | — | server now ≥ end | **expired-unseen** (shown "Ended", nothing scheduled or started, no buttons) | — |
-| running | `countdown_change` `add_s: 300` | the countdown's sender account only | change's `at` < current end; fewer than 3 accepted; reply header names the target; no `mentions` | **running**, end + 300 s | from anyone else, at or after end, a fourth, on cancelled/replaced/unsent: ignored as a change (the message shows as text) |
-| running | `countdown_change` `cancel: true` | the sender account | change's `at` < end | **cancelled** (terminal) | after end: ignored; a repeat: no-op |
-| running | a newer valid countdown from the same sender in the same chat | the sender account | its `at` < this one's end | **replaced** (terminal) | another member's countdown never replaces |
-| running | time | — | server now ≥ end | **ended** (terminal; "Now", then settled after 15 min) | — |
-| running, ended | Undo Send (`unsend`) | the sender, in the unsend window (2 min) | — | **unsent** (terminal; local effects removed) | — |
-| any | the conversation deleted on this account, sign-out, leaving | this account | — | effects removed; the row goes with the conversation | — |
-| any | an `edit` of the text | the sender | as any edit | same state; the label changes | an edit never changes the countdown |
+| — | a `text` or `card` message with a valid `countdown` member (§14 T6) | its sender's account | the conversation was accepted on this phone **when the message was stored** (a request's message is void forever, P15); it is not a `resend` copy or a history snapshot copy (T15); it is within the per-chat cap: fewer than 4 non-void countdowns from that sender in that chat with `at` in the 3,600 s before its own `at`, counted over the countdowns this phone holds (L3) | running or ended | **void**: the message is text, its ⏱ line shows (§12) |
+| running | `countdown_change` `add_s` = 300 | the countdown's sender account | the change's `seq` > the countdown's; its `at` < the end the fold holds at that point; fewer than 3 extensions so far; the body is a reply whose header names the target; no `mentions`; `cancel` absent | running, end + 300 s (an "ended" phone becomes running again if `now` < the new end, §14 T9) | ignored as a change; the message shows as a reply ("+5 min") |
+| running | `countdown_change` `cancel: true` | the sender account | `seq` > the countdown's; `at` < the end the fold holds; reply header names the target; no `mentions`; `add_s` absent | **cancelled** | ignored as a change, shown as a reply |
+| cancelled | another valid cancel | the sender account | — | cancelled (a no-op; no second line) | — |
+| running | a newer non-void countdown, same sender, same chat | the sender account | its `seq` > this one's and its `at` < this one's end | **replaced** | — |
+| any but void | a valid `unsend` of the countdown message | its sender's account | the existing recipient rule (§9 `unsend`: 24 h) | **unsent** | the existing rule |
+| any | an `edit` of the countdown message's text | its sender | the existing edit rules | same state, new label | an edit never changes the countdown |
+| — | an edit, unsend or Delete of a **change** message | — | — | no effect: an accepted change is an event, not its bubble (T23) | — |
 
-Order: every event is applied by `seq`; an event that arrives before its countdown waits for it
-(stored, then re-read when the target lands), so arrival order never changes the result. A replay
-or duplicate is the same `(sender, client id)` and is dropped by the existing replay rules.
+Nothing else changes a countdown: answers and plain reactions never do.
 
-### 13.2 One person's answer (per countdown, per account)
+### 13.2 One person's answer (shared; per countdown, per account)
 
-| From | Event | Who | Condition | To |
-|---|---|---|---|---|
-| none | reaction 👍 with `answer: in` (or ⏳ `late`, 👎 `out`) | any member but the sender | reaction's `at` < end; target is a running countdown | **In / Late / Can't** |
-| In, Late, Can't | another answer | the same account (any of its devices) | `at` < end | the new answer (last by `seq` wins) |
-| In, Late, Can't | a plain reaction (❤️), or `remove: true` | the same account | `at` < end | **none** |
-| any | anything | — | `at` ≥ end | frozen: the record keeps the answers at the end |
-| — | an answer from the countdown's sender | — | — | ignored (the sender is the host, always counted "in" for the record) |
-| — | an answer from an old build | — | an old build sends a plain 👍, never `answer` | not an answer: no face, the emoji shows as a reaction |
+The fold reads every reaction by that account on the countdown message, in `seq` order, and keeps
+only those with `seq` > the countdown's `seq` and `at` < the end the fold holds at that point, while
+the countdown is running at that point. After the countdown ends, is cancelled, replaced or unsent,
+the answers are **frozen** as they stood; later reactions are ordinary reactions and never change
+them (§5.1 is amended: "after the countdown settled" no longer clears an answer).
 
-### 13.3 This phone's reminder (one per countdown, identifier `countdown.<countdownKey>`)
+| From | Event (a reaction by the account) | To |
+|---|---|---|
+| none, In, Late, Can't | 👍 with `answer: in` (⏳ `late`, 👎 `out`) | In / Late / Can't |
+| In, Late, Can't | any other reaction (❤️), a reaction with a mismatched `answer`, or `remove: true` | none |
+| — | any reaction by the countdown's sender | ignored: the sender is the host, has no answer and no face (a DM shows one face: the friend's) |
+| — | a reaction from an account that is not a member at its envelope's version | refused by the existing reaction rules |
+
+Storage keeps every countdown event in its own table (`countdown_event`: the countdown's message,
+kind, account, value, `seq`, `at`), not only the latest reaction, so the fold and the frozen record
+survive later reactions and restarts.
+
+### 13.3 This phone's reminder (local; identifier `countdown.<countdownKey>`)
+
+Local record per countdown: `scheduled_for` (server time), `armed` (a pending request exists as far as
+the app knows), `fired`. **Who acts:** the app schedules and moves; the app or the NSE removes; the
+system fires.
+
+| From | Event | To |
+|---|---|---|
+| none | `Remindable` holds (§14.0 G5): running, this account's local answer is In or Late (an answer tapped here counts at once, before the server accepts it, §14 T24) or this account sent it, eligible, ≥ 5 s left, within the reminder budget (S21) | **scheduled** for `end` (a time interval computed from server time, G2); `scheduled_for` recorded |
+| scheduled | end moves (extension), the label or the preview rule changes | scheduled (same identifier, replaced) |
+| scheduled | `Remindable` stops holding (Can't, none, cancelled, replaced, unsent, leave, block, sign-out, deleted, out of budget) | **none** (pending request removed) |
+| scheduled | the NSE reads a valid cancel or a newer replacing countdown for it (§14 L1, S14) | none (the app agrees when it processes the same message) |
+| scheduled | `scheduled_for` passes while it was armed | **fired**: the system shows it. The app records `fired` at its next run when the request is gone and `now ≥ scheduled_for`, and the countdown was not cancelled before `scheduled_for` |
+| fired | anything (a late extension, a new answer) | fired: never scheduled again for this countdown on this phone (G8) |
+| fired | the chat opened, settle, cancel, unsend, Hide, block, leave, delete, sign-out | the delivered row removed; still fired |
+| none | `Remindable` holds again (Can't → In) | scheduled (it never fired) |
+
+### 13.4 This phone's Live Activity (local; at most one per countdown)
+
+Local record per countdown: `activity_id`, `origin` (local or push), `dismissed`, `evicted`,
+`boot` (the boot session it was started in).
 
 | From | Event | Who acts | To |
 |---|---|---|---|
-| none | the countdown is running, eligible here (§5.2), and this account's answer is In or Late, or this account sent it; at least 5 s left | **the app only** | **scheduled** at end (server time converted with the clock offset, §14 T1) |
-| scheduled | end changed (extension) | the app | **moved** (same identifier, new time) |
-| scheduled | Can't, none, cancel, replaced, unsent, ineligible (mute after the answer… see §14 P5), sign-out, block, leave | the app; on cancel or replacement also the NSE (remove-only) | **removed** |
-| scheduled | time reaches end | the system | **fired** (recorded; never scheduled again for this countdown, whatever arrives later) |
-| fired | the chat opened, or settle (15 min) | the app | the delivered row removed |
-
-### 13.4 This phone's Live Activity (at most one per countdown)
-
-| From | Event | Who acts | To |
-|---|---|---|---|
-| none | Plain in the foreground; running; eligible; the answer is not Can't and is In/Late or this account sent it, or (tier B on) any answer but Can't; fewer than 2 Plain countdown activities on the phone; at least 30 s left | the app | **started locally** |
-| none | a push-to-start arrives (tier B) | Apple's push service, from the server | **started by push** (label "Countdown" until the app fills it) |
-| started | the app runs and opens the countdown | the app | **updated**: label, name, answer buttons, end; or **ended** at once if the key matches no valid running countdown it can open |
-| started | extension (+5), edit, answer change | the app when it runs; tier B: the channel for the end time | **updated** |
-| started | Can't, cancel, unsend, replaced, ineligible, sign-out | the app; tier B: the channel for cancel/unsend | **ended** (immediate dismissal) |
-| started | zero | the app if it runs; tier B: one channel update at zero | **updated** to "Now"; else it shows 0:00 with a closed ring (§9.1 P2c) |
-| started | 15 min after zero | the app; tier B: the channel's end | **ended** |
-| started | the person swipes it away | the person | **dismissed**: never started again for this countdown on this phone |
-| started | Live Activities off, or Don't Allow | the system | ended by the system; the app sends `activity_token: null` (tier B) |
+| none | Plain in the foreground and `ActivityStartable` holds (G5) and it is among the 2 soonest-ending startable countdowns on this phone, not dismissed | the app | **live (local)**, with the end converted to this phone's clock (G2) |
+| none | push-to-start (tier B) | Apple's push service | **live (push)**: "Countdown" and the time until the app fills it |
+| live | the app runs: label, names, answer buttons, end, preview rule, or a newer answer | the app | live (updated) |
+| live (push) | the app reads the queue to its end and finds no countdown it can open for the key, or a void one | the app | **ended** at once (an unresolved key stays until the queue is read, L9) |
+| live (push) | the pushed end differs from the bubble's by more than 2 s | the app | updated to the bubble's end; in the foreground it ends the pushed one and starts a local one, which the channel can no longer change (L8) |
+| live | `ActivityRetained` stops holding: cancelled, replaced, unsent, Can't (a person who said Can't gets no card), leave, block, sign-out, or settle (15 min after zero) | the app; tier B also the channel (cancel, unsend, the end push) | **ended**, immediate dismissal |
+| live | zero | the app if it runs; tier B one channel update with `"z": 1` | "Now"; with no update the card shows 0:00 and a closed ring (§9.1 P2c) |
+| live (local) | a sooner-ending countdown becomes startable while 2 are live | the app (foreground) | the latest-ending one **evicted** (ended; may start again later; not a dismissal) |
+| live | the person swipes it away (`activityStateUpdates` reports `.dismissed` without the app ending it, or at launch it is missing in the same boot session) | the person | **dismissed**: never started again for this countdown here. Missing after a reboot is not a dismissal |
+| live | Live Activities turned off, Don't Allow | the system | ended; the app sends `activity_token: null` when it next runs (tier B) |
+| ended (not dismissed) | `ActivityStartable` holds again (Can't → In) | the app (foreground) | live (local) |
 
 ## 14. Edge cases
 
 Owner, 2026-12-09: "this feature adds a lot of edge cases; I need to ensure it is implemented
-properly and correctly." Each row is decided by one of nine general rules where it can be, and
-names the test that proves it. **Tests:** `CB` = `MessagesCoreTests/CountdownBodyTests`, `CT` =
-`MessagesCoreTests/CountdownTimelineTests` (the pure state function), `CE` =
-`MessagesTests/CountdownEngineTests`, `CR` = `MessagesTests/CountdownReminderTests` (eligibility and
-the scheduler, with a fake notification center), `CN` = `MessagesTests/CountdownNotificationTests`
-(the NSE's plan and remove-only rule), `CV` = `FeatureUITests/CountdownViewTests`, `UI` =
-`PlainUITests/…/CountdownTests` (fixtures), `GO` = `server/internal/countdowns` Go tests, `DEV` = the
-device checklist (§15; the lead runs it). A row marked **(C)** belongs to tier B (step C).
+properly and correctly." Each row is decided by one of ten general rules where it can be, and names
+the test that proves it. **Tests:** `CB` = `MessagesCoreTests/CountdownBodyTests`, `CT` =
+`MessagesCoreTests/CountdownTimelineTests` (the fold), `CC` = `MessagesCoreTests/CountdownClockTests`,
+`CE` = `MessagesTests/CountdownEngineTests`, `CR` = `MessagesTests/CountdownReminderTests` (the three
+predicates, the reminder and activity planners, with a fake notification center and a fake activity
+host), `CN` = `MessagesTests/CountdownNotificationTests` (the NSE's plan and its removals), `CV` =
+`FeatureUITests/CountdownViewTests`, `UI` = `PlainUITests/…/CountdownTests` (fixtures), `GO` =
+`server/internal/countdowns` Go tests, `DEV` = the device checklist (§15; the lead runs it). A row
+marked **(C)** belongs to tier B (step C).
 
 ### 14.0 General rules
 
-- **G1 One truth.** The encrypted messages decide everything; every phone computes the same state
-  from them with `CountdownTimeline` (§13). The server's copy (tier B) follows; where the Lock
-  Screen and the bubble disagree, the bubble wins and Plain corrects the activity when it runs.
-- **G2 Server time.** `end` is the server's `at` of the countdown message plus durations, an
-  instant. Each phone reads server time as its own clock plus an offset learned from the server's
-  `Date` header on every response (local clock until one is known). Nothing uses a time zone, a
-  calendar or the wall clock except "Ended 9:20 PM", which formats the instant in the current zone.
-- **G3 Act only while running.** A phone schedules a reminder, starts an activity or shows answer
-  buttons only while server now < end when it processes the countdown; after that it shows the
-  record and does nothing else.
-- **G4 Only the sender changes it, only while it runs** (`at` < end); anything else is text.
-- **G5 Effects follow eligibility.** A reminder or activity exists only while `CountdownEligibility`
-  holds (§5.2); the app re-checks at every processed change, at launch, at foreground and at every
-  `significantTimeChange`; what no longer holds is removed. A phone where Plain does not run keeps
-  what it had (best effort, stated per row), except what the NSE may remove.
-- **G6 Answers are reactions.** A person's answer is their latest reaction by `seq` with `at` < end;
-  after end, frozen.
-- **G7 Limits never refuse.** Every limit is a `FixedChoices` value. The sender's app hides the
-  choice past it; a receiving phone ignores the countdown part past it and shows the text.
-- **G8 Once only.** A fired reminder is never scheduled again; a swiped-away activity is never
-  started again for that countdown on that phone.
-- **G9 Words stay inside.** The label, names and answers exist only in encrypted messages, on the
-  phone, and in what the phone itself shows; a Lock Screen shows the label only where the person's
-  preview setting allows (§4.4) and never for a hidden message.
+- **G1 One truth.** The encrypted messages decide everything; `CountdownTimeline` (§13) computes the
+  same shared state on every phone from the same events, in any arrival order. The server's copy
+  (tier B) follows; where the Lock Screen and the bubble disagree, the bubble wins and Plain
+  corrects the activity when it runs (§13.4).
+- **G2 Server time, on a monotonic clock.** `end` is the server's `at` of the countdown message plus
+  durations. A phone keeps one sample `(server time from the newest response's Date header, the
+  continuous clock at that moment)`; a sample replaces the kept one only if taken later on the
+  continuous clock. Server now = sample + continuous time since. Without a sample from this boot
+  session (after a reboot, before the first response), the wall clock. A reminder is a time interval
+  (`end` − server now), set again at launch, foreground and `significantTimeChange` when it moved
+  by more than 2 s. A Live Activity's end is converted to this phone's wall clock when Plain starts
+  or updates it. Nothing uses a time zone or a calendar except "Ended 9:20 PM", formatted in the
+  current zone.
+- **G3 Act only while running.** A phone schedules, starts or shows answer buttons only while server
+  now < end; after that it shows the record. A countdown this phone first holds after its end
+  shows "Ended" and never gets local effects.
+- **G4 Only the sender changes it, only while it runs**, validated in `seq` order against the end
+  the fold holds at that point (§13.1); anything else is text.
+- **G5 Three predicates.** `Remindable` (§13.3), `ActivityStartable` and `ActivityRetained` (§13.4),
+  each from the shared state and this phone's facts: signed in, the chat present and accepted when
+  the countdown was stored, this account still a member, the sender not blocked by this account,
+  the answer (Can't never; In/Late, or the sender, for a reminder; tier B: any answer but Can't
+  for an activity), the time left, the caps. **Mute never removes anything a person asked for**: it
+  only silences pushes (P8). The app re-checks at every processed change, launch, foreground and
+  `significantTimeChange`. A phone where Plain does not run keeps what it had (best effort, stated
+  per row), except what the NSE may remove.
+- **G6 Answers are reactions with a fixed emoji and `answer`,** folded in `seq` order, frozen at the
+  end (§13.2).
+- **G7 Three kinds of limit, each a `FixedChoices` value.** (a) **Makes it void** (text only):
+  duration bounds, the per-chat hourly cap. (b) **Refuses one change**: a fourth extension, a change
+  after the end, a change from anyone but the sender. (c) **Suppresses a presentation only**: the
+  activity cap (2 per phone), the reminder budget (20 per phone), the sender's daily cap (12 a day,
+  enforced by the sender's app; tier B: by the server). The sender's app hides a choice past (a) or
+  (c).
+- **G8 Once only.** A fired reminder is never scheduled again; a dismissed activity is never started
+  again for that countdown on that phone. Eviction and a reboot are not dismissals.
+- **G9 One redaction rule.** The reminder and the Live Activity show the label, the sender's name
+  and answer names only when the message is not hidden (Hide, or a card in a Hide Media chat) and
+  iOS's Show Previews is Always; otherwise "Countdown" and the time, with no name of any kind.
+  Read at every schedule and update, at launch and foreground; a setting changed while Plain sleeps
+  takes effect at its next run (stated). The App Group's label record for a countdown is deleted at
+  every terminal state, settle, Hide, block, leave, delete and sign-out.
+- **G10 One text rule.** `CountdownText.display` strips the compatibility line (§12, T25) wherever the
+  words show: the bubble, a quote, Copy and Share, the edit field, the notification, the reminder,
+  the Live Activity.
 
-### 14.1 Time
+### 14.1 Time and order
 
 | # | Case | Behaviour | Test |
 |---|---|---|---|
-| T1 | Sender's clock wrong | No effect: end is the server's `at` + duration (G2) | `CT.endComesFromServerTime` |
-| T2 | Recipient's clock wrong (minutes off) | Shows and rings by server time via the offset (G2); until an offset is known, its own clock | `CE.clockOffsetFromDateHeader`, `CR.reminderUsesServerTime` |
-| T3 | Clock changed by hand mid-countdown | At the next launch/foreground/`significantTimeChange` the app reschedules from server time; a sleeping phone's reminder fires by its interval (best effort) | `CR.rescheduleOnTimeChange` |
-| T4 | Time zone change, DST | No effect (instants only; G2); "Ended 9:20 PM" follows the zone shown | `CT.noCalendarMath`, `CV.endedTimeFollowsZone` |
-| T5 | End already past on arrival | expired-unseen: "Ended", no buttons, no reminder, no activity (G3) | `CT.arrivalAfterEndIsExpired`, `CR.nothingScheduledAfterEnd` |
-| T6 | Duration absurd (0, 59, 14,401, negative, fraction, string) | void: text only (CB parsing, G7); a fraction makes the whole body malformed (protocol §9 JSON rule) | `CB.durationBounds`, `CB.fractionIsMalformed` |
-| T7 | Phone off/offline for the whole countdown | As T5 | `CT.arrivalAfterEndIsExpired` |
-| T8 | Arrives with seconds left | Running; buttons show; a reminder needs ≥ 5 s left, an activity ≥ 30 s (`messagesCountdownMinLead…`) | `CR.minimumLead` |
-| T9 | +5 received after the original zero, sent before it | Applied in `seq`/`at` order: its `at` < end, so the end moves; a phone that already rang does not ring again (G8) | `CT.lateDeliveredExtensionStillCounts`, `CR.firedNeverRearmed` |
-| T10 | +5 sent after zero | Ignored as a change (G4); shown as a plain reply "+5 min" | `CT.extensionAfterEndIgnored` |
-| T11 | Cancel received after the ring | If its `at` < end: the record says "Cancelled" (the ring already happened); else ignored | `CT.cancelOrderedByServerTime` |
-| T12 | Answer before the countdown message | Stored and applied when the target lands (existing parking) | `CE.answerBeforeCountdown` |
-| T13 | Extend or cancel before the create | Stored; `CountdownTimeline` reads it once the target is there | `CE.changeBeforeCountdown` |
-| T14 | Duplicate or replayed countdown/change/answer | Dropped by the existing replay rules; `CountdownTimeline` keys changes by `(sender, client id)` | `CT.duplicateChangeCountsOnce`, `CE.replayIgnored` |
-| T15 | A countdown that arrives only as a resend (`resend` body) | The resend has no original `at`: shown as text with the record "Countdown", nothing scheduled | `CE.resendIsNotACountdown` |
-| T16 | Edit of the text while it runs | Label changes in the bubble, reminder content and activity; countdown untouched | `CE.editChangesLabelOnly`, `CR.editUpdatesReminderText` |
-| T17 | Unsend while it runs | Gone: bubble "You unsent a message.", reminder removed and activity ended where Plain runs; an unsend reaches no NSE, so a sleeping phone may still ring (§5.1, stated); tier B: the server's DELETE ends the activity on every phone | `CE.unsendEndsCountdown`, `CR.unsendRemovesReminder`, `GO.deleteEndsChannel` (C) |
-| T18 | Delete Conversation (this account) | All its countdowns' effects removed on this account's phones as the sync arrives | `CR.deleteConversationRemoves` |
-| T19 | Hidden message (Hide) or Hide Media chat | Countdown runs; bubble is the cover (no ring shown until shown); reminder and activity say "Countdown" with the chat's name, never the label (G9); a Hide after the start updates them | `CR.hiddenMessageHidesLabel`, `UI.hiddenCountdownShowsCover` |
+| T1 | Sender's clock wrong | No effect: end is the server's `at` + duration | `CT.endComesFromServerTime` |
+| T2 | Recipient's clock wrong | Bubble, reminder and a local activity follow server time (G2). A pushed activity shows the server's end against the phone's clock until Plain updates it (stated) | `CC.serverNowFromSample`, `CR.reminderUsesServerTime`, `CR.activityEndInLocalClock` |
+| T3 | Clock changed by hand | The sample is on the continuous clock, so server now does not jump; at `significantTimeChange` and launch the reminder is set again; a sleeping phone's interval trigger keeps its interval | `CC.wallClockJumpIgnored`, `CR.rescheduleOnTimeChange` |
+| T4 | Time zone change, DST | No effect (instants only) | `CT.noCalendarMath`, `CV.endedTimeFollowsZone` |
+| T5 | End already past when stored | Ended, no buttons, no local effects (G3) | `CT.storedAfterEndIsEnded`, `CR.nothingAfterEnd` |
+| T6 | `countdown` member malformed | Defensive parse: not an object, `duration_s` missing, not an integer, a string, null, bool, outside 60…14,400: **void**, the text stays. A fraction anywhere makes the whole body malformed, by the protocol's existing JSON rule (senders never send one) | `CB.memberShapes`, `CB.fractionIsMalformed` |
+| T7 | Phone off or offline for the whole countdown | As T5 | `CT.storedAfterEndIsEnded` |
+| T8 | Arrives with seconds left | Running; buttons show; a reminder needs ≥ 5 s left, an activity ≥ 30 s | `CR.minimumLead` |
+| T9 | +5 sent before zero, received after | The fold accepts it (its `at` < end at its place); the countdown runs again where now < new end; a phone that already rang does not ring again (G8); its "Now" becomes the ring again, no second announcement | `CT.lateExtensionReopens`, `CR.firedNeverRearmed` |
+| T10 | +5 sent after zero | Refused (G4); shown as the reply "+5 min" | `CT.extensionAfterEndRefused` |
+| T11 | Cancel sent before zero, received after the ring | The record says "Cancelled"; the ring already happened | `CT.lateCancelStillCancels` |
+| T12 | Answer before the countdown message | Stored as an event; folded once the countdown lands | `CE.answerBeforeCountdown` |
+| T13 | Extend or cancel before the countdown message | The same | `CE.changeBeforeCountdown` |
+| T14 | Duplicate or replay | Dropped by the existing replay rule (sender, client id); the fold keys events by it | `CT.duplicateEventCountsOnce`, `CE.replayIgnored` |
+| T15 | Only a `resend` copy or a history snapshot copy arrives | **Void**: text with its ⏱ line, no record, no answers (no original `at` to trust). A history **log** record (the envelope with its `seq` and `at`) is folded like the queue's | `CE.resendIsVoid`, `CE.snapshotIsVoid`, `CE.historyLogRecordCounts` |
+| T16 | Edit while it runs | The label changes in the bubble, reminder and activity (G9 applies); the countdown is untouched; the edit field shows the text without the ⏱ line and the send adds it back | `CE.editChangesLabelOnly`, `CV.editFieldDropsLine` |
+| T17 | Unsend of the countdown, any state | Unsent (§13.1, the existing 24 h recipient rule); reminder removed and activity ended where Plain runs; an unsend reaches no NSE, so a sleeping phone may still ring (stated); tier B: the server ends the channel | `CT.unsendFromAnyState`, `CR.unsendRemoves`, `GO.unsendEndsChannel` (C) |
+| T18 | Delete Conversation (`through_seq`) | Effects removed for countdowns at or below `through_seq`; newer ones stay. Plain has no Delete for one message that left (only for one that never did) | `CR.deleteThroughSeq` |
+| T19 | Hidden message, Hide Media | G9; the bubble is the cover until shown; answers stay possible from the menu once shown | `CR.hiddenRedacts`, `UI.hiddenCountdownShowsCover` |
 | T20 | Disappearing messages | Plain has none: not applicable | — |
-| T21 | A reply quoting a countdown | The quote shows the words only (no ring); the reply is an ordinary message | `CV.quoteHasNoCountdown` |
-| T22 | Forward, Copy, Share | Plain has no Forward; Copy and the share sheet carry the words only, without the "⏱" line | `CV.copyDropsCountdownLine` |
+| T21 | A reply quoting a countdown | The quote shows the words (G10), no ring | `CV.quoteHasNoLine` |
+| T22 | Copy, Share; Plain has no Forward | The words only (G10) | `CV.copyDropsLine` |
+| T23 | Edit, unsend or delete of a **change** message (+5, Cancelled) | No effect on the countdown: an accepted change is an event | `CT.changeBubbleRemovalKeepsEffect` |
+| T24 | An answer tapped offline or before the server accepts it | Counts on this phone at once (reminder, activity); the outbox sends it; if the countdown ended before it leaves, the outbox drops it (never a post-end answer); a newer answer from another device of the account wins by `seq` when its self copy arrives | `CE.pendingAnswerCountsLocally`, `CE.outboxDropsLateAnswer` |
+| T25 | The ⏱ compatibility line | The countdown member carries `line` (the UTF-16 length of the suffix the sender added, newline included); new builds strip the last `line` units only if they start with "\n⏱"; else the text shows whole (an old device's edit, a user's own ⏱ line). The composer reserves the suffix's length inside the text limit | `CB.lineStrippedOnlyWhenMarked`, `CB.textLimitReservesLine` |
 
 ### 14.2 People
 
 | # | Case | Behaviour | Test |
 |---|---|---|---|
-| P1 | Sender with several devices | Every device of the sender shows the bubble; each one that runs Plain before zero schedules its own reminder (the sender is always eligible); the sending device starts its activity at once, others at their next foreground | `CR.senderAllDevicesEligible` |
-| P2 | Recipient with several devices | The answering device schedules at once; another device schedules when Plain runs there and reads the self copy; Can't on one removes the other's only when Plain runs there (stated, rare) | `CE.answerSelfCopyOnOtherDevice`, `CR.otherDeviceFollowsSelfCopy` |
-| P3 | Answer on one device shown on the others | Through the reaction's self copy (existing) | `CE.answerSelfCopyOnOtherDevice` |
-| P4 | Member joins mid-countdown | The countdown's bundle was not addressed to them: they never see it (no backfill) | `CE.lateJoinerSeesNothing` |
-| P5 | Member leaves or is removed | Their effects removed when Plain processes the change; their earlier answer stays in the record; tier B: the channel keeps their card until the end push (stated §5.3) | `CR.leaveRemoves` |
-| P6 | Recipient blocks the sender | Effects removed at once on this phone; future changes ignored | `CR.blockRemoves` |
-| P7 | Sender blocks a member mid-countdown | The sender's phone drops that member's answers from its record from then on; the member's phone keeps its own reminder (they asked; the block is not shown to them) | `CE.blockedMemberAnswerDropped` |
-| P8 | Muted chat | No notification for the countdown (as any message; a mention of you in a muted group still alerts). An answer given in the bubble still sets a reminder (asked for). Muting after answering removes the reminder when Plain next runs | `CR.mutedNoReminderUnlessAnsweredAfter`, `CR.muteAfterAnswerRemoves` |
-| P9 | "Hidden chat" (Face ID until you leave) | Plain has hidden messages and Hide Media, not hidden chats: see T19 | `CR.hiddenMessageHidesLabel` |
-| P10 | Account deleted or banned mid-countdown (the sender's) | Phones keep the message and what they scheduled (they asked); tier B: the server ends the channel at once | `GO.accountDeleteEndsCountdowns` (C) |
-| P11 | Signed out mid-countdown | Every reminder and activity of the account removed at sign-out | `CR.signOutRemovesAll` |
-| P12 | Start Fresh or a new device mid-countdown | The restored history shows it; the new device follows G3 and G5 with the account's answer | `CE.restoredHistoryFollowsRules` |
-| P13 | DM | Same as a group of one friend: one face; In/Late/Can't buttons for the friend | `UI.dmCountdown` |
-| P14 | Group of 2 vs 32 (the maximum) | Faces: up to 4 then "+N" (seen faces' pattern); Answers sheet lists everyone | `CV.answersRowCaps`, `UI.groupCountdown` |
-| P15 | A request (someone you never chatted with) | Request messages never act as countdowns: text only, before or after Accept (G3 makes most late anyway) | `CR.requestIsText` |
+| P1 | Sender with several devices | Each sender device that runs Plain before zero schedules its own reminder (the sender is always remindable; mute never applies, G5); the sending device starts a **provisional** activity at the tap (end = tap + duration on this clock), re-timed to the server's end on accept, ended if the send fails or is not accepted before the provisional end | `CR.senderAllDevicesRemindable`, `CE.provisionalActivity` |
+| P2 | Recipient with several devices | Each device follows the account's answer when Plain runs there (self copy); Can't on one removes the other's only when Plain runs there (stated) | `CE.answerSelfCopy`, `CR.otherDeviceFollows` |
+| P3 | Answer shown on the account's other devices | Self copy (existing) | `CE.answerSelfCopy` |
+| P4 | Member joins mid-countdown | The bundle was not addressed to them: they never see it | `CE.lateJoinerSeesNothing` |
+| P5 | Member leaves, is removed, rejoins | Leaving removes their effects; their answer stays frozen in the record; rejoining restores nothing: they answer again if it still runs (and if their devices got it) | `CR.leaveRemoves`, `CR.rejoinNeedsNewAnswer` |
+| P6 | Recipient blocks the sender; unblocks | Effects removed at once; unblocking restores nothing until they answer again | `CR.blockRemoves` |
+| P7 | Sender blocks a member mid-countdown | The sender's phone drops that member's face from then on; the member's phone keeps its reminder (they asked) | `CE.blockedMemberFaceDropped` |
+| P8 | Muted chat | The countdown's notification is silent as any message's (a mention of you in a muted group still alerts). Mute never removes a reminder or activity the person asked for (G5): they say Can't to stop it | `CR.muteKeepsAskedReminder` |
+| P9 | "Hidden chat" (Face ID until you leave) | Plain has hidden messages and Hide Media: T19 | `CR.hiddenRedacts` |
+| P10 | The sender's account deleted or banned | Phones keep the messages and what people asked for (reminders); tier B: the server deletes its row and ends the channel at once (privacy wins); a phone where Plain runs may start a local activity again by its normal rules (stated) | `GO.accountDeleteEndsChannels` (C) |
+| P11 | Signed out | Every reminder, activity, App Group label and local record of the account removed; a pushed start that lands afterwards is ended at the next run (no account) | `CR.signOutRemovesAll`, `CR.pushedWithoutAccountEnded` (C) |
+| P12 | Start Fresh, new device | History log records fold normally; snapshot copies are void (T15); the new device follows G3 and G5 | `CE.restoredHistoryFollowsRules` |
+| P13 | DM | One face, the friend's; the sender has none | `UI.dmCountdown` |
+| P14 | Group of 2 to 32 | Faces: up to 4, then "+N" (seen faces' pattern); the Answers menu lists all | `CV.answersRowCaps`, `UI.groupCountdown` |
+| P15 | A request's countdown | Void forever (stored while a request), before or after Accept | `CE.requestCountdownVoidAfterAccept` |
+| P16 | The sender leaves the group mid-countdown | It keeps running for the others; the sender's own devices remove their effects | `CR.senderLeaves` |
 
 ### 14.3 Limits and abuse
 
 | # | Case | Behaviour | Test |
 |---|---|---|---|
-| L1 | Second countdown by the same sender in the same chat | The newer replaces the older ("Replaced"); the older's reminder removed (NSE too) | `CT.newerReplacesOlder`, `CN.replacementRemovesPending` |
-| L2 | Several senders' countdowns at once | Independent; each rings only for those who answered it; at most 2 Plain activities on a phone, the two soonest ends (`messagesCountdownMaxActivities`); the rest stay in the bubble | `CR.activityCapSoonestFirst` |
-| L3 | Rapid create/cancel loops | 4 an hour per sender per chat and 12 a day per sender (G7); every accepted countdown counts, cancelled or not, in `seq` order | `CT.hourlyAndDailyCaps` |
-| L4 | Extend spam | 3 extensions at most (G4) | `CT.atMostThreeExtensions` |
-| L5 | Nudge spam | Nudge is offered once per countdown, from zero until settle; the server's mention caps (3 a minute per sender per chat) still apply | `UI.nudgeOncePerCountdown` |
-| L6 | Answer flip-flopping | The latest wins (G6); the sender's quiet row is replaced in place; the server's message rate limit bounds it | `CT.latestAnswerWins` |
-| L7 | Modified client: countdown without the server's fan-out | Tier A behaviour: everyone still sees it in the chat | `CE.countdownWithoutServerPart` |
-| L8 | Modified client: server end differs from the encrypted end (C) | The bubble's end wins (G1); when Plain runs it updates the activity to the bubble's end, or ends it if no valid running countdown matches the key | `CR.pushedActivityCorrectedToBubble` (C) |
-| L9 | A pushed activity for a message the phone cannot open (C) | Ended at once when Plain runs | `CR.unknownKeyActivityEnded` (C) |
-| L10 | Changes or answers from an old build | An old build never sends them; its 👍 is a reaction, not an answer | `CT.plainThumbIsNotAnAnswer` |
+| L1 | Second countdown, same sender, same chat | The newer replaces the older (§13.1). The NSE removes the older's pending reminder only when the new body is valid, its sender and chat match the reminder's stored ones, and its `seq` is above the reminder's stored countdown `seq`; it cannot check the hourly cap, so a void fifth countdown may remove the fourth's reminder on a sleeping phone (stated) | `CT.newerReplacesOlder`, `CN.replacementRemovesOnlyOlder` |
+| L2 | Several senders' countdowns at once | Independent; each rings only for its own answers; at most 2 activities, the 2 soonest-ending startable ones (eviction, §13.4); pushed starts can exceed 2 until the app runs (stated) | `CR.activityCapSoonestFirst` |
+| L3 | Rapid create and cancel | Per chat: 4 an hour by `at` (a rolling 3,600 s), counting every non-void countdown, cancelled or not, that this phone holds; a phone missing earlier ones may count fewer (stated). The 12 a day across chats is the sender's app's limit (tier B: the server's) | `CT.hourlyCapRolling`, `CE.senderDailyCapHidesChoice` |
+| L4 | Extend spam | 3 at most (G7 b) | `CT.atMostThreeExtensions` |
+| L5 | Nudge spam | Nudge is offered on the sender's devices from zero until settle while at least one current member (not left, removed, blocked or deleted) answered Late or nothing; it only fills the composer; the server's mention caps bound what is sent. No "once" promise | `CE.nudgeTargets`, `UI.nudgeFillsComposer` |
+| L6 | Answer flip-flopping | The latest by `seq` wins; the sender's quiet row is replaced in place; the server's message rate limit bounds it | `CT.latestAnswerWins` |
+| L7 | Modified client: a countdown without the server part | Tier A for everyone | `CE.countdownWithoutServerPart` |
+| L8 | Modified client: server end ≠ encrypted end (C) | §13.4: updated to the bubble's end; in the foreground replaced by a local activity the channel cannot change | `CR.pushedActivityCorrected` (C) |
+| L9 | A pushed activity whose key this phone cannot match (C) | Kept as "Countdown" until the queue is read to its end (the message may be late); then ended if nothing matches. Unread by settle: the channel ends it | `CR.unresolvedKeyKeptUntilCaughtUp` (C) |
+| L10 | Old builds' reactions | Never `answer`: a 👍 from an old build is a plain reaction (clears nothing once frozen) | `CT.plainThumbIsNotAnAnswer` |
+| L11 | Forged `line` (compatibility line) | Stripped only if the last `line` units start with "\n⏱" (T25); at worst a sender hides their own last line | `CB.lineStrippedOnlyWhenMarked` |
 
 ### 14.4 System
 
 | # | Case | Behaviour | Test |
 |---|---|---|---|
-| S1 | Notifications denied | Bubble, answers and activities work; no buttons in notifications, no reminder (scheduling fails quietly); no prompt or nag from the countdown | `CR.deniedSchedulesNothing` |
-| S2 | Live Activities off (Plain or system), or Don't Allow | Everything else works; Plain never asks; tier B: token cleared (`null`), the server sends that phone the message's normal push | `CR.activitiesOffSkips`, `GO.nullTokenClears` (C) |
+| S1 | Notifications denied | Bubble, answers and activities work; no buttons in notifications, no reminder; no prompt or nag | `CR.deniedSchedulesNothing` |
+| S2 | Live Activities off, or Don't Allow | Everything else works; Plain never asks. Tier B: Plain sends `activity_token: null` when it next runs; until then that phone may get a passive row and no card (stated) | `CR.activitiesOffSkips`, `GO.nullTokenClears` (C) |
 | S3 | Time Sensitive off for Plain | The reminder arrives as an ordinary notification | `DEV C2` |
-| S4 | Focus on / Do Not Disturb at zero | The reminder breaks through if Plain's Time Sensitive is allowed in that Focus; else held as iOS decides | `DEV C1` |
-| S5 | Silent mode | No sound (Time Sensitive is not a ringer override): banner and vibration per the person's settings | `DEV C1` |
-| S6 | Low Power Mode | No effect on a scheduled reminder or a counting activity | `DEV C4` |
-| S7 | App force-quit | NSE still runs; pushes still wake Plain (§9.1); the scheduled reminder fires | §9.1 P1c, P4a |
-| S8 | Phone restarted mid-countdown | Pending reminders survive (system); activities: Plain re-checks at launch and restarts an eligible one only in the foreground | `CR.launchReconciles`, `DEV C5` |
-| S9 | Zero without Plain running | The card shows 0:00 with a closed ring (no redraw, §9.1 P2c); tier B sends one update at zero so it says "Now" | `CV.zeroCardState`, `GO.zeroUpdateSent` (C) |
-| S10 | 8 h / 12 h limits | Maximum 4 h + 3 × 5 min + 15 min settle < 8 h | `CT.maxLifetimeInsideEightHours` |
-| S11 | Phones without a Dynamic Island, iPad | Lock Screen only (system); the same code | `DEV C6` |
+| S4 | Focus, Do Not Disturb, Reduce Interruptions at zero | Breaks through only if Plain's Time Sensitive is allowed there; else held as iOS decides | `DEV C1`, `DEV C8` |
+| S5 | Silent mode | No sound (Time Sensitive is not a ringer override); banner and vibration per settings | `DEV C1` |
+| S6 | Low Power Mode | The reminder fires; the activity keeps counting | `DEV C4` |
+| S7 | Force-quit | The NSE runs and pushes woke Plain on the tested phone (§9.1, an observation, not a promise); the scheduled reminder fires; without a wake a pushed card stays "Countdown" | §9.1 P1c, P4a; `DEV C9` |
+| S8 | Restart mid-countdown | Pending reminders survive (system); a missing activity after a reboot is not a dismissal: started again in the foreground if startable | `CR.rebootIsNotDismissal`, `DEV C5` |
+| S9 | Zero with Plain not running | 0:00 and a closed ring (no redraw, §9.1 P2c); tier B: the channel's `"z": 1` update shows "Now" | `CV.zeroCardState`, `GO.zeroUpdateSent` (C) |
+| S10 | 8 h and 12 h limits | 4 h + 3 × 5 min + 15 min < 8 h | `CT.maxLifetimeInsideEightHours` |
+| S11 | No Dynamic Island, iPad | The Lock Screen card (system) | `DEV C6` |
 | S12 | Apple Watch, CarPlay, StandBy | Mirrored by the system; CarPlay disables buttons | `DEV C6` |
-| S13 | Buttons on a locked phone with previews hidden | The row says "New message"; the buttons still answer without unlocking (as Reply, D7) | `CN.buttonsWithHiddenPreviews` |
-| S14 | NSE out of time or memory | The generic passive row, no buttons; a cancel it missed leaves the old reminder (best effort) | `CN.fallbackHasNoButtons` |
-| S15 | Push delayed or dropped; the liveactivity push never arrives (C) | The message's normal notification; Plain starts the activity locally at the next foreground (tier B: any answer but Can't) | `CR.localStartWhenNoPushedActivity` (C) |
-| S16 | Push-to-start token missing, stale, rotated (C) | Sent at every yield; `null` when off; a 410 clears it; a device without one gets the message's normal push | `GO.tokenLifecycle` (C) |
-| S17 | APNs sandbox vs production (C) | The activity token uses its device's push environment | `GO.tokenFollowsEnvironment` (C) |
-| S18 | Server flag off (C) | The server ignores `countdown` on bundles and `activity_token`; everyone gets tier A | `GO.flagOffIgnores` (C) |
-| S19 | Old build in the chat | Sees the text with a "⏱ 10 min" last line and the normal notification; its 👍 is a reaction; it has no face in the answers | `CB.oldBuildReadsText`, `CT.plainThumbIsNotAnAnswer` |
-| S20 | New build, old server | The old server ignores unknown request members: tier A only | `GO.unknownMembersIgnored` (C) |
-| S21 | Several pending reminders (iOS keeps 64) | At most a few per person (only answered ones); no special handling | — (bounded by L2, L3) |
+| S13 | Notification buttons on a locked phone, previews hidden | The row says "New message"; In, Late, Can't answer without unlocking (`options: []`, as Reply) | `CN.categoryButtonsOptions`, `DEV C10` |
+| S14 | The NSE out of time or memory | The generic passive row, no buttons; a cancel it missed leaves the old reminder. Its removals happen only after the full validation of L1 (a cancel: valid change body, its target's key equals the reminder's, same sender and chat) | `CN.fallbackHasNoButtons`, `CN.cancelRemovesOnlyMatching` |
+| S15 | A push-to-start that never arrives (C) | That phone got only the passive row (the message's push was passive for it, §5.3; stated); Plain starts a card at its next foreground | `CR.localStartWhenNoPushedActivity` (C) |
+| S16 | Token missing, stale, rotated (C) | Sent at every yield, at sign-in and at device registration; `null` when off; a 410 clears it only if the stored token is still the one that failed | `GO.tokenLifecycle` (C) |
+| S17 | APNs sandbox vs production (C) | The activity token follows its device's push environment | `GO.tokenFollowsEnvironment` (C) |
+| S18 | Server flag off (C) | No new starts or channels; live countdowns still get their cancel, zero and end until they expire | `GO.flagOffStopsStartsOnly` (C) |
+| S19 | Old build in the chat | The text with its ⏱ line and the normal notification; its 👍 is a reaction; no face | `CB.oldBuildReadsText`, `CT.plainThumbIsNotAnAnswer` |
+| S20 | New build, old server or flag off (C) | The server ignores unknown members; the countdown's `countdown` and `countdown_change` on bundles (tier B) are ignored and never retried | `GO.unknownMembersIgnored` (C) |
+| S21 | Many pending reminders | At most 20 pending countdown reminders per phone (`messagesCountdownReminderBudget`), the soonest ends; iOS keeps 64 in all | `CR.reminderBudget` |
+| S22 | Live Activity buttons on a locked phone | `LiveActivityIntent`: the app answers in the background | `DEV C10` |
+| S23 | Push-to-start after a reboot, before Plain runs (C) | The card shows "Countdown" until Plain runs | `DEV C11` |
 
 ### 14.5 Accessibility and motion
 
 | # | Case | Behaviour | Test |
 |---|---|---|---|
-| A1 | VoiceOver on a ticking ring | The bubble reads "Countdown, 18 minutes left" (minutes, rounded up; "1 minute left", "less than a minute left"); no announcements while it counts; one announcement "Countdown ended" at zero only if that chat is on screen | `CV.voiceOverLabel`, `CV.announcesOnlyAtZero` |
-| A2 | Reduce Motion | The ring steps once a minute; no pulse at zero; answers crossfade | `CV.reduceMotionSteps`, `UI` strip |
-| A3 | Larger text | Digits scale with the bubble's text; the answers row wraps before it truncates; the Live Activity follows the system's sizes | `CV.largeTextWraps`, matrix `17-ax3` |
-| A4 | Right-to-left | The layout mirrors; digits stay left to right; the ring fills clockwise | `CV.rtlDigits` |
-| A5 | Contrast, light and dark | Ring and digits use the bubble's ink and secondary ink, never a new color | matrix `17-dark` |
-| A6 | Haptics | None for ticking, answers (the face shows it) or zero; the system's own for the hold-Send menu | review |
+| A1 | VoiceOver on the bubble | "Countdown, 18 minutes left" (rounded up; "1 minute left", "less than a minute left"; "Now"; "Ended"; "Cancelled"); the value "Your answer: In"; no announcements while it counts; "Countdown ended" announced once at zero only if that chat is on screen | `CV.voiceOverLabel`, `CV.announcesOnlyAtZero` |
+| A2 | VoiceOver actions | On the bubble: I'm In, Late, Can't (a recipient while it runs); Add 5 Minutes, Cancel Countdown, Nudge (the sender, when offered); the answers row is one element "Ana and Leo in, Sam late" whose activation opens Answers | `CV.voiceOverActions`, `UI.answerWithVoiceOver` |
+| A3 | Reduce Motion | The ring steps by the minute; the digits still count (text, not motion); no pulse at zero; the capsules crossfade into the face | `CV.reduceMotionSteps` |
+| A4 | Larger text | Digits scale; the answers row wraps before it truncates; capsules stay ≥ 44 pt tall | `CV.largeTextWraps`, matrix `17-ax3` |
+| A5 | Right to left | Layout mirrors; digits stay left to right; the ring fills clockwise | `CV.rtlDigits` |
+| A6 | Contrast | Ring and digits use the bubble's ink and secondary ink | matrix `17-dark` |
+| A7 | Haptics | None for ticking, answers or zero (the zero pulse is visual only; §4.3 amended); the system's own for the hold-Send menu | review |
 
 ### 14.6 Privacy
 
 | # | Case | Behaviour | Test |
 |---|---|---|---|
-| V1 | Tier A: what the server learns | Nothing new: a message, a reaction, a reply, a mention | `CE.wireCarriesNothingNew` |
-| V2 | Tier B: what the server learns (C) | That this bundle's message is a countdown, its duration, end, changes and cancel, and which devices have activity tokens; never the label, names or answers (§5.3) | `GO.storesOnlyKeyAndTimes` (C) |
-| V3 | Tier B: what Apple learns (C) | End time, the key (a hash) and which phones share the channel | — (stated §5.3) |
-| V4 | Logs | No label, key, token or account id in app or server logs (existing rules) | `GO.noTokensInLogs` (C) |
-| V5 | Retention (C) | `countdowns` rows and channels deleted 8 h after the start, at once with account deletion; tokens with the device's push token | `GO.sweepDeletesExpired` (C) |
-| V6 | Lock Screen text | Label and name only at Show Previews Always and for a message not hidden; else "Countdown" and the time | `CR.lockScreenLabelFollowsPreviews` |
+| V1 | Tier A: the server | Nothing new: a message, a reaction, a reply, a mention | `CE.wireCarriesNothingNew` |
+| V2 | Tier B: the server (C) | Which message is a countdown (key, conversation, sender), its duration, end, changes and cancel, the channel, and which devices have activity tokens. Answer **values** stay encrypted; it already sees who reacted and when, so it can tell that someone answered (§5.3) | `GO.storedFieldsInventory` (C) |
+| V3 | Tier B: Apple (C) | End time, the key and which phones share a channel | — (stated, §5.3) |
+| V4 | Logs, server (C) | No label, key, token or account id | `GO.noTokensInLogs` (C) |
+| V5 | Logs, app and extensions | No label, key, token or account id in any countdown log line | `CE.countdownLogsCarryNoFields` |
+| V6 | Retention (C) | `countdowns` rows and channels deleted 8 h after the start, at once with the sender's account; tokens with the device's push token | `GO.sweepDeletesExpired` (C) |
+| V7 | Lock Screen text | G9 | `CR.lockScreenRedaction` |
 
-Rows: 22 time, 15 people, 10 limits, 21 system, 6 accessibility, 6 privacy: **80**. Every row
-has an automated test except those marked `DEV` (6 rows: Focus, Silent, Time Sensitive off, Low
-Power, restart, other screens), `—` (T20 not applicable, S21 bounded by other rows, V3 a statement
-of Apple's view) and A6 (a review item).
+Rows: 25 time, 16 people, 11 limits, 23 system, 7 accessibility, 7 privacy: **89**. Every row has an
+automated test except the `DEV` rows (S3, S4, S5, S6, S11, S12, S22, S23: 8), the `—` rows (T20 not
+applicable, V3 a statement of Apple's view: 2) and A7 (a review item: 1); S7 and S13 have both.
 
-## 15. Device checklist (the lead runs it; test phone only)
+### 14.7 Review round 1 (2026-12-09)
 
-| # | Steps | Expect |
+Codex: 31 blocking, 4 minor (`edge-r1-codex.md`); Neon: 21 blocking, 4 minor (`edge-r1-neon.md`). All
+taken, in these rules: the fold with "ended" as a reading of time, validation in `seq` order against
+the end held at that point and `seq` above the target (Codex 1, 2; Neon 2, 3); three predicates
+(Codex 3); sender's provisional activity, mute never removes what was asked (Codex 4, 20; Neon 11,
+17); limits in three kinds, the hourly cap per chat over what the phone holds, the daily cap the
+sender's and the server's (Codex 5, 6; Neon 1); a reminder budget (Codex 7; Neon 24); NSE removals
+with full validation and the stated gaps (Codex 8, 9; Neon 22); the continuous clock (Codex 10, 11;
+Neon 7); the reminder's local record and fired detection (Codex 12; Neon 5); provisional answers and
+late answers dropped (Codex 13; Neon 17); answers as stored events, frozen at the end (Codex 14;
+Neon 4); snapshot and resend copies void (Codex 15; Neon 23); unsend from any state (Codex 16);
+changes as events (Codex 17); `through_seq` (Codex 18); requests void forever (Codex 19; Neon 10);
+activity eviction, dismissal per boot (Codex 21; Neon 6); bubble-wins by a local replacement, the
+changes ride on the bundle in tier B (Codex 22, 23; Neon 13: §5.3 amended below); unresolved keys
+kept (Codex 24); passive rows stated (Codex 25; Neon 8); conditional 410 and token at sign-in (Codex
+26; Neon 19); the flag stops starts only (Codex 27); one redaction rule (Codex 28; Neon 9); the
+server's view of reactions stated (Codex 29); the checklist (Codex 30, 32; Neon 15, 21); §9.1 claims
+as observations (Codex 31); the marked compatibility line (Codex 33; Neon 14); VoiceOver actions
+(Codex 34; Neon 25); Nudge without "once" (Codex 35; Neon 16); account deletion (Neon 12); defensive
+member parsing (Neon 18); app-side log test (Neon 20).
+
+**§5.3 amendments (tier B), from this round:** `+5 Min` and Cancel ride on `POST /v1/bundles` as
+`countdown_change` `{"key", "add_s"}` or `{"key", "cancel": true}` beside the change message's
+envelopes, checked against the server's end with that bundle's own `at`, so the server applies them
+in `seq` order and no separate request can race (the PATCH and DELETE routes are dropped; Undo Send
+of a countdown carries `countdown_change` `{"key", "unsend": true}` on its unsend bundle). The
+channel sends one update at zero with `content-state` `{"e": end, "z": 1}`, drawn as "Now". The flag
+off stops new starts only.
+
+## 15. Device checklist (the lead runs it; test phone only, never the Duo)
+
+Start state for every row: Plain Dev from the lane's branch, signed in on the test phone and on a
+second account elsewhere (simulator or the lead's other device), notifications allowed, Time
+Sensitive on for Plain Dev, Show Previews Always, the phone unlocked unless a row says otherwise.
+"Pass" is what must be seen; anything else fails the row.
+
+| # | Steps | Pass |
 |---|---|---|
-| C1 | Plain Dev: answer In on a 5-minute countdown; turn on a Focus that does not allow Plain; lock; wait for zero. Repeat with Silent mode on | The reminder shows as Time Sensitive through the Focus (if iOS offers it for Plain); in Silent mode no sound, a banner |
-| C2 | Settings › Plain Dev › Notifications › Time Sensitive off; repeat C1 | An ordinary notification, held by the Focus |
-| C3 | Tier B build: lock the phone, have another account start a countdown | The card appears; note whether the screen lights and whether a sound plays |
-| C4 | Low Power Mode on; answer In; wait for zero | The reminder fires on time |
-| C5 | Answer In; restart the phone; wait for zero | The reminder fires; note whether the Live Activity survived the restart |
-| C6 | An iPad and an Apple Watch on the same account, StandBy | The card on the iPad Lock Screen and the Watch Smart Stack; the reminder on the Watch |
-| C7 | Tap Allow under a Plain Dev card once (it changes a setting: lead only) | Later cards show without the prompt, and update tokens start to arrive |
+| C1 | The other account sends "I'm on" + 5 min; answer In on the phone; turn on a Focus that does not allow Plain Dev but allows Time Sensitive; lock; wait for zero. Repeat with Silent mode on | Within 5 s of zero the reminder shows on the Lock Screen marked Time Sensitive, through the Focus; with Silent on, no sound |
+| C2 | Settings › Plain Dev › Notifications › Time Sensitive off; repeat C1 | No banner through the Focus; the row is in Notification Center after it |
+| C3 | Tier B build, phone locked: the other account sends "I'm on" + 10 min | A card within 5 s showing "I'm on" (or "Countdown" first, then "I'm on" within 5 s); note whether the screen lit and whether a sound played; the message's row is passive (no banner, no sound) |
+| C4 | Low Power Mode on; answer In on a 5 min countdown; lock | The reminder at zero ± 5 s; the card's time counts down meanwhile |
+| C5 | Answer In on a 10 min countdown; restart the phone; do not open Plain | The reminder at zero ± 5 s; note whether the card survived; after opening Plain, a card again if any time is left |
+| C6 | An iPad and an Apple Watch on the same account; a phone without the Dynamic Island (simulator iPhone SE); StandBy; CarPlay simulator | The card on each Lock Screen and in the Watch's Smart Stack; the reminder on the Watch; CarPlay shows the card without buttons |
+| C7 | Tap Allow under a Plain Dev card once | Later cards show with no prompt; tier B: `PATCH`-free channel updates (+5) move the card's time within 5 s |
+| C8 | Turn on Reduce Interruptions; repeat C1 | The countdown's own message is held; the reminder shows |
+| C9 | Swipe Plain Dev away in the app switcher; the other account sends a countdown (tier B) | The card appears; it shows "I'm on" within 5 s if Plain was woken, else "Countdown" (note which) |
+| C10 | Show Previews When Unlocked; lock; the other account sends a countdown; press In on the notification, then (tier B) Late on the card, without unlocking | The row says "New message"; both answers reach the other account within 10 s; the card's buttons work |
+| C11 | Tier B: restart the phone, do not unlock or open Plain; the other account sends a countdown | The card shows "Countdown" and the time; after unlocking and opening Plain, "I'm on" |
+| C12 | Tier B, channels (P3), with the Broadcast capability on: (a) +5 while locked, (b) zero, (c) Airplane Mode across the end, then off, (d) cancel | (a) the time moves within 5 s; (b) "Now" within 5 s of zero; (c) the card ends within 1 min of reconnecting; (d) the card ends within 5 s |
+| C13 | Tap Don't Allow under a card (after C7, on a fresh install of Plain Dev) | Later countdowns show no card; Plain sends `activity_token: null` at its next run (server log has no token, the device row's column is empty) |

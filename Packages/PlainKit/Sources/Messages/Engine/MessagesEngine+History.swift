@@ -60,10 +60,14 @@ extension MessagesEngine {
     }
 
     /// What the log keeps (§9C): messages and their effects, receipts, names, group names and
-    /// the account's own `sync`. Not `typing`, resends, or `met`.
+    /// photos (the changes, not repeats or asks), and the account's own `sync`. Not `typing`,
+    /// resends, or `met`.
     nonisolated static func isRecorded(_ body: Body, met: Bool) -> Bool {
         switch body {
         case .text, .card, .media, .file, .unknown: !met
+        // Only a change to a group's name or photo is kept. Saying one again (`of`) and asking
+        // for the photo change nothing, and a restored phone replays the changes themselves.
+        case .groupMeta(_, .wantPhoto), .groupMeta(_, .photo(_, _, of: .some)), .groupMeta(_, .noPhoto(of: .some)), .groupMeta(_, .name(_, of: .some)): false
         case .reaction, .editText, .editCard, .unsend, .receipt, .profile, .groupMeta, .sync: true
         case .resendRequest, .resend, .typing: false
         }

@@ -54,14 +54,35 @@ extension MessagesEngine {
                 try Self.noteIngest(fields.conversationID, seq: fields.seq, in: db)
                 try self.commitQueue(fields.q, in: db)
             }
-            if let record {
+            // A word about a group's name or photo for a chat this account deleted or is no
+            // longer in is ignored whole: not applied below, and not kept for the history log
+            // (a photo's record carries its key).
+            var ignored = false
+            if case .groupMeta = body,
+               let c = try Row.fetchOne(db, sql: "SELECT state, cleared_seq FROM conversation WHERE server_id = ?", arguments: [fields.conversationID.uuidString]) {
+                let state: Int64 = c["state"]
+                // Also one from before a delete that only arrives now (it waited for a key): the
+                // chat may be back, but what was cleared stays cleared.
+                if state == StoredConversationState.deleted.rawValue || state == StoredConversationState.left.rawValue
+                    || fields.seq <= UInt64(max(0, c["cleared_seq"] as Int64)) {
+                    ignored = true
+                    // Its record, wherever it is (another phone of the account may have kept
+                    // it before it knew), leaves the history log.
+                    if let id = record?.id ?? history?.recordID {
+                        try db.execute(sql: "DELETE FROM history_out WHERE record_id = ?", arguments: [id])
+                        try db.execute(sql: "INSERT OR IGNORE INTO history_forget (record_id) VALUES (?)", arguments: [id])
+                        result.forgot = true
+                    }
+                }
+            }
+            if let record, !ignored {
                 try db.execute(
                     sql: "INSERT OR IGNORE INTO history_out (record_id, record, created_at) VALUES (?, ?, ?)", arguments: [record.id, record.plain, Int64(now)]
                 )
                 try db.execute(sql: "INSERT OR IGNORE INTO history_seen (record_id) VALUES (?)", arguments: [record.id])
                 result.recorded = true
             }
-            guard claimed else { return result }
+            guard claimed, !ignored else { return result }
             guard let conversation = try Row.fetchOne(
                 db, sql: "SELECT id, state, cleared_seq, kind FROM conversation WHERE server_id = ?", arguments: [fields.conversationID.uuidString]
             ) else { return result }
@@ -558,12 +579,20 @@ extension MessagesEngine {
                 result.photoRemoved = photo == .none
                 result.changed = true
 
-            case .groupMeta(_, let name, _):
-                // The newest name wins, by `seq`, whatever order the queue and the history log
-                // bring them in (sync minors).
+            case .groupMeta(_, .name(let name, let of)):
+                // The newest name wins, by its order, whatever order the queue and the history
+                // log bring them in (sync minors). A name said again (`of`: to someone added,
+                // to a member's new phone) is ordered where the name it repeats was, never
+                // above its own envelope, so said late it never undoes a newer name (the
+                // photo's rule, `applyGroupPhoto`).
+                // A DM has no name.
+                guard (conversation["kind"] as Int64) == 1 else { return result }
+                let order = min(of ?? fields.seq, fields.seq)
+                // At the same order two different names are only ever a false `of`: the greater
+                // one stands, on every phone, so they still agree (as for the photo).
                 try db.execute(
-                    sql: "UPDATE conversation SET title = ?, title_seq = ? WHERE id = ? AND title_seq < ?",
-                    arguments: [name.isEmpty ? nil : name, Int64(fields.seq), conversationID, Int64(fields.seq)]
+                    sql: "UPDATE conversation SET title = ?, title_seq = ? WHERE id = ? AND (title_seq < ? OR (title_seq = ? AND coalesce(title, '') < ?))",
+                    arguments: [name.isEmpty ? nil : name, Int64(order), conversationID, Int64(order), Int64(order), name]
                 )
                 // A new name is also a line in the conversation, where it happened (a `system`
                 // row: never unread, never the list's preview). The same name sent again (to
@@ -571,26 +600,93 @@ extension MessagesEngine {
                 // kept, and a line shows only where it differs from the name before it, so every
                 // phone of the account ends with the same lines in whatever order the names came
                 // (sync minors). The name after this one is judged again against it.
-                if try target(fields.clientID, author: fields.senderAccount) == nil {
-                    let around = try Self.renameLines(conversationID, around: fields.seq, in: db)
-                    let repeated = (around.before?.name ?? "") == name
+                if of == nil, try target(fields.clientID, author: fields.senderAccount) == nil {
+                    let around = try Self.noticeLines(conversationID, around: fields.seq, photo: false, in: db)
+                    let repeated = (around.before?.value ?? "") == name
                     if let after = around.after {
                         try db.execute(
                             sql: "UPDATE message SET card_data = ? WHERE id = ?",
-                            arguments: [try JSONEncoder().encode(StoredNotice(renamed: after.name, repeated: after.name == name ? true : nil)), after.id]
+                            arguments: [try JSONEncoder().encode(StoredNotice(renamed: after.value, repeated: after.value == name ? true : nil)), after.id]
                         )
                     }
                     try db.execute(
                         sql: """
                             INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind,
-                              state, card_data)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                              state, card_data, author_device)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
                         arguments: [
                             conversationID, author, fields.clientID.bytes, Int64(fields.seq), Int64(fields.seq), Int64(header.membershipVersion),
                             Int64(header.senderTs), Int64(fields.at), StoredMessageKind.system.rawValue,
                             (fromMe ? StoredMessageState.sent : StoredMessageState.received).rawValue,
                             try JSONEncoder().encode(StoredNotice(renamed: name, repeated: repeated ? true : nil)),
+                            // Whose device said it: what the history log's record of it is forgotten by.
+                            fields.senderDevice.uuidString,
+                        ]
+                    )
+                }
+                result.changed = true
+
+            case .groupMeta(_, let change):
+                // The group's photo (2026-12-09): the newest word wins by `seq`, as the name does,
+                // so every member's phones end on the same picture whatever order two changes,
+                // the queue and the history log arrive in.
+                // A DM has no photo of its own (each side shows the other's). A chat this account
+                // deleted keeps none: when it comes back it asks for it.
+                guard (conversation["kind"] as Int64) == 1, (conversation["state"] as Int64) != StoredConversationState.deleted.rawValue else { return result }
+                let photo: (ref: AttachmentRef, hash: Bytes32)?
+                let of: UInt64?
+                switch change {
+                case .photo(let ref, let hash, let said): (photo, of) = ((ref, hash), said)
+                case .noPhoto(let said): (photo, of) = (nil, said)
+                case .wantPhoto:
+                    // An ask for the photo, from a build that still asked: read, and ignored.
+                    // Nobody answers (asking made one member's phone a way to move the whole
+                    // group's traffic; the photo comes with the next change or fresh copy).
+                    return result
+                case .name: return result
+                }
+                result.groupPhotoFetch = try Self.applyGroupPhoto(photo, conversation: conversationID, by: author, seq: fields.seq, of: of, now: now, in: db)
+                result.groupPhotoGone = photo == nil
+                // This phone's own change, and it is not the group's word after all (a change by
+                // someone else took a higher order first): the picture's file written for it
+                // has no row and no queued change to name it, so it goes now, with the note of
+                // its upload.
+                if fromThisDevice, of == nil, let photo,
+                   try db.int("SELECT 1 FROM conversation WHERE id = ? AND photo_hash = ?", [conversationID, photo.hash.raw]) == nil {
+                    try db.execute(sql: "INSERT OR IGNORE INTO file_removal (name) VALUES (?)", arguments: [Self.avatarFile(photo.hash)])
+                    result.ownPhotoLost = photo.ref.id
+                    result.groupPhotoGone = true
+                }
+                // Nothing of a group is fetched before this account accepted it: the word is
+                // kept, and its picture comes at Accept (`fetchPendingGroupPhotos`).
+                if (conversation["state"] as Int64) == StoredConversationState.request.rawValue { result.groupPhotoFetch = nil }
+                // And one line where it happened, for a change: a repeat (to someone added, to a
+                // new phone, before the server's copy goes) is no line. By the name's rule, the
+                // same photo set again is none either.
+                if of == nil, try target(fields.clientID, author: fields.senderAccount) == nil {
+                    let word = photo?.hash.hex ?? ""
+                    let around = try Self.noticeLines(conversationID, around: fields.seq, photo: true, in: db)
+                    let repeated = (around.before?.value ?? "") == word
+                    if let after = around.after {
+                        try db.execute(
+                            sql: "UPDATE message SET card_data = ? WHERE id = ?",
+                            arguments: [try JSONEncoder().encode(StoredNotice(photo: after.value, repeated: after.value == word ? true : nil)), after.id]
+                        )
+                    }
+                    try db.execute(
+                        sql: """
+                            INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind,
+                              state, card_data, author_device)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                        arguments: [
+                            conversationID, author, fields.clientID.bytes, Int64(fields.seq), Int64(fields.seq), Int64(header.membershipVersion),
+                            Int64(header.senderTs), Int64(fields.at), StoredMessageKind.system.rawValue,
+                            (fromMe ? StoredMessageState.sent : StoredMessageState.received).rawValue,
+                            try JSONEncoder().encode(StoredNotice(photo: word, repeated: repeated ? true : nil)),
+                            // Whose device said it: what the history log's record of it is forgotten by.
+                            fields.senderDevice.uuidString,
                         ]
                     )
                 }
@@ -626,7 +722,7 @@ extension MessagesEngine {
             return result
         }
 
-        if !result.forget.isEmpty { Task { await self.flushHistory() } }
+        if !result.forget.isEmpty || result.forgot { Task { await self.flushHistory() } }
         if let account = result.acceptedBy {
             noteAccept(fields.conversationID)
             didAccept(fields.conversationID, by: account)
@@ -634,8 +730,10 @@ extension MessagesEngine {
         }
         if let name = result.ownName, Self.cleanName(name) != session?.profileName { Task { await self.syncProfile(force: true) } }
         if let id = result.photoFetch { Task { await self.fetchProfilePhoto(id) } }
+        if let id = result.groupPhotoFetch { Task { await self.fetchProfilePhoto(id) } }
         // A photo removed or replaced leaves its file (the sweep keeps what a row still names).
-        if result.photoRemoved { Task { await self.sweepAttachmentFiles() } }
+        if let upload = result.ownPhotoLost { groupPhotoUploads[upload] = nil }
+        if result.photoRemoved || result.groupPhotoGone { Task { await self.sweepAttachmentFiles() } }
         if result.photoOwed { retryOwedPhoto(fields.conversationID) }
         if let sender = result.deliveredTo {
             pendingDelivered[fields.conversationID, default: [:]][sender, default: []].append(fields.clientID)
@@ -651,7 +749,11 @@ extension MessagesEngine {
         // A held message released outside a queue batch (an Accept) is read now.
         if result.readNow, heldID != nil { await flushReceipts() }
         if result.wake { wakeOutbox() }
-        if result.erased { await sweepAttachmentFiles() }
+        if result.erased {
+            await sweepAttachmentFiles()
+            // The App Group holds only what the store names now.
+            await writeTrustSnapshotIfNeeded(force: true)
+        }
         await applyParked(result.parked, conversation: fields.conversationID)
     }
 
@@ -697,29 +799,63 @@ extension MessagesEngine {
         }
     }
 
-    /// Unsend removes the picture's file with its row: files no attachment row names are deleted.
+    /// The files something still names: every attachment row's file, and the picture of a
+    /// group photo this phone set whose change is still in the outbox (it has no row yet, and
+    /// stays while its change waits).
+    nonisolated static func namedAttachmentFiles(in db: Database) throws -> Set<String> {
+        var names = try String.fetchSet(db, sql: "SELECT file_name FROM attachment WHERE file_name IS NOT NULL")
+        for data in try Data.fetchAll(db, sql: "SELECT content FROM outbox WHERE kind = ?", arguments: [StoredOutboxKind.control.rawValue]) {
+            if let content = try? JSONDecoder().decode(OutboxContent.self, from: data), case .groupMeta(_, .photo(_, let hash, _))? = try? Body.parse(content.body) {
+                names.insert(avatarFile(hash))
+            }
+        }
+        return names
+    }
+
+    /// Removes one file of `Attachments/` if nothing names it, deciding and removing inside one
+    /// store write. A picture's file is shared by its hash (a friend's photo and a group's can
+    /// be the same file), and a photo's fetch stores the row that names its file in a store
+    /// write too: the store has one writer, so the fetch's row is either there when this
+    /// looks, and the file stays, or comes after the file went, and the fetch, which checks
+    /// its file once its row is stored, writes it again. A read before the removal could not
+    /// promise that (the row could be stored between the read and the unlink). The unlink is a
+    /// file operation inside a transaction, off the main thread. Returns whether the file is
+    /// gone (removed, or not there); nil when the write failed.
+    private func removeIfUnnamed(_ name: String, in directory: URL) async -> Bool? {
+        guard let store else { return nil }
+        let url = directory.appending(path: name)
+        return await store.attempt("messages.sweepFile") { db -> Bool in
+            guard try !Self.namedAttachmentFiles(in: db).contains(name) else { return false }
+            do {
+                try FileManager.default.removeItem(at: url)
+                return true
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError {
+                // Gone means removed now or not there (ENOENT); any other failure keeps it.
+                return true
+            } catch {
+                return false
+            }
+        }
+    }
+
+    /// Unsend removes the picture's file with its row: files nothing names are deleted. A
+    /// read of what names a file picks the candidates; each is then checked again and removed
+    /// inside one store write (`removeIfUnnamed`).
     func sweepAttachmentFiles() async {
         guard let store, let directory = attachmentsFolder() else { return }
         // The files of rows that went (S12.5), at once: unsent words and pictures never wait.
-        if let gone = try? await store.read({ db in
-            try String.fetchAll(db, sql: "SELECT name FROM file_removal WHERE name NOT IN (SELECT file_name FROM attachment WHERE file_name IS NOT NULL)")
-        }), !gone.isEmpty {
+        if let marked = try? await store.read({ db in try String.fetchAll(db, sql: "SELECT name FROM file_removal") }), !marked.isEmpty,
+           let named = try? await store.read({ db in try Self.namedAttachmentFiles(in: db) }) {
+            if let hook = sweepHook { await hook() }
             // A record goes only once its file is gone and no send's copy can still write it: a
             // delete or Undo Send during a send's copy keeps it until the copy ends, so a crash
             // between the copy and its own cleanup still finds the file at the next start; an
             // unlink that failed is tried again (security round 3, 2026-12-07).
             let copying = !copyingMessages.isEmpty || copiesStarting > 0
             var done: [String] = []
-            for name in gone where !name.contains("..") {
-                // Gone means removed now or not there (ENOENT); any other failure keeps the record.
-                var removed = false
-                do {
-                    try FileManager.default.removeItem(at: directory.appending(path: name))
-                    removed = true
-                } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError {
-                    removed = true
-                } catch {}
-                if removed, !copying { done.append(name) }
+            // Named again (or still): the file stays, and its mark waits.
+            for name in marked where !name.contains("..") && !named.contains(name) {
+                if await removeIfUnnamed(name, in: directory) == true, !copying { done.append(name) }
             }
             if !done.isEmpty {
                 let removed = done
@@ -729,8 +865,7 @@ extension MessagesEngine {
                 }
             }
         }
-        guard let names = try? await store.read({ db in try String.fetchSet(db, sql: "SELECT file_name FROM attachment WHERE file_name IS NOT NULL") })
-        else { return }
+        guard let names = try? await store.read({ db in try Self.namedAttachmentFiles(in: db) }) else { return }
         let fm = FileManager.default
         // Names are relative to `Attachments/` ("Outgoing/<name>" for a file on its way up).
         let files = ((try? fm.contentsOfDirectory(atPath: directory.path)) ?? []).filter { $0 != "Outgoing" }
@@ -741,7 +876,8 @@ extension MessagesEngine {
             guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else { continue }
             // A file just written may not have its row yet (an upload or download in progress).
             let written = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
-            if Date().timeIntervalSince(written) > 60 { try? fm.removeItem(at: url) }
+            guard Date().timeIntervalSince(written) > 60 else { continue }
+            _ = await removeIfUnnamed(file, in: directory)
         }
     }
 
@@ -760,6 +896,14 @@ extension MessagesEngine {
         var changed = false
         /// A friend's new photo to fetch (an attachment row).
         var photoFetch: Int64?
+        /// A group's new photo to fetch (an attachment row).
+        var groupPhotoFetch: Int64?
+        /// A group's photo was removed or replaced: its file may go.
+        var groupPhotoGone = false
+        /// This phone's own photo change lost the order: the note of its upload goes.
+        var ownPhotoLost: ID16?
+        /// A record was marked to leave the history log: the log is flushed.
+        var forgot = false
         /// This account's photo is owed to the conversation: try it again.
         var photoOwed = false
         /// A friend's photo was removed: its file may go.
@@ -870,31 +1014,83 @@ extension MessagesEngine {
         let forget = try forgetTargets(id, server: server, through: through, in: db)
         try db.execute(sql: "UPDATE conversation SET cleared_seq = ? WHERE id = ?", arguments: [Int64(through), id])
         try retireDeletions(server, through: through, in: db)
+        // The group's name and photo given up to there go, whether or not the chat itself
+        // stays (a newer message, or something unsent here, keeps the chat; a name or photo
+        // given after the delete stands).
+        try forgetGroupWords(id, server: server, through: through, keys: nil, in: db)
         try db.execute(sql: "DELETE FROM message WHERE conversation_id = ? AND seq IS NOT NULL AND seq <= ?", arguments: [id, Int64(through)])
         try clearKeyNotices(id, through: Int64(through), in: db)
         if UInt64(row["last_seq"] as Int64) <= through { try hideCleared(id, in: db) }
+        // The delete left the chat deleted here too: a deleted chat keeps no name or photo,
+        // whatever their order (one given after the delete would stay with no screen to
+        // remove it from), as when it is deleted on this phone. Their lines' records leave
+        // the history log with the rest.
+        var words: [ForgetTarget] = []
+        if try db.int("SELECT state FROM conversation WHERE id = ?", [id]) == StoredConversationState.deleted.rawValue {
+            words = try forgetGroupWords(id, server: server, through: nil, keys: nil, in: db)
+        }
         try recountUnread(id, in: db)
-        return forget
+        return forget + words
     }
 
-    /// The group's names next to `seq`, shown or not: the last one before it and the first after.
-    nonisolated static func renameLines(_ conversation: Int64, around seq: UInt64, in db: Database) throws -> (
-        before: (id: Int64, name: String)?, after: (id: Int64, name: String)?
+    /// The name lines (or, with `photo`, the photo lines) nearest a `seq` on each side, with the
+    /// name (or the photo's hash, hex; empty for none) each one says.
+    nonisolated static func noticeLines(_ conversation: Int64, around seq: UInt64, photo: Bool, in db: Database) throws -> (
+        before: (id: Int64, value: String)?, after: (id: Int64, value: String)?
     ) {
-        func line(_ sql: String) throws -> (id: Int64, name: String)? {
-            guard let row = try Row.fetchOne(db, sql: sql, arguments: [conversation, StoredMessageKind.system.rawValue, Int64(seq)]) else { return nil }
+        // A row is one or the other by the member its JSON holds.
+        let member = photo ? "photo" : "renamed"
+        func line(_ order: String) throws -> (id: Int64, value: String)? {
+            guard let row = try Row.fetchOne(
+                db,
+                sql: """
+                    SELECT id, card_data FROM message WHERE conversation_id = ? AND kind = ? AND seq \(order) LIMIT 1
+                    """,
+                arguments: [conversation, StoredMessageKind.system.rawValue, "\"\(member)\":", Int64(seq)]
+            ) else { return nil }
             let notice = (row["card_data"] as Data?).flatMap { try? JSONDecoder().decode(StoredNotice.self, from: $0) }
-            return (row["id"], notice?.renamed ?? "")
+            return (row["id"], (photo ? notice?.photo : notice?.renamed) ?? "")
         }
         return (
-            try line("SELECT id, card_data FROM message WHERE conversation_id = ? AND kind = ? AND seq < ? ORDER BY seq DESC LIMIT 1"),
-            try line("SELECT id, card_data FROM message WHERE conversation_id = ? AND kind = ? AND seq > ? ORDER BY seq LIMIT 1")
+            try line("< ?4 AND instr(CAST(card_data AS TEXT), ?3) > 0 ORDER BY seq DESC"),
+            try line("> ?4 AND instr(CAST(card_data AS TEXT), ?3) > 0 ORDER BY seq")
         )
+    }
+
+    /// A group's photo goes with its chat (its row, with the key of the server's copy; the file
+    /// at the next sweep): a group that comes back has no word about a photo, and asks for it.
+    nonisolated static func dropGroupPhoto(_ id: Int64, in db: Database) throws {
+        let held = try Row.fetchOne(db, sql: "SELECT avatar_attachment_id, photo_pending_id FROM conversation WHERE id = ?", arguments: [id])
+        let photos = [held?["avatar_attachment_id"] as Int64?, held?["photo_pending_id"] as Int64?].compactMap { $0 }
+        try db.execute(
+            sql: """
+                UPDATE conversation SET avatar_attachment_id = NULL, photo_pending_id = NULL, photo_hash = NULL, photo_by = NULL, photo_seq = 0, photo_repeat = 0,
+                  photo_fresh_until = 0
+                WHERE id = ?
+                """,
+            arguments: [id]
+        )
+        for photo in photos { try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [photo]) }
     }
 
     /// Delete on this account: every message goes; replay keys and `cleared_seq` keep them gone.
     nonisolated static func clearConversation(_ id: Int64, in db: Database) throws {
-        try db.execute(sql: "UPDATE conversation SET cleared_seq = max(cleared_seq, last_seq, ingest_seq), unread_count = 0 WHERE id = ?", arguments: [id])
+        // Up to the newest row held: a name or photo change read from the history log sits
+        // above `last_seq` and `ingest_seq`. The group's name goes too (the row stays, the
+        // chat does not): a group that comes back has them again with the next change or fresh copy.
+        try db.execute(
+            sql: """
+                UPDATE conversation SET cleared_seq = max(cleared_seq, last_seq, ingest_seq, coalesce((SELECT max(seq) FROM message WHERE conversation_id = ?), 0)),
+                  unread_count = 0, title = CASE WHEN kind = 1 THEN NULL ELSE title END, title_seq = CASE WHEN kind = 1 THEN 0 ELSE title_seq END
+                WHERE id = ?
+                """,
+            arguments: [id, id]
+        )
+        // A group's name and photo, and all they leave (`forgetGroupWords`: the caller forgets
+        // the chat's records in the history log itself, with every message's).
+        if let server = (try String.fetchOne(db, sql: "SELECT server_id FROM conversation WHERE id = ?", arguments: [id])).flatMap(ID16.init(uuidString:)) {
+            try forgetGroupWords(id, server: server, through: nil, keys: nil, in: db)
+        }
         try db.execute(sql: "DELETE FROM message WHERE conversation_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM outbox WHERE conversation_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [id])

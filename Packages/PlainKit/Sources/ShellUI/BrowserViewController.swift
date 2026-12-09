@@ -2313,7 +2313,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Site Settings: everything Plain remembers for this site, in one menu row under the site's
     /// name. Zoom first (it keeps the menu open and shows the new size), then Hide Distracting
-    /// Items, then Desktop Site, blocking, cookie banners and Page Appearance, then the
+    /// Items, then Desktop Site, blocking, cookie banners, Page Appearance and Pop-ups, then the
     /// permissions the site asked for. Nil when none of them applies.
     private func siteSettingsMenu(for tab: Tab, url: URL, rules: ControlRules) -> UIMenu? {
         var sections: [UIMenuElement] = []
@@ -2326,7 +2326,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             for: tab, url: url, desktop: rules.desktopSite, blocking: rules.blockingToggle, darkPages: rules.pageAppearanceMenu
         )
         if !site.isEmpty {
-            sections.append(UIMenu(options: .displayInline, children: site))
+            // Pop-ups once the site tried to open one or is allowed (`+Popups`), with the site's
+            // other remembered choices.
+            sections.append(UIMenu(options: .displayInline, children: site + popupMenuItems(for: tab, url: url)))
             // The permissions the site asked for, with what iOS allows (Off in Settings).
             let permissions = sitePermissionMenuItems(for: tab)
             if !permissions.isEmpty { sections.append(UIMenu(options: .displayInline, children: permissions)) }

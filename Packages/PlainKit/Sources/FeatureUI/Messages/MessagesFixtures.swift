@@ -519,6 +519,40 @@ public final class MessagesFixtureModel: MessagesUIModel {
         update(conversation) { $0.title = name }
     }
 
+    public func setPhoto(_ jpeg: Data?, for conversation: UUID) async -> GroupPhotoResult {
+        #if DEBUG && os(iOS)
+        // `-PlainMessagesGroupPhoto crop-fails`: the failure line's capture.
+        if GroupPhotoDebug.mode == "crop-fails" {
+            try? await Task.sleep(for: .milliseconds(600))
+            return .failed(.offline)
+        }
+        // `crop-pending`: the line when it is still on its way.
+        if GroupPhotoDebug.mode == "crop-pending" {
+            try? await Task.sleep(for: .milliseconds(600))
+            return .pending
+        }
+        // Long enough to see the photo going.
+        if GroupPhotoDebug.mode != nil { try? await Task.sleep(for: .milliseconds(600)) }
+        #endif
+        if let jpeg {
+            let id = "fixture-group-\(jpeg.count)-\(jpeg.hashValue)"
+            let url = FileManager.default.temporaryDirectory.appending(path: "plain-fixture-group-\(id).jpg")
+            // Written off the main thread; a picture that could not be written is not shown.
+            let written = await Task.detached { (try? jpeg.write(to: url, options: .atomic)) != nil }.value
+            guard written else { return .failed(.other) }
+            ProfilePhotos.shared.put(ProfilePhotoFile(url: url, id: id), forGroup: conversation.uuidString)
+        } else {
+            ProfilePhotos.shared.put(nil, forGroup: conversation.uuidString)
+        }
+        let line = jpeg == nil ? "You removed the group photo." : "You changed the group photo."
+        // Several changes in a row are one line, the last.
+        if let last = history[conversation]?.last, last.kind == .notice, last.isOwn, last.text.hasSuffix("the group photo.") {
+            history[conversation]?.removeLast()
+        }
+        history[conversation, default: []].append(ChatMessage(id: UUID(), kind: .notice, sender: me, isOwn: true, text: line, date: Date()))
+        return .changed
+    }
+
     public func add(_ people: [UUID], to conversation: UUID) {
         let current = Set(membership[conversation]?.map(\.id) ?? [])
         let added = friends.filter { people.contains($0.id) && !current.contains($0.id) }

@@ -13428,6 +13428,212 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; wording and motion: doc
   Hide what matters); covering one shown message alone (Hide Again covers all, in one place); an
   intro or tip (owner: "no update intro needed").
 
+## Messages: group photos (2026-12-09, group-photo lane)
+
+Owner: "I should be able to give group chats a profile pic; any member should be able to change
+it, along with the name."
+
+- **What the user gets.** In a group's Info the picture is the control: the picture and "Add
+  Photo" / "Change Photo" under it open one menu (Choose Photo, Take Photo, Remove Photo), the
+  profile's own flow (the system's out-of-process picker, the camera, the crop circle, a 320 px
+  JPEG within 64 KiB with no metadata; `PassportPhoto`, `PhotoCropView`). The picked photo shows
+  at once, dimmed with a spinner while it goes, and stays only if the group got it. The Group
+  Name row sits right under it. Both are **any current member's** to change; adding, removing
+  and admins stay the admins'.
+- **One rule for the name and the photo: any member.** Before, only an admin named a group (the
+  engine refused, and every phone refused a member's `group_meta` as `malformed`). Now
+  `Opening.check` asks only that the sender is a member at the version that covers the row's
+  `seq`, and `renameGroup` only that this account may send. A removed member changes nothing: the
+  same membership check refuses what they send after the removal, and the server stops routing to
+  them. Rejected: keeping the name admin-only and the photo open (two rules for one place).
+- **No new kind, no server change.** The photo rides in `group_meta` (protocol §9), which had a
+  `photo` member no build ever sent. A body with `name` is the name; a body with no `name` is the
+  photo: `photo` (attachment ref) with `photo_hash` (SHA-256 of the picture), or
+  `no_photo: true`. A new control kind was the first design and was dropped: builds in the field
+  store an unknown kind as a message whatever its class (`MessagesEngine+Apply`, against §9's
+  "otherwise it is dropped"), so every photo change would have shown "This message needs a newer
+  version of Plain." on them. A photo body with no `name` fails their parser (`name` is required)
+  and a member's name fails their admin check: both become a failure record with no row and no
+  bubble, and those phones keep what they had. The server sees a sealed attachment of the group
+  and a `control` envelope, as for a friend's photo; it learns neither the picture nor the name.
+- **Convergence: one order for every word, the name and the photo each on its own.** A change
+  is ordered at its envelope's `seq`. A word said again (a repeat: to someone added, to a phone
+  the account's own new phone, when a fresh copy goes up) names the change it repeats in `of` and is ordered at
+  `min(of, seq)`. A phone takes a word above the order it holds and drops one below; at the same
+  order only a fresh ref for the same picture is news. So any two phones that get the same words
+  end the same, whatever order the queue and the history log bring them, and a name or a photo
+  changed at the same moment by two members both stand. This replaced, after the lead's final
+  review (Codex 4 blocking, Neon 9, five rounds that did not converge), a design with special
+  cases: a word "only a repeat brought", admins believed where members were not, repeats
+  "never passed on". Each case closed one hole and opened another (new members split by the
+  order two repeats came in; a photo nobody was allowed to pass on once those who saw the
+  change had left). One rule has no cases to get wrong.
+- **Known limit: `of` is a claim nobody can check.** A member running changed software can send
+  a repeat whose `of` is its own `seq`: every phone takes it as the newest word, and it makes no
+  line. That is changing the photo (or the name), which any member may do anyway, minus the
+  line that says who. Accepted (lead, 2026-12-09). What a false `of` cannot do is split the
+  group: at the same order with another picture the greater hash stands on every phone.
+- **It outlives the server's 30 days: everyone who holds it keeps it alive.** A member keeps the
+  picture it fetched (the server's 30 days never take it from a phone). Anyone who holds it may
+  say it again, with the order they hold: the phone that added someone and whoever changed the
+  photo last, when the add comes back in their queue (not when it was made: every change before
+  the add is applied by then, so a photo replaced just before is never sent to the people
+  added; if the picture is still coming, the send is owed and goes when it lands); a few
+  the account's other phones, to its new one. Under the ref
+  the phone holds while the server keeps it 7 more days (`messagesProfilePhotoMargin`), else a
+  fresh upload of its own copy.
+- **A fresh copy before the server's goes: one phone, not thirty.** Each phone has a day of its
+  own for each picture, between the 16th and the 23rd after the last upload it heard of
+  (`messagesGroupPhotoRefreshDays`, from a hash of the device and the picture). The first to
+  reach its day uploads and tells the group; the others note that the server has a copy again
+  (`photo_fresh_until`) and wait for the next round. They keep the ref they checked themselves:
+  the note only spares them an upload, so a false one can at worst delay a refresh, and anyone
+  who sends the photo later still checks its own ref's time and uploads if it must.
+- **A new phone, a reinstall, a second phone.** The account's history log holds the changes
+  (not repeats or asks: they change nothing, and a spammer could have filled the log with
+  them). A new phone replays them and fetches the photo while the server has the copy; else it
+  waits for the next change or fresh copy (below). The account's other phones also send it to
+  the new one.
+- **One quiet line.** "Ana changed the group photo." / "Ana removed the group photo." (and
+  "You …"), a `system` row at the change's `seq`, never unread and never the list's preview, by
+  the rename line's rule: the same photo again (a repeat) is no line. Several changes in a row
+  by one person show as one line, the last.
+- **Where it shows.** Everything that draws a conversation's avatar reads one place
+  (`ProfilePhotos`, a group by its conversation id): the list row and pinned tile, search
+  results, the conversation's header, Info, Send in Plain's grid. The extensions read the trust
+  snapshot's `conversations[].avatar` (there since the notifications lane, always nil until
+  now): the Share sheet's picker and a group notification's picture. A group with no photo keeps
+  today's look (the group glyph on its wash; two faces in the share grids).
+- **A request shows no group photo, and fetches none.** A group this account has not accepted
+  shows the glyph, in the request card and the list, until Accept. The phone keeps the word
+  (which photo) and fetches the picture at Accept: nothing a stranger sent is downloaded or
+  decoded before (final review, Neon minor 2; the first build fetched it and hid it).
+- **Blocked people, Hide Media, reports.** A blocked person who shares a group can still change
+  its name or photo, as their messages still arrive there: the block is between two people, and
+  leaving is the way out of a group. A group photo is not message media: Hide Media does not
+  cover it. Reports carry message envelopes, not profile or group photos, so a group's photo
+  can't be reported as a picture; reporting the chat reports the group (noted for App Review).
+- **A change shows once the group has it, the name too.** Nothing changes on the phone that
+  makes the change until it comes back from the server at its `seq`, as on every other phone.
+  For the photo, Info shows the picked photo dimmed with a spinner meanwhile, and says once
+  under the picture how it ended: nothing (it landed); "You're offline. The photo didn't
+  change." (no connection at the start, nothing sent); "Couldn't change the photo." (the
+  server refused it); "The photo changes once it's sent." (still on its way after 20 s,
+  `messagesGroupPhotoWait`: it stays in the outbox). That line is kept per group, so Info closed
+  and opened again still says it. One change at a time: the menu waits. A rename works the same
+  way since the final review (Neon 5): before, the new name showed at once and stayed on a
+  phone whose rename the server refused. Nothing of a change that did not go stays on the
+  phone: the picture's file is written only once the change is queued, and removed if the
+  server refuses it.
+- **Nothing asks for the photo (lead, 2026-12-09, second narrowed review).** A build of one day
+  let a phone that missed the picture ask the group (`want_photo`), with a few members
+  answering. Every review round found a way to turn that into traffic (the budget started
+  again by alternating photos, answers sent in bursts, timers), so it is gone: the body is
+  still read, so that it is not `malformed`, and ignored. A phone gets the photo from the
+  change itself; from the phone that added it (photo and name, when the add comes back in the
+  queue); from the account's history log on a restore, while the server holds the copy; from
+  the account's other phones when one is new; and from the fresh copy a member's phone sends
+  the whole group between the 16th and the 23rd day. **Accepted limit:** a phone whose stored
+  ref was gone (a restore after the server deleted the copy, a deleted chat that came back)
+  can show no group photo, and no name, for up to about three weeks if nobody changes them.
+- **A ref can't wedge a phone.** No ref is believed past 31 days (`messagesGroupPhotoRefLife`).
+  A ref the server refuses (403, 404, gone) is marked failed. Any later ref for the same
+  picture takes the place of one that failed or is still on its way (final review, Neon 3).
+- **Deleting, leaving, declining drop the photo.** The picture's row, with the key of the
+  server's copy, goes with the messages; its file and the App Group copy go at once (a sweep
+  runs with each of them); a deleted chat takes no photo; the same on the account's other
+  phones. The photo changes' records in the history log are forgotten with the chat's
+  messages: their lines now name the device that sent them, which forgetting goes by (final
+  review, Neon 9). A group that comes back has no photo until the next change or fresh copy.
+- **Only its own upload is taken from its own file.** The phone that set a photo keeps the
+  picture under its name and does not download its own upload when the change comes back: only
+  for that upload id and that picture together. Any other ref is downloaded and opened.
+- **The last review round (one Codex, one Neon, on the new rules).** (Its points about asks are
+  history: asks were removed afterwards, see "Nothing asks for the photo".) Fixed: (1) someone removed
+  gets no answer to an ask, made just before or already queued: the answer is checked against
+  the members when it is made and again when it is sealed (it carried the photo's key). (2)
+  The name has the photo's tie rule: at the same order the greater name stands, so a false
+  `of` can't split phones. (3) The asks are spaced by time whatever triggers them (second
+  after 30 s, third past the answerers' hour), are not made for each record of a history read,
+  and start again when another picture is named. (4) The group's name goes to people added
+  when the add comes back in the queue, like the photo, so a name given just before the add
+  is the one they get. (5) An account's own new phone gets its groups' names from its other
+  phones (a name learned from a repeat is not in the history log). (6) A refusal that came
+  before the picture's file was written, and a fetch whose store write failed, leave no file.
+  (7) Deleting a chat forgets its records up to the newest row held, not only up to the last
+  message (a photo change read from the log sat above it). (8) The extensions' snapshot is
+  written again when a name or a photo changes, so a photo that left does not stay in the App
+  Group. Not fixed, see `messages-followups.md`.
+- **The lead's narrowed review (2026-12-09, ship-stopping classes only).** (Its point 3 and the
+  asking in point 4 are history: asks were removed afterwards.) No way was found for
+  a non-member to read or forge. Fixed: (1) **People's and groups' photos never share a key.**
+  A group's id is chosen by whoever creates it, and the one map every avatar reads was keyed by
+  account id for people and by conversation id for groups: a group made with a friend's
+  account id as its own id would have put its photo in that friend's place everywhere. Groups
+  now sit under `ProfilePhotos.groupKey`. Names never shared a place (a contact's name and a
+  conversation's title are different fields), and the App Group's avatar files are named by
+  the picture's own hash. (2) **What shows is what the word names.** The picture before the
+  newest stays on screen only while the newest is on its way; once that fails for good (gone
+  from the server, refused, not the picture named, not an image) the group shows none, and
+  the old picture's row and file go. Lists and the extensions' snapshot publish only a picture
+  whose file is the one `photo_hash` names. Two phones that hold the same word show the same.
+  (3) **The asks' budget is the group's, whatever pictures are named:** at most two asks in an
+  hour, then one an hour while a named picture is missing; a word whose ref is already gone
+  asks nothing on arrival; one second-ask wait per group. Before, each new hash started the
+  count again, so one member could make every phone ask the whole group at will. (4)
+  **Leave, decline and delete leave nothing:** leaving forgets the group's records in the
+  history log as deleting does; a phone that learns its account is out of a group drops the
+  photo, key and file; a deleted chat keeps no name on disk and ignores a later name or photo
+  whole, before anything is kept for the history log; a photo is copied to the App Group only
+  once the store says it is still wanted. A deleted group that comes back asks, and the answer
+  now brings its name with its photo. A group this account was removed from shows no photo
+  (it showed the last one before).
+- **One place for what a group leaves when the account is out of it.** `saveChain` is where
+  every path learns that this account is no longer a member (the queue, a commit that waited
+  for its actor's key, a filled gap, this phone's own leave): there, with the state, the photo's
+  row and key go, the name, the lines that say them, and their records in the history log;
+  the file and the App Group copy at the sweep right after. A photo's fetch stores its picture
+  only for an active chat whose word still names it, and however it ends the App Group is made
+  to hold exactly what the store names (forced: the snapshot's inputs may not have changed).
+- **One list of what a group's name and photo leave, one place that removes it**
+  (`forgetGroupWords`, third narrowed review). The list: the conversation's photo word and
+  title; the photo's attachment rows, which hold the key of the server's copy; its files and
+  the App Group's copy; the lines that say a name or photo and their records in the history
+  log; this phone's own `group_meta` rows in the outbox (they carry the name, or the ref with
+  its key) and the picture file written for one; the in-memory note of uploads. Not on the
+  list, on purpose: envelopes and history records that wait, opened, for a key or a commit
+  (`held_envelope`, `history_inbox`, `history_wait`). They hold ordinary messages too, and one
+  build that cleared a group's rows there lost messages for good; a `group_meta` among them is
+  ignored when it is opened and keeps nothing. It runs when the
+  account is out of the group (`saveChain`), on delete, leave and decline here
+  (`clearConversation`), and on a delete made on another phone (`applyClear`). There: while
+  the chat stays visible (a newer message), up to the deleted `seq` only, so a name or photo
+  given before the delete goes and one given after it stands, as does a change this phone has
+  not sent yet (a queued repeat of a cleared word goes); when the delete leaves the chat
+  deleted here too, all of it, since a deleted chat keeps no name or photo. A `group_meta` from before a delete that arrives late is ignored before anything is
+  kept for the history log, and its record is marked to leave the log. A photo this phone set
+  whose change comes back below the group's word leaves no file, and the sweep removes any
+  picture file older than a minute that no row and no queued change names. What names a file
+  is checked and the file removed inside one store write: a picture's file is shared by its
+  hash, by friends' photos too, and a fetch stores the row that names its file in a store
+  write as well, so the two are in order (a read before the unlink could not promise that).
+  Behind it, a photo whose row says "here" while its file is gone is not shown and is fetched
+  again.
+- **A refused change says so at once.** The outbox drops a refused control and tells the change
+  that waits, which is registered before its row can go out, so Info says "Couldn't change the
+  photo." and never "still on its way" (final review, Neon 8).
+- **Mixed builds on one account.** An old phone refuses a member's rename from its queue, but
+  takes it from the account's history log when a newer phone of the same account recorded it
+  (the log's reader does not ask for an admin). So "older builds keep the old name" holds for
+  an account whose phones are all old; the photo is refused on both paths (`name` is required).
+- **`publishAll` runs one round at a time.** It suspends between its read and sending its lists,
+  so two that ran side by side could send the older read last: a photo fetched and stored
+  stayed unseen until the next change (the cause of the profile photo tests' timeouts under
+  load). A call made while a round runs asks for another round and waits for it, so a read
+  always starts after the last call. Landed on its own branch, `publish-order`.
+- **Left out:** a photo at New Group (set it in Info); an update intro (owner: none); showing who
+  set the current photo; a larger view of the photo on tap (the tap is the menu, for members).
+
 ## Listen to Page (2026-12-09, listen-to-page lane)
 
 Owner: "implement it" (docs/research/feature-gap-audit.md, section 3, row 4). Safari, Edge,
@@ -13942,6 +14148,84 @@ do; Return goes to github.com. No setting.
   completing to the next path segment only; a tap on the drawn text to take it (a tap at the end
   keeps it; Right Arrow and Return take it). UI tests that typed a strict prefix of a page they
   had just visited ("/a" after "/article") now use another page, as a person would hit Backspace.
+
+
+## Pop-ups: held back without a tap, said once, allowed per site (2026-12-09, popup-notice lane)
+
+Plain blocked a page's pop-up without a tap silently (feature gap audit, row 11). Safari and
+Chrome say so and let the user open it. Owner approved the audit items, 2026-12-09.
+
+- **WebKit keeps the gate.** `javaScriptCanOpenWindowsAutomatically` stays off, so whether a
+  window opens is WebKit's own judgement of a user gesture (taps, keys, VoiceOver, Switch
+  Control), not a guess of Plain's. WKWebView has no public "this was a gesture" flag, so turning
+  the preference on and judging in `createWebViewWith` would have replaced that judgement with
+  Plain's tap timer. The preference is also shared by every web view's configuration, so it
+  cannot be set per site.
+- **How Plain hears of a refusal.** A small page-world script (`PopupWatch`) wraps `window.open`:
+  a call that returned null while the page had no transient activation
+  (`navigator.userActivation.isActive`) was refused. With `noopener` a null comes back either way,
+  so only the missing activation counts. A blank window (`window.open()`) is never
+  reported: there is nothing to show. Only http(s) and blob addresses are kept, at most
+  `FixedChoices.popupMaxURLLength`. It must run in the page's world to see the page's calls; a
+  page that posts its own report can only make Plain offer a window the page could have asked the
+  user to open anyway. Every frame, from document start. It leaves Apple Pay on: WebKit
+  dropped the rule that injected scripts disable Apple Pay in 2022, for the page world too
+  (docs/research/notes.md, "Apple Pay and injected scripts"); the audit's Apple Pay device check
+  covers this script as well. A page can see the wrapper or replace `window.open` itself; then
+  its refusals go unsaid, as before this change, and a forged report can only offer a window the
+  page could have asked the user to open anyway.
+- **One notice per page load** (`PagePopups`): "Pop-up blocked" (or "3 pop-ups blocked"), Open.
+  The toast's place and time (4 s), so it never covers the page's own controls longer. Later
+  refusals on the page are counted silently; the notice comes back only for one held back within
+  `FixedChoices.popupRetellAfterTap` (5 s) of a real tap on the page (`RealTapRecognizer`): the
+  user may be waiting for what the tap asked for, and a page trying on a timer never nags. Only
+  for the tab on screen with nothing over it (a sheet, the switcher, the search field, the reader,
+  the private lock). No haptic: nothing the user did was refused. The toast's words stop growing
+  where the pill's do, at the largest size that is not an accessibility one (all toasts): past
+  it, on an iPhone SE, the button took the pill's width and cut the message to its first letter.
+  A word that still can't fit beside the button is drawn a little smaller (to 80%), not cut.
+- **Review notes left open:** the toast's glass lets a page's text show faintly in dark mode (all
+  toasts, unchanged here); its exit is `Motion.quick` (all toasts). The Duo rows' Site Settings
+  captures show the simulator's stray keyboard (docs/feedback.md, Listen to Page).
+- **Open opens exactly one**: the one the notice spoke for (later ones held back silently never
+  replace it under the user's finger).
+  It runs `window.open` in the frame that asked, in Plain's own content world (the browser's
+  `window.open`, whatever the page did to its own), with the gesture WebKit gives an app's
+  script: the window goes through `createWebViewWith` and becomes the opener's child tab with
+  `window.opener`, as a sign-in needs. While that script runs, one child may open from the tab
+  and no second (`mayOpenChild`); opens run one at a time, each bound to its document, and only
+  while the frame still shows a document of the origin that asked (an iframe that went elsewhere
+  gets nothing). It is Plain's own open, so the per-tab rate limit for pages does not apply to
+  it. Always a new window (`_blank`), whatever name the page gave; of the page's window
+  features only two protections are kept, by a plain substring rule: if the string contains
+  `noopener` or `noreferrer` anywhere, in any case, the pop-up opens without an opener (and,
+  for `noreferrer`, without a referrer); otherwise it keeps its opener. No tokenizing and no
+  values: three review rounds in a row found a way a parser could drop a protection the page
+  asked for. The accepted trade is over-protection for odd strings: `noopener=0` or a word that
+  merely contains `noreferrer` also loses the opener. If a main frame's document is
+  gone, the address opens in a new tab (never for a frame, whose sandbox Plain can't see, nor a
+  blob).
+- **Allow Pop-ups per site**, remembered like the other site choices: a long press on Open
+  (Allow Pop-ups, which also opens the one held back) or Site Settings' Pop-ups, shown while the
+  site is allowed or once the page held one back. An allowed site's own frames open their
+  pop-ups by themselves, at most `FixedChoices.popupsOpenedPerPage` (3) per page load and
+  `popupsOpenedPerTab` (10) per tab across reloads, only from a page on screen, and never from a
+  tab that an allowed site itself opened (no chains); past that, held back and said as anywhere.
+  A frame of another site (an ad) never rides the allow, and the notice offers Allow only for a
+  pop-up of the page's own site. The site is the committed page's, not one still loading. The
+  choice is keyed by site (host without `www.`), as the other site choices, not by origin as
+  permissions are. A pop-up from a page out of sight never takes the screen: it waits beside its
+  opener in the list. A choice offered on one page never lands on the site the tab went to since.
+- **Stored** in the settings table (`popupsAllowedSites`, one site per line, like the pages
+  opened anyway): no migration. In memory at once, written behind in order with `ChoiceWrites`
+  (a failed write goes again until it lands), as every site choice. Not synced, as no site choice
+  is. Clear History and Data empties it in the same clear as the other choices. Private tabs read
+  the regular choice and keep their own for the private session (`LayeredPopupStore`).
+- **Left out:** a list of every pop-up held back (Chrome's); opening all of them; a global
+  setting; telling the user about pop-ups in a background tab. A script's click on a
+  `target=_blank` link with no tap is still refused silently: watching it was built and cut after
+  review round 3, because the link's address and `rel` can change around the click, so what Open
+  would replay (address, opener, referrer) could not be read reliably.
 
 ## The page sheet, simplified (2026-12-09, more-menu)
 

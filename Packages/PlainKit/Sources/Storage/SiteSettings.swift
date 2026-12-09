@@ -172,6 +172,30 @@ extension AppDatabase {
         }
     }
 
+    // MARK: Pop-ups allowed per site
+
+    /// The sites the user let open pop-ups by themselves (Site Settings' Pop-ups). A small set,
+    /// one line per site in the settings table like the pages opened anyway, read once at launch.
+    public func popupsAllowedSites() async throws -> Set<String> {
+        try await writer.read { db in
+            let raw = try String.fetchOne(
+                db, sql: "SELECT value FROM \(Schema.setting) WHERE key = ?",
+                arguments: [SettingKey.popupsAllowedSites.rawValue]
+            )
+            return Set((raw ?? "").split(separator: "\n").map(String.init))
+        }
+    }
+
+    /// Replaces the whole set (empty after Clear History and Data).
+    public func savePopupsAllowedSites(_ sites: Set<String>) async throws {
+        try await writer.write { db in
+            try db.execute(
+                sql: "INSERT INTO \(Schema.setting) (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                arguments: [SettingKey.popupsAllowedSites.rawValue, sites.sorted().joined(separator: "\n")]
+            )
+        }
+    }
+
     // MARK: Page appearance per site
 
     /// Each site's own page appearance. Read once at launch: the engine builds each page's script

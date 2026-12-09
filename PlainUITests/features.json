@@ -467,6 +467,20 @@
         "TabSearchTests/testSearchTabsFindsAndRestoresAnArchivedTab"
       ]
     },
+    "popups": {
+      "about": "Pop-ups a page opens without a tap: the notice, Open, and Site Settings' Pop-ups.",
+      "paths": [
+        "Packages/PlainKit/Sources/WebEngine/PopupBlocking.swift",
+        "Packages/PlainKit/Sources/WebEngine/WebViewPool+Popups.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Popups.swift",
+        "Packages/PlainKit/Sources/BrowserCore/PagePopups.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Popups.swift"
+      ],
+      "classes": [
+        "PopupNoticeTests",
+        "TabCloseTests/testWindowCloseIsACloseWithUndo"
+      ]
+    },
     "dark-pages": {
       "about": "Dark pages.",
       "paths": [
@@ -657,6 +671,8 @@
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+HiddenMessages.swift"
       ],
       "classes": [
+        "GroupPhotoTests",
+        "GroupPhotoCaptureTests",
         "HiddenMessagesTests",
         "HiddenMessagesCaptureTests",
         "KeyboardLayoutTests",

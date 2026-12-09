@@ -466,7 +466,10 @@ extension MessagesEngine {
         for conversation in applied?.hidden ?? [] { emit(.messagesChanged(conversationID: conversation)) }
         if !cleared.isEmpty {
             await cancelOrphanedUploads()
+            await pruneGroupPhotoUploads()
             await sweepAttachmentFiles()
+            // The App Group holds only what the store names now.
+            await writeTrustSnapshotIfNeeded(force: true)
         }
         if wasOn, !receipts {
             // Turned off on another phone: this one stops showing typing too.
@@ -611,26 +614,39 @@ extension MessagesEngine {
                 try db.execute(sql: "UPDATE conversation SET profile_sent = 0 WHERE server_id = ?", arguments: [row.id])
             }
             await sendProfileIfNeeded(conversation)
-            guard row.group, let title = row.title, !title.isEmpty, let chain = await chain(of: conversation),
+            guard row.group, row.title?.isEmpty == false, let chain = await chain(of: conversation),
                   chain.sendRefusal(for: own.account) == nil, chain.sendState.isAdmin(own.account)
             else { continue }
-            await sendGroupName(title, conversation: conversation, hash: chain.sendState.hash)
+            await sendGroupName(conversation: conversation, hash: chain.sendState.hash)
         }
+        // The groups' photos are not sent here: the new phone has them with the next fresh copy.
         wakeOutbox()
     }
 
-    /// Queues the group's name as a `group_meta` tied to the commit it describes (protocol §9).
-    func sendGroupName(_ name: String, conversation: ID16, hash: Bytes32) async {
-        guard let store else { return }
+    /// Says the group's name again (to someone added, to a member's new phone), as a
+    /// `group_meta` tied to the commit it describes (protocol §9). It names the change it
+    /// repeats (`of`: the order of the name this device holds), so it never stands over a newer
+    /// name this device has not seen yet. A name this device holds no order for (its own, not
+    /// yet back from the server) is not said again: its change is still on its way to everyone.
+    /// `to`: that account's phones only (this account's own new phone); nil for the group.
+    /// True when it was queued.
+    @discardableResult
+    func sendGroupName(conversation: ID16, hash: Bytes32, to account: ID16? = nil) async -> Bool {
+        guard let store else { return false }
         let now = nowMs
         // Lost, the name goes again with the next resend to that account (`resendAccountData`).
-        await store.attempt("messages.sendGroupName") { db -> Void in
-            guard let row = try db.conversationRowID(conversation) else { return }
+        return await store.attempt("messages.sendGroupName") { db -> Bool in
+            guard let r = try Row.fetchOne(
+                db, sql: "SELECT id, title, title_seq FROM conversation WHERE server_id = ? AND state = 0", arguments: [conversation.uuidString]
+            ), let title: String = r["title"], !title.isEmpty, (r["title_seq"] as Int64) > 0
+            else { return false }
             let content = OutboxContent(
-                body: BodyEncoder.groupMeta(commit: hash, name: name), envelopeClass: EnvelopeClass.control.rawValue, audience: .members
+                body: BodyEncoder.groupMeta(commit: hash, name: title, of: UInt64(r["title_seq"] as Int64)), envelopeClass: EnvelopeClass.control.rawValue,
+                audience: account == nil ? .members : .account, toAccount: account?.uuidString
             )
-            try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row, messageID: nil, nowMs: now, in: db)
-        }
+            try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: r["id"], messageID: nil, nowMs: now, in: db)
+            return true
+        } ?? false
     }
 }
 

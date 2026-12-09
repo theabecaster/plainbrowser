@@ -581,10 +581,10 @@ extension MessagesEngine {
         let expiresAt: UInt64
 
         /// The attachment ref's JSON (protocol §9 "Attachment ref") for a JPEG of `w` by `h`.
-        func ref(w: Int, h: Int, thumb: Data? = nil) -> Data? {
+        func ref(w: Int, h: Int, thumb: Data? = nil, type: String = "image/jpeg") -> Data? {
             var ref: [String: Any] = [
                 "id": id.uuidString, "key": Base64URL.encode(key), "sha256": Base64URL.encode(sha256.raw),
-                "size": NSNumber(value: sealedSize), "type": "image/jpeg", "w": NSNumber(value: w), "h": NSNumber(value: h),
+                "size": NSNumber(value: sealedSize), "type": type, "w": NSNumber(value: w), "h": NSNumber(value: h),
                 "expires_at": NSNumber(value: expiresAt),
             ]
             if let thumb { ref["thumb"] = thumb.base64EncodedString() }

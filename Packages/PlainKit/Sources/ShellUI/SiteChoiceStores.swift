@@ -390,6 +390,82 @@ final class StorageHiddenItemsStore {
     }
 }
 
+/// The sites the user let open pop-ups by themselves (Site Settings' Pop-ups, the notice's Allow
+/// Pop-ups). A refused pop-up is judged from memory, loaded once from Storage after launch;
+/// changes go to memory at once and to Storage behind it, in order, a failed write going again
+/// until it lands (`ChoiceWrites`). Private tabs never reach it (the pool keeps theirs in memory).
+final class StorageSitePopupStore {
+    private(set) var allowedSites: Set<String> = []
+    /// Choices made before the stored list arrived, applied on top of it.
+    private var editsBeforeLoad: [String: Bool] = [:]
+    private var isLoaded = false
+    private let writes = ChoiceWrites()
+    /// Tests: the writes queued so far have reached Storage.
+    func writesFinished() async { await writes.finished() }
+    private let database: DatabaseProvider
+
+    init(database: @escaping DatabaseProvider) {
+        self.database = database
+        onSiteSettingsCleared { [weak self] in self?.removeAll() }
+    }
+
+    /// Clear History and Data: no site opens pop-ups by itself again. The clear stored the empty
+    /// list already (`LiveBrowsingDataClearer`); it goes again behind the write on its way, and
+    /// writes still waiting are dropped, so none lands after the clear.
+    func removeAll() {
+        allowedSites = []
+        editsBeforeLoad = [:]
+        isLoaded = true
+        let database = database
+        writes.clear("siteChoices.clearPopups") { try await database()?.savePopupsAllowedSites([]) }
+    }
+
+    /// Reads the stored list off the main thread. Call once, after the first frame. A read that
+    /// fails leaves the store unloaded (the choices made meanwhile wait in `editsBeforeLoad`), so
+    /// a later write reads again before it stores the whole list: a failed read never stands for
+    /// an empty one.
+    func load() async {
+        guard !isLoaded, let database = await database(),
+              let stored = try? await database.popupsAllowedSites(), !isLoaded
+        else { return }
+        var sites = stored
+        for (site, allowed) in editsBeforeLoad {
+            if allowed { sites.insert(site) } else { sites.remove(site) }
+        }
+        editsBeforeLoad = [:]
+        isLoaded = true
+        allowedSites = sites
+    }
+
+    func popupsAllowed(forSite site: String) -> Bool {
+        allowedSites.contains(site)
+    }
+
+    func setPopupsAllowed(_ allowed: Bool, forSite site: String) {
+        if allowed { allowedSites.insert(site) } else { allowedSites.remove(site) }
+        if !isLoaded { editsBeforeLoad[site] = allowed }
+        let database = database
+        // The whole list as it is when the write runs: written in order, the last write carries
+        // the last choice. It throws (and `ChoiceWrites` tries again) while the stored list can't
+        // be read or the database isn't there, rather than store a list missing what was saved.
+        writes.add("siteChoices.popups") { [weak self] in
+            guard let self else { return }
+            let sites = try await self.sitesToWrite()
+            guard let database = await database() else { throw StoreUnavailable() }
+            try await database.savePopupsAllowedSites(sites)
+        }
+    }
+
+    private struct StoreUnavailable: Error {}
+
+    /// The list a queued write stores: the one in memory, once the stored one is in it.
+    private func sitesToWrite() async throws -> Set<String> {
+        if !isLoaded { await load() }
+        guard isLoaded else { throw StoreUnavailable() }
+        return allowedSites
+    }
+}
+
 /// The sites where cookie banner handling is off. Every page's first message is answered from
 /// memory, loaded once from Storage after launch; changes go to memory at once and to Storage
 /// behind it, in order. Private tabs never reach it (`CookieBanners` keeps theirs in memory).

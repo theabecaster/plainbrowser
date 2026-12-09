@@ -35,6 +35,8 @@ public enum Glyph: String, CaseIterable, Sendable {
     case contentBlocking = "shield.lefthalf.filled"
     /// Open Blocked Pages: a site whose blocked pages the user chose to open.
     case openBlockedPages = "shield.slash"
+    /// Pop-ups: a window a page opens over itself (the notice's Allow Pop-ups, Site Settings).
+    case popups = "rectangle.on.rectangle.angled"
 
     // MARK: Actions on a message, a link or a page (menus, swipes, buttons)
 

@@ -18,6 +18,8 @@ final class ChatAvatarView: UIView {
     /// The photo shown or on its way (`ProfilePhotoFile.id`, or the bytes' key).
     private var shownPhoto: String?
     private var person: ChatPerson?
+    /// The group shown, when it is one: its photo is looked up by the conversation's id.
+    private var group: ChatSummary?
     private var observing = false
 
     override init(frame: CGRect) {
@@ -38,6 +40,7 @@ final class ChatAvatarView: UIView {
 
     func show(_ person: ChatPerson) {
         self.person = person
+        group = nil
         observePhotos()
         // The name can change under the same person (the handle first, then the profile's name).
         let initial = person.name.first.map { String($0).uppercased() } ?? "?"
@@ -79,15 +82,48 @@ final class ChatAvatarView: UIView {
     }
 
     func show(_ summary: ChatSummary) {
-        if !summary.isGroup, let person = summary.people.first { return show(person) }
+        if !summary.isGroup, let person = summary.people.first {
+            group = nil
+            return show(person)
+        }
         person = nil
+        group = summary
+        observePhotos()
+        // A group's photo, where a person's would be; with none, the group's glyph as before.
+        let file = ProfilePhotos.shared.file(forGroup: summary.id.uuidString)
+        guard shown != summary.id || shownPhoto != file?.id || glyph.image == nil else { return }
+        let sameGroup = shown == summary.id
         shown = summary.id
-        shownPhoto = nil
+        shownPhoto = file?.id
         backgroundColor = MessagesDesign.avatarTint(for: summary.id)
-        imageView.image = nil
         label.isHidden = true
         glyph.isHidden = false
         glyph.image = UIImage(systemName: "person.2.fill")
+        guard let file else {
+            // The photo was removed: it fades back to the glyph where it stands.
+            if sameGroup, imageView.image != nil, window != nil {
+                UIView.transition(with: imageView, duration: Motion.crossfadeDuration, options: .transitionCrossDissolve) { self.imageView.image = nil }
+            } else {
+                imageView.image = nil
+            }
+            return
+        }
+        let pixels = AvatarImages.pixels(for: bounds.width)
+        if let ready = AvatarImages.shared.cached(file.id, pixels: pixels), !sameGroup || window == nil {
+            imageView.image = ready
+            return
+        }
+        // A new photo of the same group keeps the one before until the new one is ready, then
+        // fades over it (or over the glyph).
+        if !sameGroup { imageView.image = nil }
+        let photo = file.id
+        Task { [weak self] in
+            let image = await AvatarImages.shared.image(file: file, pixels: pixels)
+            guard let self, self.shownPhoto == photo, self.group?.id == summary.id, let image else { return }
+            UIView.transition(with: self.imageView, duration: Motion.crossfadeDuration, options: .transitionCrossDissolve) {
+                self.imageView.image = image
+            }
+        }
     }
 
     /// Shows again when Messages' photos change (one arrived, one was removed).
@@ -100,7 +136,7 @@ final class ChatAvatarView: UIView {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.observing = false
-                if let person = self.person { self.show(person) }
+                if let person = self.person { self.show(person) } else if let group = self.group { self.show(group) }
             }
         }
     }

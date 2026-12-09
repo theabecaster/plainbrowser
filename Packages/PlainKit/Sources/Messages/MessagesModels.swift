@@ -371,6 +371,8 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
         case left
         /// Nil: the name was cleared (the group shows its members).
         case renamed(String?)
+        /// The group's photo was changed, or removed.
+        case photoChanged(removed: Bool)
         /// The sender's key changed (a new phone without the account key, a reset, a
         /// reinstall): "Ana's identity changed." with Accept while it waits, "You accepted Ana's
         /// new key." once accepted on any of the account's devices. This device's own line.

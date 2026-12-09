@@ -748,7 +748,9 @@ extension MessagesEngine {
 
     /// Persists the chain's receive state after a commit was applied: the commit, the members,
     /// the version.
-    nonisolated func saveChain(_ chain: MembershipChain, in db: Database, nowMs: UInt64, own: ID16) throws {
+    /// `keys`: the account's data keys, for forgetting a group's records when this account is no
+    /// longer in it (below). Nil forgets nothing (a caller that cannot have them).
+    nonisolated func saveChain(_ chain: MembershipChain, in db: Database, nowMs: UInt64, own: ID16, keys: AccountData.Keys? = nil) throws {
         guard let row = try db.conversationRowID(chain.conversationID) else { return }
         try db.execute(sql: "DELETE FROM membership_change WHERE conversation_id = ?", arguments: [row])
         for (entries, received) in [(chain.receive, true), (chain.ahead, false)] {
@@ -808,10 +810,30 @@ extension MessagesEngine {
             try db.execute(
                 sql: "UPDATE conversation SET state = ? WHERE id = ? AND state IN (0, 1)", arguments: [StoredConversationState.left.rawValue, row]
             )
+            // This account is no longer in the group, however that was learned (its own leave
+            // on another phone, a removal; from the queue, a commit that waited, a gap filled):
+            // here, with the state, the group's photo goes (its row holds the key of the
+            // server's copy; the file at the sweep that follows), and its name, the lines that
+            // say them, and their records in the account's history log.
+            if chain.kind == .group { try Self.forgetGroupWords(row, server: chain.conversationID, through: nil, keys: keys, in: db) }
+            Task { await self.sweepAfterLeaving() }
         } else {
             // Added back to a group this account was removed from.
             try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ? AND state = 2", arguments: [row])
         }
+    }
+
+    /// After `saveChain` took this account out of a group: the photo's file goes, the App Group
+    /// holds only what the store names, the lists follow, and the forgotten records leave the
+    /// history log. Behind the write that made the change (an empty write waits for it).
+    func sweepAfterLeaving() async {
+        guard let store else { return }
+        await store.attempt("messages.afterLeaving") { _ -> Void in }
+        await pruneGroupPhotoUploads()
+        await sweepAttachmentFiles()
+        await writeTrustSnapshotIfNeeded(force: true)
+        await publishAll()
+        await flushHistory()
     }
 
     /// Creates the local row of a conversation whose chain was just verified.

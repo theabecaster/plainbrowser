@@ -146,15 +146,18 @@ import UniformTypeIdentifiers
         #expect(asked)
         #expect(made.drafts.isEmpty && made.refused == nil, "nothing for the tray, nothing said")
         // Its copy goes (off the main thread): no new folder holds the 77 x 33 picture.
-        try? await Task.sleep(for: .milliseconds(400))
-        let after = Set((try? FileManager.default.contentsOfDirectory(atPath: ChatAttachmentPicking.folder.path)) ?? [])
-        let left = after.subtracting(before).filter { name in
-            let files = (try? FileManager.default.contentsOfDirectory(atPath: ChatAttachmentPicking.folder.appending(path: name).path)) ?? []
-            return files.contains { file in
-                UIImage(contentsOfFile: ChatAttachmentPicking.folder.appending(path: name).appending(path: file).path)?.size == CGSize(width: 77, height: 33)
+        func left() -> [String] {
+            let after = Set((try? FileManager.default.contentsOfDirectory(atPath: ChatAttachmentPicking.folder.path)) ?? [])
+            return after.subtracting(before).filter { name in
+                let files = (try? FileManager.default.contentsOfDirectory(atPath: ChatAttachmentPicking.folder.appending(path: name).path)) ?? []
+                return files.contains { file in
+                    UIImage(contentsOfFile: ChatAttachmentPicking.folder.appending(path: name).appending(path: file).path)?.size == CGSize(width: 77, height: 33)
+                }
             }
         }
-        #expect(left.isEmpty)
+        // A background task: slow to start while other suites run.
+        for _ in 0 ..< 200 where !left().isEmpty { try? await Task.sleep(for: .milliseconds(50)) }
+        #expect(left().isEmpty)
     }
 
     @Test func otherKindsAndNothingDoNothing() async throws {
@@ -204,22 +207,29 @@ import UniformTypeIdentifiers
         #expect(composer.text.isEmpty, "a photo adds no words")
     }
 
+    /// The providers are handed over as `paste(_:)` hands the pasteboard's (a private
+    /// pasteboard's own text provider answers only after many seconds in a test host; the real
+    /// pasteboard's is pasted end to end in `MessagesPasteTests`).
     @Test func wordsBesideAPhotoGoIntoTheField() async throws {
-        let pasteboard = UIPasteboard.withUniqueName()
-        defer { UIPasteboard.remove(withName: pasteboard.name) }
-        pasteboard.itemProviders = [NSItemProvider(object: "From the top" as NSString), Self.provider(Self.png(), .png)]
-        let (composer, window) = composer(on: pasteboard)
-        defer { window.isHidden = true }
+        let (composer, window) = composer(on: .withUniqueName())
+        defer {
+            window.isHidden = true
+            UIPasteboard.remove(withName: composer.textView.pasteboard.name)
+        }
         var media = 0
         var typed: [String] = []
         composer.onMedia = { providers, _ in media += providers.count }
         composer.onTextChange = { typed.append($0) }
-        composer.textView.paste(nil)
+        composer.text = "Hi "
+        composer.textView.selectedRange = NSRange(location: 3, length: 0)
+        composer.textView.take([
+            NSItemProvider(object: "From the top" as NSString), Self.provider(Self.png(), .png),
+            NSItemProvider(object: URL(string: "https://example.com/a")! as NSURL),
+        ])
         #expect(media == 1, "the photo goes to the tray")
-        for _ in 0 ..< 200 where composer.text.isEmpty { try? await Task.sleep(for: .milliseconds(25)) }
-        let kinds = pasteboard.itemProviders.map(\.registeredTypeIdentifiers)
-        #expect(composer.text == "From the top", "the words go into the field (the pasteboard's kinds: \(kinds))")
-        #expect(typed.last == "From the top", "and count as typed (the draft is saved)")
+        for _ in 0 ..< 400 where composer.text == "Hi " { try? await Task.sleep(for: .milliseconds(25)) }
+        #expect(composer.text == "Hi From the top\nhttps://example.com/a", "the words go into the field, where the caret was")
+        #expect(typed.last == composer.text, "and count as typed (the draft is saved)")
     }
 
     @Test func wordsForAMessageThatWentAreDropped() async throws {
@@ -230,7 +240,8 @@ import UniformTypeIdentifiers
         defer { window.isHidden = true }
         composer.onMedia = { _, _ in }
         let count = composer.messageCount
-        composer.textView.paste(nil)
+        let pasted = { [NSItemProvider(object: "Late words" as NSString), Self.provider(Self.png(), .png)] }
+        composer.textView.take(pasted())
         // The message goes before the words are read.
         composer.reset()
         #expect(composer.messageCount == count + 1)
@@ -238,7 +249,7 @@ import UniformTypeIdentifiers
         #expect(composer.text.isEmpty, "the next message does not get them")
 
         // An edit begun before they are read does not get them either.
-        composer.textView.paste(nil)
+        composer.textView.take(pasted())
         composer.showEditing("Old words")
         try? await Task.sleep(for: .milliseconds(500))
         #expect(composer.text.isEmpty)

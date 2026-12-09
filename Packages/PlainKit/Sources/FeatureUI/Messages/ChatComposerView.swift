@@ -865,8 +865,14 @@ final class ComposerTextView: UITextView {
         guard isEditable, takesMedia(), pasteboard.holdsMedia else { return super.paste(sender) }
         // The providers say what kinds they hold; their data is read off the main thread.
         let providers = pasteboard.itemProviders
+        guard providers.contains(where: ChatAttachmentPicking.isMedia) else { return super.paste(sender) }
+        take(providers)
+    }
+
+    /// What was pasted, some of it photos or videos: those go to the tray, the words to the field.
+    func take(_ providers: [NSItemProvider]) {
         let media = providers.filter(ChatAttachmentPicking.isMedia)
-        guard !media.isEmpty else { return super.paste(sender) }
+        guard !media.isEmpty else { return }
         onMedia(media)
         // An item that is a picture goes as the picture alone (a copied web image also carries
         // its address); items that are only words go into the field, where the caret is.
@@ -877,7 +883,8 @@ final class ComposerTextView: UITextView {
         let range = selectedTextRange
         wordsTask = Task { [weak self, wordsTask] in
             await wordsTask?.value
-            let pasted = await ChatAttachmentPicking.words(from: words.list)
+            // Read off the main thread, as the photos are.
+            let pasted = await Task.detached(priority: .userInitiated) { await ChatAttachmentPicking.words(from: words.list) }.value
             guard !Task.isCancelled, let self, !pasted.isEmpty, self.isEditable, self.takesMedia() else { return }
             if let range, self.text == before { self.selectedTextRange = range }
             self.insertText(pasted)

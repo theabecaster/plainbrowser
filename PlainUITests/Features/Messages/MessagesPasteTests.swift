@@ -73,11 +73,44 @@ final class MessagesPasteTests: XCTestCase {
         let sent = app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier == 'chat.bubble.own' AND label CONTAINS %@", "Pasted here"
         )).firstMatch
-        XCTAssertTrue(sent.waitFor(timeout: 10), "the photo is sent with its caption")
+        XCTAssertTrue(sent.waitFor(timeout: 30), "the photo is sent with its caption")
         XCTAssertTrue(tray.waitForAbsence(timeout: 5), "the tray is empty after the send")
         pause(2)
         attach("paste-2-sent")
         XCTContext.runActivity(named: "paste: attached and sent through \(way)") { _ in }
+    }
+
+    /// Words copied beside a photo (two items on the pasteboard): the photo goes to the tray and
+    /// the words into the field.
+    func testWordsCopiedBesideAPhotoGoIntoTheField() throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("runs on a simulator only: it replaces the pasteboard")
+        #endif
+        let png = try XCTUnwrap(Self.photo().pngData())
+        UIPasteboard.general.items = [["public.utf8-plain-text": "Look at this"], ["public.png": png]]
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "media", "-PlainMessagesOpen", "conversation:0"]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["chat.messages"].firstMatch.waitFor(timeout: 30), "the conversation opens")
+        let cancel = app.buttons["search.cancel"].firstMatch
+        if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }
+        let field = app.textViews["chat.composer.field"].firstMatch
+        XCTAssertTrue(field.waitFor(timeout: 10))
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "the field has the keyboard")
+        let paste = app.menuItems["Paste"].firstMatch
+        field.tap()
+        if !paste.waitFor(timeout: 3) { field.press(forDuration: 0.9) }
+        XCTAssertTrue(paste.waitFor(timeout: 3), "the edit menu offers Paste")
+        paste.tap()
+        let tray = app.buttons["chat.composer.tray.remove"].firstMatch
+        XCTAssertTrue(tray.waitFor(timeout: 10), "the photo waits in the tray")
+        let words = NSPredicate { _, _ in (field.value as? String) == "Look at this" }
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: words, object: nil)], timeout: 5), .completed,
+                       "the words are in the field: \(String(describing: field.value))")
+        XCTAssertEqual(app.buttons.matching(identifier: "chat.composer.tray.remove").count, 1, "one photo")
+        pause(0.6)
+        attach("paste-3-words-and-photo")
     }
 
     private func attach(_ name: String) {

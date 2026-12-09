@@ -256,18 +256,23 @@ extension ChatAttachmentPicking {
     nonisolated static func words(from providers: [NSItemProvider]) async -> String {
         var parts: [String] = []
         for provider in providers {
-            let text: String? = await withCheckedContinuation { continuation in
-                if provider.canLoadObject(ofClass: String.self) {
-                    _ = provider.loadObject(ofClass: String.self) { text, _ in continuation.resume(returning: text) }
-                } else if provider.canLoadObject(ofClass: URL.self) {
-                    _ = provider.loadObject(ofClass: URL.self) { url, _ in continuation.resume(returning: url?.absoluteString) }
-                } else if let plain = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .plainText) == true }) {
-                    // Words some pasteboards hand over as bytes only.
+            var text: String?
+            // The plain text's own bytes first: the pasteboard hands them over at once.
+            if let plain = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .plainText) == true }) {
+                text = await withCheckedContinuation { continuation in
                     _ = provider.loadDataRepresentation(forTypeIdentifier: plain) { data, _ in
                         continuation.resume(returning: data.flatMap { String(data: $0, encoding: .utf8) ?? String(data: $0, encoding: .utf16) })
                     }
-                } else {
-                    continuation.resume(returning: nil)
+                }
+            }
+            if text == nil, provider.canLoadObject(ofClass: String.self) {
+                text = await withCheckedContinuation { continuation in
+                    _ = provider.loadObject(ofClass: String.self) { text, _ in continuation.resume(returning: text) }
+                }
+            }
+            if text == nil, provider.canLoadObject(ofClass: URL.self) {
+                text = await withCheckedContinuation { continuation in
+                    _ = provider.loadObject(ofClass: URL.self) { url, _ in continuation.resume(returning: url?.absoluteString) }
                 }
             }
             if let text, !text.isEmpty { parts.append(text) }

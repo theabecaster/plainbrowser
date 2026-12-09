@@ -715,13 +715,13 @@ func Backfill(ctx context.Context, tx pgx.Tx, now time.Time) (Counts, error) {
 				a.banned_at,
 				(SELECT CASE WHEN s.report_id IS NOT NULL THEN 'report' ELSE 'own' END
 				FROM sanctions s WHERE s.account_id = a.id AND s.kind = 'ban' ORDER BY s.at DESC, s.id DESC LIMIT 1),
-				'active', `+revOf(`'b:' || a.id`, `account_id = a.id AND kind = 'ban'`)+`, 0, $1, true
+				'active', ` + revOf(`'b:' || a.id`, `account_id = a.id AND kind = 'ban'`) + `, 0, $1, true
 			FROM accounts a WHERE a.banned_at IS NOT NULL
 				AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.account_id = a.id AND e.kind = 'ban' AND e.state = 'active')`},
 		{&c.Hidden, `INSERT INTO mod_events (id, account_id, kind, phase, auto, at, source, comment_id, host, body, state, rev, toast_rev, changed_at, backfilled)
 			SELECT gen_random_uuid(), c.account_id, 'comment', 'hidden', coalesce(h.command = 'comments auto-hold', false), coalesce(h.at, $1),
 				CASE WHEN EXISTS (SELECT 1 FROM comment_reports r WHERE r.comment_id = c.id) THEN 'report' ELSE 'own' END,
-				c.id, c.host, c.body, 'active', `+revOf(`'c:' || c.id`, `comment_id = c.id AND kind = 'comment'`)+`, 0, $1, true
+				c.id, c.host, c.body, 'active', ` + revOf(`'c:' || c.id`, `comment_id = c.id AND kind = 'comment'`) + `, 0, $1, true
 			FROM comments c JOIN accounts a ON a.id = c.account_id
 			LEFT JOIN LATERAL (SELECT l.command, l.at FROM ops_log l WHERE l.command IN ('comments hold', 'comments auto-hold')
 				AND (l.note = c.id::text OR l.note LIKE c.id::text || ':%') ORDER BY l.at DESC, l.id DESC LIMIT 1) h ON true
@@ -730,7 +730,7 @@ func Backfill(ctx context.Context, tx pgx.Tx, now time.Time) (Counts, error) {
 		{&c.Removed, `INSERT INTO mod_events (id, account_id, kind, phase, rule, at, source, comment_id, host, body, state, rev, toast_rev, changed_at, backfilled)
 			SELECT gen_random_uuid(), c.account_id, 'comment', 'removed', l.rule, l.at,
 				CASE WHEN EXISTS (SELECT 1 FROM comment_reports r WHERE r.comment_id = c.id) THEN 'report' ELSE 'own' END,
-				c.id, c.host, c.body, 'active', `+revOf(`'c:' || c.id`, `comment_id = c.id AND kind = 'comment'`)+`, 0, $1, true
+				c.id, c.host, c.body, 'active', ` + revOf(`'c:' || c.id`, `comment_id = c.id AND kind = 'comment'`) + `, 0, $1, true
 			FROM comments c JOIN accounts a ON a.id = c.account_id
 			JOIN LATERAL (SELECT x.rule, x.at FROM ops_log x WHERE x.command = 'comments remove' AND x.note = c.id::text
 				ORDER BY x.at DESC, x.id DESC LIMIT 1) l ON true

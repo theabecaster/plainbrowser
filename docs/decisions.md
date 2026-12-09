@@ -14303,9 +14303,11 @@ receives the way the app does (`docs/messages-api.md` §6, client rules), in `st
 - **The safety poll** (one queue read every 5 minutes) runs only while no stream is up. It keeps
   messages arriving, late, if the stream route breaks.
 - **`replaced` stops the process** (exit 0, with a log line saying another instance took over).
-  The LaunchAgent now restarts the bot only after a failed exit (`KeepAlive` `SuccessfulExit`
-  false); with plain `KeepAlive`, two instances would take turns closing each other's stream
-  every 10 s.
+  The LaunchAgent now restarts the bot after every other exit (`KeepAlive` `SuccessfulExit`
+  false); a signal exits 1, so a stray `kill` does not leave it down. With plain `KeepAlive`, two
+  instances would take turns closing each other's stream every 10 s.
+- **Never acknowledged past the saved cursor.** A failed state save puts the cursor back and
+  the rows come again. A catch-up reads at most 5 pages before jobs and the heartbeat run.
 - **`revoked` and 401** never reopen the stream with that session. The bot is not a person who
   can be asked to sign in, so, as before, a queue answer of 401 makes it sign in again as a new
   device (with its 1 s to 5 min backoff). If the queue still answers, the stream is tried again

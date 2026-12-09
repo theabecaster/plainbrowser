@@ -467,3 +467,36 @@ func TestHeartbeat(t *testing.T) {
 		t.Errorf("heartbeat %+v", hb)
 	}
 }
+
+// A cursor that can't be saved is never acknowledged; once the disk works
+// again, the rows come again and are acknowledged.
+func TestNoAckPastSavedCursor(t *testing.T) {
+	fs := newFakeServer(t)
+	fs.add(3)
+	dir := t.TempDir()
+	f, err := newFriend(&Config{Server: fs.srv.URL}, dir, "t", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.save(); err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(dir, 0o500) // the next save fails
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	f.c.Token = "tok"
+	f.log = log.New(io.Discard, "", 0)
+	f.heartbeatPath = ""
+	if err := f.poll(context.Background()); err == nil {
+		t.Fatal("poll: no error with a read-only state directory")
+	}
+	if _, _, acked := fs.snapshot(); acked != 0 || f.st.LastQ != 0 {
+		t.Fatalf("acked %d, cursor %d after a failed save; want 0, 0", acked, f.st.LastQ)
+	}
+	os.Chmod(dir, 0o700)
+	if err := f.poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, acked := fs.snapshot(); acked != 3 {
+		t.Fatalf("acked %d, want 3", acked)
+	}
+}

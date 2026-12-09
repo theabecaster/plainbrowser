@@ -132,11 +132,16 @@ func main() {
 	}
 	wg.Wait()
 	if replaced.Load() {
-		// Exit 0: the LaunchAgent restarts only a failed exit
-		// (launchagent.sh), so two instances never take turns.
+		// Exit 0, the only clean exit: the LaunchAgent restarts every other
+		// one (launchagent.sh), so two instances never take turns.
 		log.Print("stopped: another instance of this bot opened the event stream with the same state; " +
 			"stop the other one, then restart this one (docs/app-review-guide.md)")
+		os.Exit(0)
 	}
+	// A signal: exit 1, so the LaunchAgent starts the bot again unless it
+	// was unloaded (launchctl bootout, launchagent.sh install or uninstall).
+	log.Print("stopped by a signal")
+	os.Exit(1)
 }
 
 func newFriend(cfg *Config, dir, name string, index int) (*Friend, error) {

@@ -96,7 +96,9 @@ var streamHTTP = &http.Client{}
 // session_invalid) or another instance takes over (errReplaced).
 func (f *Friend) serve(ctx context.Context) error {
 	r := &f.rx
-	*r = receiver{needCatchUp: true, acked: f.st.LastQ, catchUpWait: time.Second, state: "catching up",
+	// acked starts at 0: an acknowledgement lost before a restart goes
+	// again before the first connect.
+	*r = receiver{needCatchUp: true, catchUpWait: time.Second, state: "catching up",
 		lastErr: r.lastErr, lastErrAt: r.lastErrAt, lastRow: r.lastRow}
 	defer f.endStream()
 	lastTopUp := time.Now()
@@ -104,14 +106,14 @@ func (f *Friend) serve(ctx context.Context) error {
 		now := time.Now()
 		if r.needCatchUp && !now.Before(r.catchUpAt) {
 			r.state = "catching up"
-			if err := f.pageToHead(ctx); err != nil {
+			if done, err := f.pageToHead(ctx); err != nil {
 				if dead(ctx, err) {
 					return err
 				}
 				f.failed("queue", err)
 				r.catchUpAt = now.Add(r.catchUpWait)
 				r.catchUpWait = min(r.catchUpWait*2, f.tm.catchUpMax)
-			} else {
+			} else if done {
 				r.needCatchUp, r.catchUpWait, r.lastSync = false, time.Second, time.Now()
 			}
 		}
@@ -129,7 +131,7 @@ func (f *Friend) serve(ctx context.Context) error {
 			now.Sub(r.lastSync) >= f.tm.fallback && !now.Before(r.fallbackAt) {
 			r.state = "fallback poll"
 			f.logf("no event stream for %s: reading the queue (fallback)", now.Sub(r.lastSync).Round(time.Second))
-			if err := f.pageToHead(ctx); err != nil {
+			if done, err := f.pageToHead(ctx); err != nil {
 				if dead(ctx, err) {
 					return err
 				}
@@ -137,6 +139,11 @@ func (f *Friend) serve(ctx context.Context) error {
 				r.fallbackAt = now.Add(f.tm.fallback)
 			} else {
 				r.lastSync = time.Now()
+				if !done {
+					// A long backlog: read the rest before the next connect.
+					r.needCatchUp, r.catchUpAt = true, time.Now()
+					f.endStream()
+				}
 			}
 		}
 		if err := f.wait(ctx); err != nil {
@@ -418,21 +425,27 @@ func (f *Friend) failed(what string, err error) {
 	}
 }
 
-// pageToHead pages the queue to its head (client rule 3).
-func (f *Friend) pageToHead(ctx context.Context) error {
-	for {
+// catchUpPages is how many queue pages one pageToHead reads before it
+// lets jobs and the heartbeat run.
+const catchUpPages = 5
+
+// pageToHead pages the queue towards its head (client rule 3), at most
+// catchUpPages pages; done reports that it reached the head.
+func (f *Friend) pageToHead(ctx context.Context) (done bool, err error) {
+	for range catchUpPages {
 		before := f.st.LastQ
 		page, err := f.page(ctx)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if len(page.Rows) == 0 || f.st.LastQ >= page.Head {
-			return nil
+			return true, nil
 		}
 		if f.st.LastQ == before {
-			return fmt.Errorf("queue: no progress past row %d", before)
+			return false, fmt.Errorf("queue: no progress past row %d", before)
 		}
 	}
+	return false, nil
 }
 
 // poll reads one page of the queue, processes it and acknowledges.
@@ -481,9 +494,13 @@ func (f *Friend) take(ctx context.Context, rows []api.Row) error {
 		}
 	}
 	if done > f.st.LastQ {
+		before := f.st.LastQ
 		f.st.LastQ = done
 		if err := f.st.save(); err != nil {
-			return err
+			// Never acknowledge past the saved cursor: the rows come again,
+			// and the replay records drop those already answered.
+			f.st.LastQ = before
+			return errRowLater{fmt.Errorf("save: %w", err)}
 		}
 	}
 	if err := f.ackPending(ctx); err != nil && stop == nil {

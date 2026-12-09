@@ -1,12 +1,15 @@
 #!/bin/zsh
-# The simulator perf A/B: is <candidate> slower than <base>? The perf gate until the device is
-# offered (docs/research/sim-accuracy.md). perf-gate.sh is unchanged and still the device gate.
+# The simulator perf A/B: is <candidate> slower than <base>? Run against the tag perf-baseline,
+# alongside a release, never holding it (docs/testing.md, docs/research/sim-accuracy.md).
+# perf-gate.sh is the device gate, once at the end of a body of work.
 #
-# Usage: scripts/perf-ab.sh <base-ref> [<candidate-ref>] [--host m6desk|macdesk|auto]
+# Usage: scripts/perf-ab.sh <base-ref> [<candidate-ref>] [--host <test Mac>|auto]
 #          [--tests testLaunch,...] [--metrics launchMs,...] [--force] [--rounds N] [--max-rounds N] [--no-log]
 #   <candidate-ref> defaults to HEAD (committed work only; uncommitted changes are not measured).
-#   --host     the test Mac for the whole A/B (default auto: the one with the most free job slots
-#              and the lowest load, picked once at the start; both builds always run on that one).
+#   --host     the test Mac for the whole A/B: an alias from PLAIN_BUILD_HOSTS in scripts/local.env
+#              (mac1, mac2) or its ssh name (default auto: the one with the most free job slots and
+#              the lowest load, picked once at the start; both builds always run on that one).
+#              Reports and docs/perf-log.md name it by its alias.
 #   (default)  only what the diff can move: nothing (exit 0) when base..candidate changes no app
 #              code (simAb.appCode: package sources, Plain/, the extensions, Brand/, Config/,
 #              project.yml); only the launch metrics when it changes only simAb.launchOnly code;
@@ -90,9 +93,9 @@ simulator SDK $(xcrun --sdk iphonesimulator --show-sdk-build-version)"
       touch $1
       cp -Rc $1/Products $3 2>/dev/null || cp -R $1/Products $3' cache-read $entry "$key" $D/products-base && hit=1
     if (( hit )); then
-      echo "== $(hostname -s): base ${AB_BASE_SHA[1,8]} from the cache (same commit and build settings); building the candidate (Release, arm64)"
+      echo "== ${AB_HOST:-test Mac}: base ${AB_BASE_SHA[1,8]} from the cache (same commit and build settings); building the candidate (Release, arm64)"
     else
-      echo "== $(hostname -s): building base and candidate (Release, arm64)"
+      echo "== ${AB_HOST:-test Mac}: building base and candidate (Release, arm64)"
       build base
       /usr/bin/lockf -k -t 600 $cache/.lock zsh -c '
         entry=$1 key=$2 products=$3 cap_mb=$4
@@ -230,7 +233,7 @@ while (( $# )); do
   esac
   shift
 done
-[[ -n $base_ref ]] || { sed -n '5,19p' $SELF | sed 's/^# \{0,1\}//'; exit 2; }
+[[ -n $base_ref ]] || { sed -n '6,22p' $SELF | sed 's/^# \{0,1\}//'; exit 2; }
 if [[ -z $cand_ref ]]; then
   cand_ref=HEAD
   git diff --quiet HEAD -- . ':!docs/perf-log.md' || echo "note: uncommitted changes are not measured (the candidate is HEAD)"
@@ -239,7 +242,7 @@ base_sha=$(git rev-parse --verify "$base_ref^{commit}") || exit 2
 cand_sha=$(git rev-parse --verify "$cand_ref^{commit}") || exit 2
 rounds=${rounds:-$(jq -r .simAb.rounds $BUDGETS)}
 max_rounds=${max_rounds:-$(jq -r .simAb.maxRounds $BUDGETS)}
-[[ $rounds == <-> && $max_rounds == <-> ]] && (( rounds >= 2 )) || { print -u2 "--rounds must be 2 or more"; exit 2; }
+[[ $rounds == <-> && $max_rounds == <-> ]] && (( rounds >= 2 )) || { print -u2 -- "--rounds must be 2 or more"; exit 2; }
 (( max_rounds >= rounds )) || max_rounds=$rounds
 
 # What the diff can move. App code (simAb.appCode) is what goes into the measured app; a diff
@@ -293,15 +296,19 @@ ssh_opts=(-o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=
 if [[ $host == auto ]]; then
   # Pick once: the most free slots, then the lowest load per core. The whole A/B stays there.
   best="" best_score=""
-  for h in m6desk macdesk; do
+  hosts=$(build_hosts) || exit 2
+  for pair in ${(f)hosts}; do
+    h=${pair#* }
     info=$(ssh $ssh_opts $h 'n=0; for s in 1 2; do /usr/bin/lockf -s -k -t 0 /tmp/plain-sim-$s.lock true && n=$((n+1)); done; echo $n $(/usr/sbin/sysctl -n hw.ncpu) $(/usr/sbin/sysctl -n vm.loadavg | /usr/bin/awk "{print \$2}")' 2>/dev/null) || continue
     score=$(awk -v i="$info" 'BEGIN { split(i, a, " "); printf "%.3f", a[1] * 100 - a[3] / a[2] }')
-    if [[ -z $best ]] || (( score > best_score )); then best=$h best_score=$score; fi
+    if [[ -z $best ]] || (( score > best_score )); then best=${pair%% *} best_score=$score; fi
   done
   [[ -n $best ]] || { print -u2 "no test Mac reachable"; exit 2; }
   host=$best
 fi
-[[ $host == (m6desk|macdesk) ]] || { print -u2 "--host must be m6desk, macdesk or auto (never this Mac or the device)"; exit 2; }
+# host: the test Mac's alias (what reports and the log say); ssh_host: what ssh and the queue get.
+resolved=$(build_host $host) || { print -u2 -- "--host must be a test Mac or auto (never this Mac or the device)"; exit 2; }
+host=${resolved%% *} ssh_host=${resolved#* }
 lane=$(remote_lane)
 stamp=$(date +%Y%m%d-%H%M%S)-$$
 # Unique per invocation: two A/Bs from one lane never share a folder or a simulator.
@@ -316,20 +323,20 @@ mkdir -p $out
 # The command names the folder only in two pieces, so the pattern never matches its own shell.
 pat="[p]${dir#p}/"
 cleanup_cmd="b=~/plain-lanes; n=${dir#plain-lanes/}; pkill -f ${(q)pat}tool/perf-ab.sh; sleep 2; pkill -9 -f ${(q)pat} 2>/dev/null; u=\$(cat \$b/\$n/out/udid 2>/dev/null); [[ -z \$u ]] && u=\$(xcrun simctl list devices -j | jq -r --arg n $sim_name '[.devices[][] | select(.name == \$n)][0].udid // empty'); if [[ -n \$u ]]; then xcrun simctl shutdown \$u 2>/dev/null; xcrun simctl delete \$u; fi; rm -rf \$b/\$n; true"
-cleanup() { tmo 300 ssh $ssh_opts $host "zsh -lc ${(q)cleanup_cmd}" >/dev/null 2>&1 || true; }
+cleanup() { tmo 300 ssh $ssh_opts $ssh_host "zsh -lc ${(q)cleanup_cmd}" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 
 echo "== perf A/B on $host: base $base_ref (${base_sha[1,8]}) vs candidate $cand_ref (${cand_sha[1,8]}); tests: ${(j:, :)tests}"
-tmo 60 ssh $ssh_opts $host "mkdir -p ~/$dir/base ~/$dir/cand ~/$dir/tool"
-git archive $base_sha | tmo 600 ssh $ssh_opts $host "tar -x -C ~/$dir/base"
-git archive $cand_sha | tmo 600 ssh $ssh_opts $host "tar -x -C ~/$dir/cand"
+tmo 60 ssh $ssh_opts $ssh_host "mkdir -p ~/$dir/base ~/$dir/cand ~/$dir/tool"
+git archive $base_sha | tmo 600 ssh $ssh_opts $ssh_host "tar -x -C ~/$dir/base"
+git archive $cand_sha | tmo 600 ssh $ssh_opts $ssh_host "tar -x -C ~/$dir/cand"
 {
-  print -r -- "export AB_DIR=\$HOME/$dir AB_SIM=$sim_name AB_ROUNDS=$rounds AB_MAX_ROUNDS=$max_rounds AB_BASE_SHA=$base_sha"
+  print -r -- "export AB_DIR=\$HOME/$dir AB_HOST=$host AB_SIM=$sim_name AB_ROUNDS=$rounds AB_MAX_ROUNDS=$max_rounds AB_BASE_SHA=$base_sha"
   print -r -- "export AB_TESTS=${(q)${(j: :)tests}} AB_METRICS=${(q)${(F)metrics}}"
 } >$out/env.zsh
-tmo 120 scp -q -o ConnectTimeout=10 scripts/lib/perf_ab.py scripts/lib/sim.zsh $BUDGETS $out/env.zsh $host:$dir/tool/
-tmo 120 scp -q -o ConnectTimeout=10 $SELF $host:$dir/tool/perf-ab.sh
+tmo 120 scp -q -o ConnectTimeout=10 scripts/lib/perf_ab.py scripts/lib/sim.zsh $BUDGETS $out/env.zsh $ssh_host:$dir/tool/
+tmo 120 scp -q -o ConnectTimeout=10 $SELF $ssh_host:$dir/tool/perf-ab.sh
 
 # Two jobs through the shared queue (scripts/lib/plain-remote.zsh, no sync: the trees are
 # already there). 1: the builds, in one slot like any job. 2: the rounds, in both of the host's
@@ -341,7 +348,7 @@ wait_limit=${PLAIN_AB_WAIT:-3600}
 deadline=$(jq -r .simAb.deadlineSeconds $BUDGETS)
 phase() {  # $1 slots, $2 wait limit, $3 time limit once running, $4 --build|--measure
   local r=0
-  PLAIN_REMOTE_SYNC=0 PLAIN_REMOTE_SLOTS=$1 PLAIN_REMOTE_WAIT=$2 tmo $(( $2 + $3 + 300 )) zsh $QUEUE $host $lane \
+  PLAIN_REMOTE_SYNC=0 PLAIN_REMOTE_SLOTS=$1 PLAIN_REMOTE_WAIT=$2 tmo $(( $2 + $3 + 300 )) zsh $QUEUE $ssh_host $lane \
     "perl -e 'alarm shift; exec @ARGV' $3 zsh -c '. \$HOME/$dir/tool/env.zsh; zsh \$HOME/$dir/tool/perf-ab.sh $4'" || r=$?
   (( r == 75 )) && { print -u2 "perf-ab: no free slot${${1:#1}:+s (both)} on $host within $2 s; refusing (run it again later)"; return 3; }
   (( r == 124 || r == 137 || r == 142 )) && { print -u2 "perf-ab: past the $3 s time limit; stopped"; return 3; }
@@ -350,7 +357,7 @@ phase() {  # $1 slots, $2 wait limit, $3 time limit once running, $4 --build|--m
 r=0
 phase 1 $wait_limit 3600 --build || r=$?
 (( r )) || phase 2 $(jq -r .simAb.quietWaitSeconds $BUDGETS) $deadline --measure || r=$?
-tmo 600 rsync -az -e "ssh ${ssh_opts[*]}" --exclude '*.xcresult' "$host:$dir/out/" $out/ 2>/dev/null || true
+tmo 600 rsync -az -e "ssh ${ssh_opts[*]}" --exclude '*.xcresult' "$ssh_host:$dir/out/" $out/ 2>/dev/null || true
 (( r == 0 )) || { print -u2 "perf-ab: stopped with exit $r (logs: $out)"; exit $r; }
 
 # ---------------------------------------------------------------- report and log

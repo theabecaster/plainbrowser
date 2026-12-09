@@ -70,7 +70,8 @@
         "PillReloadTests",
         "PillFitCaptureTests",
         "UrlFitCaptureTests",
-        "PillCommentsCaptureTests"
+        "PillCommentsCaptureTests",
+        "LargeContentViewerTests"
       ]
     },
     "search-sheet": {
@@ -112,7 +113,8 @@
         "HapticsTests",
         "WindowControlsTests",
         "TopBarOrderTests",
-        "StickyHeaderTests"
+        "StickyHeaderTests",
+        "LargeContentViewerTests"
       ]
     },
     "tabs": {
@@ -353,6 +355,17 @@
         "GestureTests/testPinchInOnTheReaderSummarizesIt"
       ]
     },
+    "listen": {
+      "about": "Listen to Page: the page sheet's row, the pill's glyph and its controls.",
+      "paths": [
+        "Packages/PlainKit/Sources/Listen/**",
+        "Packages/PlainKit/Sources/BrowserCore/Listen/**",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Listen.swift"
+      ],
+      "classes": [
+        "ListenUITests"
+      ]
+    },
     "downloads": {
       "about": "Downloads.",
       "paths": [
@@ -467,7 +480,8 @@
       "classes": [
         "PageFeatureTests",
         "StateRulesTests/testFailedPillAndFindReplacesTheBar",
-        "SummaryTests/testForeignArticleOffersTranslateNotSummarize"
+        "SummaryTests/testForeignArticleOffersTranslateNotSummarize",
+        "HomeScreenTests"
       ]
     },
     "hide-items": {

@@ -93,6 +93,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// Messages on this window: its full-screen surface and the post tabs' ways back (`Messages/`).
     let messagesUI = MessagesShellState()
     let summaryUI = SummaryUIState()
+    /// Listen to Page in this window: the tab it reads and the pill's menu (`+Listen`).
+    let listenUI = ListenUIState()
     /// Site Comments in this window: the app's hooks, drafts and the open sheet (`SiteComments/`).
     let siteCommentsUI = SiteCommentsUIState()
     /// The gallery, the bar swipe, neighbour previews and the toast.
@@ -350,6 +352,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Which private sites were told a feature is off ends with the private session.
         session.privateSessionDidEnd = { [weak self] in self?.engineUI.privateAccessNotices = SystemAccessNoticeMemory() }
         session.summaries.onAvailabilityChange = { [weak self] in self?.summaryAvailabilityChanged() }
+        wireListen()
         session.pool.onTranslationFailed = { [weak self] tab in
             guard let self, tab === self.currentTab else { return }
             // The user waited for the translation: the warning, with its toast (haptics plan, §4.2).
@@ -2311,6 +2314,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         var rows: [PageSheetModel.Row] = []
         // Send in Plain: the page to a conversation, above what keeps the page.
         if let send = sendInPlainMenuItem(rules) { rows.append(.action(send)) }
+        // Listen to Page, or its controls while this page is read (`+Listen`).
+        if let listen = listenSheetRow(for: tab, rules: rules) { rows.append(listen) }
         switch keep.count {
         case 0: break
         case 1:
@@ -2448,14 +2453,33 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // The page's title heads the sheet, as in Safari; a failed page has only the address tried.
         let title = currentTab.flatMap { $0.loadError == nil && !$0.title.isEmpty ? $0.title : nil }
         let item = PageShareItem(url: url, title: title)
+        var items: [Any] = [item]
+        if let homeScreen = homeScreenItem(url: url, title: title) { items.append(homeScreen) }
         // Print and Save as PDF live here, where Safari and Chrome keep them (state rules §4).
-        let sheet = UIActivityViewController(activityItems: [item], applicationActivities: exportActivities(currentRules()))
+        let sheet = UIActivityViewController(activityItems: items, applicationActivities: exportActivities(currentRules()))
         sheet.completionWithItemsHandler = { [weak self, weak sheet] type, completed, _, _ in
             guard completed, let type, let sheet else { return }
             self?.runExportActivity(type, after: sheet)
         }
         sheet.popoverPresentationController?.sourceItem = source ?? pill
         present(sheet, animated: true)
+    }
+
+    /// Add to Home Screen for the page on screen (`HomeScreenItem`): its title, else its site, and
+    /// the site's icon from Plain's own store (its apple-touch-icon where it has one, at the largest
+    /// size Plain keeps), read only once the sheet asks for it.
+    private func homeScreenItem(url: URL, title: String?) -> HomeScreenItem? {
+        // No tab yet (the launch's placeholder): not offered until the tab says what it is.
+        let isPrivate = currentTab?.isPrivate ?? true
+        let scope = currentTab.map { session.tabs.iconScope(of: $0.id) } ?? .profile(session.tabs.activeProfile)
+        var icon: (@MainActor @Sendable () async -> UIImage?)?
+        if let site = FaviconService.site(of: url) {
+            let favicons = session.pool.favicons
+            icon = { @MainActor [weak favicons] () async -> UIImage? in
+                await favicons?.icon(site: site, scope: scope, pixelSize: FixedChoices.faviconStoredPixelSize)?.image
+            }
+        }
+        return HomeScreenItem.make(url: url, title: title, isPrivate: isPrivate, icon: icon)
     }
 }
 #endif

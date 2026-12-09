@@ -114,7 +114,9 @@ public final class Soundtrack {
         let run = SoundtrackRun(id: nextRun, messages: mode == .off ? nil : continuation())
         guard mode != .off else { return run }
         sendConditions()
-        send(.begin(run: run.id, cue: cue, pageAudio: pageAudioPlaying))
+        // Listen to Page reading aloud owns the session as a playing page does: the run stays
+        // silent and never sets its own category over the voice's.
+        send(.begin(run: run.id, cue: cue, pageAudio: pageAudioPlaying || PageAudio.isSpeaking))
         return run
     }
 

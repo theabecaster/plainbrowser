@@ -45,7 +45,7 @@ re-checked against the code by a second set of auditors. Section 13 lists what w
 | 1 | Localization | Everyone (40–100 languages) | large | English only. About 866 `String(localized:)` calls, but menus, bar buttons, key commands, the gallery bar, notifications and all of `PlainShare` are hard-coded. No string catalog. One `en.lproj` with a single push key. Also the proper fix for Accept-Language, and it unlocks the RTL layout code and per-app language. |
 | 2 | Share extension saves nothing | Chrome, Firefox, Edge, Brave | medium | `PlainShare` sends a link or text into a Messages chat, inside the sheet. No Add to Reading List, no Add to Favorites, no images or files. Signed out it does nothing useful (section 2). |
 | 3 | Add to Home Screen | Safari, Chrome, Edge, Firefox, DDG | small | The share sheet passes a URL item only (`ShellUI/BrowserViewController.swift:2357-2372`). It needs the tab's `WKWebView` or `SFAddToHomeScreenActivityItem`. |
-| 4 | Listen to Page | Safari, Edge, Samsung, Opera | medium | No `AVSpeechSynthesizer`. The reader text is already extracted. |
+| 4 | Listen to Page | Safari, Edge, Samsung, Opera | medium | Done on branch `listen-to-page` (2026-12-09): the page sheet's row and the pill's glyph (docs/decisions.md, "Listen to Page"). |
 | 5 | Link tracking parameters | Safari, Brave, Firefox, DDG | small | No stripping of `utm_`, `fbclid`, `gclid`; no clean copy. |
 | 6 | Inline completion in the address field | Safari, Chrome, Firefox, Edge, Brave | medium | Built on branch `inline-completion` (2026-12-09; docs/decisions.md, "Inline completion in the address field"). |
 | 7 | Default page zoom for all sites | Safari, Chrome Android, Samsung, Edge | small | Per site only; falls back to 100% (`WebEngine/WebViewPool.swift:1280-1300`). |
@@ -186,7 +186,7 @@ re-checked against the code by a second set of auditors. Section 13 lists what w
 
 **Missing**
 
-- Listen to Page.
+- Listen to Page (done on branch `listen-to-page`, 2026-12-09).
 - Ask about this page; summaries of non-article pages.
 - Always or never translate a language; translation inside iframes.
 - Reader: automatic per site, table of contents.

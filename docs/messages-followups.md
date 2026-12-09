@@ -25,8 +25,6 @@ then. Read this before every Messages release; remove an entry only when its fix
 - **Email code wrong guesses:** five wrong guesses from anyone end the code the owner holds; they
   must ask for a new one. Closing it needs a per-start secret sent back by the app (fix-prod-server
   report).
-- **Profile photo to friends:** stored with the account but not sent; the picker is hidden
-  (`FixedChoices.profilePhotoToFriends`) until it is built (M26).
 - **Card pictures past 30 days:** link card images aren't kept past the server's 30-day
   attachment life (messages-account-data.md §5).
 - **Pin limit:** reaching the pin limit says nothing.
@@ -37,9 +35,11 @@ then. Read this before every Messages release; remove an entry only when its fix
 
 ## 4. Keyboard and Return key: left from fix-keyboard-layouts (2026-12-06)
 
-- **Hardware keyboard Return** in the chat and Site Comments composers (Return sends, Shift-Return
-  makes a new line) is unverified: the simulator never delivers a hardware key to a text view. Check
-  it on an iPad or the Duo with a keyboard in the device pass.
+- **Hardware keyboard Return** in the Site Comments composer (Return posts, Shift-Return makes a
+  new line) is unverified: the simulator never delivers a hardware key to a text view. Check it on
+  an iPad or the Duo with a keyboard in the device pass. The chat composer's key commands have unit
+  coverage (`FeatureUITests/ComposerReturnKeyTests`, 40ef1a3f, which calls the `UIKeyCommand`
+  handlers directly); a real hardware key in the chat composer is still for the device pass too.
 - **Report note on iPhone mini:** the fix is unconfirmed there; the test's search keyboard stayed up
   over the report.
 - **Not Now on small phones, AX3 and landscape code steps** is one scroll away, sometimes peeking

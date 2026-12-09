@@ -10,7 +10,7 @@ translated, dark), is it clear what is tappable, where you are and how to get ou
 short, plain and the same everywhere. The previous walk is docs/research/ux-audit.md; what it
 fixed was not judged again.
 
-The walk is `PlainUITests/ClarityCaptureTests` (isolated, tolerant: a state it cannot reach is
+The walk was `PlainUITests/ClarityCaptureTests` (removed 2026-12-06 in the UI test prune, 2f1dcba9; isolated, tolerant: a state it cannot reach is
 skipped, never a failure). Run it with `TEST_RUNNER_PLAIN_CLARITY=1`; with
 `TEST_RUNNER_PLAIN_CLARITY_DIR` each shot is taken by `simctl` on the Mac, which is how the Duo's
 inner screen is captured. Captures went to the session scratchpad (`clarity/<config>/<shot>.jpg`)

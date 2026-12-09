@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Messages' extension: the App Group (the trust snapshot, the session file, handoff records)
+<!-- The Share extension: the App Group (the trust snapshot, the session file, handoff records,
+     Read Later and Add to Favorites' records)
      and the Keychain group the app shares with it (device keys, prekeys, the session token, the
      push secret, the snapshot key; never the account key). Both follow the bundle suffix
      (project.yml: PLAIN_APP_GROUP, PLAIN_KEYCHAIN_GROUP), so Plain Dev and Plain share nothing. -->

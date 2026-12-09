@@ -11,8 +11,9 @@
 		<key>NSAllowsArbitraryLoadsInWebContent</key>
 		<true/>
 	</dict>
-	<!-- Web links: Apple's first requirement for the default-browser entitlement. Until Apple grants
-	     it, iOS routes no http or https link here (docs/research/sign-in.md). -->
+	<!-- Web links: Apple's first requirement for the default-browser entitlement, granted
+	     2026-12-02 to the TestFlight app's id. Plain Dev lacks it, so iOS routes no http or https
+	     link to Plain Dev (docs/research/sign-in.md). -->
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -151,7 +152,9 @@
 	     screen locked or in another app, a fullscreen video moves to picture in picture when the
 	     user leaves, and lock-screen controls work. WebKit sets the audio session itself and
 	     pauses a video (not in PiP or AirPlay) when the app leaves the screen
-	     (docs/research/media-playback.md). -->
+	     (docs/research/media-playback.md). Listen to Page uses it too: the voice reading a page
+	     goes on with the screen locked, with its own Now Playing (docs/decisions.md, "Listen to
+	     Page"). -->
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

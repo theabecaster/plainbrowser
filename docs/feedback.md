@@ -4,6 +4,59 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Inline completion: Browse for Me above the completed row (2026-12-09, branch
+  `inline-completion`), owner's call, later.** While the field shows a completed address the
+  Browse for Me row still sits first, above the completed page's row (the design round's minor:
+  it weakens "the completed page is nearest the field"). Kept as is for now; one option is to
+  fade Browse for Me while a completion shows, keeping its space.
+- **Listen to Page (2026-12-09, branch `listen-to-page`):** built and pushed, not merged. Left for
+  the device pass (the simulator has no real voice output or lock screen): the voice's rate at
+  0.75× (measured only on the Mac's voice, which would not slow below 0.91×), the lock screen and
+  AirPods controls, a call pausing and resuming it, and the soundtrack handing over. Also on the
+  Duo: on the simulator a keyboard shows under any menu opened on the outer and inner screens (the
+  Listen glyph's, and the image menu in `web-content-fixes` proof alike) while the search field
+  stays closed (`ListenUITests` checks it); see whether the device does the same.
+  - Device pass: start a page's video at the instant Listen stops; the video should keep
+    playing (a known small window, docs/decisions.md, "A page's sound takes the session").
+  - Open (owner's call): on the SE at the accessibility text sizes the host's head fades while
+    Listen reads (Reload has already yielded; the headphones never do, as the one way to the voice
+    in the window). Making Listen yield would hide the controls mid-playback on other tabs (the
+    page sheet row is the controls only on the page being read), so it was left. Options: accept
+    the cut host there, or let Listen yield only on the tab being read, where More's page sheet
+    still has the controls.
+- **Large Content Viewer on the bar (2026-12-09):** built on branch `shell-fixes`, for the next
+  TestFlight once merged. From the feature gap audit, section 2: at the accessibility text sizes a
+  long press on any glyph in the bars and the address pill (Back, Forward, Messages, Tabs, New
+  Tab, More, the sidebar toggle, Reload or Stop, Page Appearance, Site Comments, Copy Link,
+  Dictate, Browse) and the side pane's close and expand shows it large with its name. Lifting on
+  it acts as a tap; sliding off cancels. Back, Forward, Tabs, New Tab and Reload still open their
+  menus if the hold goes on. A card's close button keeps opening the card's menu, which has
+  Close Tab. docs/decisions.md, "Large Content Viewer".
+- **Add to Home Screen (2026-12-09):** built on branch `shell-fixes`, for the next TestFlight once
+  merged. From the feature gap audit, row 3: the share sheet of a page offers it, as in Safari and
+  Chrome, with the page's title and the site's icon. iOS opens the icon as a web app of its own
+  (its default) or in the default browser. Not in private tabs. docs/decisions.md, "Add to Home
+  Screen".
+- **Sharing to Plain signed out lost the page; it could not keep pages (2026-12-09):** built on
+  branch `share-saves`, for the next TestFlight once merged. From the feature gap audit: signed
+  out, "Plain" in another app's share sheet offered Save for Later, which nothing ever read. Now
+  the sheet offers Read Later and Add to Favorites under any shared link, signed in or not; Plain
+  puts them in the reading list and favorites the next time it runs (at once when it is running),
+  and iCloud syncs them. Save for Later records from earlier builds land in the reading list.
+  docs/decisions.md, "Share sheet: Read Later and Add to Favorites".
+- **Share saves, open items on old Save for Later notes (2026-12-09, lead's Codex review of
+  `share-saves`):** each concerns only the notes earlier builds kept with Save for Later, which
+  become a reading list item's excerpt; left for their own change.
+  - An in-app Read Later of the same page whose article extraction finishes after the note was
+    imported replaces the note with the article's excerpt (`saveForLater` sets `excerpt`). Fix:
+    keep share notes apart from the extracted excerpt, or merge in `saveForLater` too.
+  - A note (or merged notes) longer than 1,000 characters is cut by iCloud sync, which exports
+    the excerpt's first 1,000; a newer record from another device then brings the cut text back
+    over the whole one (`Sync.swift`). Fix: sync notes in full, or never let a synced excerpt
+    replace a longer local one that starts with it.
+  - Note order across partial imports: a note that becomes readable only after a newer one was
+    imported goes before all of the item's text, not between (no per-note dates are kept).
+    Nothing is lost.
 - **Hidden messages, open items from the last review (2026-12-08, branch `hidden-media`):**
   - The Share sheet says signed out while the trust snapshot is gone (Plain removes it when it
     cannot write a new one, so notifications fail closed), and an open sheet does not load again
@@ -20,10 +73,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     forced write (round 11, finding 2). Fix: tell a missing key from a failed read, publish only
     with a saved key, and leave `snapshotInputs` unset otherwise.
 
-- **Database write failures: four areas still at dev's behavior (2026-12-08, branch
-  `write-errors-core`):** the core of `write-errors` (the `WriteFailures` log point, Storage and
-  Messages retries, acknowledging only what is committed) goes alone. Seven review rounds on
-  `write-errors` did not converge on four areas, which stay as on dev and only log a failed write:
+- **Database write failures: four areas still at dev's behavior (2026-12-08):** the core of
+  `write-errors` (the `WriteFailures` log point, Storage and Messages retries, acknowledging only
+  what is committed) is in TestFlight 2612082138 (dev f1b709b3); the work on the areas below is
+  on branch `write-errors-deferred`, not merged. Seven review rounds on `write-errors` did not
+  converge on four areas, which stay as on dev and only log a failed write:
   (1) trust holds and trust choices (a failed pin write keeps the pin in memory, as on dev; a hold
   or an Accept or verified code whose write fails is not retried and may not reach the account's
   other phones); (2) the profile announcement (a rename or photo whose queueing fails waits for
@@ -38,31 +92,50 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   is deleted and may then fall past its expiry (dev deletes it at the first failure); and a
   history flush asked for again while a failed `history_out` delete waits can upload the same
   batch again before the 15 s rest.
-- **The swipe up into the switcher "feels like an Android app" (2026-12-08, branch
-  `tab-gallery-feel`):** fixed, not merged. Owner, on the Duo: "animation of the cards when I
+- **Notification filtering entitlement: switch it on when Apple grants it (2026-12-07):** waiting
+  on Apple, request N86APMPNY9. Owner: "note the thing about the entitlement we are waiting so it
+  gets implemented properly then". Gates the 1.0.0 build. The checklist (what to switch on, which
+  paths change, what to test): docs/research/messages-notifications.md §13, "When the filtering
+  entitlement arrives (N86APMPNY9): checklist".
+- **Reactions quote the message like iMessage (2026-12-07):** partly done. Owner: "make
+  reactions quote the message like iMessage does". The wording is in TestFlight 2612080059
+  (branch `reaction-quote`, dev 622a5f4d): `Reacted ❤️ to “see you at 8”`, "your photo", the
+  file's name. Left: the notification extension has no copy of the reacted-to message, so rows still say "your
+  message" until the lead picks a source (docs/research/messages-notifications.md §8, "Reaction
+  quotes"). Meanwhile a removed reaction no longer pushes, and a reaction to someone else's
+  message no longer says "your message".
+
+
+## Done
+
+- **Default page zoom for all sites (2026-12-09, branch `shell-fixes`):** left as it is (feature
+  gap audit, row 7). A site starts at 100% and keeps the zoom you set for it. Following the
+  phone's text size would zoom the whole layout, so pages at the accessibility sizes would run off
+  the side, and pages that already follow the text size would grow twice. Why, with captures:
+  docs/decisions.md, "Default page zoom".
+- **The swipe up into the switcher "feels like an Android app" (2026-12-08):** fixed in
+  TestFlight 2612082318 (branch `tab-gallery-feel`). Owner, on the Duo: "animation of the cards when I
   swipe up to go the switcher still isn't smooth, I'd describe feeling like an Android app, it
   just moves weird." Measured on an iPhone 14 Pro: the finger's page moved at 60 Hz on the 120 Hz
   screen, 18 ms behind the finger, and its release ran at 60 Hz too, because each update and the
   release went through `UIView.animate(Animation)`. Now the page is set under the finger with no
   animation and the release is three springs set once a frame: 120 Hz in every frame, 0 ms
-  behind, no still frames at the release. Proof: `docs/research/tab-gallery-feel.md`. The Duo was
-  not touched: the owner's swipe on it is the last check.
-
-- **Launch splash: the shape inside the P changed as the dawn cleared (2026-12-08, branch
-  `intro-p-shape`):** fixed, not merged. As the dawn left the P's counter, its cut edge rolled
+  behind, no still frames at the release. Proof: `docs/research/tab-gallery-feel.md`. To check on the
+  device.
+- **Launch splash: the shape inside the P changed as the dawn cleared (2026-12-08):** fixed in
+  TestFlight 2612081144 (branch `intro-p-shape`). As the dawn left the P's counter, its cut edge rolled
   back unevenly: fully on the left and bottom, tapering to nothing over thirty-four degrees on
   either side of the coral fold, so the counter turned lopsided (a flat shelf at the top, a
   point at the right). Now the edge rolls back the same all along the part that shows and stops short of the
   fold's edge, so the counter stays a circle with the fold's bite. The roll's size, the corner
   fold and the dive's timing are unchanged (docs/decisions.md, "The dive").
-
-- **Nearby mark in chats dropped (2026-12-08, branch `drop-nearby-mark`):** owner: it rarely
-  shows on an iPhone, drop it. Removed from chats, Info and the code that fed it, not merged yet.
+- **Nearby mark in chats dropped (2026-12-08):** done in TestFlight 2612080915 (branch
+  `drop-nearby-mark`). Owner: it rarely shows on an iPhone, drop it. Removed from chats, Info and
+  the code that fed it.
   People Nearby in Add Friends is unchanged (docs/decisions.md, "The Nearby mark in chats is
   dropped").
-
-- **The app icon kept a badge of 1 after Sign Out (2026-12-08, iPhone 14 Pro, branch
-  `badge-signout`):** fixed, not merged. The test account had one unanswered friend request.
+- **The app icon kept a badge of 1 after Sign Out (2026-12-08, iPhone 14 Pro):** fixed in
+  TestFlight 2612080411 (branch `badge-signout`). The test account had one unanswered friend request.
   Sign Out already cleared the badge and rows once, as the state changed to signed out. Two
   gaps let the badge come back or stay: a push the server sent before it heard of the
   sign-out (it is told in the background, after the local erase; offline, later) reached the
@@ -71,9 +144,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   push badge 0 and only the generic words, every state with no account clears the badge and
   rows, and each return to Plain clears again while no account is here. No server change: the
   server stops pushing once the sign-out reaches it.
-
 - **URL pill on the iPhone SE: a long site name still fades at its head ("overflow.com" for
-  stackoverflow.com) (2026-12-08, followups):** done (titles-hosts, 2026-12-08). Owner's pick:
+  stackoverflow.com) (2026-12-08, followups):** done in TestFlight 2612081144 (titles-hosts). Owner's pick:
   Reload yields on a narrow pill, refined the same day: Reload and Stop give their room exactly
   when the site's name would not fit whole beside them, so stackoverflow.com shows whole on the SE
   and on the 402 pt phones, and a short name ("x.com") keeps Reload on every phone's pill. Reload and Stop
@@ -85,9 +157,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   the site would otherwise fade (pull to refresh and the page sheet still reload); (b) the
   minimum size goes below 90% (85% fits about one more letter); (c) keep the fade. docs/decisions.md,
   "The pill's site on the SE: what could still give way".
-
-- **A shared post opens over the chat and plays there (2026-12-07):** built on branch
-  `post-previews` (with the `post-viewer` lane's work). Owner: "the way we show them should also
+- **A shared post opens over the chat and plays there (2026-12-07):** built in TestFlight
+  2612080223 (branch `post-previews`, with the `post-viewer` lane's work). Owner: "the way we show them should also
   be improved I should be able to watch the media on the browser tab", then "actually the media
   should open in a sort of web view that gives me the option to make it into a tab in the
   browser. this will prevent users from having a bunch of open tabs etc." A card's tap used to
@@ -97,7 +168,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   reload; Share and Copy Link are in its menu. Nothing reaches History before "Open as Tab".
   The last post closed stays ready for a minute. What needs the person's own login, per
   platform: `docs/research/post-viewing.md`. docs/decisions.md, "The post viewer".
-- **Shared links had no preview (2026-12-07):** fixed on branch `post-previews`. Owner: "the
+- **Shared links had no preview (2026-12-07):** fixed in TestFlight 2612080223 (branch
+  `post-previews`). Owner: "the
   experience needs to be improved for instagram links I don't even see the preview in the thread
   like I was on instagram does. probably needs to be reviewed for other platforms too". A link
   shared from another app was sent as its address and title only, and Instagram's share links
@@ -109,24 +181,24 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   (private Instagram posts, TikTok captions, Facebook videos) and the per-platform table:
   `docs/research/post-previews.md`. docs/decisions.md, "Post previews: every shared link gets
   its card".
-- **Site Comment hearts were per phone (2026-12-08, audit FE-136):** fixed on branch
-  messages-audit, not on dev yet. After a reinstall or on a new phone, comments the account liked
+- **Site Comment hearts were per phone (2026-12-08, audit FE-136):** fixed in
+  TestFlight 2612080128 (branch `messages-audit`). After a reinstall or on a new phone, comments the account liked
   showed empty hearts. The hearts now come from the account (`GET /v1/comments/liked`), fetched
   after launch, at sign-in and hourly at most when Plain comes to the front; a tap still fills at
   once.
-- **A photo, video or file reply to a message request never went (2026-12-08, audit):** fixed on
-  branch messages-audit, not on dev yet. Found by the Android audit (OQ-55), not by a tester. A
+- **A photo, video or file reply to a message request never went (2026-12-08, audit):** fixed in
+  TestFlight 2612080128 (branch `messages-audit`). Found by the Android audit (OQ-55), not by a tester. A
   text reply in a DM request accepted it; a reply with photos, a video or a file did not, and the
   server refused its upload while the request stood, so it waited "for Ana to accept" a request
   Ana had sent, for good. Every reply now accepts the request through one path, as text does
   (`ReplyAcceptsTests`).
 - **A card's picture could be lost to a kill right after it arrived (2026-12-08, audit):** fixed
-  on branch messages-audit, not on dev yet. The picture's key lived in memory until it was
+  in TestFlight 2612080128 (branch `messages-audit`). The picture's key lived in memory until it was
   fetched, and the queue row was already acknowledged: Plain killed in that moment kept the card
   without its picture for good, and one the network failed never tried again. The key is now
   stored with the message, and each run fetches what still waits (`AckDurabilityTests`).
-- **A friend request's link card shows its picture (2026-12-07):** built on branch
-  `request-card-picture` (server and app; the server deploys first). Owner, asked "should that
+- **A friend request's link card shows its picture (2026-12-07):** built in TestFlight
+  2612080128 (branch `request-card-picture`, server and app; the server deploys first). Owner, asked "should that
   card show its picture before you accept?" with the trade-off (anyone who has your username can
   show you an image), chose "Show the picture". A link sent as the request's one message now goes
   with its picture: the person asked sees it in Add Friends, on the request itself, and in the
@@ -134,29 +206,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   picture still waits for the accept. Report and Block work as before. Until the server is
   deployed, the card goes as its title and text, as today. docs/decisions.md, "A request's link
   card shows its picture".
-- **A crash when a window closes while a link waits on the app check (2026-12-08):** fixed on
-  branch `nav-decision-crash`. Found by a test run: WebKit raised "Completion handler passed to
+- **A crash when a window closes while a link waits on the app check (2026-12-08):** fixed in
+  TestFlight 2612080128 (branch `nav-decision-crash`). Found by a test run: WebKit raised "Completion handler passed to
   -[WebEngine.TabWebViewHandler webView:decidePolicyForNavigationAction:preferences:
   decisionHandler:] was not called" and took 19 tests with it. The cause was in the app, not
   the tests: a redirect hop of a link from another app waits on the "does an app take this?"
   check, and if the window (and with it the pool) went meanwhile, the late answer found no pool
   and dropped WebKit's handler unanswered, which crashes. A held decision is now always
   answered: the pool cancels it as it goes, and one dropped unanswered cancels itself.
-
-- **Notification filtering entitlement: switch it on when Apple grants it (2026-12-07):** waiting
-  on Apple, request N86APMPNY9. Owner: "note the thing about the entitlement we are waiting so it
-  gets implemented properly then". Gates the 1.0.0 build. The checklist (what to switch on, which
-  paths change, what to test): docs/research/messages-notifications.md §13, "When the filtering
-  entitlement arrives (N86APMPNY9): checklist".
-- **Reactions quote the message like iMessage (2026-12-07):** in progress on branch
-  `reaction-quote`. Owner: "make reactions quote the message like iMessage does". The wording is
-  built and tested (`Reacted ❤️ to “see you at 8”`, "your photo", the file's name); the
-  notification extension has no copy of the reacted-to message, so rows still say "your
-  message" until the lead picks a source (docs/research/messages-notifications.md §8, "Reaction
-  quotes"). Meanwhile a removed reaction no longer pushes, and a reaction to someone else's
-  message no longer says "your message".
-- **The address is cut oddly on regular phones (2026-12-07):** built on branch `url-fit`, for
-  the next TestFlight. Owner: "in regular devices like the 14 pro the url gets truncated weird,
+- **The address is cut oddly on regular phones (2026-12-07):** built in TestFlight 2612080059
+  (branch `url-fit`). Owner: "in regular devices like the 14 pro the url gets truncated weird,
   see if you have a more elegant way to make it fit, see what's out there". The pill now shows
   the whole host while it fits (the subdomain dimmed) and the site alone where it does not:
   "developer.apple.com" reads "apple.com", not "…loper.apple.com". A site's name is never cut
@@ -165,133 +224,14 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   its head; there is no ellipsis any more. What other browsers do:
   `docs/research/url-display.md`. Open to your veto: regular phones keep both history buttons.
   docs/decisions.md, "The pill shows the site".
-- **Build 2612071923 launched slower (2026-12-07):** fixed on branch `perf-launch`, for the
-  next TestFlight. The batch perf A/B against `perf-baseline` failed: first frame +14%, search
+- **Build 2612071923 launched slower (2026-12-07):** fixed in TestFlight 2612080059
+  (branch `perf-launch`). The batch perf A/B against `perf-baseline` failed: first frame +14%, search
   field +10%, last-tab launch +15%, memory +4 MB. The cause was the Add to Wallet fix:
   importing PassKit linked it into the app, so every launch loaded it. PassKit now loads the
   first time a page serves a pass, off the main thread; Add to Wallet works as before.
   docs/decisions.md, "PassKit loads on the first pass".
-- **Swipe back everywhere Back is (2026-12-07):** fixed on branch `swipe-back`. Owner: "we should
-  audit and ensure gestures like swiping right going back work in the whole app and all of its
-  features when back is allowed of course. look at how iMessage does this and fix it". Swiping back
-  did nothing on Settings' pages, the Passport's Add Friends and Name and Photo, a conversation
-  (where a swipe from the edge over a message started a reply instead), and Reader. Now every
-  screen with a Back goes back with a swipe from the edge or, as in iMessage, a swipe across from
-  anywhere; it follows the finger and a short swipe let go stays. In a conversation a swipe right
-  on a message is still a reply. Reader slides away to the page under it. In the Duo's side pane
-  a conversation goes back to the list before the swipe closes the pane. Sheets close with a swipe
-  down, as before. The audit, surface by surface: docs/research/gestures-audit.md.
-- **What can't go until a friend accepts looked failed (2026-12-07):** fixed on branch
-  `pending-ux`, for the next TestFlight. Owner, build 2612071607: "cant send messages they aren't
-  going through to Gabriela". The hotfix made held messages go; this is what the person sees
-  meanwhile. A photo or file sent before the accept said "Not sent"; it now waits and goes by
-  itself. Each waiting message shows a clock, and the last one "Sends when Gabriela accepts". The
-  header says "Hasn't accepted yet" under her name until she does. A link sent as the request
-  goes as its title and text, without the picture, on both phones. A tap on a message that
-  really failed offers Retry and Delete. Guarded by `PendingRequestSendTests`,
-  `LivePendingRequestTests` (dev server), `MessagesUITests` and
-  `MessagesCaptureTests/testCapture11PendingRequest`. docs/decisions.md, "What waits for an
-  accept says so, and goes by itself".
-- **Friends showed by username after a request was accepted (2026-12-07):** fixed on `messages`
-  (branch `friend-names`). Owner: "when I add some one by user name I should get their name once
-  they accept or we both accept and in the profile show the persons name always". The person who
-  asked never sent their name: names travel end-to-end encrypted with a message or an accept,
-  and Add sends no message. Now both sides send their name and photo when the request is
-  accepted (and group members when they join), the name shows in the list, the chat header,
-  Send in Plain, notifications and Info (large, with the username under it), and a stranger still
-  sees only the username until they accept. See decisions.md, "Friends get each other's name when
-  a request is accepted".
-- **Friend requests get a notification (2026-12-07):** built on branch `request-push`, ships
-  with Messages once merged (server and app). Owner: "yes build the request notification". A
-  request now gets one quiet notification, "Ana wants to add you" ("@ana wants to add you" when
-  the phone doesn't know the name yet), never the message itself. A tap opens Add Friends, where
-  the request is answered. One per person, ever; never from someone you blocked or reported; at
-  most 10 a day. Older TestFlight builds show "New friend request". The row goes once the request
-  is answered. (docs/decisions.md, "Friend-request notifications")
-- **No Messages in the side pane on the Duo (2026-12-07):** fixed on branch `fix-pane-messages`,
-  a TestFlight hotfix. Owner, build 2612070846, inner screen, signed in: "I don't see messages tab
-  at all in the side lane in the iPhone Duo". The pane's picker decided its sections once, when it
-  was built, from whether Messages' service existed. The pane left open comes back with the window
-  at a cold launch, before the service (made after the first frame), so it was built without
-  Messages, and nothing added it later in that run. Now the segment is there wherever the app
-  offers Messages, from the first frame, as the pill's glyph and the start screen's shortcut
-  already were; a pane built without it gains it on the picker's spring when the service arrives,
-  and a Messages section shown before the service fills when it comes. Guarded by
-  `SidePaneMessagesArrivalTests` (ShellUITests) and `SidePaneMessagesLaunchTests` (UI, the cold
-  launch with the pane open). docs/decisions.md, "The side pane offers Messages from the first
-  frame".
-- **A typed address that can't be found ends on "can't open" (2026-12-07):** fixed on branch
-  `did-you-mean`, ships in the next TestFlight hotfix batch. Owner: "when a website isn't
-  available like for example I typed in developer.apple.clm have the engine search it or maybe we
-  can use the browse for me to search it and give us something like did you mean with a properly
-  styled screen and navigation to the actual page … fix it we just can't open or something like
-  that. which is wrong". Now an address typed or pasted whose site can't be found goes straight
-  to the site meant when Plain is sure (a mistyped ending such as `.clm`, or a site from your
-  history one key away), with a note saying so; offers the likely sites on a "Did you mean" page
-  when it is not sure (`.co`, a big site one key away), with Search and Try Again; and otherwise
-  searches for what was typed, as Safari does. Offline it says "You're offline." and loads the
-  page again once back online. Links and redirects are never changed. (docs/decisions.md, "An
-  address that can't be found: correct, suggest or search")
-- **Messages to Gabriela stopped going (2026-12-07):** fixed on `fix-pending-outbox`, a TestFlight
-  hotfix. Owner, build 2612071607: "sent a link to a comment to Gabriela from my prod account and
-  it failed getting does nothing", then "cant send messages they aren't going through to
-  Gabriela". Cause: Plain had been installed again on his phone. The DM with Gabriela was made by
-  the old install's device, which the new install's sign-in removed from his list. The new phone
-  learned that old list when it first rebuilt the DM, but kept it in memory only; after Plain
-  started again it could not check the DM's first commit, so every send there failed on the phone
-  ("Not sent"), with no request to the server, and Retry failed the same way. Now the earlier
-  lists are kept, a phone that lacks them fetches them when it needs them, and messages that
-  failed this way within the last day go again at the next connect by themselves (Retry works
-  too). Reproduced and guarded by `NewPhoneSendTests`. Retry now answers at once (owner: "the
-  ui for retry needs to feel more responsive"): a light haptic and "Sending…" with a spinner, then
-  Sent, or "Couldn't send · Try Again" if it fails again. Also hardened on the same branch: sends
-  held while a DM request waits for its accept now ask again at each connect, and an accept during
-  a send lets it go at once (`HeldSendTests`). docs/decisions.md, "A reinstalled phone keeps the
-  old phone's lists" and "Held sends ask again at each connect".
-- **Leave Private was abrupt; closing the last private tab opened a new one (2026-12-07):** fixed
-  on branch `private-polish`, ships in the next TestFlight. Owner: "the transition when I tap leave
-  private is too abrupt make it smoother. also if in private and I close the last tab it just
-  opens a new one, I know leaving private closes that last one if empty but I should be able to go
-  to the no tabs state by closing the last tab in both regular and private mode". Leaving (and
-  entering) private is now one 0.35 s crossfade of the whole screen, Night to paper and back, the
-  field rising inside it (`Motion.modeChange`). Closing the last tab of a list, regular or
-  private, leaves that list with no tabs whatever the other list holds, at rest with the keyboard down: no Close Tab, "+" or New
-  Tab card, no card and 0 on its side of the switcher, which shows its empty state; Private stays
-  Night with Leave Private and Search. Leaving Private still drops an empty private tab. See
-  docs/decisions.md, "No tabs in either list; the mode changes in one crossfade".
-- **"Add to Apple Wallet" only downloaded the pass (2026-12-07):** fixed on branch
-  `wallet-passes`, a TestFlight hotfix. Owner: "I pressed the add to wallet button on a page and it
-  just downloaded the file and didn't add it to my wallet at all". Plain treated a pass (`.pkpass`,
-  `.pkpasses`) like any file WebKit can't show. Now a pass, known by its type or by its name
-  behind a generic type, downloads in the page's session, is read off the main thread and opens
-  the system's Add to Wallet sheet, as in Safari; the page stays, nothing goes to Downloads, and a
-  tab opened only for the pass closes after the sheet. A pass Wallet can't read is saved with a
-  toast that says so. Guarded by `WalletPassTests` (WebEngineTests and UI). The system sheet with
-  a real signed pass is left for the device pass: PassKit reads only passes Apple signed.
-  docs/decisions.md, "Wallet passes from pages".
-- **Signed out of App Store Connect after a while in the background (2026-12-07):** fixed on
-  branch `keep-logins`, a TestFlight hotfix. Owner: "when I leave it in the background for a while
-  and come back I'm not logged in anymore. I'm sure it happens for other pages too". WebKit keeps
-  session cookies (no expiry, which most sign-ins use) only in its network process's memory, so
-  they were lost whenever iOS ended Plain, or that process, in the background. Reproduced on the
-  simulator: after the app was ended, a test page's session cookie was gone while its persistent
-  cookie, localStorage, sessionStorage and IndexedDB came back; Safari loses it too. A cookie with an expiry set
-  seconds before the end could be lost too (WebKit writes those to disk late). Plain now saves
-  each store's cookies as it leaves (protected file, no backup, never private tabs)
-  and puts them back before any page loads when WebKit lost them. Guarded by
-  `SessionCookieTests` (WebEngineTests) and `StaySignedInTests` (UI). docs/decisions.md, "Logins
-  survive the app being ended".
-- **Sharing from Instagram showed "No conversations yet" (2026-12-07):** fixed on `fix-share-ext`
-  (hotfix), ships in the next TestFlight. Owner, build 2612070846: "I tried to share an instagram
-  post when I clicked the share extension got this ... cant send anything should show all my
-  friends". The sheet verified Plain's list of friends for the extensions and found it empty: the
-  list was written only on some changes, an older write could land last, and nothing rewrote it
-  when Plain came back. Now Plain rewrites it at every return to the front, in its background
-  wake, after a block and when the chats' order changes, one write at a time. An empty sheet now
-  says "Open Plain to load your friends, then share this again." See docs/decisions.md, "Share
-  sheet: the extensions' snapshot is always this run's".
-- **Reply swipe only on the bubble (2026-12-07, build 2612072254):** fixed on branch
-  `reply-swipe-bubble`. Owner: "for the reply gesture, it should only happen if I swipe the bubble
+- **Reply swipe only on the bubble (2026-12-07, build 2612072254):** fixed in TestFlight
+  2612080059 (branch `reply-swipe-bubble`). Owner: "for the reply gesture, it should only happen if I swipe the bubble
   of that message. Right now it gets in the way of the navigation back gesture from any message
   thread." In a conversation (one-to-one and groups; Site Comments has no reply swipe) a swipe
   right starts a reply only when your finger comes down on the message itself: its bubble, card,
@@ -300,9 +240,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   at once: Back no longer waits for the reply gesture to decide (`ChatSwipeStart`). The screen-edge
   swipe still goes back even over a bubble; a swipe left still shows the times; scrolling and the
   reply's own motion are unchanged. To check on the device.
-
-- **Typing indicators (2026-12-07):** built on branch `typing`, for the next TestFlight once
-  merged. Owner: "can you add typing indicators for single chats and for group chats. note how
+- **Typing indicators (2026-12-07):** built in TestFlight 2612080059 (branch
+  `typing`). Owner: "can you add typing indicators for single chats and for group chats. note how
   iMessage does it to show who is typing in a group chat", and "ensure the ui is smooth and
   elegant like the rest of the app". A bubble with three dots shows under the last message
   while the other person writes; in a group the faces of who is writing stand beside it. The
@@ -312,40 +251,40 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   typing). Older builds show nothing and are not disturbed. A message takes the bubble's place
   without a jump. docs/decisions.md, "Messages: typing indicators".
 - **Hardware-keyboard Return in the Messages composer was never checked (2026-12-08, inventory
-  review):** checked on branch small-fixes; no fix needed. The rule (docs/ui-reference.md,
+  review):** checked on dev at 11cd14e4 (branch small-fixes); no fix needed. The rule (docs/ui-reference.md,
   "Composers"): on a hardware keyboard Return sends, Shift-Return makes a new line, and text still
   being composed keeps Return. `ComposerTextView` already does this. The UI tests
   (`KeyboardReturnTests/testComposerReturn`, `testCommentsComposerReturn`) skip on the test Macs'
-  simulators, which give the typed key to no text view (both skipped again on macdesk, 2026-12-08).
+  simulators, which give the typed key to no text view (both skipped again on test Mac 2, 2026-12-08).
   `ComposerReturnKeyTests` (FeatureUITests, iOS simulator) now reads the composer's key commands
   and performs them as UIKit does: Return sends, Shift- and Option-Return add a line, composed
   text and a read-only chat take no Return. It always runs.
-- **People Nearby on the Passport home looked dead (2026-12-08, inventory FE-120):** removed on
-  branch small-fixes. The Passport's home already showed no People Nearby since Add Friends took it
+- **People Nearby on the Passport home looked dead (2026-12-08, inventory FE-120):** removed in
+  TestFlight 2612080128 (branch small-fixes). The Passport's home already showed no People Nearby since Add Friends took it
   over (2026-12-07); what remained was the old drop-down's code, never shown, and the state it
   drove. It is gone, and Add Friends' Nearby section is the one live place (docs/decisions.md,
   "People Nearby lives in Add Friends only").
 - **Gallery perf budgets were set for the old spring (2026-12-08, inventory review):** changed on
-  branch small-fixes, the device pass must confirm them. `galleryMs` and `galleryTabMs` were 610
+  dev at 11cd14e4 (branch small-fixes); the device pass confirms them. `galleryMs` and `galleryTabMs` were 610
   target / 750 fail, set for the 0.42 s spring; the spring has been 0.3 s since 2026-11-28. The
   Duo's 15 device rows since then read 323.9-332.8 ms (gallery) and 306.4-313.4 ms (gallery tab).
   Now 330/410 and 315/390 (perf/budgets.json, docs/research/perf-goals.md): target the Duo's best
   plus under a frame, fail about 25% over its median for a slower phone.
-- **Sidebar and side pane flicks disagreed (2026-12-08, inventory review):** fixed on branch
-  small-fixes. `FixedChoices.sidePaneFlickVelocity` (500 pt/s) said it was the sidebar's flick
+- **Sidebar and side pane flicks disagreed (2026-12-08, inventory review):** fixed in TestFlight
+  2612080128 (branch small-fixes). `FixedChoices.sidePaneFlickVelocity` (500 pt/s) said it was the sidebar's flick
   speed too, but the sidebar's drag hard-coded 600 pt/s. The sidebar now reads the same constant,
   so a flick between 500 and 600 pt/s gets the sidebar's settle bounce (0.12) as it does on the
   side pane's edge. `sidePaneDividerSlop` (6 pt) was never read: the divider's pan is a plain
   `UIPanGestureRecognizer`, whose own start distance is larger and can't be set, so the value
   could not act. It is gone, and decisions.md no longer claims a 6 pt start.
-- **`scripts/shot.sh` failed on the test iPhone 14 Pro (2026-12-08):** fixed on branch
-  small-fixes. It stopped with "no active display": a single-display iPhone reports neither
+- **`scripts/shot.sh` failed on the test iPhone 14 Pro (2026-12-08):** fixed on dev at
+  11cd14e4 (branch small-fixes). It stopped with "no active display": a single-display iPhone reports neither
   `active` nor `uniqueId` in `devicectl device info displays`, only `backlightState`. The script
   now reads a missing `active` from the backlight (`activeOn`) and captures a primary display
   without a display id. The Duo's two displays still report both fields and work as before.
   Checked on the 14 Pro through the device queue (one LCD capture).
-- **The share sheet sends by itself (2026-12-07):** built on branch `share-send`, for the next
-  TestFlight once merged. Owner: "the share extension should send the message not have me open
+- **The share sheet sends by itself (2026-12-07):** built in TestFlight 2612080128 (branch
+  `share-send`). Owner: "the share extension should send the message not have me open
   the browser to send it that's a silly design". "Plain" in another app's share sheet now sends
   from the sheet: pick people, add a note, tap Send; the button shows "Sending", then a check and
   "Sent", and you are back in the app you were in. Plain never opens. The message is in the
@@ -363,8 +302,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   thread. Plain now calls the handler itself, on the main thread. `NotificationDelegateTests` (MessagesTests, on the
   iPhone simulator) calls the real Objective-C delegate methods, as the system does, and fails
   when a handler runs off the main thread or not exactly once.
-- **A relaunch downloads a finished download again (2026-12-06):** fixed on dev, ships in the
-  next release. Found by the tests: relaunching soon after a download finished downloaded the same
+- **A relaunch downloads a finished download again (2026-12-06):** fixed in TestFlight
+  2612070705 (dev 8b8633ba). Found by the tests: relaunching soon after a download finished downloaded the same
   file again by itself, before any tap (screen recording: "plain-attachment 2.txt downloaded" right
   after the relaunch). The cause: a tab's page state was saved while the tapped link was still on
   its way (the save comes due a second after the page loads, and again when the app leaves the
@@ -377,7 +316,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   `SavedTabTests/aNavigationThatBecameADownloadIsNotWhatARestoredTabLoads` and
   `DownloadsTests/testListIsKeptAcrossRelaunchAndClearListKeepsFiles`, which is off the
   quarantine list.
-  Follow-up (2026-12-07, from the review): three paths still wrote the navigation in flight, or
+  Follow-up (2026-12-07, from the review; TestFlight 2612071837, dev 3b61d3c4): three paths still wrote the navigation in flight, or
   nothing. Leaving the screen before the page's own save had run wrote no file; closing a tab
   (Reopen Closed Tab) and a memory-pressure discard wrote the web view's state as it was. The pool
   now keeps each tab's page as it was when its last navigation ended or it was last saved, and
@@ -393,7 +332,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   preview and Plain animate nothing. This is the known cause in docs/decisions.md, "UI test idle
   stalls", and users keep the drag. The test now passes `-PlainUITestNoMenuDrag`, as the other
   menu-only tests do: 13 to 24 s instead of 145 s, and off the quarantine list.
-- **The test debt handed over on 2026-12-07 (tests-debt lane):** the quarantine list is empty.
+- **The test debt handed over on 2026-12-07 (tests-debt lane, dev af2aeda3):** the quarantine list is empty.
   - `DarkPagesUITests/testInnerScreenSuggestionShowsOnceUnderTheTopBarAndStrip`: neither the test
     nor the suggestion is wrong on dev. It passed 5 of 5 on the iPad Pro 13" simulator (4 on
     template clones, 1 on a simulator made from scratch, the last under heavy load). The failing
@@ -425,9 +364,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     250 ms (`darkPagesCheckDelay`) after the page's load event and answers `.native` for a light
     page in a light app. Under load the 50 ms between the two went. The test now waits for
     `.native`, the answer that stays.
-
-- **An Instagram ad link said "This site is restricted on this iPhone" (2026-12-05):** fixed on
-  dev, ships in the next release. Owner: "I got a page that says the site is restricted on this
+- **An Instagram ad link said "This site is restricted on this iPhone" (2026-12-05):** fixed in
+  TestFlight 2612062316 (dev a9b71ada). Owner: "I got a page that says the site is restricted on this
   iphone, but I can see it fine on safari". Plain's own blocker stopped the page: an EasyList rule
   (`.com/adv/`) carried no resource type, so WebKit applied it to the page the user opened, and
   Plain read WebKit's 104 (content blocker) as Screen Time (105, 106). Now no ad or tracker rule
@@ -437,10 +375,10 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   tabs: that session only), the page's ads stay blocked, and Site Settings can forget it
   (docs/decisions.md, "Content blocking lists"). Device check done 2026-12-06 on the Duo inner
   screen (`BlockedPageCaptureTests` on the device): the message, Go Back to the page left, and Open
-  Anyway opening the page all pass. A performance follow-up (perf-top-frame: the migration's
-  first-page wait, a pointless recompile of list 02, the private Open Anyway cache) is in progress.
-
-- **The intro on the inner screen is a blown-up phone (2026-12-03):** built, to check on the
+  Anyway opening the page all pass. Its performance follow-up (perf-top-frame: the migration's
+  first-page wait, a pointless recompile of list 02, the private Open Anyway cache) is in the same
+  build (dev f891ff3d).
+- **The intro on the inner screen is a blown-up phone (2026-12-03):** built in TestFlight 2612030829, to check on the
   device. Owner: "on boarding doesn't have a duo specific inner screen layout. it just looks blown
   up version of the outer screen". Unfolded in landscape (and on iPads in landscape) the intro is
   now two columns that meet on the crease: the headline, its line and the buttons on the left, the
@@ -450,7 +388,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   (320 pt). Folding or unfolding mid-step moves everything at once without replaying the step. To
   check on the device: both columns, the crease clear in book pose, and an unfold mid-intro.
   (Introwide lane; docs/decisions.md, "Intro on wide screens".)
-- **Summary errors in plain words, and pinch to summarize (2026-12-02):** built, to check on the
+- **Summary errors in plain words, and pinch to summarize (2026-12-02):** built in TestFlight 2612022215, to check on the
   device. Owner: a summary failed with an "Apple Intelligence" error; "we shouldn't expose the
   Apple intelligence part", every error handled with a short explanation, and Arc Search's pinch
   to summarize. Every way a summary can fail now has one line of Plain's that says what happened
@@ -464,7 +402,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   check on the device: the pinch feel on a real article, and that zooming in and out never
   summarizes. (Summary-errors lane.)
 - **Private tabs hidden in the app switcher and locked behind Face ID or Touch ID (2026-12-02):**
-  built, to check on the device. Owner: "support for private mode we should hide the web view
+  built in TestFlight 2612021215, to check on the device. Owner: "support for private mode we should hide the web view
   content when in the app switcher and require touch id or face id respectively (watch the copy
   on devices as each is available) to open the private mode once there's at least one tab in it
   or whatever safari does now. also a cold start never starts in private tabs ever". In the app
@@ -473,17 +411,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   "Unlock with Face ID" (Touch ID, Optic ID, or "Unlock" with the passcode alone) and Leave
   Private. No setting, as Safari's default. A launch is never private. (privlock lane;
   docs/decisions.md, "Private tabs lock when you leave".)
-
 - **Sidebar: drag a tab onto another to make a split, and a gesture to separate (2026-12-02):**
-  built, to check on the device. Owner: "the sidebar mode should allow me to hover a tab over
+  built in TestFlight 2612021215, to check on the device. Owner: "the sidebar mode should allow me to hover a tab over
   another one and make them one split session as well as some other gesture to split them back
   into individuals". Drag a tab's row onto the middle of another tab's row and rest a moment: the
   row arms (a tick, its tile steps aside for the dragged one); let go and the two are one split on
   screen, the row's tab on the left. Between rows the drag still reorders. A pinch apart on a
   split's row separates it (a firm tap when it arms). ⌘Z undoes either. (Dragsplit lane;
   docs/decisions.md, "Sidebar: drag a tab onto another to split, pinch apart to separate".)
-
-- **A place to see downloads, and downloads handled properly (2026-12-01):** fixed, to check on
+- **A place to see downloads, and downloads handled properly (2026-12-01):** fixed in TestFlight 2612011337, to check on
   the device. Owner: "do we have a place where users can see downloads? can we handle them
   properly?" Downloads (in the page sheet, and the toast's Show) now keeps finished downloads
   across relaunches while their file is in Files, and every window lists the same ones. Clear
@@ -491,8 +427,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   has Retry. A file appears in Files only once it has finished, never as a partial file. Private
   downloads are listed until the last private tab closes and never kept; Clear History and Data
   empties the list. (Downloads lane.)
-
-- **The sidebar layouts: a skinny bar and a sidebar that holds the tabs (2026-12-01):** built, to
+- **The sidebar layouts: a skinny bar and a sidebar that holds the tabs (2026-12-01):** built in TestFlight 2612011451, to
   check on the device. Owner: "we need to improve the sidebar design of the address bar, the
   sidebar is empty and the address bar pretty much takes up the same space as in tab on top mode
   ... leave back and forward and reload on the address bar but settings (dots), new tab and tab
@@ -502,9 +437,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   shows from the first tab with New Tab on top, then the tabs, then Private (a switch), All Tabs
   and More (the page menu, Settings inside). A swipe in from the sidebar's edge shows it while it
   is hidden. (Sidebar lane; docs/decisions.md, "The skinny bar and the full sidebar".)
-
 - **New Tab from a New Tab opened out of the switcher acts funny (2026-11-30, build
-  2611302134):** fixed, to check on the device. Owner: "if i tap new tab button in a new tab out
+  2611302134):** fixed in TestFlight 2612010257, to check on the device. Owner: "if i tap new tab button in a new tab out
   of the switcher it acts funny check all scenarios so it works properly everywhere". Every way
   in was checked from every starting point on the Duo's inner screen, an iPad and an iPhone
   (docs/state-rules.md, "New Tab: where it lands, and what closing its field does"). Two things
@@ -513,16 +447,14 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   your decision ("It stays"), a New Tab now always stays when its field closes, from a page too.
   And on the inner screen the strip then showed the empty tab half faded out with no close button
   (the same fade as the next item). (Tab fixes lane.)
-
 - **One tab in the strip on the Duo's inner screen shows a weird gradient (2026-11-30, build
-  2611302134):** fixed, to check on the device. Owner: "single tab in the duo inner tab the tab
+  2611302134):** fixed in TestFlight 2612010257, to check on the device. Owner: "single tab in the duo inner tab the tab
   bar looks weird like a weird gradient on the single tab bar". The strip fades an edge while tabs
   continue past it. When tabs closed (or a cancelled New Tab went) and the rest fit again, the
   fade stayed on: the lone tab faded out toward its end and its close button vanished under the
   fade. The strip now checks its edges again once the tabs have settled, on every close, in
   light, dark and private. (Tab fixes lane.)
-
-- **Only one half of a split can be closed (2026-11-30, build 2611302134):** fixed, to check on
+- **Only one half of a split can be closed (2026-11-30, build 2611302134):** fixed in TestFlight 2612010257, to check on
   the device. Owner: "I cant even close the other pane, only one is closable". The split's entry
   in the strip and its row in the sidebar had one close button, on the focused half. Now each half
   has its own, the unfocused one dimmed with its half: either page closes without focusing it
@@ -531,7 +463,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   the strip and the sidebar now behaves like ⌘W: the Reopen toast, and the last private tab hands
   back to your regular tabs. (Tab fixes lane.)
 - **The address bar's collapse shows a dark box around the pill, and odd corners, on the Duo's
-  inner screen and iPad:** fixed, to check on the device. Owner (2026-11-30): "the animation the
+  inner screen and iPad:** fixed in TestFlight 2612010647, to check on the device. Owner (2026-11-30): "the animation the
   address bar does when collapsing in the duo inner screen and iPad has the black box around it
   slightly as it transitions also the corner radius looks weird in the transition." The host's
   glass capsule under the pill (the small "apple.com" capsule the pill shrinks into) was scaled
@@ -539,8 +471,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   elliptical and its glass rim thickened at both ends, the dark slivers outside the pill. It is
   now drawn at its true size at every frame (`TopBand.placeHostCapsule`): one capsule, its ends
   half its height, nothing outside it. (strip-on-band lane.)
-
-- **The collapsed bar should take less room at the top:** built, to check on the device. Owner
+- **The collapsed bar should take less room at the top:** built in TestFlight 2612010647, to check on the device. Owner
   (2026-11-30): "the whole address bar should reduce once the address bar is collapsed into the
   little version. it just seems like a lot of wasted space up top." And: "have the bar reduce
   animated along with the whole collapse animation of the address bar". Owner's call
@@ -549,9 +480,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   from 73 to Safari's 45 pt with the collapse, one motion with the pill, following the finger.
   iPad keeps its status bar (its band already shrinks 74 to 54). (docs/decisions.md, "Duo inner
   screen: the status items go with the collapse"; strip-on-band lane.)
-
 - **A new tab should be a real tab: in the switcher as a New Tab card, with the proper motion, and
-  as many new tabs as I want:** built, to check on the device. Owner (2026-11-29): "if I am in a
+  as many new tabs as I want:** built in TestFlight 2611291915, to check on the device. Owner (2026-11-29): "if I am in a
   new tab and click the app switcher the new tab should show as a new tab in the tab switcher and
   the animation should be propers basically seems like a new empty tab right now is not
   considered an actual tab but it should be it's just empty and also we should be able to open
@@ -561,22 +491,20 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   adds a tab, also from a New Tab (the "+" on the Duo, the page sheet's New Tab chip on a phone,
   the tabs menu, ⌘T, the card past the last tab). Empty tabs count for the Tabs button, show in
   the strip and the sidebar as "New Tab", are swiped to like any tab, close like any tab (with no
-  Reopen: there is nothing to bring back) and come back after a relaunch. A New Tab opened by
-  mistake still costs nothing: closing its field with nothing typed goes back to where you were
-  and that new tab goes. Opening the switcher keeps it. In private, the empty private tab is a
+  Reopen: there is nothing to bring back) and come back after a relaunch. Closing its field with
+  nothing typed keeps the new tab (changed 2026-11-30: see "New Tab from a New Tab opened out of
+  the switcher"). In private, the empty private tab is a
   card of the private list (instead of the empty list the private stay fix showed); Leave Private
   on its start screen stays. (docs/decisions.md, "An empty tab is a tab"; empty-tab lane.)
-
 - **An empty private tab's tab switcher jumps to the regular tabs; it should stay private however
-  many private tabs are open:** fixed, to check on the device. Opening the switcher never changes
+  many private tabs are open:** fixed in TestFlight 2611291514, to check on the device. Opening the switcher never changes
   the mode now: from an empty private tab it opens on the private list, empty, with "Private tabs
   show up here, and Plain keeps no history of them." and New Private Tab, on Night the whole way
   (no flash of the regular look). The regular tabs are one tap away on the Tabs side. The same the
   other way: an empty regular tab with only private pages open opens the regular list. Every way
   in behaves the same: the tabs button, the swipe up, Show All Tabs, ⌘⇧\, on every screen.
   (docs/decisions.md, "The switcher opens on the mode on screen"; private stay lane.)
-
-- **Split view: dim the other pane instead of the blue border:** built, to check on the device.
+- **Split view: dim the other pane instead of the blue border:** built in TestFlight 2611290113, to check on the device.
   In a split (the Duo's inner screen, iPad) the focused pane no longer has a blue border. The pane
   you are not in dims slightly, as an unfocused split does in Ghostty: "just dim a little bit, too
   much will defeat the purpose of the feature." By day a white page keeps about 90% of its
@@ -585,8 +513,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   on, the dim is a little clearer and a thin accent line stays around the focused pane. The
   strengths are `FixedChoices.paneUnfocusedDim` (0.10) and `paneUnfocusedDimDark` (0.14) if they need
   tuning on the Duo. (Panes lane.)
-
-- **Resize the side pane, and let it take over when the page gets too thin:** built, to check on
+- **Resize the side pane, and let it take over when the page gets too thin:** built in TestFlight 2611280820, to check on
   the device. The seam between the page and the side pane has a small handle: drag it and the pane
   rests at a third or half of the screen (two thirds too on a big iPad), ticking as it passes each
   one. Drag the page thin and the pane takes the whole screen, with a firm tap where it will; drag
@@ -597,14 +524,9 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   relaunches. Double tap the handle for the opening width; long press it for a menu of widths.
   The page never re-lays out while you drag, so it stays smooth. Research and numbers:
   docs/research/resizable-pane.md. (Divider lane.)
-- **Private on the Duo's inner screen mixes private and regular tabs; make it a clear mode like the outer screen; replace the purple, which feels like AI slop:** built, to check on the device (on dev since 2026-11-28, after its code and design reviews). The strip and the sidebar now show one mode's tabs only; the mode changes in the tab switcher's Private | Tabs (the strip's and sidebar's own switch went the same day, see Done). A split shows one mode: going private in a split closes the other pane (its tab stays open). The violet is gone: private is Night, a warm graphite glass, with the hand mark and the word "Private" in Horizon, the soft peach of the dawn in Plain's own icon; the search sheet and the whole sidebar turn Night too. Decisions and the edge cases: docs/decisions.md, "Private as a clear mode on wide screens, in Night and Horizon". (Private wide lane; to check on the device.)
-
-- **Haptics: abundant yet purposeful, every confirmation and denial:** built, to check on the device. Plain's haptics are rebuilt to one language of eight kinds (docs/ui-reference.md, "Haptics"; plan and inventory in docs/research/haptics.md). All five phases are on dev (phases 3–5 on 2026-11-28). Phases 0–2: the new `Haptic` (generators on each window, a throttle so one moment never plays twice, `drop` and `failed`, a firmer medium threshold), and the gestures and sheets no other lane touches. The bar swipe gives a firm tap at half-way, a tick if you go back and silence on release; a flick ticks once. The New Tab card and the swipe up into the switcher arm the same way. A gallery card gives a firm tap past its close line and a tick back under it. Reordering ticks per slot and lands with a drop. Zoom ticks per step with a light tap at 100%. A download taps as it starts (a small one that is done at once plays only its success) and plays success or a soft warning with its toast; a failed PDF warns. Find in the side pane ticks when it wraps and bumps with no matches. Settings ticks on a search engine, bumps on a bad custom address, and plays success after Clear History and Data; History's Clear plays success. The intro ticks on an icon tile and plays one success on Let's Go. Phases 3–5: a toast plays its cause's haptic as it shows (translation failed now warns); Try Again that fails again warns; Reopen is a light tap wherever a tab comes back, and Close All a soft close; site toggles tick; the sidebar's resize arms with a firm tap and ticks back; the strip and the sidebar land a reorder with one drop; a summary ends with success or the warning while its sheet shows; Close All Private Tabs plays one soft close, while going private and leaving stay silent (the chrome answers). Not built: the drop of a link or tab from outside onto the strip or sidebar (no such drop exists yet). Decisions: docs/decisions.md, "Haptics, phases 3 to 5". The Duo checklist to feel it by: docs/research/haptics-checklist.md. (Haptics lane; to check on the device.)
-
-- **Sign-in like Safari:** passkeys on sites that support them, and saved passwords from the Passwords app and every password manager on the phone (1Password, Bitwarden and others), as easily as in Safari. Both need Apple's web-browser entitlement; the request is ready for the owner to submit. Until it lands, sites are steered to password sign-in and a failed passkey attempt says why. Done when the entitlement ships and the device checks in `docs/research/sign-in.md` pass. (Sign-in lane.)
-
-
-## Done
+- **Private on the Duo's inner screen mixes private and regular tabs; make it a clear mode like the outer screen; replace the purple, which feels like AI slop:** built in TestFlight 2611280940, to check on the device. The strip and the sidebar now show one mode's tabs only; the mode changes in the tab switcher's Private | Tabs (the strip's and sidebar's own switch went the same day, see Done). A split shows one mode: going private in a split closes the other pane (its tab stays open). The violet is gone: private is Night, a warm graphite glass, with the hand mark and the word "Private" in Horizon, the soft peach of the dawn in Plain's own icon; the search sheet and the whole sidebar turn Night too. Decisions and the edge cases: docs/decisions.md, "Private as a clear mode on wide screens, in Night and Horizon". (Private wide lane; to check on the device.)
+- **Haptics: abundant yet purposeful, every confirmation and denial:** built in TestFlight 2611280102 (phases 0–2) and 2611281401 (phases 3–5), to check on the device. Plain's haptics are rebuilt to one language of eight kinds (docs/ui-reference.md, "Haptics"; plan and inventory in docs/research/haptics.md). All five phases are on dev (phases 3–5 on 2026-11-28). Phases 0–2: the new `Haptic` (generators on each window, a throttle so one moment never plays twice, `drop` and `failed`, a firmer medium threshold), and the gestures and sheets no other lane touches. The bar swipe gives a firm tap at half-way, a tick if you go back and silence on release; a flick ticks once. The New Tab card and the swipe up into the switcher arm the same way. A gallery card gives a firm tap past its close line and a tick back under it. Reordering ticks per slot and lands with a drop. Zoom ticks per step with a light tap at 100%. A download taps as it starts (a small one that is done at once plays only its success) and plays success or a soft warning with its toast; a failed PDF warns. Find in the side pane ticks when it wraps and bumps with no matches. Settings ticks on a search engine, bumps on a bad custom address, and plays success after Clear History and Data; History's Clear plays success. The intro ticks on an icon tile and plays one success on Let's Go. Phases 3–5: a toast plays its cause's haptic as it shows (translation failed now warns); Try Again that fails again warns; Reopen is a light tap wherever a tab comes back, and Close All a soft close; site toggles tick; the sidebar's resize arms with a firm tap and ticks back; the strip and the sidebar land a reorder with one drop; a summary ends with success or the warning while its sheet shows; Close All Private Tabs plays one soft close, while going private and leaving stay silent (the chrome answers). A link dropped from outside onto the strip or sidebar, built later, lands with a firm tap. Decisions: docs/decisions.md, "Haptics, phases 3 to 5". The Duo checklist to feel it by: docs/research/haptics-checklist.md. (Haptics lane; to check on the device.)
+- **Sign-in like Safari:** passkeys on sites that support them, and saved passwords from the Passwords app and every password manager on the phone (1Password, Bitwarden and others), as easily as in Safari. Both need Apple's web-browser entitlement: granted 2026-12-02, in TestFlight 2612021530 (dev f9ecde99), with passkeys on (`FixedChoices.passkeysEnabled`). Plain Dev, signed without it, still steers sites to password sign-in, and a failed passkey attempt says why. Device checks: `docs/research/sign-in.md`. (Sign-in lane.)
 
 - **AutoFill's capsule still covered the Pay button when it first showed (2026-12-08,
   autofill-polish):** the page was measured while the keyboard was still rising, so nothing
@@ -743,7 +665,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   says "Open Plain to load your friends, then share this again." See docs/decisions.md, "Share
   sheet: the extensions' snapshot is always this run's".
 - **The empty tab offered "Set as Default Browser" when Plain already was the default
-  (2026-12-07):** fixed on branch `fix-default-card`, ships in the hotfix with `pill-comments`.
+  (2026-12-07):** fixed in TestFlight 2612071607 (branch `fix-default-card`, with `pill-comments`).
   Owner: "I got the set default in the empty tabs but plain was already default, when the button
   was pressed it opened default setting on the phone and I didn't do anything since it was already
   default besides go back to plain and then the set to default button went away". The system
@@ -755,7 +677,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   `EmptyTabCardTests/testAWebLinkFromAnotherAppRetiresTheDefaultBrowserCard`. (docs/decisions.md,
   "The default-browser card trusts a web link")
 - **The Messages glyph in the address pill reads as part of the page (2026-12-07):** done on
-  `pill-comments`, a hotfix for the next TestFlight; captured on the SE, 17 and Duo, light and dark. Build 2612070846, owner: "looking at the
+  `pill-comments`, in TestFlight 2612071607; captured on the SE, 17 and Duo, light and dark. Build 2612070846, owner: "looking at the
   latest build the message in the address bubble is weird. seems like the messages relate to the
   page I am on so to make it make more sense only show the message bubble there when there's
   unread messages and add a site comments on there too that will always be there, this will make
@@ -767,17 +689,18 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   pill), Site Comments stays and the red dot on "…" says something is unread. Also in the hotfix: the
   pill's lead word ("Reader —", "Not Secure —") becomes its symbol instead of reading "…ader —"
   (pill-fit). (docs/decisions.md, "The pill: Messages only while unread, Site Comments always")
-- **Send in Plain's people as a grid (2026-12-07):** done on branch `share-grid`, ships with
-  Messages. Owner: "for share in plain the list of friends under should be more like instagram a
+- **Send in Plain's people as a grid (2026-12-07):** done in TestFlight 2612070846 (branch
+  `share-grid`). Owner: "for share in plain the list of friends under should be more like instagram a
   bubble and the name under in a grid style". Send in Plain and "Plain" in other apps' share
   sheets now show friends and chats as round faces with the name under each, three to a phone's
   row (two at the largest text sizes, more on the Duo's inner screen and iPad), most recent
   first, a group as two of its people overlapping. A tap puts a ring and a check on the face;
   "Add a message" and Send rise from the bottom once someone is picked. Search is live by name or
-  username, with or without accents. Friends' photos show once the profile-photo work lands; until
-  then each face is the initial on the person's color. (docs/decisions.md, "Send in Plain: a grid
+  username, with or without accents. Friends' photos show on their faces (profile photos landed
+  the same day); a friend with no photo is the initial on the person's color. (docs/decisions.md, "Send in Plain: a grid
   of people")
-- **Messages are too hidden (2026-12-07):** done on `messages-entry`, to check on the device.
+- **Messages are too hidden (2026-12-07):** done in TestFlight 2612070633 (`messages-entry`), to
+  check on the device.
   TestFlight friends: "messages are too hidden". Owner: "feel free to better design the chat
   feature to be more accessible ... keep any redesign elegant and fitting to our app". Messages now
   has a message-bubbles glyph inside the address pill, at the end opposite Reload (Page Appearance
@@ -787,14 +710,14 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   "…" wears a red dot while anything is unread. On the Duo's inner screen the glyph opens Messages
   in the side pane and shows selected there; a second tap hides the pane. One count everywhere: the
   app icon's.
-- **Duo: a link from a thread opens unseen behind a wide chat (2026-12-07):** done on
-  `messages-entry`, to check on the device. Owner: "on the duo when I click a link on the thread it
+- **Duo: a link from a thread opens unseen behind a wide chat (2026-12-07):** done in
+  TestFlight 2612070633 (`messages-entry`), to check on the device. Owner: "on the duo when I click a link on the thread it
   opens the page but if I'm full screen chat I don't even realize it went. have the chat side lane
   collapse a bit so it's obvious it navigated". A link or card opened from a thread with the pane
   wider than Narrow (or at full width) now steps the pane down to Narrow on the divider's own spring;
   already Narrow, the page slides out from under the pane. Dragging the divider back is the undo.
 - **Duo: the side pane's section titles look squished, and its switch animation is messy
-  (2026-12-07):** done on `messages-entry`, to check on the device. Owner: "in the duo the right side
+  (2026-12-07):** done in TestFlight 2612070633 (`messages-entry`), to check on the device. Owner: "in the duo the right side
   pane the tab switcher titles looks squished in portrait at least, not sure if anywhere else" and
   "the animation in that tab switcher to transition is pretty messed up". The pane's picker is now
   Plain's own: the selected section's pill wraps its glyph and its word evenly, the word is left out
@@ -819,7 +742,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 - **Duo outer: the side bar's glass panel had its right corners cut off by the screen's round corners (invisible in screenshots):** the panel's corners are now concentric with the screen's, the way Apple's design does it: UIKit works out each corner from the real display's shape, on every device. The panel's outer corners are as round as its width allows, and its top and bottom ends sit a little further in (18 pt instead of 6), so the rounder corner tucks inside the screen's corner the way the system's own button capsule in that bar does; the corners facing the page stay as they were. On the inner screen, a split's focus ring was cut the same way at the bottom corners; the panes' outer corners now follow the screen's, so the ring runs along its edge. Every other floating control was checked with the screen's real corners drawn (iPhone SE, 13 mini, 17, 18 Pro Max upright and on their side, both Duo screens): the pill, the bars, toasts and the switcher's bar already keep clear, and the bands and side panes run edge to edge. The rule for new chrome is in docs/ui-reference.md, "Corners near the screen's corners". (Corners lane; to check on the device.)
 - **On the Duo's inner screen (and iPad) the Private toggle is always showing; make it more discreet, the tab switcher's toggle is the right place:** done. The strip and the sidebar no longer carry Private | Tabs; the tab switcher's Private | Tabs is the one place to change mode, on every screen. Private still shows everywhere you look: the dark Night bar, strip and sidebar, the hand and "Private" in the address, and the private start screen with Leave Private. The quiet ways in stay where people look for them: hold "+" for New Private Tab, the tabs menu and More, ⌘⇧N, and a new **Open in Private Tab** when you hold a link. The ways out: Leave Private, hold "+" for New Tab, the switcher's Tabs, or closing your private tabs. With the switch gone, the strip and the sidebar list the mode you're in and show from its second tab, so one private page beside your regular tabs keeps the page full width. The same on iPad, which uses the inner screen's layout (checked on iPad Pro 13" and iPad mini). Edges and tests: docs/research/private-mode-edges.md, revision 2. (Private stay lane; to check on the device.)
 
-- **Going private, then closing the new tab's search without going anywhere, put you back in regular mode (TestFlight; maybe the bigger screen too):** fixed on every screen. Closing the search never changes the mode now. Open New Private Tab from a regular page (the tabs menu, the "+" long press, More, ⌘⇧N, the strip's or sidebar's Private), close the search with a swipe, a tap outside, the grabber, Cancel or Escape, and you stay private, on the private start screen that says "Private" with Leave Private on it. The reverse holds: New Tab from a private page, closed untouched, stays regular. A stray "+" still costs nothing within one mode: a regular "+" over a regular page, or a private one over a private page, closes back to that page. The tab switcher opened from the private start screen comes back to it when you leave without picking a tab, and ⌘T in an empty pane beside a private page opens a private tab. You leave private only on purpose: Leave Private, Tabs, a regular tab, Close All Private Tabs, closing the last private tab, or a relaunch. Every case by screen: docs/research/private-mode-edges.md. (Private stay lane; to check on the device.)
+- **Going private, then closing the new tab's search without going anywhere, put you back in regular mode (TestFlight; maybe the bigger screen too):** fixed on every screen. Closing the search never changes the mode now. Open New Private Tab from a regular page (the tabs menu, the "+" long press, More, ⌘⇧N, the strip's or sidebar's Private), close the search with a swipe, a tap outside, the grabber, Cancel or Escape, and you stay private, on the private start screen that says "Private" with Leave Private on it. The reverse holds: New Tab from a private page, closed untouched, stays regular. A stray "+" still costs nothing within one mode: a regular "+" over a regular page, or a private one over a private page, closes back to that page (changed 2026-11-30: the new tab now stays). The tab switcher opened from the private start screen comes back to it when you leave without picking a tab, and ⌘T in an empty pane beside a private page opens a private tab. You leave private only on purpose: Leave Private, Tabs, a regular tab, Close All Private Tabs, closing the last private tab, or a relaunch. Every case by screen: docs/research/private-mode-edges.md. (Private stay lane; to check on the device.)
 
 - **Page Appearance suggestion never showed on the Duo's inner screen; the start screen's sentence too faint:** on the inner screen Plain judged a light page with a full-width picture as already dark, so the one-time card never came. The check looks at five points of the page, and on the wide screen the picture covered three of them; pictures now don't count either way, and the page around them decides. A page that is all pictures, or a light page under a dark app, is still left alone. The card sits under the top bar, its glass band and the tab strip, centered on the address. Every word on the card is 4.5:1 or more against its glass in both of Plain's themes, over a white or a black page: the card keeps its own firmer glass (the capsules' lighter glass left its sentence near 4:1 over a white page at night), and Turn On is a lighter blue at night and a deeper one by day. The start screen's "Start with a search or an address." is now in Plain's own secondary ink: 6:1 or more on the paper by day and 8:1 by night, glow and texture included (and with the texture 2.5 times as strong), where it was 3.35:1 (4.5:1 is the minimum for text this size); the private start screen too. (Inner suggestion lane; to check on the device.)
 - **Support all expected browser gestures like Safari:** the gestures you already had (swipe the address bar between tabs, swipe up for all tabs, edge swipes, pull to refresh, status-bar tap) are joined by the rest of Safari's. A long press on Back or Forward lists the pages it can reach. The tabs button's long press has Close All Tabs (it asks first). Shake, the three-finger swipe or ⌘Z undoes a tab close. On the Duo's inner screen a pinch in on a page opens all tabs, as on an iPad, and the swipe in from the right edge goes forward when there is a page forward, opening the side pane only where there isn't. With a keyboard, Safari's shortcuts work (⌘T, ⌘⇧N, ⌘W, ⌘⇧T, ⌘L, ⌘R, ⌘[ ⌘], ⌘F and ⌘G, ⌘D, ⌃Tab, ⌘1 to ⌘9, ⌘⇧\, zoom, Escape) and Space and the arrows scroll the page. VoiceOver gets the bar's gestures as actions. The pull-to-refresh arrow now runs through Plain's colors (mint, Lagoon, violet, coral; violets in a private tab), faster as it nears the point where it reloads, then fills with Lagoon and spins until the page loads. Each one acts only where its button would. Full list in docs/ui-reference.md, "Gestures and keys". (Gestures lane; to check on the device.)
@@ -837,7 +760,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 - **Fullscreen video should be Safari's native player (TestFlight, iPhone Duo):** done. Plain let pages use the web Fullscreen API on the iPhone, which Safari never does, so sites could show their own web player when you tapped fullscreen. Now, as in Safari, pages can't, and a video's fullscreen opens iOS's own player on both Duo screens: swipe down to close, picture in picture, AirPlay, and it turns to landscape with the phone. Leaving Plain with a video fullscreen moves it to picture in picture by itself; sound from a page goes on with the screen locked or in another app, with lock-screen controls. Closing the player puts you back on the page where you were. Research: docs/research/media-playback.md. (Media lane; to check on the device: YouTube and Vimeo fullscreen, rotate, picture in picture, lock screen.)
 
 - **Settings sheet's Done is too far from the right edge and doesn't look like Plain; the white cards look overexposed on the cream:** (TestFlight, iPhone Duo inner screen.) Done now sits in the trailing corner of every sheet, lined up with the cards' edge, and Back and History's Clear in the leading corner: the header centered each control inside its half of the bar (Done was 49 to 124 pt from the edge, depending on the screen). Beside the Duo outer screen's system column it lines up with the cards too. Done, Back, Clear and Favorites' Edit are plain Lagoon text in Plain's style (semibold Done, as the tab switcher's), not glass capsules. By day the cards are a warm off-white (#FFF9EE) that sits with the cream, still lighter than it; text keeps WCAG AA. Dark mode is unchanged. (Sheet header lane; to check on the device.)
-- **A quick way to open a new tab without opening the switcher, without clutter:** the bar's Share button is now New Tab ("+"), so the bar keeps its five buttons and nothing is added. One tap on any page opens a new tab with the keyboard up; a long press opens a private one (a regular one from a private page). A stray tap costs nothing: close the field without typing and you are back on the page you came from. Share is the last tile in More, where Safari 26 and Chrome keep it too. On the Duo's inner screen the "+" is in the top bar next to Tabs, with one tab or many; the tab strip no longer has its own. Swiping the address bar past the last tab still opens a new tab, now with a firmer tick where it commits. Settings stays in More: it never had a bar button, so moving it would free nothing. Research and the reasons: docs/research/new-tab.md. (New tab lane; to check on the device.)
+- **A quick way to open a new tab without opening the switcher, without clutter:** the bar's Share button is now New Tab ("+"), so the bar keeps its five buttons and nothing is added. One tap on any page opens a new tab with the keyboard up; a long press opens a private one (a regular one from a private page). A stray tap costs nothing: close the field without typing and you are back on the page you came from (changed 2026-11-30: the new tab now stays). Share is the last tile in More, where Safari 26 and Chrome keep it too. On the Duo's inner screen the "+" is in the top bar next to Tabs, with one tab or many; the tab strip no longer has its own. Swiping the address bar past the last tab still opens a new tab, now with a firmer tick where it commits. Settings stays in More: it never had a bar button, so moving it would free nothing. Research and the reasons: docs/research/new-tab.md. (New tab lane; to check on the device.)
 
 - **Fix every clarity-audit finding** (owner: "Fix all issues reported by the clarity audit please, none should be left."): the resting pill names the mode ("Reader — host", "Translated — host") by one lead-word rule shared with Private; the page sheet and the tabs button name the profile once there are two; a favorite opens on a tap (Rename and Delete in its swipe and menu, Edit to reorder); Stop is `stop.circle`; the passkey toast says to use the password; a refused connection says so; the pill and bar keep body text from ghosting under them; Site Settings' items are named for what they control and checked while on, and a permission asked while off for Plain keeps its row; the zoom row has magnifiers and a readable percent; Show in Files is a labelled row; Settings footers run the full width; an empty History is its empty state alone; History and Archive rows put the time under the title at the largest sizes; the Duo row in the intro asks UIKit for a hinge; the side pane's picker names the selected place. The rest of the findings belong to the private, search-bar and strip lanes (docs/research/clarity-audit.md).
 - **On a Mac, no icon can be picked in the intro (TestFlight user, MacBook):** an iPhone app on a Mac can't change its Dock icon, so every tap on a tile was refused and the check jumped back. Where the icon can't change, the intro now goes from What's inside straight to the blocking demo, with no icon step, and Settings has no App Icon row. Plain decides this from the system's answer, not the device model. Other things that may be odd on a Mac are listed, not yet fixed, in docs/research/ios-on-mac.md. (Mac icon lane; to check on a Mac.)
@@ -915,7 +838,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 - **Tab Layout values:** Above (tab strip), Left and Right (sidebar), on the Duo inner screen. (dev, next build.)
 
-- **First-run intro:** Arc Search's intro look and feel in Plain's identity: Stem splash, icon picker (Dawn, Night, Coral, Paper), live blocking demo. The default-browser step and empty-tab card are built and wait for Apple's entitlement. (dev, next build.)
+- **First-run intro:** Arc Search's intro look and feel in Plain's identity: Stem splash, icon picker (Dawn, Night, Coral, Paper), live blocking demo. The default-browser step and empty-tab card are built; Apple's entitlement came 2026-12-02. (dev, next build.)
 
 - **Floating address bar:** no glass band behind the pill; the page runs under it. (dev, after build 2611261658.)
 - **Tab switcher:** behaves like the iOS app switcher, Arc Search style. (Build 2611261658.)

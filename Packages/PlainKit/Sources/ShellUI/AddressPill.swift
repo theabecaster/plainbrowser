@@ -48,8 +48,9 @@ final class AddressPill: UIView {
         button.frame = CGRect(x: 0, y: 0, width: Metrics.tapTarget, height: Metrics.tapTarget)
         button.accessibilityLabel = String(localized: "Copy Link")
         button.accessibilityIdentifier = "field.copy"
-        // Inside its 44 pt target at the accessibility sizes too.
+        // Inside its 44 pt target at the accessibility sizes too, and large on a long press there.
         button.maximumContentSizeCategory = .extraExtraExtraLarge
+        LargeContent.show(button, title: String(localized: "Copy Link"), image: UIImage(systemName: "link"))
         button.addAction(UIAction { [weak self] _ in self?.copyTapped() }, for: .touchUpInside)
         return button
     }()
@@ -107,6 +108,8 @@ final class AddressPill: UIView {
         button.translatesAutoresizingMaskIntoConstraints = false
         button.accessibilityIdentifier = "pill.pageAppearance"
         button.accessibilityLabel = String(localized: "Page Appearance")
+        // The glyph changes with the page (`setPageAppearance`), which sets the viewer's image.
+        LargeContent.show(button, title: String(localized: "Page Appearance"), image: nil)
         button.showsMenuAsPrimaryAction = true
         // Dark, Light, Off in that order wherever the menu opens (above the pill it would flip).
         button.preferredMenuElementOrder = .fixed
@@ -628,6 +631,7 @@ final class AddressPill: UIView {
     /// target each.
     private var leadingReserve: CGFloat {
         (messagesPlaced && messagesButton != nil ? Metrics.tapTarget : 0) + (commentsPlaced && commentsButton != nil ? Metrics.tapTarget : 0)
+            + (listenPlaced && listenButton != nil ? Metrics.tapTarget : 0)
     }
 
     /// Which of the two give the host their room, by measured width: the host's shortest form (cut
@@ -642,8 +646,10 @@ final class AddressPill: UIView {
         // Page Appearance yields first on the phone bar (`appearanceShouldYield`); elsewhere (the top
         // bar's pill beside a side pane) it never does, so its room is counted here.
         let appearance = darkPagesIndicator != .hidden && !isEditing && !fitsNarrowRow ? 1 : 0
+        // Listen never yields: it is the one way to the voice in Plain while it reads.
+        let listen = listenPlaced && listenButton != nil ? 1 : 0
         func fits(_ glyphs: Int) -> Bool {
-            width <= yieldWidth - (Spacing.xxs + CGFloat(glyphs + appearance) * Metrics.tapTarget) + hostTrailing.constant
+            width <= yieldWidth - (Spacing.xxs + CGFloat(glyphs + appearance + listen) * Metrics.tapTarget) + hostTrailing.constant
         }
         if wantsMessages, wantsComments {
             if fits(2) { return (false, false) }
@@ -686,7 +692,7 @@ final class AddressPill: UIView {
     /// Messages' and Site Comments' alphas at once: the collapse fades them with Reload, the field
     /// takes them away. Touches only at rest: a tap on a collapsing pill brings the bar back.
     private func applyGlyphFades() {
-        for (button, placed) in [(messagesButton, messagesPlaced), (commentsButton, commentsPlaced)] {
+        for (button, placed) in [(messagesButton, messagesPlaced), (listenButton, listenPlaced), (commentsButton, commentsPlaced)] {
             guard let button else { continue }
             let alpha = placed ? reloadFade : 0
             if button.alpha != alpha { button.alpha = alpha }
@@ -701,6 +707,7 @@ final class AddressPill: UIView {
         let selected = messagesFace == .selected
         let color: UIColor = selected ? (isPrivateTint ? Palette.privateAccent : Palette.accentOnGlass) : reloadTint
         button.configuration?.image = UIImage(glyph: selected ? .messagesShown : .messages)
+        LargeContent.set(button, title: String(localized: "Messages"), image: button.configuration?.image)
         button.configuration?.baseForegroundColor = color
         button.configuration?.imageColorTransformer = isPrivateTint || selected ? UIConfigurationColorTransformer { _ in color } : nil
     }
@@ -712,9 +719,8 @@ final class AddressPill: UIView {
         button.translatesAutoresizingMaskIntoConstraints = false
         button.accessibilityLabel = label
         button.accessibilityIdentifier = identifier
-        button.largeContentTitle = label
-        button.showsLargeContentViewer = true
-        button.addInteraction(UILargeContentViewerInteraction())
+        // The glyph's image is set with its face (`applyMessagesLook`, `makeCommentsButton`).
+        LargeContent.show(button, title: label, image: button.configuration?.image)
         button.addAction(UIAction { _ in action() }, for: .primaryActionTriggered)
         Pointer.highlight(button, .circle)
         button.alpha = 0
@@ -768,6 +774,72 @@ final class AddressPill: UIView {
         button.configuration?.imageColorTransformer = isPrivateTint ? UIConfigurationColorTransformer { _ in color } : nil
     }
 
+    // MARK: Listen to Page
+
+    /// The Listen glyph (`ControlRules.pillListen`): `headphones`, the page sheet's row's symbol,
+    /// in the accent while the voice reads (Horizon on Night) and in the ink while it is paused. A
+    /// tap opens the controls (the shell's menu: Previous Paragraph, Pause or Play, Next Paragraph, Speed, Stop
+    /// Listening). After Messages, before the page's own glyphs: it is about what the app is doing
+    /// now, and it never yields its room (the voice must always be in reach).
+    private(set) var listenFace = ListenFace.off
+    private(set) var listenButton: UIButton?
+    private var listenLeading: NSLayoutConstraint?
+    private var listenPlaced: Bool { listenFace != .off && !isEditing }
+    private var listenShown: Bool { listenPlaced && reloadFade > 0 }
+
+    /// Shows the glyph in `face`, with `menu` for its tap, or takes it away. Arriving or leaving
+    /// it fades in place and the glyphs after it slide by one place (`Motion.content`); a change
+    /// of face crossfades its tint (`Motion.quick`). Reduce Motion: a crossfade.
+    func setListen(_ face: ListenFace, menu: UIMenu?) {
+        if face != .off, listenButton == nil { makeListenButton() }
+        listenButton?.menu = menu
+        guard face != listenFace else { return }
+        let placeChanged = (face == .off) != (listenFace == .off)
+        listenFace = face
+        if let listenButton, face != .off {
+            listenButton.accessibilityValue = face == .paused ? String(localized: "Paused") : String(localized: "Playing")
+            if !placeChanged, window != nil {
+                Motion.crossfade(listenButton) { self.applyListenTint(listenButton) }
+            } else {
+                applyListenTint(listenButton)
+            }
+        }
+        if placeChanged { updateLeadingGlyphs(animated: true) }
+        updateAccessibilityElements()
+    }
+
+    private func makeListenButton() {
+        var configuration = UIButton.Configuration.plain()
+        configuration.preferredSymbolConfigurationForImage = Self.reloadSymbol(compact: isSkinny)
+        configuration.contentInsets = .zero
+        configuration.image = UIImage(glyph: .listen)
+        let button = MenuReportingButton(configuration: configuration)
+        button.showsMenuAsPrimaryAction = true
+        button.preferredMenuElementOrder = .fixed
+        button.configurationUpdateHandler = { [weak self] button in self.map { $0.applyListenTint(button) } }
+        listenLeading = makeLeadingGlyph(button, label: String(localized: "Listen to Page"), identifier: "pill.listen") {}
+        button.accessibilityHint = String(localized: "Shows Pause, Previous and Next Paragraph, and Speed.")
+        listenButton = button
+        applyListenTint(button)
+    }
+
+    /// Accent while it reads (Horizon on Night: the private chrome's one warm light), the ink
+    /// while paused, as Page Appearance's glyph is in the accent while Plain changes the page.
+    private func applyListenTint(_ button: UIButton) {
+        // Leaving, it keeps the face it had (a playing disc fades as a disc, not as paused).
+        guard listenFace != .off else { return }
+        let color: UIColor = listenFace == .playing ? (isPrivateTint ? Palette.privateAccent : Palette.accentOnGlass) : reloadTint
+        button.configuration?.baseForegroundColor = color
+        button.configuration?.imageColorTransformer = isPrivateTint || listenFace == .playing ? UIConfigurationColorTransformer { _ in color } : nil
+        // Shape says the state too: a filled disc while it speaks, the bare headphones paused.
+        let glyph: Glyph = listenFace == .playing ? .listenPlaying : .listen
+        if button.configuration?.image != UIImage(glyph: glyph) { button.configuration?.image = UIImage(glyph: glyph) }
+        // The large content viewer names the state the glyph shows (its tap opens the controls,
+        // so an action's name would promise what the tap does not do).
+        let state = listenFace == .playing ? String(localized: "Playing") : String(localized: "Paused")
+        LargeContent.set(button, title: state, image: button.configuration?.image)
+    }
+
     // MARK: Dark Pages indicator
 
     /// Shows the page appearance control with the glyph of what the page shows, or takes it away
@@ -783,6 +855,7 @@ final class AddressPill: UIView {
             case .off: "circle.slash"
             }
             darkPagesButton.configuration?.image = UIImage(systemName: symbol)
+            LargeContent.set(darkPagesButton, title: String(localized: "Page Appearance"), image: UIImage(systemName: symbol))
             applyPageAppearanceTint(appearance)
             let scope = isOwn ? String(localized: "this site") : String(localized: "all sites")
             darkPagesButton.accessibilityValue = "\(Self.title(appearance)), \(scope)"
@@ -887,15 +960,21 @@ final class AddressPill: UIView {
         appearanceYields = appearanceShouldYield
         let shows = showsDarkPages
         let messages = messagesPlaced && messagesButton != nil
+        let listen = listenPlaced && listenButton != nil
         let comments = commentsPlaced && commentsButton != nil
-        let commentsX = Spacing.xxs + (messages ? Metrics.tapTarget : 0)
+        let listenX = Spacing.xxs + (messages ? Metrics.tapTarget : 0)
+        let commentsX = listenX + (listen ? Metrics.tapTarget : 0)
         let appearanceX = commentsX + (comments ? Metrics.tapTarget : 0)
         let edge = appearanceX + (shows ? Metrics.tapTarget : 0)
-        let anyGlyph = messages || comments || shows
+        let anyGlyph = messages || listen || comments || shows
         // Arriving: in place before the fade (nothing slides in from a stale spot, or grows from a
         // new button's first frame).
         var placedArrivals = false
         if messages, messagesButton?.alpha == 0 { placedArrivals = true }
+        if listen, let listenLeading, listenButton?.alpha == 0 {
+            listenLeading.constant = listenX
+            placedArrivals = true
+        }
         if comments, let commentsLeading, commentsButton?.alpha == 0 {
             commentsLeading.constant = commentsX
             placedArrivals = true
@@ -907,6 +986,10 @@ final class AddressPill: UIView {
         if placedArrivals { UIView.performWithoutAnimation { glass.contentView.layoutIfNeeded() } }
         // Staying: slide to the new place. Leaving: keep the place and fade.
         var moves = reloadMoved
+        if listen, let listenLeading, listenLeading.constant != listenX {
+            listenLeading.constant = listenX
+            moves = true
+        }
         if comments, let commentsLeading, commentsLeading.constant != commentsX {
             commentsLeading.constant = commentsX
             moves = true
@@ -924,7 +1007,7 @@ final class AddressPill: UIView {
         // The host's room changed: a lead word may need its short form, or may have room again.
         fitHostText()
         updateAccessibilityElements()
-        let fades = [(messagesButton, messages), (commentsButton, comments)].contains { button, placed in
+        let fades = [(messagesButton, messages), (listenButton, listen), (commentsButton, comments)].contains { button, placed in
             button.map { $0.alpha != (placed ? reloadFade : 0) } ?? false
         } || darkPagesButton.alpha != (shows ? 1 : 0)
         // Nothing to move when the glyphs and the host's room are already as wanted (every focus,
@@ -933,7 +1016,7 @@ final class AddressPill: UIView {
         // first-frame trims"). A fade still running keeps its own completion.
         guard moves || fades else { return }
         // Touches follow the answer at once: a glyph on its way out takes none.
-        for (button, placed) in [(messagesButton, messages), (commentsButton, comments)] {
+        for (button, placed) in [(messagesButton, messages), (listenButton, listen), (commentsButton, comments)] {
             guard let button else { continue }
             let interactive = placed && reloadFade == 1
             if button.isUserInteractionEnabled != interactive { button.isUserInteractionEnabled = interactive }
@@ -971,11 +1054,13 @@ final class AddressPill: UIView {
             isAccessibilityElement = false
             accessibilityElements = nil
             accessibilityIdentifier = Self.identifier
-        } else if showsDarkPages || reloadShown || messagesShown || commentsShown {
-            // Messages, Site Comments, Page Appearance, the address, then Reload or Stop: left to right.
+        } else if showsDarkPages || reloadShown || messagesShown || listenShown || commentsShown {
+            // Messages, Listen, Site Comments, Page Appearance, the address, then Reload or Stop:
+            // left to right.
             isAccessibilityElement = false
             var elements: [Any] = []
             if messagesShown, let messagesButton { elements.append(messagesButton) }
+            if listenShown, let listenButton { elements.append(listenButton) }
             if commentsShown, let commentsButton { elements.append(commentsButton) }
             if showsDarkPages { elements.append(darkPagesButton) }
             elements.append(addressElement)
@@ -1289,6 +1374,7 @@ final class AddressPill: UIView {
         if let reloadButton { applyReloadTint(reloadButton) }
         if let messagesButton { applyMessagesLook(messagesButton) }
         if let commentsButton { applyCommentsTint(commentsButton) }
+        if let listenButton { applyListenTint(listenButton) }
         if isPrivate, textField.leftView == nil { textField.leftView = makeFieldMark() }
         textField.leftViewMode = isPrivate ? .always : .never
         // iOS has no "don't learn" flag for the keyboard (docs/research/private-mode.md). The field
@@ -1490,6 +1576,7 @@ final class AddressPill: UIView {
         }
         messagesButton?.configuration?.preferredSymbolConfigurationForImage = Self.reloadSymbol(compact: compact)
         commentsButton?.configuration?.preferredSymbolConfigurationForImage = Self.reloadSymbol(compact: compact)
+        listenButton?.configuration?.preferredSymbolConfigurationForImage = Self.reloadSymbol(compact: compact)
         privateFit = nil
         // The texts were drawn at the other size: the private mark and word, the warning's symbol.
         display(url: url, notSecure: notSecure)
@@ -1511,7 +1598,7 @@ final class AddressPill: UIView {
            !glass.frame.contains(point) {
             return reloadButton
         }
-        for glyph in [messagesButton, commentsButton] {
+        for glyph in [messagesButton, listenButton, commentsButton] {
             if isSkinny, let glyph, glyph.isUserInteractionEnabled, glyph.alpha > 0.01,
                glyph.bounds.contains(glyph.convert(point, from: self)), !glass.frame.contains(point) {
                 return glyph
@@ -1560,6 +1647,7 @@ final class AddressPill: UIView {
     /// A name `width` wide fits between the leading glyphs the page wants and Reload's slot.
     private func fitsBesideReload(_ width: CGFloat) -> Bool {
         let glyphs = (messagesFace != .hidden ? 1 : 0) + (commentsWanted ? 1 : 0) + (darkPagesIndicator != .hidden ? 1 : 0)
+            + (listenFace != .off ? 1 : 0)
         let leading = glyphs > 0 ? Spacing.xxs + CGFloat(glyphs) * Metrics.tapTarget : hostLeading.constant
         return width <= yieldWidth - leading - Self.reloadReserve
     }
@@ -1610,6 +1698,7 @@ final class AddressPill: UIView {
             let reload = face == .reload
             button.configuration?.image = UIImage(systemName: reload ? "arrow.clockwise" : "xmark")
             button.accessibilityLabel = reload ? String(localized: "Reload") : String(localized: "Stop")
+            LargeContent.set(button, title: button.accessibilityLabel, image: button.configuration?.image)
             button.accessibilityIdentifier = reload ? "pill.reload" : "pill.stop"
             // Reload Without Cache: the long press's menu, and VoiceOver's action.
             button.menu = reload ? reloadMenu : nil
@@ -1642,11 +1731,11 @@ final class AddressPill: UIView {
         let fade = max(0, 1 - min(max(progress, 0), 1) * 3)
         guard fade != reloadFade else { return }
         let wasShown = reloadShown
-        let glyphsWereShown = (messagesShown, commentsShown)
+        let glyphsWereShown = (messagesShown, listenShown, commentsShown)
         reloadFade = fade
         applyReloadShown()
         applyGlyphFades()
-        if wasShown != reloadShown || glyphsWereShown != (messagesShown, commentsShown) { updateAccessibilityElements() }
+        if wasShown != reloadShown || glyphsWereShown != (messagesShown, listenShown, commentsShown) { updateAccessibilityElements() }
     }
 
     /// The width the host may take: the capsule less its ends (the leading glyphs' room at the
@@ -1696,6 +1785,8 @@ final class AddressPill: UIView {
         button.configurationUpdateHandler = { [weak self] button in self?.applyReloadTint(button) }
         // Inside its 44 pt target at the accessibility sizes too, as the field's options.
         button.maximumContentSizeCategory = .extraExtraExtraLarge
+        // Large on a long press at those sizes; the name and glyph follow the face (`setReload`).
+        LargeContent.show(button, title: nil, image: nil)
         button.showsMenuAsPrimaryAction = false
         button.translatesAutoresizingMaskIntoConstraints = false
         button.addAction(UIAction { [weak self] _ in self?.reloadTapped() }, for: .primaryActionTriggered)
@@ -1841,6 +1932,7 @@ final class AddressPill: UIView {
         case .options(let mic, let browse, let armed):
             setGlyph(micButton, "mic", tint: Palette.textSecondary)
             micButton.accessibilityLabel = String(localized: "Dictate")
+            LargeContent.set(micButton, title: micButton.accessibilityLabel, image: micButton.configuration?.image)
             setGlyph(browseButton, "binoculars", tint: armed ? Palette.accentOnGlass : Palette.textSecondary)
             browseButton.accessibilityValue = armed ? String(localized: "On") : nil
             layOutOptions([mic ? micButton : nil, browse ? browseButton : nil].compactMap { $0 })
@@ -1851,6 +1943,7 @@ final class AddressPill: UIView {
         case .dictating:
             setGlyph(micButton, "mic.fill", tint: Palette.accentOnGlass)
             micButton.accessibilityLabel = String(localized: "Stop Dictation")
+            LargeContent.set(micButton, title: micButton.accessibilityLabel, image: micButton.configuration?.image)
             layOutOptions([micButton])
             show(rightView: optionsView)
         }
@@ -1895,6 +1988,7 @@ final class AddressPill: UIView {
         button.accessibilityLabel = label
         button.accessibilityIdentifier = identifier
         button.maximumContentSizeCategory = .extraExtraExtraLarge
+        LargeContent.show(button, title: label, image: configuration.image)
         button.addAction(UIAction { _ in action() }, for: .touchUpInside)
         return button
     }
@@ -1920,6 +2014,7 @@ final class AddressPill: UIView {
     private func setCopyGlyph(copied: Bool) {
         copyButton.configuration?.image = UIImage(systemName: copied ? "checkmark" : "link")
         copyButton.accessibilityLabel = copied ? String(localized: "Copied") : String(localized: "Copy Link")
+        LargeContent.set(copyButton, title: copyButton.accessibilityLabel, image: copyButton.configuration?.image)
     }
 
     /// Hides the field's caret while the sheet grows (`true`), and shows it once it is at rest
@@ -1982,10 +2077,12 @@ final class AddressPill: UIView {
            reloadButton.bounds.contains(gestureRecognizer.location(in: reloadButton)) {
             return false
         }
-        // The Messages and Site Comments glyphs' taps are their own too.
-        for glyph in [messagesButton, commentsButton] {
+        // The Messages, Listen, Site Comments and Page Appearance glyphs' taps are their own too,
+        // and so is a hold there: at the accessibility sizes it shows the glyph in the large
+        // content viewer, never the page sheet under it.
+        for glyph in [messagesButton, listenButton, commentsButton, darkPagesButton] {
             if gestureRecognizer.view === self, gestureRecognizer is UITapGestureRecognizer || gestureRecognizer is UILongPressGestureRecognizer,
-               let glyph, glyph.isUserInteractionEnabled, glyph.bounds.contains(gestureRecognizer.location(in: glyph)) {
+               let glyph, !glyph.isHidden, glyph.isUserInteractionEnabled, glyph.bounds.contains(gestureRecognizer.location(in: glyph)) {
                 return false
             }
         }

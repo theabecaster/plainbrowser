@@ -63,7 +63,7 @@ func TestPostRules(t *testing.T) {
 
 	// bad_host: anything the key steps would change or refuse.
 	for _, h := range []string{"www.nytimes.com", "NYTimes.com", "nytimes.com.", "bücher.de", "192.168.1.1", "[::1]", "printer.local",
-		"payroll.corp", "box.tail8657d0.ts.net", "example.com:8080", "u:p@example.com", "localhost", "com", "",
+		"payroll.corp", "box.tail1234.ts.net", "example.com:8080", "u:p@example.com", "localhost", "com", "",
 		"exa%2emple.com", "example.com%00", "%", "b%C3%BCcher.de", "[fe80::1%25en0]"} {
 		e.want(e.tryPost(ana, h, "hi"), 400, "bad_host")
 	}

@@ -369,9 +369,19 @@ public struct SiteCommentPerson: Identifiable {
     }
 
     /// Block on the card: the comment menu's Block, the same block. The card stays and turns to
-    /// Unblock once Messages has it; the author's comments leave the thread under it.
+    /// Unblock once Messages has it; the author's comments leave the thread under it. A block that
+    /// did not go through says so on the card, where the person is looking.
     func blockFromCard(_ shown: SiteCommentPerson) {
-        block(shown.comment)
+        let comment = shown.comment
+        guard let handle = comment.handle else { return }
+        Task {
+            guard await onBlock(comment) else {
+                shown.card.say(String(localized: "Couldn't block @\(handle)."))
+                return
+            }
+            guard !isClosed else { return }
+            hideAuthor(of: comment)
+        }
     }
 
     /// The card has gone (Done, a swipe, Report…): a report it asked for opens now.

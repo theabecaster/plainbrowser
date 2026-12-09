@@ -14308,7 +14308,8 @@ Comments and it opens Messages or Passport appropriately to request them as a fr
   the phone. So a tap tells the server nothing, and the card is there at once (no "Checking…").
   Only the card's button reaches the server, with the same calls Add Friends makes for a typed
   username: a lookup by username (60 an hour) right before Add, then the ordinary request (one
-  hidden message, 20 new people a day, one quiet notification per person). The lookup must find
+  hidden message, 20 new people a day in an account's first week and 50 after, one quiet
+  notification per person). The lookup must find
   the commenter's own account: a username that changed hands since the thread loaded is refused
   ("No account found for @ana."), never added. An account gone since the thread loaded reads the
   same line, calm, with no button and no Share My Link.

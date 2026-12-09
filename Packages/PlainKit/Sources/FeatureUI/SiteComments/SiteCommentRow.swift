@@ -128,11 +128,11 @@ struct SiteCommentRow: View {
         let label = Text("@\(comment.handle ?? "")").font(.footnote.weight(.semibold)).foregroundStyle(Style.ink).lineLimit(1)
         if tap == .none {
             label
-                .frame(minHeight: typeSize.isAccessibilitySize ? nil : Metrics.tapTarget, alignment: .bottomLeading)
+                .frame(minHeight: Metrics.tapTarget, alignment: .bottomLeading)
                 .accessibilityLabel(SiteCommentsWording.commenter(comment.handle ?? ""))
         } else {
             Button { model.openAuthor(comment) } label: { label }
-                .buttonStyle(SiteCommentAuthorStyle(isCompact: !typeSize.isAccessibilitySize))
+                .buttonStyle(SiteCommentAuthorStyle())
                 .accessibilityLabel(SiteCommentsWording.commenter(comment.handle ?? ""))
                 .accessibilityHint(SiteCommentsWording.openHint)
                 .accessibilityIdentifier("siteComment.author")
@@ -278,12 +278,9 @@ struct SiteCommentRow: View {
 /// text keeps its place right under the username. Dimmed while pressed, as the row's other
 /// controls are.
 struct SiteCommentAuthorStyle: ButtonStyle {
-    /// Off at the accessibility sizes, where the words are taller than the target.
-    var isCompact = true
-
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .frame(minWidth: Metrics.tapTarget, minHeight: isCompact ? Metrics.tapTarget : nil, alignment: .bottomLeading)
+            .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget, alignment: .bottomLeading)
             .contentShape(Rectangle())
             .opacity(configuration.isPressed ? 0.35 : 1)
             .animation(Motion.quick, value: configuration.isPressed)

@@ -62,6 +62,17 @@ import Testing
         #expect(service.calls.count == 2)
     }
 
+    /// Accepted while the card is open: Friends' Message, no longer "Requested".
+    @Test func anAcceptWhileOpenDropsRequested() async {
+        let service = service()
+        let card = card("jules", 31, on: service)
+        _ = await card.act(n: nil)
+        #expect(card.subtitle == "Requested")
+        service.simulateAccepted("conversation-jules")
+        #expect(card.subtitle == nil)
+        #expect(card.action == .message)
+    }
+
     @Test func requestedShowsRequestedAndNeverSendsAgain() async {
         let service = service()
         let card = card("mira", 32, on: service)

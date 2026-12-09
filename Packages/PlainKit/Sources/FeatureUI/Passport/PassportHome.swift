@@ -548,7 +548,9 @@ public final class PassportFoundModel: Identifiable {
 
     /// The account asked this person and they have not answered.
     private var isRequested: Bool {
-        requestedConversation != nil || ourRequest != nil
+        // Accepted while the card is open: friends now, no longer "Requested".
+        if commenter != nil, current?.state == .contact { return false }
+        return requestedConversation != nil || ourRequest != nil
     }
 
     /// This account's request to them, waiting for their answer.
@@ -755,7 +757,8 @@ public final class PassportFoundModel: Identifiable {
     /// The card's button for a commenter. Every step is the one Add Friends takes for a typed
     /// username: a lookup by username right before Add (it counts against the server's 60 an
     /// hour), the account it finds must be the commenter's, and the request is the ordinary one
-    /// (the server's 20 new people a day, one message until they answer). Nothing about the
+    /// (the server's new-people limit: 20 a day in an account's first week, 50 after; one message
+    /// until they answer). Nothing about the
     /// comment or the site goes with it.
     private func actOnCommenter(_ check: PassportCheck, action: Action) async -> String? {
         let interval = Signposts.signposter.beginInterval(Signposts.commentsPersonAction, "\(Self.signpostName(action), privacy: .public)")
@@ -809,6 +812,12 @@ public final class PassportFoundModel: Identifiable {
             Haptic.failed.play()
             return nil
         }
+    }
+
+    /// A line the card's host says on it (a block that did not go through).
+    func say(_ line: String) {
+        actionLine = line
+        Haptic.failed.play()
     }
 
     /// The lookup Add needs (the engine acts only on a current check). It must find the

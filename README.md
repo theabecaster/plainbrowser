@@ -10,8 +10,9 @@ its controls small and quiet, so the page gets the screen.
 - **Search or type an address** in one address bar, with suggestions as you type.
 - **Tabs** as cards in a tab switcher, or as a strip or sidebar on wide screens. Swipe the address
   bar to move between tabs.
-- **Private browsing** that leaves no history behind. Private tabs lock when you leave Plain
-  (Face ID, Touch ID or your passcode opens them), and no cookies or site data from them are ever written down.
+- **Private browsing** that leaves no history behind. Private tabs lock when you leave Plain,
+  unless one is playing audio or video, and open again with Face ID, Touch ID or your passcode.
+  No cookies or site data from them are ever written down.
 - **Split view** on iPhone Duo and iPad: two pages side by side.
 - **Ad, tracker and cookie-banner blocking** on every site, with a switch for each site.
 - **Page Appearance:** show every website dark (or light), even sites made in only one style.

@@ -232,7 +232,7 @@ move.
 | Probing limit | Flow test: 10 refusals, then 429 for a clean post too; a refused post's counter survives its rolled-back transaction; clean posts never count; a retry of a stored comment still succeeds past the limit; concurrent refusals; the next day |
 | The test friends lose a dependency | Public `tools/plain-friends`: `go vet ./... && go test ./...` after P1 and after P2; the hook test; `TestE2E` against `with-local-server.sh` |
 | The review bot stops building or misbehaves | `plain-ops/scripts/test.sh` (section 4, "Private tests") |
-| Documents or scripts point at moved things | After P2, `git grep -nE 'review-account|review-bot-status|-review\b|review mode|plain-review-|Keeping Plain Team up|The review accounts'` over `scripts/`, `docs/`, `.github/`, `server/`, `tools/` shows only `docs/decisions.md` history, the server's own review sign-in, and this file. Separately, a search for the moved facts ("no moderator", the bot's host). `.github/`, `scripts/testflight.sh`, the release scripts and `build/lane-rules.md` have no reference today |
+| Documents or scripts point at moved things | After P2, `git grep -nE 'review-account|review-bot-status|[ '"]--?review\b|review mode|plain-review-|Keeping Plain Team up|The review accounts'` over `scripts/`, `docs/`, `.github/`, `server/`, `tools/` shows only `docs/decisions.md` history, the server's own review sign-in, and this file. Separately, a search for the moved facts ("no moderator", the bot's host). `.github/`, `scripts/testflight.sh`, the release scripts and `build/lane-rules.md` have no reference today |
 | CI | The server job (`go vet`, `server/scripts/test.sh`) passes with no variable set |
 
 ## 6. Privacy policy and terms

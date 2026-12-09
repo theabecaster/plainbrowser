@@ -13554,8 +13554,9 @@ Plain runs) and `ShareSheetTests`.
   context menu (Copy Link, Share, Close Tab) whose words grow with the text size. With the viewer
   on the card's ×, a 2.5 s hold showed neither the viewer nor the menu, and lifting closed the
   tab (captured, `card-close-before-decision/`). The tab's menu wins; `LargeContentViewerTests`
-  checks it still opens from the ×. The strip's × also follows the text size (caption2), which
-  the viewer is not for.
+  checks it still opens from the ×. Known weak spot (Codex design round): at the largest sizes
+  Close Tab sits below Copy Link and Share and the menu scrolls to it. The strip's × also follows
+  the text size (caption2), which the viewer is not for.
 - **Not given the viewer:** the address text (it grows to the pill's cap and a hold on the pill
   is the page sheet's), the gallery's profile button (its name is text that grows with the
   gallery bar, and a tap opens its menu of profiles).

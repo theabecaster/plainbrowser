@@ -10,8 +10,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   Tab, More, the sidebar toggle, Reload or Stop, Page Appearance, Site Comments, Copy Link,
   Dictate, Browse) and the side pane's close and expand shows it large with its name. Lifting on
   it acts as a tap; sliding off cancels. Back, Forward, Tabs, New Tab and Reload still open their
-  menus if the hold goes on. A card's close button keeps opening the card's menu, which names
-  Close Tab large. docs/decisions.md, "Large Content Viewer".
+  menus if the hold goes on. A card's close button keeps opening the card's menu, which has
+  Close Tab. docs/decisions.md, "Large Content Viewer".
 - **Add to Home Screen (2026-12-09):** built on branch `shell-fixes`, for the next TestFlight once
   merged. From the feature gap audit, row 3: the share sheet of a page offers it, as in Safari and
   Chrome, with the page's title and the site's icon. iOS opens the icon as a web app of its own

@@ -4,6 +4,8 @@ import XCTest
 /// (docs/decisions.md, "Large Content Viewer"). A hold shows the glyph and its name large; lifting
 /// on the glyph acts as a tap, as on iOS's own bars. On Back, Tabs and Reload the hold still opens
 /// their menus, and nothing acts by mistake. The unit tests check every glyph's title and image.
+/// XCUITest cannot read the screen during a hold, so the viewer itself is not asserted here: the
+/// proof run captures it from outside (docs/decisions.md, "Large Content Viewer").
 @MainActor
 final class LargeContentViewerTests: XCTestCase {
     private var server: TestServer!

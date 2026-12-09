@@ -392,7 +392,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
   Viewer), as a tab bar's items do. Lifting on the glyph acts as a tap; sliding off cancels. A
   glyph with a long-press menu (Back, Forward, Tabs, New Tab, Reload) shows the viewer first and
   opens its menu if the hold goes on. A card's or the strip's close button has no viewer: a hold
-  there is the tab's, whose menu names Close Tab at the text size (docs/decisions.md, "Large
+  there is the tab's, whose menu has Close Tab at the text size (docs/decisions.md, "Large
   Content Viewer").
 - Corner radii of 6–10 pt for controls and chips. Grouped paper rows in sheets are exempt: they keep the system's inset-grouped radius (about 26 pt), the iOS look (lead's call, 2026-11-27). Liquid Glass only on floating controls, built with one shared helper.
 - **Messages wears the sheets' look** (`MessagesDesign`): a screen's title, a conversation's name included, in New York at the headline size; avatars a New York initial on the person's wash, the same wash in Messages and the Passport; one main button (Lagoon a step deeper, headline, capsule) for the one action of a screen, with Apple's own control for Continue with Apple; the search field the sheets' flat capsule; destructive rows in red.

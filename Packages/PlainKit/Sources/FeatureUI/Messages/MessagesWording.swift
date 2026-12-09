@@ -21,8 +21,8 @@ nonisolated enum MessagesWording {
     static func setupTitle(_ setup: ChatSetup) -> String {
         switch setup {
         case .publishing: String(localized: "Setting up Messages")
-        case .waitingForKey: String(localized: "Getting your messages ready")
-        case .keyMissing: String(localized: "Your messages haven't come from your other device")
+        case .waitingForKey: String(localized: "Setting up Messages")
+        case .keyMissing: String(localized: "Looking for your messages")
         case .tooManyDevices: String(localized: "Messages is on too many devices")
         }
     }
@@ -30,16 +30,26 @@ nonisolated enum MessagesWording {
     static func setupDetail(_ setup: ChatSetup) -> String {
         switch setup {
         case .publishing: String(localized: "This takes a moment.")
-        case .waitingForKey:
-            String(localized: "Your key is on its way from your other device through iCloud. This can take a few minutes.")
-        case .keyMissing: String(localized: "They come through iCloud Keychain. Check that it's on in Settings on both devices, then check again.")
+        case .waitingForKey: String(localized: "This takes a moment.")
+        case .keyMissing: String(localized: "They arrive on their own from a device that shares your iCloud Keychain.")
         case .tooManyDevices: String(localized: "Sign out of Messages on a device you don't use, then try again.")
         }
     }
 
-    /// The list's way to the setup choices (Check Again, Set Up on This iPhone, Try Again).
+    /// The list's way to the Passport's setup rows with too many devices (Try Again).
     static let setupOptions = String(localized: "Open Passport")
-    static let checkAgain = String(localized: "Check Again")
+    // Start Fresh (docs/research/new-device-keys.md §3.3): the one action of a phone without the
+    // account key, the same words wherever it is offered, and one honest line before it runs.
+    static let startFresh = String(localized: "Start Fresh")
+    static func startFreshTitle(isPad: Bool) -> String {
+        isPad ? String(localized: "Start fresh on this iPad?") : String(localized: "Start fresh on this iPhone?")
+    }
+    static func startFreshWarning(isPad: Bool) -> String {
+        isPad
+            ? String(localized: "This iPad won't get your earlier messages. Your other devices are signed out of Messages. Friends see that your key changed.")
+            : String(localized: "This iPhone won't get your earlier messages. Your other devices are signed out of Messages. Friends see that your key changed.")
+    }
+    static let startFreshFailed = String(localized: "Couldn't set up Messages. Try again.")
     static let tryAgain = String(localized: "Try Again")
     static let addFriend = String(localized: "Add Friends")
     static let passport = String(localized: "Passport")

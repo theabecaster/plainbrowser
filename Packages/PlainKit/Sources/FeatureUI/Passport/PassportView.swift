@@ -165,7 +165,6 @@ struct PassportHomeView: View {
     @State private var tilt = PassportTilt()
     @State private var confirmsSignOut = false
     @State private var confirmsDelete = false
-    @State private var confirmsSetUp = false
     @State private var cardWidth: CGFloat = 354
     /// The last account on the card, for the moment the screen leaves after a sign-out.
     @State private var leavingAccount: MessagesAccount?
@@ -177,6 +176,19 @@ struct PassportHomeView: View {
 
     var body: some View {
         List {
+            // A phone without the account key (docs/research/new-device-keys.md §3): what is
+            // happening and the one action, first on the screen, above the card, so it is never
+            // under the fold or mistaken for one more row.
+            if let setup = home.setup {
+                Section {
+                    setupRows(setup)
+                } footer: {
+                    if let line = home.setUpLine { Text(line).foregroundStyle(Style.inkSecondary) }
+                }
+                .paperRows()
+                .animation(reduceMotion ? IntroMotion.crossfade : Motion.reflow, value: setup)
+            }
+
             Section {
                 VStack(spacing: Spacing.m) {
                     // Signed out, the account goes before the screen does: the card it had stays
@@ -198,18 +210,6 @@ struct PassportHomeView: View {
                 .listRowInsets(EdgeInsets(top: Spacing.s, leading: 0, bottom: Spacing.s, trailing: 0))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
-            }
-
-            // A phone without the account key (review B3): the wait, then the choice, in words a
-            // first-time user follows. Never a silent "setting up".
-            if let setup = home.setup {
-                Section {
-                    setupRows(setup)
-                } footer: {
-                    if let line = home.setUpLine { Text(line).foregroundStyle(Style.inkSecondary) }
-                }
-                .paperRows()
-                .animation(reduceMotion ? IntroMotion.crossfade : Motion.reflow, value: setup)
             }
 
             // The card's text is a fixed object's; at the accessibility sizes these rows say it
@@ -381,12 +381,12 @@ struct PassportHomeView: View {
         return name.isEmpty ? ((home.account ?? leavingAccount)?.handle ?? "") : name
     }
 
-    private var deviceName: String {
-        UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
-    }
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    private var deviceName: String { isPad ? "iPad" : "iPhone" }
 
-    /// The setup rows (review B3, N4): what is happening in words a first-time person follows,
-    /// then the choice when the key did not come, or Try Again with too many devices.
+    /// The setup rows (docs/research/new-device-keys.md §3): what is happening in words a
+    /// first-time person follows; Start Fresh, the one filled button, when the key is not here;
+    /// or Try Again with too many devices.
     @ViewBuilder private func setupRows(_ setup: ChatSetup) -> some View {
         PassportSetupStatus(setup: setup)
             .accessibilityIdentifier(Self.setupIdentifier(setup))
@@ -394,23 +394,27 @@ struct PassportHomeView: View {
         case .publishing, .waitingForKey:
             EmptyView()
         case .keyMissing:
-            Button { home.keepWaiting() } label: { row(MessagesWording.checkAgain, "arrow.clockwise") }
-                .accessibilityIdentifier("passportSetupWait")
-                .disabled(home.isSettingUpAgain)
-            Button { confirmsSetUp = true } label: {
-                HStack {
-                    row("Set Up on This \(deviceName)", "key")
-                    Spacer()
-                    if home.isSettingUpAgain { ProgressView() }
-                }
+            Button { home.asksStartFresh = true } label: {
+                PassportButtonLabel(title: MessagesWording.startFresh, isBusy: home.isSettingUpAgain)
             }
-            .accessibilityIdentifier("passportSetupAgain")
+            .passportMainButton()
+            .accessibilityIdentifier("passportStartFresh")
             .disabled(home.isSettingUpAgain)
-            .confirmationDialog("Set up Messages on this \(deviceName)?", isPresented: $confirmsSetUp, titleVisibility: .visible) {
-                Button("Set Up on This \(deviceName)", role: .destructive) { Task { await home.setUpAgain() } }
+            .listRowSeparator(.hidden)
+            .task(id: home.wantsStartFresh) {
+                guard home.wantsStartFresh else { return }
+                // The sheet's own arrival first.
+                try? await Task.sleep(for: .seconds(FixedChoices.passportStartFreshAskDelay))
+                guard !Task.isCancelled else { return }
+                home.showStartFreshIfWanted()
+            }
+            .confirmationDialog(
+                MessagesWording.startFreshTitle(isPad: isPad), isPresented: Bindable(home).asksStartFresh, titleVisibility: .visible
+            ) {
+                Button(MessagesWording.startFresh, role: .destructive) { Task { await home.setUpAgain() } }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Your other device will be signed out of Messages. Friends will see a notice that your Messages key changed.")
+                Text(MessagesWording.startFreshWarning(isPad: isPad))
             }
         case .tooManyDevices:
             Button { home.keepWaiting() } label: { row(MessagesWording.tryAgain, "arrow.clockwise") }

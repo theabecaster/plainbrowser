@@ -27,6 +27,8 @@ public enum MessagesEntry {
     /// (`messages-placement.md` §6). The Passport's lane sets this; while it is nil Messages opens
     /// on its own empty state.
     public static var showPassport: ((UIViewController) -> Void)?
+    /// Start Fresh from the Messages list: the Passport, with its confirmation up.
+    public static var startFresh: ((UIViewController) -> Void)?
     /// Add Friends (the Passport's flow): the list's header, the empty list, New Message, Add People.
     public static var addFriend: ((UIViewController) -> Void)?
     /// Add Friends with a username found: New Message's "Add @ben".
@@ -223,6 +225,12 @@ extension BrowserViewController {
             controller.onShowPassport = { [weak controller] in
                 guard let controller else { return }
                 MessagesEntry.showPassport?(controller)
+            }
+        }
+        if MessagesEntry.startFresh != nil {
+            controller.onStartFresh = { [weak controller] in
+                guard let controller else { return }
+                MessagesEntry.startFresh?(controller)
             }
         }
         #if DEBUG
@@ -895,6 +903,7 @@ extension BrowserViewController {
         if !PassportHost.shared.isInstalled { installPassport(messages: service) }
         let passport: (UIViewController) -> Void = { _ in _ = PassportHost.shared.present() }
         if MessagesEntry.showPassport == nil { MessagesEntry.showPassport = passport }
+        if MessagesEntry.startFresh == nil { MessagesEntry.startFresh = { _ in PassportHost.shared.present()?.home.askStartFresh() } }
         // Each row opens the screen it names, not the Passport's home (review M27).
         if MessagesEntry.addFriend == nil { MessagesEntry.addFriend = { _ in _ = PassportHost.shared.present(route: .addFriends) } }
         if MessagesEntry.find == nil { MessagesEntry.find = { _, handle in _ = PassportHost.shared.present(route: .find(handle)) } }

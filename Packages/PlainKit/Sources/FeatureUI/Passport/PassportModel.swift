@@ -253,7 +253,7 @@ public protocol PassportService: AnyObject, Observable {
     /// Setting up this device (review B3): where it stands, and the person's choice when the
     /// account key did not arrive.
     var setupStep: MessagesSetupStep { get }
-    /// Set Up on This iPhone: a new account key. Throws `.reauthRequired` like Delete Account.
+    /// Start Fresh: a new account key. Throws `.reauthRequired` like Delete Account.
     func replaceAccountKey() async throws
     /// Keep Waiting.
     func retrySetup()
@@ -300,7 +300,7 @@ public final class PassportFixtureService: PassportService {
         /// The profile an existing account's sign-in restores; `needsName` when it has none
         /// this device can read.
         public var restoredProfile = MessagesProfile()
-        /// Set Up on This iPhone asks for a fresh sign-in first.
+        /// Start Fresh asks for a fresh sign-in first.
         public var setUpNeedsReauth = false
         public init() {}
     }

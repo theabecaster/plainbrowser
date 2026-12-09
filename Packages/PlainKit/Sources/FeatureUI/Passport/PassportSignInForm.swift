@@ -114,6 +114,8 @@ struct PassportSignInForm: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var width: CGFloat = 0
     @State private var confirmsNewAccount = false
+    @State private var confirmsStartFresh = false
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
     @State private var fit = PassportFormFit()
     /// Room under the form so the open field can sit at the top of the room (`keepInView`).
     @State private var slack: CGFloat = 0
@@ -175,9 +177,38 @@ struct PassportSignInForm: View {
                             .padding(.bottom, Spacing.s)
                             .transition(arrival)
                             .accessibilityIdentifier("introMessagesSetup")
-                        if !setup.waits {
+                        if setup == .keyMissing {
+                            // The same action as everywhere (docs/research/new-device-keys.md
+                            // §3.2); Continue stays the step's main button.
+                            Button { confirmsStartFresh = true } label: {
+                                HStack(spacing: Spacing.s) {
+                                    if flow.isStartingFresh { ProgressView().controlSize(.small) }
+                                    Text(MessagesWording.startFresh)
+                                }
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(Style.accent)
+                                .frame(maxWidth: .infinity, minHeight: MessagesButtons.height)
+                                .contentShape(.rect)
+                            }
+                            .disabled(flow.isStartingFresh)
+                            .accessibilityIdentifier("introMessagesStartFresh")
+                            .transition(arrival)
+                            .confirmationDialog(MessagesWording.startFreshTitle(isPad: isPad), isPresented: $confirmsStartFresh, titleVisibility: .visible) {
+                                Button(MessagesWording.startFresh, role: .destructive) { Task { await flow.startFresh() } }
+                                Button("Cancel", role: .cancel) {}
+                            } message: {
+                                Text(MessagesWording.startFreshWarning(isPad: isPad))
+                            }
+                            if flow.startFreshFailed {
+                                Text(MessagesWording.startFreshFailed)
+                                    .font(.footnote)
+                                    .foregroundStyle(Style.inkSecondary)
+                                    .multilineTextAlignment(.center)
+                                    .accessibilityIdentifier("introMessagesStartFreshFailed")
+                            }
+                        } else if !setup.waits {
                             Button { flow.checkSetupAgain() } label: {
-                                Text(setup == .keyMissing ? MessagesWording.checkAgain : MessagesWording.tryAgain)
+                                Text(MessagesWording.tryAgain)
                                     .font(.body.weight(.semibold))
                                     .foregroundStyle(Style.accent)
                                     .frame(maxWidth: .infinity, minHeight: MessagesButtons.height)

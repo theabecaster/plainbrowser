@@ -26,19 +26,62 @@ struct PassportSetupTests {
         #expect(home.setup == nil)
     }
 
-    /// The intro's step says where setup stands, and Check Again asks the engine to wait again.
-    @Test func theIntroSaysSetupAndChecksAgain() throws {
+    /// The intro's step says where setup stands, and Start Fresh there replaces the key
+    /// (docs/research/new-device-keys.md §3.2).
+    @Test func theIntroSaysSetupAndStartsFresh() async throws {
         let service = PassportFixtureService.signedIn()
         let account = try #require(service.account.account)
         service.show(.settingUp(account), setup: .keyMissing)
         let flow = flow(service)
         #expect(flow.stage == .home)
         #expect(flow.setup == .keyMissing)
-        flow.checkSetupAgain()
-        #expect(service.calls.contains("retrySetup"))
-        #expect(flow.setup == .waitingForKey)
-        service.show(.ready(account))
+        await flow.startFresh()
+        #expect(service.calls.contains("replaceAccountKey"))
+        #expect(!flow.startFreshFailed && !flow.isStartingFresh)
         #expect(flow.setup == nil)
+    }
+
+    /// Start Fresh in the intro behind a stale sign-in: the line says to try again; the choice
+    /// stays.
+    @Test func theIntrosStartFreshSaysWhenItFailed() async throws {
+        let service = PassportFixtureService.signedIn()
+        let account = try #require(service.account.account)
+        service.show(.settingUp(account), setup: .keyMissing)
+        service.script.setUpNeedsReauth = true
+        let flow = flow(service)
+        await flow.startFresh()
+        #expect(flow.startFreshFailed)
+        #expect(flow.setup == .keyMissing)
+    }
+
+    /// Start Fresh from outside the Passport (the Messages list, Site Comments) puts the
+    /// confirmation up; nothing is replaced before it is answered.
+    @Test func askingToStartFreshOnlyAsks() throws {
+        let service = PassportFixtureService.signedIn()
+        let account = try #require(service.account.account)
+        service.show(.settingUp(account), setup: .keyMissing)
+        let home = PassportHomeModel(service: service, authorizer: authorizer, environment: .dev, isOnline: { true })
+        #expect(!home.asksStartFresh)
+        home.askStartFresh()
+        #expect(home.wantsStartFresh && !home.asksStartFresh, "the confirmation waits for the sheet")
+        home.showStartFreshIfWanted()
+        #expect(home.asksStartFresh && !home.wantsStartFresh)
+        #expect(!service.calls.contains("replaceAccountKey"))
+        // The key came meanwhile: nothing left to ask.
+        home.asksStartFresh = false
+        home.askStartFresh()
+        service.show(.ready(account))
+        home.showStartFreshIfWanted()
+        #expect(!home.asksStartFresh)
+    }
+
+    /// The ask is busy, not broken: it turns a spinner, has its words, and is no wait.
+    @Test func theAskLooksAlive() {
+        #expect(ChatSetup.keyMissing.isBusy && !ChatSetup.keyMissing.waits)
+        #expect(ChatSetup.publishing.isBusy && ChatSetup.waitingForKey.isBusy)
+        #expect(!ChatSetup.tooManyDevices.isBusy)
+        #expect(MessagesWording.startFreshWarning(isPad: false).contains("iPhone"))
+        #expect(MessagesWording.startFreshWarning(isPad: true).contains("iPad"))
     }
 
     /// "Update Plain to use Messages." comes with its button.

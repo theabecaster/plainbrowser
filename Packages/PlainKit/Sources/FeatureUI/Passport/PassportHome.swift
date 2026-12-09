@@ -41,7 +41,7 @@ public final class PassportHomeModel {
     public var asksForEmailCode = false
     public private(set) var emailCodePurpose = CodePurpose.delete
     public var emailCodeText = ""
-    /// Set Up on This iPhone is running (review B3).
+    /// Start Fresh is running (review B3).
     public private(set) var isSettingUpAgain = false
     public private(set) var setUpFailure: PassportFailure?
     public private(set) var leaveFailure: PassportFailure?
@@ -312,14 +312,37 @@ public final class PassportHomeModel {
         return ChatSetup(service.setupStep)
     }
 
-    /// Keep Waiting: another bounded wait for the key from iCloud Keychain.
+    /// Start Fresh was tapped (here, on the Messages list, in Site Comments): the confirmation
+    /// is up. One flag, so every way in ends at the same question
+    /// (docs/research/new-device-keys.md §3.2).
+    public var asksStartFresh = false
+    /// Start Fresh was tapped outside the Passport and the Passport is opening: the confirmation
+    /// goes up once the sheet has settled (a dialog asked for during the sheet's own
+    /// presentation is dropped by the system).
+    public private(set) var wantsStartFresh = false
+
+    /// Start Fresh from outside the Passport: the Passport opens with the confirmation up.
+    public func askStartFresh() {
+        Signposts.signposter.emitEvent(Signposts.passportSetUp, "askStartFresh")
+        wantsStartFresh = true
+    }
+
+    /// The Passport's home is on screen and settled: the confirmation that was asked for, if
+    /// the choice is still there to make.
+    public func showStartFreshIfWanted() {
+        guard wantsStartFresh else { return }
+        wantsStartFresh = false
+        if setupStep == .keyMissing, !isSettingUpAgain { asksStartFresh = true }
+    }
+
+    /// Try Again (too many devices): setup runs once more.
     public func keepWaiting() {
         Signposts.signposter.emitEvent(Signposts.passportSetUp, "keepWaiting")
         setUpFailure = nil
         service.retrySetup()
     }
 
-    /// Set Up on This iPhone, confirmed: a new account key, behind a fresh sign-in when the one
+    /// Start Fresh, confirmed: a new account key, behind a fresh sign-in when the one
     /// that brought the person here is older than 5 minutes.
     public func setUpAgain() async {
         guard !isSettingUpAgain else { return }
@@ -349,7 +372,7 @@ public final class PassportHomeModel {
         switch setUpFailure {
         case nil: nil
         case .offline?, .unreachable?, .rateLimited?, .tooManyDevices?: setUpFailure?.line
-        default: "Couldn't set up Messages. Try again."
+        default: MessagesWording.startFreshFailed
         }
     }
 

@@ -377,7 +377,27 @@ public final class PassportFlow {
         return ChatSetup(service.setupStep)
     }
 
-    /// Check Again (the key did not come) or Try Again (too many devices): another bounded wait.
+    /// Start Fresh is running, and whether its last run failed (the intro's Messages step).
+    public private(set) var isStartingFresh = false
+    public private(set) var startFreshFailed = false
+
+    /// Start Fresh, confirmed, from the intro's Messages step: a new account key. The sign-in
+    /// that led here is its fresh proof; when it is not (the step sat open), the line says to
+    /// try again and the Passport's own Start Fresh asks for the code.
+    public func startFresh() async {
+        guard !isStartingFresh else { return }
+        isStartingFresh = true
+        startFreshFailed = false
+        let interval = Signposts.signposter.beginInterval(Signposts.passportSetUp, "startFresh")
+        do { try await service.replaceAccountKey() } catch {
+            startFreshFailed = true
+            Haptic.failed.play()
+        }
+        Signposts.signposter.endInterval(Signposts.passportSetUp, interval)
+        isStartingFresh = false
+    }
+
+    /// Try Again (too many devices): setup runs once more.
     public func checkSetupAgain() {
         Signposts.signposter.emitEvent(Signposts.passportSetUp, "keepWaiting")
         service.retrySetup()

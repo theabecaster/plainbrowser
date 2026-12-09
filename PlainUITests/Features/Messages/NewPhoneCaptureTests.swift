@@ -48,11 +48,14 @@ final class NewPhoneCaptureTests: XCTestCase {
     /// The Messages list on a new phone: the wait with nothing yet, then the choice over what
     /// was restored.
     func testCapture3List() throws {
-        for scenario in ["setup-waiting", "setup-missing"] {
+        for scenario in ["setup-waiting", "setup-missing", "setup-fresh"] {
             let app = launch(scenario: scenario, open: "list")
             XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
             pause(2)
             shot("np-list-\(scenario)")
+            if scenario == "setup-fresh" {
+                XCTAssertTrue(app.buttons["messages.setup.startFresh"].firstMatch.exists, "the ask has its one action on the list")
+            }
             app.terminate()
         }
     }
@@ -118,8 +121,8 @@ final class NewPhoneCaptureTests: XCTestCase {
         XCTAssertTrue(field.waitFor(timeout: 20))
         field.typeText(server.address("/long") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 30))
-        let line = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'still setting up'")).firstMatch
-        XCTAssertTrue(line.waitFor(timeout: 15), "the composer says the phone is setting up")
+        let finish = app.buttons["siteComments.finishSetup"].firstMatch
+        XCTAssertTrue(finish.waitFor(timeout: 15), "the composer offers the way to finish setting up")
         pause(1.5)
         shot("np-comments-setting-up")
         app.terminate()

@@ -126,15 +126,18 @@ final class CountdownTests: XCTestCase {
         XCTAssertTrue(open("Game night", in: app), "Game night opens")
         let capsule = app.descendants(matching: .any)["chat.countdown.answer.late"].firstMatch
         XCTAssertTrue(capsule.waitFor(timeout: 10))
+        pause(1)
+        shot("countdown-fold-00")
         capsule.tap()
         let start = Date()
-        var index = 0
+        var index = 1
         while Date().timeIntervalSince(start) < 3 {
             shot(String(format: "countdown-fold-%02d", index))
             index += 1
         }
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(open("Leo Park", in: app), "Leo's chat opens")
+        app.terminate()
+        let again = launch(["-PlainAnimationSpeed", "0.25"])
+        XCTAssertTrue(open("Leo Park", in: again), "Leo's chat opens")
         let flipStart = Date()
         index = 0
         while Date().timeIntervalSince(flipStart) < 25 {

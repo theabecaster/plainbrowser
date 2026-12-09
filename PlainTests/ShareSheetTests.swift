@@ -392,7 +392,7 @@ final class ShareSheetTests: XCTestCase {
         // Said in place, on the button that did it; the card keeps its size.
         XCTAssertEqual(sheet.readLaterButton.configuration?.title, "Added to Reading List")
         XCTAssertTrue(sheet.readLaterButton.accessibilityTraits.contains(.selected))
-        XCTAssertFalse(sheet.favoriteButton.isEnabled)
+        XCTAssertTrue(sheet.favoriteButton.isHidden, "the line takes the foot's width")
         XCTAssertTrue(sheet.status.isHidden && !sheet.grid.isHidden && !sheet.cancelButton.isEnabled)
         try await Task.sleep(for: .milliseconds(350))
         window?.layoutIfNeeded()
@@ -760,15 +760,57 @@ final class ShareSheetTests: XCTestCase {
         sheet.pick(0)
         sheet.send()
         try await Task.sleep(for: .milliseconds(200))
-        sheet.dim.sendActions(for: .primaryActionTriggered)
+        sheet.dim.sendActions(for: .touchUpInside)
         XCTAssertNil(closed, "a send on its way is never dropped by a tap outside")
         source.release()
         await sheet.sendTask?.value
         let (other, _) = try await self.sheet(.ready(Self.targets))
         var otherClosed: Bool?
         other.close = { otherClosed = $0 }
-        other.dim.sendActions(for: .primaryActionTriggered)
+        other.dim.sendActions(for: .touchUpInside)
         XCTAssertEqual(otherClosed, false)
+    }
+
+    /// Cancel twice (VoiceOver's escape, a tap outside while the card goes down) ends the
+    /// extension once, after the card has gone; a send's kept records are dropped once.
+    func testTheCardClosesOnce() async throws {
+        let (sheet, source) = try await sheet(.ready(Self.targets))
+        var closes: [Bool] = []
+        sheet.close = { closes.append($0) }
+        source.failing = ["Ana Morales": .offline]
+        sheet.pick(0)
+        sheet.send()
+        await sheet.sendTask?.value
+        sheet.moves = true
+        XCTAssertTrue(sheet.accessibilityPerformEscape())
+        XCTAssertFalse(sheet.accessibilityPerformEscape(), "already closing")
+        sheet.dim.sendActions(for: .touchUpInside)
+        await sheet.sendTask?.value
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertEqual(closes, [false])
+        XCTAssertEqual(source.discarded, 1)
+    }
+
+    /// Try Again that goes: the plate comes back in Try Again's place with its check, with or
+    /// without a note; nothing still spins.
+    func testATryAgainThatGoesShowsTheCheckInPlace() async throws {
+        for typed in ["", "Saturday?"] {
+            let (sheet, source) = try await sheet(.ready(Self.targets))
+            source.failing = ["Ana Morales": .offline]
+            sheet.pick(0)
+            sheet.note.text = typed
+            sheet.send()
+            await sheet.sendTask?.value
+            XCTAssertFalse(sheet.retryButton.isHidden)
+            source.failing = [:]
+            sheet.retryButton.sendActions(for: .primaryActionTriggered)
+            await sheet.sendTask?.value
+            window?.layoutIfNeeded()
+            XCTAssertTrue(sheet.retryButton.isHidden && sheet.laterButton.isHidden, typed)
+            XCTAssertFalse(sheet.sendButton.isHidden || sheet.noteRow.isHidden, typed)
+            XCTAssertEqual(sheet.sendButton.configuration?.showsActivityIndicator, false, typed)
+            XCTAssertEqual(sheet.sendButton.configuration?.image, UIImage(systemName: ShareViewController.sentSymbol), typed)
+        }
     }
 
     /// The search field shows only past three rows of faces, and then stays while it has a query.

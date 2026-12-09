@@ -167,7 +167,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         dim.translatesAutoresizingMaskIntoConstraints = false
         dim.accessibilityIdentifier = "share.dim"
         dim.isAccessibilityElement = false
-        dim.addAction(UIAction { [weak self] _ in self?.dismiss(by: "outside") }, for: .primaryActionTriggered)
+        // A plain control sends only its touch events (`primaryActionTriggered` is a button's).
+        dim.addAction(UIAction { [weak self] _ in self?.dismiss(by: "outside") }, for: .touchUpInside)
         view.addSubview(dim)
         Paper.apply(to: card)
         card.layer.cornerRadius = ShareChoices.cardRadius
@@ -342,7 +343,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             button.configuration = chip
             button.accessibilityIdentifier = place == .readingList ? "share.readLater" : "share.favorite"
             button.addAction(UIAction { [weak self] _ in self?.save(to: place) }, for: .primaryActionTriggered)
-            let height = button.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget)
+            let height = button.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget).withPriority(.required - 1)
             height.isActive = true
             footRows.append(height)
             savesRow.addArrangedSubview(button)
@@ -404,7 +405,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         sendButton.addAction(UIAction { [weak self] _ in self?.send() }, for: .primaryActionTriggered)
         noteRow.addSubview(sendButton)
         let inset = (Metrics.tapTarget - ShareChoices.plate) / 2
-        noteHeight = noteRow.heightAnchor.constraint(equalToConstant: Metrics.tapTarget)
+        // Just under required: a hidden row is held at no height by its stack.
+        noteHeight = noteRow.heightAnchor.constraint(equalToConstant: Metrics.tapTarget).withPriority(.required - 1)
         plateSide = sendButton.widthAnchor.constraint(equalToConstant: ShareChoices.plate)
         NSLayoutConstraint.activate([
             note.topAnchor.constraint(equalTo: noteRow.topAnchor),
@@ -412,10 +414,10 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             note.leadingAnchor.constraint(equalTo: noteRow.leadingAnchor, constant: Spacing.l),
             note.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -Spacing.s),
             sendButton.trailingAnchor.constraint(equalTo: noteRow.trailingAnchor, constant: -inset),
-            sendButton.bottomAnchor.constraint(equalTo: noteRow.bottomAnchor, constant: -inset),
+            sendButton.bottomAnchor.constraint(equalTo: noteRow.bottomAnchor, constant: -inset).withPriority(.required - 1),
             sendButton.widthAnchor.constraint(equalTo: sendButton.heightAnchor),
             plateSide,
-            sendButton.topAnchor.constraint(greaterThanOrEqualTo: noteRow.topAnchor, constant: inset),
+            sendButton.topAnchor.constraint(greaterThanOrEqualTo: noteRow.topAnchor, constant: inset).withPriority(.required - 1),
             noteHeight,
         ])
         footRows.append(noteHeight)
@@ -430,7 +432,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
 
         var retry = UIButton.Configuration.filled()
         retry.cornerStyle = .capsule
-        retry.buttonSize = .large
+        retry.buttonSize = .medium
         retry.baseBackgroundColor = Palette.accentFill
         retry.baseForegroundColor = .white
         // The longest title, "Send Later from Plain", wraps at large text sizes; it is never cut.
@@ -615,7 +617,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     /// The card rises from the foot of the screen once its content is laid out, so it arrives
     /// at its own height. Under Reduce Motion it fades in where it rests.
     private func arrive() {
-        guard !arrived else { return }
+        guard !arrived, !closing else { return }
         arrived = true
         view.layoutIfNeeded()
         guard moves, view.window != nil else {
@@ -641,8 +643,11 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
 
     /// The card goes down (fades under Reduce Motion) with the dim, then the extension ends.
     private func leave(_ done: Bool) {
+        closing = true
         view.isUserInteractionEnabled = false
         view.endEditing(true)
+        guard !ended else { return }
+        ended = true
         guard moves, view.window != nil else { return close(done) }
         let gone = {
             self.dim.alpha = 0
@@ -674,7 +679,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             if pan.state == .ended, down > height * ShareChoices.dragCommit || velocity > ShareChoices.dragFlick {
                 dismiss(by: "swipe")
             } else {
-                UIView.animate(Motion.cardReturn) {
+                Motion.animate(Motion.cardReturn) {
                     self.card.transform = .identity
                     self.dim.alpha = 1
                 }
@@ -685,7 +690,12 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     }
 
     /// Nothing under way: Cancel, the dim and the swipe can close the card.
-    private var canDismiss: Bool { !sending && phase != .done }
+    private var canDismiss: Bool { !sending && !closing && phase != .done }
+    /// Cancel or an outcome has begun to close the card: nothing starts again, and nothing
+    /// brings the card back (a late load, a second Cancel).
+    private var closing = false
+    /// The extension's end (`close`) has been asked for: once only.
+    private var ended = false
 
     /// Cancel, a tap above the card, or a swipe down.
     private func dismiss(by how: String) {
@@ -857,6 +867,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     /// Cancel. After a send that did not go, what was kept for another try is dropped: Cancel
     /// never sends later.
     private func cancel() {
+        closing = true
         guard notSent != nil, let source else { return leave(false) }
         // The sheet closes only once the records are gone: the extension may be ended the moment
         // it closes, and a record still there would go to Plain.
@@ -954,7 +965,15 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     /// goes back to the app it came from. Nothing else on the card moves.
     private func sent() {
         phase = .done
+        // After Try Again the plate comes back in the field, in Try Again's place, for the check.
+        let retried = !retryButton.isHidden
         notSent = nil
+        if retried {
+            retryButton.isHidden = true
+            laterButton.isHidden = true
+            sendButton.isHidden = false
+            noteRow.isHidden = false
+        }
         notice.show(nil)
         cancelButton.isEnabled = false
         grid.allowsSelection = false
@@ -1046,8 +1065,9 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     }
 
     /// Kept: the button that did it says where the page went, in the accent, its symbol filled
-    /// with one bounce ("Added to Reading List", the app's own words); the other steps back. The
-    /// card stays its size and goes back to the app after `savedHoldMs`.
+    /// with one bounce ("Added to Reading List", the app's own words), and takes the foot's whole
+    /// width (the other goes), so the words fit on one line. The card stays its size and goes
+    /// back to the app after `savedHoldMs`.
     private func saved(_ place: ShareSave.Place) {
         phase = .done
         notice.show(nil)
@@ -1062,13 +1082,14 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         button.isUserInteractionEnabled = false
         button.accessibilityTraits.insert(.selected)
         other.isEnabled = false
-        if view.window != nil {
-            UIView.animate(Motion.orCrossfade(Motion.quick), changes: {
-                button.configuration = done
-                button.layoutIfNeeded()
-            })
-        } else {
+        let change = {
+            other.isHidden = true
             button.configuration = done
+        }
+        if view.window != nil {
+            UIView.transition(with: savesRow, duration: Motion.crossfadeDuration, options: [.transitionCrossDissolve], animations: change)
+        } else {
+            change()
         }
         if !UIAccessibility.isReduceMotionEnabled { button.imageView?.addSymbolEffect(.bounce, options: .nonRepeating) }
         Haptic.success.playOutcome(in: view)

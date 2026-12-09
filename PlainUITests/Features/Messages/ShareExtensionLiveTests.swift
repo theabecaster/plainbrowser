@@ -32,6 +32,7 @@ final class ShareExtensionLiveTests: XCTestCase {
         share.tap()
         let copy = app.cells.matching(NSPredicate(format: "label == 'Copy'")).firstMatch
         XCTAssertTrue(copy.waitFor(timeout: 8), "the share sheet is up")
+        pause(1.0)
         attachMainScreen("live-share-sheet")
 
         // The app row: Plain's own extension, by its display name ("Plain", "Plain Dev").
@@ -56,13 +57,12 @@ final class ShareExtensionLiveTests: XCTestCase {
         pause(1.0)
         attachMainScreen("live-card")
         let card = app.descendants(matching: .any)["share.card"].firstMatch
-        if card.exists {
-            let screen = app.windows.firstMatch.frame
-            let frame = card.frame
-            print("share live: card \(frame) on screen \(screen)")
-            XCTAssertEqual(frame.maxY, screen.maxY, accuracy: 2, "the card sits on the screen's foot")
-            XCTAssertLessThan(frame.height, screen.height * 0.75, "a short card: signed out, a link and its two saves")
-        }
+        XCTAssertTrue(card.exists, "the card is the extension's")
+        let screen = app.windows.firstMatch.frame
+        let frame = card.frame
+        print("share live: card \(frame) on screen \(screen)")
+        XCTAssertEqual(frame.maxY, screen.maxY, accuracy: 2, "the card sits on the screen's foot")
+        XCTAssertLessThan(frame.height, screen.height * 0.75, "a short card: signed out, a link and its two saves")
 
         // A tap above the card is Cancel: the extension goes, the share sheet or the page is back.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()

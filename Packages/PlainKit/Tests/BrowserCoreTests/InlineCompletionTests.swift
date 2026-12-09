@@ -169,6 +169,14 @@ import Testing
         #expect(InlineCompletion.make(typed: "find.example/", pages: [results], engines: [custom]) == nil)
     }
 
+    @Test func aQueryInTheHostIsNeverCompleted() throws {
+        let custom = try SearchEngine.custom(name: "Find", template: "https://%s.search.example/")
+        let results = try #require(custom.resultsURL(for: "secret"))
+        #expect(InlineCompletion.make(typed: "sec", pages: [results], engines: [custom]) == nil)
+        #expect(InlineCompletion.make(typed: "search.ex", pages: [URL(string: "https://search.example/")!], engines: [custom])?
+            .suffix == "ample")
+    }
+
     @Test func neverOpensAFragmentTheFieldDoesNotShow() {
         let completion = InlineCompletion.make(typed: "site.example/gu", pages: [URL(string: "https://site.example/guide#install")!])
         #expect(completion?.suffix == "ide")

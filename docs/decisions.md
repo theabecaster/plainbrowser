@@ -13435,8 +13435,9 @@ do; Return goes to github.com. No setting.
   and nothing is completed, rather than the field and the row disagreeing.
 - **Never a search, never private.** Never into a query string, never to a results page of the
   catalog's engines, the one in use or the user's own custom engine even while another is chosen
-  (`completionEngines`, `isResultsPage` by the template up to `%s`; a custom template the user
-  replaced is forgotten with it), never from
+  (`completionEngines`, `isResultsPage` by the template up to `%s`, or by its host's fixed
+  parts when the query sits in the host; a custom template the user replaced is forgotten with
+  it), never from
   the engine's suggestions (only page rows count), never for text with a space. A private field
   completes from history and favorites but never from its open tabs: a page seen only in a
   private tab is never completed (private tabs write no history).

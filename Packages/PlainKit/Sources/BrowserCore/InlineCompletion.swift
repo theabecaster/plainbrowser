@@ -124,6 +124,13 @@ public struct InlineCompletion: Hashable, Sendable {
         guard let template = URL(string: marked),
               let range = template.absoluteString.range(of: marker)
         else { return false }
+        // The query in the host (`https://%s.find.example/`): every host made from the
+        // template's fixed parts around it is a results page.
+        if let host = template.host?.lowercased(), host.contains(marker), let pageHost = url.host?.lowercased() {
+            let parts = host.components(separatedBy: marker)
+            let fixed = parts.reduce(0) { $0 + $1.count }
+            return pageHost.count > fixed && pageHost.hasPrefix(parts[0]) && pageHost.hasSuffix(parts[parts.count - 1])
+        }
         let head = String(template.absoluteString[..<range.lowerBound])
         let stem = bareAddress(head)
         let page = bareAddress(url.absoluteString)

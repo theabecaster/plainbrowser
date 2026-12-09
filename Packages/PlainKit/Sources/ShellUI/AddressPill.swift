@@ -2167,7 +2167,8 @@ private final class AddressField: UITextField, InlineCompletionField {
     private lazy var completionLabel: UILabel = {
         let label = UILabel()
         label.isAccessibilityElement = false
-        label.lineBreakMode = .byClipping
+        // Cut short with an ellipsis, never silently: an address cut off looks finished.
+        label.lineBreakMode = .byTruncatingTail
         label.isUserInteractionEnabled = false
         label.isHidden = true
         addSubview(label)

@@ -4,6 +4,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Delete Account stuck at the code (2026-12-09, release blocker, App Review account):** fixed
+  on branch `delete-account-fix`, for the next TestFlight once merged. The code alert came up
+  with its field and buttons disabled on every email account. Now the code, Delete Account and
+  Cancel always work, a wrong code is asked again, and closing the Passport stops it at any
+  step. docs/decisions.md, "Delete Account: the code step could not be answered".
 - **A group should show who has read a message, the way Instagram does (2026-12-09):** built on
   branch `group-seen`, for the next TestFlight once merged. Each member's face stands under the
   last message they read and glides down as they read on; four faces, then "+N"; tap them for

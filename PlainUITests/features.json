@@ -677,6 +677,7 @@
         "HiddenMessagesCaptureTests",
         "KeyboardLayoutTests",
         "SignedOutPassportTests",
+        "PassportDeleteAccountTests",
         "KeyboardReturnTests",
         "MessageMenuKeyboardTests",
         "MessagesMediaCaptureTests",

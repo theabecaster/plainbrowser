@@ -14283,3 +14283,41 @@ before and after contact sheets, counts.md).
   `menu.zoomIn`, `menu.zoomOut`, `menu.zoomReset`, `menu.hideItems`, `menu.hiddenItems` and
   `menu.showHiddenItems` are inside Site Settings (helper `openSiteSettings()`); the percent's
   label is "Zoom, 100%" as before. `PageSheetModel.Row.stepper` and `onChips` are gone.
+
+## Delete Account: the code step could not be answered (2026-12-09, release blocker)
+
+Owner, on TestFlight, signed in to App Review's account: "Delete Account is stuck in the passcode
+screen: I can't cancel or submit any code; the Delete Account button is greyed out and Cancel does
+nothing."
+
+- **Cause:** the email-code alert hung on the Delete Account row, inside a section that is
+  `.disabled` while Delete Account runs. An alert takes the enabled state of the view it hangs on,
+  so it came up with its field, Delete Account and Cancel all disabled. Every email account had it
+  since the Passport shipped (2026-12-05); App Review's is one. The server was never the problem:
+  the review address takes its fixed code for the reauth and deletes
+  (`server/internal/flowtest/review_flow_test.go`, `TestReviewSignIn`).
+- **Fix:** the alert sits on the screen (`PassportEmailCodeAlert`), outside anything disabled, and
+  the banned Passport uses the same one. It also shows when the row it used to hang on is
+  scrolled away (Set Up on This iPhone asks from the top of the screen).
+- **Every step has a way out.** Cancel in the alert, Cancel on Apple's sheet, and closing the
+  Passport stop Delete Account at whatever step it waits on: the code being sent, the alert, the
+  code being checked (`PassportHomeModel.cancelDelete`). Nothing is asked of the server once the
+  Passport has closed. The deletion itself, once asked, runs to the server's answer even if the
+  person leaves, so the phone never keeps an account the server deleted; it is only asked after
+  the confirmation and a fresh sign-in. Set Up on This iPhone and Delete Account never run their
+  fresh sign-ins at once (they share the alert).
+- **A code that does not work is asked again**, with the reason as the alert's message ("That
+  code didn't match. Try again.", "Enter the 6-digit code."), after the last alert has gone
+  (`FixedChoices.passportCodeAskAgainAfter`). The alert's Delete Account is never disabled: it
+  checks the code when tapped, so no state can leave it greyed out. After the server stops taking
+  tries (5 wrong codes) the line under Delete Account says the code expired. Offline or a server
+  that did not answer: the short line, and Delete Account works again at once.
+- **Left as it was (engine, older than this fix):** a deletion still in flight when the person
+  signs out and into another account within its 20-second request time would erase local data
+  under the new session on its late success. Narrow; a follow-up binds it to the session epoch.
+- **Tests:** model tests for each step (wrong code, short code, cancel at the code, cancel while
+  it is sent, closing while it is checked or about to be asked again, closed before it began,
+  Set Up and Delete together, offline, too many tries, the review code) and UI tests on the
+  `-PlainPassport delete-*` scenes: an email account, App Review's (no email, its fixed code),
+  Sign in with Apple, a slow network, offline (`PassportDeleteAccountTests`).
+

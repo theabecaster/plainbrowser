@@ -328,5 +328,5 @@ refinements, all now in the prototype:
   (`appearanceYields`), and a private page keeps the word and cuts the host at its head, or drops
   the word under ten host characters (`fitPrivateHost`). The page sheet's New Tab chip is
   `newTabItemForMore`.
-- Captures: `PlainUITests/PhoneBarCaptureTests` (skipped unless `PLAIN_CAPTURE=1`), run with
+- Captures: `PlainUITests/PhoneBarCaptureTests` (removed 2026-12-06 in the UI test prune, 2f1dcba9; skipped unless `PLAIN_CAPTURE=1`), run with
   `scripts/matrix.sh --rows 17,se,mini,max -only-testing:PlainUITests/PhoneBarCaptureTests`.

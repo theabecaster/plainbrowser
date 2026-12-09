@@ -319,7 +319,7 @@ exactly these:
   top latches; strip glued to the band on 3 screens; all under the line when tucked, never drawn
   above it; alpha; page numbers (Duo 117/73, clip 73; iPad 112/54, clip 74).
   `DuoLayoutTests` clock tests now read `stripVisibleTop`.
-- UI (`PlainUITests/StripCollapseTests.swift`, `-PlainTabLayout above -PlainOpen /a,/b,/long`):
+- UI (`PlainUITests/Wide/StripCollapseTests.swift`, `-PlainTabLayout above -PlainOpen /a,/b,/long`):
   `testStripCollapsesWithTheFieldAndComesBackAtThePageTop`, `testBandTapBringsTheStripBack` (the
   bar state read from the pill's height: under 40 collapsed, over 42 expanded),
   `testCaptureStripCollapse` (`PLAIN_CAPTURE=1`), `testCollapsePerf` (`PLAIN_PERF=1`: hitch, scroll

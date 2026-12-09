@@ -1,6 +1,10 @@
 # Messages: research and plan
 
-Status: plan, revision 3, not started. Branch `messages` (worktree `~/plainbrowser.messages`).
+**Built:** Messages shipped to TestFlight from `dev` (owner approval 2026-12-06,
+`docs/decisions.md`, "Messages' intro steps ship in TestFlight"). The specs `docs/messages-*.md`
+and `docs/decisions.md` hold what was built; where this plan differs, they win.
+
+Original status: plan, revision 3, not started. Branch `messages` (worktree `~/plainbrowser.messages`).
 Written 2026-12-04 from seven research passes (the code, the messaging stack, platform data
 rules, live endpoint checks, a WebKit playback test, chat expectations and sign-up, hosting and
 auth) and one adversarial Codex review (section 16). Facts carry a source link; "unverified"

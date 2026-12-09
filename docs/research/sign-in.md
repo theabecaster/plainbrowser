@@ -16,9 +16,9 @@ iOS 27.2 SDK headers. Everything else cites its source.
 - **Saving a new password** after sign-in ("Save password?") is not possible for any
   third-party browser. Only Safari gets it, through private API.
 
-Plain's part: ask Apple for the entitlement (the owner submits it), stay out of AutoFill's way,
-and until the grant, steer sites to password sign-in instead of a passkey prompt that can only
-fail.
+Plain's part: hold the entitlement (Apple granted it 2026-12-02, for the TestFlight and App Store
+app only), stay out of AutoFill's way, and in a build without it (Plain Dev), steer sites to
+password sign-in instead of a passkey prompt that can only fail.
 
 ## Works now (no entitlement)
 
@@ -65,16 +65,21 @@ store and register it as a system AutoFill provider
 password store of its own (`FixedChoices.passwordsFromSystemAutoFill`): the system already holds
 the user's passwords and passkeys, and a second store is one more to keep in sync.
 
-New in iOS 27.2 (**SDK**), for browsers with their own password manager only:
+New in iOS 27.0 (**SDK**: both are `API_AVAILABLE(ios(27.0))`):
 `WKNavigationDelegate.webView(_:willSubmitForm:submissionHandler:)` with `WKFormInfo` (the
 submitted values), and `WKContentWorld.Configuration.autofillScriptingEnabled`. Plain doesn't use
-them.
+`willSubmitForm`. It sets `autofillScriptingEnabled` on the content world of its own address and
+card AutoFill script (`WebEngine/AutoFillScripts.swift`).
 
 ## What Plain does
 
-- **Passwords:** nothing to turn on. The engine adds no input accessory, no keyboard overrides and
-  no script that touches form fields, keeps the app active state alone (no privacy blur on
-  resign, which Apple says breaks a Face ID fill), and leaves AutoFill to the system.
+- **Passwords:** nothing to turn on. The engine adds no input accessory and no keyboard
+  overrides, and leaves password AutoFill to the system. Two later features touch this ground:
+  Plain's own address and card AutoFill script reads and fills form fields in every frame
+  (`WebEngine/AutoFillScripts.swift`; it never fills passwords), and private tabs get a shield
+  when the app resigns active (`ShellUI/BrowserViewController+PrivateLock.swift`), so the app
+  switcher never shows them. Apple says a privacy blur on resign can break a Face ID fill; the
+  shield covers private tabs only, and a Face ID fill in a private tab is not yet checked.
   `SignInTests` (engine) checks the hints survive and fields focus.
 - **Passkeys without the entitlement** (Plain Dev since the grant: `WebBrowserEntitlement`, `WebEngine/SignIn.swift`):
   - In every frame, before page scripts run, `isUserVerifyingPlatformAuthenticatorAvailable()`
@@ -87,7 +92,7 @@ them.
     site's own fallback then runs right away, and Plain shows one toast: "Passkeys aren't available in Plain yet. Use your password." (the
     clarity audit: it says what the user can do, not why). Once per site per launch, only for the page on screen, never for silent
     (conditional) requests. Signpost `signIn.passkeyUnavailable`.
-- **Default browser, ready for the grant:** `CFBundleURLTypes` declares http and https, the scene
+- **Default browser (granted 2026-12-02):** `CFBundleURLTypes` declares http and https, the scene
   delegate opens web links other apps hand over (at launch, while running, and while the first-run
   intro is up, which then waits for the next launch), and `Plain/Plain.entitlements` holds the key
   (granted 2026-12-02).
@@ -116,14 +121,14 @@ From [Preparing your app to be the default web browser](https://developer.apple.
    use the TestFlight app.
 2. `FixedChoices.passkeysEnabled` and `FixedChoices.defaultBrowserPromptsEnabled` are true.
    Isolated test runs keep the prompts off unless a test forces them.
-3. `PlainUITests/SignInTests.testLoginFieldBringsUpTheKeyboard` still skips at the AutoFill
+3. `PlainUITests/Features/Pages/SignInTests.testLoginFieldBringsUpTheKeyboard` still skips at the AutoFill
    button: the iOS 27.2 simulator shows none even signed with the entitlement (measured
    2026-12-02), so the device checks below cover it. The passkey toast's UI test is gone (WebEngine's SignInTests still cover the fallback).
 4. Run the device checks below, then move the `docs/feedback.md` entry to Done.
 
 ## Device checks (the Duo, with 1Password and iCloud Keychain)
 
-Before the grant (this build):
+Plain Dev (`.dev`, signed without the entitlement, so the steering above is on):
 
 1. Settings > General > AutoFill & Passwords: turn on Passwords and 1Password.
 2. In Plain, open a login page (github.com/login, accounts.google.com). Tap the username field.
@@ -138,7 +143,7 @@ Before the grant (this build):
 6. Sign in on a site that has a password saved in 1Password using 1Password's share sheet or copy
    and paste, to confirm nothing blocks pasting into the field.
 
-After the grant (signed with the entitlement):
+The TestFlight app (signed with the entitlement):
 
 1. Settings > Apps > Default Browser App lists Plain. Choose it. Tap a link in Messages and in
    Mail: it opens in Plain in a new tab, with the app running and from a cold launch.

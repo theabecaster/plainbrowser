@@ -1,5 +1,10 @@
 # Plain Messages: review report
 
+**Status (2026-12-09): historical.** The verdict below was true on 2026-12-05. The fix lanes of
+2026-12-05 and 12-06 (`docs/decisions.md`) worked through it, round 2
+(`messages-review-2026-12-06.md`) re-checked it, and the owner approved the Messages TestFlight
+release on 2026-12-06. For any single finding, check `docs/decisions.md`.
+
 ## 1. Verdict
 
 Messages is not ready for TestFlight. The encryption core and the server code are carefully built and passed review. Three things fail around them:

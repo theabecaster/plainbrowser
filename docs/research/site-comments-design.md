@@ -38,7 +38,7 @@ States (`SiteCommentsFixture`): `loaded`, `expanded`, `more-replies`, `loading`,
 | `SiteCommentsFixtures.swift` | Debug only: the states, the fake thread, the scripted client |
 | `ShellUI/SiteComments/` | The page sheet's row, presenting the sheet, the live client, the app's hooks |
 | `BrowserCore/SiteComments/`, `Messages/SiteComments/` | The key, links, ranking; the calls, the friends lookup, the liked hearts |
-| `PlainUITests/SiteCommentsCaptureTests.swift` | The captures (with `PLAIN_CAPTURE=1`) and the VoiceOver labels |
+| `PlainUITests/Features/Messages/SiteCommentsCaptureTests.swift` | The captures (with `PLAIN_CAPTURE=1`) and the VoiceOver labels |
 
 What was built beyond the design: `docs/decisions.md`, "Site Comments: the shipping feature".
 

@@ -93,7 +93,7 @@ lost contrast over the planet).
 | 3 x 3 icon grid | "Pick your *icon*": 2 x 2 grid of the Stem colorways (Dawn, Night, Coral, Paper), a coral check under the picked one. Settings > App Icon changes it later. |
 | Seam wipe between two page versions | "The page, minus the *junk*": one page mock whose clutter leaves piece by piece (the cookie wall drops away, the video ad shrinks into its corner, the banner and sponsored box fold shut, the tracker count turns into "9 blocked") while the article reflows up. A reflow shows what blocking does to the page; a wipe only compares two pictures. The caption says Plain blocks these on every site, because blocking is always on. |
 | (no Arc step) | "Let Plain *browse* for you", where Apple Intelligence can run: a mock of Plain's search on paper, where a question types itself, Browse for Me is pressed, three source chips are read and three cited points arrive; a tap on its row plays it again. One line for the state, and Turn On Apple Intelligence only while it is off (docs/decisions.md, "Setup steps in the intro"). |
-| "Never see another ad" on white | "Make Plain your *default*" under a morning window with the mark on its sill (behind `FixedChoices.defaultBrowserPromptsEnabled` until the entitlement lands). |
+| "Never see another ad" on white | "Make Plain your *default*" under a morning window with the mark on its sill (behind `FixedChoices.defaultBrowserPromptsEnabled`, on since the entitlement was granted 2026-12-02). |
 | Dissolve into search | The step lifts away, the browser comes up under the intro with its search field focused, and the paper and dawn fade over the rising keyboard. |
 
 Numbers: step exit `.smooth(0.38)` (fade, 10 pt lift, 0.985 scale); parts enter on

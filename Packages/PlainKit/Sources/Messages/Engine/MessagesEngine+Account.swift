@@ -345,7 +345,11 @@ extension MessagesEngine {
         if session?.enrolled == true, store != nil { return }
         guard sessionEpoch == epoch, token == asking else { throw MessagesError.notSignedIn }
         let task = Task {
-            do { try await self.enroll(replaceKey: replaceKey) } catch {
+            do {
+                // Checked again where the work starts: nothing came between.
+                guard self.sessionEpoch == epoch, self.token == asking else { throw MessagesError.notSignedIn }
+                try await self.enroll(replaceKey: replaceKey)
+            } catch {
                 // Before the next enrollment in line starts: the ask is on screen again.
                 self.restoreAsk(epoch: epoch)
                 throw error

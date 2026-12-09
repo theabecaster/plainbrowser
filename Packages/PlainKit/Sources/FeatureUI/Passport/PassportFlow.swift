@@ -398,8 +398,12 @@ public final class PassportFlow {
                 // The step sat open past the sign-in's five minutes. Apple's sheet proves it
                 // again here; an emailed code is the Passport's to ask for.
                 guard service.signInMethod == .apple || service.signInMethod == .passkey else { throw MessagesError.reauthRequired }
+                // The choice was made for this account: one that changed under Apple's sheet
+                // is never started fresh on its behalf.
+                let chosen = service.account.account?.id
                 let nonce = try await service.appleNonce(.reauth)
                 try await service.reauthenticateWithApple(try await authorizer.apple(nonce: nonce))
+                guard let chosen, service.account.account?.id == chosen, setup == .keyMissing else { throw MessagesError.notSignedIn }
                 try await service.replaceAccountKey()
             }
         } catch {

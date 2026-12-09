@@ -366,7 +366,11 @@ public final class PassportHomeModel {
             do {
                 try await service.replaceAccountKey()
             } catch MessagesError.reauthRequired {
+                // The choice was made for this account: one that changed while the person
+                // proved it is never started fresh on its behalf.
+                let chosen = service.account.account?.id
                 try await reauthenticate(for: .setUp)
+                guard let chosen, service.account.account?.id == chosen, setupStep == .keyMissing else { throw MessagesError.notSignedIn }
                 try await service.replaceAccountKey()
             }
         } catch {

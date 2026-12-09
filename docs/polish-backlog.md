@@ -21,8 +21,13 @@ New items go under "Open" or "New".
 
 ## New
 
-- **AutoFill editors (2026-12-09, autofill-quiet design round, pre-existing):** in dark mode the
-  empty fields' placeholders (the system's) are faint on the card ground.
+- **Settings and AutoFill (2026-12-09, autofill-quiet design round 2, minor, pre-existing):** each
+  Settings row is its own card with a section gap after it, so related rows read apart and the SE
+  shows fewer of them; group them (Search Engine, Tab Layout, Archive Tabs; Appearance, Page
+  Appearance, App Icon). Page Appearance's "Off" doesn't say what is off; a clearer value name
+  ("As Made"?) is the fix, not a footer. At the SE's accessibility sizes the AutoFill rows' and
+  Import summary's glyphs nearly touch their text. A saved card's chevron is darker than the
+  other rows' (it is a drawn glyph in a Button, the others are NavigationLink's).
 ### iCloud sync (2026-12-03, sync lane reviews)
 
 - After an account switch, history from before the switch is kept out of the new account's clears

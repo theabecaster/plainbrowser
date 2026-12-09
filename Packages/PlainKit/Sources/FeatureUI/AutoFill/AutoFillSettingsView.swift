@@ -194,7 +194,7 @@ struct AutoFillAddressEditor: View {
                     field("State", \.state, .state, content: .addressState)
                     field("ZIP", \.postalCode, .postalCode, content: .postalCode, capitals: .characters)
                     NamedField("Country", isEmpty: country.isEmpty) {
-                        TextField("Country", text: $country)
+                        TextField("Country", text: $country, prompt: NamedField.prompt("Country"))
                             .textContentType(.countryName)
                             .focused($focus, equals: .country)
                             .submitLabel(.next)
@@ -266,7 +266,7 @@ struct AutoFillAddressEditor: View {
         _ title: String, _ path: WritableKeyPath<AutoFillAddress, String>, _ which: Field, content: UITextContentType,
         keyboard: UIKeyboardType, capitals: TextInputAutocapitalization
     ) -> some View {
-        TextField(title, text: Binding(get: { address[keyPath: path] }, set: { address[keyPath: path] = $0 }))
+        TextField(title, text: Binding(get: { address[keyPath: path] }, set: { address[keyPath: path] = $0 }), prompt: NamedField.prompt(title))
             .textContentType(content)
             .keyboardType(keyboard)
             .textInputAutocapitalization(capitals)
@@ -328,7 +328,7 @@ struct AutoFillCardEditor: View {
                     NamedField("Card Number", isEmpty: number.isEmpty) {
                         // Vertical: at the accessibility sizes the number wraps instead of scrolling
                         // its last digits out of view. The number pad has no Return to add a line.
-                        TextField("Card Number", text: $number, axis: .vertical)
+                        TextField("Card Number", text: $number, prompt: NamedField.prompt("Card Number"), axis: .vertical)
                             .textContentType(.creditCardNumber)
                             .keyboardType(.numberPad)
                             .focused($focus, equals: .number)
@@ -339,7 +339,7 @@ struct AutoFillCardEditor: View {
                             .accessibilityIdentifier("autoFill.field.number")
                     }
                     NamedField("Expires", isEmpty: expiry.isEmpty) {
-                        TextField("Expires MM/YY", text: $expiry)
+                        TextField("Expires MM/YY", text: $expiry, prompt: NamedField.prompt("Expires MM/YY"))
                             .textContentType(.creditCardExpiration)
                             .keyboardType(.numberPad)
                             .focused($focus, equals: .expiry)
@@ -350,7 +350,7 @@ struct AutoFillCardEditor: View {
                             .accessibilityIdentifier("autoFill.field.expiry")
                     }
                     NamedField("Name on Card", isEmpty: name.isEmpty) {
-                        TextField("Name on Card", text: $name)
+                        TextField("Name on Card", text: $name, prompt: NamedField.prompt("Name on Card"))
                             .textContentType(.creditCardName)
                             .textInputAutocapitalization(.words)
                             .autocorrectionDisabled()
@@ -491,12 +491,18 @@ struct NamedField<Field: View>: View {
         self.field = field()
     }
 
+    /// An empty field's name in the sheets' secondary ink: the system's placeholder grey read as a
+    /// disabled field on paper and on Deep Lagoon (design review, 2026-12-09).
+    static func prompt(_ title: String) -> Text {
+        Text(title).foregroundStyle(Style.inkSecondary)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xxs) {
             if !isEmpty {
                 Text(title)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.footnote)
+                    .foregroundStyle(Style.inkSecondary)
                     .accessibilityHidden(true)
                     .transition(.opacity)
             }

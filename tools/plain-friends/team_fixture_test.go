@@ -44,6 +44,10 @@ type teamFake struct {
 	seq      int64
 	failNext int // the next bundle is stored, then answered 503 (a lost answer)
 	devCalls int
+	// holdBundles, when set, runs inside each POST /v1/bundles first;
+	// refuseBundles, when set, is a 403 body every bundle gets.
+	holdBundles   func()
+	refuseBundles string
 	// prekeyAnswer, when set, answers each uploaded prekey (status, body).
 	prekeyAnswer func(p *proto.Prekey) (int, string)
 	uploads      []uint64 // not_before of every prekey upload, one per request
@@ -167,6 +171,20 @@ func newTeamFake(t *testing.T) *teamFake {
 		fmt.Fprintf(w, `{"seq":%d}`, fs.seq)
 	})
 	mux.HandleFunc("POST /v1/bundles", func(w http.ResponseWriter, r *http.Request) {
+		fs.mu.Lock()
+		hold := fs.holdBundles
+		fs.mu.Unlock()
+		if hold != nil {
+			hold()
+		}
+		fs.mu.Lock()
+		refuse := fs.refuseBundles
+		fs.mu.Unlock()
+		if refuse != "" {
+			w.WriteHeader(403)
+			fmt.Fprint(w, refuse)
+			return
+		}
 		var b api.Bundle
 		json.NewDecoder(r.Body).Decode(&b)
 		fs.mu.Lock()
@@ -386,6 +404,13 @@ func newTeamFixture(t *testing.T) *teamFixture {
 	if err := fx.f.publishIdentity(fx.ctx); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		select {
+		case err := <-fx.team.fatalCh:
+			t.Errorf("a worker's fatal error: %v", err)
+		default:
+		}
+	})
 	return fx
 }
 
@@ -419,7 +444,7 @@ func (w testWriter) Write(b []byte) (int, error) {
 
 // dm opens the DM with p the way the bot does.
 func (fx *teamFixture) dm(p *testPerson) proto.ID {
-	if err := fx.team.openDM(fx.ctx, fx.f, p.id, true); err != nil {
+	if err := fx.team.openDM(fx.ctx, fx.f, fx.f.netClient(), p.id, true); err != nil {
 		fx.t.Fatal(err)
 	}
 	return proto.DMConversationID(fx.f.st.AccountID, p.id)

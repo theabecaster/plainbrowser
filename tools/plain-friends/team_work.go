@@ -37,9 +37,12 @@ func (t *Team) fatal(err error) {
 
 // startWorkers starts the mail worker, the question workers and the
 // assistant's upkeep; they end with ctx.
-func (t *Team) startWorkers(ctx context.Context) error {
+func (t *Team) startWorkers(ctx context.Context, f *Friend) error {
 	if _, err := t.db.Exec(`DELETE FROM questions WHERE state = 'asking'`); err != nil {
 		return err // a question cut short by a restart is long past its 5 s
+	}
+	if err := t.expireQuestions(); err != nil {
+		return err
 	}
 	if err := t.recoverMail(); err != nil {
 		return err
@@ -52,6 +55,11 @@ func (t *Team) startWorkers(ctx context.Context) error {
 		})
 	}
 	go t.loop(ctx, time.Minute, nil, t.maintain)
+	go t.loop(ctx, 250*time.Millisecond, t.sendWake, func(ctx context.Context) { t.runOutbox(ctx, f) })
+	go t.loop(ctx, 500*time.Millisecond, nil, func(ctx context.Context) { t.runDaily(ctx, f) })
+	if t.gate != nil {
+		go t.loop(ctx, t.gate.every, nil, func(ctx context.Context) { t.gate.Poll(ctx, t.gatedWaiting()) })
+	}
 	return nil
 }
 
@@ -78,6 +86,10 @@ type AssistMaintainer interface {
 }
 
 func (t *Team) maintain(ctx context.Context) {
+	if err := t.expireQuestions(); err != nil {
+		t.fatal(fmt.Errorf("questions: %w", err))
+		return
+	}
 	m, ok := t.ai.(AssistMaintainer)
 	if !ok || time.Since(t.maintained) < time.Hour {
 		return
@@ -88,24 +100,38 @@ func (t *Team) maintain(ctx context.Context) {
 	}
 }
 
+// expireQuestions erases questions past their deadline, and answered
+// ones a minute after it, whether or not the assistant is on (at start,
+// in upkeep, before each claim). With the assistant off, none waits.
+func (t *Team) expireQuestions() error {
+	now := t.ms()
+	if t.ai == nil || t.cfg.AIOff {
+		_, err := t.db.Exec(`DELETE FROM questions WHERE state != 'done' OR deadline < ?`, now-time.Minute.Milliseconds())
+		return err
+	}
+	_, err := t.db.Exec(`DELETE FROM questions WHERE (state != 'done' AND deadline <= ?) OR (state = 'done' AND deadline < ?)`,
+		now, now-time.Minute.Milliseconds())
+	return err
+}
+
 // answerOne takes one waiting question, asks the assistant within the
 // question's deadline, and writes the answer to the outbox; it reports
-// whether it took one. The question's words are emptied once answered.
+// whether it took one. The question's words are emptied once answered. The
+// answer is written only while the question's claim stands: a purge or a
+// withdrawn consent meanwhile deletes the claim, and the answer goes nowhere.
 func (t *Team) answerOne(ctx context.Context) bool {
-	if t.ai == nil || t.cfg.AIOff {
-		return false
-	}
-	now := t.ms()
-	if _, err := t.db.Exec(`DELETE FROM questions WHERE (state = 'pending' AND deadline <= ?) OR (state = 'done' AND deadline < ?)`,
-		now, now-time.Minute.Milliseconds()); err != nil {
+	if err := t.expireQuestions(); err != nil {
 		t.fatal(fmt.Errorf("questions: %w", err))
 		return false
 	}
+	if t.ai == nil || t.cfg.AIOff {
+		return false
+	}
 	var q AssistQuestion
-	var deadline int64
+	var deadline, received int64
 	err := t.db.QueryRow(`UPDATE questions SET state = 'asking' WHERE id = (SELECT id FROM questions WHERE state = 'pending'
-		ORDER BY deadline LIMIT 1) RETURNING id, account, device, text, lang, provider, build, epoch, deadline`).
-		Scan(&q.ID, &q.Account, &q.Device, &q.Text, &q.Lang, &q.Provider, &q.Build, &q.Epoch, &deadline)
+		ORDER BY deadline LIMIT 1) RETURNING id, account, device, text, lang, provider, build, epoch, deadline, received`).
+		Scan(&q.ID, &q.Account, &q.Device, &q.Text, &q.Lang, &q.Provider, &q.Build, &q.Epoch, &deadline, &received)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false
 	}
@@ -114,6 +140,9 @@ func (t *Team) answerOne(ctx context.Context) bool {
 		return false
 	}
 	q.Expires = time.UnixMilli(deadline)
+	if received > 0 {
+		q.Received = time.UnixMilli(received)
+	}
 	actx, cancel := context.WithTimeout(ctx, q.Expires.Sub(t.now()))
 	out, err := t.ai.Handle(actx, q)
 	cancel()
@@ -129,7 +158,12 @@ func (t *Team) answerOne(ctx context.Context) bool {
 		return true
 	}
 	defer tx.Rollback()
-	if err == nil && out.Send && strings.TrimSpace(out.Text) != "" && t.now().Before(q.Expires) {
+	res, uerr := tx.Exec(`UPDATE questions SET state = 'done', text = '' WHERE id = ? AND state = 'asking'`, q.ID)
+	if uerr != nil {
+		t.fatal(fmt.Errorf("questions: %w", uerr))
+		return true
+	}
+	if n, _ := res.RowsAffected(); n == 1 && err == nil && out.Send && strings.TrimSpace(out.Text) != "" && t.now().Before(q.Expires) {
 		a := map[string]any{"t": "team_a", "v": 1, "in_reply_to": q.ID, "kind": out.Kind, "text": clip(proto.Clean(out.Text), 4000)}
 		if out.Place != "" {
 			a["place"] = out.Place
@@ -137,20 +171,31 @@ func (t *Team) answerOne(ctx context.Context) bool {
 		if out.Offer != "" {
 			a["offer"] = out.Offer
 		}
+		// The outbox row carries the shortened deadline: delivery never passes it.
 		if _, err := tx.Exec(`INSERT INTO outbox (key, client_id, account, device, kind, lane, body, state, created, expires, wall)
 			VALUES (?, ?, ?, ?, 'answer', ?, ?, 'pending', ?, ?, ?) ON CONFLICT (key) DO NOTHING`,
-			"answer-"+q.ID, proto.NewV7(time.Now()).String(), q.Account, q.Device, laneNow, mustJSON(a), t.ms(), deadline,
+			"answer-"+q.ID, proto.NewV7(time.Now()).String(), q.Account, q.Device, laneNow, mustJSON(a), t.ms(), q.Expires.UnixMilli(),
 			time.Now().UnixMilli()); err != nil {
 			t.fatal(fmt.Errorf("questions: %w", err))
 			return true
 		}
 	}
-	if _, err := tx.Exec(`UPDATE questions SET state = 'done', text = '' WHERE id = ?`, q.ID); err != nil {
+	if err := tx.Commit(); err != nil {
 		t.fatal(fmt.Errorf("questions: %w", err))
 		return true
 	}
-	if err := tx.Commit(); err != nil {
-		t.fatal(fmt.Errorf("questions: %w", err))
+	select {
+	case t.sendWake <- struct{}{}:
+	default:
 	}
 	return true
+}
+
+// gatedWaiting reports whether a message waits for the replica (any
+// outbox row but an answer that is not yet confirmed).
+func (t *Team) gatedWaiting() bool {
+	var n int
+	t.db.QueryRow(`SELECT count(*) FROM outbox WHERE state = 'pending' AND kind != 'answer' AND wall > ?`,
+		t.gate.Confirmed().UnixMilli()).Scan(&n)
+	return n > 0
 }

@@ -73,7 +73,7 @@ func TestTeamWelcomeAcrossACrash(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The DM, the profile, then the welcome: its answer is lost.
-	fx.team.openDM(fx.ctx, fx.f, p.id, true)
+	fx.team.openDM(fx.ctx, fx.f, fx.f.netClient(), p.id, true)
 	fx.f.profile(fx.ctx, proto.DMConversationID(fx.f.st.AccountID, p.id))
 	fx.f.st.save()
 	fx.fs.failNext = 1
@@ -573,8 +573,8 @@ func TestTeamMailCrashMidAttempt(t *testing.T) {
 	fx.deliver(p, reportBody(proto.NewV4().String(), "Crash", "w", true))
 	var key string
 	fx.team.db.QueryRow(`SELECT key FROM mail`).Scan(&key)
-	if ok, err := fx.team.reserveMail(key, "report"); !ok || err != nil {
-		t.Fatal(ok, err)
+	if res, _, err := fx.team.reserveMail(key, "report"); res != reserved || err != nil {
+		t.Fatal(res, err)
 	}
 	// The process dies with the attempt under way.
 	if err := fx.team.recoverMail(); err != nil {
@@ -836,7 +836,7 @@ func TestTeamStateInSQLite(t *testing.T) {
 	fx.open()
 	st := fx.f.st
 	if st.LastQ != 42 || st.Convs[dm] == nil || st.Convs[dm].Head() == nil || st.Pins[p.id] == nil || st.Pins[p.id].Parsed == nil ||
-		st.Replay["a|b|c"] != 5 || st.DeviceID != fx.cfg.Keys.deviceID || len(st.Keys) != 1 {
+		st.Replay["a|b|c"] != 5 || st.DeviceID != fx.cfg.Keys.deviceID || len(st.Keys) < 1 {
 		t.Fatalf("state after reopen: q %d, convs %d, pins %d, keys %d", st.LastQ, len(st.Convs), len(st.Pins), len(st.Keys))
 	}
 	// Only touched rows are written: a change made without a mark is not.

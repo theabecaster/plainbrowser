@@ -171,6 +171,12 @@ CREATE TABLE questions (
 CREATE INDEX questions_state ON questions (state, deadline);
 ALTER TABLE outbox ADD COLUMN wall INTEGER NOT NULL DEFAULT 0; -- unix ms, the real clock, when written
 `,
+	// 3: review round 2: the day an attempt's place was taken from (its
+	// refund goes back there), and when the server took a question.
+	`
+ALTER TABLE mail ADD COLUMN res_day TEXT NOT NULL DEFAULT '';
+ALTER TABLE questions ADD COLUMN received INTEGER NOT NULL DEFAULT 0;
+`,
 }
 
 func migrate(db *sql.DB) error {

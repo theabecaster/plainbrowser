@@ -289,7 +289,8 @@ filed within 14 days of each other (from the last 28 days). A suggestion is only
 
 Sends the text (1 to 4,000 characters, base64url so it passes a no-shell word rule) to the
 person who filed the report, as Abe's own words (`"by": "owner"`, `kind` `reply`, `in_reply_to`
-the report's id). `--place` is a help catalog id (`settings.autofill`); the app shows its card
+the report's id). The text must be valid UTF-8. `--place` must be a help catalog id
+(`settings.autofill`: the app's catalog, or a newer build's help bundle); the app shows its card
 only if its build knows the id, and the text alone must read right without it. The reply is
 committed to the bot's file at once (`queued`: true). `accepted` is true only once Litestream's
 replica holds it (the command waits up to 30 s; at once without replication); the bot sends it

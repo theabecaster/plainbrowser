@@ -103,6 +103,8 @@ var streamHTTP = &http.Client{}
 // serve receives until ctx ends, the session ends (an error with code
 // session_invalid) or another instance takes over (errReplaced).
 func (f *Friend) serve(ctx context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	r := &f.rx
 	// acked starts at 0: an acknowledgement lost before a restart goes
 	// again before the first connect.
@@ -194,22 +196,31 @@ func dead(ctx context.Context, err error) bool {
 func (f *Friend) wait(ctx context.Context) error {
 	r := &f.rx
 	if r.sc == nil {
+		f.mu.Unlock()
 		sleep(ctx, f.tm.tick)
+		f.mu.Lock()
 		return nil
 	}
 	t := time.NewTimer(f.tm.tick)
 	defer t.Stop()
+	events := r.sc.events
+	f.mu.Unlock() // workers may take the state while the loop waits
+	var ev api.Event
+	var ok, got bool
 	select {
 	case <-ctx.Done():
-		return nil
 	case <-t.C:
-		return nil
-	case ev, ok := <-r.sc.events:
-		if !ok {
-			return f.streamEnded(ctx)
-		}
-		return f.onEvent(ctx, ev)
+	case ev, ok = <-events:
+		got = true
 	}
+	f.mu.Lock()
+	if !got {
+		return nil
+	}
+	if !ok {
+		return f.streamEnded(ctx)
+	}
+	return f.onEvent(ctx, ev)
 }
 
 // openStream connects in the background, from the cursor after.
@@ -640,7 +651,9 @@ func timeOrNil(t time.Time) *time.Time {
 func (f *Friend) nap(ctx context.Context, d time.Duration) {
 	end := time.Now().Add(d)
 	for ctx.Err() == nil && time.Now().Before(end) {
+		f.mu.Unlock()
 		sleep(ctx, min(time.Until(end), f.tm.heartbeat))
+		f.mu.Lock()
 		f.beat(false)
 	}
 }

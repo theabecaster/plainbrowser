@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/text/runes"
 	"golang.org/x/text/transform"
@@ -309,6 +310,9 @@ func (t *Team) confirmGroup(nums []int64) (int64, error) {
 // reply queues Abe's words to the person who filed report num, as
 // `by: owner`, kind reply, with an optional place.
 func (t *Team) reply(num int64, text, place string) (key string, err error) {
+	if !utf8.ValidString(text) {
+		return "", errors.New("the reply is not valid UTF-8")
+	}
 	r, err := t.report(num)
 	if err != nil {
 		return "", err
@@ -317,8 +321,8 @@ func (t *Team) reply(num int64, text, place string) (key string, err error) {
 	if scalars(text) < 1 || scalars(text) > 4000 {
 		return "", errors.New("the reply must be 1 to 4,000 characters")
 	}
-	if place != "" && !validPlace(place) {
-		return "", fmt.Errorf("%q is not a place id", place)
+	if place != "" && !t.knownPlace(place) {
+		return "", fmt.Errorf("%q is not a place in the help catalog", place)
 	}
 	tx, err := t.db.Begin()
 	if err != nil {
@@ -469,8 +473,6 @@ func (t *Team) purge(ctx context.Context, f *Friend, account proto.ID) error {
 		}
 	}
 	a := account.String()
-	t.mailMu.Lock() // never while the mail worker sends a digest
-	defer t.mailMu.Unlock()
 	tx, err := t.db.Begin()
 	if err != nil {
 		return err
@@ -621,9 +623,13 @@ func (t *Team) retention() error {
 	}{
 		{`UPDATE reports SET state = 'closed', closed_at = ? WHERE state = 'open' AND created < ?`, []any{now, now - 180*day}},
 		{`DELETE FROM replies WHERE report_num IN (SELECT num FROM reports WHERE state = 'closed' AND closed_at < ?)`, []any{now - 90*day}},
-		// A sent report mail keeps only its number and time (Monday's list of
-		// emails to delete) once its report goes; then it goes at 100 days.
-		{`UPDATE mail SET body = '', subject = '', account = '' WHERE state = 'sent' AND report_num IN
+		// Every copy of a report's words goes with the report, whatever its
+		// mail's state. A sent mail keeps only its number and time (Monday's
+		// list of emails to delete) and goes at 100 days; a mail never sent
+		// (failed, may-have-been-sent, waiting) goes with its report.
+		{`UPDATE mail SET body = '', subject = '', account = '' WHERE kind = 'report' AND report_num IN
+			(SELECT num FROM reports WHERE state = 'closed' AND closed_at < ?)`, []any{now - 90*day}},
+		{`DELETE FROM mail WHERE kind = 'report' AND state != 'sent' AND report_num IN
 			(SELECT num FROM reports WHERE state = 'closed' AND closed_at < ?)`, []any{now - 90*day}},
 		{`DELETE FROM mail WHERE kind = 'report' AND state = 'sent' AND sent_at < ?`, []any{now - 100*day}},
 		{`DELETE FROM reports WHERE state = 'closed' AND closed_at < ?`, []any{now - 90*day}},
@@ -648,10 +654,13 @@ func (t *Team) retention() error {
 }
 
 // runDaily runs the retention and the deletion check: at start, then once
-// a UTC day. The check looks up a few held accounts per pass (a deleted
-// one is purged), so it never holds the queue.
+// a UTC day, in a worker (team_work.go). Its devices reads run without the
+// state lock; a deleted account is purged under it.
 func (t *Team) runDaily(ctx context.Context, f *Friend) {
-	if !f.st.Bound {
+	f.mu.Lock()
+	bound, c := f.st.Bound, f.netClient()
+	f.mu.Unlock()
+	if !bound {
 		return
 	}
 	day := t.day()
@@ -659,39 +668,40 @@ func (t *Team) runDaily(ctx context.Context, f *Friend) {
 	if (t.meta("daily") != day || !t.swept) && t.sweep == nil {
 		t.swept = true
 		if err := t.retention(); err != nil {
-			f.logf("retention: %v", err)
+			t.log.Printf("retention: %v", err)
 			return
 		}
+		f.mu.Lock()
 		held, err := t.heldAccounts(f)
+		f.mu.Unlock()
 		if err != nil {
-			f.logf("deletion check: %v", err)
+			t.log.Printf("deletion check: %v", err)
 			return
 		}
 		t.sweep = append([]proto.ID{}, held...)
 		if len(t.sweep) == 0 {
 			t.sweep = nil
 			if err := t.setMeta("daily", day); err != nil {
-				f.saveFailed(err)
+				t.fatal(err)
 			}
 		}
 		return
 	}
-	if t.sweep == nil || time.Since(t.sweepAt) < 500*time.Millisecond {
-		return
-	}
-	t.sweepAt = time.Now()
 	for i := 0; i < 5 && len(t.sweep) > 0; i++ {
 		a := t.sweep[0]
-		devs, err := f.c.Devices(ctx, a)
+		devs, err := c.Devices(ctx, a) // without the lock
 		if err != nil && api.Transient(err) {
 			return // again on a later pass
 		}
 		t.sweep = t.sweep[1:]
 		if err == nil && devs.Deleted || api.Code(err) == "not_found" {
-			if err := t.purge(ctx, f, a); err != nil {
-				f.logf("deletion check %s: %v", a, err)
+			f.mu.Lock()
+			err := t.purge(ctx, f, a)
+			f.mu.Unlock()
+			if err != nil {
+				t.log.Printf("deletion check %s: %v", a, err)
 				if !errors.Is(err, errForget) {
-					f.saveFailed(err)
+					t.fatal(err)
 				}
 			}
 		}
@@ -699,7 +709,7 @@ func (t *Team) runDaily(ctx context.Context, f *Friend) {
 	if len(t.sweep) == 0 {
 		t.sweep = nil
 		if err := t.setMeta("daily", day); err != nil {
-			f.saveFailed(err)
+			t.fatal(err)
 		}
 	}
 }

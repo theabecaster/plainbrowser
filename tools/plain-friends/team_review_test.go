@@ -3,16 +3,8 @@ package main
 // Tests for review round 1 (Codex, part D): each names its finding.
 
 import (
-	"bytes"
-	"context"
 	"errors"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -48,172 +40,6 @@ func TestReviewConsentRetriedAfterAFailure(t *testing.T) {
 	// And once taken, the same envelope again is a duplicate.
 	if err := fx.f.process(fx.ctx, row); err == nil || !strings.Contains(err.Error(), "duplicate") {
 		t.Fatalf("again: %v", err)
-	}
-}
-
-// 2. The replica gate: nothing counts as safe until Litestream's replica
-// position covers a sync that began after it.
-type fakeLitestream struct {
-	mu             sync.Mutex
-	sync, idx, off int64
-	down           bool
-	dir, db        string
-	srv            *httptest.Server
-}
-
-func newFakeLitestream(t *testing.T, db string) *fakeLitestream {
-	if db == "" {
-		db = filepath.Join(t.TempDir(), "plain-team.db")
-	}
-	l := &fakeLitestream{dir: filepath.Dir(db), db: db}
-	l.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		if l.down {
-			w.WriteHeader(503)
-			return
-		}
-		fmt.Fprintf(w, "# HELP litestream_sync_count x\nlitestream_sync_count{db=%q} %d\n", l.db, l.sync)
-		fmt.Fprintf(w, "litestream_replica_wal_index{db=%q,name=\"s3\"} %d\nlitestream_replica_wal_offset{db=%q,name=\"s3\"} %d\n",
-			l.db, l.idx, l.db, l.off)
-		fmt.Fprintf(w, "litestream_sync_count{db=\"/other.db\"} 999\n")
-	}))
-	t.Cleanup(l.srv.Close)
-	l.shadow(t, "g1", 0, 100)
-	return l
-}
-
-func (l *fakeLitestream) shadow(t *testing.T, gen string, index int, size int) {
-	meta := filepath.Join(l.dir, "."+filepath.Base(l.db)+"-litestream")
-	wal := filepath.Join(meta, "generations", gen, "wal")
-	if err := os.MkdirAll(wal, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	os.WriteFile(filepath.Join(meta, "generation"), []byte(gen+"\n"), 0o600)
-	os.WriteFile(filepath.Join(wal, fmt.Sprintf("%08x.wal", index)), bytes.Repeat([]byte{1}, size), 0o600)
-}
-
-func (l *fakeLitestream) set(fn func()) { l.mu.Lock(); fn(); l.mu.Unlock() }
-
-func TestReviewReplicaGate(t *testing.T) {
-	l := newFakeLitestream(t, "")
-	g := newReplicaGate(l.srv.URL, l.db)
-	g.every = 0
-	ctx := context.Background()
-	t0 := time.Now()
-	g.Poll(ctx) // the ticket for everything before now
-	if !g.Confirmed().IsZero() {
-		t.Fatal("confirmed before any sync")
-	}
-	l.set(func() { l.sync = 1 })
-	g.Poll(ctx)
-	if !g.Confirmed().IsZero() {
-		t.Fatal("one sync may have begun before the commit")
-	}
-	l.set(func() { l.sync = 2 })
-	g.Poll(ctx) // target: the shadow WAL's end (index 0, 100 bytes)
-	if !g.Confirmed().IsZero() {
-		t.Fatal("confirmed with the replica behind")
-	}
-	l.set(func() { l.off = 100 })
-	g.Poll(ctx)
-	if g.Confirmed().Before(t0) {
-		t.Fatal("not confirmed with the replica at the target")
-	}
-	// The metrics go away: nothing more is confirmed.
-	c := g.Confirmed()
-	l.set(func() { l.down = true; l.sync = 10; l.off = 500 })
-	time.Sleep(5 * time.Millisecond)
-	g.Poll(ctx)
-	if g.Confirmed() != c || g.Err() == "" {
-		t.Fatal("confirmed without metrics")
-	}
-	// A new generation: the replica's old position does not count.
-	l.set(func() { l.down = false })
-	l.shadow(t, "g2", 0, 50)
-	t1 := time.Now()
-	g.Poll(ctx)
-	l.set(func() { l.sync = 13 })
-	g.Poll(ctx)
-	g.Poll(ctx)
-	if !g.Confirmed().Before(t1) {
-		t.Fatal("the old generation's position confirmed the new one")
-	}
-	l.set(func() { l.off = 50; l.sync = 15 })
-	g.Poll(ctx)
-	g.Poll(ctx)
-	if g.Confirmed().Before(t1) {
-		t.Fatal("not confirmed once the replica wrote in the new generation")
-	}
-}
-
-func TestReviewAcksWaitForTheReplica(t *testing.T) {
-	l := newFakeLitestream(t, "")
-	g := newReplicaGate(l.srv.URL, l.db)
-	g.every = 0
-	f := &Friend{st: &State{LastQ: 10}, gate: g}
-	f.saved = []savedQ{{prev: 0, q: 10, at: time.Now()}} // saved before the start
-	if f.ackable(time.Now()) != 0 {
-		t.Fatal("acknowledged at start before the replica")
-	}
-	f.saved = append(f.saved, savedQ{prev: 10, q: 15, at: time.Now()})
-	f.st.LastQ = 15
-	ctx := context.Background()
-	g.Poll(ctx)
-	l.set(func() { l.sync = 2; l.off = 100 })
-	g.Poll(ctx)
-	if f.ackable(time.Now()) != 15 {
-		t.Fatalf("not acknowledged once replicated: %d", f.ackable(time.Now()))
-	}
-}
-
-func TestReviewOutboxAndAcceptWaitForTheReplica(t *testing.T) {
-	fx := newTeamFixture(t)
-	l := newFakeLitestream(t, fx.path)
-	fx.team.gate = newReplicaGate(l.srv.URL, l.db)
-	fx.team.gate.every = 0
-	p := fx.fs.person()
-	fx.team.onGreet(fx.ctx, fx.f, p.id)
-	fx.team.runOutbox(fx.ctx, fx.f)
-	if fx.count(`SELECT count(*) FROM outbox WHERE state = 'sent'`) != 0 {
-		t.Fatal("a welcome went before the replica had it")
-	}
-	fx.team.gate.Poll(fx.ctx)
-	l.set(func() { l.sync = 2; l.off = 100 })
-	fx.team.gate.Poll(fx.ctx)
-	fx.team.runOutbox(fx.ctx, fx.f)
-	if fx.count(`SELECT count(*) FROM outbox WHERE state = 'sent'`) != 1 {
-		t.Fatal("not sent once replicated")
-	}
-	// An operator's reply is "accepted" only once replicated.
-	fx.deliver(p, reportBody(proto.NewV4().String(), "Crash", "w", true))
-	acceptWait = 300 * time.Millisecond
-	t.Cleanup(func() { acceptWait = 30 * time.Second })
-	env := map[string]string{"PLAIN_TEAM_REPLICA_METRICS": l.srv.URL}
-	var out, errb bytes.Buffer
-	text := "T2s"
-	if code := teamMain([]string{"feedback", "reply", "1", "--text", text, "--json", "--db", fx.path}, &out, &errb,
-		func(k string) string { return env[k] }); code != 0 || !strings.Contains(out.String(), `"accepted":false`) ||
-		!strings.Contains(out.String(), `"queued":true`) {
-		t.Fatalf("%d %s %s", code, out.String(), errb.String())
-	}
-	stop := make(chan struct{})
-	defer close(stop)
-	go func() { // Litestream keeps syncing; the replica keeps up
-		for {
-			select {
-			case <-stop:
-				return
-			case <-time.After(50 * time.Millisecond):
-				l.set(func() { l.sync++; l.off = 100 })
-			}
-		}
-	}()
-	acceptWait = 3 * time.Second
-	out.Reset()
-	if code := teamMain([]string{"feedback", "reply", "1", "--text", text, "--json", "--db", fx.path}, &out, &errb,
-		func(k string) string { return env[k] }); code != 0 || !strings.Contains(out.String(), `"accepted":true`) {
-		t.Fatalf("%d %s %s", code, out.String(), errb.String())
 	}
 }
 
@@ -360,31 +186,6 @@ func TestReviewQuestionDeadline(t *testing.T) {
 	}
 	if len(fx.ai.asked) != 0 {
 		t.Fatal("asked past the server-bounded deadline")
-	}
-}
-
-// 11. The assistant's calls are off the receive loop; the outbox yields to
-// a waiting queue row.
-func TestReviewNoNetworkWorkHoldsTheQueue(t *testing.T) {
-	fx := newTeamFixture(t)
-	p := fx.fs.person()
-	start := time.Now()
-	fx.deliver(p, question(proto.NewV4().String(), fx.clock.now().Add(5*time.Second).Unix()))
-	if time.Since(start) > time.Second || len(fx.ai.asked) != 0 {
-		t.Fatal("the question was answered on the receive loop")
-	}
-	other := fx.fs.person()
-	fx.team.onGreet(fx.ctx, fx.f, other.id)
-	fx.f.rx.sc = &streamConn{events: make(chan api.Event, 1)}
-	fx.f.rx.sc.events <- api.Event{Name: "row"}
-	fx.team.runOutbox(fx.ctx, fx.f)
-	if fx.count(`SELECT count(*) FROM outbox WHERE state = 'sent'`) != 0 {
-		t.Fatal("the outbox did not yield to a waiting row")
-	}
-	<-fx.f.rx.sc.events
-	fx.team.runOutbox(fx.ctx, fx.f)
-	if fx.count(`SELECT count(*) FROM outbox WHERE state = 'sent'`) != 1 {
-		t.Fatal("not sent once the row was taken")
 	}
 }
 

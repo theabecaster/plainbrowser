@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"plainbrowser.com/plain-friends/api"
@@ -79,8 +80,13 @@ type Friend struct {
 	// Team mode (team.go): Plain Team in production. keys derives the
 	// device and its prekeys from sealed seeds; gate holds an
 	// acknowledgement until the replica has its rows' commit (saved).
-	team  *Team
-	keys  *teamKeys
+	team *Team
+	keys *teamKeys
+	// mu guards the protocol state (st, rx, the client's session): the
+	// receive loop holds it except while it waits for events or sleeps;
+	// team mode's workers take it only for state work, never across a
+	// network call of their own (team_send.go).
+	mu    sync.Mutex
 	gate  *replicaGate
 	saved []savedQ
 }
@@ -121,6 +127,8 @@ func newFriend(cfg *Config, dir, name string, index int) (*Friend, error) {
 // and enrolls a new device. It returns errReplaced when another instance
 // took over this device's stream, else nil when ctx ends.
 func (f *Friend) run(ctx context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	backoff := time.Second
 	waited := false
 	for ctx.Err() == nil {
@@ -158,7 +166,9 @@ func (f *Friend) run(ctx context.Context) error {
 			backoff = min(backoff*2, 5*time.Minute)
 			continue
 		}
-		err = f.serve(ctx)
+		f.mu.Unlock()
+		err = f.serve(ctx) // takes the lock itself
+		f.mu.Lock()
 		if errors.Is(err, errStopping) {
 			return err
 		}

@@ -35,7 +35,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -55,6 +54,9 @@ type TeamConfig struct {
 	// ReplicaMetrics is Litestream's metrics URL (PLAIN_TEAM_REPLICA_METRICS,
 	// set by deploy/start.sh); "" when the state is not replicated.
 	ReplicaMetrics string
+	// HelpDir holds the shipped help bundles (PLAIN_TEAM_HELP_DIR): place
+	// ids newer than the built-in catalog.
+	HelpDir string
 }
 
 // The fixed lines (§2.2, §9.6). The welcome is the owner's own words.
@@ -129,8 +131,8 @@ type Team struct {
 	log        *log.Logger
 	fatalCh    chan error    // a worker's failed save: the loop stops the process
 	asked      chan struct{} // a question is waiting for the assistant
+	sendWake   chan struct{} // an answer is waiting for the sender
 	maintained time.Time
-	mailMu     sync.Mutex // one mail attempt or digest change at a time (the worker, a purge)
 	sweep      []proto.ID // accounts the deletion check still has to look up
 	sweepAt    time.Time
 	swept      bool      // this process ran the deletion check once
@@ -142,9 +144,9 @@ func newTeam(cfg TeamConfig, db *sql.DB, ai Assistant, mail Mailer, now func() t
 		now = time.Now
 	}
 	t := &Team{cfg: cfg, db: db, ai: ai, mail: mail, now: now, log: newLogger(teamName),
-		fatalCh: make(chan error, 1), asked: make(chan struct{}, 1)}
+		fatalCh: make(chan error, 1), asked: make(chan struct{}, 1), sendWake: make(chan struct{}, 1)}
 	if cfg.ReplicaMetrics != "" {
-		t.gate = newReplicaGate(cfg.ReplicaMetrics, cfg.DBPath)
+		t.gate = newReplicaGate(cfg.ReplicaMetrics, cfg.DBPath, db)
 	}
 	return t
 }
@@ -429,9 +431,16 @@ func (t *Team) onQuestion(ctx context.Context, f *Friend, in *Incoming) error {
 	if !t.now().Before(deadline) {
 		return nil // too late: the app has shown its own answer
 	}
-	if _, err := t.db.Exec(`INSERT INTO questions (id, account, device, text, lang, provider, build, epoch, deadline, state)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`, q.ID, in.Header.SenderAccount.String(), in.Header.SenderDevice.String(),
-		proto.Clean(*q.Text), q.Lang, q.Provider, *q.Build, *q.Epoch, deadline.UnixMilli()); err != nil {
+	// The question's clock starts when the server took it (or now, if the
+	// row does not say): the assistant's budget runs from there, not from
+	// when a worker picks it up.
+	received := in.Row.At
+	if received <= 0 {
+		received = t.ms()
+	}
+	if _, err := t.db.Exec(`INSERT INTO questions (id, account, device, text, lang, provider, build, epoch, deadline, state, received)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`, q.ID, in.Header.SenderAccount.String(), in.Header.SenderDevice.String(),
+		proto.Clean(*q.Text), q.Lang, q.Provider, *q.Build, *q.Epoch, deadline.UnixMilli(), received); err != nil {
 		return t.fail(f, "team_q", err)
 	}
 	select {
@@ -478,6 +487,12 @@ func (t *Team) onConsent(ctx context.Context, f *Friend, in *Incoming) error {
 		AssistConsent{Provider: c.Provider, State: c.State, CardV: *c.CardV, Epoch: *c.Epoch}); err != nil {
 		// The assistant's own table could not be written: take the row again.
 		return later(fmt.Errorf("team_consent: %w", err))
+	}
+	if c.State != "yes" {
+		// A question waiting from before the withdrawal is not asked.
+		if _, err := t.db.Exec(`DELETE FROM questions WHERE account = ? AND state != 'done'`, in.Header.SenderAccount.String()); err != nil {
+			return t.fail(f, "team_consent", err)
+		}
 	}
 	return nil
 }
@@ -555,7 +570,9 @@ func (t *Team) tick(ctx context.Context, f *Friend) error {
 		return nil
 	}
 	if t.gate != nil {
-		t.gate.Poll(ctx)
+		// The gate's own worker reads the replica (team_work.go); the loop
+		// only says whether it waits for it, and acknowledges behind it.
+		t.gate.want.Store(len(f.saved) > 0)
 		if time.Since(t.ackTried) >= 250*time.Millisecond {
 			t.ackTried = time.Now()
 			if err := f.ackPending(ctx); err != nil {
@@ -563,8 +580,6 @@ func (t *Team) tick(ctx context.Context, f *Friend) error {
 			}
 		}
 	}
-	t.runOutbox(ctx, f)
-	t.runDaily(ctx, f)
 	return nil
 }
 

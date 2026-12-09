@@ -357,7 +357,7 @@ launch.
   builds, plain token refreshes), `null` clears it (Live Activities off), a string sets it. An APNs
   410 on a Live Activity push clears only `activity_token`. Every device with Plain's new build
   registers one, whether or not it ever starts a countdown.
-  Migration `0031_activity_tokens.sql` (after dev's 0029 and `report-alerts`' 0030; renumber at
+  Migration `0034_countdowns.sql` (numbers assigned by the lead across lanes, 2026-12-09: 0034, and 0035 if a second is needed; renumber at
   merge): `devices.activity_token`, `activity_token_at`, and a `countdowns` table (id, conversation,
   sender account, ends_at, channel id, state, expires).
 - **Capability.** Broadcast push notifications are enabled for the App ID on
@@ -535,7 +535,7 @@ permission prompt, force-quit behaviour and channel ends are known only from for
 | 4. Reminders (with `messages-notifications.md` §5's reminder row and presentation exception): `CountdownEligibility`, scheduling and reconciliation in the app, the NSE's remove-only cancel, the Time Sensitive capability, the sound; +5 Min, Cancel, Nudge | M | **Slice 2**: the ring at zero for those who said In |
 | 5. Local Live Activity: widget-extension views and intents; start on answer and on open | M | **Slice 3**: the countdown on the Lock Screen |
 | 6. Prototype for tier B (§9) | S | A decision |
-| 7. Tier B: token, routes, migration 0031, channels, `messages-api.md` (§4, §5, §13, §15), `messages-account-data.md`, privacy policy line, App Review notes | L | Slice 4, only if the prototype passes and the owner accepts §5.3 |
+| 7. Tier B: token, routes, migration 0034, channels, `messages-api.md` (§4, §5, §13, §15), `messages-account-data.md`, privacy policy line, App Review notes | L | Slice 4, only if the prototype passes and the owner accepts §5.3 |
 | 8. AlarmKit "Alarm Me" | S–M | Only if asked |
 
 ## 9. Unknowns and the prototype

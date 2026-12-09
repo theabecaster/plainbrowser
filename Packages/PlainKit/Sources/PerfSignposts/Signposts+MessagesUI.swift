@@ -104,6 +104,10 @@ extension Signposts {
     public static let messagesCancelUpload: StaticString = "messages.cancelUpload"
     /// Event: a double tap opened the quick reactions.
     public static let messagesTapback: StaticString = "messages.tapback"
+    /// Interval: a hold on a message, from the press that lifts it until its menu is up.
+    public static let messagesMenuLift: StaticString = "messages.menu.lift"
+    /// Interval: a message's menu closing, until the message is back in its row.
+    public static let messagesMenuDrop: StaticString = "messages.menu.drop"
     /// Event: "Edited" opened or closed a message's earlier versions.
     public static let messagesEditHistory: StaticString = "messages.editHistory"
     /// Interval: the conversation scrolled in the media scroll test (UI tests read it).

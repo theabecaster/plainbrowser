@@ -681,6 +681,7 @@
         "PassportDeleteAccountTests",
         "KeyboardReturnTests",
         "MessageMenuKeyboardTests",
+        "MessageHoldTests",
         "MessagesMediaCaptureTests",
         "MessagesPasteTests",
         "PostViewerCaptureTests",

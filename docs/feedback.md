@@ -4,6 +4,60 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **A way to view the Passport in Settings; Settings simpler (owner, 2026-12-09):** "I think
+  there should be a way in Settings to view Passport, it only makes sense. Simplify Settings,
+  don't remove features, just think about it and clean it up; seems a bit complex right now."
+  Built on branch `settings-clean`, for the next TestFlight once merged: the person leads
+  Settings (their picture, name and @username; signed out, "Messages" and the sign-in page's
+  line), and a tap opens the same Passport Messages opens. The eleven one-row cards are six
+  grouped cards (how you browse, how it looks, what Plain keeps, About, then Clear History and
+  Data alone at the end), each row with its glyph; Page Appearance's "Off" reads "Original".
+  Nothing was removed and nothing takes a tap more. docs/ui-reference.md, "Settings"; decision:
+  "Settings, simplified: the person first, rows in cards".
+
+- **Holding a message in a group makes the person's profile picture disappear; review that whole
+  UI (owner, 2026-12-09, TestFlight):** fixed on branch `msg-hold-menu`, for the next TestFlight
+  once merged. The hold lifted the whole row, cut to the bubble's outline, so everything else in
+  the row went the moment the press was felt, half a second before the blur: the sender's face
+  and name, the state under the message, the faces of who read it. After the menu closed the
+  row stood for about 0.7 s with bare text (no bubble, no face) until the system gave it back.
+  Now only the message lifts; the rest of the row stays and blurs with the conversation, and is
+  there when the blur clears. What the review found (file and line on dev 0e2eb38b), all fixed
+  here:
+  1. `ConversationViewController.swift:1585`: the preview's view was the cell's whole
+     `contentView` with the bubble as its visible path. Fix: the message's own parts live in
+     `ChatMessageCell.liftView`, and that view is what lifts; the face, name, footer, seen faces
+     and earlier versions are outside it.
+  2. Same line, on the way back: the row showed text with no bubble, face or name for about
+     0.7 s after the blur cleared (the system returns the lifted view only when it reports the
+     close over). Fixed by 1: the row keeps everything but the message, and the message lands
+     on it.
+  3. `ConversationViewController.swift:1555` and `:1562`: the message came back to whatever
+     row sat at the index path the menu opened on. Fix: the row is found by the message's id.
+  4. `ConversationViewController.swift:635` and `:700`: a message that arrived (or a row that
+     went) while the menu was up reloaded the list, which hands the lifted row's cell to
+     another message under the menu. Fix: no row comes or goes from the press until the system
+     reports the menu's close over; those rows show then (`rowsAfterMenu`). Hide covers the
+     waiting rows too. Changes in place
+     (a reaction, who read it) still show at once.
+  5. `ConversationViewController.swift:1574`: text with no bubble (emoji alone) lifted as a
+     square with a shadow around it. Fix: no shadow path where there is no plate.
+  6. No signpost on the hold (AGENTS.md). Added: `messages.menu.lift`, `messages.menu.drop`.
+  Found and not fixed, each needs its own lane:
+  7. On the Duo's outer screen (simulator), a hold with the keyboard down brings the keyboard
+     up over the menu and the held message; with the keyboard up it steps aside as designed.
+     dev does the same (`build/msg-hold-menu-proof/matrix/duo-outer-keyboard-over-menu.png`);
+     no field reports the focus while the menu is up, so the cause is not known yet. To check
+     on a Duo first: the simulator may be alone in this.
+  8. A reaction picked from the menu, Undo Send's row and the keyboard's return show about
+     0.7 s after the blur clears: the system keeps the lifted message until it reports the
+     close over (`messages.menu.drop`, 0.97 s). As on dev. Sooner needs a close that does not
+     fly the message back, or a preview of Plain's own.
+  Left as it is, on purpose: the system places the lifted message beside its menu (a few points
+  to the side, more near the screen's edges, a message taller than the screen scaled to fit),
+  plays the lift's haptic and crossfades under Reduce Motion; Plain adds nothing to those. The
+  menu's items and order did not change (docs/state-rules.md). docs/decisions.md, "A held
+  message lifts by itself".
 - **Open Copied Link has a cut piece of a circle at its right end (owner, 2026-12-09, Duo outer
   screen, "still"):** built on branch `copied-link-row`, for the next TestFlight once merged. It
   was the system Paste button, shown when another app copied the link: the row sized its slot
@@ -58,6 +112,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   and videos (from Photos, Safari, a screenshot's Copy; several at once): they wait in the
   tray as picked ones do, and words pasted beside them go into the field. ⌘V and, on an iPad, a
   drop do the same. docs/decisions.md, "Messages: pasting photos into the composer".
+
+- **The share extension is bulky; sending should come first (owner, 2026-12-09):** "the share
+  extension UI can be made more elegant; the buttons are huge right now and the share in Plain
+  Messages should be the top priority". Built on branch `share-sheet-design`, pushed, not merged.
+  "Plain" in another app's share sheet is now a paper card at the screen's foot over the dimmed
+  app, as tall as what it holds: the link as one compact line, the people filling the card (56 pt
+  faces, four to a phone's row), search only past three rows of them; Read Later and Add to
+  Favorites are two quiet capsules at the card's foot, and that place becomes the note with Send
+  inside it once someone is picked. Outcomes show in place by symbol and motion. Every feature
+  kept. docs/decisions.md, "Share sheet: a card sized to its content".
 - **A group should show who has read a message, the way Instagram does (2026-12-09):** built on
   branch `group-seen`, for the next TestFlight once merged. Each member's face stands under the
   last message they read and glides down as they read on; four faces, then "+N"; tap them for

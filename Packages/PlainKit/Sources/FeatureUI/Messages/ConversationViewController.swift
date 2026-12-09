@@ -92,6 +92,21 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// message to make room for its menu, often over its neighbours (a photo's caption over the
     /// file below it, design round 2026-12-07), and the blur keeps them from reading as one.
     private var menuBackdrop: UIVisualEffectView?
+    /// A message's menu is up, or closing: rows that come or go wait (`rowsAfterMenu`). A message
+    /// that arrives then reloads the list, which would hand the lifted message's row to another
+    /// message under the menu and drop the message onto the wrong place.
+    private var menuHoldsRows: Bool { menuPhase != .none }
+    /// Where a hold stands: the press that lifts the message, its menu up, its menu closing.
+    private enum MenuPhase { case none, pressing, shown, closing }
+    private var menuPhase = MenuPhase.none
+    /// The newest rows measured while a menu held them back: shown when the message has landed.
+    /// Hide covers them too (`revoke`), so they never bring back what was just covered.
+    var rowsAfterMenu: [ChatRowLayout]?
+    /// Which press holds the rows: a menu opened before the last one's drop ended keeps its hold.
+    private var menuHold = 0
+    /// The hold's signposts (`messages.menu.lift`, `messages.menu.drop`).
+    private var menuLiftInterval: OSSignpostIntervalState?
+    private var menuDropInterval: OSSignpostIntervalState?
     private var draftTask: Task<Void, Never>?
     private var loadingEarlier = false
     private var isVisible = false
@@ -326,6 +341,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        // A menu cut off by leaving: nothing waits on it any longer.
+        endMenuLift()
+        endMenuDrop()
+        releaseRows(heldBy: menuHold)
         isInNavigation = false
         updateVisibility()
         saveDraftNow()
@@ -506,6 +525,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// arrive from below (and the view follows them when it was at the end), rows added above
     /// leave the view on the same message, and a change in place only updates the rows on screen.
     private func apply(_ new: [ChatRowLayout]) {
+        // Under a message's menu no row comes or goes: those rows show when the message has
+        // landed. A change in place (a reaction, an edit, who read it) shows at once: it fills
+        // the rows that are there and reloads nothing.
+        if menuHoldsRows, hasShownFirstRows, new.map(\.id) != rows.map(\.id) {
+            rowsAfterMenu = new
+            return
+        }
+        rowsAfterMenu = nil
         let old = rows
         // Covers that move with this layout (Hide, Show): only a change in place animates them.
         let moves = coverMoves
@@ -1481,6 +1508,21 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         focusedAtPress = composer.textView.isFirstResponder
         menuMessage = message.id
+        // A press before the last menu's close was reported: that hold's intervals end here.
+        endMenuLift()
+        endMenuDrop()
+        menuLiftInterval = Signposts.signposter.beginInterval(Signposts.messagesMenuLift)
+        // The rows wait from the press on: the message is already lifting. A press let go
+        // before its menu shows is never reported, so the wait ends by itself then; once the
+        // menu is up or closing, only the close's own report ends it.
+        menuHold += 1
+        menuPhase = .pressing
+        let hold = menuHold
+        DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.messagesMenuPressWait) { [weak self] in
+            guard let self, hold == self.menuHold, self.menuPhase == .pressing else { return }
+            self.endMenuLift()
+            self.releaseRows(heldBy: hold)
+        }
         return UIContextMenuConfiguration(identifier: message.id as NSUUID, previewProvider: nil) { [weak self] _ in
             self?.menu(for: message)
         }
@@ -1493,7 +1535,17 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         animator: (any UIContextMenuInteractionAnimating)?
     ) {
         menuLeftConversation = false
+        menuPhase = .shown
         showMenuBackdrop(animator)
+        let hold = menuHold
+        if let animator {
+            animator.addCompletion { [weak self] in
+                guard let self, hold == self.menuHold else { return }
+                self.endMenuLift()
+            }
+        } else {
+            endMenuLift()
+        }
         guard focusedAtPress || composer.textView.isFirstResponder else { return }
         focusedAtPress = false
         keyboardBeforeMenu = true
@@ -1509,6 +1561,30 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     ) {
         hideMenuBackdrop(animator)
         menuMessage = nil
+        endMenuLift()
+        endMenuDrop()
+        menuDropInterval = Signposts.signposter.beginInterval(Signposts.messagesMenuDrop)
+        menuPhase = .closing
+        // The message lands in the row it left; then what arrived meanwhile comes in. The
+        // system keeps the lifted message until it reports the close over, so the rows wait for
+        // that report, however long the blur has been gone.
+        let hold = menuHold
+        let landed = { [weak self] in
+            guard let self, hold == self.menuHold else { return }
+            self.endMenuDrop()
+            self.releaseRows(heldBy: hold)
+        }
+        if let animator {
+            animator.addCompletion(landed)
+            // Should the system never report it, the conversation still catches up.
+            DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.messagesMenuRowsHold) { [weak self] in
+                guard let self, hold == self.menuHold else { return }
+                self.endMenuDrop()
+                self.releaseRows(heldBy: hold)
+            }
+        } else {
+            landed()
+        }
         guard keyboardBeforeMenu else { return }
         keyboardBeforeMenu = false
         let restore = { [weak self] in
@@ -1516,6 +1592,27 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             DispatchQueue.main.async { [weak self] in self?.restoreKeyboardAfterMenu(tries: 3) }
         }
         if let animator { animator.addCompletion(restore) } else { restore() }
+    }
+
+    private func endMenuLift() {
+        guard let interval = menuLiftInterval else { return }
+        menuLiftInterval = nil
+        Signposts.signposter.endInterval(Signposts.messagesMenuLift, interval)
+    }
+
+    private func endMenuDrop() {
+        guard let interval = menuDropInterval else { return }
+        menuDropInterval = nil
+        Signposts.signposter.endInterval(Signposts.messagesMenuDrop, interval)
+    }
+
+    /// The press that held the rows is over: the newest rows measured meanwhile show now.
+    private func releaseRows(heldBy hold: Int) {
+        guard menuHoldsRows, hold == menuHold else { return }
+        menuPhase = .none
+        guard let held = rowsAfterMenu else { return }
+        rowsAfterMenu = nil
+        apply(held)
     }
 
     /// The blur rides the system's own lift and drop (ui-motion: system menus keep their motion).
@@ -1563,37 +1660,35 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         _ collectionView: UICollectionView, contextMenuConfiguration configuration: UIContextMenuConfiguration,
         highlightPreviewForItemAt indexPath: IndexPath
     ) -> UITargetedPreview? {
-        preview(at: indexPath)
+        preview(for: configuration, at: indexPath)
     }
 
     func collectionView(
         _ collectionView: UICollectionView, contextMenuConfiguration configuration: UIContextMenuConfiguration,
         dismissalPreviewForItemAt indexPath: IndexPath
     ) -> UITargetedPreview? {
-        preview(at: indexPath)
+        preview(for: configuration, at: indexPath)
     }
 
-    /// The bubble (or the card) lifts by itself, in its own shape.
-    private func preview(at indexPath: IndexPath) -> UITargetedPreview? {
-        guard let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell, let view = cell.focusView,
-              view.window != nil else { return nil }
+    /// The message lifts by itself, in its own shape, out of the row and back into it: the
+    /// sender's face and name, the footer and who has read it stay where they are behind the
+    /// menu (the whole row used to lift, cut to the bubble, so they vanished: owner, 2026-12-09).
+    /// The row is the message's own, wherever it is by now, never whatever sits at the index path
+    /// the menu opened on.
+    private func preview(for configuration: UIContextMenuConfiguration, at indexPath: IndexPath) -> UITargetedPreview? {
+        var path = indexPath
+        if let id = configuration.identifier as? UUID {
+            guard let index = indexByMessage[id] else { return nil }
+            path = IndexPath(item: index, section: 0)
+        }
+        guard let cell = collectionView.cellForItem(at: path) as? ChatMessageCell, let shape = cell.liftPath(),
+              cell.liftView.window != nil else { return nil }
         let parameters = UIPreviewParameters()
         parameters.backgroundColor = .clear
-        // The row lifts, cut to the bubble's shape: the text and the quote are the row's own
-        // views over the bubble, so the bubble's view alone would lift empty.
-        let frame = view.convert(view.bounds, to: cell.contentView)
-        let path = UIBezierPath(roundedRect: frame, cornerRadius: max(view.layer.cornerRadius, view is ChatMediaView ? MessagesDesign.bubbleRadius : 0))
-        // A photo's caption lifts with it: they are one message.
-        if let caption = cell.captionView {
-            let captionFrame = caption.convert(caption.bounds, to: cell.contentView)
-            path.append(UIBezierPath(roundedRect: captionFrame, cornerRadius: caption.layer.cornerRadius))
-        }
-        if let pill = cell.reactionsView {
-            let pillFrame = pill.convert(pill.bounds, to: cell.contentView)
-            path.append(UIBezierPath(roundedRect: pillFrame, cornerRadius: pillFrame.height / 2))
-        }
-        parameters.visiblePath = path
-        return UITargetedPreview(view: cell.contentView, parameters: parameters)
+        parameters.visiblePath = shape.path
+        // Text with no bubble (emoji alone) casts no box of shadow around itself.
+        if !shape.hasPlate { parameters.shadowPath = UIBezierPath() }
+        return UITargetedPreview(view: cell.liftView, parameters: parameters)
     }
 
     // MARK: Taps and swipes

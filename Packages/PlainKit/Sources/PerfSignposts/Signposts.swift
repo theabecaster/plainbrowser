@@ -209,6 +209,10 @@ public enum Signposts {
 
     /// Event: Settings opened from the page menu.
     public static let settingsOpen: StaticString = "settings.open"
+    /// Interval: Settings asked for (the page menu, ⌘,) until its sheet is on screen and settled.
+    public static let settingsShow: StaticString = "settings.show"
+    /// Event: Settings' first row opened the Passport (its own `passport.open` interval follows).
+    public static let settingsPassport: StaticString = "settings.passport"
     /// Event: History opened from the page menu.
     public static let historyShow: StaticString = "history.show"
     /// Event: the Privacy Report opened (the page's, from Site Settings; the last 30 days, from Settings).

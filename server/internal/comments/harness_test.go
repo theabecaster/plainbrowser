@@ -23,6 +23,7 @@ import (
 	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/ops"
 	"plainbrowser.com/server/internal/testpg"
+	"plainbrowser.com/server/internal/wordlist"
 )
 
 var (
@@ -67,6 +68,12 @@ func newEnv(t *testing.T) *env {
 	return newEnvWith(t, nil)
 }
 
+// newEnvWords is newEnv with the word list a config.Load chose.
+func newEnvWords(t *testing.T, words wordlist.List) *env {
+	t.Helper()
+	return newEnvWith(t, func(c *config.Config, _ *app.Deps) { c.BlockedWords = words })
+}
+
 // newEnvWith is newEnv with a change to the configuration or the
 // dependencies before the start.
 func newEnvWith(t *testing.T, change func(*config.Config, *app.Deps)) *env {
@@ -76,7 +83,8 @@ func newEnvWith(t *testing.T, change func(*config.Config, *app.Deps)) *env {
 	cfg := config.Config{Env: "prod", Addr: "127.0.0.1:0", DatabaseURL: testpg.URL(t), DBMaxConns: 32,
 		RateKey: bytes.Repeat([]byte{1}, 32), TombstoneKey: bytes.Repeat([]byte{2}, 32),
 		TrustProxyHeader: true, LogLevel: "info", ShutdownGrace: 5 * time.Second,
-		WebHost: "plainbrowser.com", APIHost: "api.plainbrowser.com"}
+		WebHost: "plainbrowser.com", APIHost: "api.plainbrowser.com",
+		BlockedWords: wordlist.Default()}
 	deps := app.Deps{Log: slog.New(slog.NewJSONHandler(e.logs, nil)), Clock: e.clock, Bucket: e.bucket, ManualJobs: true}
 	if change != nil {
 		change(&cfg, &deps)

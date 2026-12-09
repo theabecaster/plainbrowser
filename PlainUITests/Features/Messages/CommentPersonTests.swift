@@ -134,9 +134,14 @@ final class CommentPersonCaptureTests: XCTestCase {
                 app.buttons["foundMore"].tap()
                 pause(1)
                 shot("comment-person-menu")
-                // Closes the menu.
-                app.buttons["foundMore"].tap()
-                pause(0.6)
+                // Report… closes the card and opens the comment's report.
+                app.buttons["Report…"].tap()
+                XCTAssertTrue(app.descendants(matching: .any)["siteCommentReportSheet"].firstMatch.waitFor(timeout: 10))
+                pause(1)
+                shot("comment-person-report")
+                app.buttons["Cancel"].firstMatch.tap()
+                pause(1)
+                continue
             }
             CommentPersonScene.close(app)
         }

@@ -23,6 +23,7 @@ import (
 	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/ops"
 	"plainbrowser.com/server/internal/testpg"
+	"plainbrowser.com/server/internal/wordlist"
 )
 
 // fixture is docs/messages-fixtures/ai-reports.json, shared with the app.
@@ -87,7 +88,8 @@ func newEnv(t *testing.T) *env {
 	cfg := config.Config{Env: "prod", Addr: "127.0.0.1:0", DatabaseURL: testpg.URL(t), DBMaxConns: 32,
 		RateKey: bytes.Repeat([]byte{1}, 32), TombstoneKey: bytes.Repeat([]byte{2}, 32),
 		TrustProxyHeader: true, LogLevel: "info", ShutdownGrace: 5 * time.Second,
-		WebHost: "plainbrowser.com", APIHost: "api.plainbrowser.com"}
+		WebHost: "plainbrowser.com", APIHost: "api.plainbrowser.com",
+		BlockedWords: wordlist.Default()}
 	a, err := app.Start(context.Background(), cfg, app.Deps{Log: slog.New(slog.NewJSONHandler(io.Discard, nil)),
 		Clock: e.clock, Bucket: bucket.NewMemory(e.clock.Now), ManualJobs: true})
 	if err != nil {

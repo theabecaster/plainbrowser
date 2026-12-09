@@ -165,6 +165,11 @@ final class SidePanePicker: UIControl {
 
     // MARK: Layout
 
+    /// The track's width with every glyph at its full slot and no word (`glyphsWidth`).
+    var glyphsWidth: CGFloat {
+        SidePanePickerLayout.glyphsWidth(count: segments.count, glyph: segments.map(\.glyphWidth).max() ?? 0)
+    }
+
     private func makeLayout() -> SidePanePickerLayout {
         let glyph = segments.map(\.glyphWidth).max() ?? 0
         return SidePanePickerLayout(

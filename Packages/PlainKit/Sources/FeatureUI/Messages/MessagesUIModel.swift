@@ -458,9 +458,9 @@ nonisolated public struct ChatMember: Identifiable, Hashable, Sendable {
 nonisolated public enum ChatSetup: Hashable, Sendable {
     /// Publishing this phone's keys: a moment.
     case publishing
-    /// The account key is on its way from the person's other device through iCloud Keychain.
+    /// The short wait for the account key from iCloud Keychain.
     case waitingForKey
-    /// The wait ended without the key: the Passport has the choices.
+    /// The wait ended without the key: Start Fresh is offered, and the phone keeps looking.
     case keyMissing
     /// The account is on as many devices as it can be.
     case tooManyDevices

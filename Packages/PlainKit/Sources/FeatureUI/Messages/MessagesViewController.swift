@@ -41,6 +41,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     public var onFind: ((String) -> Void)?
     /// The Passport, from the list's header. Nil: the header has no Passport button.
     public var onShowPassport: (() -> Void)?
+    /// Start Fresh on the list of a phone without the account key; without it, the Passport.
+    public var onStartFresh: (() -> Void)?
     /// A message sent from the conversation on screen has left (the moment for the one
     /// notification ask, `messages-placement.md` §8).
     public var onSendDelivered: (() -> Void)?
@@ -271,6 +273,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     func listAddFriend() { onAddFriend?() }
     func listShowRequests() { onShowRequests?() }
     func listShowPassport() { onShowPassport?() }
+    func listStartFresh() { (onStartFresh ?? onShowPassport)?() }
     var listShowsDone: Bool { style == .fullScreen }
     var listCanAddFriend: Bool { true }
     var listCanShowPassport: Bool { onShowPassport != nil }

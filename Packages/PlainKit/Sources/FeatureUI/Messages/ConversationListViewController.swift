@@ -231,6 +231,9 @@ protocol ConversationListHost: AnyObject {
     func listAddFriend()
     /// The Passport: the account, friends, Sign Out and Delete Account.
     func listShowPassport()
+    /// Start Fresh, tapped on the list of a phone without the account key: the Passport opens
+    /// with the confirmation up (docs/research/new-device-keys.md §3.2).
+    func listStartFresh()
     func listShowRequests()
     /// More items for a conversation's menu (Report, Block).
     func listMenuItems(for conversation: UUID) -> [UIMenuElement]
@@ -360,7 +363,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
                 let setup = self.setup ?? .publishing
                 let choice = setup == .keyMissing || setup == .tooManyDevices
                 cell.show(
-                    symbol: choice ? "exclamationmark.icloud" : "icloud.and.arrow.down", text: MessagesWording.setupTitle(setup),
+                    symbol: setup == .tooManyDevices ? "exclamationmark.icloud" : "icloud.and.arrow.down", text: MessagesWording.setupTitle(setup),
                     isAction: choice, identifier: "messages.setupLine"
                 )
             case .requests:
@@ -384,7 +387,15 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         }
 
         emptyState.onAction = { [weak self] in self?.host?.listAddFriend() }
-        emptyState.onSetupAction = { [weak self] in self?.showSetup() }
+        emptyState.onSetupAction = { [weak self] in
+            guard let self else { return }
+            if self.setup == .keyMissing {
+                Signposts.signposter.emitEvent(Signposts.messagesSetupBanner, "startFresh")
+                self.host?.listStartFresh()
+            } else {
+                self.showSetup()
+            }
+        }
         for subview in [collectionView!, emptyState, header] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
@@ -1098,7 +1109,7 @@ final class PinnedTile: UIControl {
 /// the way to the choices when there are any.
 final class ListEmptyView: UIView {
     var onAction: () -> Void = {}
-    /// The setup's button: the Passport, where Check Again and Set Up on This iPhone are.
+    /// The setup's button: Start Fresh (the Passport, its confirmation up), or the Passport.
     var onSetupAction: () -> Void = {}
     private let button = UIButton(type: .system)
     private let symbol = UIImageView(image: UIImage(systemName: "bubble.left.and.bubble.right"))
@@ -1175,11 +1186,13 @@ final class ListEmptyView: UIView {
         guard setup != self.setup else { return }
         let announce = setup != nil
         self.setup = setup
-        let waits = setup == .publishing || setup == .waitingForKey
+        // A wait turns the spinner, and so does the ask of a phone without the account key: it
+        // is still looking for the key while it offers Start Fresh.
+        let busy = setup == .publishing || setup == .waitingForKey || setup == .keyMissing
         symbol.image = UIImage(systemName: setup == nil ? "bubble.left.and.bubble.right" : "exclamationmark.icloud")
-        symbol.isHidden = waits
-        spinner.isHidden = !waits
-        if waits { spinner.startAnimating() } else { spinner.stopAnimating() }
+        symbol.isHidden = busy
+        spinner.isHidden = !busy
+        if busy { spinner.startAnimating() } else { spinner.stopAnimating() }
         title.isHidden = setup == nil
         title.text = setup.map(MessagesWording.setupTitle)
         label.text = setup.map(MessagesWording.setupDetail) ?? MessagesWording.emptyList
@@ -1193,8 +1206,9 @@ final class ListEmptyView: UIView {
         if let setup {
             // Only a choice to make has a button; a wait has nothing to tap.
             button.isHidden = setup == .publishing || setup == .waitingForKey
-            button.configuration?.title = MessagesWording.setupOptions
-            button.accessibilityIdentifier = "messages.setup.options"
+            // Start Fresh is said where it is offered; too many devices leads to the Passport.
+            button.configuration?.title = setup == .keyMissing ? MessagesWording.startFresh : MessagesWording.setupOptions
+            button.accessibilityIdentifier = setup == .keyMissing ? "messages.setup.startFresh" : "messages.setup.options"
         } else {
             button.isHidden = !showsAction
             button.configuration?.title = MessagesWording.addFriend

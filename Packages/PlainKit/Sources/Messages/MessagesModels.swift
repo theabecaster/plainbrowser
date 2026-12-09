@@ -55,9 +55,9 @@ public enum MessagesSetupStep: Hashable, Sendable {
     /// The account key lives on the person's other iPhone and has not reached this one through
     /// iCloud Keychain yet: a short, bounded wait.
     case waitingForKey
-    /// The wait ended without the key. The person chooses: keep waiting, or set Messages up again
-    /// on this iPhone with a new key (the other iPhone is signed out of Messages, friends see a
-    /// key change).
+    /// The wait ended without the key. The phone keeps looking for it and enrolls by itself if it
+    /// comes; meanwhile the person may Start Fresh on this iPhone with a new key (the other
+    /// devices are signed out of Messages, friends see a key change). Kept across launches.
     case keyMissing
     /// The account is on as many devices as it can be, and every one is in use.
     case tooManyDevices

@@ -16,14 +16,18 @@ extension ChatSetup {
 
     /// A wait: nothing to tap, a spinner. Otherwise a choice to make.
     var waits: Bool { self == .publishing || self == .waitingForKey }
+    /// Something is still going on, so a spinner turns: a wait, or the ask of a phone without the
+    /// account key, which keeps looking for it while Start Fresh is offered
+    /// (docs/research/new-device-keys.md §3.1).
+    var isBusy: Bool { waits || self == .keyMissing }
 }
 
 #if os(iOS)
 import DesignSystem
 import SwiftUI
 
-/// The setup's status: a spinner while it waits (an alert mark when a choice is needed), the
-/// title, and the line under it.
+/// The setup's status: a spinner while it waits or looks (an alert mark with too many devices),
+/// the title, and the line under it.
 struct PassportSetupStatus: View {
     let setup: ChatSetup
     /// Centered, for the intro's step; leading, for a list row.
@@ -35,7 +39,7 @@ struct PassportSetupStatus: View {
             : AnyLayout(HStackLayout(alignment: .top, spacing: Spacing.m))
         layout {
             Group {
-                if setup.waits {
+                if setup.isBusy {
                     ProgressView()
                 } else {
                     Image(systemName: "exclamationmark.icloud").foregroundStyle(Style.accent).font(.title3)

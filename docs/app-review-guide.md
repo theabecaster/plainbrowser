@@ -12,9 +12,9 @@ Lead or Gap. They fall into four groups:
 
 1. **Apple's rules.** Met, with one judgment call: Messages are end-to-end encrypted, so the
    server can't filter them (1.2, Watch).
-2. **Operations.** Production runs the server with the review variables (read 2026-12-09). Not
-   done: no moderator is set on production, so a report pushes nobody; and reports need an
-   answer within 24 hours, during review and after.
+2. **Operations.** Production must run the server with the review variables. Before submitting,
+   the lead checks that production has a moderator (else a report pushes nobody); reports need
+   an answer within 24 hours, during review and after.
 3. **Owner items.** Web-UI items only. The notification filtering entitlement no longer gates
    1.0 (owner, 2026-12-09): 1.0 ships without it and the first update after the grant adds it.
 4. **Review aids.** A sign-in video helps a reviewer who misreads the fixed code (risk 1).
@@ -99,8 +99,8 @@ one line on it, so the reviewer knows what to expect.
 | They look for | How Plain meets it | Status |
 |---|---|---|
 | "A method for filtering objectionable material" | Comments: a word filter (249 terms, LDNOOBW, trimmed), a link filter, duplicate and rate limits. Messages are end-to-end encrypted, so the server can't scan them. Instead: a stranger's request carries one text until accepted, three declined requests stop that person, and there are send limits | Comments: Done (the filter deploys with the server). Messages: **Watch**, no rule exempts encrypted chat |
-| Report, with "timely responses" | Message: touch and hold, Report…. Chat: list row menu or the chat's info. Requests: •••. Comment: menu, Report. A group's photo and name are set by its members and are end-to-end encrypted like messages: Report on the chat reports the group and the chosen messages (a report carries no profile or group photo; say so if asked). A push reaches the owner for each report | Done |
-| Acting within 24 hours, removing the content and ejecting the user (reviewers' wording; Apple's rule says "timely") | Terms: "Plain reads every report and acts within 24 hours: it removes content that breaks these rules and ends the accounts of people who post it." | **Owner**: during review and for as long as Plain ships |
+| Report, with "timely responses" | Message: touch and hold, Report…. Chat: list row menu or the chat's info. Requests: •••. Comment: menu, Report. A group's photo and name are set by its members and are end-to-end encrypted like messages: Report on the chat reports the group and the chosen messages (a report carries no profile or group photo; say so if asked). A push reaches the owner for each report; with `PLAIN_REPORT_ALERT_EMAIL` set, an email alert (bursts coalesced) and a daily digest of open reports, with a LATE line at 20 hours (`docs/messages-moderation.md` §6.1a). `plain-server reports summary` and the moderation terminal app show every open report and its age. In Site Comments, reports from 3 established accounts hide the comment at once until a person restores or removes it (§5.5) | Done (email: once the address is set) |
+| Acting within 24 hours, removing the content and ejecting the user (reviewers' wording; Apple's rule says "timely") | Terms: "Plain reads every report and acts within 24 hours: it removes content that breaks these rules and ends the accounts of people who post it." `comments remove` and `ban` cover all 11 rules of the terms. Nothing bans by itself | **Owner**: during review and for as long as Plain ships |
 | Block abusive users, and their content leaves at once | Chat menu, Block. Requests' •••. Comment menu, "Block @user" (their comments leave the view). A block stops content both ways at the server | Done |
 | Published contact information | `/support` (also the App Store Support URL), About > Support, the ban notice | Done |
 | Terms with "no tolerance for objectionable content or abusive users", agreed before posting | `docs/terms.md` §"Plain does not tolerate objectionable content or abusive users". The sign-in form links it: "By continuing, you agree…" | Done |
@@ -190,17 +190,15 @@ How it works:
 
 ### Steps for the lead (in order)
 
-**State on 2026-12-09, read without changing anything:** steps 1 to 4 are done. Production runs
-`server-prod` 4984374b with the four `PLAIN_REVIEW_*` variables; `./plain-server review status`
-shows `@plain.review` and `@plain.team`, friends, **both with keys published**; the bot's
-LaunchAgent on test Mac 2 is running and answered the reviewer account on 2026-12-08. Sign-ups
-are open (invite gate off, 7 of 200 accounts), the away switch is off, comments are on, and
-plainbrowser.com's thread has Plain Team's comments. **Left for the lead:** the reviewer account
-already has a key from that test, so run the reset and `review setup` of step 5 last, after the
-1.0 build is attached and nobody will sign in to it again; then step 6. Also add the owner as
-a moderator (`docs/app-store-submission.md`, item 8): production has none, so no report pushes
-him today. `railway ssh` needs `./plain-server`, not `plain-server` (the binary is not on the
-container's PATH).
+**Checks before submitting (read-only):** steps 1 to 4 are done when production runs the
+current server with the four `PLAIN_REVIEW_*` variables; `./plain-server review status` shows
+`@plain.review` and `@plain.team`, friends, with keys published; the bot's LaunchAgent on the
+test Mac is running; sign-ups are open and under the `max_accounts` cap, the away
+switch is not set, comments mode is `on`, and plainbrowser.com's thread has Plain Team's comments. Run the
+reset and `review setup` of step 5 last, after the 1.0 build is attached and nobody will sign in
+to the reviewer account again; then step 6. Also confirm a moderator exists
+(`docs/app-store-submission.md`, item 8); if none does, no report pushes anyone. `railway ssh` needs `./plain-server`, not
+`plain-server` (the binary is not on the container's PATH).
 
 The codes are already generated: `scripts/review-account.sh generate` stored
 `plain-review-account` and `plain-review-team` in this Mac's login Keychain on 2026-12-07.
@@ -343,9 +341,9 @@ or install again (step 4), which also restarts it. Logs: `ssh <mac2> 'sh -s -- -
    2026-12-09). 1.0 ships without it; the notes describe what a reviewer sees. Recommendation:
    apply it the day it's granted (`docs/research/messages-notifications.md` §13) and ship it as
    the first update.
-2. **Production runs the server (closed 2026-12-09)**: the review sign-in, the word filter and
-   `/terms` are live. What is left of the lead's steps: the reset and `review setup` (step 5)
-   right before submitting, and step 6.
+2. **Production must run the server**: the review sign-in, the word filter and `/terms` live.
+   The lead's remaining steps: the reset and `review setup` (step 5) right before submitting,
+   and step 6.
 3. **The sign-in video: recorded, not attached.** One 2026 report shows a fixed code can still be
    misread as "can't receive the code". The demo is
    `~/plainbrowser/build/review-video/plain-review-demo-v3.mp4` on the owner's Mac (gitignored, so
@@ -360,8 +358,8 @@ or install again (step 4), which also restarts it. Logs: `ssh <mac2> 'sh -s -- -
    beside it, in `driver/`, for a re-recording. Recommendation: the lead attaches it in App Review
    Information (App Store Connect, or the API's `appStoreReviewAttachments`).
 4. **Someone must answer reports within 24 hours, during review and after.** Report pushes
-   reach the accounts in `moderators`, and production has none (read 2026-12-09): add the
-   owner's account first (`./plain-server moderators add @<handle>`). Recommendation: the owner
+   reach the accounts in `moderators`; the lead checks production has one and adds the
+   owner's account if not (`./plain-server moderators add @<handle>`). Recommendation: the owner
    also checks `./plain-server reports list` every day.
    Each report gets a real decision from its content, including the reviewer's test reports.
 5. **Owner web-UI items** from the submission doc: the App Privacy label, the DSA trader status,
@@ -379,11 +377,12 @@ or install again (step 4), which also restarts it. Logs: `ssh <mac2> 'sh -s -- -
    tighter, a neutral line for everyone ("Enter the 6-digit code.") would do it, never a special
    case for one address.
 9. **A second reviewer on another Apple Account.** The first reviewer's phone made the account's
-   Messages key, which sits in their iCloud Keychain. A second reviewer's phone waits 60 seconds,
-   then asks "Your Messages key hasn't arrived…" with Set Up on This iPhone, which replaces the
-   key (protocol §6). The notes tell them to tap it. Not tested: Plain Team answering after
-   the key change (the bot accepts an unverified friend's new key, as the app does, but no test
-   covers it). Recommendations: run the reset before each submission; test a key replacement
+   Messages key, which sits in their iCloud Keychain. A second reviewer's phone waits 10 seconds,
+   then shows "Looking for your messages" with Start Fresh, which replaces the key (protocol §6;
+   docs/research/new-device-keys.md). The notes tell them to tap it: "If Messages says 'Looking
+   for your messages', tap Start Fresh." Plain Team takes the review account's new key by itself
+   and says hello again under each new key (`tools/plain-friends`, `reviewTick`). Not tested end
+   to end: that hello after a key change on the dev server (`PLAIN_FRIENDS_REVIEW_E2E`). Recommendations: run the reset before each submission; test a key replacement
    against the bot on the dev server once; if a rejection names it, add a second review account.
 
 ## Sources

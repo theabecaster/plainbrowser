@@ -310,15 +310,18 @@ Replacing is an identity change; revoking a device is not.
 A phone that signs in to an account whose list it cannot sign (no account key here, or an old
 one) never replaces the key by itself:
 
-1. **Wait.** iCloud Keychain usually brings the key within seconds of signing in. Setup shows
-   "Waiting for iCloud Keychain" and looks for the key every 2 s for up to 60 s
-   (`FixedChoices.messagesAccountKeyWait`). If it comes, the phone enrolls as an ordinary new
-   device. Each later start waits again the same way.
-2. **Ask.** When the wait ends without it, setup stops and the Passport asks, in plain words:
-   "Your Messages key hasn't arrived. It's in iCloud Keychain on your other device. Open Plain
-   there, or check that iCloud Keychain is on in Settings." with **Check Again** and **Set Up on
-   This iPhone**, which confirms first: "Your other device will be signed out of Messages. Friends will see a notice
-   that your Messages key changed."
+1. **Wait.** Setup shows "Setting up Messages" and looks for the key every 2 s for up to 10 s
+   (`FixedChoices.messagesAccountKeyWait`; 60 s until 2026-12-09). If it comes, the phone enrolls
+   as an ordinary new device.
+2. **Ask, and keep looking** (2026-12-09, docs/research/new-device-keys.md). When the wait ends
+   without it, the phone asks, the same way on the Passport, the Messages list, the intro and
+   (as a way to the Passport) Site Comments: "Looking for your messages", "They arrive on their
+   own from a device that shares your iCloud Keychain.", and **Start Fresh**, which confirms
+   first: "This iPhone won't get your earlier messages. Your other devices are signed out of
+   Messages. Friends see that your key changed." While it asks and Plain is in front, it goes on
+   looking every 2 s and enrolls by itself when the key comes. The ask is kept with the session
+   (`keyAsked`): a return to Plain or a launch shows it at once, and only looks; a new sign-in
+   waits again.
 3. **Re-authenticate when asked.** The replacement needs a re-authentication under 5 minutes
    old. A sign-in carries one (auth §5.5), so right after signing in nothing more is asked. Later,
    the server answers `reauth_required`; the Passport runs the account's reauth (Apple's sheet,

@@ -96,6 +96,9 @@ extension BrowserViewController: GalleryHost {
     @discardableResult
     func presentGallery(source: StaticString, interactive: Bool = false) -> TabGalleryTransition? {
         guard !isShowingGallery, presentedViewController == nil else { return nil }
+        // Messages over the whole window is the screen (arriving too): no switcher from under it.
+        // Its Done, or the Messages button, goes back to the page first.
+        guard !isMessagesSurfaceOpen else { return nil }
         // The post viewer over Messages is the screen: no switcher from under it. Beside the
         // chat (the page area) the bar is still there, and the switcher takes the viewer's place.
         if isShowingPostViewer {

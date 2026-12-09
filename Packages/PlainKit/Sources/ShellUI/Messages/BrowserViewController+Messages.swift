@@ -455,7 +455,7 @@ extension BrowserViewController {
     /// center, never frame (mid-way it has a transform, and autoresizing is not to be trusted
     /// under one), so a window that turns mid-way still ends with Messages over all of it.
     func layoutMessagesSurface() {
-        guard let surface = messagesUI.surface?.view, !surface.isHidden, messagesUI.zoom == nil else { return }
+        guard let surface = messagesUI.surface?.view, messagesUI.zoom == nil else { return }
         let size = view.bounds.size
         let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
         if surface.bounds.size != size { surface.bounds.size = size }
@@ -519,7 +519,16 @@ extension BrowserViewController {
     func messagesFollowLayout() {
         let state = messagesUI
         // A card's zoom has the surface: its end calls this again.
-        guard hasMessages, state.zoom == nil else { return }
+        guard hasMessages, state.zoom == nil, duo.layout != nil else { return }
+        if !messagesShowsInPane, isMessagesOpen, !state.surfaceTarget {
+            // What cannot have Messages over it now keeps the screen, and Messages is closed
+            // (the state says so, and the button with it), as a tap there would be refused.
+            let sheetUp = presentedViewController != nil && !(presentedViewController is PageSheetController)
+            if isShowingGallery || sheetUp {
+                sidePaneUI.set(requested: false)
+                return saveSidePaneState()
+            }
+        }
         state.surfaceMotion = .instant
         defer { state.surfaceMotion = .animated }
         if messagesShowsInPane {
@@ -537,14 +546,9 @@ extension BrowserViewController {
                 setSidePane(open: true, flicked: false, animated: false)
             }
             if isMessagesOpen, let carried { sidePaneUI.controller?.messages?.open(carried, animated: false) }
+            // The pane's own state is kept again (over the whole window it was not).
+            saveSidePaneState()
         } else if isMessagesOpen, !state.surfaceTarget {
-            // What cannot have Messages over it now keeps the screen, and Messages is closed
-            // (the state says so, and the button with it), as a tap there would be refused.
-            let sheetUp = presentedViewController != nil && !(presentedViewController is PageSheetController)
-            guard !isShowingGallery, !sheetUp else {
-                sidePaneUI.set(requested: false)
-                return saveSidePaneState()
-            }
             if isEditingAddress { endAddressEditing() }
             let conversation = sidePaneUI.controller?.messages?.openConversation
             renderMessagesSurface()
@@ -585,8 +589,9 @@ extension BrowserViewController {
         // A pane built before the service (open at a cold launch) offers Messages now.
         if hasMessages {
             sidePaneUI.controller?.messagesDidArrive()
-            // Messages exists from now: a pane already open on it counts as Messages open.
-            sideRequestDidChange()
+            // Messages exists from now: a side request already open on it counts as Messages
+            // open, and is drawn where the layout shows it.
+            messagesFollowLayout()
         }
         guard hasMessages, tabsUI.isLaunchDone, !messagesUI.didStart else { return }
         messagesUI.didStart = true

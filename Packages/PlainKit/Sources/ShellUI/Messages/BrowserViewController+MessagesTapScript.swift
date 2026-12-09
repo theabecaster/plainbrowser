@@ -112,24 +112,30 @@ extension BrowserViewController {
     }
 
     /// What is on screen: Messages' view where it belongs, whole, at rest and taking touches.
-    /// The surface: over the whole window, to the point. The pane: all of it inside the window.
+    /// The surface (where no pane can show): over the whole window, to the point. The pane: all
+    /// of it inside the window, and no surface left over the page.
     private var debugMessagesShown: Bool {
         func there(_ candidate: UIView?) -> CGRect? {
             guard let candidate, candidate.window != nil else { return nil }
             var walk: UIView? = candidate
             while let current = walk, current !== view.superview {
-                if current.isHidden || current.alpha < 0.99 || !current.isUserInteractionEnabled { return nil }
+                let opacity = (current.layer.presentation() ?? current.layer).opacity
+                if current.isHidden || opacity < 0.99 || !current.isUserInteractionEnabled { return nil }
+                if current.layer.animation(forKey: "opacity") != nil { return nil }
                 walk = current.superview
             }
             return (candidate.layer.presentation() ?? candidate.layer).convert(candidate.layer.bounds, to: view.layer.presentation() ?? view.layer)
         }
-        if let frame = there(messagesUI.surface?.view) {
+        let surface = messagesUI.surface?.view
+        guard messagesShowsInPane else {
+            guard let frame = there(surface) else { return false }
             let window = view.bounds
             let whole = abs(frame.minX - window.minX) < 1 && abs(frame.minY - window.minY) < 1
                 && abs(frame.width - window.width) < 1 && abs(frame.height - window.height) < 1
             return whole && !messagesUI.surfaceDriver.isRunning
         }
-        guard sidePaneUI.controller?.section == .messages, let frame = there(sidePaneUI.controller?.view) else { return false }
+        guard surface?.isHidden != false, sidePaneUI.controller?.section == .messages,
+              let frame = there(sidePaneUI.controller?.view) else { return false }
         let seen = frame.intersection(view.bounds)
         return !seen.isNull && seen.width > frame.width - 1 && seen.height > frame.height - 1 && frame.width > 100
             && !sidePaneUI.isAnimating

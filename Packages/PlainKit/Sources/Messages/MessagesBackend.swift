@@ -174,6 +174,7 @@ protocol MessagesBackend: Sendable {
     func countdownNudgeHandles(key: String, conversationID: String) async -> [String]
     func ownCountdownCounts(conversationID: String) async -> (hour: Int, day: Int)
     func registerActivityToken(_ token: Data?) async
+    func countdownCatchingUp() async -> Bool
     func deleteLocally(messageID: String, conversationID: String) async
     /// Loads an attachment that waits for a tap (a large video, a file) or failed for the
     /// network; nothing for one already here or gone.
@@ -211,4 +212,5 @@ extension MessagesBackend {
     func countdownNudgeHandles(key: String, conversationID: String) async -> [String] { [] }
     func ownCountdownCounts(conversationID: String) async -> (hour: Int, day: Int) { (0, 0) }
     func registerActivityToken(_ token: Data?) async {}
+    func countdownCatchingUp() async -> Bool { false }
 }

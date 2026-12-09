@@ -246,4 +246,37 @@ import Testing
         let past = Self.input(phase: .ended, endIn: -Int64(CountdownChoices.settleSeconds) * 1000 - 1)
         #expect(Self.cards([past], live: ["k1"]).end == ["k1"])
     }
+
+    /// Code review B2 #13: an own countdown not yet accepted shows a card, never arms a reminder.
+    @Test func provisionalCardNoReminder() {
+        var i = Self.input(answer: nil, mine: true)
+        i.provisional = true
+        #expect(Self.plan([i]).schedule.isEmpty)
+        #expect(Self.cards([i]).show == ["k1"])
+    }
+
+    /// Code review B2 #10: a delivered reminder whose words changed (an edit after zero) goes.
+    @Test func editedDeliveredGoes() {
+        let i = Self.input(phase: .ended, endIn: -1000)
+        let same = CountdownReminderPlanner.plan([i], serverNowMs: Self.now, pending: [], delivered: [Self.id], deliveredBodies: [Self.id: "I'm on"])
+        #expect(same.removeDelivered.isEmpty)
+        let edited = CountdownReminderPlanner.plan([i], serverNowMs: Self.now, pending: [], delivered: [Self.id], deliveredBodies: [Self.id: "I'm in"])
+        #expect(edited.removeDelivered == [Self.id])
+    }
+
+    /// Code review B2 #11: one more pass at the next zero, then at settle.
+    @Test func nextBoundary() {
+        #expect(CountdownReminderPlanner.nextBoundary([Self.input(endIn: 600_000)], serverNowMs: Self.now) == 600_000)
+        let ended = Self.input(phase: .ended, endIn: -1000)
+        #expect(CountdownReminderPlanner.nextBoundary([ended], serverNowMs: Self.now) == UInt64(CountdownChoices.settleSeconds) * 1000 - 1000)
+        #expect(CountdownReminderPlanner.nextBoundary([], serverNowMs: Self.now) == nil)
+    }
+
+    /// Tier B: a pushed card stays for In, Late or no answer; Can't ends it (§14.8 R18).
+    @Test func pushedCardKeptUnlessCant() {
+        let none = Self.input(answer: nil)
+        #expect(CountdownActivityPlanner.plan([none], serverNowMs: Self.now, live: ["k1"], canStart: false, pushed: ["k1"]).show.count == 1)
+        let out = Self.input(answer: .out)
+        #expect(CountdownActivityPlanner.plan([out], serverNowMs: Self.now, live: ["k1"], canStart: false, pushed: ["k1"]).end == ["k1"])
+    }
 }

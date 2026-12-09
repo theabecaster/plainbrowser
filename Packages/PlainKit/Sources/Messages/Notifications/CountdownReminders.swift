@@ -13,20 +13,26 @@ public enum CountdownReminders {
     /// Called after every pass: the app's Live Activities follow the same inputs.
     public static var passed: (@MainActor () -> Void)?
 
-    static func reconcile(service: MessagesService, center: UNUserNotificationCenter, openConversation: String? = nil) async {
+    /// Returns the seconds to the next zero or settle of a countdown here, when one more pass is due.
+    @discardableResult
+    static func reconcile(service: MessagesService, center: UNUserNotificationCenter, openConversation: String? = nil) async -> Double? {
         let inputs = await service.countdownReminderInputs()
         let pendingRequests = await center.pendingNotificationRequests()
         let pending = Set(pendingRequests.map(\.identifier).filter { $0.hasPrefix(CountdownNotifications.reminderPrefix) })
-        let delivered = Set(await center.deliveredNotifications().map(\.request.identifier).filter {
-            $0.hasPrefix(CountdownNotifications.reminderPrefix)
-        })
+        var deliveredBodies = [String: String]()
+        for n in await center.deliveredNotifications() where n.request.identifier.hasPrefix(CountdownNotifications.reminderPrefix) {
+            deliveredBodies[n.request.identifier] = n.request.content.body
+        }
+        let delivered = Set(deliveredBodies.keys)
         defer { passed?() }
         // Nothing to do and nothing held: the common case costs one read.
-        guard !inputs.isEmpty || !pending.isEmpty || !delivered.isEmpty else { return }
+        guard !inputs.isEmpty || !pending.isEmpty || !delivered.isEmpty else { return nil }
         let wall = UInt64(max(0, Date().timeIntervalSince1970 * 1000))
+        let now = ServerTime.shared.now(wallMs: wall)
         let plan = CountdownReminderPlanner.plan(
-            inputs, serverNowMs: ServerTime.shared.now(wallMs: wall), pending: pending, delivered: delivered, openConversation: openConversation
+            inputs, serverNowMs: now, pending: pending, delivered: delivered, openConversation: openConversation, deliveredBodies: deliveredBodies
         )
+        let next = CountdownReminderPlanner.nextBoundary(inputs, serverNowMs: now).map { Double($0) / 1000 }
         if !plan.removePending.isEmpty { center.removePendingNotificationRequests(withIdentifiers: plan.removePending) }
         if !plan.removeDelivered.isEmpty { center.removeDeliveredNotifications(withIdentifiers: plan.removeDelivered) }
         var armed = [String: UInt64]()
@@ -43,6 +49,7 @@ public enum CountdownReminders {
         if !armed.isEmpty || !cleared.isEmpty || !plan.consumed.isEmpty || !plan.suppressed.isEmpty {
             await service.noteCountdownReminders(armed: armed, cleared: cleared, consumed: plan.consumed, suppressed: plan.suppressed)
         }
+        return next
     }
 
     /// A reminder (§4.2, §5.2): Time Sensitive, in its chat's thread, with what the extension

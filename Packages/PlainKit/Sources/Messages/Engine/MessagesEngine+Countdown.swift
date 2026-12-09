@@ -108,10 +108,10 @@ extension MessagesEngine {
     }
 
     /// The server accepted one of this device's own sends: a change event takes its `seq`/`at`.
-    nonisolated static func settleCountdownEvent(client: ID16, account: ID16, seq: UInt64, at: UInt64, in db: Database) throws {
+    nonisolated static func settleCountdownEvent(client: ID16, account: ID16, seq: UInt64, at: UInt64?, in db: Database) throws {
         try db.execute(
             sql: "UPDATE countdown_event SET seq = coalesce(seq, ?), at = coalesce(at, ?) WHERE account = ? AND client_id = ?",
-            arguments: [Int64(seq), Int64(at), account.uuidString, client.bytes]
+            arguments: [Int64(seq), at.map { Int64($0) }, account.uuidString, client.bytes]
         )
     }
 
@@ -223,20 +223,40 @@ extension MessagesEngine {
             // This account's answer: the fold's, unless this device's own answer is still on its
             // way (an outbox row not failed or expired): that one counts here at once (§14.8 R11).
             if let meID = ID16(uuidString: me) { read.myAnswer = read.state?.answers[meID] }
-            if let pending = try Row.fetchOne(
-                db,
-                sql: """
-                    SELECT r.answer, r.emoji FROM reaction r JOIN contact c ON c.id = r.reactor_id
-                    JOIN outbox o ON o.client_id = r.client_id AND o.kind = 3 AND o.state IN (0, 1, 2)
-                    WHERE r.message_id = ? AND c.account_id = ?
-                    """,
-                arguments: [messageID, me]
-            ) {
-                read.myAnswer = (pending["emoji"] as String?) == nil ? nil : (pending["answer"] as String?).flatMap(CountdownAnswer.init(rawValue:))
+            // Read from the outbox itself, so another device's newer reaction replacing the
+            // shared row never hides it (code review B2 #4).
+            if let data = try Data.fetchOne(
+                db, sql: "SELECT content FROM outbox WHERE message_id = ? AND kind = 3 AND state IN (0, 1, 2) ORDER BY id DESC LIMIT 1",
+                arguments: [messageID]
+            ), let content = try? JSONDecoder().decode(OutboxContent.self, from: data),
+               case .reaction(_, _, let emoji, let remove)? = try? Body.parse(content.body) {
+                read.myAnswer = CountdownBody.answer(inBody: content.body, emoji: emoji, remove: remove)
             }
             out[messageID] = read
         }
         return out
+    }
+
+    /// Drops `item` when it is a countdown answer whose countdown stopped before it could leave:
+    /// the outbox row and its local reaction go (code review B2 #3). True when dropped.
+    func dropExpiredAnswer(_ item: OutboxItem) async -> Bool {
+        guard item.kind == .reaction, let store, let me = own?.account.uuidString,
+              case .reaction(_, _, let emoji, let remove)? = try? Body.parse(item.content.body),
+              CountdownBody.answer(inBody: item.content.body, emoji: emoji, remove: remove) != nil
+        else { return false }
+        let now = serverNowMs
+        let dropped = try? await store.write { db -> Bool in
+            guard let message = try item.message(in: db),
+                  let read = try Self.readCountdowns([message], conversationRow: item.conversationRow, me: me, in: db)[message],
+                  let state = read.state, !state.isRunning(now: now)
+            else { return false }
+            try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
+            try db.execute(sql: "DELETE FROM reaction WHERE client_id = ?", arguments: [item.clientID.bytes])
+            return true
+        }
+        guard dropped == true else { return false }
+        emit(.messagesChanged(conversationID: item.conversation.uuidString))
+        return true
     }
 
     /// The conversation's view of a countdown (`MessageCountdown`), at server time `now`.
@@ -392,7 +412,10 @@ extension MessagesEngine {
 extension MessagesEngine {
     /// Every countdown that may still need a reminder or a card on this phone (running, or ended
     /// less than the settle ago), with what the planner needs (chat-timer-plan §13.3, §14.8 R18).
+    func countdownCatchingUp() -> Bool { queueDrains > 0 }
+
     func countdownReminderInputs() async -> [CountdownReminderInput] {
+        await boot()
         guard let store, let own else { return [] }
         let me = own.account.uuidString
         let serverNow = serverNowMs
@@ -400,7 +423,10 @@ extension MessagesEngine {
         let tombstones = countdownTombstones.read(nowMs: serverNow)
         // Only countdowns that can still matter: sent in the last 6 hours (4 h, three +5 and the
         // settle fit), so a pass never folds the whole history (code review, minor 23).
-        let recent = Int64(nowMs) - Int64(6 * MessagesRules.hourMs)
+        // Accepted ones by server time, so a phone whose clock is off never drops a running one
+        // (code review B2 #7); own ones not yet accepted by this phone's time.
+        let recent = Int64(serverNow) - Int64(6 * MessagesRules.hourMs)
+        let recentLocal = Int64(nowMs) - Int64(6 * MessagesRules.hourMs)
         return (try? await store.read { db -> [CountdownReminderInput] in
             let conversations = try Row.fetchAll(
                 db,
@@ -414,12 +440,27 @@ extension MessagesEngine {
             for c in conversations {
                 let row: Int64 = c["id"]
                 let ids = try Int64.fetchAll(
-                    db, sql: "SELECT d.message_id FROM countdown d JOIN message m ON m.id = d.message_id WHERE d.conversation_id = ? AND d.void = 0 AND m.sent_at > ?",
-                    arguments: [row, recent]
+                    db,
+                    sql: """
+                        SELECT d.message_id FROM countdown d JOIN message m ON m.id = d.message_id WHERE d.conversation_id = ? AND d.void = 0
+                        AND (m.server_at > ? OR (m.server_at IS NULL AND m.sent_at > ?))
+                        """,
+                    arguments: [row, recent, recentLocal]
                 )
                 let reads = try Self.readCountdowns(ids, conversationRow: row, me: me, in: db)
                 for (messageID, read) in reads {
-                    guard let state = read.state, state.end + settleMs > serverNow else { continue }
+                    // Own and still on its way: provisional from this phone's send time, for the
+                    // card only, never a reminder (§13.4, code review B2 #13).
+                    var provisional = false
+                    var folded = read.state
+                    if folded == nil, read.origin == nil, !read.unsent, read.sender == own.account,
+                       try db.int("SELECT state FROM message WHERE id = ?", [messageID]) == StoredMessageState.queued.rawValue {
+                        let age = nowMs > read.sentAtMs ? nowMs - read.sentAtMs : 0
+                        let at = serverNow > age ? serverNow - age : 0
+                        folded = CountdownTimeline.fold(.init(seq: 0, at: at, durationS: read.durationS, sender: own.account), events: [])
+                        provisional = true
+                    }
+                    guard let state = folded, state.end + settleMs > serverNow else { continue }
                     guard let m = try Row.fetchOne(
                         db,
                         sql: """
@@ -459,6 +500,7 @@ extension MessagesEngine {
                     )
                     input.messageID = read.client.uuidString
                     input.startServerMs = read.origin?.at ?? 0
+                    input.provisional = provisional
                     out.append(input)
                 }
             }

@@ -83,7 +83,9 @@ public enum CountdownBody {
 
     /// The countdown a `text` or `card` body carries, or nil (absent, or any member out of shape).
     public static func countdown(inBody body: Data) -> Countdown? {
-        guard let o = object(body), let t = o["t"] as? String, t == "text" || t == "card",
+        // A body with both a countdown and a change is neither (code review B2 #1): one message
+        // never starts one countdown and moves another at the same place in the order.
+        guard let o = object(body), let t = o["t"] as? String, t == "text" || t == "card", o[changeMember] == nil,
               let c = o[member] as? [String: Any], let d = integer(c["duration_s"]), d >= 0
         else { return nil }
         let duration = UInt64(d)
@@ -100,7 +102,7 @@ public enum CountdownBody {
     /// `add_s` (300) and `cancel` (true), and a target id; the reply header is checked by the
     /// caller, which knows the envelope.
     public static func change(inBody body: Data) -> Change? {
-        guard let o = object(body), o["t"] as? String == "text", o["mentions"] == nil, o["mention_ranges"] == nil,
+        guard let o = object(body), o["t"] as? String == "text", o["mentions"] == nil, o["mention_ranges"] == nil, o[member] == nil,
               let c = o[changeMember] as? [String: Any], let raw = c["target"] as? String, let target = ID16(uuidString: raw),
               raw == raw.lowercased()
         else { return nil }

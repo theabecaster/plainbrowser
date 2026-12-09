@@ -64,7 +64,13 @@ enum CountdownActivities {
     static func answer(key: String, raw: String) async {
         guard let service = Self.service, let answer = CountdownAnswer(rawValue: raw) else { return }
         let inputs = await service.countdownReminderInputs()
-        guard let input = inputs.first(where: { $0.key == key }), input.phase == .running else {
+        // Not found: Messages may still be starting, or the message not yet here. The planner
+        // decides that card on its next pass, never this tap (code review B2 #6).
+        guard let input = inputs.first(where: { $0.key == key }) else {
+            schedule()
+            return
+        }
+        guard input.phase == .running else {
             // A button on a card whose countdown ended or stopped: the card goes (§14.8 R14).
             for activity in Activity<CountdownActivityAttributes>.activities where activity.attributes.c == key {
                 nonisolated(unsafe) let target = activity

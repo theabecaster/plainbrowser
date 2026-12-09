@@ -518,6 +518,8 @@ extension MessagesEngine {
             // A countdown's words keep the line old builds read: the edit field shows them without
             // it, and the edit puts the same line back (chat-timer-plan §14 T16).
             let edited = try Self.keepingCountdownLine(cleaned, of: ref.rowID, body: ref.body, in: db)
+            // The limit counts the line too: the sent text is what the protocol measures (B2 #12).
+            guard edited.unicodeScalars.count <= MessagesRules.maxTextScalars else { return .tooLong }
             try db.execute(
                 sql: "INSERT OR REPLACE INTO message_edit (message_id, edit_index, body, edited_at, seq) VALUES (?, ?, ?, ?, 0)",
                 arguments: [ref.rowID, ref.editCount, ref.body, Int64(now)]

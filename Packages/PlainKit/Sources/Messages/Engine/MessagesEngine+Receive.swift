@@ -181,6 +181,8 @@ extension MessagesEngine {
     /// Pages the queue to its head. False when the server could not be reached.
     func drainQueue() async -> Bool {
         guard let token else { return false }
+        queueDrains += 1
+        defer { queueDrains -= 1 }
         while !Task.isCancelled {
             let cursor = await committedQueue()
             let page: Wire.QueuePage

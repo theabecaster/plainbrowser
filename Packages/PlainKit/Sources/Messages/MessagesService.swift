@@ -441,6 +441,9 @@ public final class MessagesService {
         await backend.ownCountdownCounts(conversationID: conversationID)
     }
 
+    /// Whether the engine is reading the queue now: reminders wait for it (§14.8 R2).
+    public func countdownCatchingUp() async -> Bool { await backend.countdownCatchingUp() }
+
     /// The Live Activities push-to-start token, nil while they are off (countdowns tier B).
     public func registerActivityToken(_ token: Data?) {
         Task { await backend.registerActivityToken(token) }
@@ -483,6 +486,8 @@ public final class MessagesService {
     /// is read at once and the server holds its pushes.
     public func setVisible(_ visible: Bool, conversationID: String) {
         if visible { visibleConversationID = conversationID } else if visibleConversationID == conversationID { visibleConversationID = nil }
+        // Opening a chat takes its delivered reminder away (R16), even with nothing to read.
+        if visible { countdownRevision &+= 1 }
         Task { await backend.setVisible(visible, conversationID: conversationID) }
     }
 

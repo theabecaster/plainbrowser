@@ -44,6 +44,8 @@ public struct CountdownReminderInput: Equatable, Sendable {
     public var consumed: Bool
     public var suppressed: Bool
     public var dismissed: Bool
+    /// Own, not yet accepted by the server: a card may show, a reminder never arms (§13.4).
+    public var provisional = false
 
     public init(
         key: String, conversationID: String, thread: String?, title: String, senderName: String, isGroup: Bool, label: String, isHidden: Bool,
@@ -112,7 +114,8 @@ public enum CountdownReminderPlanner {
     }
 
     public static func plan(
-        _ inputs: [CountdownReminderInput], serverNowMs now: UInt64, pending: Set<String>, delivered: Set<String>, openConversation: String? = nil
+        _ inputs: [CountdownReminderInput], serverNowMs now: UInt64, pending: Set<String>, delivered: Set<String>, openConversation: String? = nil,
+        deliveredBodies: [String: String] = [:]
     ) -> Plan {
         var plan = Plan()
         var wanted: [(CountdownReminderInput, Bool)] = []
@@ -122,11 +125,13 @@ public enum CountdownReminderPlanner {
             known.insert(id)
             let isPending = pending.contains(id)
             // What stops it apart from time (R16, R18): stopped, Can't or no answer, a leave, a block.
-            let stopped = input.phase == .stopped || !input.asked || !input.allowed
+            let stopped = input.phase == .stopped || !input.asked || !input.allowed || input.provisional
             // A delivered row goes when the chat opens, at settle, and at anything that stops it or
             // hides its words (R16, R9), fired or not.
             if delivered.contains(id),
-               stopped || input.isHidden || openConversation == input.conversationID || input.endServerMs + settle <= now {
+               stopped || input.isHidden || openConversation == input.conversationID || input.endServerMs + settle <= now
+               // An edit after it fired: the old words never stay (R16, code review B2 #10).
+               || deliveredBodies[id].map({ $0 != reminder(input, now: now).body }) == true {
                 plan.removeDelivered.append(id)
             }
             // R4: a leave or a block suppresses what was asked, until a tap here.
@@ -172,6 +177,12 @@ public enum CountdownReminderPlanner {
     }
 
     static let settle = UInt64(CountdownChoices.settleSeconds) * 1000
+
+    /// Milliseconds to the next zero or settle among `inputs` (B2 #11): a delivered row must go at
+    /// settle even while nothing else changes.
+    public static func nextBoundary(_ inputs: [CountdownReminderInput], serverNowMs now: UInt64) -> UInt64? {
+        inputs.flatMap { [$0.endServerMs, $0.endServerMs + settle] }.filter { $0 > now }.min().map { $0 - now }
+    }
 
     /// What a reminder says (§4.2): "Abe: I'm on", "Now"; the sender's "Now · Ana, Leo in". A
     /// hidden message never shows its words (R17); iOS applies Show Previews to the rest.

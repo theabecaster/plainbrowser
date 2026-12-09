@@ -166,6 +166,9 @@ actor FakeServer: MessagesTransport {
     private(set) var messageNotifies: [[String]] = []
     /// Bundles that came again under an id already taken, with other bytes (`id_reused`).
     private(set) var reusedIDs = 0
+    /// The countdown members bundles carried (countdowns tier B), in order: "start:<key>:<s>",
+    /// "add:<key>:<s>", "cancel:<key>", "unsend:<key>".
+    private(set) var countdownMembers: [String] = []
     private var dedupHashes: [String: Data] = [:]
     /// Every sealed envelope's bytes, to show no plaintext leaves a device.
     private(set) var ciphertexts: [Data] = []
@@ -930,6 +933,10 @@ actor FakeServer: MessagesTransport {
             guard let device = session.device, let data = request.httpBody, let bundle = try? Wire.decode(Wire.BundleRequest.self, from: data),
                   var conversation = conversations[bundle.conversationID]
             else { return error(400, "malformed") }
+            if let c = bundle.countdown { countdownMembers.append("start:\(c.key):\(c.durationS)") }
+            if let c = bundle.countdownChange {
+                countdownMembers.append(c.unsend == true ? "unsend:\(c.key)" : c.cancel == true ? "cancel:\(c.key)" : "add:\(c.key):\(c.addS ?? 0)")
+            }
             if let stale = staleAnswers[bundle.conversationID], stale.times > 0 {
                 staleAnswers[bundle.conversationID]?.times -= 1
                 return (409, ["error": "membership_stale", "message": "", "membership_version": stale.version, "commits": stale.commits])

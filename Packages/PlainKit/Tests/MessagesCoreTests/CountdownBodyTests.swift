@@ -108,6 +108,13 @@ import Testing
     }
 
     /// §5.1: the key is 16 bytes of base64url, one per (conversation, sender, client id).
+    /// Code review B2 #1: a body with both members starts nothing and changes nothing.
+    @Test func bothMembersAreNeither() {
+        let both = data(#"{"t":"text","text":"x","countdown":{"duration_s":600},"countdown_change":{"target":"0193a2b4-1c2d-7e3f-8a9b-0c1d2e3f4a5b","add_s":300}}"#)
+        #expect(CountdownBody.countdown(inBody: both) == nil)
+        #expect(CountdownBody.change(inBody: both) == nil)
+    }
+
     @Test func keyIsPerMessage() {
         let a = ID16(hi: 1, lo: 2), b = ID16(hi: 3, lo: 4), c = ID16(hi: 5, lo: 6)
         let k = CountdownBody.key(conversation: a, sender: b, clientID: c)

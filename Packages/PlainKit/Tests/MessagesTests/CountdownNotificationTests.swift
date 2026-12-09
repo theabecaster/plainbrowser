@@ -78,12 +78,13 @@ import UserNotifications
     /// The buttons and "10 min" only while it runs by the sender's clock; the key always.
     @Test func decorateOnlyWhileRunning() {
         let running = UNMutableNotificationContent()
-        CountdownNotifications.decorate(running, plan: Self.plan(.countdown(key: "k", durationS: 600, senderTs: 1_000_000, sender: Self.sender, seq: 3)), nowMs: Self.now)
+        let now = Self.now
+        CountdownNotifications.decorate(running, plan: Self.plan(.countdown(key: "k", durationS: 600, senderTs: now, sender: Self.sender, seq: 3)), nowMs: now)
         #expect(running.categoryIdentifier == CountdownNotifications.category)
         #expect(running.subtitle == "10 min")
         let ended = UNMutableNotificationContent()
         ended.categoryIdentifier = NotificationChoices.category
-        CountdownNotifications.decorate(ended, plan: Self.plan(.countdown(key: "k", durationS: 600, senderTs: 1, sender: Self.sender, seq: 3)), nowMs: Self.now)
+        CountdownNotifications.decorate(ended, plan: Self.plan(.countdown(key: "k", durationS: 600, senderTs: 1, sender: Self.sender, seq: 3)), nowMs: now)
         #expect(ended.categoryIdentifier == NotificationChoices.category)
         #expect(ended.userInfo[CountdownNotifications.keyKey] as? String == "k")
     }

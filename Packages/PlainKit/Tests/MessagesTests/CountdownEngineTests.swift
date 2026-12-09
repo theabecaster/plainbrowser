@@ -85,6 +85,12 @@ import Testing
         }
         await #expect(throws: MessagesError.self) { try await cy.engine.answerCountdown(.going, messageID: id, conversationID: group) }
         #expect(await countdown(ana, id, in: group)?.answers.count == 2)
+        // Tier B: the server heard the key and the numbers, start, +5 and cancel, never words.
+        let members = await server.countdownMembers
+        #expect(members.count == 3)
+        #expect(members.first?.hasPrefix("start:") == true && members.first?.hasSuffix(":600") == true)
+        #expect(members.dropFirst().first?.hasPrefix("add:") == true && members.last?.hasPrefix("cancel:") == true)
+        #expect(Set(members.map { $0.split(separator: ":")[1] }).count == 1)
         await stop([ana, ben, cy])
     }
 

@@ -79,10 +79,11 @@ extension MessagesEngine {
         return await dueMessages() == 0
     }
 
-    /// Own messages that are due or on their way (not held for an accept, not failed).
+    /// Own messages and reactions (a countdown answer from a notification) that are due or on
+    /// their way (not held for an accept, not failed).
     private func dueMessages() async -> Int64 {
         guard let store else { return 0 }
-        return (try? await store.read { db in try db.int("SELECT count(*) FROM outbox WHERE kind = 0 AND state IN (1, 2)") } ?? 0) ?? 0
+        return (try? await store.read { db in try db.int("SELECT count(*) FROM outbox WHERE kind IN (0, 3) AND state IN (1, 2)") } ?? 0) ?? 0
     }
 
     /// Sends what is due, oldest first. One item at a time: a conversation's order is its
@@ -210,6 +211,9 @@ extension MessagesEngine {
         guard let token else { return .stop }
         // An item with no answer yet resends the identical stored bundle (the reseal rule).
         var bundle: Wire.BundleRequest? = item.state == .sealed ? item.bundle.flatMap { try? Wire.decode(Wire.BundleRequest.self, from: $0) } : nil
+        // A countdown answer that never left before its countdown stopped is dropped, never sent
+        // late (§14 T24, R11). One already sealed may have reached the server: it goes as it is.
+        if bundle == nil, await dropExpiredAnswer(item) { return .gone }
         // Accounts this send leaves out after the server showed a list this device refuses (a
         // server that is behind, a fork) or a key change: api §14 `devices_changed`.
         var leftOut = Set<ID16>()
@@ -300,8 +304,10 @@ extension MessagesEngine {
                     bundle = nil
                 case "request_pending": return .waitForAccept
                 case "id_reused":
-                    // A bundle with this id is committed: the item is sent (api §14).
-                    return .sent(seq: wire?.seq ?? 0, at: nowMs, excluded: request.excluded)
+                    // A bundle with this id is committed: the item is sent (api §14). Its server
+                    // time is not in this answer: 0 says unknown, and the message's own copy brings
+                    // it (a countdown never counts from a guessed time, code review B2 #2).
+                    return .sent(seq: wire?.seq ?? 0, at: 0, excluded: request.excluded)
                 case "rate_limited", "quota":
                     if case .http(_, _, _, let retry) = error { return .retry(after: retry ?? 5) }
                     return .retry(after: 5)
@@ -340,7 +346,10 @@ extension MessagesEngine {
         let needsProof = acceptNeedsProof()
         let ownAccount = own?.account
         switch outcome {
-        case .sent(let seq, let at, let excluded):
+        case .sent(let seq, let serverAt, let excluded):
+            // 0: an `id_reused` answer, which does not say when the server took it.
+            let known = serverAt != 0
+            let at = known ? serverAt : now
             // Marked sent only with everything that follows from the answer, in one transaction.
             guard await store.attempt("messages.settleSent", { db -> Void in
                 let message = try item.message(in: db)
@@ -395,20 +404,20 @@ extension MessagesEngine {
                 if item.kind == .reaction, seq > 0 {
                     try db.execute(sql: "UPDATE reaction SET seq = max(seq, ?) WHERE client_id = ?", arguments: [Int64(seq), item.clientID.bytes])
                     // On a countdown: the reaction is an event of its fold from here (chat-timer-plan §13.2).
-                    if let message, let own = ownAccount, case .reaction(_, _, let emoji, let remove)? = try? Body.parse(item.content.body) {
+                    if known, let message, let own = ownAccount, case .reaction(_, _, let emoji, let remove)? = try? Body.parse(item.content.body) {
                         try Self.recordCountdownReaction(
                             item.content.body, emoji: emoji, remove: remove, messageID: message, conversationRow: item.conversationRow, reactor: own,
-                            client: item.clientID, seq: seq, at: at, in: db
+                            client: item.clientID, seq: seq, at: serverAt, in: db
                         )
                     }
                 }
                 if item.kind == .message, seq > 0, let own = ownAccount {
-                    try Self.settleCountdownEvent(client: item.clientID, account: own, seq: seq, at: at, in: db)
+                    try Self.settleCountdownEvent(client: item.clientID, account: own, seq: seq, at: known ? serverAt : nil, in: db)
                 }
                 if let message, item.kind == .message, seq > 0 {
                     try db.execute(
                         sql: "UPDATE message SET seq = coalesce(seq, ?), sort_key = CASE WHEN seq IS NULL THEN ? ELSE sort_key END, server_at = coalesce(server_at, ?), state = CASE WHEN state IN (0, 2) THEN 1 ELSE state END WHERE id = ?",
-                        arguments: [Int64(seq), Int64(seq), Int64(at), message]
+                        arguments: [Int64(seq), Int64(seq), known ? Int64(serverAt) : nil, message]
                     )
                     try Self.bumpConversation(item.conversationRow, seq: seq, at: at, unread: false, in: db)
                     try Self.keepSentAttachments(message: message, in: db)

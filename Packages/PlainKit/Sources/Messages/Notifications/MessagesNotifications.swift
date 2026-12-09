@@ -51,6 +51,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private var countdownRunning = false
     private var clearedCountdowns = false
     private var countdownDirty = false
+    /// A sign-out's clearing waits for the pass on its way, then runs alone (code review B2 #9).
+    private var countdownClear = false
+    /// The next zero or settle: one more pass then (B2 #11).
+    private var countdownBoundary: Task<Void, Never>?
     private var timeObserver: (any NSObjectProtocol)?
 
     /// - Parameters:
@@ -298,14 +302,35 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     func reconcileCountdowns(force: Bool = false) {
         guard !TestIsolation.isActive else { return }
         countdownDirty = true
+        runCountdownPasses()
+    }
+
+    private func runCountdownPasses() {
         guard !countdownRunning else { return }
         countdownRunning = true
         countdownTask = Task { @MainActor [weak self] in
-            // Coalesced: a burst of changes (a drain) makes one pass after it settles.
+            // Coalesced: a burst of changes makes one pass after it settles.
             try? await Task.sleep(for: .milliseconds(300))
-            while let self, self.countdownDirty {
+            while let self, self.countdownDirty || self.countdownClear {
+                if self.countdownClear {
+                    self.countdownClear = false
+                    await self.clearCountdownsNow()
+                    continue
+                }
+                // R2: never from a half-read queue; a cancel may be on the next page. Bounded.
+                for _ in 0..<150 where await self.service.countdownCatchingUp() {
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
                 self.countdownDirty = false
-                await CountdownReminders.reconcile(service: self.service, center: self.center, openConversation: self.service.visibleConversationID)
+                let next = await CountdownReminders.reconcile(service: self.service, center: self.center, openConversation: self.service.visibleConversationID)
+                self.countdownBoundary?.cancel()
+                self.countdownBoundary = next.map { seconds in
+                    Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: .seconds(seconds + 0.5))
+                        guard !Task.isCancelled else { return }
+                        self?.reconcileCountdowns()
+                    }
+                }
             }
             self?.countdownRunning = false
         }
@@ -314,13 +339,17 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     /// Signed out (or the session ended): every reminder and card of the account goes (§14 P11).
     func clearCountdowns() {
         guard !TestIsolation.isActive else { return }
-        Task { @MainActor in
-            let pending = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(CountdownNotifications.reminderPrefix) }
-            let delivered = await center.deliveredNotifications().map(\.request.identifier).filter { $0.hasPrefix(CountdownNotifications.reminderPrefix) }
-            center.removePendingNotificationRequests(withIdentifiers: pending)
-            center.removeDeliveredNotifications(withIdentifiers: delivered)
-            CountdownReminders.passed?()
-        }
+        countdownBoundary?.cancel()
+        countdownClear = true
+        runCountdownPasses()
+    }
+
+    private func clearCountdownsNow() async {
+        let pending = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(CountdownNotifications.reminderPrefix) }
+        let delivered = await center.deliveredNotifications().map(\.request.identifier).filter { $0.hasPrefix(CountdownNotifications.reminderPrefix) }
+        center.removePendingNotificationRequests(withIdentifiers: pending)
+        center.removeDeliveredNotifications(withIdentifiers: delivered)
+        CountdownReminders.passed?()
     }
 
     private func didRegister(token: Data) {

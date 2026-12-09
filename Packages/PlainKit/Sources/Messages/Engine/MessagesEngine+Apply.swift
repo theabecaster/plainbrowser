@@ -240,6 +240,10 @@ extension MessagesEngine {
                     }
                     // The own message's self copy, or a repeat: only its place becomes known.
                     let id: Int64 = existing["id"]
+                    // Its server time, when the send's answer could not say it (`id_reused`), and
+                    // a countdown change's: from the copy, never a guess (code review B2 #2).
+                    try db.execute(sql: "UPDATE message SET server_at = coalesce(server_at, ?) WHERE id = ?", arguments: [Int64(fields.at), id])
+                    try Self.settleCountdownEvent(client: fields.clientID, account: fields.senderAccount, seq: fields.seq, at: fields.at, in: db)
                     if (existing["author_device"] as String?) == nil {
                         try db.execute(sql: "UPDATE message SET author_device = ? WHERE id = ?", arguments: [fields.senderDevice.uuidString, id])
                     }

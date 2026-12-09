@@ -166,6 +166,8 @@ actor MessagesEngine: MessagesBackend {
     /// The Live Activities push-to-start token as the app last read it (countdowns tier B): nil
     /// until read, `.clear` while Live Activities are off.
     var activityToken: Wire.PushRegistration.ActivityToken?
+    /// Queue reads in progress: countdown reminders wait for them (§14.8 R2).
+    var queueDrains = 0
     /// What the last snapshot written for the extensions was made from (its trust generation,
     /// the conversations' order, the blocks); nil writes the next one whatever it holds.
     var snapshotInputs: SnapshotInputs?

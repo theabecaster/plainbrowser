@@ -1,0 +1,2811 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "" : {
+
+    },
+    " " : {
+
+    },
+    "%@" : {
+
+    },
+    "%@\nleft" : {
+
+    },
+    "%@\nover" : {
+
+    },
+    "%@ %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$arg %2$arg"
+          }
+        }
+      }
+    },
+    "%@ Photos" : {
+
+    },
+    "%@ Videos" : {
+
+    },
+    "%@ added %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$arg added %2$arg."
+          }
+        }
+      }
+    },
+    "%@ and %@ are typing…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$arg and %2$arg are typing…"
+          }
+        }
+      }
+    },
+    "%@ can't show this post here." : {
+
+    },
+    "%@ changed the group photo." : {
+
+    },
+    "%@ created the group." : {
+
+    },
+    "%@ in progress" : {
+
+    },
+    "%@ invited you to %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$arg invited you to %2$arg"
+          }
+        }
+      }
+    },
+    "%@ invited you to a group" : {
+
+    },
+    "%@ is blocked." : {
+
+    },
+    "%@ is now the default for websites" : {
+
+    },
+    "%@ is typing…" : {
+
+    },
+    "%@ left the group." : {
+
+    },
+    "%@ named the group “%@”." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$arg named the group “%2$arg”."
+          }
+        }
+      }
+    },
+    "%@ new" : {
+
+    },
+    "%@ removed %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$arg removed %2$arg."
+          }
+        }
+      }
+    },
+    "%@ removed the group photo." : {
+
+    },
+    "%@ removed the group's name." : {
+
+    },
+    "%@ s" : {
+
+    },
+    "%@ scanned your code" : {
+
+    },
+    "%@ to %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$arg to %2$arg"
+          }
+        }
+      }
+    },
+    "%@ unsent a message." : {
+
+    },
+    "%@ were already in Plain." : {
+
+    },
+    "%@ · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$arg · %2$arg"
+          }
+        }
+      }
+    },
+    "%@ · Opened in background" : {
+
+    },
+    "%@ — " : {
+
+    },
+    "%@%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$arg%2$arg"
+          }
+        }
+      }
+    },
+    "%@%@%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$arg%2$arg%3$arg"
+          }
+        }
+      }
+    },
+    "%@'s devices changed." : {
+
+    },
+    "%@'s identity changed." : {
+
+    },
+    "%@'s key changed." : {
+
+    },
+    "%@, %@ percent" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$arg, %2$arg percent"
+          }
+        }
+      }
+    },
+    "%lld Favorite" : {
+
+    },
+    "%lld Favorites" : {
+
+    },
+    "%lld History Page" : {
+
+    },
+    "%lld History Pages" : {
+
+    },
+    "%lld Items Hidden" : {
+
+    },
+    "%lld More Replies" : {
+
+    },
+    "%lld Reading List Page" : {
+
+    },
+    "%lld Reading List Pages" : {
+
+    },
+    "%lld Replies" : {
+
+    },
+    "%lld blocked" : {
+
+    },
+    "%lld characters left" : {
+
+    },
+    "%lld characters over the limit" : {
+
+    },
+    "%lld earlier versions" : {
+
+    },
+    "%lld friend requests" : {
+
+    },
+    "%lld h" : {
+
+    },
+    "%lld items" : {
+
+    },
+    "%lld likes" : {
+
+    },
+    "%lld matches" : {
+
+    },
+    "%lld members" : {
+
+    },
+    "%lld min" : {
+
+    },
+    "%lld new messages" : {
+
+    },
+    "%lld of %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$arg of %2$arg"
+          }
+        }
+      }
+    },
+    "%lld open tabs, " : {
+
+    },
+    "%lld people" : {
+
+    },
+    "%lld people are typing…" : {
+
+    },
+    "%lld pop-ups blocked" : {
+
+    },
+    "%lld replies" : {
+
+    },
+    "%lld tabs" : {
+
+    },
+    "%lld tabs archived" : {
+
+    },
+    "%lld trackers" : {
+
+    },
+    "%lld unread" : {
+
+    },
+    "%lld unread messages" : {
+
+    },
+    "%lld waiting to send" : {
+
+    },
+    "%lldd" : {
+
+    },
+    "%lldh" : {
+
+    },
+    "%lldm" : {
+
+    },
+    "%lldmo" : {
+
+    },
+    "%lldy" : {
+
+    },
+    "1 Item Hidden" : {
+
+    },
+    "1 More Reply" : {
+
+    },
+    "1 Photo" : {
+
+    },
+    "1 Reply" : {
+
+    },
+    "1 Video" : {
+
+    },
+    "1 character left" : {
+
+    },
+    "1 character over the limit" : {
+
+    },
+    "1 earlier version" : {
+
+    },
+    "1 friend request" : {
+
+    },
+    "1 item" : {
+
+    },
+    "1 like" : {
+
+    },
+    "1 match" : {
+
+    },
+    "1 member" : {
+
+    },
+    "1 new message" : {
+
+    },
+    "1 open tab, " : {
+
+    },
+    "1 person" : {
+
+    },
+    "1 reply" : {
+
+    },
+    "1 tab" : {
+
+    },
+    "1 tab archived" : {
+
+    },
+    "1 was already in Plain." : {
+
+    },
+    "214 partners use cookies to follow you." : {
+
+    },
+    "6-digit code" : {
+
+    },
+    "9 blocked" : {
+
+    },
+    "@" : {
+
+    },
+    "@%@" : {
+
+    },
+    "@%@ can't get messages yet." : {
+
+    },
+    "@%@, commenter" : {
+
+    },
+    "A comment can have 2 links. Remove the others to post." : {
+
+    },
+    "A group holds up to 32 people." : {
+
+    },
+    "A muted group still notifies you of mentions and replies to you." : {
+
+    },
+    "A profile has its own tabs, history, favorites and website logins." : {
+
+    },
+    "AD" : {
+
+    },
+    "AD · 0:15" : {
+
+    },
+    "Accept" : {
+
+    },
+    "Accept All" : {
+
+    },
+    "Accept to send" : {
+
+    },
+    "Add" : {
+
+    },
+    "Add @%@" : {
+
+    },
+    "Add Address" : {
+
+    },
+    "Add Card" : {
+
+    },
+    "Add Friends" : {
+
+    },
+    "Add People" : {
+
+    },
+    "Add Photo" : {
+
+    },
+    "Add Photos or Files" : {
+
+    },
+    "Add a comment" : {
+
+    },
+    "Add a message" : {
+
+    },
+    "Add a note (optional)" : {
+
+    },
+    "Added %@." : {
+
+    },
+    "Added @%@, but couldn't check their code. Scan it again." : {
+
+    },
+    "Added to Favorites" : {
+
+    },
+    "Addresses" : {
+
+    },
+    "Admin" : {
+
+    },
+    "All History" : {
+
+    },
+    "All Sites" : {
+
+    },
+    "All Tabs" : {
+
+    },
+    "Allow Pop-ups" : {
+
+    },
+    "Allowed" : {
+
+    },
+    "Already accepted. It's on its way." : {
+
+    },
+    "Always" : {
+
+    },
+    "An import is already running." : {
+
+    },
+    "Appearance" : {
+
+    },
+    "Apple Intelligence is getting ready…" : {
+
+    },
+    "Apple Intelligence is ready." : {
+
+    },
+    "Archive" : {
+
+    },
+    "Archived" : {
+
+    },
+    "Archived Tabs" : {
+
+    },
+    "As the site made it" : {
+
+    },
+    "Ask Browse for Me" : {
+
+    },
+    "Ask them to open Add Friends, on the same Wi-Fi or close by." : {
+
+    },
+    "Available" : {
+
+    },
+    "Back" : {
+
+    },
+    "Beside the Page" : {
+
+    },
+    "Beside the page, %@ percent" : {
+
+    },
+    "Block" : {
+
+    },
+    "Block %@" : {
+
+    },
+    "Block %@?" : {
+
+    },
+    "Block @%@" : {
+
+    },
+    "Block Ads and Trackers" : {
+
+    },
+    "Blocked" : {
+
+    },
+    "Blocked people can't message you or add you to groups. They aren't told." : {
+
+    },
+    "Browse for Me" : {
+
+    },
+    "By continuing, you agree to the Terms of Use and Privacy Policy." : {
+
+    },
+    "Camera" : {
+
+    },
+    "Camera is off for Plain" : {
+
+    },
+    "Camera is off for Plain. Turn it on in Settings." : {
+
+    },
+    "Camera is restricted" : {
+
+    },
+    "Can't find %@. Searched instead." : {
+
+    },
+    "Can't verify this group. Start a new one." : {
+
+    },
+    "Cancel" : {
+
+    },
+    "Cancel Download" : {
+
+    },
+    "Cancel Reply" : {
+
+    },
+    "Cancel Upload" : {
+
+    },
+    "Card Number" : {
+
+    },
+    "Cards" : {
+
+    },
+    "Cellular data is off for Plain." : {
+
+    },
+    "Change" : {
+
+    },
+    "Change Photo" : {
+
+    },
+    "Changes the address" : {
+
+    },
+    "Check Code" : {
+
+    },
+    "Checking code" : {
+
+    },
+    "Checking…" : {
+
+    },
+    "Child safety" : {
+
+    },
+    "Choose" : {
+
+    },
+    "Choose Another File…" : {
+
+    },
+    "Choose Browser or File…" : {
+
+    },
+    "Choose File…" : {
+
+    },
+    "Choose Photo" : {
+
+    },
+    "Choose a username." : {
+
+    },
+    "Clear" : {
+
+    },
+    "Clear History and Data" : {
+
+    },
+    "Clear List" : {
+
+    },
+    "Clear…" : {
+
+    },
+    "Close" : {
+
+    },
+    "Close %@" : {
+
+    },
+    "Close %lld Other Private Tabs" : {
+
+    },
+    "Close %lld Other Tabs" : {
+
+    },
+    "Close 1 Other Private Tab" : {
+
+    },
+    "Close 1 Other Tab" : {
+
+    },
+    "Close 1 Private Tab" : {
+
+    },
+    "Close 1 Tab" : {
+
+    },
+    "Close All %lld Private Tabs" : {
+
+    },
+    "Close All %lld Tabs" : {
+
+    },
+    "Close Search" : {
+
+    },
+    "Close Split" : {
+
+    },
+    "Close Tab" : {
+
+    },
+    "Close “%@”" : {
+
+    },
+    "Closed Tab" : {
+
+    },
+    "Code" : {
+
+    },
+    "Code, 6 digits" : {
+
+    },
+    "Commenting is paused right now." : {
+
+    },
+    "Comments" : {
+
+    },
+    "Comments are off for this site." : {
+
+    },
+    "Continue" : {
+
+    },
+    "Continue with Email" : {
+
+    },
+    "Continue, then tap Start Fresh in Messages." : {
+
+    },
+    "Copied" : {
+
+    },
+    "Copy" : {
+
+    },
+    "Copy Link" : {
+
+    },
+    "Copy Text" : {
+
+    },
+    "Couldn't add @%@." : {
+
+    },
+    "Couldn't block %@." : {
+
+    },
+    "Couldn't block @%@." : {
+
+    },
+    "Couldn't change read receipts." : {
+
+    },
+    "Couldn't change read receipts. Try again." : {
+
+    },
+    "Couldn't change the photo." : {
+
+    },
+    "Couldn't delete." : {
+
+    },
+    "Couldn't like." : {
+
+    },
+    "Couldn't load blocked people." : {
+
+    },
+    "Couldn't load more comments." : {
+
+    },
+    "Couldn't load the messages." : {
+
+    },
+    "Couldn't look for people nearby." : {
+
+    },
+    "Couldn't look up @%@." : {
+
+    },
+    "Couldn't post." : {
+
+    },
+    "Couldn't save. Allow Plain to add photos in Settings." : {
+
+    },
+    "Couldn't send" : {
+
+    },
+    "Couldn't send the report." : {
+
+    },
+    "Couldn't set up Messages. Try again." : {
+
+    },
+    "Couldn't unblock %@." : {
+
+    },
+    "Couldn't unblock." : {
+
+    },
+    "Country" : {
+
+    },
+    "Create" : {
+
+    },
+    "Custom" : {
+
+    },
+    "Dark" : {
+
+    },
+    "Dark sites turn light" : {
+
+    },
+    "Default Profile" : {
+
+    },
+    "Delete" : {
+
+    },
+    "Delete Account" : {
+
+    },
+    "Delete Address" : {
+
+    },
+    "Delete Card" : {
+
+    },
+    "Delete Conversation" : {
+
+    },
+    "Delete File" : {
+
+    },
+    "Delete Profile" : {
+
+    },
+    "Delete Profile…" : {
+
+    },
+    "Delete “%@”?" : {
+
+    },
+    "Deleted comment" : {
+
+    },
+    "Delivered" : {
+
+    },
+    "Delivered Quietly" : {
+
+    },
+    "Dictate" : {
+
+    },
+    "Did you mean" : {
+
+    },
+    "Did you mean **%@**?" : {
+
+    },
+    "Dinner tonight?" : {
+
+    },
+    "Done" : {
+
+    },
+    "Double-tap to open." : {
+
+    },
+    "Double-tap to show." : {
+
+    },
+    "Draft" : {
+
+    },
+    "Drop a Tab on Another" : {
+
+    },
+    "Earlier version" : {
+
+    },
+    "Edit" : {
+
+    },
+    "Edit to change this page's address" : {
+
+    },
+    "Edited" : {
+
+    },
+    "Edited. Before: %@" : {
+
+    },
+    "Editing" : {
+
+    },
+    "Edits the address" : {
+
+    },
+    "Email" : {
+
+    },
+    "Ends the introduction" : {
+
+    },
+    "Ends tonight. Tap now!" : {
+
+    },
+    "Enter the code we just emailed you" : {
+
+    },
+    "Everything in this file is already in Plain." : {
+
+    },
+    "Example: Browse for Me reads three pages about quiet trails near the coast and writes three short points, each citing its source." : {
+
+    },
+    "Example: a link in a message opens in Plain, with its trackers blocked." : {
+
+    },
+    "Expires MM/YY" : {
+
+    },
+    "Export from Safari" : {
+
+    },
+    "Favorite" : {
+
+    },
+    "Field Notes" : {
+
+    },
+    "File" : {
+
+    },
+    "Files" : {
+
+    },
+    "Files up to 100 MB can be sent." : {
+
+    },
+    "Fill Test Code" : {
+
+    },
+    "Find" : {
+
+    },
+    "Find on Page" : {
+
+    },
+    "Finish Setting Up to Comment" : {
+
+    },
+    "For 1 Hour" : {
+
+    },
+    "For 1 Week" : {
+
+    },
+    "For 8 Hours" : {
+
+    },
+    "For your Home Screen. Change it any time in Settings." : {
+
+    },
+    "Forward" : {
+
+    },
+    "Fresh from the site" : {
+
+    },
+    "Friend Requests" : {
+
+    },
+    "Friends" : {
+
+    },
+    "Friends see this." : {
+
+    },
+    "Friends see your name and photo." : {
+
+    },
+    "Friends you add show up here." : {
+
+    },
+    "From %lld pages, written on this %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "From %1$arg pages, written on this %2$arg"
+          }
+        }
+      }
+    },
+    "From 1 page, written on this %@" : {
+
+    },
+    "Full Width" : {
+
+    },
+    "Getting around Plain's limits or a ban" : {
+
+    },
+    "Group Name" : {
+
+    },
+    "Group name (optional)" : {
+
+    },
+    "Half" : {
+
+    },
+    "Harassment" : {
+
+    },
+    "Harassment or unwanted sexual content" : {
+
+    },
+    "Harmful or dangerous" : {
+
+    },
+    "Hasn't accepted yet" : {
+
+    },
+    "Have a friend scan this with Plain or their Camera." : {
+
+    },
+    "Have you seen these trails?" : {
+
+    },
+    "Hidden" : {
+
+    },
+    "Hidden Items" : {
+
+    },
+    "Hidden message" : {
+
+    },
+    "Hide" : {
+
+    },
+    "Hide Again" : {
+
+    },
+    "Hide Distracting Items" : {
+
+    },
+    "Hide Edits" : {
+
+    },
+    "Hide Media" : {
+
+    },
+    "Hide More Items" : {
+
+    },
+    "Hide Nearby Messages" : {
+
+    },
+    "Hide Replies" : {
+
+    },
+    "Hide Side Pane" : {
+
+    },
+    "Hide Sidebar" : {
+
+    },
+    "Hide Titles" : {
+
+    },
+    "History" : {
+
+    },
+    "History From" : {
+
+    },
+    "Hold it over a tab to show the two side by side." : {
+
+    },
+    "Hold the card’s number in view" : {
+
+    },
+    "Identities changed." : {
+
+    },
+    "Illegal goods and services" : {
+
+    },
+    "Import" : {
+
+    },
+    "Import Another File…" : {
+
+    },
+    "Import from Another Browser" : {
+
+    },
+    "Import stopped before anything was added." : {
+
+    },
+    "Import stopped." : {
+
+    },
+    "Importing" : {
+
+    },
+    "Importing…" : {
+
+    },
+    "In Person" : {
+
+    },
+    "Included as context" : {
+
+    },
+    "Info" : {
+
+    },
+    "Into %@." : {
+
+    },
+    "Join" : {
+
+    },
+    "Joined" : {
+
+    },
+    "Know when %@ replies." : {
+
+    },
+    "Know when the group replies." : {
+
+    },
+    "Last Hour" : {
+
+    },
+    "Latest message" : {
+
+    },
+    "Leave Group" : {
+
+    },
+    "Leave Private" : {
+
+    },
+    "Leave Private Browsing" : {
+
+    },
+    "Leaves Post View and loads the post's page." : {
+
+    },
+    "Light" : {
+
+    },
+    "Light sites turn dark" : {
+
+    },
+    "Like" : {
+
+    },
+    "Link" : {
+
+    },
+    "Link copied" : {
+
+    },
+    "Link, %@" : {
+
+    },
+    "Links from every app open here, with blocking on." : {
+
+    },
+    "Listen to Page" : {
+
+    },
+    "Loading" : {
+
+    },
+    "Loading preview" : {
+
+    },
+    "Local Network is off for Plain." : {
+
+    },
+    "Looking for an article…" : {
+
+    },
+    "Looking for your messages" : {
+
+    },
+    "Looking…" : {
+
+    },
+    "MEGA SALE · 70% OFF" : {
+
+    },
+    "MEMBER" : {
+
+    },
+    "Mac" : {
+
+    },
+    "Mark Read" : {
+
+    },
+    "Mark Unread" : {
+
+    },
+    "Mark as Read" : {
+
+    },
+    "Mark as Unread" : {
+
+    },
+    "Member Since" : {
+
+    },
+    "Members" : {
+
+    },
+    "Mentions you" : {
+
+    },
+    "Message" : {
+
+    },
+    "Message @%@" : {
+
+    },
+    "Message friends who use Plain." : {
+
+    },
+    "Messages" : {
+
+    },
+    "Messages can't be reached right now." : {
+
+    },
+    "Messages from friends show up here." : {
+
+    },
+    "Messages from people you've accepted notify you. Requests arrive quietly." : {
+
+    },
+    "Messages is on too many devices" : {
+
+    },
+    "Messages on this device from your old account will be deleted." : {
+
+    },
+    "Messages on this device from your other account will be deleted." : {
+
+    },
+    "More" : {
+
+    },
+    "More Reactions" : {
+
+    },
+    "More Replies" : {
+
+    },
+    "More than %lld matches, the first listed" : {
+
+    },
+    "Move and Scale" : {
+
+    },
+    "Moves this page to a browser tab and leaves Messages." : {
+
+    },
+    "Music" : {
+
+    },
+    "Mute" : {
+
+    },
+    "Muted" : {
+
+    },
+    "My Code" : {
+
+    },
+    "NEW_MESSAGE" : {
+      "comment" : "Manual: the push's alert loc-key before the notification extension opens it, and whenever it cannot (docs/messages-api.md §13). It says nothing about the message.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New message"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mensaje nuevo"
+          }
+        }
+      }
+    },
+    "NOV 26 · 6 MIN READ" : {
+
+    },
+    "Name" : {
+
+    },
+    "Name (optional)" : {
+
+    },
+    "Name on Card" : {
+
+    },
+    "Name, optional" : {
+
+    },
+    "Narrow" : {
+
+    },
+    "Narrower Side Pane" : {
+
+    },
+    "Nearby" : {
+
+    },
+    "New Group" : {
+
+    },
+    "New Message" : {
+
+    },
+    "New Private Tab" : {
+
+    },
+    "New Profile" : {
+
+    },
+    "New Profile…" : {
+
+    },
+    "New Tab" : {
+
+    },
+    "New accounts can post links after a week. Remove the link to post now." : {
+
+    },
+    "New in Plain" : {
+
+    },
+    "Next Paragraph" : {
+
+    },
+    "No Thanks" : {
+
+    },
+    "No account found for @%@." : {
+
+    },
+    "No account or device is sent. Reports are kept for 90 days." : {
+
+    },
+    "No comments yet." : {
+
+    },
+    "No conversations match." : {
+
+    },
+    "No email? Check your spam folder." : {
+
+    },
+    "No longer available" : {
+
+    },
+    "No matches" : {
+
+    },
+    "No messages to report." : {
+
+    },
+    "No one is blocked." : {
+
+    },
+    "No one matches “%@”." : {
+
+    },
+    "No one nearby yet." : {
+
+    },
+    "None" : {
+
+    },
+    "Not Now" : {
+
+    },
+    "Not Secure" : {
+
+    },
+    "Not delivered to %@" : {
+
+    },
+    "Not delivered to %@ and %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Not delivered to %1$arg and %2$arg"
+          }
+        }
+      }
+    },
+    "Not delivered to %@ and %@ others" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Not delivered to %1$arg and %2$arg others"
+          }
+        }
+      }
+    },
+    "Not sent" : {
+
+    },
+    "Not sent to %@" : {
+
+    },
+    "Not set up" : {
+
+    },
+    "Note" : {
+
+    },
+    "Nothing in the way of the page." : {
+
+    },
+    "Notifications" : {
+
+    },
+    "Number" : {
+
+    },
+    "OK" : {
+
+    },
+    "Off" : {
+
+    },
+    "Offensive" : {
+
+    },
+    "On" : {
+
+    },
+    "On Other Devices" : {
+
+    },
+    "On all your devices" : {
+
+    },
+    "Open" : {
+
+    },
+    "Open %@" : {
+
+    },
+    "Open Copied Link" : {
+
+    },
+    "Open Email App" : {
+
+    },
+    "Open Favorite" : {
+
+    },
+    "Open Location" : {
+
+    },
+    "Open Passport" : {
+
+    },
+    "Open Plain" : {
+
+    },
+    "Open Settings" : {
+
+    },
+    "Open Tabs" : {
+
+    },
+    "Open URL" : {
+
+    },
+    "Open a page to read it here." : {
+
+    },
+    "Open as Tab" : {
+
+    },
+    "Open in %@" : {
+
+    },
+    "Open in Background" : {
+
+    },
+    "Open in New Tab" : {
+
+    },
+    "Open links from every app in Plain, with blocking on." : {
+
+    },
+    "Opens Safari's export in Settings" : {
+
+    },
+    "Opens the Downloads folder in the Files app" : {
+
+    },
+    "Opens the comments on this site." : {
+
+    },
+    "Opens the tab." : {
+
+    },
+    "Opens this page" : {
+
+    },
+    "Opens your conversation." : {
+
+    },
+    "Original" : {
+
+    },
+    "Original message not available" : {
+
+    },
+    "Other Pane" : {
+
+    },
+    "Others see when you've read their messages. Turn it off to hide yours; then you won't see theirs either." : {
+
+    },
+    "PLAIN" : {
+
+    },
+    "Page" : {
+
+    },
+    "Page Appearance" : {
+
+    },
+    "Page Appearance. %@" : {
+
+    },
+    "Pages you visit and your favorites show up here." : {
+
+    },
+    "Passport" : {
+
+    },
+    "Pause" : {
+
+    },
+    "Paused" : {
+
+    },
+    "Personal" : {
+
+    },
+    "Photo" : {
+
+    },
+    "Photos" : {
+
+    },
+    "Photos, videos, files and links in this chat stay covered until you show them." : {
+
+    },
+    "Pick 2 or more people." : {
+
+    },
+    "Pin" : {
+
+    },
+    "Pinch in on a page to summarize it." : {
+
+    },
+    "Pinch to Summarize" : {
+
+    },
+    "Plain" : {
+
+    },
+    "Plain blocks these for you, on every site." : {
+
+    },
+    "Plain can't find “%@”." : {
+
+    },
+    "Plain can't read this file." : {
+
+    },
+    "Plain couldn't finish the import. Try again." : {
+
+    },
+    "Plain couldn't open Safari's export. In Settings, open Apps, then Safari, then Export Browsing Data." : {
+
+    },
+    "Plain couldn't open this file." : {
+
+    },
+    "Plain gets these %@ messages and %@ messages near them, so it can see what happened. Tap a nearby message to report it too." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Plain gets these %1$arg messages and %2$arg messages near them, so it can see what happened. Tap a nearby message to report it too."
+          }
+        }
+      }
+    },
+    "Plain gets these %@ messages and 1 message near them, so it can see what happened. Tap a nearby message to report it too." : {
+
+    },
+    "Plain gets these %@ messages, so it can see what happened." : {
+
+    },
+    "Plain gets this message and %@ messages near it, so it can see what happened. Tap a nearby message to report it too." : {
+
+    },
+    "Plain gets this message and 1 message near it, so it can see what happened. Tap a nearby message to report it too." : {
+
+    },
+    "Plain gets this message, so it can see what happened." : {
+
+    },
+    "Plain is free software under the GNU Affero General Public License 3.0." : {
+
+    },
+    "Plain keeps no history of private tabs." : {
+
+    },
+    "Plain keeps up to %@ favorites from one import." : {
+
+    },
+    "Plain reads every report within 24 hours." : {
+
+    },
+    "Play" : {
+
+    },
+    "Play Video" : {
+
+    },
+    "Playing" : {
+
+    },
+    "Plays the example again" : {
+
+    },
+    "Point at a friend's Plain code." : {
+
+    },
+    "Pop-up blocked" : {
+
+    },
+    "Pop-ups" : {
+
+    },
+    "Post" : {
+
+    },
+    "Posting…" : {
+
+    },
+    "Pretending to be someone else" : {
+
+    },
+    "Previous Paragraph" : {
+
+    },
+    "Print" : {
+
+    },
+    "Privacy Policy" : {
+
+    },
+    "Private" : {
+
+    },
+    "Private Tab" : {
+
+    },
+    "Private Tabs" : {
+
+    },
+    "Private images and information" : {
+
+    },
+    "Private tab: Plain keeps no history of the pages you visit here." : {
+
+    },
+    "Private, %@" : {
+
+    },
+    "Private, Search or enter address" : {
+
+    },
+    "Profile: %@" : {
+
+    },
+    "Public comments from people who use Plain. Not run by %@." : {
+
+    },
+    "React %@" : {
+
+    },
+    "Read" : {
+
+    },
+    "Read Receipts" : {
+
+    },
+    "Read the top results and summarize them" : {
+
+    },
+    "Reader" : {
+
+    },
+    "Reading" : {
+
+    },
+    "Reading, %lld pages left…" : {
+
+    },
+    "Reading, 1 page left…" : {
+
+    },
+    "Reading…" : {
+
+    },
+    "Reason: %@." : {
+
+    },
+    "Reason: breaking Plain's rules." : {
+
+    },
+    "Reload" : {
+
+    },
+    "Reload Without Cache" : {
+
+    },
+    "Remove" : {
+
+    },
+    "Remove %@" : {
+
+    },
+    "Remove %@ from the group?" : {
+
+    },
+    "Remove Photo" : {
+
+    },
+    "Remove Preview" : {
+
+    },
+    "Removes the rows. The files stay in Files." : {
+
+    },
+    "Rename" : {
+
+    },
+    "Rename Favorite" : {
+
+    },
+    "Rename Profile" : {
+
+    },
+    "Rename Profile…" : {
+
+    },
+    "Reopen" : {
+
+    },
+    "Reopen %lld Tabs" : {
+
+    },
+    "Reopen Closed Tab" : {
+
+    },
+    "Reopen Tab" : {
+
+    },
+    "Reopens the closed tab" : {
+
+    },
+    "Reply" : {
+
+    },
+    "Replying to @%@" : {
+
+    },
+    "Report" : {
+
+    },
+    "Report Summary" : {
+
+    },
+    "Report sent. Thank you." : {
+
+    },
+    "Reported" : {
+
+    },
+    "Reports this message too." : {
+
+    },
+    "Report…" : {
+
+    },
+    "Requested" : {
+
+    },
+    "Resend Code" : {
+
+    },
+    "Resend Code in %lld seconds" : {
+
+    },
+    "Resend in 0:%@" : {
+
+    },
+    "Retry" : {
+
+    },
+    "Retry Download" : {
+
+    },
+    "Returns to the conversation." : {
+
+    },
+    "Review" : {
+
+    },
+    "SPONSORED" : {
+
+    },
+    "Save" : {
+
+    },
+    "Save as PDF" : {
+
+    },
+    "Save it in Files, then choose it below." : {
+
+    },
+    "Saved" : {
+
+    },
+    "Saved to Photos." : {
+
+    },
+    "Saving" : {
+
+    },
+    "Saving as PDF…" : {
+
+    },
+    "Scan Again" : {
+
+    },
+    "Scan Code" : {
+
+    },
+    "Scan Their Code" : {
+
+    },
+    "Scan their code to make sure it's them." : {
+
+    },
+    "Search" : {
+
+    },
+    "Search History" : {
+
+    },
+    "Search Instead" : {
+
+    },
+    "Search Plain" : {
+
+    },
+    "Search Tabs" : {
+
+    },
+    "Search for “%@”" : {
+
+    },
+    "Search in Plain" : {
+
+    },
+    "Search or enter address" : {
+
+    },
+    "Searched instead." : {
+
+    },
+    "Searching %@…" : {
+
+    },
+    "See people nearby" : {
+
+    },
+    "Seen by" : {
+
+    },
+    "Seen by %@" : {
+
+    },
+    "Selected" : {
+
+    },
+    "Selected, %@ focused" : {
+
+    },
+    "Send" : {
+
+    },
+    "Send Code" : {
+
+    },
+    "Send To" : {
+
+    },
+    "Send in Messages" : {
+
+    },
+    "Send to %@" : {
+
+    },
+    "Sending" : {
+
+    },
+    "Sending code" : {
+
+    },
+    "Sending…" : {
+
+    },
+    "Sends when %@ accepts" : {
+
+    },
+    "Sends when they accept" : {
+
+    },
+    "Sent" : {
+
+    },
+    "Sent a link" : {
+
+    },
+    "Sent to %@" : {
+
+    },
+    "Sent to %lld conversations" : {
+
+    },
+    "Separate Tabs" : {
+
+    },
+    "Set as Default Browser" : {
+
+    },
+    "Setting up Messages" : {
+
+    },
+    "Settings" : {
+
+    },
+    "Settings › Apple Intelligence & Siri" : {
+
+    },
+    "Sexual content sent to people who did not ask for it" : {
+
+    },
+    "Share" : {
+
+    },
+    "Share My Link" : {
+
+    },
+    "Share Plain" : {
+
+    },
+    "Share…" : {
+
+    },
+    "Show" : {
+
+    },
+    "Show All" : {
+
+    },
+    "Show All (%lld)" : {
+
+    },
+    "Show Archived Tabs" : {
+
+    },
+    "Show Hidden Items" : {
+
+    },
+    "Show My Code" : {
+
+    },
+    "Show Nearby Messages" : {
+
+    },
+    "Show Page" : {
+
+    },
+    "Show Side Pane" : {
+
+    },
+    "Show Sidebar" : {
+
+    },
+    "Show Tabs" : {
+
+    },
+    "Show Titles" : {
+
+    },
+    "Show Update Intro" : {
+
+    },
+    "Show Website" : {
+
+    },
+    "Show every website dark, even ones made only in light?" : {
+
+    },
+    "Show every website light, even ones made only in dark?" : {
+
+    },
+    "Show hidden messages." : {
+
+    },
+    "Show in Files" : {
+
+    },
+    "Showing the first %lld. Type more to narrow the list." : {
+
+    },
+    "Showing your saved copy." : {
+
+    },
+    "Shown" : {
+
+    },
+    "Shows Dark, Light and Off for this site." : {
+
+    },
+    "Shows Pause, Previous and Next Paragraph, and Speed." : {
+
+    },
+    "Shows the handles to reorder and delete favorites" : {
+
+    },
+    "Shows this open tab" : {
+
+    },
+    "Shows this tab in its window" : {
+
+    },
+    "Side Pane" : {
+
+    },
+    "Side Pane Width" : {
+
+    },
+    "Sign In to Comment" : {
+
+    },
+    "Sign Out" : {
+
+    },
+    "Sign in again to use Messages." : {
+
+    },
+    "Sign out of Messages on a device you don't use, then try again." : {
+
+    },
+    "Site Comments" : {
+
+    },
+    "Site Comments are off right now." : {
+
+    },
+    "Site Comments couldn't load." : {
+
+    },
+    "Site Comments, %@, @%@, %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Site Comments, %1$arg, @%2$arg, %3$arg"
+          }
+        }
+      }
+    },
+    "Sites" : {
+
+    },
+    "Skip" : {
+
+    },
+    "Skipped" : {
+
+    },
+    "Something else" : {
+
+    },
+    "Source Code" : {
+
+    },
+    "Sources" : {
+
+    },
+    "Sources: %@" : {
+
+    },
+    "Spam and scams" : {
+
+    },
+    "Spam or scam" : {
+
+    },
+    "Speed" : {
+
+    },
+    "Split Tabs" : {
+
+    },
+    "Split with %@" : {
+
+    },
+    "Split with…" : {
+
+    },
+    "Split, %@ and %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Split, %1$arg and %2$arg"
+          }
+        }
+      }
+    },
+    "Stack" : {
+
+    },
+    "Start" : {
+
+    },
+    "Start Fresh" : {
+
+    },
+    "Start Page" : {
+
+    },
+    "Start a new account?" : {
+
+    },
+    "Start fresh on this iPad?" : {
+
+    },
+    "Start fresh on this iPhone?" : {
+
+    },
+    "Start with a search or an address in %@." : {
+
+    },
+    "Start with a search or an address." : {
+
+    },
+    "Step %@ of %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Step %1$arg of %2$arg"
+          }
+        }
+      }
+    },
+    "Stop" : {
+
+    },
+    "Stop Dictation" : {
+
+    },
+    "Stop Listening" : {
+
+    },
+    "Stop hiding this message." : {
+
+    },
+    "Summarize" : {
+
+    },
+    "Summary" : {
+
+    },
+    "Support" : {
+
+    },
+    "Swap" : {
+
+    },
+    "Swap Sides" : {
+
+    },
+    "Swipe down on the sheet, or tap the page above it" : {
+
+    },
+    "Switch to Tab" : {
+
+    },
+    "Switch to Window" : {
+
+    },
+    "Switches between profiles." : {
+
+    },
+    "Tab closed" : {
+
+    },
+    "Tabs" : {
+
+    },
+    "Tabs closed" : {
+
+    },
+    "Tabs in %@ show up here, with %@'s own logins and history." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Tabs in %1$arg show up here, with %2$arg's own logins and history."
+          }
+        }
+      }
+    },
+    "Take Photo" : {
+
+    },
+    "Tap %@ on a page, then Favorite." : {
+
+    },
+    "Tap %@ on a page, then Read Later." : {
+
+    },
+    "Tap Items to Hide" : {
+
+    },
+    "Tap to load" : {
+
+    },
+    "Tap to reload" : {
+
+    },
+    "Terms of Use" : {
+
+    },
+    "Test Sign-In" : {
+
+    },
+    "That didn't go through. Try again." : {
+
+    },
+    "That item couldn't be opened." : {
+
+    },
+    "That message can't be changed anymore." : {
+
+    },
+    "That's you." : {
+
+    },
+    "The conversation with %@ is deleted from your devices. Others keep their copies." : {
+
+    },
+    "The file is removed from Files." : {
+
+    },
+    "The import stopped because history was cleared." : {
+
+    },
+    "The notice is further back. Scroll up to find it." : {
+
+    },
+    "The photo changes once it's sent." : {
+
+    },
+    "The report sends when you're back online." : {
+
+    },
+    "The same page without blocking." : {
+
+    },
+    "They arrive on their own from a device that shares your iCloud Keychain." : {
+
+    },
+    "They can't message you or add you to groups. They aren't told." : {
+
+    },
+    "They go into your regular favorites, history and reading list, not private browsing." : {
+
+    },
+    "Think it's a mistake? Ask for a Review" : {
+
+    },
+    "This Site" : {
+
+    },
+    "This Site Only" : {
+
+    },
+    "This account can't use Messages." : {
+
+    },
+    "This comment can't be posted. Change it and try again." : {
+
+    },
+    "This comment is no longer here." : {
+
+    },
+    "This deletes %@archived tabs, history, favorites, website logins and site data in %@. This can't be undone." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This deletes %1$argarchived tabs, history, favorites, website logins and site data in %2$arg. This can't be undone."
+          }
+        }
+      }
+    },
+    "This file has nothing Plain can import." : {
+
+    },
+    "This file is too large to import." : {
+
+    },
+    "This iPad won't get your earlier messages. Your other devices are signed out of Messages. Friends see that your key changed." : {
+
+    },
+    "This iPhone won't get your earlier messages. Your other devices are signed out of Messages. Friends see that your key changed." : {
+
+    },
+    "This is a different account" : {
+
+    },
+    "This item can’t be hidden" : {
+
+    },
+    "This link can't be posted. Remove it to post." : {
+
+    },
+    "This message is still on its way." : {
+
+    },
+    "This page has no article to read." : {
+
+    },
+    "This page is in %@" : {
+
+    },
+    "This site's owner turned off Site Comments." : {
+
+    },
+    "This takes a moment." : {
+
+    },
+    "Threats and violence" : {
+
+    },
+    "Threats or self-harm" : {
+
+    },
+    "To" : {
+
+    },
+    "To find more people nearby, allow Local Network in Settings." : {
+
+    },
+    "Today" : {
+
+    },
+    "Too many searches. Try again %@." : {
+
+    },
+    "Too many tries. Try again %@." : {
+
+    },
+    "Too many tries. Try again in a few minutes." : {
+
+    },
+    "Touch and Hold for More" : {
+
+    },
+    "Touch and Hold for New Tab and More" : {
+
+    },
+    "Trackers" : {
+
+    },
+    "Trackers Blocked" : {
+
+    },
+    "Translate" : {
+
+    },
+    "Translated" : {
+
+    },
+    "Translating…" : {
+
+    },
+    "Try Again" : {
+
+    },
+    "Turn Off" : {
+
+    },
+    "Turn On" : {
+
+    },
+    "Turn On Notifications" : {
+
+    },
+    "Turn on Wi-Fi to find people nearby." : {
+
+    },
+    "Twelve Quiet Trails Near the Coast" : {
+
+    },
+    "Two Thirds" : {
+
+    },
+    "Type to find on this page." : {
+
+    },
+    "Type to search or go to another address; edit to change this one" : {
+
+    },
+    "Typing…" : {
+
+    },
+    "Unavailable" : {
+
+    },
+    "Unblock" : {
+
+    },
+    "Unblock %@" : {
+
+    },
+    "Undo" : {
+
+    },
+    "Undo Send" : {
+
+    },
+    "Unhide" : {
+
+    },
+    "Unlike" : {
+
+    },
+    "Unmute" : {
+
+    },
+    "Unpin" : {
+
+    },
+    "Unread" : {
+
+    },
+    "Unsending removes the message for people whose phones get the change." : {
+
+    },
+    "Until you leave" : {
+
+    },
+    "Up to 10 photos and videos go in one message." : {
+
+    },
+    "Update Plain to see this message." : {
+
+    },
+    "Update Plain to use Messages." : {
+
+    },
+    "Use Custom Engine" : {
+
+    },
+    "Use Dark" : {
+
+    },
+    "Use Light" : {
+
+    },
+    "Use This Account" : {
+
+    },
+    "Use a New Account" : {
+
+    },
+    "Use for All Sites" : {
+
+    },
+    "Username" : {
+
+    },
+    "Usually a new phone or a reinstall. Accept, and waiting messages go through." : {
+
+    },
+    "Usually a new phone. Check their code if you want to be sure." : {
+
+    },
+    "Usually a restored phone." : {
+
+    },
+    "Usually a restored phone. Accept, and waiting messages go through." : {
+
+    },
+    "Video" : {
+
+    },
+    "Viewfinder" : {
+
+    },
+    "Visible to people nearby with Add Friends open." : {
+
+    },
+    "Waiting" : {
+
+    },
+    "Waiting for %@ to accept" : {
+
+    },
+    "Waiting for you to accept %@'s new key" : {
+
+    },
+    "Waiting to send" : {
+
+    },
+    "Waiting to send to %@" : {
+
+    },
+    "We and 214 partners use cookies to follow you." : {
+
+    },
+    "We value your privacy" : {
+
+    },
+    "Went to %@" : {
+
+    },
+    "Went to %@ instead." : {
+
+    },
+    "What Plain gets" : {
+
+    },
+    "When off, you don't send or see read receipts." : {
+
+    },
+    "Why are you reporting this?" : {
+
+    },
+    "Wider Side Pane" : {
+
+    },
+    "Windows" : {
+
+    },
+    "Work" : {
+
+    },
+    "Writing from %lld pages…" : {
+
+    },
+    "Writing from 1 page…" : {
+
+    },
+    "Writing…" : {
+
+    },
+    "Written on this %@" : {
+
+    },
+    "Written on this device, with every source cited." : {
+
+    },
+    "Wrong or misleading" : {
+
+    },
+    "Yesterday" : {
+
+    },
+    "You" : {
+
+    },
+    "You accepted %@'s devices." : {
+
+    },
+    "You accepted %@'s new key." : {
+
+    },
+    "You added %@." : {
+
+    },
+    "You already posted this." : {
+
+    },
+    "You blocked @%@." : {
+
+    },
+    "You can add more people %@." : {
+
+    },
+    "You can create more groups %@." : {
+
+    },
+    "You can message more new people %@." : {
+
+    },
+    "You can post again in %@." : {
+
+    },
+    "You can send more reports tomorrow. %@" : {
+
+    },
+    "You can send more reports tomorrow. %@ is blocked." : {
+
+    },
+    "You can send more reports tomorrow. You can still block." : {
+
+    },
+    "You can't send messages here." : {
+
+    },
+    "You changed the group photo." : {
+
+    },
+    "You created the group." : {
+
+    },
+    "You left the group." : {
+
+    },
+    "You left this group." : {
+
+    },
+    "You named the group “%@”." : {
+
+    },
+    "You removed %@." : {
+
+    },
+    "You removed the group photo." : {
+
+    },
+    "You removed the group's name." : {
+
+    },
+    "You see each other while you both have Add Friends open." : {
+
+    },
+    "You unsent a message." : {
+
+    },
+    "You were removed from this group." : {
+
+    },
+    "You won’t believe these boots" : {
+
+    },
+    "You'll stop getting messages from %@. Its messages stay on this device until you delete the conversation." : {
+
+    },
+    "You're offline." : {
+
+    },
+    "You're offline. Looking starts again when you're connected." : {
+
+    },
+    "You're offline. The photo didn't change." : {
+
+    },
+    "You: %@" : {
+
+    },
+    "Your Profile" : {
+
+    },
+    "Your account was closed" : {
+
+    },
+    "Your account was closed for breaking Plain's rules." : {
+
+    },
+    "Your account was closed for breaking a rule: %@." : {
+
+    },
+    "Your code" : {
+
+    },
+    "Your note was shortened to fit." : {
+
+    },
+    "all sites" : {
+
+    },
+    "and %@ more tabs" : {
+
+    },
+    "bell" : {
+
+    },
+    "bell.slash" : {
+
+    },
+    "collapsed" : {
+
+    },
+    "expanded" : {
+
+    },
+    "fieldnotes.example" : {
+
+    },
+    "fieldnotes.example/trails" : {
+
+    },
+    "https://example.com/search?q=%s" : {
+
+    },
+    "iCloud is full, so Plain can't sync. Free up space in Settings." : {
+
+    },
+    "iPad" : {
+
+    },
+    "iPhone" : {
+
+    },
+    "in %lld hours" : {
+
+    },
+    "in %lld minutes" : {
+
+    },
+    "in a minute" : {
+
+    },
+    "in an hour" : {
+
+    },
+    "message" : {
+
+    },
+    "message.badge" : {
+
+    },
+    "now" : {
+
+    },
+    "pin" : {
+
+    },
+    "pin.slash" : {
+
+    },
+    "this person" : {
+
+    },
+    "this site" : {
+
+    },
+    "trash" : {
+
+    },
+    "username" : {
+
+    },
+    "you" : {
+
+    },
+    "•" : {
+
+    }
+  },
+  "version" : "1.0"
+}

@@ -3,6 +3,8 @@
 name: Plain
 options:
   bundleIdPrefix: dev.abrahamgonzalez
+  # English is the source; the catalogs add Spanish (docs/localization.md).
+  developmentLanguage: en
   deploymentTarget:
     iOS: "27.2"
   createIntermediateGroups: true
@@ -68,6 +70,9 @@ targets:
       - path: Brand/AppIcon-Paper.icon
       # The controls' intent: App Intents opens the app only when the intent is in both targets.
       - path: PlainWidgets/OpenPlainIntent.swift
+      # Plain's words in every language (docs/localization.md): one String Catalog for the app,
+      # its extensions and the UI tests. Package code looks its strings up in the main bundle.
+      - path: Localization/Localizable.xcstrings
     dependencies:
       # The widget extension, embedded in PlugIns.
       - target: PlainWidgets
@@ -125,6 +130,8 @@ targets:
         excludes:
           - "*.entitlements"
           - Info.plist
+      # The app's String Catalog: an extension looks strings up in its own bundle.
+      - path: Localization/Localizable.xcstrings
     dependencies:
       - package: PlainKit
         product: WidgetUI
@@ -155,6 +162,8 @@ targets:
         excludes:
           - "*.entitlements"
           - Info.plist
+      # The app's String Catalog: an extension looks strings up in its own bundle.
+      - path: Localization/Localizable.xcstrings
     dependencies:
       - package: PlainKit
         product: Messages
@@ -186,6 +195,8 @@ targets:
         excludes:
           - "*.entitlements"
           - Info.plist
+      # The app's String Catalog: an extension looks strings up in its own bundle.
+      - path: Localization/Localizable.xcstrings
     dependencies:
       - package: PlainKit
         product: Messages
@@ -242,6 +253,8 @@ targets:
         excludes:
           - "*.xctestplan"
           - Info.plist
+      # The app's String Catalog: L("…") in UITestSupport reads the Spanish the app shows.
+      - path: Localization/Localizable.xcstrings
     dependencies:
       - target: Plain
       # Signpost names, shared with the app so the metrics measure exactly what the app emits.

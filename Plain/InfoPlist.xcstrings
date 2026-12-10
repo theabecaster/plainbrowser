@@ -1,0 +1,90 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "NSCameraUsageDescription" : {
+      "comment" : "iOS's permission prompt for Plain (Plain/Info.plist).",
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los sitios web que permitas pueden usar la cámara para llamadas y fotos. En Mensajes, Plain la usa para tomar las fotos y videos que envías, tu foto de perfil o la de un grupo, y para escanear el código de un amigo. Autorrelleno la usa para leer una tarjeta que escanees."
+          }
+        }
+      }
+    },
+    "NSFaceIDUsageDescription" : {
+      "comment" : "iOS's permission prompt for Plain (Plain/Info.plist).",
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Face ID desbloquea tus pestañas privadas después de salir de Plain, muestra tus mensajes ocultos y confirma que eres tú antes de llenar o mostrar una tarjeta guardada."
+          }
+        }
+      }
+    },
+    "NSLocalNetworkUsageDescription" : {
+      "comment" : "iOS's permission prompt for Plain (Plain/Info.plist).",
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las páginas de tu red, como un router o una impresora, se abren cuando vas a ellas. Personas cerca la usa para encontrar a las personas que están junto a ti."
+          }
+        }
+      }
+    },
+    "NSLocationWhenInUseUsageDescription" : {
+      "comment" : "iOS's permission prompt for Plain (Plain/Info.plist).",
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los sitios web que permitas pueden ver tu ubicación, para mapas y lugares cercanos."
+          }
+        }
+      }
+    },
+    "NSMicrophoneUsageDescription" : {
+      "comment" : "iOS's permission prompt for Plain (Plain/Info.plist).",
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los sitios web que permitas pueden usar el micrófono para llamadas y voz. El micrófono del campo de búsqueda convierte lo que dices en texto en tu dispositivo. En Mensajes, graba el sonido de los videos que tomas."
+          }
+        }
+      }
+    },
+    "NSPhotoLibraryAddUsageDescription" : {
+      "comment" : "iOS's permission prompt for Plain (Plain/Info.plist).",
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las fotos y los videos que guardas de sitios web y de Mensajes van a tu fototeca. Plain solo puede agregar a ella, nunca verla."
+          }
+        }
+      }
+    },
+    "NSSpeechRecognitionUsageDescription" : {
+      "comment" : "iOS's permission prompt for Plain (Plain/Info.plist).",
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El micrófono del campo de búsqueda convierte lo que dices en texto. Ocurre en tu dispositivo; nada de lo que dices se envía a ninguna parte."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -608,23 +608,23 @@ func TestANoticesReadAfterTheDeletionCountsNothing(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
 	ctx := t.Context()
-	// The deletion pauses on the account's handle, after it took the account's row.
+	// The deletion pauses on its deletion_list row (another transaction is writing the same
+	// key), after it took the account's row.
 	tx, err := e.app.Pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	tag, err := tx.Exec(ctx, `SELECT 1 FROM handles WHERE account_id = $1 FOR UPDATE`, ana.id)
-	if err != nil || tag.RowsAffected() != 1 {
-		t.Fatalf("Ana's handle: %v", err)
+	if _, err := tx.Exec(ctx, `INSERT INTO deletion_list (account_id, deleted_at) VALUES ($1, now())`, ana.id); err != nil {
+		t.Fatal(err)
 	}
 	deleted := make(chan error, 1)
 	go func() { deleted <- e.app.Auth.DeleteWithoutSession(context.Background(), ana.id, true, nil, nil) }()
-	e.waitBlocked(1, "the deletion on the handle")
+	e.waitBlocked(1, "the deletion on its deletion_list row")
 	read := make(chan resp, 1)
 	go func() { read <- e.call("GET", "/v1/account/notices", ana.token, nil) }()
 	e.waitBlocked(2, "the read on the account's row")
-	if err := tx.Commit(ctx); err != nil {
+	if err := tx.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-deleted; err != nil {

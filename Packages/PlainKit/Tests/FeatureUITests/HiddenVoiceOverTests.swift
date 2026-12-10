@@ -273,14 +273,19 @@ struct HiddenHeaderWordTests {
     @Test func goingAndComingBackMidChangeEndsShown() async throws {
         let (header, window) = try header()
         defer { withExtendedLifetime(window) {} }
+        // A tenth of the speed: the old word's 0.08 s fade out lasts long enough to be caught in
+        // its middle on a loaded Mac (Codex code rounds 8 and 9).
+        window.layer.speed = 0.1
         header.retitleTrailing(MessagesWording.showAll, identifier: "chat.showAll", animated: true) {}
-        // Mid change as drawn: the old word's fade out has a frame on screen (Codex code round 8).
+        // Mid change as drawn: the old word is partly faded and still the one drawn.
         let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
-        while (header.trailingControl.layer.presentation()?.opacity ?? 1) >= 1 {
+        func opacity() -> Float { header.trailingControl.layer.presentation()?.opacity ?? 1 }
+        while !(opacity() > 0 && opacity() < 1) {
             guard clock.now < end else { Issue.record("the old word never began to fade"); return }
             // The poll's interval.
             try await Task.sleep(for: .milliseconds(5))
         }
+        #expect(word(header) == MessagesWording.hideAgain, "caught mid fade out, the old word still drawn")
         header.setTrailingShown(false, animated: true)
         header.setTrailingShown(true, animated: true)
         // Whatever it draws from here on is the new word: it is set before the fade in starts,

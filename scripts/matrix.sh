@@ -64,6 +64,8 @@ ROWS=(
   "17-xxxl|iPhone-17|portrait|extra-extra-extra-large|light|normal|"
   "se-ax3|iPhone-SE-3rd-generation|portrait|accessibility-extra-large|light|normal|"
   "17-ax3|iPhone-17|portrait|accessibility-extra-large|light|normal|"
+  "se-ax5|iPhone-SE-3rd-generation|portrait|accessibility-extra-extra-extra-large|light|normal|"
+  "17-ax5|iPhone-17|portrait|accessibility-extra-extra-extra-large|light|normal|"
   "duo-outer-ax3|iPhone-Duo|Closed|accessibility-extra-large|light|normal|"
   "17-dark|iPhone-17|portrait|large|dark|normal|"
   "duo-outer-dark|iPhone-Duo|Closed|large|dark|normal|"

@@ -77,6 +77,9 @@ public enum JoinRefusal: Error, Hashable, Sendable {
 public enum JoinOutcome: Hashable, Sendable {
     /// The new device enrolled.
     case done
-    /// It did not finish (it failed, was cancelled, or 2 minutes passed).
+    /// It did not finish (it failed or was cancelled).
     case notFinished
+    /// No word before the wait ran out (`messagesJoinAllowWait`): the new device may have the key
+    /// and still be setting up, which it finishes by itself.
+    case unconfirmed
 }

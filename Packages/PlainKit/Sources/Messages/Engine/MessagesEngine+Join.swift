@@ -580,7 +580,8 @@ extension MessagesEngine {
             }
             await config.sleep(FixedChoices.messagesJoinPoll)
         }
-        return .notFinished
+        // No word either way: the key may have reached it, and it finishes setting up by itself.
+        return .unconfirmed
     }
 
     // MARK: The Share sheet's line (key-recovery-design §3, J19)

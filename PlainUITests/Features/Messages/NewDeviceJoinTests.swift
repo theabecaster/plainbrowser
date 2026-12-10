@@ -130,7 +130,7 @@ final class NewDeviceJoinTests: XCTestCase {
     /// A check the network failed: Try Again checks the same code again, and the question comes.
     func testANetworkFailureTriesAgain() throws {
         let app = launchPassport("join-failed")
-        XCTAssertTrue(app.staticTexts["Couldn't send."].firstMatch.waitFor(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Couldn't check this code."].firstMatch.waitFor(timeout: 10))
         app.buttons["joinAllowTryAgain"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Let another iPhone in?"].firstMatch.waitFor(timeout: 10), "Try Again did not check again")
         app.terminate()
@@ -143,6 +143,18 @@ final class NewDeviceJoinTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Sign out on one you don't use."].firstMatch.exists)
         app.buttons["joinAllowOK"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Messages is on too many devices."].firstMatch.waitForNonExistence(timeout: 5))
+        app.terminate()
+    }
+
+    /// No word from the new phone before the wait ran out: the line says where to look, and OK
+    /// closes it (no code to scan again).
+    func testAnUnconfirmedJoinSaysWhereAndOKCloses() throws {
+        let app = launchPassport("join-unconfirmed")
+        XCTAssertTrue(app.staticTexts["Your iPhone is still setting up."].firstMatch.waitFor(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Check Messages on your iPhone."].firstMatch.exists)
+        XCTAssertFalse(app.buttons["joinAllowScanAgain"].firstMatch.exists)
+        app.buttons["joinAllowOK"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Your iPhone is still setting up."].firstMatch.waitForNonExistence(timeout: 5))
         app.terminate()
     }
 
@@ -204,7 +216,7 @@ final class NewDeviceJoinCaptureTests: XCTestCase {
     }
 
     func testCapture3Allow() throws {
-        for scene in ["join-allow", "join-refused", "join-other", "join-unfinished", "join-failed", "join-full"] {
+        for scene in ["join-allow", "join-refused", "join-other", "join-unfinished", "join-unconfirmed", "join-failed", "join-full"] {
             let app = launch(scene)
             pause(3)
             shot("jn-\(scene)")

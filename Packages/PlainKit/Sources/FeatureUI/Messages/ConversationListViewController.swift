@@ -1284,6 +1284,7 @@ final class ListEmptyView: UIView {
         title.numberOfLines = 0
         title.isHidden = true
         title.accessibilityIdentifier = "messages.setup.title"
+        title.accessibilityTraits.insert(.header)
         label.text = MessagesWording.emptyList
         label.font = .preferredFont(forTextStyle: .body)
         label.adjustsFontForContentSizeCategory = true

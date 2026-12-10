@@ -15156,6 +15156,13 @@ never a passkey, recovery code, PIN or server-held key; Read Receipts keep the n
   from its own iCloud Keychain, never under a joined one.
 - **Sign Out of a phone let in by a scan** asks first ("Messages and the key on this iPhone are
   deleted."), then forgets the key.
+- **Every failure after a scan has its one way on** (design lead, 2026-12-10): a spent or wrong
+  code, or a new phone that did not finish, offers Scan Again (the new code is on the other
+  device); a network failure offers Try Again (the same check, or the question again); Done
+  closes either. Where the way on is elsewhere (too many devices; no word from the new phone
+  before the 2-minute wait ends: "Your iPhone is still setting up." / "Check Messages on your
+  iPhone."), the line says where and OK closes it. A failed check says "Couldn't check this
+  code.", a failed send "Couldn't send.".
 - **Start Fresh** (step 1b, server): 3 in 24 hours per account (review accounts exempt; checked
   before the re-authentication is spent); ends every other session of the account; one text-only
   email to the account's address (the lead's words; no link), counted against the email budget,

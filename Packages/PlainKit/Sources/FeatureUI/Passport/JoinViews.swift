@@ -55,6 +55,18 @@ nonisolated enum JoinWording {
     }
 
     /// Where its next code is: the new device shows it.
+    /// The wait ran out with no word: the new device may still be setting up.
+    static func unconfirmed(isPad: Bool) -> String {
+        isPad ? String(localized: "Your iPad is still setting up.") : String(localized: "Your iPhone is still setting up.")
+    }
+
+    static func unconfirmedLine(isPad: Bool) -> String {
+        isPad ? String(localized: "Check Messages on your iPad.") : String(localized: "Check Messages on your iPhone.")
+    }
+
+    /// The scanned code could not be checked (nothing was sent yet).
+    static let checkFailed = String(localized: "Couldn't check this code.")
+
     static func notFinishedLine(isPad: Bool) -> String {
         isPad ? String(localized: "Scan the new code on your iPad.") : String(localized: "Scan the new code on your iPhone.")
     }
@@ -313,6 +325,8 @@ struct JoinAllowView: View {
         case sending(JoinRequest)
         case done(isPad: Bool)
         case notFinished(isPad: Bool)
+        /// No word from the new device before the wait ran out (`JoinOutcome.unconfirmed`).
+        case unconfirmed(isPad: Bool)
         /// `retry`: the step Try Again repeats (the check of the code, or the question again,
         /// which confirms the owner again), when the failure was the network's.
         case refused(JoinRefusal, retry: Retry? = nil)
@@ -333,10 +347,19 @@ struct JoinAllowView: View {
         case ok
     }
 
+    /// A failure while checking the scanned code says so: nothing was sent yet.
+    static func refusalTitle(_ refusal: JoinRefusal, retry: Retry?) -> String {
+        if refusal == .failed, case .check = retry { return JoinWording.checkFailed }
+        return JoinWording.refusal(refusal)
+    }
+
     static func nextStep(_ phase: Phase) -> NextStep? {
         switch phase {
         case .notFinished:
             return .scanAgain
+        case .unconfirmed:
+            // Nothing to do here: the new device finishes, or shows its card again, by itself.
+            return .ok
         case .refused(let refusal, let retry):
             switch refusal {
             case .expired, .used, .otherAccount:
@@ -409,6 +432,9 @@ struct JoinAllowView: View {
                 Haptic.success.play()
                 AccessibilityNotification.Announcement(JoinWording.done(isPad: isPad)).post()
             case .notFinished, .refused: Haptic.failed.play()
+            case .unconfirmed(let isPad):
+                // Not a failure: the wait ended with no word. Its words are heard, as Done's are.
+                AccessibilityNotification.Announcement(JoinWording.unconfirmed(isPad: isPad)).post()
             default: break
             }
         }
@@ -424,6 +450,7 @@ struct JoinAllowView: View {
         case .done: 4
         case .notFinished: 5
         case .refused: 6
+        case .unconfirmed: 7
         }
     }
     private var checkingText: String? { if case .checking(let text) = phase { text } else { nil } }
@@ -455,8 +482,12 @@ struct JoinAllowView: View {
             title(JoinWording.notFinished(isPad: isPad))
             line(JoinWording.notFinishedLine(isPad: isPad))
             nextButtons
-        case .refused(let refusal, _):
-            title(JoinWording.refusal(refusal))
+        case .unconfirmed(let isPad):
+            title(JoinWording.unconfirmed(isPad: isPad))
+            line(JoinWording.unconfirmedLine(isPad: isPad))
+            nextButtons
+        case .refused(let refusal, let retry):
+            title(Self.refusalTitle(refusal, retry: retry))
             if let text = JoinWording.refusalLine(refusal) { line(text) }
             nextButtons
         }
@@ -530,6 +561,8 @@ struct JoinAllowView: View {
                 if !Task.isCancelled, case .done = phase { onDone() }
             case .notFinished:
                 phase = .notFinished(isPad: request.isPad)
+            case .unconfirmed:
+                phase = .unconfirmed(isPad: request.isPad)
             }
         } catch {
             // Try Again asks again (and confirms the owner again).

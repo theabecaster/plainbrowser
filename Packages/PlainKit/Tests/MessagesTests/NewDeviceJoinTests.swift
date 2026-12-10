@@ -88,6 +88,29 @@ struct NewDeviceJoinTests {
         #expect(await server.joins.isEmpty)
     }
 
+    /// Allow sent the key and no word came back before the wait ran out (the new phone still
+    /// fetching or setting up): the outcome says so, never "did not finish" with a code to scan.
+    @Test func noWordBeforeTheWaitEndsIsUnconfirmed() async throws {
+        let server = FakeServer()
+        let clock = TestClock()
+        let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
+            clock.advance(seconds)
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        let old = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", sleep: sleep, now: { clock.now }, cloud: InMemorySecretStore())
+        try await old.signUp(name: "ana", handle: "ana")
+        await old.engine.reportJoinCapable()
+        let new = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore(), keyWait: 0.1)
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("the ask") { await new.probe.setupStep == .keyMissing }
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        let request = try await old.engine.inspectJoin(text: text)
+        // The new phone cannot fetch the answer, and so neither takes it nor gives up.
+        await server.fail("GET /v1/account/joins/", times: 100_000)
+        #expect(try await old.engine.allowJoin(request) == .unconfirmed)
+    }
+
     @Test func aForgedAnswerNeverSetsUpAndAFreshCodeShows() async throws {
         let server = FakeServer()
         let (old, new) = try await twoPhones(server)

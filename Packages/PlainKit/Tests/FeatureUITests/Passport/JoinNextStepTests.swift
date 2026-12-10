@@ -20,6 +20,16 @@ import Testing
         #expect(JoinMotion.fade(reduceMotion: false) == nil)
     }
 
+    /// No word before the wait ran out: no code to scan, so OK; the line says where to look. A
+    /// check that failed says so, not "Couldn't send.": nothing was sent.
+    @Test func anUnconfirmedJoinPointsToTheNewDevice() {
+        #expect(JoinAllowView.nextStep(.unconfirmed(isPad: false)) == .ok)
+        #expect(JoinWording.unconfirmed(isPad: false) == "Your iPhone is still setting up.")
+        #expect(JoinWording.unconfirmedLine(isPad: true) == "Check Messages on your iPad.")
+        #expect(JoinAllowView.refusalTitle(.failed, retry: .check("code")) == "Couldn't check this code.")
+        #expect(JoinAllowView.refusalTitle(.failed, retry: .ask(request)) == "Couldn't send.")
+    }
+
     /// A spent or wrong code, or a new device that did not finish: Scan Again, for its new code.
     @Test func aSpentOrWrongCodeScansAgain() {
         for refusal in [JoinRefusal.expired, .used, .otherAccount] {

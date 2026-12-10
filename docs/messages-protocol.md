@@ -442,10 +442,14 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    that moment is signed by it (another phone may have started fresh since the server's yes);
    a newer key another phone wrote meanwhile keeps its own item, and the list says which serves.
    A pending key that does not sign the list is sent again until the server says which it is:
-   refused as retired (`bad_signature` on the device's own list), it goes and a new key is made,
-   but only when the lists prove it retired (the history holds a list it signed, and the head,
-   newer, is signed by another key): the refusal is not signed, and the key may be the account's
-   only copy, so without that proof it stays pending.
+   refused as retired (`bad_signature` on the device's own list), a new key is made, but only
+   when the lists show it retired (the history holds a list it signed, and the head, newer, is
+   signed by another key): the refusal is not signed, and the key may be the account's only copy,
+   so without that it stays pending. Even then the refused key is never deleted: it becomes the
+   phone's own copy, which stays until the new key lands and a list read then is signed by it
+   (the lists are the server's, and a head signed by a key the server made could claim the
+   retirement). An older copy only this phone holds (an earlier Start Fresh's, not in iCloud
+   Keychain) gives way to it only when the lists show that key retired too.
    A Start Fresh whose answer was lost, or came
    after Sign Out, is settled by the sign-out with its token before the session ends: the key
    that signs the list goes to iCloud Keychain, and without an answer the sign-out waits for its
@@ -454,7 +458,8 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    the key stays on the phone until the account signs in there again. That enrollment uses it
    if it signs the list, and drops it only after publishing a list of its own: the server takes
    each list only on the one before, so an older Start Fresh can no longer land. Promoting the
-   key that signs the list never drops a different pending key. Only a gone account drops it at the sign-out. A transient failure
+   key that signs the list never drops a different pending key. No list, or an account the
+   server says is gone, proves nothing either: the keys stay on the phone. A transient failure
    reading the list that checks a delivered join answer keeps the answer; it opens again later. A
    replacement elsewhere deletes this device's copy, whatever its provenance; a removal
    elsewhere deletes a joined one. A joined key whose list no longer chains from its checkpoint

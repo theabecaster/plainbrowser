@@ -517,7 +517,7 @@ extension MessagesEngine {
                 // A pending key that does not sign the list was never taken, is still on its way,
                 // or was taken and retired since by another phone's Start Fresh. It is sent again
                 // until the server says which: a new key now could cost the one a late request
-                // makes the account's. Refused as retired, it goes, and a new key is made (below).
+                // makes the account's. Refused as retired, a new key is made (below); it stays here meanwhile.
                 let newKey = pendingKey ?? AccountKey()
                 try config.secrets.storePending(newKey, replacing: serverHead.list.accountKey, account: account)
                 // This device's own copy, with the key it replaces, before anything is sent: a
@@ -529,7 +529,16 @@ extension MessagesEngine {
                 // the key it set up with. The pending item holds the new key meanwhile.
                 let held = try? config.secrets.localAccountKey(account)
                 let heldServes = held?.key.publicKey == serverHead.list.accountKey
-                if !heldServes {
+                // A key this phone made that nothing has settled (iCloud Keychain does not hold
+                // it: an earlier Start Fresh the server may have taken, or one it refused since as
+                // retired) stays too, until this one lands (below): the server's word alone never
+                // costs the account a key it may still use.
+                let heldUnsettled = held.map {
+                    guard case .made = $0.provenance, $0.key != newKey else { return false }
+                    // A read that fails counts as not held: kept.
+                    return (try? config.secrets.accountKey(account, signing: $0.key.publicKey)) == nil
+                } ?? false
+                if !heldServes, !heldUnsettled {
                     try config.secrets.storeMade(newKey, replacing: serverHead.list.accountKey, account: account)
                 }
                 let list = try DeviceListBuilder.replacement(
@@ -553,17 +562,32 @@ extension MessagesEngine {
                     // The list is this device's own, signed as it should be: the server refuses
                     // only the key, which it retired (devices.go), for good. An error answer is
                     // not signed, and the key may be the account's only copy (taken, its answer
-                    // lost): it goes only when the lists prove it retired, a list it signed
-                    // followed by a newer one signed by another key. Then this Start Fresh runs
-                    // again with a new one (the refusal already cleared the request's device and
-                    // idempotency key); else it stays pending and the next look settles it.
+                    // lost): this Start Fresh runs again with a new one only when the lists show
+                    // it retired (a list it signed, then a newer one signed by another key); else
+                    // it stays pending and the next look settles it. Even then the lists are the
+                    // server's (a head signed by a key it made could claim it), so the key is
+                    // never deleted here: it moves to this phone's own copy, which stays until the
+                    // new key lands (`heldUnsettled`), read as signing the list. The copy it takes
+                    // the place of is one only this phone holds (an earlier Start Fresh's, iCloud
+                    // Keychain without it) only when the lists show that one retired too; a key a
+                    // scan brought, or one iCloud Keychain holds, is still on another device. The
+                    // refusal already cleared the request's device and idempotency key.
                     try stillCurrent(epoch, token)
                     guard try await accountKeyWasRetired(newKey.publicKey, account: account, token: token) else {
                         throw MessagesError.server(code: "key_unconfirmed")
                     }
+                    if let held = try config.secrets.localAccountKey(account), held.key != newKey, case .made = held.provenance,
+                       try config.secrets.accountKey(account, signing: held.key.publicKey) == nil
+                    {
+                        guard try await accountKeyWasRetired(held.key.publicKey, account: account, token: token) else {
+                            throw MessagesError.server(code: "key_unconfirmed")
+                        }
+                    }
                     try stillCurrent(epoch, token)
+                    if (try config.secrets.localAccountKey(account))?.key != newKey {
+                        try config.secrets.storeMade(newKey, replacing: pending?.replaces ?? serverHead.list.accountKey, account: account)
+                    }
                     try? config.secrets.deletePendingAccountKey(account)
-                    if let held = try? config.secrets.localAccountKey(account), held.key == newKey { try? config.secrets.deleteLocalAccountKey(account) }
                     return try await enroll(replaceKey: true)
                 }
                 // Signed out while the answer was on its way: this session writes nothing more.

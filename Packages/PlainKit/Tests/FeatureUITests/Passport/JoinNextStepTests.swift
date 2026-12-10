@@ -1,5 +1,6 @@
 #if os(iOS)
 import BrowserCore
+import DesignSystem
 import Messages
 import Testing
 @testable import FeatureUI
@@ -9,6 +10,15 @@ import Testing
 @MainActor
 @Suite struct JoinNextStepTests {
     let request = JoinRequest(joinID: "j", isPad: false, text: "plainjoin1:x")
+
+    /// Under Reduce Motion the join sheets move and resize nothing (ui-motion §4.4): the layout
+    /// changes at once, and only the code's square, whose frame never changes, crossfades.
+    @Test func reduceMotionMovesNothing() {
+        #expect(JoinMotion.layout(reduceMotion: true) == nil)
+        #expect(JoinMotion.fade(reduceMotion: true) == Motion.crossfadeAnimation)
+        #expect(JoinMotion.layout(reduceMotion: false) == Motion.content)
+        #expect(JoinMotion.fade(reduceMotion: false) == nil)
+    }
 
     /// A spent or wrong code, or a new device that did not finish: Scan Again, for its new code.
     @Test func aSpentOrWrongCodeScansAgain() {

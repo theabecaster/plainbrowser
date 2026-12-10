@@ -97,6 +97,15 @@ import PerfSignposts
 import SwiftUI
 import UIKit
 
+/// How the join sheets change state. Under Reduce Motion nothing moves or resizes (ui-motion
+/// §4.4): the layout takes its end at once, and only opacity crossfades.
+enum JoinMotion {
+    /// The animation for a change that moves or resizes the layout.
+    static func layout(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : Motion.content }
+    /// The animation for a part whose frame never changes with the state (the code's square).
+    static func fade(reduceMotion: Bool) -> Animation? { reduceMotion ? Motion.crossfadeAnimation : nil }
+}
+
 /// The new device's code (§4.2): Cancel, the title, the code, one line. The code is live while
 /// the screen shows; it changes by a crossfade only. Leaving the screen ends it; so does the
 /// sign-in ending or Messages becoming ready.
@@ -129,6 +138,9 @@ struct JoinCodeView: View {
                             .accessibilityAddTraits(.isHeader)
                             .accessibilityIdentifier("joinCodeTitle")
                         codeArea(side: max(side, 160))
+                            // Its size never changes with the state: under Reduce Motion only
+                            // the code and the marks in it crossfade.
+                            .animation(JoinMotion.fade(reduceMotion: reduceMotion), value: phaseKey)
                         if let line {
                             Text(line)
                                 .font(.body)
@@ -137,13 +149,16 @@ struct JoinCodeView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: 360)
                                 .contentTransition(.opacity)
+                                .transition(reduceMotion ? .opacity.animation(Motion.crossfadeAnimation) : .opacity)
                                 .accessibilityIdentifier("joinCodeLine")
                         }
                     }
                     .padding(.horizontal, Spacing.l)
                     .padding(.vertical, Spacing.xl)
                     .frame(maxWidth: .infinity, minHeight: proxy.size.height)
-                    .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: phaseKey)
+                    // Under Reduce Motion nothing moves or resizes (ui-motion §4.4): places and
+                    // sizes take their end at once; only opacity crossfades.
+                    .animation(JoinMotion.layout(reduceMotion: reduceMotion), value: phaseKey)
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
@@ -355,8 +370,14 @@ struct JoinAllowView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: Spacing.m) {
-                content
+            ZStack {
+                VStack(spacing: Spacing.m) {
+                    content
+                }
+                // Under Reduce Motion a new state replaces the old in place by a crossfade, and
+                // nothing moves or resizes (ui-motion §4.4).
+                .id(reduceMotion ? phaseStep : 0)
+                .transition(reduceMotion ? .opacity.animation(Motion.crossfadeAnimation) : .identity)
             }
             .padding(Spacing.l)
             // On a wide screen the button keeps a column's width, as the Passport's others.
@@ -368,7 +389,7 @@ struct JoinAllowView: View {
         .paperSheet()
         .modifier(JoinAllowSizing(isRegular: isRegular, height: height))
         .interactiveDismissDisabled(isSending)
-        .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: phase)
+        .animation(JoinMotion.layout(reduceMotion: reduceMotion), value: phase)
         .task(id: checkingText) {
             // A code just scanned (or Try Again): checked here, with the sheet already up.
             guard let text = checkingText else { return }
@@ -394,6 +415,17 @@ struct JoinAllowView: View {
     }
 
     private var isSending: Bool { if case .sending = phase { true } else { false } }
+    /// Which state shows, for Reduce Motion's crossfade.
+    private var phaseStep: Int {
+        switch phase {
+        case .checking: 1
+        case .ask: 2
+        case .sending: 3
+        case .done: 4
+        case .notFinished: 5
+        case .refused: 6
+        }
+    }
     private var checkingText: String? { if case .checking(let text) = phase { text } else { nil } }
 
     @ViewBuilder private var content: some View {

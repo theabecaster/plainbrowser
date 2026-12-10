@@ -641,10 +641,11 @@ extension MessagesEngine {
     /// A Start Fresh whose answer never came, or came after Sign Out, left a key only this phone
     /// holds, and the server's list may be signed by it. Before a sign-out ends the session that
     /// can ask, the list is read: a key that signs it goes to iCloud Keychain (no one else holds
-    /// it, and a key made here stays there); the account gone, the keys are dropped. False when
-    /// the list could not be read, or the key not written: the sign-out waits for its next try.
-    /// Anything else proves nothing (a key the list is not signed by may still be on its way to
-    /// the server; a session that can no longer ask): the keys stay on this phone, off the
+    /// it, and a key made here stays there). False when the list could not be read, or the key
+    /// not written: the sign-out waits for its next try. Anything else proves nothing (a key the
+    /// list is not signed by may still be on its way to the server; no list, or an account the
+    /// server says is gone, which it could say falsely; a session that can no longer ask): the
+    /// keys stay on this phone, off the
     /// sign-out's list, for the account's next sign-in here. Its enrollment uses a key that signs
     /// the list, and drops the others only once it has published a list of its own: the server
     /// takes each list only on the one before, so an older Start Fresh can no longer land.
@@ -668,33 +669,30 @@ extension MessagesEngine {
                 head = try answer.list?.parsed()
             } catch let error as APIError where error.isUnknownOutcome || error.status == 429 {
                 return false
-            } catch let error as APIError where error.status == 404 {
-                head = nil // the account is gone: its keys serve nothing
             } catch {
                 keepUntilSignedInAgain(account)
                 continue
             }
-            if let head, !head.isSignedByOwnKey {
+            // No list (a 404 says the account is gone; a server may say so falsely, or hide the
+            // list), or one that does not check: nothing proves these keys serve nothing, and one
+            // may be the account's only copy. They stay on this phone, off the sign-out's list.
+            guard let head, head.isSignedByOwnKey else {
                 keepUntilSignedInAgain(account)
                 continue
             }
-            if let head {
-                // The key that signs the list goes to iCloud Keychain, whichever it is.
-                if let serving = candidates.first(where: { $0.publicKey == head.list.accountKey }) {
-                    let replaced: Bytes32? = if let local, local.key == serving, case .made(let r) = local.provenance { r } else if serving == pending { pendingItem?.replaces } else { nil }
-                    do { try promoteAccountKey(serving, account: account, retiring: replaced) } catch { return false }
-                }
-                // Any other key proves nothing by not signing it: a Start Fresh still on its way
-                // can make it the key after this read, as late as the sign-out itself (a sign-out
-                // publishes no list, so nothing here outdates it). It stays until this account
-                // signs in here again; that enrollment publishes a list, after which an older
-                // Start Fresh can never land (the server takes each list only on the one before).
-                if candidates.contains(where: { $0.publicKey != head.list.accountKey }) {
-                    keepUntilSignedInAgain(account)
-                    continue
-                }
-            } else {
-                try? config.secrets.deleteLocalAccountKey(account) // the account is gone
+            // The key that signs the list goes to iCloud Keychain, whichever it is.
+            if let serving = candidates.first(where: { $0.publicKey == head.list.accountKey }) {
+                let replaced: Bytes32? = if let local, local.key == serving, case .made(let r) = local.provenance { r } else if serving == pending { pendingItem?.replaces } else { nil }
+                do { try promoteAccountKey(serving, account: account, retiring: replaced) } catch { return false }
+            }
+            // Any other key proves nothing by not signing it: a Start Fresh still on its way
+            // can make it the key after this read, as late as the sign-out itself (a sign-out
+            // publishes no list, so nothing here outdates it). It stays until this account
+            // signs in here again; that enrollment publishes a list, after which an older
+            // Start Fresh can never land (the server takes each list only on the one before).
+            if candidates.contains(where: { $0.publicKey != head.list.accountKey }) {
+                keepUntilSignedInAgain(account)
+                continue
             }
             try? config.secrets.deletePendingAccountKey(account)
         }

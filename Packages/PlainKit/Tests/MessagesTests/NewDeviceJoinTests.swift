@@ -316,6 +316,66 @@ struct NewDeviceJoinTests {
         #expect(try new.secrets.read(.pendingAccountKey(account)) == nil)
     }
 
+    /// Start Fresh's answer lost, then Sign Out, and the server says the account is gone (404)
+    /// when the sign-out reads its list: nothing proves the key spent, so it stays on this phone,
+    /// and the next sign-in sets up with it.
+    @Test func aGoneAccountTheServerClaimsNeverCostsTheKey() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "join-gone-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let newCloud = InMemorySecretStore()
+        let (_, new) = try await phoneWithoutTheKey(server, oldCloud: InMemorySecretStore(), newCloud: newCloud, directory: directory)
+        let account = try #require(ID16(uuidString: await new.accountID))
+        await server.loseAnswer("/v1/account/identity/replace", times: 1)
+        await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
+        let taken = try #require(try new.secrets.pendingAccountKey(account)).key
+        #expect(await server.headAccountKey(account) == taken.publicKey)
+        await server.refuse("GET /v1/accounts/\(account.uuidString)/devices", times: 1, status: 404, code: "not_found")
+        await new.engine.signOut()
+        await new.engine.leavingTask?.value
+        #expect(try new.secrets.localAccountKey(account)?.key == taken, "a 404 cost the account its only key")
+
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("ready with the kept key") { await new.probe.account.isReady }
+        #expect(try newCloud.accountKey(account, signing: taken.publicKey) != nil)
+    }
+
+    /// The key a Start Fresh sent is refused as retired (another phone started fresh since), and
+    /// the new key's own Start Fresh fails too: the refused key stays on this phone until a new
+    /// key lands, and goes once one has.
+    @Test func aRefusedKeyStaysUntilTheNewOneLands() async throws {
+        let server = FakeServer()
+        let (_, first) = try await phoneWithoutTheKey(server, oldCloud: InMemorySecretStore(), newCloud: InMemorySecretStore())
+        let account = try #require(ID16(uuidString: await first.accountID))
+        await server.loseAnswer("/v1/account/identity/replace", times: 1)
+        await #expect(throws: (any Error).self) { try await first.engine.replaceAccountKey() }
+        let refused = try #require(try first.secrets.pendingAccountKey(account)).key
+
+        let second = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore(), keyWait: 0.1)
+        try await second.engine.signInForDevelopment(name: "ana")
+        try await eventually("the second ask") { await second.probe.setupStep == .keyMissing }
+        try await second.engine.replaceAccountKey()
+        let body = Data(#"{"error":"session_invalid","message":"","reason":"device_replaced"}"#.utf8)
+        await first.engine.handleSessionError(APIError.http(status: 401, code: "session_invalid", body: body, retryAfter: nil))
+        try await eventually("sign in again") { await first.probe.account == .signInAgain }
+        try await first.engine.signInForDevelopment(name: "ana")
+        try await eventually("the ask again") { await first.probe.setupStep == .keyMissing }
+
+        // The refused key's resend is refused for real; the new key's Start Fresh fails too.
+        let replace = "/v1/account/identity/replace"
+        let sent = await server.exact("POST \(replace)")
+        await server.refuse(replace, times: 2, status: 400, code: "bad_signature")
+        await #expect(throws: (any Error).self) { try await first.engine.replaceAccountKey() }
+        #expect(await server.exact("POST \(replace)") == sent + 2, "no new key after the proven refusal")
+        #expect(try first.secrets.localAccountKey(account)?.key == refused, "the refused key went before a new one landed")
+
+        try await first.engine.replaceAccountKey()
+        try await eventually("ready") { await first.probe.account.isReady }
+        let landed = try #require(await server.headAccountKey(account))
+        #expect(landed != refused.publicKey)
+        #expect(try first.secrets.localAccountKey(account)?.key.publicKey == landed, "the refused key outlived the new one")
+    }
+
     /// Start Fresh's answer lost, and the phone's next try finds the new key in the list: the
     /// older builds' item on this Apple Account moves off the key it replaced, so an older build
     /// signing in finds the key that serves.

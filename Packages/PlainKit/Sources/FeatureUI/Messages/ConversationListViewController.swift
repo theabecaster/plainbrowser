@@ -220,33 +220,34 @@ final class ChatHeaderView: UIView {
         trailing.addAction(UIAction(identifier: Self.trailingAction) { _ in action() }, for: .primaryActionTriggered)
         retitles += 1
         let retitle = retitles
-        let change = {
-            self.trailing.configuration = configuration
-            self.layoutIfNeeded()
-        }
         // Shown or not is `setTrailingShown`'s; this fade only runs on a shown control.
         guard animated, trailing.isUserInteractionEnabled else {
-            retitleFading = false
-            UIView.performWithoutAnimation(change)
-            if trailing.isUserInteractionEnabled {
-                // An earlier fade overtaken mid-way: the word is set, so it shows whole now.
-                trailing.layer.removeAnimation(forKey: "opacity")
-                trailing.alpha = 1
-            }
+            // No fade: the word is set now, after any fade still drawing ends (a word never
+            // changes while it shows).
+            trailing.layer.removeAnimation(forKey: "opacity")
+            setTrailingWord(configuration)
+            if trailing.isUserInteractionEnabled { trailing.alpha = 1 }
             return
         }
-        retitleFading = true
+        pendingWord = configuration
         UIView.animate(withDuration: Motion.stepFadeOut, delay: 0, options: [.curveLinear, .allowUserInteraction, .beginFromCurrentState]) {
             self.trailing.alpha = 0
         } completion: { _ in
-            guard retitle == self.retitles else { return }
-            self.retitleFading = false
-            UIView.performWithoutAnimation(change)
-            // Hidden meanwhile (`setTrailingShown(false)`): it stays gone.
-            let shown: CGFloat = self.trailing.isUserInteractionEnabled ? 1 : 0
+            // Overtaken by a newer word, or by the control coming or going: that one set it.
+            guard retitle == self.retitles, let word = self.pendingWord else { return }
+            self.setTrailingWord(word)
             UIView.animate(withDuration: Motion.suggestionFade, delay: 0, options: [.curveLinear, .allowUserInteraction, .beginFromCurrentState]) {
-                self.trailing.alpha = shown
+                self.trailing.alpha = 1
             }
+        }
+    }
+
+    /// The word's configuration at its new width, with nothing animating; no word is pending after.
+    private func setTrailingWord(_ configuration: UIButton.Configuration) {
+        pendingWord = nil
+        UIView.performWithoutAnimation {
+            trailing.configuration = configuration
+            layoutIfNeeded()
         }
     }
 
@@ -255,9 +256,9 @@ final class ChatHeaderView: UIView {
 
     /// Counts `retitleTrailing` calls: a fade that a newer word overtook leaves the button to it.
     private var retitles = 0
-    /// A word change is fading: its opacity is the fade's, not `setTrailingShown`'s, while the
-    /// control stays shown (Codex code round 3: the show undid the fade at once).
-    private var retitleFading = false
+    /// The word a fade-out is taking the control to: while it is set, the control's opacity is
+    /// that fade's, not `setTrailingShown`'s (Codex code rounds 3 and 4).
+    private var pendingWord: UIButton.Configuration?
 
     /// The trailing control's one action, replaced whole by `retitleTrailing`.
     private static let trailingAction = UIAction.Identifier("chat.header.trailing")
@@ -266,9 +267,14 @@ final class ChatHeaderView: UIView {
     /// VoiceOver's and the finger's way while gone. Configure it first (`setTrailing`).
     func setTrailingShown(_ shown: Bool, animated: Bool) {
         let changes = trailing.isUserInteractionEnabled != shown
-        guard changes || (!retitleFading && (shown ? trailing.alpha < 1 : trailing.alpha > 0)) else { return }
-        // Going away mid-fade: the fade's end leaves it gone (`retitleTrailing`).
-        if changes, !shown { retitleFading = false }
+        guard changes || (pendingWord == nil && (shown ? trailing.alpha < 1 : trailing.alpha > 0)) else { return }
+        if changes, let word = pendingWord {
+            // Coming or going mid word change: the fade-out stops where it has the word unseen
+            // (its target, 0), the new word is set, and this fade is the only one.
+            retitles += 1
+            trailing.layer.removeAnimation(forKey: "opacity")
+            setTrailingWord(word)
+        }
         trailing.isUserInteractionEnabled = shown
         trailing.accessibilityElementsHidden = !shown
         trailing.isAccessibilityElement = shown

@@ -205,6 +205,75 @@ struct HiddenVoiceOverTests {
     }
 }
 
+/// The header's word changing in place while the control comes and goes (Codex code round 4):
+/// one fade owns its opacity, and the word that shows at rest is the last one set.
+@MainActor
+@Suite(.serialized)
+struct HiddenHeaderWordTests {
+    private func header() -> (ChatHeaderView, UIWindow) {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 120))
+        let header = ChatHeaderView(frame: CGRect(x: 0, y: 0, width: 402, height: 60))
+        window.addSubview(header)
+        window.isHidden = false
+        header.setTrailing(title: MessagesWording.hideAgain, identifier: "chat.hideAgain") {}
+        header.setTrailingShown(true, animated: false)
+        header.layoutIfNeeded()
+        return (header, window)
+    }
+
+    private func word(_ header: ChatHeaderView) -> String? {
+        (header.trailingControl as? UIButton)?.configuration?.attributedTitle.map { String($0.characters) }
+    }
+
+    /// Returns once nothing animates the word's opacity; the deadline only guards a hang.
+    private func settled(_ header: ChatHeaderView) async throws {
+        let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
+        while header.trailingControl.layer.animationKeys()?.isEmpty == false, clock.now < end {
+            // The poll's interval.
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    @Test func aWordChangeEndsOnTheNewWordShown() async throws {
+        let (header, window) = header()
+        defer { withExtendedLifetime(window) {} }
+        header.retitleTrailing(MessagesWording.showAll, identifier: "chat.showAll", animated: true) {}
+        #expect(header.trailingControl.accessibilityLabel == MessagesWording.showAll, "VoiceOver hears the new word at once")
+        #expect(word(header) == MessagesWording.hideAgain, "the old word fades out first")
+        // Shown again while it fades (the header's own update): the fade keeps its course.
+        header.setTrailingShown(true, animated: true)
+        #expect(header.trailingControl.alpha == 0)
+        try await settled(header)
+        #expect(word(header) == MessagesWording.showAll)
+        #expect(header.trailingControl.alpha == 1)
+    }
+
+    @Test func goingAwayMidChangeSetsTheWordUnseen() async throws {
+        let (header, window) = header()
+        defer { withExtendedLifetime(window) {} }
+        header.retitleTrailing(MessagesWording.showAll, identifier: "chat.showAll", animated: true) {}
+        header.setTrailingShown(false, animated: true)
+        #expect(word(header) == MessagesWording.showAll, "the new word is set while nothing shows")
+        try await settled(header)
+        #expect(header.trailingControl.alpha == 0, "and it stays gone")
+        header.setTrailingShown(true, animated: true)
+        try await settled(header)
+        #expect(header.trailingControl.alpha == 1)
+        #expect(word(header) == MessagesWording.showAll)
+    }
+
+    @Test func aNewerWordOvertakesTheFade() async throws {
+        let (header, window) = header()
+        defer { withExtendedLifetime(window) {} }
+        header.retitleTrailing(MessagesWording.showAll, identifier: "chat.showAll", animated: true) {}
+        header.retitleTrailing(MessagesWording.hideAgain, identifier: "chat.hideAgain", animated: true) {}
+        try await settled(header)
+        #expect(word(header) == MessagesWording.hideAgain)
+        #expect(header.trailingControl.alpha == 1)
+        #expect(header.trailingControl.accessibilityIdentifier == "chat.hideAgain")
+    }
+}
+
 @MainActor
 private final class Host: ConversationHost {
     func conversation(_ conversation: ConversationViewController, openPost message: ChatMessage) {}

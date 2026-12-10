@@ -411,7 +411,10 @@ final class AddressPill: UIView {
         if addressField.showsCompletion { addressField.setNeedsLayout() }
         // The small pill's host follows a host, or a resting fit, that changed under it
         // (`prepareWideHost`): a narrower rest (Forward's slot) can make the two drawings differ.
-        if wideHostShown || collapseOutset > 0 { applyHostWidening(hostWidening, wideWidth: wideHostWidth) }
+        if wideHostShown || collapseOutset > 0 {
+            glass.contentView.layoutIfNeeded()
+            applyHostWidening(hostWidening, wideWidth: wideHostWidth)
+        }
     }
 
     /// The glass, the rim and the soft ground under them, as drawn: the frame, less the skinny
@@ -520,9 +523,9 @@ final class AddressPill: UIView {
         hostWidening = e
         wideHostWidth = wideWidth
         guard e > 0, wideWidth > bounds.width, !isEditing, !isSlidingHost else { return endHostWidening() }
-        // The frames as this frame lays them out: the glass was just placed, and the resting
-        // host's fit follows its label's width (a rest that narrowed draws it smaller).
-        glass.contentView.layoutIfNeeded()
+        // The resting host's fit follows its label's width: the pill's full layout pass lays the
+        // glass's content out before it asks (`layoutSubviews`), so a rest that narrowed is read
+        // at its new width, and a host the small pill draws the same costs no layout per frame.
         prepareWideHost(wideWidth: wideWidth)
         guard wideHostDiffers else { return endHostWidening() }
         if !wideHostShown {
@@ -532,6 +535,8 @@ final class AddressPill: UIView {
             contentClippedBeforeWidening = glass.contentView.clipsToBounds
             glass.contentView.clipsToBounds = true
         }
+        // The frames as this frame lays them out: the glass was just placed.
+        glass.contentView.layoutIfNeeded()
         let rest = hostLabel.bounds.width, wide = wideHost.bounds.width
         let restScale = hostLabel.fit?.scale ?? 1, wideScale = wideHost.fit?.scale ?? 1
         // The letters the same size in both: the resting drawing grows as the small pill's does.
@@ -551,9 +556,12 @@ final class AddressPill: UIView {
         let m = k * restScale / wideScale
         UIView.performWithoutAnimation {
             hostLabel.transform = CGAffineTransform(translationX: end - (hostLabel.center.x + k * restHalf), y: 0).scaledBy(x: k, y: k)
-            hostLabel.alpha = 1 - e
+            // One of the two always fully drawn: the small pill's comes in over the first half,
+            // the resting one leaves over the second, so the host's own letters, drawn by both,
+            // never lighten midway (two half-faded drawings cover only three quarters).
+            hostLabel.alpha = min(1, 2 * (1 - e))
             wideHost.transform = CGAffineTransform(translationX: end - (wideHost.center.x + m * wideHalf), y: 0).scaledBy(x: m, y: m)
-            wideHost.alpha = e
+            wideHost.alpha = min(1, 2 * e)
         }
     }
 

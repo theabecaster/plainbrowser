@@ -120,14 +120,15 @@ struct AddressPillCollapseTests {
         let wide = try #require(pill.wideHostView)
         let host = pill.hostLabelView
         // Its first frame is the resting drawing: the small pill's barely there, at its end.
-        #expect(host.alpha > 0.99 && wide.alpha < 0.01)
+        #expect(host.alpha == 1 && wide.alpha < 0.01)
         let restEnd = host.frame.maxX
         #expect(abs(wide.frame.maxX - restEnd) < 1)
-        var lastHost = host.alpha
+        var lastHost = host.alpha, lastWide = wide.alpha
         for step in 1...10 {
             let e = CGFloat(step) / 10
             pill.setCollapseOutset(CGFloat(step) * 16, widening: e, wideWidth: 560)
-            #expect(host.alpha <= lastHost && abs(host.alpha + wide.alpha - 1) < 0.001)
+            // One drawing always whole, the resting one only leaving, the small pill's only coming.
+            #expect(host.alpha <= lastHost && wide.alpha >= lastWide && max(host.alpha, wide.alpha) == 1, "at \(e)")
             // The two ends together and the letters the same size all along, so the host's own
             // letters lie on each other; never past the glass's end.
             let content = pill.glassContentWidthForTest
@@ -139,6 +140,7 @@ struct AddressPillCollapseTests {
             #expect(abs(host.transform.a * pill.restingHostScale - wide.transform.a * ((wide as? HostLabel)?.fit?.scale ?? 1)) < 0.001, "at \(e)")
             #expect(wide.frame.maxX <= content - lead + 0.5, "at \(e)")
             lastHost = host.alpha
+            lastWide = wide.alpha
         }
         #expect(host.alpha == 0 && wide.alpha == 1 && wide.transform.a == 1 && wide.transform.d == 1)
         // Centred in the small pill, as the resting host is in the resting pill.

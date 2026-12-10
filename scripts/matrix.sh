@@ -123,7 +123,7 @@ done
 # shot is the largest screen that shows something. In the resizable window that is the whole
 # Resizable display, cut here to the window in its top left corner (<row>/.crop).
 pick_shots() {
-  local dir=$1 f base best area best_area crop="" picked=""
+  local dir=$1 f base best area best_area crop="" foreign=0
   [[ -f $dir/.crop ]] && crop=$(<$dir/.crop)
   local -A bases
   for f in $dir/*@*.png(N); do bases[${${f:t}%@*}]=1; done
@@ -141,10 +141,10 @@ pick_shots() {
     else
       magick $best $dir/$base.png
     fi
-    picked=${best:t}
+    [[ -n $crop && ${best:t} != *@2560x1440.png ]] && foreign=1
     rm -f $dir/$base@*.png(N)
   done
-  if [[ -n $crop && -n $picked && $picked != *@2560x1440.png ]]; then
+  if (( foreign )); then
     # Not this row's screen: its shots leave the sheets, and the run fails.
     print -r -- "${dir:t}: NOT captured: the resizable window showed nothing; its shots were another screen and are left out" | tee -a $out/summary.txt >&2
     rm -f $dir/*.png(N)
@@ -238,7 +238,9 @@ if [[ ${PLAIN_MATRIX_ON_HOST:-0} != 1 ]] && (( ! local_run )); then
     mkdir -p $out
     remote_pull $host $lane $remote_out/ $out/ --exclude '*.xcresult' || true
     [[ -f $out/summary.txt ]] || { print -u2 "no results came back from $host"; exit 1; }
+    failed=0
     [[ -d $out/sheets ]] || make_sheets
+    (( failed && ! rc )) && rc=1
     print "results: $out"
     exit $rc
   fi

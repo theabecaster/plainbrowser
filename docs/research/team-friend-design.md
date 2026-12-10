@@ -33,6 +33,8 @@ ready to build; layer 2 (§4.5, §10.5) is a design to build only after its own 
    to an address held in a host variable, never in the repository; no pushes on his phone; all
    pending work is tested on TestFlight before the 1.0 submission.
 7. **Migrations:** this lane's server migrations take 0036 and up (lead, 2026-12-09).
+8. **No local model on the owner's machines:** considered and rejected by the owner (2026-12-09):
+   his fleet cannot support it at scale; the cloud model and the Railway bot stay as above.
 
 ## 0. Bottom line
 

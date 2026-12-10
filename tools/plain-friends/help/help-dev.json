@@ -1237,6 +1237,46 @@
    "changed": []
   },
   {
+   "id": "keyboard-shortcuts",
+   "title": "Keyboard shortcuts",
+   "titles": {
+    "en": "Keyboard shortcuts",
+    "es": "Atajos de teclado"
+   },
+   "keys": {
+    "en": [
+     "keyboard shortcuts",
+     "shortcuts",
+     "hardware keyboard",
+     "keys",
+     "command key",
+     "hotkeys",
+     "cmd",
+     "ipad keyboard",
+     "magic keyboard"
+    ],
+    "es": [
+     "atajos de teclado",
+     "atajos",
+     "teclado",
+     "tecla command",
+     "teclas rápidas"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "With a keyboard connected, hold the Command key to see every shortcut Plain has.",
+    "es": "Con un teclado conectado, mantén pulsada la tecla Command para ver todos los atajos de Plain. Los más usados: Command-T para New Tab, Command-W para Close Tab, Command-L para Open Location, Command-F para Find on Page."
+   },
+   "body": {
+    "en": "With a keyboard connected, hold the Command key to see every shortcut Plain has.\n\nThe ones you will use most: - Command-T: New Tab - Command-W: Close Tab - Shift-Command-T: Reopen Closed Tab - Command-L: Open Location - Command-F: Find on Page - Shift-Command-R: Reader - Command-Plus and Command-Minus: Zoom In and Zoom Out - Command-1 to Command-9: jump to a tab",
+    "es": "Con un teclado conectado, mantén pulsada la tecla Command para ver todos los atajos de Plain. Los más usados: Command-T para New Tab, Command-W para Close Tab, Command-L para Open Location, Command-F para Find on Page."
+   },
+   "changed": []
+  },
+  {
    "id": "leave-private",
    "title": "Leave private browsing",
    "titles": {
@@ -1889,6 +1929,48 @@
    "body": {
     "en": "Tap the moon or sun at the start of the address bar and pick Off to see the site as it was made, or Dark or Light. That's for this site only.\n\nNo moon there? Open More › Site Settings › Appearance. If the site itself is dark, pick Light. Use for All Sites makes the choice the default; every site is Settings › Page Appearance.",
     "es": "Toca la luna o el sol al inicio de la barra de direcciones y elige Off, Dark o Light. Es solo para este sitio."
+   },
+   "changed": []
+  },
+  {
+   "id": "panes",
+   "title": "Open a page in the other pane",
+   "titles": {
+    "en": "Open a page in the other pane",
+    "es": "Abrir una página en el otro panel"
+   },
+   "keys": {
+    "en": [
+     "other pane",
+     "open in other pane",
+     "swap panes",
+     "close pane",
+     "two pages",
+     "side by side",
+     "second page",
+     "split link",
+     "ipad panes",
+     "duo panes"
+    ],
+    "es": [
+     "otro panel",
+     "abrir en el otro panel",
+     "intercambiar paneles",
+     "cerrar panel",
+     "dos páginas",
+     "lado a lado"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "To see a second page next to this one, touch and hold a tab or a link and tap Open in Other Pane. Or tap More › Other Pane. This works on a wide screen, like an iPad or the iPhone Duo unfolded.",
+    "es": "Para ver una segunda página al lado, mantén pulsada una pestaña o un enlace y toca Open in Other Pane, o toca More › Other Pane. Con dos paneles, More tiene Swap y Close Pane. Solo en pantallas anchas, como un iPad o el iPhone Duo abierto."
+   },
+   "body": {
+    "en": "To see a second page next to this one, touch and hold a tab or a link and tap Open in Other Pane. Or tap More › Other Pane. This works on a wide screen, like an iPad or the iPhone Duo unfolded.\n\nWhile two panes show, More has Swap, to trade their places, and Close Pane, to close the one you are in.\n\nThe side pane takes the second pane's place while it is open, so these are hidden then.",
+    "es": "Para ver una segunda página al lado, mantén pulsada una pestaña o un enlace y toca Open in Other Pane, o toca More › Other Pane. Con dos paneles, More tiene Swap y Close Pane. Solo en pantallas anchas, como un iPad o el iPhone Duo abierto."
    },
    "changed": []
   },
@@ -2723,6 +2805,52 @@
    "changed": []
   },
   {
+   "id": "side-pane",
+   "title": "The side pane",
+   "titles": {
+    "en": "The side pane",
+    "es": "El panel lateral"
+   },
+   "keys": {
+    "en": [
+     "side pane",
+     "side panel",
+     "history beside page",
+     "find beside page",
+     "reader beside page",
+     "messages beside page",
+     "pane width",
+     "wider",
+     "narrower",
+     "full width",
+     "divider",
+     "resize pane",
+     "ipad sidebar"
+    ],
+    "es": [
+     "panel lateral",
+     "ancho del panel",
+     "más ancho",
+     "más estrecho",
+     "divisor",
+     "historial al lado",
+     "mensajes al lado"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "The side pane puts Reader, Find, History and Messages next to your page. Tap More › Side Pane to open it, and Hide Side Pane to close it. It shows on a wide screen, like an iPad or the iPhone Duo unfolded.",
+    "es": "El panel lateral pone Reader, Find, History y Messages junto a tu página. Toca More › Side Pane para abrirlo y Hide Side Pane para cerrarlo. Para cambiar el ancho, mantén pulsado el divisor: Narrow, Half, Two Thirds o Full Width. Solo en pantallas anchas."
+   },
+   "body": {
+    "en": "The side pane puts Reader, Find, History and Messages next to your page. Tap More › Side Pane to open it, and Hide Side Pane to close it. It shows on a wide screen, like an iPad or the iPhone Duo unfolded.\n\nPick the section at the top. Messages is there only if you use Messages.\n\nTo change the width, touch and hold the divider between the page and the pane. Choose Narrow, Half or Two Thirds, or Full Width. Show Page brings the page back.\n\nOn a keyboard, Control-Command-S opens and closes it, and Control-Command-] and Control-Command-[ make it wider or narrower.",
+    "es": "El panel lateral pone Reader, Find, History y Messages junto a tu página. Toca More › Side Pane para abrirlo y Hide Side Pane para cerrarlo. Para cambiar el ancho, mantén pulsado el divisor: Narrow, Half, Two Thirds o Full Width. Solo en pantallas anchas."
+   },
+   "changed": []
+  },
+  {
    "id": "sign-out",
    "title": "Sign out of Messages",
    "titles": {
@@ -2826,6 +2954,51 @@
    "changed": []
   },
   {
+   "id": "split-tabs",
+   "title": "Split two tabs",
+   "titles": {
+    "en": "Split two tabs",
+    "es": "Dividir dos pestañas"
+   },
+   "keys": {
+    "en": [
+     "split",
+     "split view",
+     "split screen",
+     "two tabs",
+     "side by side",
+     "two pages",
+     "drag tab onto tab",
+     "separate tabs",
+     "swap sides",
+     "close split",
+     "ipad split",
+     "duo split"
+    ],
+    "es": [
+     "dividir",
+     "pantalla dividida",
+     "dos pestañas",
+     "dos páginas",
+     "lado a lado",
+     "separar pestañas",
+     "intercambiar lados"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "To see two tabs side by side, drag a tab and hold it over another tab in the tab strip or the sidebar. They join as one split. This works on a wide screen, like an iPad or the iPhone Duo unfolded.",
+    "es": "Para ver dos pestañas lado a lado, arrastra una y mantenla sobre otra en la barra de pestañas o en la barra lateral. Solo en pantallas anchas, como un iPad o el iPhone Duo abierto. Mantén pulsada la división para Separate Tabs, Swap Sides o Close Split."
+   },
+   "body": {
+    "en": "To see two tabs side by side, drag a tab and hold it over another tab in the tab strip or the sidebar. They join as one split. This works on a wide screen, like an iPad or the iPhone Duo unfolded.\n\nTouch and hold the split for Separate Tabs, Swap Sides or Close Split. You can also touch and hold a tab inside it to close just that tab.\n\nIf you can't drag, use the Split with… action on a tab.",
+    "es": "Para ver dos pestañas lado a lado, arrastra una y mantenla sobre otra en la barra de pestañas o en la barra lateral. Solo en pantallas anchas, como un iPad o el iPhone Duo abierto. Mantén pulsada la división para Separate Tabs, Swap Sides o Close Split."
+   },
+   "changed": []
+  },
+  {
    "id": "stop-listening",
    "title": "Stop listening to a page",
    "titles": {
@@ -2905,6 +3078,10 @@
    },
    "keys": {
     "en": [
+     "show sidebar",
+     "hide sidebar",
+     "hide titles",
+     "show titles",
      "tab layout",
      "tab bar",
      "sidebar",
@@ -2915,6 +3092,8 @@
      "ipad tabs"
     ],
     "es": [
+     "mostrar barra lateral",
+     "ocultar barra lateral",
      "disposición de pestañas",
      "pestañas al lado",
      "barra lateral"
@@ -2925,11 +3104,11 @@
    "since": 2612091530,
    "answer": {
     "en": "In a wide window, like an iPad or the iPhone Duo unfolded, Settings › Tab Layout shows your tabs Above the page, or in a list on the Left or Right.",
-    "es": "En una ventana ancha, como un iPad o el iPhone Duo abierto, Settings › Tab Layout pone tus pestañas Above, Left o Right. En una ventana estrecha la opción está atenuada."
+    "es": "En una ventana ancha, como un iPad o el iPhone Duo abierto, Settings › Tab Layout pone tus pestañas Above, Left o Right. En una ventana estrecha la opción está atenuada. En la barra lateral, Show Sidebar y Hide Sidebar la muestran u ocultan."
    },
    "body": {
-    "en": "In a wide window, like an iPad or the iPhone Duo unfolded, Settings › Tab Layout shows your tabs Above the page, or in a list on the Left or Right.\n\nIn a narrow window the row is dimmed: This screen is too narrow for a tab list. Your tabs are then one swipe up on the address bar, or a tap on Tabs.",
-    "es": "En una ventana ancha, como un iPad o el iPhone Duo abierto, Settings › Tab Layout pone tus pestañas Above, Left o Right. En una ventana estrecha la opción está atenuada."
+    "en": "In a wide window, like an iPad or the iPhone Duo unfolded, Settings › Tab Layout shows your tabs Above the page, or in a list on the Left or Right.\n\nIn a narrow window the row is dimmed: This screen is too narrow for a tab list. Your tabs are then one swipe up on the address bar, or a tap on Tabs.\n\nAbove: touch and hold a tab for Open in Other Pane (only where two pages fit) or Close Tab.\n\nLeft or Right: the sidebar has New Tab, Private, All Tabs and More. Show Titles or Hide Titles switches the names. Tap Hide Sidebar in the bar to put it away, and Show Sidebar to bring it back.",
+    "es": "En una ventana ancha, como un iPad o el iPhone Duo abierto, Settings › Tab Layout pone tus pestañas Above, Left o Right. En una ventana estrecha la opción está atenuada. En la barra lateral, Show Sidebar y Hide Sidebar la muestran u ocultan."
    },
    "changed": []
   },
@@ -3114,6 +3293,45 @@
    "body": {
     "en": "Plain 1.0 brings Listen to Page, a simpler More menu with Zoom and Hide Distracting Items in Site Settings, and Allow Pop-ups for a site.\n\nAlso new: Read Later and Add to Favorites from other apps' share sheet, group photos and names, Hide for messages, and this chat. Your version is in Settings › About.",
     "es": "Plain 1.0 trae Listen to Page, un menú More más simple, Allow Pop-ups por sitio, Read Later desde otras apps, fotos de grupo, Hide para mensajes y este chat."
+   },
+   "changed": []
+  },
+  {
+   "id": "windows",
+   "title": "Open a new window",
+   "titles": {
+    "en": "Open a new window",
+    "es": "Abrir una ventana nueva"
+   },
+   "keys": {
+    "en": [
+     "new window",
+     "windows",
+     "other windows",
+     "second window",
+     "two windows",
+     "multiple windows",
+     "ipad window",
+     "switch window"
+    ],
+    "es": [
+     "ventana nueva",
+     "ventanas",
+     "otra ventana",
+     "dos ventanas",
+     "cambiar de ventana"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "On an iPad, touch and hold Tabs, then tap New Window. You get a second Plain window with its own tabs.",
+    "es": "En un iPad, mantén pulsado Tabs y toca New Window: se abre otra ventana de Plain con sus propias pestañas. Para volver a otra ventana, toca More › Windows. No se pueden abrir ventanas nuevas en un iPhone."
+   },
+   "body": {
+    "en": "On an iPad, touch and hold Tabs, then tap New Window. You get a second Plain window with its own tabs.\n\nTo go back to another window, tap More › Windows, or touch and hold Tabs. Each window shows its page, or Start Page if it has none, and how many tabs it has.\n\nOn a keyboard, press Command-N.\n\nA new window can't open on a phone, or in a small iPad window.",
+    "es": "En un iPad, mantén pulsado Tabs y toca New Window: se abre otra ventana de Plain con sus propias pestañas. Para volver a otra ventana, toca More › Windows. No se pueden abrir ventanas nuevas en un iPhone."
    },
    "changed": []
   },

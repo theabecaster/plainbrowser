@@ -125,6 +125,12 @@ struct ExplorerTests {
     func coverage() {
         var hits = Set<String>()
         for (_, cfg) in Self.scenarios() {
+            // The scenario's own alphabet reaches deep rows; every family reaches the rest.
+            for (seedName, seed, prefix) in Explorer.seeds(cfg) {
+                let r = Explorer.walks("coverage", cfg, from: seed, prefix: prefix, walks: 3_000, length: 60,
+                                       seed: 11 &+ UInt64(seedName.count))
+                hits.formUnion(r.coverage.hits)
+            }
             var all = cfg
             all.families = Set(Family.allCases)
             all.senderEvents = Set(SenderEvent.allCases)

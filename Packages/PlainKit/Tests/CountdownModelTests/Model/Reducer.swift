@@ -162,6 +162,7 @@ extension World {
         }
         if let req = ph.request {
             if ph.nseMark { return remove(false, true, false, "13.3.nseMarkRemoves") }
+            if ph.stopMark { return remove(false, false, true, "13.3.stopMarkRemoves") }
             if let n, n >= f.end + cfg.grace { return remove(true, false, true, "13.3.pastGrace") }
             if !wants(p, cfg) { return remove(false, false, true, "13.3#3") }
             if ph.hidden && !req.redacted && (due(p) || n == nil) { return remove(false, false, true, "13.3.hiddenDueRemoved") }
@@ -520,6 +521,15 @@ extension World {
         case .sRead: if server.accepted { sender.stored = (1 << UInt64(server.log.count)) - 1 }
         case .settled:
             break
+        }
+        // A removal never waits for the effect lock (§13.9): whenever a running Plain sees `Wants`
+        // end (a read, a gap, a person's action, a stop), it removes at once. Adds check `Wants` and
+        // the marks again after their call, so this cannot race an add.
+        for p in phones.indices where runs(p) && phones[p].request != nil && phones[p].account == .r {
+            if phones[p].stopMark || phones[p].nseMark || (fold(p, cfg).held && !wants(p, cfg)) {
+                firstRemoval(p, cfg, &cov)
+                if phones[p].nseMark, phones[p].rem == .none { phones[p].rem = .consumed }
+            }
         }
         // Ghost: an orphaned removal ends when its request is gone or Plain runs again (a running
         // process does an owed removal before time moves: `blocksTick`).
@@ -971,7 +981,8 @@ extension World {
                     phones[p].rem = .none
                     cov.hit("13.3.addFailed")
                 } else {
-                    phones[p].rem = .consumed
+                    // Gone at the read-back: it fired, or Plain's own lock-free removal took it.
+                    phones[p].rem = o.sawFire || firedEvidence(p) ? .consumed : .none
                 }
                 if phones[p].nseMark, phones[p].request != nil {
                     phones[p].request = nil

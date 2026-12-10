@@ -60,8 +60,9 @@ extension World {
                 }
             }
             // A stop acts at once: once its intents are closed no request is pending, except one an
-            // add in flight is about to remove at its second mark check (§13.3).
-            if ph.stopLc != nil, !ph.stopRemoveOpen, ph.request != nil {
+            // add in flight is about to remove at its second mark check (§13.3), one whose removal
+            // died with its process (R1, `orphaned`), or one a running Plain removes next (instant).
+            if ph.stopLc != nil, !ph.stopRemoveOpen, ph.request != nil, !ph.orphaned, !runs(p) {
                 var addInFlight = false
                 if case .remAdd = ph.op?.kind { addInFlight = true }
                 if case .remAdd = ph.fastOp?.kind { addInFlight = true }

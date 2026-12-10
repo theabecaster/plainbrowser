@@ -1566,12 +1566,17 @@ disagree, the model says what Plain does, and the prose is fixed.
 - **The search.** `ExplorerTests`: every interleaving, depth-first with states deduplicated and
   deepened one level at a time until a state cap, from four seed states
   (nothing held; both phones holding the countdown; phone 0 In with its reminder and card; both In)
-  in four scenarios (answers; reminders with the NSE, Hide and reboot; cards with pushes, wall
-  clock and reboot; people: sign-out, block, mute; the two card scenarios with C14 (f) true and
-  false), each state checked; random walks of 60 events over every family; a check that every
+  in six scenarios (answers; reminders with the NSE, Hide and reboot; cards with pushes, wall
+  clock and reboot; people: sign-out, block, mute; members, failed calls, permissions and
+  suspension; the sender's phone with Late; every card scenario with C14 (f) true and false), each
+  state checked; random walks of 60 events over every family, with C14 (f) both ways and with S's
+  phone; a check that every
   row of the tables in §13.3 and §13.4 is a model branch, a property or stated outside, and that
-  the search reached every branch (`tablesMatchPlan`, `coverage`). Every test run goes through
-  `scripts/check.sh`.
+  the search reached every branch (`tablesMatchPlan`, `coverage`). Tier 1 (every `check.sh` run)
+  caps each depth at 1 million states and runs 4,000 walks per seed; the slow tier
+  (`PLAIN_SLOW_TESTS=1`) is the full run each model round reports: 4 million states per depth, to
+  depth 12, 20,000 walks per seed. Every test run goes through `scripts/check.sh`, or GitHub
+  Actions for the full run.
 - **What the model changed** (counterexamples and decisions, each now in the prose above): an
   answer the server accepted at or after the end is dropped late, decided like the outbox's drop
   (§13.2); an unread notification tap is L at once for the selection (§13.2); a tap's redraw waits
@@ -1582,7 +1587,13 @@ disagree, the model says what Plain does, and the prose is fixed.
   clock never makes it look moved; a late-grace replace targets server now + 2 s and a request
   that cannot ring before `end` + 60 s is removed (the old wording replaced forever at a stopped
   clock, §13.3 step 4); a tap that starts the app queues the first pass's redraw like any launch;
-  the residual R1.
+  the residual R1. Round 2: a removal is made before its durable record (§13.7, §13.3, §13.9); a
+  person's sign-out, block, leave or Delete Conversation removes first too, and an add checks
+  `Wants` again after its call; an unread In lifts an older stop, an ignored one never does
+  (§13.7); the delivered row goes by its own rule; the record's offset is server now minus the wall
+  clock (§13.4); the stale date is written but not relied on (§13.9); a failed redraw is retried;
+  removals never stall a pass and never wait for the effect lock; a pass removes under a stop mark
+  as under an NSE mark; a history gap is found only by a running Plain.
 
 **Results (2026-12-10, commit with this text; GitHub Actions `swift test`, the explorer clean).**
 Every property held. Iterative deepening with a cap of 4 million states per depth found no
@@ -1638,7 +1649,14 @@ pending local request at its moment. It has no expiry, no condition and no hook 
 NSE runs only for remote pushes). So Plain makes the window as small as it can be:
 - **Every removal Plain owes is made first and recorded after.** A Can't removes the request and
   its delivered row before its journal append (§13.7); the NSE removes before it writes its mark
-  (§13.3). A second removal under the effect lock then catches an add that was in flight. A process
+  (§13.3); a sign-out, a block, a leave and a Delete Conversation on this phone remove the
+  countdown's request and row before anything else, without the effect lock, so a stalled call
+  never holds them back. **No removal waits for the effect lock:** whenever a running Plain sees
+  `Wants` end for a pending request (a queue read of a cancel, a history gap, a person's action, a
+  mark), it removes at once, even while a stalled call holds the lock; removals are idempotent and
+  need no time (G2). A second removal under the effect lock then catches an add that was in
+  flight, and every add checks `Wants` again after its call, as it checks the marks, and records
+  a request it finds gone as consumed only with evidence that it fired. A process
   killed after the first removal has done the removal. A Can't killed before it never took the tap.
 - **Residual R1, the exact window.** The reminder rings once at the old end after a change that
   ends it only when the process that learned the change is killed before its first removal call

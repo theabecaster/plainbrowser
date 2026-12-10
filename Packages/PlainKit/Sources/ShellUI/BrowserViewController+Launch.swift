@@ -179,8 +179,10 @@ extension BrowserViewController {
         guard let cover = launchUI.cover, let picture = launchUI.plan.picture else { return }
         if let image = picture.take(waitingUpTo: FixedChoices.launchPictureWait) {
             cover.image = image
+            launchFirstFrame = "picture"
             return
         }
+        launchFirstFrame = "late"
         Task { [weak self, weak cover] in
             let image = await picture.whenReady()
             guard let self, let cover, cover === self.launchUI.cover, let image else { return }

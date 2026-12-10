@@ -374,6 +374,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             // Links that launched the app open once the launch focus is done, so the search
             // field never comes up over their page. A new window's page opens the same way. Each
             // meets Messages first when it has something to open (`meetMessages`).
+            // What the first frame shows of the last tab, for the UI tests (LaunchTests).
+            TestIsolationMarker.launchFirstFrame(self?.browser?.launchFirstFrame)
             self?.openNewWindowRequest()
             self?.performPendingCommands()
             self?.performPendingImport()
@@ -937,6 +939,7 @@ nonisolated struct LaunchOptions: Sendable {
 enum TestIsolationMarker {
     private static let markers = NSHashTable<UIView>.weakObjects()
     private static var storeReady = false
+    private static var firstFrame: String?
     /// Key events that reached a browser window (Debug): the value's `keys:N`, so a UI test can
     /// tell a key the simulator never delivered from one Plain ignored.
     private static var keyEvents = 0
@@ -965,6 +968,14 @@ enum TestIsolationMarker {
         #endif
     }
 
+    /// The launch's first frame (`BrowserViewController.launchFirstFrame`): every marker's value
+    /// gains `first:<what>`. A later window's first frame is not a launch and changes nothing.
+    static func launchFirstFrame(_ shown: String?) {
+        guard TestIsolation.isActive, firstFrame == nil, let shown else { return }
+        firstFrame = shown
+        for marker in markers.allObjects { marker.accessibilityValue = value }
+    }
+
     /// The database is attached: every marker, now and later, says so.
     static func storeIsReady() {
         guard TestIsolation.isActive, !storeReady else { return }
@@ -974,7 +985,8 @@ enum TestIsolationMarker {
 
     private static var value: String {
         let mode = TestIsolation.mode.rawValue
-        let base = storeReady ? "\(mode) \(TestIsolation.storeReadyValue)" : mode
+        var base = storeReady ? "\(mode) \(TestIsolation.storeReadyValue)" : mode
+        if let firstFrame { base += " first:\(firstFrame)" }
         #if DEBUG
         return "\(base) keys:\(keyEvents)"
         #else

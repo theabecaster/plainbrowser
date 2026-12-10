@@ -88,6 +88,16 @@ final class LaunchTests: XCTestCase {
         return color
     }
 
+    /// What the launch's first frame showed of the last tab, as the app reports it on the isolation
+    /// marker (`first:picture`, `first:late` or `first:none`): the first screen itself, which no
+    /// screenshot after `launch()` can see on a slow host.
+    private func firstFrame(of app: XCUIApplication) -> String? {
+        let marker = app.descendants(matching: .any).matching(identifier: IsolatedApplication.markerIdentifier).firstMatch
+        guard marker.waitFor(timeout: 10), let value = marker.value as? String,
+              let range = value.range(of: #"first:\w+"#, options: .regularExpression) else { return nil }
+        return String(value[range].dropFirst(6))
+    }
+
     private func keep(_ screenshot: XCUIScreenshot, _ name: String) {
         let attachment = XCTAttachment(screenshot: screenshot)
         attachment.name = name
@@ -98,6 +108,10 @@ final class LaunchTests: XCTestCase {
     func testRelaunchWithTabsShowsTheLastTabOnTheFirstScreen() throws {
         try leaveWithLaunchPage()
         let app = try launch(["-PlainTestStore"])
+        // The first frame showed the last tab's saved picture (decoded by then, or faded in the
+        // moment it was: `showLaunchPicture`), never bare paper.
+        let first = firstFrame(of: app)
+        XCTAssertTrue(first == "picture" || first == "late", "the first frame shows the last tab's picture: \(first ?? "nothing")")
         // After launch: the last tab's page (blue: its picture, then the live page), never paper.
         let color = screen { $0.blue > 0.8 && $0.red < 0.4 }
         XCTAssertTrue(color.blue > 0.8 && color.red < 0.4, "the screen shows the last tab's page, not paper: \(color)")
@@ -137,6 +151,8 @@ final class LaunchTests: XCTestCase {
     func testLongAwayOpensSearchOverTheLastTab() throws {
         try leaveWithLaunchPage()
         let app = try launch(["-PlainTestStore"] + Self.longAway)
+        let first = firstFrame(of: app)
+        XCTAssertTrue(first == "picture" || first == "late", "the first frame shows the last tab behind the search: \(first ?? "nothing")")
         // The page shows above the sheet: dimmed, but clearly blue.
         let color = screen { $0.blue > $0.red + 0.1 }
         XCTAssertTrue(color.blue > color.red + 0.1, "the last tab shows behind the search: \(color)")

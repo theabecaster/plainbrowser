@@ -16,8 +16,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         MessagesEntry.makeService = { _ = AppServices.shared.startMessages() }
         MessagesBackgroundRefresh.register()
         #if DEBUG
-        IdleProbe.startIfRequested()
+        // Before the probe: XCTest's wrapper, when it is already there, must be the one this
+        // finds under its own (`TestAnimationIdle`).
         TestAnimationIdle.balanceFreedStatesIfTesting()
+        IdleProbe.startIfRequested()
         TestKeyboard.keepSoftwareKeyboardIfTesting()
         #endif
         return true

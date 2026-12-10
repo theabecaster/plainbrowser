@@ -594,6 +594,9 @@ extension BrowserViewController {
     public func debugSetUp(open pages: [URL], privatePages: [URL] = [], split: Bool, tabLayout: String?, sidebar: String?) {
         guard !pages.isEmpty || !privatePages.isEmpty || sidebar != nil || tabLayout != nil else { return }
         Task { [weak self] in
+            // Loads held for a test (`-PlainHoldCookieLoads`) go ahead once the seed is done,
+            // the untouched fallback dropped: this runs last.
+            defer { SessionCookieKeeper.debugReleaseHeldLoads() }
             // After launch's restore, so the pages are not merged into it.
             try? await Task.sleep(for: .seconds(1.5))
             // And after the saved settings, so Tab Layout does not undo the sidebar below.

@@ -147,15 +147,24 @@ public final class SessionCookieKeeper {
     private var running: Task<Void, Never>?
 
     #if DEBUG
-    /// Debug builds only (`-PlainHoldCookieLoads <seconds>`): loads wait that much longer for the
-    /// first check, as on a loaded test Mac, where a slow network process held a launch's pages
-    /// for seconds. For UI tests of what happens to a tab while its first load waits
+    /// Debug builds only (`-PlainHoldCookieLoads`): a launch's first loads wait until the
+    /// `-PlainOpen` seed has set its tabs up (`debugReleaseHeldLoads`), as on a loaded test Mac,
+    /// where a slow network process held a launch's pages for seconds. At most 60 s, so a launch
+    /// with no seed still loads. For UI tests of what happens to a tab while its first load waits
     /// (`SplitCardTests.testLaunchPagesKeepTheirTabsWhileLoadsWait`).
+    private static let holdsLoads = ProcessInfo.processInfo.arguments.contains("-PlainHoldCookieLoads")
+    private static var heldLoadsReleased = false
+
+    /// Lets loads held by `-PlainHoldCookieLoads` go ahead.
+    public static func debugReleaseHeldLoads() {
+        heldLoadsReleased = true
+    }
+
     private static func debugHoldLoads() async {
-        let arguments = ProcessInfo.processInfo.arguments
-        guard let index = arguments.firstIndex(of: "-PlainHoldCookieLoads"), arguments.indices.contains(index + 1),
-              let seconds = Double(arguments[index + 1]), seconds > 0 else { return }
-        try? await Task.sleep(for: .seconds(seconds))
+        guard holdsLoads else { return }
+        for _ in 0..<600 where !heldLoadsReleased {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
     }
     #endif
 

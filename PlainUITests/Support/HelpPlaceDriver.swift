@@ -117,8 +117,13 @@ struct HelpPlaceDriver {
             Self.rowIdentifier(for: id)
         }
         if let shown {
+            // On screen: at least half its frame lies in the window. Not `isHittable`: it read
+            // false for every marked target of a phone run (menu items, sheet rows, header
+            // buttons) right as the mark played, while the screenshots show each one in view.
             let element = app.descendants(matching: .any)[shown].firstMatch
-            XCTAssertTrue(element.exists && element.isHittable, "\(id): \(shown) is on screen", file: file, line: line)
+            let window = app.windows.firstMatch.frame
+            let onScreen = element.exists && !element.frame.isEmpty && window.intersection(element.frame).height >= element.frame.height / 2
+            XCTAssertTrue(onScreen, "\(id): \(shown) is on screen", file: file, line: line)
         }
         test.attachEveryScreen(id)
     }

@@ -63,6 +63,7 @@ import UIKit
 ///   its embed (`ABC123` shows, `GONE99` never measures).
 /// - `/held`: a page whose answer waits until the test calls `releaseHeld()` (at most
 ///   `heldLimit`): it stays loading for as long as the test needs, however slow the steps before.
+///   `hold(_:)` holds any other path the same way.
 /// - `/downloads`: links to every kind of download (`serveDownload`): an attachment, files WebKit
 ///   can't show (zip, dmg, pkg), a PDF shown and one as an attachment, an `<a download>` link, a
 ///   `blob:` and a `data:` link made by the page's script, a large slow file, one that fails half
@@ -84,6 +85,8 @@ final class TestServer: @unchecked Sendable {
     private var freshLoads = 0
     /// Answers to `/held` requests not sent yet (`releaseHeld`).
     private var held: [Int: @Sendable () -> Void] = [:]
+    /// Paths answered like `/held` (`hold`).
+    private var heldPaths: Set<String> = []
     private var heldCount = 0
     /// The longest a `/held` answer waits, so a test that never releases it leaves no connection open.
     private static let heldLimit: Double = 600
@@ -176,7 +179,7 @@ final class TestServer: @unchecked Sendable {
                     connection.cancel()
                 })
             }
-            if path.hasPrefix("/held") {
+            if path.hasPrefix("/held") || self.heldPaths.contains(path) {
                 self.heldCount += 1
                 let id = self.heldCount
                 self.held[id] = send
@@ -233,13 +236,19 @@ final class TestServer: @unchecked Sendable {
     static let appLink = "https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef"
     private static let redirects = ["/to-app": appLink, "/hop-app": "/to-app", "/hop-b": "/b"]
 
-    /// Sends every `/held` answer waiting so far.
+    /// Sends every `/held` answer waiting so far, and answers `hold`'s paths at once again.
     func releaseHeld() {
         queue.sync {
             let waiting = held.values
             held = [:]
+            heldPaths = []
             waiting.forEach { $0() }
         }
+    }
+
+    /// Holds `path`'s answers like `/held`'s until `releaseHeld()`: a page that stays loading.
+    func hold(_ path: String) {
+        queue.sync { _ = heldPaths.insert(path) }
     }
 
     /// The test clip (`media-clip.mp4`: 60 s, 256x144 H.264 with a quiet AAC tone, so a playing

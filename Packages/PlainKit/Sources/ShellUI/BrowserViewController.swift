@@ -168,6 +168,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// when it faded in once decoded. The UI tests read it through the isolation marker
     /// (LaunchTests), since on a slow host the first frame is long gone when `launch()` returns.
     public var onLaunchPictureShown: ((String) -> Void)?
+    /// The longest the launch picture stays up: `FixedChoices.launchPictureMaxHold`, longer only
+    /// in UI tests (`-PlainLaunchPictureHold`), which hold the page back to look at the picture.
+    public var launchPictureHold = FixedChoices.launchPictureMaxHold
     private var didWarmUp = false
     /// The search sheet's open and close: one progress value, driven frame by frame (`+SearchSheet`).
     let sheetUI = SearchSheetUIState()

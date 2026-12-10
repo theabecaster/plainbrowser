@@ -66,26 +66,14 @@ final class LaunchTests: XCTestCase {
         return (CGFloat(rgba[0]) / 255, CGFloat(rgba[1]) / 255, CGFloat(rgba[2]) / 255)
     }
 
-    /// The screen once `isRight` holds for its page color, looking every half second for at most
-    /// `webKitWait`; the first screenshot is kept as "first screen" either way. `launch()` returns
-    /// once the app idles, and on a slow host that is long after the first frame: 18 s on the
-    /// hosted runners (2026-12-10), past the 3 s the last tab's picture stays up even while the
-    /// saved session is still being read (docs/decisions.md, "Open to the last tab"). Then the
-    /// screen shows the restored page only once it has loaded, so one look at that moment read
-    /// paper. On a test Mac the first look is the answer.
-    private func screen(
-        until isRight: ((red: CGFloat, green: CGFloat, blue: CGFloat)) -> Bool
-    ) -> (red: CGFloat, green: CGFloat, blue: CGFloat) {
-        var shot = XCUIScreen.main.screenshot()
-        keep(shot, "first screen")
-        var color = pageColor(shot)
-        let found = isRight(color) || waitUntil(timeout: webKitWait) {
-            shot = XCUIScreen.main.screenshot()
-            color = pageColor(shot)
-            return isRight(color)
-        }
-        if found { keep(shot, "page shown") }
-        return color
+    /// Relaunches with the last tab's page held back by the server and the picture's hold made
+    /// long (`-PlainLaunchPictureHold`), so what shows when `launch()` returns is the saved picture
+    /// itself, not the live page: on a slow host `launch()` returns long after the first frame (18 s
+    /// on the hosted runners, 2026-12-10), past the 3 s the picture stays up even while the saved
+    /// session is read (docs/decisions.md, "No flash"). `releaseHeld()` lets the page load.
+    private func relaunchHoldingThePage(_ arguments: [String] = []) throws -> XCUIApplication {
+        server.hold("/launch")
+        return try launch(["-PlainTestStore", "-PlainLaunchPictureHold", "600"] + arguments)
     }
 
     /// How the last tab's saved picture came on screen at launch, as the app reports it on the
@@ -111,19 +99,22 @@ final class LaunchTests: XCTestCase {
 
     func testRelaunchWithTabsShowsTheLastTabOnTheFirstScreen() throws {
         try leaveWithLaunchPage()
-        let app = try launch(["-PlainTestStore"])
+        let app = try relaunchHoldingThePage()
         // The last tab's saved picture came on screen (for the first frame, or faded in the moment
         // it was decoded: `showLaunchPicture`), never bare paper.
         let shown = launchPicture(of: app)
         XCTAssertTrue(shown == "picture" || shown == "late", "the last tab's picture is on screen: \(shown ?? "never")")
-        // After launch: the last tab's page (blue: its picture, then the live page), never paper.
-        let color = screen { $0.blue > 0.8 && $0.red < 0.4 }
-        XCTAssertTrue(color.blue > 0.8 && color.red < 0.4, "the screen shows the last tab's page, not paper: \(color)")
+        // With the page held back, the screen is the picture: the launch page (blue), not paper.
+        let first = XCUIScreen.main.screenshot()
+        keep(first, "first screen")
+        let color = pageColor(first)
+        XCTAssertTrue(color.blue > 0.8 && color.red < 0.4, "the first screen shows the last tab's picture, not paper: \(color)")
         XCTAssertFalse(app.keyboards.firstMatch.exists, "the last tab opens with the bar resting, no keyboard")
         let pill = app.buttons["addressPill"]
         XCTAssertTrue(pill.waitFor(timeout: 2))
         XCTAssertEqual(pill.value as? String, address("/launch"))
         // The live page takes over, still with no keyboard, and the other tab is a swipe away.
+        server.releaseHeld()
         app.waitForPage("Launch Page")
         XCTAssertFalse(app.keyboards.firstMatch.exists)
         pill.swipeRight(velocity: .fast)
@@ -154,12 +145,15 @@ final class LaunchTests: XCTestCase {
 
     func testLongAwayOpensSearchOverTheLastTab() throws {
         try leaveWithLaunchPage()
-        let app = try launch(["-PlainTestStore"] + Self.longAway)
+        let app = try relaunchHoldingThePage(Self.longAway)
         let shown = launchPicture(of: app)
         XCTAssertTrue(shown == "picture" || shown == "late", "the last tab's picture is behind the search: \(shown ?? "never")")
-        // The page shows above the sheet: dimmed, but clearly blue.
-        let color = screen { $0.blue > $0.red + 0.1 }
-        XCTAssertTrue(color.blue > color.red + 0.1, "the last tab shows behind the search: \(color)")
+        // The picture shows above the sheet, the page held back: dimmed, but clearly blue.
+        let first = XCUIScreen.main.screenshot()
+        keep(first, "first screen")
+        let color = pageColor(first)
+        XCTAssertTrue(color.blue > color.red + 0.1, "the last tab's picture shows behind the search: \(color)")
+        server.releaseHeld()
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 5))
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "a fresh search, keyboard up")

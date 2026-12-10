@@ -165,7 +165,8 @@ extension BrowserViewController {
         // The hold holds even if the saved session is slow to come back: past it, the frozen
         // picture goes whatever the restore is doing.
         Task { [weak self, weak cover] in
-            try? await Task.sleep(for: FixedChoices.launchPictureMaxHold)
+            guard let hold = self?.launchPictureHold else { return }
+            try? await Task.sleep(for: hold)
             guard let self, let cover, cover === self.launchUI.cover else { return }
             self.dropLaunchCover(animated: true, reason: "timedOut")
         }
@@ -242,7 +243,7 @@ extension BrowserViewController {
         let interval = signposter.beginInterval(Signposts.launchPictureHandoff, id: signposter.makeSignpostID())
         // The hold counts from the picture going up, not from the restore: a slow database never
         // keeps a frozen picture longer.
-        let deadline = launchUI.coverShownAt + FixedChoices.launchPictureMaxHold
+        let deadline = launchUI.coverShownAt + launchPictureHold
         Task { [weak self, weak tab] in
             var sawLoading = false
             var reason = "timedOut"

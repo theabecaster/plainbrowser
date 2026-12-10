@@ -389,8 +389,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // that bar is vertical.
         // Under the launch splash the field has focus but its keyboard waits for the dive. Before
         // the window shows: the field takes focus as the view appears.
-        // The launch picture on screen, for the UI tests (LaunchTests).
+        // The launch picture on screen, for the UI tests (LaunchTests), and its hold.
         browser.onLaunchPictureShown = { TestIsolationMarker.launchPictureShown($0) }
+        if let hold = services.options.launchPictureHold { browser.launchPictureHold = hold }
         if let launchSplash {
             browser.holdLaunchKeyboard()
             launchSplash.onOpening = { [weak browser] in browser?.releaseLaunchKeyboard() }
@@ -783,6 +784,10 @@ nonisolated struct LaunchOptions: Sendable {
     /// (their last use, the archive's week) runs this far ahead, so UI tests reach "a long time
     /// away" and an archive pass without waiting. Debug builds only.
     var awayOffset: TimeInterval = 0
+    /// `-PlainLaunchPictureHold <seconds>`: the launch picture stays up this long at most, instead
+    /// of `FixedChoices.launchPictureMaxHold`, so LaunchTests can hold the page back and look at
+    /// the picture itself on a host slower than the hold. Debug builds only.
+    var launchPictureHold: Duration?
 
     init(arguments: [String]) {
         #if DEBUG
@@ -801,6 +806,10 @@ nonisolated struct LaunchOptions: Sendable {
         }
         if let index = arguments.firstIndex(of: "-PlainAwayOffset"), arguments.indices.contains(index + 1) {
             awayOffset = TimeInterval(arguments[index + 1]) ?? 0
+        }
+        if let index = arguments.firstIndex(of: "-PlainLaunchPictureHold"), arguments.indices.contains(index + 1),
+           let seconds = Int(arguments[index + 1]) {
+            launchPictureHold = .seconds(seconds)
         }
         #endif
         inMemory = TestIsolation.mode == .inMemory

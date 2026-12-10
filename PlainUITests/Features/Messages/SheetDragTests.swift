@@ -1,0 +1,104 @@
+#if DEBUG
+import XCTest
+
+/// The Passport's sheet dragged with the keyboard up moves as one picture (owner, 2026-12-09:
+/// the signed-out sign-in "stutters a bunch as I drag the dialog up and down with the keyboard
+/// out"). While the sheet moves its content keeps its height and no body of the page runs: the
+/// sheet used to end at the keyboard's top, so every frame of the drag gave the page a new height
+/// and the whole form laid out again (docs/decisions.md, "The keyboard sheet holds still while it
+/// is dragged"). The app's trace (`-PlainSheetTrace`, Debug builds) counts both per drag; the
+/// counts hold on any Mac, loaded or not, where frame times would not. Each scene's keyboard is
+/// the software one (an isolated run never minimizes it, `Plain/TestKeyboard.swift`).
+@MainActor
+final class SheetDragTests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = true
+    }
+
+    /// The signed-out sign-in with the email field open, the code's number pad, a new account's
+    /// username, and the signed-in Passport's sibling screens with a field up: the name on Edit
+    /// Profile and Add Friends' search.
+    func testSheetDragsWithTheKeyboardUpWithoutRelayout() throws {
+        for scene in ["email", "email-code", "handle", "profile", "add"] {
+            try dragScene(scene)
+        }
+    }
+
+    private func dragScene(_ scene: String) throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainPassport", scene, "-PlainSheetTrace"]
+        app.launch()
+        defer { app.terminate() }
+        let fieldID = switch scene {
+        case "email": "passportEmailField"
+        case "email-code": "passportCodeField"
+        case "handle": "passportHandleField"
+        case "profile": "profileName"
+        default: "addFriends.field"
+        }
+        let field = app.descendants(matching: .any)[fieldID].firstMatch
+        XCTAssertTrue(field.waitFor(timeout: 20), "\(scene): no field")
+        let keyboard = app.keyboards.firstMatch
+        if !keyboard.waitFor(timeout: 3) {
+            // The signed-in screens open with no field focused: a tap takes the keyboard.
+            field.tap()
+        }
+        XCTAssertTrue(keyboard.waitFor(timeout: 10), "\(scene): the keyboard is up")
+        XCTAssertTrue(keyboard.waitForStableFrame(timeout: 5), "\(scene): the keyboard settled")
+        let done = app.buttons["Done"].firstMatch
+        let trace = app.descendants(matching: .any)[Self.traceID].firstMatch
+        // The sheet's top, under its header: the drag takes the sheet, not a field or the scroll.
+        let window = app.windows.firstMatch.frame
+        let start = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: window.midX, dy: (done.exists ? done.frame.midY : window.minY + 80)))
+        for (run, (name, dy)) in [("down", 220.0), ("up", -120.0)].enumerated() {
+            print("SHEETMARK \(scene)-\(name) \(Date().timeIntervalSince1970)")
+            // Slow, and held still before the finger lifts, so the sheet springs back rather
+            // than closing.
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)),
+                        withVelocity: XCUIGestureVelocity(300), thenHoldForDuration: 0.1)
+            let summary = traceRun(trace, number: run + 1)
+            XCTAssertNotNil(summary, "\(scene) \(name): no trace of the drag")
+            guard let summary else { continue }
+            print("SHEETTRACE \(scene)-\(name) \(summary.line)")
+            let attachment = XCTAttachment(string: summary.text)
+            attachment.name = "sheet-trace-\(scene)-\(name).csv"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            XCTAssertGreaterThanOrEqual(summary.value("frames"), 10, "\(scene) \(name): the drag was too short to tell: \(summary.line)")
+            // The content's height is the sheet's own, not the room the keyboard leaves at each
+            // frame of the drag. One change is allowed for the keyboard's own move.
+            XCTAssertLessThanOrEqual(summary.value("heightChanges"), 1, "\(scene) \(name): the page relaid out while dragged: \(summary.line)")
+            // A body or two may run as the finger lands or lifts; never one a frame.
+            XCTAssertLessThanOrEqual(summary.value("bodies"), 4, "\(scene) \(name): the page's bodies ran while dragged: \(summary.line)")
+            XCTAssertTrue(keyboard.exists, "\(scene) \(name): the drag closed the keyboard")
+        }
+        XCTAssertTrue(field.exists, "\(scene): the sheet stayed")
+    }
+
+    private static let traceID = "plainSheetTrace"
+
+    struct Summary {
+        let line: String
+        let text: String
+        func value(_ key: String) -> Double {
+            for part in line.split(separator: " ") {
+                let pair = part.split(separator: "=", maxSplits: 1)
+                if pair.count == 2, pair[0] == key { return Double(pair[1]) ?? -1 }
+            }
+            return -1
+        }
+    }
+
+    /// The trace of drag `number`, once the sheet is back at rest.
+    private func traceRun(_ trace: XCUIElement, number: Int) -> Summary? {
+        let ended = NSPredicate { object, _ in
+            ((object as? XCUIElement)?.value as? String)?.hasPrefix("run=\(number) ") == true
+        }
+        let wait = XCTNSPredicateExpectation(predicate: ended, object: trace)
+        guard XCTWaiter().wait(for: [wait], timeout: 10) == .completed, let text = trace.value as? String else { return nil }
+        let line = String(text.prefix { $0 != "\n" })
+        return Summary(line: line, text: text)
+    }
+}
+#endif

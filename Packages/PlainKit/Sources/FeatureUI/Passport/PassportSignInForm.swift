@@ -151,6 +151,9 @@ struct PassportSignInForm: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = SheetDragTrace.body("form")
+        #endif
         VStack(spacing: Spacing.m) {
             switch stage {
             case .handle:

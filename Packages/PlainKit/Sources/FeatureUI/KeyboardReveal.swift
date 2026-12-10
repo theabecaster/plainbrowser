@@ -154,6 +154,18 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
         scroll.scrollRectToVisible(rect.insetBy(dx: 0, dy: -Spacing.m), animated: !UIAccessibility.isReduceMotionEnabled)
     }
 
+    #if DEBUG
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        SheetDragTrace.attach(sheet: self, content: hosting.view)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        SheetDragTrace.layout()
+    }
+    #endif
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         // A keyboard left up by the screen underneath (a chat's composer, the search field) would

@@ -162,10 +162,16 @@ struct PassportSignUpView: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = SheetDragTrace.body("page")
+        #endif
         GeometryReader { proxy in
             // The page is the room over the keyboard: the reader keeps the sheet's full height
             // with the keyboard up, which left the card and the heading above the visible part.
             let height = room > 0 ? min(room, proxy.size.height) : proxy.size.height
+            #if DEBUG
+            let _ = SheetDragTrace.body("reader")
+            #endif
             let isShort = height < 560
             ScrollViewReader { scroll in
                 ScrollView {

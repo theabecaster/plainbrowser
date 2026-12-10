@@ -148,6 +148,9 @@ struct SheetHeader<Leading: View, Trailing: View>: View {
     private let margin = Spacing.l
 
     var body: some View {
+        #if DEBUG
+        let _ = SheetDragTrace.body("header")
+        #endif
         // The two sides sit in the corners and the title is centered between them, kept clear
         // of the wider side on both sides (`SheetHeaderLayout`): at the accessibility sizes it
         // first scales down a little, then truncates, and never meets Done or Back.

@@ -97,18 +97,38 @@ extension BrowserViewController {
                 var mid = "ok"
                 var pops = 0
                 var done = "-"
+                // The first pop: its frame, the state, the share before and after, what was
+                // moving (A: the pane's spring, D: the divider, S: the surface, H: pane hidden),
+                // then the next frames' shares.
+                var popAt = "-", traceLeft = 0, frame = 0
                 var before: (open: Bool, seen: CGFloat)?
                 let watch = DebugFrameWatch { [weak self] in
                     guard let self else { return }
                     if debugMessagesButtonSelected != isMessagesOpen { mid = "differed" }
                     let now = (open: isMessagesOpen, seen: debugMessagesSeen)
+                    frame += 1
+                    let share = { (value: CGFloat) in String(format: "%.2f", value) }
+                    if traceLeft > 0 {
+                        popAt += ">" + share(now.seen)
+                        traceLeft -= 1
+                    }
                     // Against the state's way by more than a frame's travel. Across a turn too (the
                     // frame where a reopen once threw the pane back to the edge): there the spring
                     // may carry on its old way for a frame, so the bar is higher, not off.
                     if let before {
                         let moved = now.seen - before.seen
                         let allowed: CGFloat = before.open == now.open ? 0.1 : 0.2
-                        if now.open ? moved < -allowed : moved > allowed { pops += 1 }
+                        if now.open ? moved < -allowed : moved > allowed {
+                            pops += 1
+                            if popAt == "-" {
+                                let moving = (sidePaneUI.isAnimating ? "A" : "") + (sidePaneUI.divider?.isActive == true ? "D" : "")
+                                    + (messagesUI.surfaceDriver.isRunning ? "S" : "")
+                                    + (sidePaneUI.controller?.view.isHidden == true ? "H" : "")
+                                popAt = "f\(frame),open\(now.open ? 1 : 0),\(moving.isEmpty ? "-" : moving),"
+                                    + "\(share(before.seen))>\(share(now.seen))"
+                                traceLeft = 4
+                            }
+                        }
                     }
                     before = now
                 }
@@ -198,7 +218,7 @@ extension BrowserViewController {
                 report.accessibilityLabel = "rest"
                 lines.append(
                     "\(run.name) want=\(want ? 1 : 0) button=\(debugMessagesButtonSelected ? 1 : 0) owner=\(isMessagesOpen ? 1 : 0) "
-                        + "shown=\(debugMessagesShown ? 1 : 0) page=\(debugPageTakesTouches ? 1 : 0) mid=\(mid) pops=\(pops) done=\(done) "
+                        + "shown=\(debugMessagesShown ? 1 : 0) page=\(debugPageTakesTouches ? 1 : 0) mid=\(mid) pops=\(pops) popAt=\(popAt) done=\(done) "
                         + "tabs=\(session.tabs.userTabCount(private: false)) form=\(messagesShowsInPane ? "pane" : "surface") chrome=\(debugChromeShown ? 1 : 0) gone=\(debugMessagesGone ? 1 : 0) "
                         + "frames=\(watch.frames),late\(watch.late),worst\(Int((watch.worst * 1000).rounded())) view=\(debugMessagesViewState)"
                 )

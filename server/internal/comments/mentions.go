@@ -102,20 +102,49 @@ func mentionNameOK(name string) bool {
 	return len(ParseLinks(name)) == 0
 }
 
-// filterMentionNames drops each name the word filter refuses (the mention
-// stays; readers see the handle) and counts each drop against the
-// account's blocked_text probing limit in the post's own transaction, so a
-// name is no cheaper probe than a word (§1.1). Past the limit the post
-// answers 429, as every post of the account then does. Why not refuse the
-// post: the name is the friend's own choice, not the writer's words.
+// limMentionNameDropped bounds how far a writer can probe the word filter
+// through names (§1.1): drops of filtered names a UTC day. Once full, every
+// name of the writer's mentions is dropped without asking the filter until
+// the day ends, so the answer stops depending on the filter. It never
+// refuses a post: the name is the friend's choice, not the writer's words.
+var limMentionNameDropped = ratelimit.Rule{Bucket: "mention_name_dropped", Limit: 10, Window: 24 * time.Hour}
+
+// filterMentionNames drops each name the word filter refuses, counting the
+// drops on their own counter in the post's transaction; past its limit it
+// drops every name. The writer's blocked_text limit is never charged.
 func (s *Service) filterMentionNames(ctx context.Context, tx pgx.Tx, now time.Time, account ids.ID, list []mentionIn) ([]mentionIn, error) {
 	out := slices.Clone(list)
+	named := false
+	for _, m := range out {
+		named = named || m.Name != nil
+	}
+	if !named {
+		return out, nil
+	}
+	dropAll := func() []mentionIn {
+		for i := range out {
+			out[i].Name = nil
+		}
+		return out
+	}
+	used, err := ratelimit.Current(ctx, tx, now, limMentionNameDropped, idKey(account))
+	if err != nil {
+		return nil, err
+	}
+	if used >= limMentionNameDropped.Limit {
+		return dropAll(), nil
+	}
 	for i, m := range out {
 		if m.Name == nil || !s.blockedWord(*m.Name) {
 			continue
 		}
 		out[i].Name = nil
-		if err := ratelimit.Reserve(ctx, tx, now, limBlockedText, idKey(account)); err != nil {
+		err := ratelimit.Reserve(ctx, tx, now, limMentionNameDropped, idKey(account))
+		var limited *httpx.Error
+		switch {
+		case errors.As(err, &limited):
+			return dropAll(), nil // the counter filled meanwhile
+		case err != nil:
 			return nil, err
 		}
 	}

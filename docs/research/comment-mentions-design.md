@@ -103,12 +103,16 @@ words.
   account does not exist, is not active, is banned, is the author, or is not a friend by the
   server's rule. The words stay `@robin`, plain. Why dropped and not refused: a rename or a block in
   the seconds before Post must not fail an honest post.
-- **The name goes through the word filter.** A name the filter refuses is dropped (the mention
-  stays, readers see `@handle`), and the drop is counted against the account's `blocked_text`
-  probing limit in the post's own transaction (10 a UTC day, private-tuning §2), so names are no
-  cheaper probe than words; past the limit every post of the account answers `429`, as today. Why
-  not refuse the post: the name is the friend's own choice, not the writer's words, and an honest
-  writer must not be stopped by it.
+- **The name goes through the word filter.** A name the filter refuses is dropped: the mention is
+  stored without it and readers, the writer included, see `@robin` drawn as a mention. The post is
+  never refused and the writer's `blocked_text` limit is never charged for it: the name is the
+  friend's own choice, not the writer's words. **Why the writer gets no message:** the answer is
+  what is published, the posted comment shows `@robin` in the mention look at once, and a line
+  explaining why would name the filter (owner rule: no explanatory hints). **Probing:** the drops
+  have their own counter per writer (`mention_name_dropped`, 10 a UTC day, in the post's
+  transaction); once it is full, every name of that writer's mentions is dropped **without asking
+  the filter** until the day ends, so the answer stops depending on the filter. An honest writer
+  never meets it (a friend's name is rarely filtered, and never ten times a day).
 - The answer's `mentions` is the truth: what the server stored. With the feature on, every comment
   in every answer carries `mentions` (an empty list when none); with it off, the member is absent.
 - **Retries:** the post's content hash covers the body only. A retry of the same id answers the
@@ -148,7 +152,7 @@ route works whatever the flag (a privacy action never waits on a switch).
 | The friend changes their username | The name; the person card shows the new username (the server joins the current handle, as `reply_to_handle`). Old builds keep the words `@robin` |
 | The friend deletes the account | Their rows are deleted in Delete Account's transaction: plain `@robin` (the old handle is held 30 days, then free, as any typed `@name`) |
 | The friend blocks the writer, or the writer blocks the friend | **Deleted for good** in the block's transaction (plain `@robin`); an unblock never brings it back. A post that raced the block is hidden by reads while the block stands and deleted by the unblock's transaction |
-| The friend is banned | Hidden while banned (plain `@robin`); back on unban. Remove My Name stays reachable meanwhile (1.4) |
+| The friend is banned | Hidden while banned (plain `@robin`); back on unban. **Why not deleted:** a ban is the owner's reversible moderation of the friend, not a choice by the writer or the friend; a mistaken ban must not erase other people's words. Nothing is published while it is hidden, and once it shows again the friend can remove it (1.4) |
 | The writer is banned | The whole comment is hidden (existing) |
 | The writer deletes the comment; it expires; a deletion keeps it as "Deleted comment" | Gone with the comment (cascade, or rows deleted where the body is cleared) |
 | The comment is held or removed | Gone with the comment for readers; kept while held (it may come back) |
@@ -173,11 +177,12 @@ route works whatever the flag (a privacy action never waits on a switch).
 ### 1.4 Remove My Name (the rule, recommended and built)
 
 **Anyone mentioned in a comment can remove their mention from it, at any time, for good.**
-"Remove My Name" appears in two places, so it never depends on what reads show: the comment's menu,
-for a signed-in reader whose account the comment's `mentions` names (or, for a banned reader, whose
-mentions reads hide, whose current `@handle` the comment's words spell); and the mention card's
-menu in the DM (by the card's comment id). No confirmation (it only takes away, and only one's own
-name); no undo; the writer is not told. The comment then shows the plain words `@robin` to
+"Remove My Name" appears wherever the person can see that their name is shown: the comment's menu,
+for a signed-in reader whose account the comment's `mentions` names; and the mention card's menu
+in the DM (by the card's comment id). While the person is banned their mentions are hidden, so
+nothing of theirs is published; the card's menu still works, as does the route, for a banned
+account. No confirmation (it only takes away, and only one's own name); no undo; the writer is not
+told. The comment then shows the plain words `@robin` to
 everyone. The route works in every mode and for a banned account.
 
 Why this rule: it is the smallest action that gives the friend back control of the one new thing
@@ -338,31 +343,44 @@ comment id includes that person again.
    run are deleted at the engine's start. Delete Account, Sign Out and Clear History and Data
    remove the table's rows.
 5. **Deleting the comment (D5).** The window is measured from the **comment's own time** (its id's
-   UUIDv7 time, chosen on the author's phone at Post) to the **Delete tap**, on the same clock. A
-   tap within 2 minutes, and only then:
-   - writes a local `comment_retraction (comment_id, host, tapped_at)` row **before** the
-     `DELETE` is sent; the row lives 24 hours (the recipients' unsend window);
-   - sends `DELETE /v1/comments/{id}` and, after an unknown outcome (killed, offline, a lost
-     answer), sends it again at the engine's next run online: the route answers `204` to a repeat
-     and to a comment already gone, so a retry is safe; a `403` (not this account's comment) ends
-     it with nothing taken back;
-   - after the `204`, takes back every **mention card** (a card with `mention`, never an ordinary
+   UUIDv7 time, chosen on the author's phone at Post) to the **Delete tap**, on the same clock.
+   Delete itself stays as it is today: the comment leaves the list at once; a refusal or a failure
+   puts it back with "Couldn't delete." A tap within 2 minutes also writes a local
+   `comment_retraction (comment_id, host, tapped_at, phase)` row **before** the `DELETE` is sent,
+   kept 24 hours (the recipients' unsend window), so the cards follow what really happened to the
+   comment, whatever happens to the sheet or the app:
+   - **`deleting`:** the model hands the engine the `DELETE`'s outcome. `204` (also "already
+     gone") → `confirmed`. A refusal (`403`, `account_banned`, a session error): the comment is
+     still there and the writer sees it back with "Couldn't delete."; the row ends and the cards
+     stay, which is the truth. **An unknown outcome** (offline, a lost answer, the sheet closed or
+     the app killed first): the writer saw "Couldn't delete." and the comment back, but the delete
+     may have landed. The engine never sends the `DELETE` again behind the writer's back (they were
+     told it failed); at its next run online it reads `one(comment_id, host)` (no account): absent
+     → the comment is gone for readers → `confirmed`; present → the delete did not land → the row
+     ends and the cards stay; a failed read → asked again at the next run, while the row lives.
+     A `confirmed` row whose comment the writer still sees (an unknown outcome that landed) also
+     takes it out of an open thread.
+   - **`confirmed`:** take back every **mention card** (a card with `mention`, never an ordinary
      comment card sent with Send in Messages) from this account whose `url` names this comment,
      through the existing `MessagesEngine.unsend` path: it drops a card that never left the outbox
      and, for one whose upload may have landed (its answer lost), keeps retrying it to learn its
-     `seq` and then sends the `unsend`, as any unsend does. The decision was made at the tap, so
-     the `unsend` may leave after the 2 minutes; recipients accept an `unsend` for 24 hours
-     (protocol §9), and the sender's 2-minute rule gains this one exception (protocol change, step
-     6 of the build plan);
-   - while the row lives, a mention card of that comment from this account that reaches this device
-     later (a self copy from another of the account's devices) is taken back the same way on
-     arrival;
-   - its `comment_mention` rows: `queued` → `unsent`; `waiting` and `idle` → `cancelled`.
+     `seq` and then sends the `unsend`. The decision was made at the tap, so the `unsend` may leave
+     after the 2 minutes; recipients accept an `unsend` for 24 hours (protocol §9), and the
+     sender's 2-minute rule gains this one exception (protocol change, build step 6). While the row
+     lives, a mention card of that comment from this account that reaches this device later (a self
+     copy from another device of the account) is taken back the same way on arrival. Its
+     `comment_mention` rows: `queued` → `unsent`; `waiting` and `idle` → `cancelled`. An unsend
+     that fails is shown as any failed unsend in the DM.
 
-   A tap after 2 minutes takes back nothing: the friend keeps the card. A comment held or removed by
-   moderation takes back nothing (the tap says "This comment is no longer here."). Known limit: a
-   device that never held the card and never gets its self copy within 24 hours (another device of
-   the account offline for a day) cannot take it back; the card then stays, as after 2 minutes.
+   **Moderation does not change the outcome:** a Delete tapped within 2 minutes that leaves the
+   comment gone takes the cards back even if moderation held it in between. Why: the writer's
+   intent is "take this back", exactly what Unsend means in Messages within the same 2 minutes;
+   moderation keeps its own copy (the report's `body_copy` and `mentions_copy`), and the friend's
+   card would open to "This comment is no longer here." anyway. A tap after 2 minutes takes back
+   nothing (the friend keeps the card, as any message); neither does a hold or removal with no
+   Delete. Sign Out, Delete Account and Clear History and Data end the rows (the account's
+   messages leave this device with them). A device that never held a card and never gets its self
+   copy within 24 hours cannot take it back.
 
 ### 2.3 The 24-hour limit is a local throttle
 
@@ -564,7 +582,7 @@ Server
   POST ──structural fault──▶ 400 malformed
        ──▶ store comment; per mention: eligible ──▶ row   ·   not eligible ──▶ dropped (words stay)
        ──▶ 201 with stored mentions
-  POST ──filtered name──▶ name dropped, one blocked_text counted (same transaction)
+  POST ──filtered name──▶ name dropped, mention_name_dropped +1 · counter full ──▶ every name dropped
   Read ──▶ mentions shown unless: account banned · block either way (until deleted) · flag off
   DELETE …/mention (the mentioned account) ──▶ row gone, 204 (also when none)
   Block or unblock either way ──▶ the rows between the two deleted
@@ -572,7 +590,9 @@ Author's phone (engine)
   waiting ──201──▶ safety (friend, not blocked, in answer.mentions) ──pass──▶ queued ──▶ card
                                                                    └─fail──▶ cancelled
   waiting ──refused──▶ idle            waiting ──unknown──▶ one(id) ──▶ as 201 | idle | waiting
-  Delete tap ≤ 2 min after the comment ──▶ retraction row ──DELETE (retried)──204──▶ unsend each
+  Delete tap ≤ 2 min after the comment ──▶ retraction row (deleting) ──DELETE──204──▶ confirmed ──▶ unsend each
+                                          ├─refused──▶ ended (comment back, cards stay)
+                                          └─unknown──▶ next run: one() ──absent──▶ confirmed · present──▶ ended
                                           mention card (and late self copies, 24 h); rows ──▶ unsent / cancelled
 Friend's device
   Envelope ──▶ NSE: DM accepted ∧ valid link ∧ mention ──▶ mention row (msg.cm) | other rows
@@ -663,13 +683,14 @@ Friend's device
 | S3 | Server: range not `@` + current handle, inside a link, not at a boundary | Dropped | server |
 | S4 | Server: >5, duplicate account, overlap, out of bounds, a range in trimmed space, wrong types, bad name (empty, end spaces, >64, line break, control, link) | 400 `malformed` | server |
 | S4a | Server: body with leading spaces and a valid mention | Stored, range moved by the trim | server |
-| S5 | Server: a name the word filter refuses | Mention stored without the name; one `blocked_text` counted; past the limit, `429` | server |
+| S5 | Server: a name the word filter refuses | Mention stored without the name; `blocked_text` untouched; `mention_name_dropped` +1 | server |
+| S5a | Server: `mention_name_dropped` full; a clean name | Dropped without asking the filter; post stored | server |
 | S6 | Server: retry of the same id with other mentions | The stored comment and mentions | server |
 | S7 | Server: friend renames handle | Reads show the new handle | server |
 | S8 | Server: friend deletes the account | Rows gone in the same transaction | server |
 | S9 | Server: block either way; a mention stored while blocked (raced); unblock | Deleted; hidden by reads; deleted by the unblock, never shown again | server |
 | S9a | Server: posting after either side deleted the DM (accepted rows remain) | Dropped | server |
-| S10 | Server: friend banned, then unbanned | Hidden, then shown | server |
+| S10 | Server: friend banned, then unbanned | Hidden, then shown; the route still removes it while banned | server |
 | S11 | Server: comment deleted (no replies / with replies), author deletes account | Rows gone; "Deleted comment" has none | server |
 | S12 | Server: `DELETE …/mention` by the mentioned account; by anyone else; repeat; gone comment; every mode | Row gone / nothing / 204 each time | server |
 | S13 | Server: flag off | `mentions` ignored on post, absent in answers; removal still works | server |
@@ -677,12 +698,17 @@ Friend's device
 | S15 | Server: the friend's row held by a second transaction (barrier) that deletes the account; the post waits, then runs | No row survives; no deadlock | server, `-race` |
 | 49 | Reader: mention drawn, tappable; signed out → sign-in; own → Passport; other → card with `@handle`, never the comment's name | As listed | unit, model |
 | 50 | Reader: own mention washed in any thread | Wash | unit |
-| 51 | Remove My Name: in the comment menu for the mentioned account; for a banned reader whose `@handle` the words spell; on the mention card's menu; tap → plain words | As listed | unit, model, UI test |
+| 51 | Remove My Name: in the comment menu for the mentioned account; on the mention card's menu; tap → plain words | As listed | unit, model, UI test |
 | 52 | Delete tapped within 2 min of the comment: card delivered; card never uploaded; upload answer lost; self copy arriving later | Unsend / dropped from the outbox / retried for its `seq` then unsent / unsent on arrival | engine |
 | 52a | Delete tapped at 1:59, `204` at 2:01 | Unsends go (decided at the tap) | engine |
 | 52b | App killed after the tap, before or after the `204` | Next run: DELETE again, then the unsends | engine |
 | 52c | Comment also sent to someone with Send in Messages | That ordinary card stays | engine |
-| 53 | Delete tapped after 2 min; card delivered late for an old comment; held by moderation | Nothing taken back | engine |
+| 52d | Delete tapped within 2 min; the comment is held before the `DELETE` runs (`204`) | Cards taken back | engine |
+| 52e | DELETE refused (`account_banned`, `403`, session) | Comment back with "Couldn't delete."; row ends; cards stay | engine, model |
+| 52f | Unknown outcome; next run `one()` absent / present / fails | Cards taken back, open thread drops it / row ends, cards stay / asked again | engine |
+| 52g | Killed in `confirmed` before the unsends | Next run: the unsends; no `DELETE` is ever re-sent | engine |
+| 52h | Sign Out with a row in either phase | Rows end with the account's data | engine |
+| 53 | Delete tapped after 2 min; card delivered late for an old comment; held by moderation with no Delete | Nothing taken back | engine |
 | 54 | Old build reads a comment with mentions | Plain `@robin` (unknown member ignored) | fixture |
 
 ### Build plan (small steps)
@@ -767,27 +793,27 @@ clear") gains the same exception.
 - **D5. After the writer deletes the comment:** the card is taken back if within 2 minutes; later
   the friend keeps the copy.
 - **Open:** the two privacy sentences in section 7.
+- **Q1 (open), "Your name in comments":** D1 publishes a friend's name, and a modified client could
+  mention someone without sending the card, so the person would never know. Should the Passport
+  list every comment that shows your name (site, who wrote it, when) with Remove My Name on each,
+  served only to your own account? **Recommended: yes**: the only way a person can find every place
+  their name is published; one authenticated read of rows the server already has. Alternative: no
+  list; the card and the comment's menu only (an honest writer always sends the card).
 
 ## 9. Review history
 
-**Status after round 7: still blocking; the review cap is reached.** The lead's rule: stop and
-report what to cut. The proposed cuts below are **not applied and not reviewed**; each removes one
-open finding with the smallest change.
+**After round 7 (2026-12-10).** The owner asked for the right behaviour, not the easiest way past a
+finding. Each open finding, decided on what the user should see:
 
-| Open finding (round 7) | Proposed cut |
+| Open finding (round 7) | Decision and why |
 |---|---|
-| Remove My Name unreachable for a banned reader (and after a rename) | **A ban deletes the banned account's mentions for good**, as a block does (no hide-and-return). Then a mention is always in `mentions` while it exists, and the menu rule needs no fallback |
-| D5 recovery: no confirmed-deletion phase; a ban makes the DELETE retry fail with `account_banned` | **Two phases in `comment_retraction`:** `deleting` until a `204`, then `confirmed`; a restart resumes from the phase. A retry answered `account_banned` or `403` ends with nothing taken back (said as a limit) |
-| D5 vs moderation: a comment held between the tap and the DELETE still answers `204` | **Drop the moderation exception:** a Delete tapped within 2 minutes takes the cards back whatever moderation did meanwhile (a held comment's card opens to "This comment is no longer here." anyway) |
-| Filtered names charged to the author; two charges in one post can roll back each other | **Do not charge names.** A filtered name is dropped silently. Accepted limit: probing the filter by name needs a real friend and one public comment per probe, under the posting limits (5 an hour new, 30 after) |
-| Retention after moderation removal (minor) | Fixed in §7 without review: a held or removed comment keeps its rows, hidden, until the comment row goes |
+| Remove My Name unreachable for a banned friend; an unban republishes | **Hide while banned, back on unban** (1.2): a ban is reversible moderation, not anyone's choice to remove; nothing is public while hidden, and the friend can remove it once it shows. The card's menu and the route work while banned. A short-cut "ban deletes" was rejected |
+| D5 recovery after an unknown or refused Delete | **The cards follow the truth about the comment** (2.2 step 5): refused → the comment is back and the cards stay; unknown → read `one()` later, gone → take back, present → stay. The `DELETE` is never re-sent behind the writer's back (they were told it failed) |
+| D5 when moderation holds the comment between tap and `DELETE` | **Take back** when the comment ends up gone: the writer's intent is Unsend's; moderation keeps its own copy; the friend's card would show "no longer here" anyway |
+| A filtered friend's name charged to the writer | **Never charged.** Dropped, shown as `@robin` in the mention look (the writer sees it in the answer); probing bounded by its own counter, after which names are dropped without asking the filter |
+| Retention after moderation removal (minor) | Stated in §7 |
 
-| Round | Reviewer | Blocking | Handling |
-|---|---|---|---|
-| 1 | Codex | 9 (+5 minor) | All taken (canonical page later dropped, engine-owned delivery, local table, approximate throttle, DM-only mention cards, revalidated tap, nothing marked read, one recipients rule, `mention.page` persisted, privacy split) |
-| 2 | Codex | 5 open + 2 new (+3 minor) | Visible page capsule, upserted rows with fixed `client_id`s, frozen recipients, reservations, deadline-free pending route, qualified privacy claims |
-| 3 | Codex | 3 open + 2 new (+3 minor) | Whole address shown, rows without expiry, fresh catch-up after the tap, `showSiteComments` only. Not re-reviewed then |
-| 4 | Neon | 8 (+7 minor) | Late cards silent, check before touching the screen, bounded catch-up, `https`-only page, union count. Not re-reviewed then |
-| 5 | Rework for D1 to D5 (2026-12-10) | — | Public names with a server reference (1.1), spoofing (1.3), Remove My Name (1.4), person card (1.5), D5 unsend (2.2 step 5), privacy before and after (7), server tests S1 to S15 |
+**Owner question (a product choice, not built):** Q1 in section 8.
+
 | 7 | Codex (confirming) | 3 still open (Codex 2 and 3, Neon 3, 4, 6 in two groups) + 3 new (+2 minor) | Cap reached. Fixed without review: the asymmetric boundary rule (`.` before `@`, new 2), the server's friend rule stated everywhere (minor 4), §7 retention (minor 5). The rest: the proposed cuts above |
 | 6 | Codex (adversarial) and Neon in parallel, on round 5 | Codex 8 (+2 minor), Neon 7 (+1 minor) | All taken: lock order before the guard with a barrier test (both); Remove My Name reachable from the card and for a banned reader, blocks delete for good, unblock deletes raced rows (both); D5 durable: anchored to the comment's time, a retraction row before the DELETE, retried DELETE, unsends through the existing outbox-aware path, late self copies, mention cards only (both); token-loss paths and one token per person (both); the server requires an accepted DM on both sides (Codex); report `mentions_copy` (Codex); serialized length (both); ranges moved by the trim (Neon); a filtered name dropped and counted, never the post refused (Neon); no page in `userInfo` (Neon); boundary spaces between tokens (Neon) |

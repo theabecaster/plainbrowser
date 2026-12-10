@@ -291,8 +291,9 @@ func TestMentionStructure(t *testing.T) {
 	}
 }
 
-// S5: a name the word filter refuses is dropped and counted; past the
-// limit the post answers 429.
+// S5, S5a: a name the word filter refuses is dropped, never refuses the
+// post and never charges blocked_text; once its own counter is full every
+// name is dropped without asking the filter.
 func TestMentionNameFiltered(t *testing.T) {
 	e := newEnvWith(t, func(c *config.Config, _ *app.Deps) {
 		c.CommentMentions = true
@@ -300,17 +301,33 @@ func TestMentionNameFiltered(t *testing.T) {
 	})
 	ana, rob, host := e.old("ana"), e.old("robin"), "example.com"
 	e.friends(ana, rob)
+	dropped := func() int {
+		return e.count(`SELECT coalesce(sum(n), 0)::int FROM rate_limits WHERE bucket = 'mention_name_dropped' AND key = $1`, ana.id[:])
+	}
 	body := "hi @robin"
 	r := e.want(e.postMentions(ana, host, body, mention(rob, body, "@robin", "Frobnitz García")), 201, "")
 	if l, _ := mentionsOf(r.Body); len(l) != 1 || l[0]["name"] != nil {
 		t.Fatalf("name kept: %s", r.Raw)
 	}
-	if got := e.blockedCount(ana); got != 1 {
-		t.Fatalf("counted %d, want 1", got)
+	if e.blockedCount(ana) != 0 || dropped() != 1 {
+		t.Fatalf("blocked_text %d, dropped %d", e.blockedCount(ana), dropped())
 	}
-	e.exec(`UPDATE rate_limits SET n = 10 WHERE bucket = 'comment_blocked' AND key = $1`, ana.id[:])
-	b2 := "again @robin"
-	e.want(e.postMentions(ana, host, b2, mention(rob, b2, "@robin", "frobnitz")), 429, "rate_limited")
+	// A clean name is kept while the counter has room.
+	b2 := "and @robin"
+	r = e.want(e.postMentions(ana, host, b2, mention(rob, b2, "@robin", "Robin")), 201, "")
+	if l, _ := mentionsOf(r.Body); len(l) != 1 || l[0]["name"] != "Robin" {
+		t.Fatalf("clean name dropped: %s", r.Raw)
+	}
+	// S5a: full counter: a clean name is dropped too, the post stored.
+	e.exec(`UPDATE rate_limits SET n = 10 WHERE bucket = 'mention_name_dropped' AND key = $1`, ana.id[:])
+	b3 := "again @robin"
+	r = e.want(e.postMentions(ana, host, b3, mention(rob, b3, "@robin", "Robin")), 201, "")
+	if l, _ := mentionsOf(r.Body); len(l) != 1 || l[0]["name"] != nil {
+		t.Fatalf("full counter kept a name: %s", r.Raw)
+	}
+	if e.blockedCount(ana) != 0 {
+		t.Fatal("blocked_text charged")
+	}
 }
 
 // S6: a retry of the same id answers the stored comment and mentions.
@@ -400,7 +417,17 @@ func TestMentionBlockAndBan(t *testing.T) {
 	if got := e.shownMentions(host, id); len(got) != 0 {
 		t.Fatalf("banned shown: %v", got)
 	}
+	// While banned, the route still removes nothing it should not, and
+	// works: a second comment's mention is removed by the banned friend.
+	body2 := "two @robin"
 	e.mustOps("unban", rob.id.String())
+	id2 := idOf(e.want(e.postMentions(ana, host, body2, mention(rob, body2, "@robin", "R")), 201, ""))
+	e.mustOps("ban", "@robin", "--rule", "3", "--reason", "test")
+	e.want(e.call("DELETE", "/v1/comments/"+id2.String()+"/mention", rob.token, nil), 204, "")
+	e.mustOps("unban", rob.id.String())
+	if got := e.shownMentions(host, id2); len(got) != 0 {
+		t.Fatalf("removed while banned came back: %v", got)
+	}
 	if got := e.shownMentions(host, id); len(got) != 1 {
 		t.Fatalf("unbanned hidden: %v", got)
 	}

@@ -43,7 +43,7 @@ final class BarScrollMotionTests: XCTestCase {
         func point(_ y: CGFloat) -> XCUICoordinate { webView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y)) }
 
         // Slowly down the page, held at the end: the bar collapses 1:1 with the finger.
-        check("slow drag down", probe) {
+        check("slow drag down", probe, reaches: 1) {
             point(0.7).press(forDuration: 0.05, thenDragTo: point(0.55), withVelocity: .slow, thenHoldForDuration: 0.4)
         }
         // Back up: the reverse, 1:1.
@@ -55,7 +55,7 @@ final class BarScrollMotionTests: XCTestCase {
             point(0.6).press(forDuration: 0.05, thenDragTo: point(0.57), withVelocity: .slow, thenHoldForDuration: 1.0)
         }
         // A fast flick: the bar collapses, the coast hides it.
-        check("fast flick down", probe) { webView.swipeUp(velocity: .fast) }
+        check("fast flick down", probe, reaches: 1.9) { webView.swipeUp(velocity: .fast) }
         // A turn in the middle of the snap: a drag up while the bar is still on its way.
         check("drag up", probe) {
             point(0.4).press(forDuration: 0.05, thenDragTo: point(0.6), withVelocity: .fast, thenHoldForDuration: 0.3)
@@ -103,12 +103,18 @@ final class BarScrollMotionTests: XCTestCase {
     }
 
     /// Runs `gesture`, waits for the bar to rest, and checks every frame drawn meanwhile.
-    private func check(_ name: String, _ probe: XCUIElement, gesture: () -> Void) {
+    /// `reaches`: the collapse progress the gesture must get to, so its frames cover the motion
+    /// they are meant to check (1 the small pill, past the widening; 2 hidden).
+    private func check(_ name: String, _ probe: XCUIElement, reaches: Double? = nil, gesture: () -> Void) {
         let start = CACurrentMediaTime()
         gesture()
         waitForRest(probe)
         let frames = samples(probe).filter { $0.time >= start }
         XCTAssertGreaterThan(frames.count, 10, "\(name): too few frames noted")
+        if let reaches {
+            let furthest = frames.map(\.progress).max() ?? 0
+            XCTAssertGreaterThanOrEqual(furthest, reaches, "\(name): the bar got to \(furthest), not \(reaches)")
+        }
         let report = XCTAttachment(string: frames.map { s in
             String(format: "%.4f off %.1f trk %d p %.3f drawn %.1f %.1f %.1f %.1f model %.1f %.1f %.1f %.1f bar %.1f/%.2f anim %d %@ inset %.1f",
                    s.time, s.offset, s.tracking ? 1 : 0, s.progress, s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,

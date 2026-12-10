@@ -1,10 +1,18 @@
 package flowtest_test
 
 import (
+	"context"
+	"errors"
+	"net/http/httptest"
 	"reflect"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	"plainbrowser.com/server/internal/auth"
+	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
 )
 
@@ -195,4 +203,32 @@ func TestAProofUnderTheLimitIsIgnored(t *testing.T) {
 	e.want(r, 200, "")
 	_, r = ana.replaceKey(e.signInLater("ana@example.com"), owner.token)
 	e.want(r, 200, "")
+}
+
+// A request the owner's phone made just before the run's first Start Fresh
+// finds its session gone only under its transaction's locks: it still gets
+// the reason, the proof and the account (auth §7.6, §7.8).
+func TestARequestRacingTheFirstStartFreshStillGetsTheProof(t *testing.T) {
+	e := newDeviceEnv(t)
+	ana, owner := e.emailPerson("ana@example.com", "ana")
+	ctx := context.Background()
+	req := httptest.NewRequest("GET", "/v1/queue", nil)
+	req.Header.Set("Authorization", "Bearer "+owner.token)
+	sess, err := e.app.Auth.Authenticate(ctx, req, auth.NeedBound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The Start Fresh commits while that request is on its way.
+	_, r := ana.replaceKey(e.signInLater("ana@example.com"))
+	e.want(r, 200, "")
+	err = db.Tx(ctx, e.app.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		return auth.SessionStillLive(ctx, tx, sess, e.clock.Now())
+	})
+	var answer *httpx.Error
+	if !errors.As(err, &answer) || answer.Code != "session_invalid" {
+		t.Fatalf("recheck: %v, want session_invalid", err)
+	}
+	if answer.Details["reason"] != "device_replaced" || answer.Details["proof"] != true || answer.Details["account"] != ana.account.String() {
+		t.Fatalf("recheck details %v, want the reason, the proof and the account", answer.Details)
+	}
 }

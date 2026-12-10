@@ -1,3 +1,4 @@
+import BrowserCore
 import CryptoKit
 import Foundation
 
@@ -223,10 +224,8 @@ public struct ResetProofName: Hashable, Sendable {
     public let keptAtMs: UInt64
     public let id: ID16
 
-    /// At most this many, all accounts together: the server reads no more from a Start Fresh.
-    public static let limit = 8
-    /// As long as the server keeps an ended session's reason (90 days).
-    public static let lifeMs: UInt64 = 90 * 86_400_000
+    public static let limit = FixedChoices.messagesResetProofLimit
+    public static let lifeMs = UInt64(FixedChoices.messagesResetProofLife * 1000)
     static let prefix = "reset-proof."
 
     public init(account: ID16, keptAtMs: UInt64, id: ID16) {

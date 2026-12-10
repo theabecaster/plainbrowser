@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
 )
 
@@ -288,7 +289,13 @@ func SessionStillLive(ctx context.Context, tx pgx.Tx, s *Session, now time.Time)
 	var device *ids.ID
 	err := tx.QueryRow(ctx, `SELECT device_id FROM sessions WHERE id = $1 AND expires_at > $2`, s.ID, now).Scan(&device)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return errSessionInvalid
+		// Ended since the request was authenticated (a Start Fresh that committed first): the
+		// phone learns why, and a reset proof's holder keeps it (§7.6, §7.8).
+		answer, lookup := endedAnswer(ctx, tx, s.TokenHash)
+		if lookup != nil {
+			return lookup
+		}
+		return answer
 	}
 	if err != nil {
 		return err
@@ -328,26 +335,37 @@ const (
 // "proof": true, with "account", tells the phone to keep the token (auth §7.8): its session had Messages set up and was ended by the first Start
 // Fresh of a run, so it can later ask for the one more Start Fresh a day.
 func (s *Service) endedSession(ctx context.Context, hash []byte) error {
+	answer, err := endedAnswer(ctx, s.Pool, hash)
+	if err != nil {
+		s.Log.Error("ended session lookup", "err", err)
+	}
+	return answer
+}
+
+// endedAnswer is endedSession's answer, read through q (the pool, or a
+// transaction that found the session gone under its locks). err reports a
+// failed lookup; the answer is then a bare session_invalid.
+func endedAnswer(ctx context.Context, q db.Querier, hash []byte) (*httpx.Error, error) {
 	var reason string
 	var proof bool
 	var account *ids.ID
-	err := s.Pool.QueryRow(ctx, `SELECT e.reason, e.account_id, e.reason = $2 AND e.bound AND EXISTS (
+	err := q.QueryRow(ctx, `SELECT e.reason, e.account_id, e.reason = $2 AND e.bound AND EXISTS (
 			SELECT 1 FROM retired_account_keys r WHERE r.account_id = e.account_id AND r.retired_at = e.ended_at
 				AND NOT EXISTS (SELECT 1 FROM retired_account_keys p WHERE p.account_id = r.account_id
 					AND p.retired_at < r.retired_at AND p.retired_at > r.retired_at - $3 * interval '1 second'))
 		FROM ended_sessions e WHERE e.token_hash = $1`, hash, EndReplaced, int64(ResetRunGap/time.Second)).Scan(&reason, &account, &proof)
 	if err != nil {
-		if !errors.Is(err, pgx.ErrNoRows) {
-			s.Log.Error("ended session lookup", "err", err)
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = nil
 		}
-		return errSessionInvalid
+		return errSessionInvalid, err
 	}
 	// The account rides along: a phone that kept the token only as a pending sign-out (or a
 	// reinstall's old session) may no longer know whose it was.
 	if proof && account != nil {
-		return errSessionInvalid.With("reason", reason).With("proof", true).With("account", account.String())
+		return errSessionInvalid.With("reason", reason).With("proof", true).With("account", account.String()), nil
 	}
-	return errSessionInvalid.With("reason", reason)
+	return errSessionInvalid.With("reason", reason), nil
 }
 
 // ResetRunGap ends a run of Start Freshes (auth §7.8): one

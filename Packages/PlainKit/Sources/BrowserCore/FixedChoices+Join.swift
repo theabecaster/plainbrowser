@@ -2,6 +2,12 @@ import Foundation
 
 // Use Another Device (docs/research/key-recovery-design.md §4.2, §4.4). Each value with its reason.
 extension FixedChoices {
+    /// Reset proofs a phone keeps (docs/messages-auth.md §7.8), all accounts together: the server
+    /// reads no more from a Start Fresh, and only the newest run's first matters.
+    public static let messagesResetProofLimit = 8
+    /// How long a phone keeps a reset proof: as long as the server keeps an ended session's
+    /// reason (90 days, the longest session life); after that it proves nothing.
+    public static let messagesResetProofLife: TimeInterval = 90 * 86_400
     /// How often the new device asks for its answer while the code shows, and the old device
     /// looks for the new device in the account's list. Matches the iCloud Keychain search's 2 s,
     /// so both ways in feel equally quick; the server allows 40 reads a minute.

@@ -93,7 +93,92 @@ struct ResetProofTests {
         }
     }
 
-    /// A token held only as a pending sign-out (Sign Out before the phone heard, or a deleted
+    /// Neither the proof nor the ended credential could be written: the session's own item keeps
+    /// the token, and signing in again keeps the proof from it before replacing it.
+    @Test func aTokenNoCopyTookStaysWhereItWas() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        let account = try #require(ID16(uuidString: await old.accountID))
+        let oldToken = try #require(try old.secrets.read(.session))
+        old.secrets.refusesWrite = { item in
+            switch item {
+            case .resetProof, .endedSession: true
+            default: false
+            }
+        }
+        await server.setProofOnReplace(true)
+        try await new.engine.replaceAccountKey()
+        try await signedOut(old)
+        #expect(try old.secrets.read(.session) == oldToken, "the only copy stays")
+        old.secrets.refusesWrite = nil
+        try await old.engine.signInForDevelopment(name: "ana")
+        #expect(try proofs(old, account) == [oldToken])
+        #expect(try old.secrets.read(.session) != oldToken)
+    }
+
+    /// Signing in again cannot read the pending proof's token: the sign-in fails and changes
+    /// nothing; once the Keychain answers, it keeps the proof and signs in.
+    @Test func aSignInThatCannotReadThePendingProofFails() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        let account = try #require(ID16(uuidString: await old.accountID))
+        let oldToken = try #require(try old.secrets.read(.session))
+        old.secrets.refusesWrite = { if case .resetProof = $0 { true } else { false } }
+        await server.setProofOnReplace(true)
+        try await new.engine.replaceAccountKey()
+        try await signedOut(old)
+        old.secrets.refusesWrite = nil
+        old.secrets.refusesRead = { $0 == .endedSession }
+        await #expect(throws: MessagesError.server(code: "keychain")) { try await old.engine.signInForDevelopment(name: "ana") }
+        #expect(await old.probe.account == .signInAgain)
+        old.secrets.refusesRead = nil
+        try await old.engine.signInForDevelopment(name: "ana")
+        #expect(try proofs(old, account) == [oldToken])
+    }
+
+    /// Sign Out while a proof is pending: kept before the erase, or, with the Keychain still
+    /// refusing it, held as a pending sign-out whose answer keeps it later.
+    @Test func signOutKeepsAPendingProof() async throws {
+        for keychainBack in [true, false] {
+            let server = FakeServer()
+            let (old, new) = try await phones(server)
+            let account = try #require(ID16(uuidString: await old.accountID))
+            let oldToken = try #require(try old.secrets.read(.session))
+            old.secrets.refusesWrite = { if case .resetProof = $0 { true } else { false } }
+            await server.setProofOnReplace(true)
+            try await new.engine.replaceAccountKey()
+            try await signedOut(old)
+            if keychainBack { old.secrets.refusesWrite = nil }
+            await old.engine.signOut()
+            if !keychainBack {
+                #expect(try old.secrets.resetProofNames().isEmpty)
+                old.secrets.refusesWrite = nil
+                await old.engine.retryPendingSignOut()
+            }
+            #expect(try proofs(old, account) == [oldToken], "Keychain back: \(keychainBack)")
+        }
+    }
+
+    /// Every Start Fresh request carries the same proofs, a repeat after a lost answer too.
+    @Test func everySendCarriesTheSameProofs() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        let oldToken = try #require(try old.secrets.read(.session))
+        await server.setProofOnReplace(true)
+        try await new.engine.replaceAccountKey()
+        try await signedOut(old)
+        await server.setProofOnReplace(false)
+        try await old.engine.signInForDevelopment(name: "ana")
+        try await eventually("the old phone's ask") { await old.probe.setupStep == .keyMissing }
+        await server.loseAnswer("/v1/account/identity/replace", times: 1)
+        _ = try? await old.engine.replaceAccountKey()
+        _ = try? await old.engine.replaceAccountKey()
+        let sent = await server.replaceEnded.dropFirst()
+        #expect(!sent.isEmpty)
+        #expect(sent.allSatisfy { $0 == [Base64URL.encode(oldToken)] })
+    }
+
+ (Sign Out before the phone heard, or a deleted
     /// install's session): its sign-out's answer carries the proof and the account, kept before
     /// the token goes.
     @Test func aPendingSignOutKeepsItsProof() async throws {

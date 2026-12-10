@@ -851,10 +851,10 @@ actor FakeServer: MessagesTransport {
         case ("POST", "devices") where path == "/v1/devices", ("POST", "account") where path == "/v1/account/identity/replace":
             // A new device under the account (or a replaced key): the list as sent, bound.
             guard let device = (body["device_id"] as? String).flatMap(ID16.init(uuidString:)) else { return error(400, "malformed") }
+            if path.hasSuffix("replace") { replaceEnded.append(body["ended"] as? [String]) }
             // A repeat from the device the session is bound to (a lost answer retried) changes nothing.
             if session.device == device { return (200, ["version": Self.listVersion(me.list)]) }
             if signedByRetiredKey(body["list"]) { return error(400, "bad_signature") }
-            if path.hasSuffix("replace") { replaceEnded.append(body["ended"] as? [String]) }
             if path.hasSuffix("replace"), let old = Self.parsedList(me.list)?.list.accountKey { retiredKeys.insert(old) }
             let before = Self.listDevices(me.list)
             me.list = body["list"] as? [String: Any]

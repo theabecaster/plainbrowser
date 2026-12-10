@@ -214,12 +214,15 @@ extension MessagesEngine {
         pendingSwitch = nil
         // A joined key an earlier sign-out here could not delete goes before a new session starts.
         forgetNotedJoinedKeys(keeping: nil)
-        // A reset proof the Keychain could not keep when the session ended is kept now, from the
-        // ended token, before signing in again deletes that (auth §7.8); else nothing changes.
-        if let old = session, old.accountID == accountID, old.resetProofPending == true,
-           let account = ID16(uuidString: accountID), let ended = (try? config.secrets.read(.endedSession)).flatMap({ $0 })
-        {
-            do { try config.secrets.keepResetProof(ended, account: account, nowMs: now()) } catch {
+        // A reset proof the Keychain could not keep when the session ended is kept now, before
+        // signing in again replaces its token (auth §7.8). A Keychain that fails here fails the
+        // sign-in, which changes nothing and can be tried again.
+        if let old = session, old.accountID == accountID, old.resetProofPending == true, let account = ID16(uuidString: accountID) {
+            do {
+                if let ended = try resetProofToken() {
+                    try config.secrets.keepResetProof(ended, account: account, nowMs: nowMs)
+                }
+            } catch {
                 throw MessagesError.server(code: "keychain")
             }
         }
@@ -583,7 +586,7 @@ extension MessagesEngine {
                 // signs a list read here (`setAsideIfUnsynced`).
                 // Read once, so every resend carries the same body: proof for one more a day
                 // (auth §7.8), read by the server only at the limit.
-                let proofs = (try? config.secrets.resetProofs(account, nowMs: now())) ?? []
+                let proofs = (try? config.secrets.resetProofs(account, nowMs: now)) ?? []
                 do {
                     try await sendEnrollment(token: token) { () async throws(APIError) in
                         try await self.api.run(
@@ -1286,6 +1289,14 @@ extension MessagesEngine {
             leftovers = await accountDataLeftovers()
         }
         let removal = leftovers == nil ? deviceRemoval(key: joinedKey) : nil
+        // A reset proof the Keychain has not kept yet (auth §7.8) goes before the erase: kept now,
+        // or held as a pending sign-out, whose answer names the proof again.
+        if session?.resetProofPending == true, let account = session.flatMap({ ID16(uuidString: $0.accountID) }),
+           let proof = (try? resetProofToken()).flatMap({ $0 }),
+           (try? config.secrets.keepResetProof(proof, account: account, nowMs: nowMs)) == nil
+        {
+            if !keepPendingSignOut(Base64URL.encode(proof)) { Self.logFailure("messages.resetProof", SecretStoreError.keychain(0)) }
+        }
         let kept = held.map(keepPendingSignOut) ?? true
         var unsaved: SignOutLeftovers?
         if kept, let leftovers, let raw = held.flatMap(Base64URL.decode), let id = PendingSignOuts.id(of: raw) {
@@ -1637,7 +1648,7 @@ extension MessagesEngine {
     private func keptResetProof(_ error: APIError, token: String) -> Bool {
         guard let account = Self.resetProofAccount(error), let raw = Base64URL.decode(token), raw.count == 32 else { return true }
         do {
-            try config.secrets.keepResetProof(raw, account: account, nowMs: now())
+            try config.secrets.keepResetProof(raw, account: account, nowMs: nowMs)
             return true
         } catch {
             Self.logFailure("messages.resetProof", error)
@@ -1729,8 +1740,24 @@ extension MessagesEngine {
     /// account here, as on a phone still signed in. A token the server no longer knows (its
     /// reason expired after 90 days) has nothing more to tell and is dropped. No answer: the
     /// next start asks again.
+    /// The token of a reset proof the Keychain has not kept yet (`resetProofPending`): the ended
+    /// credential, or the session item it never left when that could not be written either.
+    func resetProofToken() throws -> Data? {
+        if let ended = try config.secrets.read(.endedSession) { return ended }
+        return session?.invalid == true ? try config.secrets.read(.session) : nil
+    }
+
     func checkEndedAccount() async {
-        guard let session, session.invalid, let raw = (try? config.secrets.read(.endedSession)).flatMap({ $0 }) else { return }
+        guard let session, session.invalid else { return }
+        let ended = (try? config.secrets.read(.endedSession)).flatMap { $0 }
+        let raw: Data
+        if let ended {
+            raw = ended
+        } else if session.resetProofPending == true, let left = (try? resetProofToken()).flatMap({ $0 }) {
+            raw = left
+        } else {
+            return
+        }
         let account = session.accountID
         let epoch = sessionEpoch
         do {
@@ -1739,7 +1766,7 @@ extension MessagesEngine {
             // Signed in again (or out) meanwhile, or ended again with a newer credential: this
             // answer is about a session that is gone.
             guard sessionEpoch == epoch, self.session?.accountID == account, self.session?.invalid == true,
-                  (try? config.secrets.read(.endedSession)).flatMap({ $0 }) == raw, error.code == "session_invalid"
+                  (try? config.secrets.read(.endedSession)).flatMap({ $0 }) == ended, error.code == "session_invalid"
             else { return }
             switch Self.endReason(error) {
             case .accountDeleted?: eraseLocalNow(deleteAccountKey: true, notice: .accountDeleted)
@@ -1749,10 +1776,12 @@ extension MessagesEngine {
                 // (once per token).
                 if let proof = Self.resetProofAccount(error), proof == ID16(uuidString: account) {
                     do {
-                        try config.secrets.keepResetProof(raw, account: proof, nowMs: now())
+                        try config.secrets.keepResetProof(raw, account: proof, nowMs: nowMs)
                         if self.session?.resetProofPending == true {
                             self.session?.resetProofPending = nil
                             saveSession()
+                            // Its last copy can go now.
+                            if ended == nil { try? config.secrets.delete(.session) }
                         }
                     } catch {
                         Self.logFailure("messages.resetProof", error)

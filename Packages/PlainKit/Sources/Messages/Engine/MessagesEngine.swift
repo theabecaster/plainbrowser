@@ -540,7 +540,8 @@ actor MessagesEngine: MessagesBackend {
             eraseLocalNow(deleteAccountKey: false)
             return
         }
-        token = raw.map { Base64URL.encode($0) }
+        // An ended session's token is never used again (a reset proof may still sit there).
+        token = session?.invalid == true ? nil : raw.map { Base64URL.encode($0) }
         if token == nil { session?.invalid = true }
         // The ask was on screen when Plain last ran: it is there again at once.
         if session?.enrolled != true, session?.keyAsked == true { setupStep = .keyMissing }
@@ -720,7 +721,7 @@ actor MessagesEngine: MessagesBackend {
                 if reason == .replaced, let proof = Self.resetProofAccount(error), proof == account,
                    let token, let raw = Base64URL.decode(token), raw.count == 32
                 {
-                    do { try config.secrets.keepResetProof(raw, account: account, nowMs: now()) } catch {
+                    do { try config.secrets.keepResetProof(raw, account: account, nowMs: nowMs) } catch {
                         Self.logFailure("messages.resetProof", error)
                         session?.resetProofPending = true
                     }
@@ -734,15 +735,26 @@ actor MessagesEngine: MessagesBackend {
             session?.invalid = true
             session?.ended = reason
             endNotice = reason
-            // Another phone ended this session, and the server keeps its token's reason: the
-            // token stays as the check credential that tells this phone of a later deletion
-            // (review N15). A session that just expired leaves nothing to ask.
-            if reason != nil, let token, let raw = Base64URL.decode(token), raw.count == 32 {
-                try? config.secrets.write(.endedSession, raw)
+            // The token stays as the check credential (review N15): with a reason, it tells this
+            // phone of a later deletion; without one (an answer that could not say why, such as a
+            // recheck racing a Start Fresh), the next start asks once with it and keeps a reset
+            // proof the server names (auth §7.8). A session that just expired answers nothing and
+            // the check drops it.
+            var endedKept = false
+            if let token, let raw = Base64URL.decode(token), raw.count == 32 {
+                do {
+                    try config.secrets.write(.endedSession, raw)
+                    endedKept = true
+                } catch {
+                    Self.logFailure("messages.endedSession", error)
+                }
             }
+            // Written before the token goes: a stop in between still finds what is pending.
+            saveSession()
             // The token is deleted only if it is still the one that failed (auth §7.3): `used`
             // above, or a call that did not say, in which case the one token this process holds.
-            try? config.secrets.delete(.session)
+            // A reset proof not kept anywhere yet keeps it where it is (`resetProofToken`).
+            if endedKept || session?.resetProofPending != true { try? config.secrets.delete(.session) }
             token = nil
             saveSession()
             stopLoops()

@@ -627,7 +627,8 @@ public final class PassportHost {
     /// Use Another Device's scenes (key-recovery-design §4): `setup-join` (a scan can work),
     /// `setup-join-update` (the other device must update), `setup-offline`, `setup-unreachable`,
     /// `setup-many-offline`, the new device's code (`join-code`, `join-code-update`,
-    /// `join-code-failed`, `join-code-offline`, `join-lands`: the scan lands after 3 s), the old
+    /// `join-code-failed`, `join-code-offline`, `join-lands`: the scan lands, and then the key is set
+    /// up, each when the test says so (`JoinLandingTrigger`)), the old
     /// device's row (`join-row`) and its question (`join-allow`, `join-refused`, `join-other`,
     /// `join-unfinished`).
     static func debugJoin(_ name: String, service: PassportFixtureService) {
@@ -642,7 +643,7 @@ public final class PassportHost {
         if name.hasPrefix("join-code") || name == "join-lands", let account = service.account.account {
             service.show(.settingUp(account), setup: .keyMissing)
         }
-        if name == "join-lands" { service.joinLandsAfter = .seconds(3) }
+        if name == "join-lands" { JoinLandingTrigger.install(service) }
         if name == "join-code-failed" { service.joinCodeScript = .code(text: DeviceJoinSample.text, generation: 2, didFail: true) }
         if name == "join-code-offline" { service.joinCodeScript = .offline }
     }
@@ -667,4 +668,39 @@ public final class PassportHost {
     }
     #endif
 }
+#if DEBUG
+/// UI tests and captures only (`join-lands`): the other phone's answer, then the key set up, land
+/// when the test posts a Darwin notification for each, never on a timer, so a loaded simulator
+/// can never pass a state before the test has seen it.
+@MainActor
+final class JoinLandingTrigger {
+    static let lands = "dev.plain.join.lands"
+    static let ready = "dev.plain.join.ready"
+    private static var installed: JoinLandingTrigger?
+    private let service: PassportFixtureService
+
+    private init(_ service: PassportFixtureService) { self.service = service }
+
+    static func install(_ service: PassportFixtureService) {
+        let trigger = JoinLandingTrigger(service)
+        installed = trigger
+        let observer = Unmanaged.passUnretained(trigger).toOpaque()
+        for name in [lands, ready] {
+            CFNotificationCenterAddObserver(
+                CFNotificationCenterGetDarwinNotifyCenter(), observer, { _, observer, name, _, _ in
+                    guard let observer, let name else { return }
+                    nonisolated(unsafe) let pointer = observer
+                    let landing = name.rawValue as String == JoinLandingTrigger.lands
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            let trigger = Unmanaged<JoinLandingTrigger>.fromOpaque(pointer).takeUnretainedValue()
+                            if landing { trigger.service.landJoin() } else { trigger.service.finishLandedJoin() }
+                        }
+                    }
+                }, name as CFString, nil, .deliverImmediately
+            )
+        }
+    }
+}
+#endif
 #endif

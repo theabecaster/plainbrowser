@@ -390,7 +390,7 @@ struct JoinAllowView: View {
             case .done:
                 phase = .done(isPad: request.isPad)
                 // Long enough to read; VoiceOver hears it whole first.
-                try? await Task.sleep(for: .seconds(UIAccessibility.isVoiceOverRunning ? 3 : 1.2))
+                try? await Task.sleep(for: .seconds(Self.doneHold))
                 if !Task.isCancelled, case .done = phase { onDone() }
             case .notFinished:
                 phase = .notFinished(isPad: request.isPad)
@@ -400,10 +400,22 @@ struct JoinAllowView: View {
         }
     }
 
+    /// How long "set up" shows before the sheet closes. Captures (`-PlainJoinHoldDone`, Debug)
+    /// keep it, so the screen is shot at rest, not mid-close.
+    private static var doneHold: TimeInterval {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-PlainJoinHoldDone") { return 60 }
+        #endif
+        return UIAccessibility.isVoiceOverRunning ? 3 : 1.2
+    }
+
     /// Face ID, Touch ID or the passcode. A device with no passcode: the Allow tap is the
     /// confirmation (it already gives everything to whoever holds it unlocked).
     static func confirmOwner() async -> Bool {
+        #if DEBUG
+        // UI tests and captures: no Face ID sheet to pass.
         if ProcessInfo.processInfo.arguments.contains("-PlainJoinSkipAuth") { return true }
+        #endif
         let context = LAContext()
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {

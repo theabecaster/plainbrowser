@@ -46,8 +46,11 @@ final class NewDeviceJoinTests: XCTestCase {
     func testTheScanLandsAndMessagesIsReady() throws {
         let app = launchPassport("join-lands")
         XCTAssertTrue(app.images["joinCode"].firstMatch.waitFor(timeout: 10), "no code picture")
+        // The other phone answers: the fixture moves only when told (`JoinLandingTrigger`).
+        Self.post("dev.plain.join.lands")
         XCTAssertTrue(app.descendants(matching: .any)["joinBringing"].firstMatch.waitFor(timeout: 10), "no Bringing your messages")
         XCTAssertFalse(app.buttons["joinCodeCancel"].firstMatch.exists, "Cancel while the key is set up")
+        Self.post("dev.plain.join.ready")
         XCTAssertTrue(app.descendants(matching: .any)["joinCodeTitle"].firstMatch.waitForNonExistence(timeout: 10), "the sheet stayed")
         XCTAssertTrue(app.descendants(matching: .any)["passportSetupMissing"].firstMatch.waitForNonExistence(timeout: 10), "the card stayed after the key came")
         app.terminate()
@@ -127,6 +130,11 @@ final class NewDeviceJoinTests: XCTestCase {
         app.launch()
         return app
     }
+
+    /// A Darwin notification to the app's fixture (`JoinLandingTrigger`).
+    static func post(_ name: String) {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(name as CFString), nil, nil, true)
+    }
 }
 
 /// The screens of Use Another Device for the matrix and the frame strips (`PLAIN_CAPTURE=1`):
@@ -164,17 +172,31 @@ final class NewDeviceJoinCaptureTests: XCTestCase {
             shot("jn-\(scene)")
             app.terminate()
         }
-        // Allow, then sending, then done.
-        let app = launch("join-allow", extra: ["-PlainJoinSkipAuth"])
+        // Allow, then sending, then done (held for the shot: `-PlainJoinHoldDone`).
+        let app = launch("join-allow", extra: ["-PlainJoinSkipAuth", "-PlainJoinHoldDone"])
         pause(3)
         app.buttons["joinAllow"].firstMatch.tap()
         pause(0.5)
         shot("jn-join-sending")
-        // Done shows for a moment, then the sheet closes: shoot it as soon as it appears.
         _ = app.staticTexts["Your iPhone is set up."].firstMatch.waitForExistence(timeout: 10)
-        pause(0.3)
+        pause(1)
         shot("jn-join-done")
         app.terminate()
+
+        // The new phone: the code, the scan landing, and the key set up, each at rest.
+        let lands = launch("join-lands")
+        _ = lands.images["joinCode"].firstMatch.waitForExistence(timeout: 10)
+        pause(2)
+        shot("jn-join-lands-code")
+        NewDeviceJoinTests.post("dev.plain.join.lands")
+        _ = lands.descendants(matching: .any)["joinBringing"].firstMatch.waitForExistence(timeout: 10)
+        pause(1)
+        shot("jn-join-lands-bringing")
+        NewDeviceJoinTests.post("dev.plain.join.ready")
+        _ = lands.descendants(matching: .any)["joinCodeTitle"].firstMatch.waitForNonExistence(timeout: 10)
+        pause(2)
+        shot("jn-join-lands-ready")
+        lands.terminate()
     }
 
     func testCapture4List() throws {
@@ -211,9 +233,14 @@ final class NewDeviceJoinCaptureTests: XCTestCase {
         for frame in 0..<10 { shot(String(format: "jn-strip-code-%02d", frame), every: 0.25) }
         app.terminate()
 
+        // The scan landing (Bringing your messages), then the key set up: the sheet and the card go.
         app = launch("join-lands", extra: ["-PlainAnimationSpeed", "0.1"])
-        pause(3.2)
-        for frame in 0..<16 { shot(String(format: "jn-strip-lands-%02d", frame), every: 0.5) }
+        _ = app.images["joinCode"].firstMatch.waitForExistence(timeout: 10)
+        pause(3)
+        NewDeviceJoinTests.post("dev.plain.join.lands")
+        for frame in 0..<6 { shot(String(format: "jn-strip-lands-%02d", frame), every: 0.4) }
+        NewDeviceJoinTests.post("dev.plain.join.ready")
+        for frame in 6..<18 { shot(String(format: "jn-strip-lands-%02d", frame), every: 0.5) }
         app.terminate()
 
         app = launch("join-allow", extra: ["-PlainJoinSkipAuth", "-PlainAnimationSpeed", "0.1"])

@@ -334,13 +334,10 @@ public final class PassportFixtureService: PassportService {
     public var pendingJoins: [PendingJoin] = []
     public var setupProblem: SetupProblem?
     public var holdsJoinedKey = false
-    /// The scan lands this long after the code shows (nil: never), then Messages is ready.
-    public var joinLandsAfter: Duration?
     /// What a scanned code answers (nil: the question).
     public var joinRefusal: JoinRefusal?
     /// What Allow ends in.
     public var joinOutcome: JoinOutcome = .done
-    @ObservationIgnored private var joinTask: Task<Void, Never>?
 
     /// The same fixed code in every capture.
     public static let sampleJoinCode = DeviceJoinSample.text
@@ -353,22 +350,24 @@ public final class PassportFixtureService: PassportService {
     public func startJoinCode(isPad: Bool) {
         calls.append("startJoinCode")
         joinCode = joinCodeScript ?? .code(text: Self.sampleJoinCode, generation: 1, didFail: false)
-        guard let delay = joinLandsAfter, let account = account.account else { return }
-        joinTask = Task { [weak self] in
-            try? await Task.sleep(for: delay)
-            guard let self, !Task.isCancelled else { return }
-            self.joinCode = .bringing
-            try? await Task.sleep(for: .seconds(1.2))
-            guard !Task.isCancelled else { return }
-            self.joinCode = .idle
-            self.setupStep = .publishing
-            self.publish([.ready(account)])
-        }
+    }
+
+    /// The other phone's answer arrives while the code shows: Bringing your messages.
+    public func landJoin() {
+        guard case .code = joinCode else { return }
+        joinCode = .bringing
+    }
+
+    /// The key that came is set up: the code goes and Messages is ready.
+    public func finishLandedJoin() {
+        guard joinCode == .bringing, let account = account.account else { return }
+        joinCode = .idle
+        setupStep = .publishing
+        publish([.ready(account)])
     }
 
     public func stopJoinCode() {
         calls.append("stopJoinCode")
-        joinTask?.cancel()
         if joinCode != .bringing { joinCode = .idle }
     }
 

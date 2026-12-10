@@ -1158,7 +1158,7 @@
   "line": "which",
   "articles": [
    "site-settings",
-   "permissions"
+   "desktop-site"
   ]
  },
  {
@@ -1633,7 +1633,7 @@
   "line": "which",
   "articles": [
    "ai-answers",
-   "plain-team"
+   "ai-provider"
   ]
  },
  {

@@ -42,7 +42,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HELP = os.path.join(ROOT, "docs", "help")
 ANSWER_MAX, ARTICLE_MAX = 300, 1200
 LINE_KEYS = ("welcome", "safety", "offTopic", "notSure", "mightBe", "which", "sorry", "stillWrong",
-             "thanks", "hello", "who", "person", "rough", "passOn", "sent", "tooMany", "tooManyAll",
+             "thanks", "hello", "who", "person", "provider", "rough", "passOn", "sent", "tooMany", "tooManyAll",
              "cantReach")
 CONTROL_HEADERS = ("Control", "Item", "Part", "Control or state", "Control or event")
 CONNECTORS = {"and", "or", "from", "to", "on", "in", "of", "for", "a", "the", "with"}

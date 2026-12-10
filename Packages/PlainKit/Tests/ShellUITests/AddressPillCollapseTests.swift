@@ -132,7 +132,10 @@ struct AddressPillCollapseTests {
             // letters lie on each other; never past the glass's end.
             let content = pill.glassContentWidthForTest
             let lead = Spacing.l
-            #expect(abs(host.frame.maxX - wide.frame.maxX) < 0.5, "at \(e)")
+            func drawnEnd(_ label: UILabel) -> CGFloat {
+                label.frame.maxX - label.transform.a * ((label as? HostLabel)?.drawnTrailingInset ?? 0)
+            }
+            #expect(abs(drawnEnd(host) - drawnEnd(wide)) < 0.5, "at \(e)")
             #expect(abs(host.transform.a * pill.restingHostScale - wide.transform.a * ((wide as? HostLabel)?.fit?.scale ?? 1)) < 0.001, "at \(e)")
             #expect(wide.frame.maxX <= content - lead + 0.5, "at \(e)")
             lastHost = host.alpha
@@ -181,9 +184,32 @@ struct AddressPillCollapseTests {
         pill.layoutIfNeeded()
         try #require(!pill.restingHostFits, "the resting pill cuts the words")
         pill.setCollapse(1)
-        pill.setCollapseOutset(100, widening: 1, wideWidth: 1200)
+        // The row as wide as the glass is drawn: the pill's 226 pt and 240 pt each side.
+        pill.setCollapseOutset(240, widening: 1, wideWidth: 706)
         let wide = try #require(pill.wideHostView)
         #expect(wide.alpha == 1 && pill.hostLabelView.alpha == 0)
+        // Whole: its words inside its label, and the label inside the glass.
+        #expect(ceil(wide.intrinsicContentSize.width) <= ceil(wide.bounds.width) + 0.5)
+        #expect(wide.frame.minX >= -0.5 && wide.frame.maxX <= pill.glassContentWidthForTest + 0.5)
+    }
+
+    /// A new page under a collapsed bar, the bar held still (no scroll, no new size): the small
+    /// pill's drawing follows the new host on the pill's next layout, nothing else asked.
+    @Test func aNewPageUnderTheSmallPillChangesItsHost() throws {
+        let pill = pill(url: URL(string: "http://localhost/"), notSecure: true)
+        pill.setCollapse(1)
+        pill.setCollapseOutset(240, widening: 1, wideWidth: 706)
+        let wide = try #require(pill.wideHostView)
+        #expect(wide.text?.contains("Not Secure") == true)
+        pill.display(url: URL(string: "http://example.org/"), notSecure: true)
+        pill.layoutIfNeeded()
+        let next = try #require(pill.wideHostView)
+        #expect(next.text?.contains("example.org") == true && next.alpha == 1)
+        #expect(pill.hostLabelView.alpha == 0)
+        // A page whose host the resting pill already draws whole: the resting drawing alone.
+        pill.display(url: URL(string: "https://a.org/"))
+        pill.layoutIfNeeded()
+        #expect(pill.wideHostView == nil && pill.hostLabelView.alpha == 1)
     }
 
     /// A rest that narrows under the small pill (Forward's slot), same text and row: the resting

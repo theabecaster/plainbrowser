@@ -269,6 +269,7 @@ final class AddressPill: UIView {
         hostLabel.font = .preferredFont(forTextStyle: .body)
         hostLabel.adjustsFontForContentSizeCategory = true
         hostLabel.textAlignment = .center
+        hostLabel.onDrawingChange = { [weak self] in self?.hostDrawingChanged() }
         // Drawn at its size, never stretched to a frame on its way somewhere: a pill that
         // narrows inside a spring (the side pane opening) moved a label whose text was already
         // drawn for the new width, and the default `.redraw` scaled that drawing with the frame.
@@ -473,6 +474,15 @@ final class AddressPill: UIView {
 
     // MARK: The small pill's host
 
+    /// The resting host's text, font or host changed (a new page, a mode, a translation, the text
+    /// size) while the bar is collapsed: the pill's next layout is a full one, which fits the
+    /// host again and places the small pill's drawing for it, even with nothing else changed.
+    private func hostDrawingChanged() {
+        guard collapseOutset > 0 || wideHostShown else { return }
+        contentLayoutPending = true
+        setNeedsLayout()
+    }
+
     /// The host as the small pill shows it, fitted to the wide glass: shown only where that
     /// differs from the resting drawing (a lead in words, a host no longer drawn smaller or cut).
     private lazy var wideHost: HostLabel = {
@@ -532,14 +542,17 @@ final class AddressPill: UIView {
         // letters' size in every frame, so the host's own letters lie on each other and only the
         // part that differs (the lead in words, the faded head) crosses over; the small pill's
         // head may reach past the glass's start while it is narrower, and the glass clips it.
+        // The ends are the drawn text's, not the labels': a text drawn smaller sits centred in
+        // its label (`HostLabel.drawnTrailingInset`).
         let content = glass.contentView.bounds.width, lead = hostLeading.constant
-        let restEnd = hostLabel.center.x + rest / 2, wideEnd = (content + wide) / 2
+        let restHalf = rest / 2 - hostLabel.drawnTrailingInset, wideHalf = wide / 2 - wideHost.drawnTrailingInset
+        let restEnd = hostLabel.center.x + restHalf, wideEnd = content / 2 + wideHalf
         let end = min(restEnd + (wideEnd - restEnd) * e, content - lead)
         let m = k * restScale / wideScale
         UIView.performWithoutAnimation {
-            hostLabel.transform = CGAffineTransform(translationX: end - (hostLabel.center.x + k * rest / 2), y: 0).scaledBy(x: k, y: k)
+            hostLabel.transform = CGAffineTransform(translationX: end - (hostLabel.center.x + k * restHalf), y: 0).scaledBy(x: k, y: k)
             hostLabel.alpha = 1 - e
-            wideHost.transform = CGAffineTransform(translationX: end - (wideHost.center.x + m * wide / 2), y: 0).scaledBy(x: m, y: m)
+            wideHost.transform = CGAffineTransform(translationX: end - (wideHost.center.x + m * wideHalf), y: 0).scaledBy(x: m, y: m)
             wideHost.alpha = e
         }
     }
@@ -559,13 +572,22 @@ final class AddressPill: UIView {
     /// Fits `wideHost` to the wide glass's room (its ends only: Reload and the glyphs are gone by
     /// then), once per text, room and font: as the widening starts, and again only when the host
     /// changes under the small pill.
+    /// The resting label's text's own width, measured once per text and font (a search's words:
+    /// `prepareWideHost` asks every frame of the widening).
+    private func plainTextWidth() -> CGFloat {
+        guard let text = hostLabel.attributedText else { return 0 }
+        if let last = plainWidth, last.text === text, last.font == hostLabel.font { return last.width }
+        let width = ceil(Self.width(of: text, font: hostLabel.font))
+        plainWidth = (text, hostLabel.font, width)
+        return width
+    }
+    private var plainWidth: (text: NSAttributedString, font: UIFont?, width: CGFloat)?
+
     private func prepareWideHost(wideWidth: CGFloat) {
         let room = max(0, wideWidth - 2 * hostLeading.constant)
         // Drawn whole where it rests: no fit (smaller or faded) for a host, and for a plain label
         // (a search's words) its text inside the label, which otherwise cuts it.
-        let restWhole = hostLabel.fit == nil
-            && (hostLabel.hostLength != nil
-                || hostLabel.attributedText.map { ceil(Self.width(of: $0, font: hostLabel.font)) <= ceil(hostLabel.bounds.width) + 0.5 } ?? true)
+        let restWhole = hostLabel.fit == nil && (hostLabel.hostLength != nil || plainTextWidth() <= ceil(hostLabel.bounds.width) + 0.5)
         if let key = wideHostKey, key.text === hostLabel.attributedText, key.room == room, key.font == hostLabel.font,
            key.restWhole == restWhole { return }
         wideHostKey = (hostLabel.attributedText, room, hostLabel.font, restWhole)
@@ -2348,12 +2370,17 @@ final class AddressPill: UIView {
 /// `hostLength` UTF-16 units of the text; nil, the label is a plain one (the placeholder).
 /// Chrome on Android, Firefox and Brave mark the cut the same way (docs/research/url-display.md).
 final class HostLabel: UILabel {
+    /// Called when what the label draws changes (its text, font or host): the pill's small-pill
+    /// drawing follows it (`AddressPill.hostDrawingChanged`).
+    var onDrawingChange: (() -> Void)?
+
     var hostLength: Int? {
         didSet {
             guard hostLength != oldValue else { return }
             lastFit = nil
             setNeedsDisplay()
             setNeedsLayout()
+            onDrawingChange?()
         }
     }
 
@@ -2361,11 +2388,22 @@ final class HostLabel: UILabel {
         didSet {
             lastFit = nil
             setNeedsLayout()
+            onDrawingChange?()
         }
     }
 
     override var font: UIFont! {
-        didSet { lastFit = nil }
+        didSet {
+            lastFit = nil
+            onDrawingChange?()
+        }
+    }
+
+    /// How far the drawn text ends before the label's trailing edge: a text drawn smaller and
+    /// whole is centred in the label (`drawText`); otherwise its end is the label's.
+    var drawnTrailingInset: CGFloat {
+        guard let fit, !fit.fades else { return 0 }
+        return bounds.width - (((bounds.width - fit.width) / 2).rounded() + fit.width)
     }
 
     /// How the text is drawn where it is too wide: at which size, how wide the lead before the

@@ -145,7 +145,10 @@ pick_shots() {
     rm -f $dir/$base@*.png(N)
   done
   if [[ -n $crop && -n $picked && $picked != *@2560x1440.png ]]; then
-    print -r -- "${dir:t}: NOT captured: the resizable window showed nothing; its shots are another screen (see their sizes)" | tee -a $out/summary.txt >&2
+    # Not this row's screen: its shots leave the sheets, and the run fails.
+    print -r -- "${dir:t}: NOT captured: the resizable window showed nothing; its shots were another screen and are left out" | tee -a $out/summary.txt >&2
+    rm -f $dir/*.png(N)
+    failed=1
   fi
   rm -f $dir/.crop
 }
@@ -196,7 +199,7 @@ if (( sheets_only )); then
   for row in $ROWS; do [[ -d $out/${row%%|*} ]] && rows+=$row; done
   rm -rf $out/sheets
   make_sheets
-  exit 0
+  exit ${failed:-0}
 fi
 
 # --host local, or auto:<name> while this Mac's one shared slot is free: the same matrix here,

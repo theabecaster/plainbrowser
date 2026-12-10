@@ -140,7 +140,7 @@ final class CountdownTests: XCTestCase {
         XCTAssertTrue(open("Leo Park", in: again), "Leo's chat opens")
         let flipStart = Date()
         index = 0
-        while Date().timeIntervalSince(flipStart) < 25 {
+        while Date().timeIntervalSince(flipStart) < 35 {
             shot(String(format: "countdown-zero-%02d", index))
             index += 1
         }

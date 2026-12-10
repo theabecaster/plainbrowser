@@ -426,12 +426,12 @@ public final class MessagesFixtureModel: MessagesUIModel {
             unread: 1, pinned: true
         )
         // Leo's DM: his countdown reaches zero a few seconds after the chat opens (the flip).
-        let leoStart = real.addingTimeInterval(-55)
+        let leoStart = real.addingTimeInterval(-40)
         let leoCountdown = ChatCountdown(
             key: "leo", phase: .running, start: leoStart, end: leoStart.addingTimeInterval(65), answers: [], isMine: false
         )
         if var leoHistory = history[Conversation.leo] {
-            leoHistory.append(message(leo, "On in 1 min", ago: 55, countdown: leoCountdown))
+            leoHistory.append(message(leo, "On in 1 min", ago: 40, countdown: leoCountdown))
             history[Conversation.leo] = leoHistory
             refreshSummary(Conversation.leo)
         }

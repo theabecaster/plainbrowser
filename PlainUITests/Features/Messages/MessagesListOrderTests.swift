@@ -77,15 +77,16 @@ final class MessagesListOrderTests: XCTestCase {
     /// The move at a quarter speed, shot after shot.
     func testCaptureArrival() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
-        let launched = Date()
         let app = launch(["-PlainAnimationSpeed", "0.25"])
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30), "Messages opens on its list")
-        // The message lands eight seconds after the model is made: shots from just before it.
-        while Date().timeIntervalSince(launched) < 7 { pause(0.1) }
-        var index = 0
-        while Date().timeIntervalSince(launched) < 11 {
+        // Shots from the list's first draw until two seconds after Noor's row leads.
+        let start = Date()
+        var index = 0, led: Date?
+        while Date().timeIntervalSince(start) < 30 {
             shot(String(format: "arrival-%02d", index))
             index += 1
+            if led == nil, topRow(in: app)?.label.hasPrefix("Noor Haddad") == true { led = Date() }
+            if let led, Date().timeIntervalSince(led) > 2 { break }
         }
     }
 

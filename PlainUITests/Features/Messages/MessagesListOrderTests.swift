@@ -85,7 +85,7 @@ final class MessagesListOrderTests: XCTestCase {
         while Date().timeIntervalSince(start) < 30 {
             shot(String(format: "arrival-%02d", index))
             index += 1
-            if led == nil, topRow(in: app)?.label.hasPrefix("Noor Haddad") == true { led = Date() }
+            if led == nil, index % 4 == 0, topRow(in: app)?.label.hasPrefix("Noor Haddad") == true { led = Date() }
             if let led, Date().timeIntervalSince(led) > 2 { break }
         }
     }

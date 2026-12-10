@@ -50,10 +50,9 @@ public final class NoticesCenter {
     /// or Plain left the front, while the server answered. It shows at the next free moment; it
     /// goes once Notices or the ban notice has shown its entry (never told twice).
     /// Kept across a quit too (`pendingKey`): the server counted its entry seen when it answered,
-    /// so a toast lost with the process would never come again.
+    /// so a toast lost with the process would never come again. A claim under way is kept here
+    /// too, at the revision it sends, so one place says what a later open may owe.
     @ObservationIgnored public private(set) var heldToast: Toast?
-    /// The claim under way, as kept across a quit while the server is asked.
-    @ObservationIgnored private var claimed: Toast?
     /// When Notices showed every entry (`toldAllAt`) or the ban notice its own (`toldAt`), on the
     /// `toldTick` count: a claim under way then is not held for a later open.
     @ObservationIgnored private var toldTick = 0
@@ -255,7 +254,6 @@ public final class NoticesCenter {
         notices = []
         next = nil
         unseenTotal = 0
-        claimed = nil
         keep(nil)
         toldAt = [:]
         onTold = nil
@@ -449,87 +447,77 @@ public final class NoticesCenter {
         claiming = true
         defer { if claimID == mine { claiming = false } }
         let claimedAt = toldTick
-        // One claimed before and never seen: it is this open's toast, with no second claim.
+        // One claimed before and never seen: it is this open's toast, with no second claim. It
+        // stays kept while the server is asked, so Notices showing it meanwhile drops it.
         if let held = heldToast {
-            heldToast = nil
             let stands = await stillStands(held)
             guard generation == self.generation else { return nil }
             // Notices or the ban notice showed it while the server was asked: told already.
-            if told(held, since: held.claimedAt) {
-                keep(nil)
+            guard heldToast == held, !told(held, since: held.claimedAt) else {
+                release(held)
                 return nil
             }
             switch stands {
             case true?:
-                guard !toldThisOpen else {
-                    keep(held)
-                    return nil
-                }
+                guard !toldThisOpen else { return nil }
                 toldThisOpen = true
                 // The shell shows it now, or holds it again (`hold`).
-                keep(nil)
+                release(held)
                 return held
             case nil:
                 // Couldn't ask now (offline, the server failing): it keeps waiting.
-                keep(held)
                 return nil
             case false?:
-                keep(nil)
+                release(held)
             }
         }
         guard let candidate = await toastCandidate(), generation == self.generation else { return nil }
         // Kept before each round goes to the server, at the revision that round may spend: an
         // answer lost to a quit or a dropped connection may still have counted it seen. The next
         // open asks whether it did (`stillStands`). Notices showing the entry meanwhile drops it.
-        var pending: Toast?
+        var spending: Toast?
         let agreed = await acknowledge([candidate]) { keys in
-            pending = nil
+            guard generation == self.generation else { return }
+            if let spending { release(spending) }
+            spending = nil
             if let key = keys.first(where: { $0.id == candidate.id }), let entry = notice(key.id), entry.rev == key.rev,
                let kind = NoticeRules.toastKind(entry), !told(id: key.id, since: claimedAt) {
-                pending = Toast(id: entry.id, kind: kind, host: entry.host, generation: generation, rev: entry.rev, claimedAt: claimedAt)
+                spending = Toast(id: entry.id, kind: kind, host: entry.host, generation: generation, rev: entry.rev, claimedAt: claimedAt)
+                keep(spending)
             }
-            claimed = pending
-            save(pending)
         }
-        claimed = nil
         guard generation == self.generation else { return nil }
         guard agreed else {
-            // No answer: held for the next open, which shows it only if the server did count it
+            // No answer: kept for the next open, which shows it only if the server did count it
             // seen (a claim it never got is claimed again then, as any unseen entry).
-            if let pending, notice(pending.id) != nil, !told(pending, since: claimedAt) {
-                keep(pending)
-            } else {
-                keep(nil)
-            }
+            if let spending, notice(spending.id) == nil || told(spending, since: claimedAt) { release(spending) }
             return nil
         }
+        if let spending { release(spending) }
         // The answer may have moved the entry on (a newer revision acknowledged in turn).
         guard !toldThisOpen, let now = notice(candidate.id), acknowledged.contains(now.key), let kind = NoticeRules.toastKind(now) else {
-            keep(nil)
             return nil
         }
         let toast = Toast(id: now.id, kind: kind, host: now.host, generation: generation, rev: now.rev, claimedAt: claimedAt)
         // Notices showed it while the server answered: it was seen there.
-        if told(toast, since: claimedAt) {
-            keep(nil)
-            return nil
-        }
+        if told(toast, since: claimedAt) { return nil }
         toldThisOpen = true
         // The shell shows it now, or holds it (`hold`).
-        keep(nil)
         Signposts.signposter.emitEvent(Signposts.noticesToast)
         return toast
     }
 
-    /// The toast held for a later open (nil: none), in memory and across a quit.
+    /// The one toast kept for a later open (nil: none), in memory and across a quit. Every path
+    /// that ends one goes through `release`, which ends only that toast: a newer one kept since
+    /// (another claim, another account) stays.
     private func keep(_ toast: Toast?) {
         heldToast = toast
-        save(toast)
-    }
-
-    private func save(_ toast: Toast?) {
         guard let defaults else { return }
         if let toast { defaults.set(toast.saved, forKey: Self.pendingKey) } else { defaults.removeObject(forKey: Self.pendingKey) }
+    }
+
+    private func release(_ toast: Toast) {
+        if heldToast == toast { keep(nil) }
     }
 
     /// Notices (every entry) or the ban notice (its own) showed the toast's entry after `tick`.
@@ -579,11 +567,7 @@ public final class NoticesCenter {
         } else {
             toldAllAt = toldTick
         }
-        // A claim under way, kept across a quit: told now, so a later launch never says it again.
-        if let claim = claimed, ids == nil || ids?.contains(claim.id) == true {
-            claimed = nil
-            save(heldToast)
-        }
+        // Kept for later, or a claim under way: told now, so no later open or launch says it again.
         guard let held = heldToast else { return }
         if ids == nil || ids?.contains(held.id) == true { keep(nil) }
     }

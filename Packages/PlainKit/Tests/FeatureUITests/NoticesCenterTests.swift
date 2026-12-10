@@ -758,6 +758,64 @@ import Testing
         #expect(defaults.dictionary(forKey: NoticesCenter.pendingKey) == nil)
     }
 
+    // MARK: Review round 12 (Codex)
+
+    /// An account's claim still with the server when the account changes: the next account's
+    /// kept toast is its own, and the old claim's answer never ends it.
+    @Test func aClaimFromAnAccountThatLeftNeverEndsTheNextOnesToast() async throws {
+        let (defaults, name) = Self.scratchDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), toast: true)
+        let box = CenterBox()
+        let hooked = Hooked(server: server) { path in
+            guard path.hasSuffix("/notices/seen"), !box.hooked, let center = box.center else { return }
+            box.hooked = true
+            // The account changes while the first claim waits for its answer.
+            center.reset()
+            await center.becameActive()
+            if let toast = await center.claimToast() {
+                center.hold(toast)
+                box.later = toast
+            }
+        }
+        let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now }, defaults: defaults)
+        box.center = center
+        await center.becameActive()
+        #expect(await center.claimToast() == nil)
+        let later = try #require(box.later)
+        #expect(center.heldToast == later)
+        #expect(defaults.dictionary(forKey: NoticesCenter.pendingKey) != nil)
+        center.told()
+        #expect(center.heldToast == nil && defaults.dictionary(forKey: NoticesCenter.pendingKey) == nil)
+    }
+
+    /// Notices showed a kept toast's entry while the server was asked whether it still stands:
+    /// nothing shows, and nothing is kept for a later launch.
+    @Test func aKeptToastToldWhileItIsCheckedIsDropped() async throws {
+        let (defaults, name) = Self.scratchDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(ModerationNotice(id: "r1", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now.addingTimeInterval(-3600), host: "example.com", text: "x"), toast: true)
+        for i in 0..<50 {
+            await server.add(ModerationNotice(id: "h\(i)", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now.addingTimeInterval(Double(i + 1)), text: "x"))
+        }
+        let box = CenterBox()
+        let hooked = Hooked(server: server) { path in
+            // The one-entry read that checks the kept toast.
+            guard path.hasSuffix("/notices/r1"), let center = box.center else { return }
+            center.told()
+        }
+        let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now }, defaults: defaults)
+        box.center = center
+        await center.becameActive()
+        center.hold(try #require(await center.claimToast()))
+        await center.becameActive()
+        #expect(center.notice("r1") == nil, "past the first page: checked with the server")
+        #expect(await center.claimToast() == nil)
+        #expect(center.heldToast == nil && defaults.dictionary(forKey: NoticesCenter.pendingKey) == nil)
+    }
+
     // MARK: Wording
 
     /// A release build's entries point at production's support page, never dev's.
@@ -782,6 +840,8 @@ private final class CenterBox {
     var center: NoticesCenter?
     var defaults: UserDefaults?
     var keptAfterTold: Bool?
+    var hooked = false
+    var later: NoticesCenter.Toast?
 }
 
 /// The fixture server, with a hook on the main actor before each request (by path).
@@ -789,9 +849,9 @@ private actor Hooked: NoticesTransport {
     nonisolated let server: NoticesFixtureServer
     nonisolated var apiBaseURL: URL { server.apiBaseURL }
     nonisolated var clientHeader: String { server.clientHeader }
-    private let before: @MainActor @Sendable (String) -> Void
+    private let before: @MainActor @Sendable (String) async -> Void
 
-    init(server: NoticesFixtureServer, before: @escaping @MainActor @Sendable (String) -> Void) {
+    init(server: NoticesFixtureServer, before: @escaping @MainActor @Sendable (String) async -> Void) {
         self.server = server
         self.before = before
     }

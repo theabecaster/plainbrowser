@@ -1002,8 +1002,10 @@ milliseconds; ids are lowercase UUID strings.
 | `POST /v1/comments/replies` | none | `host`, `parent_id`, optional `cursor` | `200` `{replies, next?}`: 20, oldest first. `404 not_found` when the parent is not readable |
 | `POST /v1/comments/get` | none | `host`, `ids`: exactly 8 distinct ids | `200` `{comments}`: the readable top-level comments of that host among them |
 | `POST /v1/comments/one` | none | `host`, `id` | `200` `{comment, parent?}` (`parent` for a reply). `404 not_found` when it is gone, hidden or a "Deleted comment" |
-| `POST /v1/comments` | bound | `id` (UUIDv7, the retry key), `host`, optional `parent_id`, optional `reply_to` (an account id), `body` | `201` the comment. A repeat with the same id, account and content answers the stored comment; any other use of the id `409 id_reused`. A used id is answered before the body or host is judged |
+| `POST /v1/comments` | bound | `id` (UUIDv7, the retry key), `host`, optional `parent_id`, optional `reply_to` (an account id), `body`, optional `mentions` (with `PLAIN_COMMENT_MENTIONS=1`: up to 5 `{account_id, s, l, name?}`, ranges in UTF-16 units of the body as sent; `research/comment-mentions-design.md` §1.1; ignored whatever it holds with the flag off) | `201` the comment. A repeat with the same id, account and content answers the stored comment; any other use of the id `409 id_reused`. A used id is answered before the body or host is judged |
 | `DELETE /v1/comments/{id}` | bound, the author | | `204`; a repeat `204`; someone else's `403 forbidden` |
+| `DELETE /v1/comments/{id}/mention` | signed in, banned too | none | `204` always: the session's account's mention in that comment is removed if there is one (Remove My Name; `research/comment-mentions-design.md` §1.4). Works whatever `PLAIN_COMMENT_MENTIONS` says |
+| `GET /v1/comments/{id}/mine` | signed in, banned too | none | `200` `{present}`: true while the comment is this account's, not deleted and still has its words; false otherwise, someone else's comment included (§2.2 step 5: settles a Delete whose answer was lost) |
 | `PUT` / `DELETE /v1/comments/{id}/like` | bound | | `200` `{like_count, liked}`; repeats change nothing |
 | `GET /v1/comments/liked` | bound | none; optional query `cursor` (the `next` of the page before; any other query is `400 malformed`) | `200` `{liked, next?}`: `liked` is up to 1,000 comment ids (top-level and replies) this account likes, newest like first; only comments still `visible`. `next` is absent on the last page. It names no host, so the read routes stay without an account (2026-12-08: likes follow the account, not the phone) |
 | `POST /v1/comments/{id}/report` | bound | `report_id` (UUIDv7), `category` (1 to 5), optional `note` | `202` `{report_id, status: "received"}`; a repeat for the same comment answers the first report's id |
@@ -1011,6 +1013,10 @@ milliseconds; ids are lowercase UUID strings.
 - **A comment:** `id`, `author` {`account_id`, `handle`}, `parent_id` (replies), `reply_to_handle`
   (replies, when set and that account exists), `body`, `created_at`, `like_count`, `reply_count`,
   `state` (`visible` or `deleted`). A `deleted` comment has no `author` and no `body`.
+  With `PLAIN_COMMENT_MENTIONS=1`, every comment in every answer also carries `mentions` (a list,
+  empty when none) of `{account_id, handle, s, l, name?}`: friends the author mentioned, shown
+  while the account is active, not banned and not blocked either way with the author; and `read`
+  and `one` carry a top-level `"mentions": true`. With the flag off neither member is present.
 - **No session on the read routes.** They never read the `Authorization` header, so a request
   with one is answered as one without. They are limited to 120 a minute per source address, in
   process memory. `replies`, `get` and `one` answer `403 comments_off` when the thread is off,

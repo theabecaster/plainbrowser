@@ -15125,3 +15125,43 @@ itself, its re-authentication and the trust policy are unchanged.
   before iCloud Keychain delivers loses the account's synced history; two Apple IDs cannot share
   one account until step 2; a friend who never verified moves to the new key with the quiet row
   only (owner, 2026-12-06).
+
+## The keyboard sheet holds still while it is dragged (2026-12-09, signin-sheet-stutter)
+
+The owner, on TestFlight after signing out of Messages: "when I scroll the sign-in view when I
+just logged out, I see a log in view that stutters a bunch as I drag the dialog up and down with
+the keyboard out; this seems like a huge bug". Two per-frame loops, both in
+`KeyboardFittingSheet` (the Passport's sheet and the report sheet):
+
+1. The content's foot was pinned to `keyboardLayoutGuide`, the keyboard's top in the sheet's
+   coordinates, which moves every frame the sheet moves under a still keyboard: the page got a
+   new height each frame.
+2. SwiftUI's own keyboard room answers the keyboard's overlap with the view, none at rest but
+   more each frame the sheet is dragged down behind the keyboard. `safeAreaRegions = .container`
+   did not turn it off, and each screen of a NavigationStack takes it on its own. The sign-in's
+   scroll view shrank and took a new inset each frame (container 239 to 449 pt, inset 210 to 0),
+   its `room` changed, the page and form ran their bodies, the heading stepped aside and the form
+   scrolled Continue with Apple away mid-drag, then back.
+
+- **The room is set when the keyboard moves, never while the sheet does.** The content's foot is a
+  constant set from the keyboard's notifications, in the keyboard's own animation and curve, from
+  where the sheet stands then; a form sheet that rose over the keyboard (iPad, the Duo's inner
+  screen) gets it again once the keyboard is at rest, and a turn or fold once the transition ends.
+  Rejected: freezing the guide only while a drag runs (UIKit says nothing about a sheet's drag;
+  guessing it from frames is the per-frame work this removes).
+- **No keyboard room of SwiftUI's own in the sheet.** Its root ignores the keyboard region
+  (`KeyboardFree`), and so does each screen of a navigation stack in it (`keyboardFittedPage()`,
+  a no-op outside the sheet, keyed on an environment value the sheet sets). Dragged, the content
+  moves with the sheet as one picture, its foot behind the keyboard, as a system sheet's does.
+- **A drag that springs back can end the editing.** It did before this change too; the keyboard
+  comes back with a tap on the field. Not changed here.
+- **Proof:** `SheetDragTests` drags the sheet with the keyboard up (220 pt slow, 160 pt quick) on
+  the sign-in's email, code and username and Add Friends' search, and fails when the content's
+  height changes or the page's bodies run while it moves (`-PlainSheetTrace`, Debug builds:
+  counts, not times, so it holds on a loaded Mac). iPhone 17 simulator, the email's slow drag:
+  before, 9 height changes, 304 bodies and 9 late frames in 34, the main thread busy up to
+  333 ms in a frame; after the first fix alone, 0 height changes but 428 bodies, up to 250 ms;
+  after both, 0, 0 and 0 late in 69, busy at most 6 ms. Strips and numbers:
+  `build/signin-sheet-stutter-proof/` (gitignored).
+- **Edit Profile's pushed screen** holds the sheet still under the same drag (before and after),
+  so it has no drag to trace; it gets the same keyboard rule.

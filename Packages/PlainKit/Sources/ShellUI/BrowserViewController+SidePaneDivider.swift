@@ -707,8 +707,14 @@ extension BrowserViewController {
 
     /// The page is wanted (a match tapped in Find): with the whole width, the pane gives the page
     /// back beside it.
-    func showPageBesideSidePane() {
-        guard sidePaneUI.isRequested, sidePaneUI.takesOver, sidePaneDividerMayAct else { return }
+    /// `arriving`: a page that was asked for from outside the pane (a link from another app, a
+    /// chat's link over a sheet): the sheet, the switcher or the address field it replaces may
+    /// still be leaving, and do not hold the pane.
+    func showPageBesideSidePane(arriving: Bool = false) {
+        let mayAct = arriving
+            ? sidePaneUI.isRequested && duo.layout?.sidePaneDivider != nil && !sidePaneUI.isAnimating && !duo.isResizing
+            : sidePaneDividerMayAct
+        guard sidePaneUI.isRequested, sidePaneUI.takesOver, mayAct else { return }
         sidePaneUI.divider?.move(to: .rest(sidePaneUI.restWidth))
     }
 

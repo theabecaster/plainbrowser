@@ -463,6 +463,11 @@ extension BrowserViewController {
     /// Open in New Tab shows the link at once; Open in Background loads it behind the page and
     /// says so with a toast that can show it.
     public func tab(_ tab: Tab, open url: URL, placement: LinkOpenPlacement) {
+        // A page that comes to the front in this window (a link's menu in the post viewer over a
+        // chat): Messages over the page gives it back. Open in Background and a new window keep
+        // Messages where it is.
+        let comesToFront = placement != .backgroundTab && !(placement == .newWindow && canOpenNewWindow)
+        if comesToFront { messagesGiveWayToPage() }
         switch placement {
         case .otherPane where canSplit:
             openInOtherPane(url, opener: tab)
@@ -484,6 +489,7 @@ extension BrowserViewController {
             new.load(url)
             tabsUI.toast.show("Opened in background", button: "Show", haptic: .tap) { [weak self, weak new] in
                 guard let self, let new, session.tabs.entry(new.id) != nil else { return }
+                messagesGiveWayToPage()
                 show(new)
             }
         }

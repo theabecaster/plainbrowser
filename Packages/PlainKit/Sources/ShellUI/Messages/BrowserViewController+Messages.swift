@@ -659,7 +659,9 @@ extension BrowserViewController {
         if isMessagesSurfaceOpen {
             hideMessagesSurface(animated: animated)
         } else if isSidePaneShown {
-            showPageBesideSidePane()
+            // The sheet or the switcher this page replaces is still on its way out: the pane
+            // gives the page its room all the same (the divider's own gate waits for them).
+            showPageBesideSidePane(arriving: true)
         }
     }
 

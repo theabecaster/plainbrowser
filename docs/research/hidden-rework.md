@@ -11,7 +11,21 @@ the presentation layers: the history's offset, where the tapped message and the 
 eye are drawn, the cover's frame and opacity. Strips at 12% speed (`-PlainHiddenWalk reveal`).
 Numbers and strips: `build/hidden-rework-proof/before/`.
 
-EVIDENCE
+- **The scroll up.** At the end of the history (within 60 pt), a change kept the newest message
+  pinned, so a cover opening above it grew upward: tapping a cover at y 151 moved the offset 0 to
+  129 pt and the tapped message's top from 151 to 22. Everything slid up under the finger.
+- **The weird reveal.** Three stages, ~700 ms before the message could be read: the glyph faded
+  (150 ms), a blank bubble-colored cover grew to the message's size (~570 ms, the message at
+  alpha 0 under it), then the cover faded off (~120 ms). The footer, time and picture jumped to
+  their new places on frame 0. The move ran through the SwiftUI-animation bridge, which UIKit
+  steps on the main thread (60 Hz on a 120 Hz phone).
+- **Show All** ran the history to its end (offset 0 to 1337 pt over 750 ms, after a 128 ms
+  stall while every opened row was laid out): the message the user was on left the screen.
+- **Hide Again** had no motion at all: offset 1337 to 0 in one frame, every cover up at once.
+- **The rules** (`before/current-rules.txt`): a tap showed one message; showing all was only in
+  a cover's long-press menu; a shown message looked like any other; only the header's "Hide
+  Again" said more taps would show without Face ID; "until you leave" was written only in that
+  menu. Hiding the one message you had shown left the chat open, so the next tap skipped Face ID.
 
 ## 2. The model a first-time user gets
 

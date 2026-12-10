@@ -191,6 +191,7 @@ extension BrowserViewController {
         autoFillUI.note?.cancel()
         autoFillUI.shown = (tab.id, offer)
         autoFillUI.shownTab = tab
+        placeLowToast()
         bar.onPick = { [weak self, weak tab] action in
             guard let self, let tab else { return }
             pickAutoFill(action, offer: offer, in: tab)
@@ -301,6 +302,7 @@ extension BrowserViewController {
         autoFillUI.arrival?.cancel()
         autoFillUI.arrivalTurn &+= 1
         autoFillUI.shown = nil
+        placeLowToast()
         autoFillUI.roomedPage?.autoFillBarRoom = 0
         autoFillUI.roomedPage = nil
         if autoFillUI.isInstalled { autoFillUI.bar.hide() }

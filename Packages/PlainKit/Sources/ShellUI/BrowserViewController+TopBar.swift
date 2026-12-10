@@ -11,7 +11,11 @@ final class TopBarLayout {
     var pillHeight: NSLayoutConstraint!
     /// The toast just above the pill (bottom row), or low on the page (top bar).
     var toastOverPill: NSLayoutConstraint!
+    /// Low on the page, over the keyboard when one is up.
     var toastLow: NSLayoutConstraint!
+    /// Low on the page at the safe area's bottom: while the AutoFill bar holds the place over the
+    /// keyboard (the bar says its own lines there).
+    var toastLowUnderAutoFill: NSLayoutConstraint!
     /// The pull indicator's top: under the top bar when it shows.
     var pullIndicatorTop: NSLayoutConstraint!
     /// The pill in the row: on the status row or under the status bar, centered on the lane, as
@@ -135,6 +139,7 @@ extension BrowserViewController {
         // address field focused) a toast at the safe area's bottom sat under the keyboard, unseen
         // (an iPad, the Duo open). The guide's top is the safe area's bottom without a keyboard.
         top.toastLow = tabsUI.toast.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -Spacing.s)
+        top.toastLowUnderAutoFill = tabsUI.toast.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -Spacing.s)
         top.pullIndicatorTop = pullIndicator.topAnchor.constraint(equalTo: panes.view.topAnchor, constant: Spacing.s)
 
         // As wide as the room between the capsules allows (up to its cap), then as near the
@@ -421,6 +426,18 @@ extension BrowserViewController {
         }
     }
 
+    /// Under a top bar the toast sits over the keyboard, except while the AutoFill bar is up: the
+    /// bar holds that place and is in front, so the toast keeps its old place at the safe area's
+    /// bottom rather than lie under the bar and take its taps.
+    func placeLowToast() {
+        let top = duo.top
+        guard top.isPillOnTop, let low = top.toastLow, let under = top.toastLowUnderAutoFill else { return }
+        let overKeyboard = autoFillUI.shown == nil
+        guard low.isActive != overKeyboard || under.isActive == overKeyboard else { return }
+        NSLayoutConstraint.deactivate([overKeyboard ? under : low])
+        NSLayoutConstraint.activate([overKeyboard ? low : under])
+    }
+
     /// Puts the pill and the buttons in the top bar, or gives them back to the bottom row. The
     /// caller (`updatePillRestConstraint`) owns the bottom row's constraints.
     func setTopBarConstraints(pill pillOnTop: Bool, bar barOnTop: Bool, open: Bool) {
@@ -429,9 +446,10 @@ extension BrowserViewController {
             top.isPillOnTop = pillOnTop
             if pillOnTop {
                 NSLayoutConstraint.deactivate([top.toastOverPill])
-                NSLayoutConstraint.activate(top.pill + [top.toastLow])
+                NSLayoutConstraint.activate(top.pill)
+                placeLowToast()
             } else {
-                NSLayoutConstraint.deactivate(top.pill + [top.toastLow])
+                NSLayoutConstraint.deactivate(top.pill + [top.toastLow, top.toastLowUnderAutoFill])
                 NSLayoutConstraint.activate([top.toastOverPill])
             }
             top.pillHeight.constant = pillOnTop ? TopChromeGeometry.rowHeight : ChromeGeometry.pillHeight

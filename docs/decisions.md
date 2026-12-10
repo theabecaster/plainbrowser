@@ -15008,6 +15008,17 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
   Duo open put the address keyboard over the toast's place (the safe area's bottom), so a
   claimed notice toast was never seen. `toastLow` now pins to the keyboard layout guide, whose
   top is the safe area's bottom when no keyboard is up: every toast there, not only Notices'.
+- **Review round 6 (Codex):** the low toast rides the keyboard except while the AutoFill bar is
+  up: the bar holds that place and is in front, so the toast keeps its old place then rather than
+  lie under the bar and take its taps (`placeLowToast`). A held toast for an entry past the pages
+  read since still shows (only an answer that removed it, or a complete list without it, drops
+  it). The ban notice drops only the ban's held toast, never another entry's. An appeal's 404
+  while the list still has the entry keeps the entry and its words. The banned Passport takes
+  the rule and the basis from the ban's entry together, the service's rule only without one.
+  Left: the toast looks 3 pages deep per open and does not continue across opens, so a removal
+  behind 150 newer unseen holds and report outcomes is listed in Notices without a toast; that
+  many quiet entries is not a real account's state, and each open reading further would cost
+  every open.
 - **Review round 4 (two Codex reads; Neon out of quota):** a toast the server agreed to but
   that could not show (a sheet came up, or Plain left the front, while it answered) is held and
   shows at the next free open with no second claim; Notices or the ban notice showing first drops

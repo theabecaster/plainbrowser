@@ -488,6 +488,51 @@ import Testing
         #expect(center.notice("r1") == nil && center.drafts["r1"] == nil && center.availability == .available)
     }
 
+    // MARK: Review round 6
+
+    /// A held toast found on a later page outlives the next open's read of the first page alone.
+    @Test func aHeldToastFromALaterPageShowsAfterTheListIsReadAgain() async throws {
+        let (server, center) = Self.make()
+        await server.add(ModerationNotice(id: "r1", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now.addingTimeInterval(-3600), host: "example.com", text: "x"), toast: true)
+        for i in 0..<50 {
+            await server.add(ModerationNotice(id: "h\(i)", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now.addingTimeInterval(Double(i)), text: "x"))
+        }
+        await center.becameActive()
+        let toast = try #require(await center.claimToast())
+        center.hold(toast)
+        await center.becameActive()
+        #expect(center.notice("r1") == nil, "the list read again: the first page only")
+        let again = try #require(await center.claimToast())
+        #expect(again.id == "r1")
+    }
+
+    /// The ban notice tells the ban only: a held toast for a removal still shows.
+    @Test func theBanNoticeKeepsAnotherEntrysHeldToast() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        let toast = try #require(await center.claimToast())
+        center.hold(toast)
+        center.told(["b1"])
+        center.beginOpen()
+        #expect(await center.claimToast()?.id == "r1")
+        center.hold(toast)
+        center.told(["r1"])
+        center.beginOpen()
+        #expect(await center.claimToast() == nil)
+    }
+
+    /// An appeal's 404 while the list still has the entry (Notices off, then on again): the entry
+    /// and its words stay, and the arrow tries again.
+    @Test func notFoundWhileTheListStillHasTheEntryKeepsTheWords() async {
+        let (server, center) = Self.make()
+        await Self.ready(server, center)
+        await server.fail("appeal", with: .notFound)
+        await center.sendAppeal("r1")
+        #expect(center.notice("r1") != nil && center.drafts["r1"] == "It was my own shop, not spam.")
+        #expect(center.availability == .available && center.canSend("r1"))
+    }
+
     // MARK: Wording
 
     /// A release build's entries point at production's support page, never dev's.

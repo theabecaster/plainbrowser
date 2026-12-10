@@ -11,6 +11,8 @@ public actor NoticesFixtureServer: NoticesTransport {
     /// What a scripted route answers instead of its usual answer.
     public enum Failure: Sendable, Equatable {
         case offline, server, limited(seconds: Int)
+        /// One route's 404 while the others answer (Notices turned off and on between two calls).
+        case notFound
     }
 
     struct Entry: Sendable {
@@ -119,6 +121,7 @@ public actor NoticesFixtureServer: NoticesTransport {
             switch failure {
             case .offline: throw URLError(.notConnectedToInternet)
             case .server: return answer(500, ["error": "internal", "message": "fixture"], request)
+            case .notFound: return answer(404, ["error": "not_found", "message": "fixture"], request)
             case .limited(let seconds):
                 return answer(429, ["error": "rate_limited", "message": "fixture", "retry_after_s": seconds], request)
             }

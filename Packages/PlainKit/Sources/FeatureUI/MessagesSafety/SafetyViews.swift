@@ -320,8 +320,10 @@ public struct BannedNoticeView: View {
     }
 
     /// The rule by its name, never its number: a number means nothing to the person reading it.
+    /// The ban's entry gives the rule and the basis together; the service's rule only without one
+    /// (a cached rule could belong to an earlier ban).
     private var reason: String {
-        NoticeWording.banReason(rule: rule.flatMap(MessagesRule.title), basis: basis)
+        NoticeWording.banReason(rule: (notices?.ban?.rule ?? rule).flatMap(MessagesRule.title), basis: basis)
     }
 
     /// What the ban was for, from its Notices entry (a server with Notices only).

@@ -372,7 +372,12 @@ public final class NoticesCenter {
 
     /// The toast still speaks for this session and this decision: checked just before it shows.
     public func stillCurrent(_ toast: Toast) -> Bool {
-        guard toast.generation == generation, availability == .available, let now = notice(toast.id) else { return false }
+        guard toast.generation == generation, availability == .available else { return false }
+        guard let now = notice(toast.id) else {
+            // Past the pages read since (a toast found on a later page, the list read again from
+            // its start): nothing says it changed, unless an answer removed it.
+            return next != nil && removedAt[toast.id] == nil
+        }
         return now.rev == toast.rev && NoticeRules.toastKind(now) == toast.kind
     }
 
@@ -407,9 +412,12 @@ public final class NoticesCenter {
         heldToast = toast
     }
 
-    /// Notices or the ban notice showed the entries: a held toast would tell them twice.
-    public func told() {
-        heldToast = nil
+    /// Notices showed the entries (`ids` nil: the whole list), or the ban notice showed the ban
+    /// (`ids` its own): a held toast for one of them would tell it twice. A toast for another
+    /// entry keeps waiting.
+    public func told(_ ids: Set<String>? = nil) {
+        guard let held = heldToast else { return }
+        if ids == nil || ids?.contains(held.id) == true { heldToast = nil }
     }
 
     /// The gravest unseen entry that deserves a toast, looking past the first page while the
@@ -532,14 +540,21 @@ public final class NoticesCenter {
                 // 404 then). The words stay until the list says which: off keeps them for when
                 // Notices come back; on, the entry really went.
                 appeals[id] = .failed(.couldNotSend)
+                let page: NoticesPage
                 do {
-                    _ = try await client.list()
+                    page = try await client.list()
                 } catch {
                     guard generation == self.generation else { return }
                     if case .unavailable = error { handle(error, line: false) }
                     return
                 }
                 guard generation == self.generation else { return }
+                // Still listed (Notices came back on between the two calls): the words stay and
+                // the arrow tries again.
+                if let listed = page.notices.first(where: { $0.id == id }) {
+                    put(listed, at: started)
+                    return
+                }
                 remove(id, at: started)
                 appeals[id] = nil
                 drafts[id] = nil

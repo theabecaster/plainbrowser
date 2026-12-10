@@ -48,6 +48,7 @@ final class SheetDragTests: XCTestCase {
         // The header's row: the drag takes the sheet, not a field or the scroll.
         let done = app.buttons["Done"].firstMatch
         let trace = app.descendants(matching: .any)[Self.traceID].firstMatch
+        let state = app.descendants(matching: .any)[Self.stateID].firstMatch
         let window = app.windows.firstMatch.frame
         let start = app.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: window.midX, dy: done.exists ? done.frame.midY : window.minY + 80))
@@ -68,8 +69,10 @@ final class SheetDragTests: XCTestCase {
             _ = XCTWaiter().wait(for: [XCTestExpectation(description: "settle")], timeout: 0.6)
             var label = name
             for attempt in 0..<2 {
-                // The trace's last run so far: a form sheet that rose for the keyboard (a wide
-                // screen) was a run of its own.
+                // No run under way (the keyboard's own scroll or a form sheet's rise), so the
+                // last one is final: a form sheet that rose for the keyboard (a wide screen) was a
+                // run of its own.
+                XCTAssertTrue(waitForIdle(state), "\(scene) \(label): the trace never came to rest before the drag")
                 let run = trace.exists ? Summary(line: (trace.value as? String) ?? "", text: "").value("run") : 0
                 print("SHEETMARK \(scene)-\(label) \(Date().timeIntervalSince1970)")
                 // Slow, and held still before the finger lifts, so the sheet springs back rather
@@ -91,6 +94,12 @@ final class SheetDragTests: XCTestCase {
     }
 
     private static let traceID = "plainSheetTrace"
+    private static let stateID = "plainSheetTraceState"
+
+    private func waitForIdle(_ state: XCUIElement) -> Bool {
+        let idle = NSPredicate { object, _ in ((object as? XCUIElement)?.value as? String) == "idle" }
+        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: idle, object: state)], timeout: 10) == .completed
+    }
 
     private func check(_ summary: Summary, scene: String, label: String) {
         print("SHEETTRACE \(scene)-\(label) \(summary.line)")
@@ -98,7 +107,8 @@ final class SheetDragTests: XCTestCase {
         attachment.name = "sheet-trace-\(scene)-\(label).csv"
         attachment.lifetime = .keepAlways
         add(attachment)
-        XCTAssertGreaterThanOrEqual(summary.value("frames"), 10, "\(scene) \(label): the drag was too short to tell: \(summary.line)")
+        // Its length by the clock: a loaded Mac delivers fewer frames, not a shorter drag.
+        XCTAssertGreaterThanOrEqual(summary.value("ms"), 150, "\(scene) \(label): the drag was too short to tell: \(summary.line)")
         // The content's height is the sheet's own, not the room the keyboard leaves at each frame
         // of the drag. One change is allowed for the keyboard's own move.
         XCTAssertLessThanOrEqual(summary.value("heightChanges"), 1, "\(scene) \(label): the page relaid out while dragged: \(summary.line)")

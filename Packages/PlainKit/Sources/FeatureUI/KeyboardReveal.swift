@@ -104,6 +104,8 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
     /// The keyboard's frame on the screen as it last came to rest, or is coming to rest; nil
     /// with no keyboard.
     private var keyboard: CGRect?
+    /// The screen `keyboard` is on: the frame means nothing on another one.
+    private weak var keyboardScreen: UIScreen?
     /// The window scene's geometry, watched for a window that moves over a still keyboard.
     private var sceneGeometry: NSKeyValueObservation?
 
@@ -168,7 +170,8 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
     /// The keyboard is about to move (rise, go, change height, or settle after a drag): the content
     /// takes its new room in the keyboard's own animation, once.
     @objc private func keyboardWillMove(_ note: Notification) {
-        keyboard = Self.keyboardFrame(note)
+        guard isOnThisScreen(note) else { return }
+        keep(note)
         let room = keyboardRoom()
         guard let foot, abs(foot.constant + room) > 0.5 else { return }
         let info = note.userInfo
@@ -189,9 +192,10 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
     /// The keyboard came to rest: the room again, in case the sheet itself moved for it (a form
     /// sheet rises over the keyboard on a wide screen); then the focused field into view.
     @objc private func keyboardDidMove(_ note: Notification) {
-        keyboard = Self.keyboardFrame(note)
+        guard isOnThisScreen(note) else { return }
+        keep(note)
         // Gone below the screen: no keyboard, so a window that moves later has nothing to refit.
-        if let keyboard, let screen = view.window?.screen, keyboard.minY >= screen.bounds.maxY - 1 {
+        if let keyboard, let screen = view.window?.windowScene?.screen, keyboard.minY >= screen.bounds.maxY - 1 {
             self.keyboard = nil
         }
         refit()
@@ -216,6 +220,19 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
         coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.refit() }
     }
 
+    /// A keyboard notification for the screen this sheet shows on (its object is the keyboard's
+    /// screen). Another display's keyboard, with a window of Plain there too, is not this sheet's.
+    private func isOnThisScreen(_ note: Notification) -> Bool {
+        guard let screen = note.object as? UIScreen, let own = view.window?.windowScene?.screen else { return true }
+        return screen === own
+    }
+
+    /// The notification's keyboard frame and the screen it is on.
+    private func keep(_ note: Notification) {
+        keyboard = Self.keyboardFrame(note)
+        keyboardScreen = note.object as? UIScreen ?? view.window?.windowScene?.screen
+    }
+
     /// The keyboard's frame on the screen, from a keyboard notification.
     private static func keyboardFrame(_ note: Notification) -> CGRect? {
         guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, !frame.isEmpty else { return nil }
@@ -226,7 +243,9 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
     /// keyboard is off the screen or not docked at its foot (a floating or split keyboard on an
     /// iPad, which `keyboardLayoutGuide` does not follow either by default).
     private func keyboardRoom() -> CGFloat {
-        guard let keyboard, let screen = view.window?.screen else { return 0 }
+        guard let keyboard, let screen = view.window?.windowScene?.screen else { return 0 }
+        // The window went to another display: that keyboard is not over this sheet.
+        if let keyboardScreen, keyboardScreen !== screen { return 0 }
         guard keyboard.minY < screen.bounds.maxY, keyboard.maxY >= screen.bounds.maxY - 1 else { return 0 }
         let top = view.convert(keyboard, from: screen.coordinateSpace).minY
         return min(view.bounds.height, max(0, view.bounds.maxY - top))

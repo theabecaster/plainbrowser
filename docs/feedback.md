@@ -4,6 +4,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Hidden messages: the reveal looks weird, a scroll jump, unclear rules (owner, 2026-12-09
+  night, from his phone):** "the hidden to show animation needs to be reviewed, seems weird; also
+  that whole feature needs to be reviewed too: I got a weird scroll up trying to see it; needs to
+  feel more intuitive; I'm not sure when things hide again or when all of them unhide. Think of
+  better UX in general and transition animations." Branch `hidden-rework`, not merged. Findings,
+  the new rule and the motion: docs/research/hidden-rework.md.
 - **Mention people in group chats (owner, 2026-12-09):** "in group chats I should be able to tag
   group members; see how iMessage does this and replicate, but fitted to our own style and
   feel." Built on branch `group-mentions`, not merged: `@` in a group's composer offers its

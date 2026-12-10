@@ -49,7 +49,13 @@ extension ConversationViewController {
     func revoke(_ ids: Set<UUID>, quoting: Set<UUID> = [], animated: Bool) {
         guard !ids.isEmpty || !quoting.isEmpty else { return }
         if let id = replyingTo?.id ?? editingMessage?.id, ids.contains(id) { cancelContext() }
-        if let menuMessage, ids.contains(menuMessage) { collectionView.contextMenuInteraction?.dismissMenu() }
+        // The menu of a covered message, or of a reply quoting one (its preview shows the quote).
+        if let menuMessage, ids.contains(menuMessage) || menuQuotes(ids.union(quoting), menuMessage) {
+            collectionView.contextMenuInteraction?.dismissMenu()
+        }
+        // Under Reduce Motion a crossfade of the history may still be drawing the picture from
+        // before: it goes now, so no frame of a shown message outlives its cover.
+        collectionView.layer.removeAnimation(forKey: kCATransition)
         let closing = openedHidden.intersection(ids)
         if !closing.isEmpty {
             if let viewer = presentedViewController as? MediaViewerController {
@@ -101,6 +107,13 @@ extension ConversationViewController {
     /// The header's one word for hidden messages: Show All while something is covered and
     /// nothing hidden shows, Hide Again while something hidden shows, nothing in a chat with
     /// nothing hidden (docs/research/hidden-rework.md).
+    /// The message whose menu is open quotes one of `ids`.
+    private func menuQuotes(_ ids: Set<UUID>, _ menu: UUID) -> Bool {
+        guard let index = indexByMessage[menu], rows.indices.contains(index), case .bubble(_, let bubble) = rows[index].row,
+              let quote = bubble.message.quote else { return false }
+        return ids.contains(quote.messageID)
+    }
+
     func updateHiddenHeader(_ raw: [ChatMessage]? = nil) {
         guard isViewLoaded else { return }
         let messages = raw ?? model.messages(in: conversationID)
@@ -188,7 +201,13 @@ extension ConversationViewController {
     private func reveal(_ ids: [UUID], at anchor: UUID?) {
         let raw = model.messages(in: conversationID)
         let covered = Set(raw.filter { hiddenVisit.isCovered($0, hidesMedia: hidesMedia) }.map(\.id)).intersection(ids)
-        guard !covered.isEmpty else { return }
+        guard !covered.isEmpty else {
+            // What was asked for went during the ask (unsent, deleted): the answer opens nothing,
+            // so the chat stays covered and the next show asks (Codex UX round 1).
+            hiddenVisit.closeIfNothingShows(raw, hidesMedia: hidesMedia)
+            updateHiddenHeader(raw)
+            return
+        }
         #if DEBUG
         HiddenTrace.begin(ids.count == 1 ? "showOne" : "showAll", target: firstOnScreen(covered), in: self)
         #endif
@@ -208,7 +227,9 @@ extension ConversationViewController {
         guard !hiddenAsking else { return }
         if hiddenVisit.mayShow, !always { return granted() }
         let owner = DeviceOwner.shared
-        guard owner.availability().canAsk else {
+        // No passcode on the device: nothing can ask, the cover is a privacy screen only. Any
+        // other reason the ask is unavailable asks anyway, and a failure keeps the covers.
+        if !owner.availability().canAsk, owner.lacksPasscode() {
             hiddenVisit.confirm()
             return granted()
         }
@@ -308,8 +329,9 @@ extension ConversationViewController {
         let cover = UIView(frame: window.bounds)
         cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         Paper.apply(to: cover)
+        // The window's only element while it is up: VoiceOver reads nothing under it either.
         cover.isAccessibilityElement = false
-        cover.accessibilityElementsHidden = true
+        cover.accessibilityViewIsModal = true
         window.addSubview(cover)
         switcherCover = cover
     }

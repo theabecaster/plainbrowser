@@ -224,7 +224,8 @@ extension HiddenMessages {
     /// buzzes; Cancel says nothing.
     @MainActor static func confirmOwner() async -> Bool {
         let owner = DeviceOwner.shared
-        guard owner.availability().canAsk else { return true }
+        // No passcode: nothing to ask with. Any other unavailability asks anyway (fail closed).
+        if !owner.availability().canAsk, owner.lacksPasscode() { return true }
         let interval = Signposts.signposter.beginInterval(Signposts.messagesHiddenAsk)
         let outcome = await owner.ask(reason: MessagesWording.showReason)
         Signposts.signposter.endInterval(Signposts.messagesHiddenAsk, interval, "\(String(describing: outcome))")

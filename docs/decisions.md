@@ -15125,3 +15125,34 @@ itself, its re-authentication and the trust policy are unchanged.
   before iCloud Keychain delivers loses the account's synced history; two Apple IDs cannot share
   one account until step 2; a friend who never verified moves to the new key with the quiet row
   only (owner, 2026-12-06).
+
+## Hidden messages, reworked: one rule, a reveal that opens in place (2026-12-09, hidden-rework)
+
+Owner, 2026-12-09 night: "the hidden to show animation needs to be reviewed, seems weird … I got
+a weird scroll up trying to see it … I'm not sure when things hide again or when all of them
+unhide." Findings, numbers and the review: docs/research/hidden-rework.md.
+
+- **Chosen, the rule:** covered things stay covered; a tap shows that one; Show All shows them
+  all; everything shown covers again when you leave the chat. The header's trailing word is the
+  way out of the state the chat is in: Show All while it holds a covered message and nothing
+  hidden shows, Hide Again while anything hidden shows. While anything hidden shows the chat is
+  open and taps need no Face ID; once nothing hidden shows (Hide Again, leaving, the last shown
+  message hidden or gone) the next show asks. A tap still shows only what was tapped
+  (`FixedChoices.messagesHiddenTapShowsAll`, the owner's open question).
+- **Chosen, the place:** the message acted on (a tap, a cover's Show All, Hide, Unhide) keeps its
+  top on screen; what is below makes room. One that would open past the bottom rises just enough
+  to show whole, never past the top (`ConversationViewController.pinnedOffset`). Show All and
+  Hide Again from the header keep the history's place as any change does (the newest message
+  stays put at the end).
+- **Chosen, the motion:** one `Motion.contentSpring`, run as a Core Animation spring
+  (`Motion.animate(spring:)`), for the rows, the scroll, the cover and the parts around the
+  message; the message shows through the opening cover (its parts cut to the cover's outline)
+  while the cover's tint lifts in `Motion.suggestionFade`. Hide is the same move reversed, with
+  the cover opaque from its first frame. Signposts `messages.hidden.revealMove` and
+  `messages.hidden.coverMove`.
+- **Rejected:** a tap that shows everything (shows more than was pointed at, while someone may
+  be watching; kept one constant away); `eye` / `eye.slash` in the header (a glyph there read as a
+  state, design review 1 of hidden-media); a mark on each shown hidden message (noise on every
+  bubble: the header and the covers already say it); a timer that covers again (the moment to
+  cover is leaving, not a clock); a blank cover growing first and the message fading in after it
+  (the old two-step: it read as a pop).

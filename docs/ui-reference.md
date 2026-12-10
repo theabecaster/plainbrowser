@@ -621,14 +621,22 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; docs/decisions.md, "Hid
 - **The cover** is a bubble, not a card: one fixed size (a one-line bubble's height at the text
   size in use, 2.2 times as wide), `eye.slash` in the secondary ink, in the sender's bubble
   color. Every covered message looks the same, so nothing about it shows.
-- **Motion: the cover is opaque from its first frame.** Hide and Hide Again: the cover appears at
-  once over the message at the message's size, then closes to its own size on `Motion.content`
-  while the row closes with it; nothing of the content fades. Show: the glyph goes
-  (`Motion.quick`), the cover opens to the message's size on `Motion.content` with the row, then
-  fades off the message (`Motion.quick`). Reduce Motion: Hide covers in one frame; Show is one
-  crossfade. A visit ending off screen (background, leaving) has no motion.
-- **Hide Again** is the header's trailing text button "Hide Again", arriving and leaving with
-  `Motion.quick`. Words, not `eye.slash`: the cover's glyph in the header read as a state, not an
-  action (design review 1). Hide Media is a switch row under Mute in the chat's Info.
+- **Motion: one move, the row's (hidden-rework, 2026-12-09).** Every cover move is one
+  `Motion.contentSpring` run as a Core Animation spring (`Motion.animate(spring:)`), so every
+  120 Hz frame is drawn; the message acted on keeps its top on screen. Show: the cover opens from
+  its own size to the message's with the row, and the message shows through it as it opens (the
+  message's parts are cut to the opening cover's outline), while the cover's tint lifts off in
+  `Motion.suggestionFade` (two contents of one place); its reactions and earlier versions, outside
+  that outline, come in at rest in the same fade. Hide and Hide Again, the same move reversed: the
+  cover is opaque at the message's size from the first frame (content never fades out under it: a
+  fade leaves readable frames), its glyph comes in as it closes to its own size. The name, picture,
+  footer, time and faces around the message ride with the row from where they stood. Reduce
+  Motion: Hide covers in one frame; Show is one crossfade of the history. A visit ending off
+  screen (background, leaving) has no motion.
+- **Show All and Hide Again** share the header's trailing place: Show All while the chat holds a
+  covered message and nothing hidden shows, Hide Again while anything hidden shows. The words
+  crossfade in place (`Motion.crossfadeDuration`); the place arrives and leaves with
+  `Motion.quick`. Words, not `eye` and `eye.slash`: a glyph there read as a state (design review
+  1). Hide Media is a switch row under Mute in the chat's Info.
 - **VoiceOver:** a cover reads "Hidden message", then the sender and time; its hint "Double-tap
   to show." Its actions are its menu's.

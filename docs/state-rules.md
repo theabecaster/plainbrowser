@@ -727,18 +727,20 @@ visit), `DeviceOwner` (the one Face ID / Touch ID / passcode ask, shared with th
 its chat has Hide Media on and it carries a photo, a video, a file or a link card. A hidden
 message is **covered** until it is shown in this visit. A **visit** is one stay of one chat
 screen: it ends when that screen leaves (Back, another chat, Messages or the pane closing), its
-window goes to the background (the device locking too), or at Hide Again. Messages that are not
-hidden behave exactly as before.
+window goes to the background (the device locking too), or at Hide Again. While anything hidden
+shows the chat is **open**; once nothing hidden shows it is **covered** again and the next show
+asks (hidden-rework, 2026-12-09: docs/research/hidden-rework.md). Messages that are not hidden
+behave exactly as before.
 
 | What | Shows when | Never |
 |---|---|---|
 | The cover (a small bubble of one fixed size, `eye.slash` in it, on the sender's side, in their bubble's color) | A hidden message not shown in this visit: own, sending, failed or waiting ones too. Its sender's name and picture (a group), its time and its delivery line stay | Its text, picture, blur, shape, count, file name, link, quote, reactions, upload ring or "Edited"; a size that follows the content |
-| A tap on a cover | Shows that message in place. The visit's first show asks (Face ID, Touch ID, Optic ID, else the passcode); later taps in the same visit show without asking. A cancel leaves it covered, no haptic; a failure plays `failed`. An answer that comes after the visit ended is dropped. A device with no passcode shows without asking | A second ask in one visit; a cover's tap doing anything else (Retry, the viewer, a link) |
+| A tap on a cover | Shows that message in place (`FixedChoices.messagesHiddenTapShowsAll` false): its top stays where it is on screen and what is below makes room; one that would open past the bottom rises just enough to show whole, never past the top. The first show while the chat is covered asks (Face ID, Touch ID, Optic ID, else the passcode); while it is open, taps show without asking. A cancel leaves it covered, no haptic; a failure plays `failed`. An answer that comes after the visit ended is dropped, and one that opens nothing (the message went during the ask) leaves the chat covered. A device with no passcode shows without asking; any other reason the ask is unavailable asks anyway and keeps the covers when it fails | A second ask while the chat is open; a cover's tap doing anything else (Retry, the viewer, a link); anything above the tapped message moving |
 | Hide (message menu, `eye.slash`) | Any message that is not hidden: text, photo, video, file, link. Covers at once, no ask; a reply or an edit of it under way in the composer ends | In a Hide Media chat on a photo, video, file or link (already hidden); on a notice, a waiting message or a key change row |
-| Show All (a cover's menu, `eye`) | A covered message. Shows every hidden message the chat held at the tap, for this visit; asks first unless the visit has. What arrives later, even during the ask, comes covered (a tap shows it) | |
+| Show All (the header's trailing word; a cover's menu, `eye`, "Until you leave") | The header: the chat holds a covered message and nothing hidden shows. The menu: on any cover. Shows every hidden message the chat held at the tap, for this visit; asks first unless the chat is open. From a cover's menu that cover keeps its place; from the header the history keeps its own (at the newest message it stays there). What arrives later, even during the ask, comes covered (a tap shows it) | In the header while anything hidden shows (Hide Again is there) |
 | Unhide (a hidden message's menu, `eye`) | A marked message outside Hide Media's reach. Always asks, then removes the mark on every device of the account | A message hidden only by Hide Media |
 | A cover's menu | Show All, Unhide (marked), then Retry, Delete or Undo Send as the message allows | Reactions, Reply, Copy, Save, Open, Copy Link, Edit, Report, Block |
-| Hide Again (header, trailing text button) | The visit may show without asking (it asked, or the device has no passcode) and the chat holds a hidden message. Covers every one at once and ends that: the next show asks | Otherwise. A chat left with no hidden message ends the permission by itself |
+| Hide Again (the header's trailing word, in Show All's place) | Anything hidden shows. Covers every one at once and ends the visit: the next show asks. The word crossfades in place with Show All (`Motion.crossfadeDuration`) | Otherwise. A chat left with no hidden message, or with none showing, closes by itself |
 | Hide Media (Info, under Mute; a switch) | Always. On: covers at once, no ask. Off: always asks; an answer after the sheet closed or the app went to the background is dropped | A switch in Settings |
 | The chat list's line for a hidden last message | "Hidden message" for a marked one; "Photo", "Video", "File" or "Link" in a Hide Media chat (no count). After a Hide on this device, until the published list and the open chat show it (checked every `messagesHiddenAheadSeconds`), the line is empty; a Hide the store did not take stays covered | Text, a caption, a count, a file's name, a card's title; search finds only what the line says |
 | A notification in a Hide Media chat | "Photo", "Video", "File" or "Link", no picture attached. Every row is judged again just before it shows: a media row made before Hide Media went on falls back to "New message". A delivered row that shows what its chat hides now (a media row from before Hide Media, a message from before its Hide, here or synced) goes at the next sweep: when Plain sees the change, when it becomes active, and at every run of the extension. A push of a marked message says "Hidden message" (the sender's name stays), whether it was hidden before the push or while it was being opened (then "New message"). An unsend in a chat with Hide Media or a hidden message removes its row without rebuilding it from the previous message, also when the change lands during the unsend | A picture, a caption, a count |
@@ -751,7 +753,8 @@ hidden behave exactly as before.
 
 Signposts: `messages.hidden.hide`, `messages.hidden.unhide`, `messages.hidden.show`,
 `messages.hidden.showAll`, `messages.hidden.cover`, `messages.hidden.media` (events),
-`messages.hidden.ask` (interval).
+`messages.hidden.ask`, `messages.hidden.revealMove`, `messages.hidden.coverMove` (intervals: the
+ask; a cover opening or closing, from the layout to rest).
 
 ### Messages: mentions (2026-12-09, group-mentions lane)
 

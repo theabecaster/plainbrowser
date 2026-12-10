@@ -305,6 +305,9 @@ struct PassportHomeView: View {
                     }
                     .accessibilityIdentifier("passportSignOut")
                     .disabled(leavesDisabled)
+                    // Its question goes with it: a row taken off the screen (the list moved, the
+                    // window resized) never leaves `confirming` up with no dialog to answer.
+                    .onDisappear { if confirming == .signOut { confirming = nil } }
                     // Outside `.disabled`, so the question never takes the row's disabled state; on a
                     // wide screen it points at the row that asked (owner, 2026-12-09).
                     .confirmationDialog(home.signOutMessage(device: deviceName), isPresented: confirmationBinding(.signOut), titleVisibility: .visible) {
@@ -332,6 +335,7 @@ struct PassportHomeView: View {
                         .accessibilityLabel(Text("Delete Account"))
                         .accessibilityIdentifier("passportDelete")
                         .disabled(leavesDisabled)
+                        .onDisappear { if confirming == .delete { confirming = nil } }
                         .confirmationDialog(PassportHomeModel.deleteMessage, isPresented: confirmationBinding(.delete), titleVisibility: .visible) {
                             Button("Delete Account", role: .destructive) { Task { await home.deleteAccount() } }
                         }
@@ -361,6 +365,12 @@ struct PassportHomeView: View {
                 // The sheet's own arrival first.
                 try? await Task.sleep(for: .seconds(FixedChoices.passportStartFreshAskDelay))
                 guard !Task.isCancelled else { return }
+                // Sign Out's or Delete Account's question is up: never scrolled away from under
+                // it; the ask from outside is dropped, as it is when it finds that question up.
+                if confirming != nil {
+                    home.showStartFreshIfWanted(othersAsk: true)
+                    return
+                }
                 // Asked from outside (the Messages list): from Start Fresh's button. When the list
                 // was moved off it, it scrolls there and the question waits for the button
                 // (`startFreshPending`, asked from its `onAppear`): never asked with no anchor to

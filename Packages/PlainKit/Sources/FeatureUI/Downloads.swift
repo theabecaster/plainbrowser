@@ -105,6 +105,9 @@ public struct DownloadsView<Source: DownloadListSource>: View {
                             } message: {
                                 Text("The file is removed from Files.")
                             }
+                            // A row taken off the screen takes its question with it: never one
+                            // that comes back on its own when the row shows again.
+                            .onDisappear { if pendingDelete?.id == item.id { pendingDelete = nil } }
                     }
                     .paperRows()
                 }

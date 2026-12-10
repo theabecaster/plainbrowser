@@ -109,7 +109,8 @@ final class CommentMentionTapTests: XCTestCase {
         XCTAssertTrue(words.exists, "the routed comment: the one the card names")
         let list = app.scrollViews["siteComments.list"].firstMatch
         let field = app.descendants(matching: .any)["siteComments.field"].firstMatch
-        // Each named, with what does carry the identifier, so a failure says which and why.
+        // Each named, with what does carry the identifier, so a failure says which and why (an
+        // identifier around them once stood in for both).
         func carriers(_ id: String) -> String {
             app.descendants(matching: .any).matching(identifier: id).allElementsBoundByIndex
                 .map { "\($0.elementType.rawValue)@\($0.frame)" }.joined(separator: ", ")
@@ -130,14 +131,20 @@ final class CommentMentionTapTests: XCTestCase {
     /// The open, frame by frame, for the design review (`scripts/matrix.sh --rows 17,17-motion
     /// -only-testing:PlainUITests/CommentMentionTapTests/testCaptureTheOpenedAtStrip`): the sheet
     /// arriving at the routed comment, its tint coming in, held for the real second, and fading.
-    /// A root comment (`loaded`), then a reply under its parent (`shared-reply`). Capture only.
+    /// A root comment (`loaded`), then a reply under its parent (`shared-reply`), each from a
+    /// warm tap. Capture only.
     func testCaptureTheOpenedAtStrip() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         for thread in ["loaded", "shared-reply"] {
-            let app = launch(thread: thread, tintHold: "1")
-            XCTAssertTrue(sheet(app).waitFor(timeout: 60), "the thread opens over the new tab")
-            // As fast as the screen can be read: about 2 s of frames.
-            for frame in 0..<14 { attachMainScreen("opened-at-\(thread)-\(String(format: "%02d", frame))") }
+            // A warm tap on a page: the frames start the moment the row is tapped, with no query
+            // in between (a query can take seconds on a slow runner, past the whole hold).
+            let app = launch(thread: thread, later: true, tintHold: "1")
+            app.go(to: server.address("/a"), heading: "Page A")
+            tapRow()
+            // As fast as the screen can be read (about 0.3 s a frame): the sheet arriving, the
+            // tint in, held for its second, and gone.
+            for frame in 0..<24 { attachMainScreen("opened-at-\(thread)-\(String(format: "%02d", frame))") }
+            XCTAssertTrue(sheet(app).waitFor(timeout: 30), "the thread opened")
             app.terminate()
         }
     }

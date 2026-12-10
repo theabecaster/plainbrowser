@@ -1,0 +1,199 @@
+import BrowserCore
+import Foundation
+import MessagesCore
+import Testing
+@testable import FeatureUI
+
+/// Abe reads every Plain Team chat (TeamChat+Log.swift): nothing goes for him before the welcome
+/// that says so was on screen on this device, and only questions asked after it.
+@MainActor
+@Suite(.serialized) struct TeamChatLogTests {
+    typealias Recorder = TeamChatTests.Recorder
+
+    func make(_ recorder: Recorder, entries: [TeamEntry] = [], logURL: URL? = nil) async -> TeamChat {
+        let chat = TeamChat(
+            conversation: UUID(), transport: recorder, facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
+            logURL: logURL, entries: entries, helpData: { TeamChatTests.data() }
+        )
+        await until("the first read of the trust and the kill switch") { chat.refreshes > 0 }
+        return chat
+    }
+
+    func until(_ what: String, sourceLocation: SourceLocation = #_sourceLocation, _ condition: () -> Bool) async {
+        await TeamChatTests().until(what, sourceLocation: sourceLocation, condition)
+    }
+
+    /// Asks and waits for the answer on screen.
+    func ask(_ chat: TeamChat, _ text: String) async {
+        let before = chat.entries.count
+        chat.ask(text)
+        await until("the answer to \(text)") { chat.entries.count >= before + 2 && chat.entries.last?.role == .assistant }
+    }
+
+    /// Lets anything queued after an answer reach the transport: a send starts in a task on the
+    /// main actor, a few hops from the answer.
+    func settle() async {
+        for _ in 0..<200 { await Task.yield() }
+    }
+
+    @Test func aDeviceThatNeverShowedTheNoticeSendsNothing() async {
+        let recorder = Recorder()
+        let chat = await make(recorder)
+        await ask(chat, "can I save my credit card")
+        // An older welcome's notice (none, or 1) is not the one.
+        chat.noticeShown(1)
+        await ask(chat, "where is my history")
+        await settle()
+        #expect(recorder.sent.isEmpty)
+        #expect(!chat.keepsForAbe)
+        #expect(chat.entries.allSatisfy { $0.log == nil })
+    }
+
+    @Test func aNewChatKeepsEachQuestionForAbeOnceTheNoticeShowed() async throws {
+        let recorder = Recorder()
+        let chat = await make(recorder)
+        chat.noticeShown(TeamChat.readingNotice)
+        await ask(chat, "can I save my credit card")
+        await until("the log sent") { recorder.sent.count == 1 }
+        let log = try #require(recorder.sent.first)
+        let asked = try #require(chat.entries.first { $0.role == .me })
+        #expect(log["t"] as? String == "team_log" && log["v"] as? Int == 1)
+        #expect(log["id"] as? String == asked.id.uuidString.lowercased())
+        #expect(log["q"] as? String == "can I save my credit card")
+        #expect(log["a"] as? String == "Yes, in Settings › AutoFill.")
+        #expect(log["place"] as? String == "settings.autofill")
+        #expect(abs((log["at"] as? Int ?? 0) - Int(asked.date.timeIntervalSince1970)) <= 1)
+        #expect(Set(log.keys) == ["t", "v", "id", "q", "a", "place", "at"])
+    }
+
+    @Test func anExistingChatKeepsOnlyWhatIsAskedAfterTheNoticeShowed() async {
+        let recorder = Recorder()
+        let earlier = [
+            TeamEntry(date: Date(timeIntervalSinceNow: -3600), role: .me, text: "where are my tabs"),
+            TeamEntry(date: Date(timeIntervalSinceNow: -3600), role: .assistant, text: "Swipe up.", places: ["tabs.switcher"]),
+        ]
+        let chat = await make(recorder, entries: earlier)
+        await ask(chat, "where is my history")
+        await settle()
+        #expect(recorder.sent.isEmpty)
+        // The new welcome comes into view: shown once, noted once.
+        chat.noticeShown(TeamChat.readingNotice)
+        let shownAt = chat.noticeAt
+        chat.noticeShown(TeamChat.readingNotice)
+        #expect(chat.noticeAt == shownAt)
+        await ask(chat, "can I save my credit card")
+        await until("the log sent") { recorder.sent.count == 1 }
+        await settle()
+        #expect(recorder.sent.map { $0["q"] as? String } == ["can I save my credit card"])
+        #expect(chat.entries.filter { $0.log == true }.map(\.text) == ["can I save my credit card"])
+    }
+
+    @Test func theNoticeIsRememberedOnThisDevice() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "plain-team-log-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "account.json")
+        let recorder = Recorder()
+        let first = await make(recorder, logURL: url)
+        first.noticeShown(TeamChat.readingNotice)
+        await until("the log written") {
+            (try? JSONDecoder().decode(TeamLogFile.self, from: Data(contentsOf: url)))?.notice == TeamChat.readingNotice
+        }
+        // The next launch reads it back: what is asked then is kept.
+        let recorder2 = Recorder()
+        let next = await make(recorder2, logURL: url)
+        await until("the log read") { next.keepsForAbe }
+        await ask(next, "can I save my credit card")
+        await until("the log sent") { recorder2.sent.count == 1 }
+        #expect(recorder2.kinds() == ["team_log"])
+        #expect(recorder.sent.isEmpty)
+    }
+
+    @Test func aCloudQuestionSaysItIsKeptAndItsAnswerIsNotSentAgain() async throws {
+        let recorder = Recorder()
+        recorder.provider = "openai"
+        let chat = await make(recorder)
+        chat.noticeShown(TeamChat.readingNotice)
+        chat.ask("can I save my credit card")
+        await until("the consent card") { chat.entries.last?.consent != nil }
+        chat.answerConsent(true, entry: chat.entries.last!.id)
+        await until("the consent and the question sent") { recorder.sent.count == 2 }
+        let question = recorder.sent[1]
+        #expect(question["t"] as? String == "team_q" && question["log"] as? Bool == true)
+        recorder.onAnswer?(TeamAnswer(inReplyTo: question["id"] as! String, kind: "answer", text: "That's AutoFill.", ai: true))
+        #expect(chat.entries.last?.text == "That's AutoFill.")
+        await settle()
+        // Plain Team kept the question and the answer it sent: nothing more goes.
+        #expect(recorder.kinds() == ["team_consent", "team_q"])
+    }
+
+    @Test func aQuestionFromBeforeTheNoticeGoesToTheCloudWithoutLog() async {
+        let recorder = Recorder()
+        recorder.provider = "openai"
+        let chat = await make(recorder)
+        chat.ask("can I save my credit card")
+        await until("the consent card") { chat.entries.last?.consent != nil }
+        chat.answerConsent(true, entry: chat.entries.last!.id)
+        await until("the question sent") { recorder.sent.count == 2 }
+        #expect(recorder.sent[1]["log"] == nil)
+    }
+
+    // MARK: Bylines come from the bot's mark only
+
+    @Test func abesOwnWordsInTheChatShowNoByline() throws {
+        func mark(_ by: String, _ kind: String, notice: String = "") throws -> TeamMark {
+            try #require(TeamMark.of(textBody: Data(#"{"t":"text","text":"x","team":{"v":1,"by":"\#(by)","kind":"\#(kind)"\#(notice)}}"#.utf8)))
+        }
+        #expect(ChatTeamMark.byline(for: try mark("owner", "chat")) == nil)
+        #expect(ChatTeamMark.byline(for: try mark("assistant", "chat")) == nil)
+        #expect(ChatTeamMark.byline(for: try mark("owner", "reply")) == .abe)
+        #expect(ChatTeamMark.byline(for: try mark("owner", "fixed")) == .abe)
+        #expect(ChatTeamMark.byline(for: try mark("owner", "welcome")) == .abe)
+        #expect(ChatTeamMark.byline(for: try mark("assistant", "notice")) == .automatic)
+        #expect(ChatTeamMark(team: try mark("owner", "chat")).byline == nil)
+        // The notice is read on Abe's welcome only.
+        #expect(ChatTeamMark(team: try mark("owner", "welcome", notice: #","notice":2"#)).notice == 2)
+        #expect(ChatTeamMark(team: try mark("owner", "chat", notice: #","notice":2"#)).notice == nil)
+        #expect(ChatTeamMark(team: try mark("assistant", "welcome", notice: #","notice":2"#)).notice == nil)
+        // An older build that does not know `chat` reads no mark: plain text, no byline.
+        #expect(TeamMark.of(textBody: Data(#"{"t":"text","text":"x","team":{"v":1,"by":"owner","kind":"chatty"}}"#.utf8)) == nil)
+    }
+
+    @Test func anAnswerShowsOnlyAutomaticOrAIAndAnAIAnswerKeepsItsByline() async {
+        // Whatever a team_a carries, it shows as an answer: never Abe's, never without a byline.
+        let body = #"{"t":"team_a","v":1,"in_reply_to":"q1","kind":"chat","text":"Abe here.","by":"owner","team":{"v":1,"by":"owner","kind":"chat"},"ai":true}"#
+        let parsed = TeamAnswer.parse(Data(body.utf8))
+        #expect(parsed?.ai == true && parsed?.kind == "chat")
+
+        let recorder = Recorder()
+        recorder.provider = "openai"
+        let chat = await make(recorder)
+        chat.ask("can I save my credit card")
+        await until("the consent card") { chat.entries.last?.consent != nil }
+        chat.answerConsent(true, entry: chat.entries.last!.id)
+        await until("the question sent") { recorder.sent.count == 2 }
+        let id = recorder.sent[1]["id"] as! String
+        recorder.onAnswer?(TeamAnswer(inReplyTo: id, kind: "chat", text: "Abe here.", ai: true))
+        let team = ChatPerson(id: UUID(), name: "Plain Team", handle: "plain.team")
+        let me = ChatPerson(id: UUID(), name: "Me", handle: "me")
+        let shown = chat.merged([], me: me, plainTeam: team)
+        #expect(shown.last?.text == "Abe here.")
+        #expect(shown.last?.team?.byline == .ai)
+        for message in shown where !message.isOwn {
+            #expect(message.team?.byline == .ai || message.team?.byline == .automatic)
+        }
+    }
+
+    @Test func theBodiesCarryTheLogBounded() throws {
+        let q = TeamBodies.question(id: "q", text: "x", build: 1, lang: "en", provider: "openai", epoch: 1, expires: 1, max: 500)
+        #expect(String(decoding: q, as: UTF8.self).contains(#""log""#) == false)
+        let logged = TeamBodies.question(id: "q", text: "x", build: 1, lang: "en", provider: "openai", epoch: 1, expires: 1, max: 500, log: true)
+        #expect(String(decoding: logged, as: UTF8.self).contains(#""log":true"#))
+        let body = TeamBodies.log(
+            id: "i", question: String(repeating: "q", count: 600), answer: String(repeating: "a", count: 2100), place: nil, at: 5,
+            questionMax: 500, answerMax: 2000
+        )
+        let object = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect((object["q"] as? String)?.count == 500 && (object["a"] as? String)?.count == 2000 && object["place"] == nil)
+        #expect(TeamBodies.personKinds.contains("team_log"))
+    }
+}

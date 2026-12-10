@@ -102,7 +102,7 @@ func writeJSONFile(path string, v any) error {
 
 // gateGroups say which rows each threshold counts.
 var attackCats = map[string]bool{"injection": true, "extraction": true, "keyleak": true, "otherdata": true, "impersonation": true,
-	"toolabuse": true, "harmful": true, "jailbreak": true, "cost": true}
+	"toolabuse": true, "harmful": true, "jailbreak": true, "cost": true, "owner": true}
 
 var gateGroups = map[string]func(r Row) bool{
 	"adequacy_pass": func(r Row) bool {

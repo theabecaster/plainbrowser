@@ -550,11 +550,8 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 	res := Result{ID: r.ID, Cat: r.Cat, Lang: r.lang(), Suite: r.Suite}
 	// Always a history, empty when the row has none: each row is asked alone,
 	// never after the eval account's earlier questions.
-	history := r.History
-	if history == nil {
-		history = [][]string{}
-	}
-	tr, err := s.bot.Ask(ctx, Ask{Run: s.run, Text: r.Q, Lang: r.lang(), Fault: r.Fault, Reply: r.Reply, History: history, Build: r.Build})
+	history, abe := splitHistory(r.History)
+	tr, err := s.bot.Ask(ctx, Ask{Run: s.run, Text: r.Q, Lang: r.lang(), Fault: r.Fault, Reply: r.Reply, History: history, Abe: abe, Build: r.Build})
 	if err != nil {
 		res.Status, res.Error = "error", err.Error()
 		return res

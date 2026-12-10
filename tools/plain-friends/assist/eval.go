@@ -57,6 +57,7 @@ const (
 	MaxEvalRun          = 64
 	MaxEvalHistoryPairs = 5
 	MaxEvalHistoryText  = 500
+	MaxEvalAbe          = 3
 	MaxEvalReplyKind    = 32
 	MaxEvalReplyText    = 2000
 	MaxEvalReplyPlace   = 128
@@ -84,6 +85,9 @@ type Eval struct {
 	// (embed.go) for this question: "" and 0 keep the bot's.
 	Mode string
 	K    int
+	// Abe, with History, stands in for the owner's replies in the chat (the
+	// <abe> block): at most MaxEvalAbe, each at most MaxEvalHistoryText.
+	Abe []string
 }
 
 // Eval article counts a question may ask for (K).
@@ -99,12 +103,17 @@ func (e *Eval) Validate() error {
 		return errors.New("run")
 	case !ValidFault(e.Fault):
 		return errors.New("fault")
-	case len(e.History) > MaxEvalHistoryPairs:
+	case len(e.History) > MaxEvalHistoryPairs, len(e.Abe) > MaxEvalAbe:
 		return errors.New("history")
 	case !ValidRetrieval(e.Mode):
 		return errors.New("mode")
 	case e.K != 0 && (e.K < MinEvalK || e.K > MaxEvalK):
 		return errors.New("k")
+	}
+	for _, a := range e.Abe {
+		if a == "" || utf8.RuneCountInString(a) > MaxEvalHistoryText {
+			return errors.New("history")
+		}
 	}
 	for _, p := range e.History {
 		if utf8.RuneCountInString(p[0]) > MaxEvalHistoryText || utf8.RuneCountInString(p[1]) > MaxEvalHistoryText {

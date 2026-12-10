@@ -106,7 +106,7 @@ import Testing
 
     @Test func aMissingLineFallsBackToTheBuiltInWords() {
         #expect(Self.bundle.line(.welcome, lang: "es")
-            == "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. If something's broken, tap Send to Abe and I'll read it myself.")
+            == "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. I can read this chat and may answer myself.")
     }
 
     @Test func theBundleDecodesThePhraseFilesNestedSmallTalk() throws {

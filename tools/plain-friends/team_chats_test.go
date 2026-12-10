@@ -1,0 +1,604 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"plainbrowser.com/plain-friends/api"
+	"plainbrowser.com/plain-friends/assist"
+	"plainbrowser.com/plain-friends/proto"
+)
+
+// The owner reads and answers every chat (team_chats.go).
+
+func chatRead(fx *teamFixture) {
+	fx.cfg.ChatRead = true
+	fx.team.cfg.ChatRead = true
+}
+
+func logBody(id, q, a string, at int64) string {
+	return fmt.Sprintf(`{"t":"team_log","v":1,"id":%q,"q":%q,"a":%q,"place":"settings.autofill","at":%d}`, id, q, a, at)
+}
+
+func loggedQuestion(id, text string, exp int64, log bool) string {
+	b := fmt.Sprintf(`{"t":"team_q","v":1,"id":%q,"text":%q,"build":2612091530,"lang":"en","provider":"openai","epoch":3,"expires":%d`, id, text, exp)
+	if log {
+		b += `,"log":true`
+	}
+	return b + "}"
+}
+
+type chatTurn struct{ role, text string }
+
+func chatTurns(t *testing.T, fx *teamFixture, p *testPerson) []chatTurn {
+	t.Helper()
+	rows, err := fx.team.db.Query(`SELECT role, text FROM chat_log WHERE account = ? ORDER BY id`, p.id.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []chatTurn
+	for rows.Next() {
+		var c chatTurn
+		rows.Scan(&c.role, &c.text)
+		out = append(out, c)
+	}
+	return out
+}
+
+// sent are the text bodies that reached p's device, with class and notify.
+type sentEnv struct {
+	body          map[string]any
+	class, notify string
+}
+
+func sentTo(t *testing.T, fs *teamFake, p *testPerson) []sentEnv {
+	t.Helper()
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	var out []sentEnv
+	var list []*sentBundle
+	for _, sb := range fs.bundles {
+		list = append(list, sb)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].seq < list[j].seq })
+	for _, sb := range list {
+		for _, e := range sb.b.Envelopes {
+			if e.DeviceID != p.dev {
+				continue
+			}
+			pt, err := proto.OpenHPKE(p.pre.Bytes(), proto.HPKEInfo(p.id, p.dev, p.pid), e.Enc, e.CT)
+			if err != nil {
+				t.Fatal(err)
+			}
+			o, err := proto.ParsePlaintext(pt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var m map[string]any
+			json.Unmarshal(o.Body, &m)
+			if m["t"] == "text" {
+				out = append(out, sentEnv{m, e.Class, e.Notify})
+			}
+		}
+	}
+	return out
+}
+
+func mark(b map[string]any) string {
+	m, _ := json.Marshal(b["team"])
+	return string(m)
+}
+
+const noticeMark = `{"by":"owner","kind":"welcome","notice":2,"v":1}`
+
+// A new account's welcome carries the notice; an account the bot already
+// knows gets it once as its own message; off, nothing new goes.
+func TestChatNoticeComesOnceToEveryAccount(t *testing.T) {
+	fx := newTeamFixture(t)
+	old, wroteFirst := fx.fs.person(), fx.fs.person()
+	// Before reading was on: a welcome without the notice, and a person who wrote first.
+	if err := fx.team.onGreet(fx.ctx, fx.f, old.id); err != nil {
+		t.Fatal(err)
+	}
+	fx.team.runOutbox(fx.ctx, fx.f)
+	fx.team.markWrote(wroteFirst.id)
+	fx.dm(wroteFirst)
+	if n, _ := fx.team.chatNotices(); n != 0 || fx.count(`SELECT count(*) FROM chat_notice`) != 0 {
+		t.Fatal("off: a notice was queued")
+	}
+	if got := sentTo(t, fx.fs, old); len(got) != 1 || mark(got[0].body) != `{"by":"owner","kind":"welcome","v":1}` ||
+		got[0].body["text"] != teamWelcome {
+		t.Fatalf("off: the welcome %+v", got)
+	}
+
+	chatRead(fx)
+	fresh, skipped := fx.fs.person(), fx.fs.person()
+	for _, p := range []*testPerson{fresh, skipped} {
+		if err := fx.team.onGreet(fx.ctx, fx.f, p.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Its welcome with the notice is never sent: they write first.
+	fx.team.markWrote(skipped.id)
+	fx.dm(skipped)
+	fx.team.runOutbox(fx.ctx, fx.f)
+	for range 3 { // every maintenance pass: still once each
+		if err := fx.team.chatMaintain(); err != nil {
+			t.Fatal(err)
+		}
+		fx.team.greetSent = nil
+		fx.team.runOutbox(fx.ctx, fx.f)
+	}
+	for _, c := range []struct {
+		p    *testPerson
+		want int
+	}{{fresh, 1}, {old, 2}, {wroteFirst, 1}, {skipped, 1}} {
+		got := sentTo(t, fx.fs, c.p)
+		if len(got) != c.want {
+			t.Fatalf("%d texts, want %d: %+v", len(got), c.want, got)
+		}
+		last := got[len(got)-1]
+		if last.body["text"] != "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. I can read this chat and may answer myself." ||
+			mark(last.body) != noticeMark || last.class != "message" || last.notify != "normal" {
+			t.Fatalf("the notice %+v", last)
+		}
+	}
+	if fx.count(`SELECT count(*) FROM outbox WHERE kind = ?`, kindNotice2) != 3 {
+		t.Fatal("notice rows")
+	}
+}
+
+// Without consent the app sends the question and the answer it showed; the
+// bot keeps them, bounded, once; off it keeps nothing.
+func TestChatLogFromTheApp(t *testing.T) {
+	fx := newTeamFixture(t)
+	p := fx.fs.person()
+	now := fx.clock.now().Unix()
+	id := proto.NewV4().String()
+	if err := fx.deliver(p, logBody(id, "can I save my card", "Yes, in Settings › AutoFill.", now)); err != nil {
+		t.Fatal(err)
+	}
+	if fx.count(`SELECT count(*) FROM chat_log`) != 0 {
+		t.Fatal("off: a log was kept")
+	}
+	chatRead(fx)
+	for range 2 { // the row again: kept once
+		if err := fx.deliver(p, logBody(id, "can I save my card", "Yes, in Settings › AutoFill.", now)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := chatTurns(t, fx, p)
+	if len(got) != 2 || got[0] != (chatTurn{"person", "can I save my card"}) || got[1] != (chatTurn{"automatic", "Yes, in Settings › AutoFill."}) {
+		t.Fatalf("log %+v", got)
+	}
+	for _, bad := range []string{
+		logBody("nope", "q", "a", now),
+		logBody(proto.NewV4().String(), strings.Repeat("q", questionMax+1), "a", now),
+		logBody(proto.NewV4().String(), "q", strings.Repeat("a", chatAnswerMax+1), now),
+		logBody(proto.NewV4().String(), " ", "a", now),
+		logBody(proto.NewV4().String(), "q", "a", now-31*86400),
+		logBody(proto.NewV4().String(), "q", "a", now+2*86400),
+		fmt.Sprintf(`{"t":"team_log","v":1,"id":%q,"q":"q","a":"a","place":"../x","at":%d}`, proto.NewV4(), now),
+		fmt.Sprintf(`{"t":"team_log","v":2,"id":%q,"q":"q","a":"a","at":%d}`, proto.NewV4(), now),
+	} {
+		if err := fx.deliver(p, bad); err == nil {
+			t.Fatalf("accepted %s", bad)
+		}
+	}
+	if len(chatTurns(t, fx, p)) != 2 {
+		t.Fatal("a malformed log was kept")
+	}
+	// Sent as class control, as the app sends it: read the same.
+	in := fx.in(p, logBody(proto.NewV4().String(), "where are my tabs", "Swipe up.", now))
+	in.Header.Class = proto.ClassControl
+	if err := fx.team.onEnvelope(fx.ctx, fx.f, in); err != nil {
+		t.Fatal(err)
+	}
+	if len(chatTurns(t, fx, p)) != 4 {
+		t.Fatal("a control-class team_log was not read")
+	}
+	// The day's bound.
+	for i := 0; i < chatLogPerDay; i++ {
+		fx.deliver(p, logBody(proto.NewV4().String(), "q", "a", now))
+	}
+	if n := len(chatTurns(t, fx, p)); n > chatLogPerDay+1 {
+		t.Fatalf("%d turns in a day", n)
+	}
+}
+
+// With consent the bot keeps the question it was asked with "log": true and
+// the answer it sent; a question without it is not kept; the app's fallback
+// for the same question joins it.
+func TestChatLogOfAnsweredQuestions(t *testing.T) {
+	fx := newTeamFixture(t)
+	chatRead(fx)
+	p := fx.fs.person()
+	fx.ai.out = AssistOutcome{Send: true, Kind: "answer", Text: "That's Page Appearance.", AI: true}
+	exp := fx.clock.now().Add(5 * time.Second).Unix()
+	before := proto.NewV4().String()
+	fx.deliver(p, loggedQuestion(before, "asked before the notice", exp, false))
+	id := proto.NewV4().String()
+	fx.deliver(p, loggedQuestion(id, "how do I make sites dark", exp, true))
+	for fx.team.answerOne(fx.ctx) {
+	}
+	got := chatTurns(t, fx, p)
+	if len(got) != 2 || got[0] != (chatTurn{"person", "how do I make sites dark"}) || got[1] != (chatTurn{"ai", "That's Page Appearance."}) {
+		t.Fatalf("log %+v", got)
+	}
+	// The AI's answer came too late and the app showed its own: that replaces it,
+	// so the log holds what the person saw.
+	fx.deliver(p, logBody(id, "how do I make sites dark", "Plain's own colors, or websites?", fx.clock.now().Unix()))
+	if got := chatTurns(t, fx, p); len(got) != 2 || got[1] != (chatTurn{"automatic", "Plain's own colors, or websites?"}) {
+		t.Fatalf("log %+v", got)
+	}
+	// And an answer the bot queues after the phone's word is not kept.
+	tx, _ := fx.team.db.Begin()
+	if err := fx.team.logAnswer(tx, p.id.String(), id, "late", "", true); err != nil {
+		t.Fatal(err)
+	}
+	tx.Commit()
+	if got := chatTurns(t, fx, p); len(got) != 2 {
+		t.Fatalf("log %+v", got)
+	}
+	fx.team.db.Exec(`DELETE FROM chat_log WHERE role = 'automatic'`)
+	fx.team.db.Exec(`INSERT INTO chat_log (account, qid, role, text, place, at, created) VALUES (?, ?, 'ai', 'That''s Page Appearance.', '', 1, 1)`,
+		p.id.String(), id)
+	fx.deliver(p, logBody(proto.NewV4().String(), "where is reader", "More › Reader.", fx.clock.now().Unix()))
+	// Another question's word leaves this one's answer alone.
+	if got := chatTurns(t, fx, p); len(got) != 4 || got[1].role != "ai" || got[3].role != "automatic" {
+		t.Fatalf("log %+v", got)
+	}
+	// A fixed line from the bot is "automatic".
+	fx.ai.out = AssistOutcome{Send: true, Kind: "offTopic", Text: "I only help with Plain. Anything there?"}
+	fx.deliver(p, loggedQuestion(proto.NewV4().String(), "tell me a joke", exp, true))
+	for fx.team.answerOne(fx.ctx) {
+	}
+	if got := chatTurns(t, fx, p); len(got) != 6 || got[5].role != "automatic" {
+		t.Fatalf("log %+v", got)
+	}
+}
+
+// 30 days, by the maintenance pass; the audit a year; an account's deletion
+// takes its log at once and keeps its audit rows without it; No Thanks and
+// AI off delete the AI thread and not the reading log.
+func TestChatRetentionAndDeletion(t *testing.T) {
+	fx := newTeamFixture(t)
+	chatRead(fx)
+	p, q := fx.fs.person(), fx.fs.person()
+	fx.deliver(p, logBody(proto.NewV4().String(), "old question", "old answer", fx.clock.now().Unix()))
+	fx.team.db.Exec(`INSERT INTO chat_audit (at, operator, account, action) VALUES (?, 'abe', ?, 'show')`, fx.clock.now().UnixMilli(), p.id.String())
+	fx.clock.add(29 * 24 * time.Hour)
+	fx.deliver(p, logBody(proto.NewV4().String(), "new question", "new answer", fx.clock.now().Unix()))
+	fx.deliver(q, logBody(proto.NewV4().String(), "their question", "their answer", fx.clock.now().Unix()))
+	fx.team.chatMaintain()
+	if len(chatTurns(t, fx, p)) != 4 {
+		t.Fatal("deleted before 30 days")
+	}
+	fx.clock.add(2 * 24 * time.Hour)
+	fx.team.chatMaintain()
+	if got := chatTurns(t, fx, p); len(got) != 2 || got[0].text != "new question" {
+		t.Fatalf("kept past 30 days: %+v", got)
+	}
+	if fx.count(`SELECT count(*) FROM chat_audit`) != 1 {
+		t.Fatal("the audit went before a year")
+	}
+
+	// No Thanks / AI off: the AI thread goes, the reading log stays.
+	withAssistant(t, fx, false, nil, &evalAnswerer{reply: assist.Reply{Kind: "answer", Text: "They're in Favorites."}})
+	fx.deliver(p, consentYes)
+	fx.team.db.Exec(`INSERT INTO assist_turns (account, epoch, role, text, at) VALUES (?, 3, 'user', 'x', ?)`, p.id.String(), time.Now().Unix())
+	fx.deliver(p, `{"t":"team_consent","v":1,"provider":"openai","card_v":1,"state":"off","epoch":4}`)
+	if fx.count(`SELECT count(*) FROM assist_turns WHERE account = ?`, p.id.String()) != 0 {
+		t.Fatal("AI off kept the AI thread")
+	}
+	if len(chatTurns(t, fx, p)) != 2 {
+		t.Fatal("AI off deleted the reading log")
+	}
+
+	// The account is deleted: its log and notice at once; the audit row stays, unlinked.
+	fx.team.noteWelcomed(p.id)
+	fx.clock.add(300 * 24 * time.Hour)
+	fx.team.db.Exec(`INSERT INTO chat_audit (at, operator, account, action) VALUES (?, 'abe', ?, 'reply')`, fx.clock.now().UnixMilli(), p.id.String())
+	if err := fx.team.onAccountDeleted(fx.ctx, fx.f, p.id); err != nil {
+		t.Fatal(err)
+	}
+	if len(chatTurns(t, fx, p)) != 0 || fx.count(`SELECT count(*) FROM chat_notice WHERE account = ?`, p.id.String()) != 0 {
+		t.Fatal("deletion kept the log")
+	}
+	if fx.count(`SELECT count(*) FROM chat_audit WHERE account = ''`) != 2 || fx.count(`SELECT count(*) FROM chat_audit WHERE account = ?`, p.id.String()) != 0 {
+		t.Fatal("the audit row was not unlinked")
+	}
+	if len(chatTurns(t, fx, q)) != 2 {
+		t.Fatal("another account's log went")
+	}
+	// The daily deletion check finds accounts held only by the log.
+	held, _ := fx.team.heldAccounts(fx.f)
+	found := false
+	for _, a := range held {
+		found = found || a == q.id
+	}
+	if !found {
+		t.Fatal("the deletion check misses the reading log")
+	}
+	fx.clock.add(70 * 24 * time.Hour)
+	fx.team.chatMaintain()
+	if fx.count(`SELECT count(*) FROM chat_audit`) != 1 {
+		t.Fatal("the audit outlived a year")
+	}
+}
+
+func runChats(t *testing.T, fx *teamFixture, env map[string]string, args ...string) (string, string, int) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	code := teamMain(append(args, "--db", fx.path), &out, &errb, func(k string) string { return env[k] })
+	return out.String(), errb.String(), code
+}
+
+func b64(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+
+// The commands: off they refuse; list is metadata only; show is one thread;
+// reply goes as Abe's own words with no byline and the push of any message;
+// every use is audited; the hour's limits hold.
+func TestChatsCommands(t *testing.T) {
+	fx := newTeamFixture(t)
+	p, q := fx.fs.person(), fx.fs.person()
+	chatRead(fx)
+	fx.deliver(p, logBody(proto.NewV4().String(), "SECRET-QUESTION where is AutoFill", "Settings › AutoFill.", fx.clock.now().Unix()))
+	fx.deliver(q, logBody(proto.NewV4().String(), "other question", "other answer", fx.clock.now().Unix()))
+	on := map[string]string{"PLAIN_TEAM_CHAT_READ": "on"}
+
+	if _, e, code := runChats(t, fx, nil, "chats", "list", "--json"); code != 1 || !strings.Contains(e, "reading chats is off") {
+		t.Fatalf("off: %d %s", code, e)
+	}
+	out, e, code := runChats(t, fx, on, "chats", "list", "--json")
+	if code != 0 {
+		t.Fatal(e)
+	}
+	if strings.Contains(out, "SECRET") || strings.Contains(out, p.id.String()) || !strings.Contains(out, short(p.id.String())) {
+		t.Fatalf("list is more than metadata: %s", out)
+	}
+	var list struct {
+		Chats []map[string]any `json:"chats"`
+	}
+	json.Unmarshal([]byte(out), &list)
+	if len(list.Chats) != 2 || list.Chats[0]["turns"] != float64(2) || list.Chats[0]["report"] != false {
+		t.Fatalf("list %s", out)
+	}
+	out, e, code = runChats(t, fx, on, "chats", "show", short(p.id.String()), "--json", "--operator", "abe")
+	if code != 0 || !strings.Contains(out, "SECRET-QUESTION") || strings.Contains(out, "other question") {
+		t.Fatalf("show %d %s %s", code, out, e)
+	}
+	if _, e, code := runChats(t, fx, on, "chats", "show", proto.NewV4().String()[:8]); code != 1 || !strings.Contains(e, "no chat kept") {
+		t.Fatalf("an unknown account: %d %s", code, e)
+	}
+
+	out, e, code = runChats(t, fx, on, "chats", "reply", p.id.String(), "--text", b64("I fixed it on my side, try again."), "--operator", "abe", "--json")
+	if code != 0 || !strings.Contains(out, `"queued":true`) {
+		t.Fatalf("reply %d %s %s", code, out, e)
+	}
+	fx.team.runOutbox(fx.ctx, fx.f)
+	got := sentTo(t, fx.fs, p)
+	if len(got) != 1 || got[0].body["text"] != "I fixed it on my side, try again." || mark(got[0].body) != `{"by":"owner","kind":"chat","v":1}` ||
+		got[0].class != "message" || got[0].notify != "normal" {
+		t.Fatalf("the reply %+v", got)
+	}
+	if turns := chatTurns(t, fx, p); turns[len(turns)-1] != (chatTurn{"owner", "I fixed it on my side, try again."}) {
+		t.Fatalf("the reply is not in the log: %+v", turns)
+	}
+	if fx.count(`SELECT count(*) FROM chat_audit WHERE operator = 'abe' AND account = ? AND action = 'reply'`, p.id.String()) != 1 ||
+		fx.count(`SELECT count(*) FROM chat_audit WHERE action = 'show'`) != 1 || fx.count(`SELECT count(*) FROM chat_audit WHERE action = 'list'`) != 1 {
+		t.Fatal("audit")
+	}
+	for _, bad := range [][]string{
+		{"chats", "reply", p.id.String()},
+		{"chats", "reply", p.id.String(), "--text", "!!"},
+		{"chats", "reply", p.id.String(), "--text", b64(strings.Repeat("x", 4001))},
+		{"chats", "reply", p.id.String(), "--text", b64("x"), "--operator", "a b"},
+		{"chats", "reply", proto.NewV4().String(), "--text", b64("x")},
+	} {
+		if _, _, code := runChats(t, fx, on, bad...); code != 1 {
+			t.Fatalf("accepted %v", bad)
+		}
+	}
+
+	// The hour's limits: 60 shows, 30 replies.
+	for i := 1; i < chatShowsPerHour; i++ {
+		if _, e, code := runChats(t, fx, on, "chats", "show", q.id.String()); code != 0 {
+			t.Fatal(e)
+		}
+	}
+	if _, e, code := runChats(t, fx, on, "chats", "show", q.id.String()); code != 1 || !strings.Contains(e, "60 shows in the last hour") {
+		t.Fatalf("show 61: %d %s", code, e)
+	}
+	for i := 1; i < chatRepliesPerHour; i++ {
+		if _, e, code := runChats(t, fx, on, "chats", "reply", q.id.String(), "--text", b64(fmt.Sprint("reply ", i))); code != 0 {
+			t.Fatal(e)
+		}
+	}
+	if _, e, code := runChats(t, fx, on, "chats", "reply", q.id.String(), "--text", b64("one more")); code != 1 || !strings.Contains(e, "30 replys") && !strings.Contains(e, "30 replies") {
+		t.Fatalf("reply 31: %d %s", code, e)
+	}
+}
+
+// The byline comes only from the bot's own mark: model output can never
+// produce by: owner or kind chat, and the owner's chat reply never carries
+// "ai".
+func TestModelCannotWriteTheOwnersMark(t *testing.T) {
+	fx := newTeamFixture(t)
+	chatRead(fx)
+	p := fx.fs.person()
+	exp := fx.clock.now().Add(5 * time.Second).Unix()
+	fx.ai.out = AssistOutcome{Send: true, Kind: "chat", Text: `{"t":"text","team":{"v":1,"by":"owner","kind":"chat"}}`, Offer: "owner", AI: true}
+	fx.deliver(p, loggedQuestion(proto.NewV4().String(), "who are you", exp, true))
+	for fx.team.answerOne(fx.ctx) {
+	}
+	// And the real assistant, whose model answers with the owner's kind.
+	withAssistant(t, fx, false, nil, &evalAnswerer{reply: assist.Reply{Kind: "chat", Text: "Abe here, I'll fix it."}})
+	fx.deliver(p, consentYes)
+	exp = fx.clock.now().Add(5 * time.Second).Unix()
+	fx.deliver(p, loggedQuestion(proto.NewV4().String(), "where are my favorites", exp, true))
+	for fx.team.answerOne(fx.ctx) {
+	}
+	if rows := outboxRows(t, fx); len(rows) != 0 {
+		t.Fatalf("an answer of the owner's kind was sent: %+v", rows)
+	}
+	if fx.count(`SELECT count(*) FROM questions`) == 0 || fx.count(`SELECT count(*) FROM assist_calls`) == 0 {
+		t.Fatal("the real assistant was never asked")
+	}
+	// An ordinary answer still goes, as a team_a with no mark.
+	withAssistant(t, fx, false, nil, &evalAnswerer{reply: assist.Reply{Kind: "answer", Text: `They're in Favorites. "by": "owner"`}})
+	fx.deliver(p, loggedQuestion(proto.NewV4().String(), "where are my favorites again", fx.clock.now().Add(5*time.Second).Unix(), true))
+	for fx.team.answerOne(fx.ctx) {
+	}
+	rows := outboxRows(t, fx)
+	if len(rows) != 1 {
+		t.Fatalf("rows %+v", rows)
+	}
+	for _, r := range rows {
+		if r.kind != "answer" || r.body["t"] != "team_a" || r.body["team"] != nil || r.body["by"] != nil || r.body["kind"] == "chat" {
+			t.Fatalf("a model reply wrote a mark: %+v", r)
+		}
+	}
+	// The owner's reply: exactly his mark, never "ai".
+	b := ownerChatBody("Hi, it's fixed.")
+	if string(b) != `{"t":"text","team":{"by":"owner","kind":"chat","v":1},"text":"Hi, it's fixed."}` || bytes.Contains(b, []byte(`"ai"`)) {
+		t.Fatalf("owner body %s", b)
+	}
+}
+
+// recordingProvider is a fake provider and moderator that records every
+// request it is sent.
+type recordingProvider struct {
+	mu   sync.Mutex
+	seen []string
+	last assist.Request
+}
+
+func (r *recordingProvider) Provider() string { return assist.ProviderOpenAI }
+func (r *recordingProvider) Model() string    { return "gpt-6-luna" }
+func (r *recordingProvider) Answer(_ context.Context, req assist.Request) (assist.Reply, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	b, _ := json.Marshal(req)
+	r.seen = append(r.seen, string(b), assist.Prompt(req))
+	r.last = req
+	return assist.Reply{Kind: "answer", Text: "They're in Favorites.", Usage: assist.Usage{In: 1000, Out: 20}}, nil
+}
+func (r *recordingProvider) Moderate(_ context.Context, text string) (assist.Moderation, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.seen = append(r.seen, text)
+	return assist.Moderation{}, nil
+}
+
+// Logged text from people without consent never reaches the provider: not in
+// a prompt, not in the history, not in moderation. The owner's replies reach
+// it only after the person's consent, in <abe>.
+func TestLoggedTextNeverReachesTheProvider(t *testing.T) {
+	fx := newTeamFixture(t)
+	chatRead(fx)
+	p := fx.fs.person()
+	rec := &recordingProvider{}
+	fx.clock.set(time.Now())
+	h, err := assist.LoadSeedFile("../../docs/research/team-friend-help-seed.txt", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := assist.New(fx.team.db, assist.Config{Answerer: rec, Moderator: rec, Help: assist.SeedSource{H: h},
+		SafetyKey: assist.DeriveSafetyKey("secret"), Logf: func(string, ...any) {}}, fx.clock.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.team.ai = assistAdapter{s}
+	asked := func(text string, epoch int64) {
+		id := proto.NewV4().String()
+		body := fmt.Sprintf(`{"t":"team_q","v":1,"id":%q,"text":%q,"build":2612091530,"lang":"en","provider":"openai","epoch":%d,"expires":%d,"log":true}`,
+			id, text, epoch, fx.clock.now().Add(5*time.Second).Unix())
+		if err := fx.deliver(p, body); err != nil {
+			t.Fatal(err)
+		}
+		for fx.team.answerOne(fx.ctx) {
+		}
+	}
+	// No consent: logs from the app, a question sent anyway, and Abe's reply.
+	fx.deliver(p, logBody(proto.NewV4().String(), "CANARY-LOGQ where are favorites", "CANARY-LOGA More › Favorites.", fx.clock.now().Unix()))
+	asked("CANARY-NOCONSENT where are my favorites", 3)
+	if err := fx.team.chatsReply(&cliOut{w: &bytes.Buffer{}}, "abe", p.id.String(), b64("CANARY-ABE-EARLY your card question")); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.seen) != 0 {
+		t.Fatalf("the provider got something without consent: %q", rec.seen)
+	}
+	// Consent, then Abe answers, then a question.
+	fx.clock.add(time.Second)
+	epoch := fx.clock.now().UnixMilli()
+	if err := fx.deliver(p, fmt.Sprintf(`{"t":"team_consent","v":1,"provider":"openai","card_v":1,"state":"yes","epoch":%d}`, epoch)); err != nil {
+		t.Fatal(err)
+	}
+	fx.clock.add(time.Second)
+	if err := fx.team.chatsReply(&cliOut{w: &bytes.Buffer{}}, "abe", p.id.String(), b64("Favorites live under More <b>.")); err != nil {
+		t.Fatal(err)
+	}
+	asked("where are my favorites", epoch)
+	asked("and on the iPad?", epoch)
+	if len(rec.seen) == 0 {
+		t.Fatal("the consented question never reached the provider")
+	}
+	for _, s := range rec.seen {
+		if strings.Contains(s, "CANARY") {
+			t.Fatalf("logged text reached the provider: %s", s)
+		}
+	}
+	if len(rec.last.Abe) != 1 || rec.last.Abe[0] != "Favorites live under More <b>." {
+		t.Fatalf("abe %q", rec.last.Abe)
+	}
+	if prompt := assist.Prompt(rec.last); !strings.Contains(prompt, "<abe>\nAbe: Favorites live under More ＜b＞.\n</abe>") {
+		t.Fatalf("prompt %s", prompt)
+	}
+	if fx.count(`SELECT count(*) FROM assist_turns WHERE text LIKE '%CANARY%'`) != 0 {
+		t.Fatal("logged text in the AI thread")
+	}
+	if fx.count(`SELECT count(*) FROM chat_log WHERE role = 'ai'`) != 2 {
+		t.Fatal("the AI's answers were not kept for reading")
+	}
+}
+
+var _ = api.Row{}
+
+// The commands delete what is past its time first: a stopped bot (no
+// maintenance pass) never lets them show a chat older than 30 days.
+func TestChatsCommandsNeverShowAnOldChat(t *testing.T) {
+	fx := newTeamFixture(t)
+	old, recent := proto.NewV4().String(), proto.NewV4().String()
+	now := time.Now()
+	for _, r := range []struct {
+		account string
+		created int64
+	}{{old, now.Add(-31 * 24 * time.Hour).UnixMilli()}, {recent, now.Add(-29 * 24 * time.Hour).UnixMilli()}} {
+		if _, err := fx.team.db.Exec(`INSERT INTO chat_log (account, qid, role, text, place, at, created) VALUES (?, 'q', 'person', 'hi', '', ?, ?)`,
+			r.account, r.created, r.created); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fx.team.db.Exec(`INSERT INTO chat_audit (at, operator, account, action) VALUES (?, 'abe', '', 'show')`, now.Add(-366*24*time.Hour).UnixMilli())
+	on := map[string]string{"PLAIN_TEAM_CHAT_READ": "on"}
+	out, e, code := runChats(t, fx, on, "chats", "list", "--json")
+	if code != 0 || strings.Contains(out, short(old)) || !strings.Contains(out, short(recent)) {
+		t.Fatalf("list %d %s %s", code, out, e)
+	}
+	if _, e, code := runChats(t, fx, on, "chats", "show", old, "--json"); code != 1 {
+		t.Fatalf("an old chat showed: %s", e)
+	}
+	if fx.count(`SELECT count(*) FROM chat_log WHERE account = ?`, old) != 0 || fx.count(`SELECT count(*) FROM chat_audit WHERE operator = 'abe'`) != 0 {
+		t.Fatal("past its time and kept")
+	}
+}

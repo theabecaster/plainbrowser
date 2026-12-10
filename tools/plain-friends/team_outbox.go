@@ -27,7 +27,7 @@ type outboxRow struct {
 	ClientID proto.ID
 	Account  proto.ID
 	Device   proto.ID // set: only this device (team_a)
-	Kind     string   // welcome, answer, reply, fixed, notice
+	Kind     string   // welcome, answer, reply, fixed, notice, chat (team_chats.go), notice2
 	Lane     int
 	Body     []byte
 	Bundle   []byte

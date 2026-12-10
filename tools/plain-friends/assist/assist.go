@@ -72,7 +72,10 @@ type Article struct {
 
 // Request is everything one answer is made from (§18).
 type Request struct {
-	Turns    []Turn
+	Turns []Turn
+	// Abe is the owner's own replies in this chat, oldest first: the <abe>
+	// block, for consented accounts only (service.go).
+	Abe      []string
 	Articles []Article
 	Places   []string // the places the reply may name: the articles' places
 	Lang     string   // "en", "es"

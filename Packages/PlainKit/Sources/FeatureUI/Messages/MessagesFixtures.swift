@@ -880,10 +880,10 @@ extension MessagesFixtureModel {
         func at(_ minutesAgo: Double) -> Date { now.addingTimeInterval(-minutesAgo * 60) }
         var welcome = ChatMessage(
             id: Self.id(1300), sender: team, isOwn: false,
-            text: "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. If something's broken, tap Send to Abe and I'll read it myself.",
+            text: "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. I can read this chat and may answer myself.",
             date: at(60 * 24)
         )
-        if trusted { welcome.team = ChatTeamMark(byline: .abe, isLocal: false) }
+        if trusted { welcome.team = ChatTeamMark(byline: .abe, isLocal: false, notice: TeamChat.readingNotice) }
         var messages = [welcome]
         var entries: [TeamEntry] = []
         if scenario == .team {

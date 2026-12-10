@@ -54,7 +54,7 @@ import Testing
             }
         }
         #expect(bundle.line(.welcome, lang: "en")
-            == "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. If something's broken, tap Send to Abe and I'll read it myself.")
+            == "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. I can read this chat and may answer myself.")
         // Every place an article names is one this build has.
         for article in bundle.articles where article.place != nil { #expect(article.helpPlace != nil, "\(article.id)") }
     }

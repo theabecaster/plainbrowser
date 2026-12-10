@@ -107,6 +107,9 @@ func (t *Team) maintain(ctx context.Context) {
 		t.fatal(fmt.Errorf("questions: %w", err))
 		return
 	}
+	if err := t.chatMaintain(); err != nil {
+		t.log.Printf("chat log upkeep: %v", err)
+	}
 	m, ok := t.ai.(AssistMaintainer)
 	if !ok || time.Since(t.maintained) < time.Hour {
 		return
@@ -160,6 +163,7 @@ func (t *Team) answerOne(ctx context.Context) bool {
 	if received > 0 {
 		q.Received = time.UnixMilli(received)
 	}
+	q.Abe = t.ownerTurns(q.Account, q.Epoch)
 	actx, cancel := context.WithTimeout(ctx, q.Expires.Sub(t.now()))
 	out, err := t.ai.Handle(actx, q)
 	cancel()
@@ -194,7 +198,7 @@ func (t *Team) answerOne(ctx context.Context) bool {
 		authorized = ok
 	}
 	answered := false
-	if err == nil && out.Send && authorized && strings.TrimSpace(out.Text) != "" && t.now().Before(q.Expires) {
+	if err == nil && out.Send && authorized && strings.TrimSpace(out.Text) != "" && answerKind(out.Kind) && t.now().Before(q.Expires) {
 		answered = true
 		a := map[string]any{"t": "team_a", "v": 1, "in_reply_to": q.ID, "kind": out.Kind, "text": clip(proto.Clean(out.Text), 4000)}
 		if out.AI {
@@ -205,6 +209,10 @@ func (t *Team) answerOne(ctx context.Context) bool {
 		}
 		if out.Offer != "" {
 			a["offer"] = out.Offer
+		}
+		if err := t.logAnswer(tx, q.Account, q.ID, a["text"].(string), out.Place, out.AI); err != nil {
+			t.fatal(fmt.Errorf("questions: %w", err))
+			return true
 		}
 		// The outbox row carries the shortened deadline: delivery never passes it.
 		if _, err := tx.Exec(`INSERT INTO outbox (key, client_id, account, device, kind, lane, body, state, created, expires, wall)

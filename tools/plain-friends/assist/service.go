@@ -220,6 +220,10 @@ type Question struct {
 	// Eval is the question's eval object (eval.go); nil for every question
 	// that is not from an eval account on the dev server.
 	Eval *Eval
+	// Abe is what the owner wrote in this chat himself since the person's
+	// consent, from the last day, oldest first (the bot core reads it). It
+	// reaches the model only past the consent check, in the <abe> block.
+	Abe []string
 }
 
 // QuestionLifetime is how long a question lives after the server queued it
@@ -582,15 +586,17 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	}
 
 	var thread []Turn
-	if ev != nil && ev.History != nil {
+	abe := q.Abe
+	if ev != nil && (ev.History != nil || ev.Abe != nil) {
 		// The eval's scripted earlier turns stand in for the stored thread,
 		// trimmed as production trims; held in memory, so questions in flight
 		// together never read each other's turns.
-		thread = scriptedThread(ev.History)
+		thread, abe = scriptedThread(ev.History), ev.Abe
 	} else if thread, err = s.thread(ctx, q.Account, q.Epoch, start); err != nil {
 		return Outcome{}, err
 	}
 	req := BuildRequest(h, q.Text, lang, thread)
+	req.Abe = ownerTurns(abe)
 	req.SafetyID = s.safetyID(q.Account)
 	req.Releases = s.releasesFor(h, q.Build, fixture, req.Articles)
 	if tr != nil {

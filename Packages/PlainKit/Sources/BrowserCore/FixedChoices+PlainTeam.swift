@@ -44,6 +44,9 @@ extension FixedChoices {
     /// A question to the cloud expires this long after it was sent (§4.5): the app has shown
     /// the phone's answer by then, so a later answer would be a second one.
     public static let teamQuestionLifetime: TimeInterval = 5
+    /// An answer as the chat showed it, sent for Abe to read (`team_log`): the phone's answers are a
+    /// few sentences, and Plain Team refuses longer (team_chats.go, chatAnswerMax).
+    public static let teamLogAnswerMaxScalars = 2000
     /// How many help-chat entries this phone keeps (the local help log, §10.1). Enough to scroll
     /// back through a long conversation; old answers belong to old builds anyway.
     public static let teamHelpLogLimit = 200

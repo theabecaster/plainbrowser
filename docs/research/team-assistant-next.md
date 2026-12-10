@@ -96,6 +96,25 @@ Owner requests of 2026-12-10 (docs/feedback.md). Every user-facing string here i
   - Add to the retention line: "Plain Team keeps this chat's questions and answers for 30 days."
 - **Retention.** 30 days, deleted by the maintenance pass, on account deletion, and when the person deletes the chat.
 
+**Built (2026-12-10, branch tfd-chat-access).** What changed from the plan above:
+- His own replies in the chat show **no byline** (owner): not "AI", "Automatic", "Abe" or "human". Report replies, "fixed" lines and the welcome keep "Abe". The mark is `by: owner, kind: chat`.
+- **Notice first.** Nothing of a chat goes for him to read until the new welcome (mark `"notice": 2`) was on screen on that device, and only questions asked after that. The bot sends it once to every account it knows, under its own outbox key.
+- **Retention** is fixed at 30 days (no `PLAIN_TEAM_CHAT_DAYS`). Account deletion deletes it at once. **Deleting the chat does not:** the app tells only the person's own devices, and the bot never learns of it. No Thanks or AI Answers off deletes the AI data, not the reading log.
+- The assistant never sees the reading log. It sees his replies only for a person who said yes to AI answers: the last 3 from the last day, after that yes.
+- Commands and limits: `docs/moderation-cli.md`, "Reading and answering chats".
+
+**Privacy drafts, sentence by sentence (his to approve; `docs/privacy.md` is unchanged).** Each is one sentence of the Plain Team line below.
+1. Before: "Questions you ask in that chat are answered on your phone from help that comes with Plain, and stay on that phone, until you agree in that chat to answers from an AI provider, {PROVIDER}."
+   After: "Plain's owner can read that chat and may answer in it himself, as its first message says. Once your phone has shown that message, each question you ask in that chat and the answer it shows go encrypted to Plain Team, which keeps them for 30 days for him to read. Questions are answered on your phone from help that comes with Plain until you agree in that chat to answers from an AI provider, {PROVIDER}."
+2. Before: "Plain Team sends {PROVIDER} the question, your earlier questions and its answers in that chat from the last day (from any of your devices), and the help they need; it does not send {PROVIDER} your account, your username, your name or your device."
+   After: "Plain Team sends {PROVIDER} the question, your earlier questions and its answers in that chat from the last day (from any of your devices), Plain's owner's own replies there from the last day, and the help they need; it does not send {PROVIDER} your account, your username, your name or your device."
+3. Before: "No Thanks, or AI Answers off, deletes what Plain Team holds of that chat's questions at once, and answers come only from help on your phone."
+   After: "No Thanks, or AI Answers off, deletes at once what Plain Team holds of that chat's questions for {PROVIDER}, and answers come only from help on your phone; the copy kept for Plain's owner to read stays for its 30 days."
+4. Before: "Deleting your account deletes your reports, replies, questions, answers and choice from Plain Team; its backup may hold them up to 7 days longer, …"
+   After: "Deleting your account deletes your reports, replies, questions, answers, the chat kept for Plain's owner and your choice from Plain Team; its backup may hold them up to 7 days longer, …"
+5. Before: "You can delete or block the chat like any other."
+   After: "You can delete or block the chat like any other; deleting it removes it from your devices, not the copy Plain Team keeps for its 30 days."
+
 **Built the same either way:**
 - **His replies** go through the existing owner path. The bot writes the mark (`by: owner`), as an encrypted text in the same chat, with the same push as any friend message.
   - No "AI" byline, no "Automatic", no "human" label.

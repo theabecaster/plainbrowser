@@ -317,8 +317,13 @@ import Testing
         // Frozen, then killed before the answer: the rows wait.
         await ana.engine.freezeCommentMentions(draft(id, friends))
         remote.keep(comment(id, by: await ana.accountID, mentioning: [ben.id]))
-        // Away two weeks: `waiting` never expires.
-        clock.advance(14 * 24 * 3600)
+        // Away two weeks: `waiting` never expires. (The rows are made two weeks old: moving
+        // the whole clock would age the Messages session itself.)
+        let store = try #require(await ana.engine.store)
+        let twoWeeks = Int64(14 * 24 * 3_600_000)
+        try await store.write { db in
+            try db.execute(sql: "UPDATE comment_mention SET created_at = created_at - ?, last_attempt_at = last_attempt_at - ?", arguments: [twoWeeks, twoWeeks])
+        }
         await ana.engine.commentMentionsUpkeep()
         #expect(remote.count("one") == 1)
         #expect(await states(ana, id) == [ben.id: .queued])

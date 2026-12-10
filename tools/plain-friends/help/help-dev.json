@@ -6185,5 +6185,34 @@
    "tooManyAll": "Abe tiene mucho que leer hoy. Inténtalo mañana.",
    "cantReach": "No se puede contactar con Plain Team de forma segura. Actualiza Plain."
   }
- }
+ },
+ "releases": [
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "New",
+     "article": "plain-team",
+     "text": "Plain Team is a chat in Messages that answers questions about Plain. It starts with a welcome from Abe, who made Plain."
+    },
+    {
+     "kind": "New",
+     "article": "plain-team",
+     "text": "An answer can show where something is in Plain, with Open to take you there."
+    },
+    {
+     "kind": "New",
+     "article": "ai-answers",
+     "text": "If you allow it, an AI writes Plain Team's answers from Plain's help. Those answers say AI under them; the others say Automatic."
+    },
+    {
+     "kind": "New",
+     "article": "report-problem",
+     "text": "Send to Abe in Plain Team sends him a problem in your words with your version of Plain. He may reply in the chat."
+    }
+   ]
+  }
+ ]
 }

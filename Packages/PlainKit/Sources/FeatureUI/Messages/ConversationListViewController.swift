@@ -1300,10 +1300,12 @@ final class ListEmptyView: UIView {
             stack.trailingAnchor.constraint(equalTo: frame.trailingAnchor, constant: -Self.sideInset(for: bounds.width)),
         ]
         sideInsets.forEach { $0.priority = .defaultHigh + 10 }
+        // No scroll while the words fit: the screen's height wins over the lift above the middle,
+        // and the words' own height wins over both (review, 2026-12-10).
         let centred = stack.centerYAnchor.constraint(equalTo: content.centerYAnchor, constant: -Spacing.xl)
-        centred.priority = .defaultHigh
+        centred.priority = .defaultHigh - 2
         let fits = content.heightAnchor.constraint(equalTo: frame.heightAnchor)
-        fits.priority = .defaultLow
+        fits.priority = .defaultHigh - 1
         NSLayoutConstraint.activate(sideInsets + [
             scroll.topAnchor.constraint(equalTo: topAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),

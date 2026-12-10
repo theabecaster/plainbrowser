@@ -40,6 +40,9 @@ nonisolated public struct TeamEntry: Codable, Hashable, Sendable, Identifiable {
     public var consent: TeamConsentCard?
     /// 1: the help on the phone; 2: the cloud.
     public var layer: Int
+    /// A question of the person's that has no answer yet (kept in the log: an app ended mid-wait
+    /// answers it from the phone at the next open).
+    public var owed: Bool?
 
     public init(id: UUID = UUID(), date: Date = Date(), role: Role, text: String, places: [String] = [], report: TeamReportDraft? = nil,
                 consent: TeamConsentCard? = nil, layer: Int = 1) {
@@ -98,9 +101,23 @@ nonisolated public struct TeamConsentCard: Codable, Hashable, Sendable {
     /// Questions asked while this card waited for its answer: they wait with it, and go the way
     /// it decides, in order (one card open per provider, never two that disagree).
     public var later: [String]?
+    /// The person's entries of those questions, in the same order (absent in older logs).
+    public var askers: [UUID]?
 
     /// Every question the card holds, in the order asked.
     var questions: [String] { ([question] + (later ?? [])).filter { !$0.isEmpty } }
+
+    /// Every question the card holds with the entry that asked it, when known.
+    var held: [HeldQuestion] {
+        let ids = askers ?? []
+        return questions.enumerated().map { HeldQuestion(text: $0.element, asker: $0.offset < ids.count ? ids[$0.offset] : nil) }
+    }
+}
+
+/// A question waiting on the consent card, and the person's entry that asked it.
+struct HeldQuestion: Sendable {
+    var text: String
+    var asker: UUID?
 }
 
 /// The person's answer to the consent card, for one provider (§10.5). A new provider asks again.
@@ -188,6 +205,8 @@ nonisolated public struct TeamDeviceFacts: Codable, Hashable, Sendable {
 /// A question to the cloud that waits for its answer.
 private struct CloudWait {
     var question: String
+    /// The person's entry that asked it.
+    var asker: UUID?
     var fallback: TeamEntry
     var epoch: Int
     var deadline: Task<Void, Never>
@@ -280,6 +299,16 @@ public final class TeamChat {
         if !entries.isEmpty { save() }
         // The network checks run beside the chat: an ask never waits for them.
         Task { await self.refresh(force: true) }
+        // Questions the app ended before answering (mid-wait, or after the consent card's answer):
+        // answered from the phone now. Not those on a card still waiting for its answer.
+        if let log {
+            let onOpenCards = Set(entries.compactMap { $0.consent?.answer == nil ? $0.consent?.askers : nil }.joined())
+            for owed in log.entries where owed.owed == true && owed.role == .me && !onOpenCards.contains(owed.id) {
+                guard !isClosed else { return }
+                let decision = await decide(owed.text)
+                answerLocally(owed.text, decision: decision, lang: HelpText.language(of: owed.text), asker: owed.id)
+            }
+        }
     }
 
     /// Queues a body that needs no answer (a consent word), now, if the chat is still open.
@@ -338,7 +367,10 @@ public final class TeamChat {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isClosed else { return }
         let interval = Signposts.signposter.beginInterval(Signposts.teamAnswer)
-        append(TeamEntry(role: .me, text: text))
+        var asked = TeamEntry(role: .me, text: text)
+        asked.owed = true
+        let asker = asked.id
+        append(asked)
         Task {
             await loaded?.value
             let decision = await decide(text)
@@ -352,17 +384,22 @@ public final class TeamChat {
             if !local, isTrusted, let provider {
                 if let consent, consent.provider == provider, consent.cardVersion == FixedChoices.teamConsentCardVersion {
                     if consent.yes {
-                        await askCloud(text, decision: decision, lang: lang, provider: provider, epoch: consent.epoch, interval: interval)
+                        await askCloud(text, decision: decision, lang: lang, provider: provider, epoch: consent.epoch, interval: interval, asker: asker)
                         return
                     }
                 } else {
                     // The one moment the person decides (§10.5): the card holds the question. A
                     // card already waiting takes this one too, so there is never a second card.
                     if let open = entries.lastIndex(where: { $0.consent?.answer == nil && $0.consent?.provider == provider }) {
+                        let held = entries[open].consent?.held ?? []
                         entries[open].consent?.later = (entries[open].consent?.later ?? []) + [text]
+                        // Its askers line up with its questions only when every one is known.
+                        if held.allSatisfy({ $0.asker != nil }) { entries[open].consent?.askers = held.compactMap(\.asker) + [asker] }
                         save()
                     } else {
-                        append(TeamEntry(role: .assistant, text: TeamWording.consentTitle, consent: TeamConsentCard(provider: provider, question: text)))
+                        var card = TeamConsentCard(provider: provider, question: text)
+                        card.askers = [asker]
+                        append(TeamEntry(role: .assistant, text: TeamWording.consentTitle, consent: card))
                     }
                     Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "consent")
                     return
@@ -371,7 +408,7 @@ public final class TeamChat {
             #if DEBUG
             if debugAnswerDelay > 0 { try? await Task.sleep(for: .seconds(debugAnswerDelay)) }
             #endif
-            answerLocally(text, decision: decision, lang: lang)
+            answerLocally(text, decision: decision, lang: lang, asker: asker)
             Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
         }
     }
@@ -434,18 +471,26 @@ public final class TeamChat {
         }
     }
 
-    private func answerLocally(_ text: String, decision: HelpDecision, lang: String) {
+    private func answerLocally(_ text: String, decision: HelpDecision, lang: String, asker: UUID?) {
+        settle(asker)
         append(localEntry(for: text, decision: decision, lang: lang))
+    }
+
+    /// The question of entry `asker` has its answer (it is appended next, and saved with it).
+    private func settle(_ asker: UUID?) {
+        guard let asker, let i = entries.firstIndex(where: { $0.id == asker }) else { return }
+        entries[i].owed = nil
     }
 
     /// - Parameter until: when the phone answers instead; `teamCloudAnswerWait` from now when nil.
     private func askCloud(
         _ text: String, decision: HelpDecision, lang: String, provider: String, epoch: Int, interval: OSSignpostIntervalState,
-        until: ContinuousClock.Instant? = nil
+        until: ContinuousClock.Instant? = nil, asker: UUID?
     ) async {
         let fallback = localEntry(for: text, decision: decision, lang: lang)
         // Withdrawn or closed meanwhile: nothing goes.
         guard !isClosed, consent?.yes == true, consent?.epoch == epoch, consent?.provider == provider else {
+            settle(asker)
             append(fallback)
             Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
             return
@@ -463,7 +508,7 @@ public final class TeamChat {
             // no error line (§2.4). A later answer to this id is dropped.
             self.giveUp(id)
         }
-        waiting[id] = CloudWait(question: text, fallback: fallback, epoch: epoch, deadline: deadline, interval: interval)
+        waiting[id] = CloudWait(question: text, asker: asker, fallback: fallback, epoch: epoch, deadline: deadline, interval: interval)
         let expires = Int(Date().timeIntervalSince1970 + FixedChoices.teamQuestionLifetime)
         let body = TeamBodies.question(
             id: id, text: text, build: facts.build, lang: lang, provider: provider, epoch: epoch, expires: expires,
@@ -486,6 +531,7 @@ public final class TeamChat {
         // stay before it.
         var fallback = wait.fallback
         fallback.date = Date()
+        settle(wait.asker)
         append(fallback)
         Signposts.signposter.endInterval(Signposts.teamAnswer, wait.interval, "1")
     }
@@ -501,6 +547,7 @@ public final class TeamChat {
         let place = answer.place.flatMap(HelpPlace.init(id:)).map { [$0.id] } ?? []
         let report = answer.offer == "report" || answer.kind == "report"
             ? reportDraft(for: wait.question, lang: HelpText.language(of: wait.question)) : nil
+        settle(wait.asker)
         append(TeamEntry(role: .assistant, text: answer.text, places: place, report: report, layer: 2))
         Signposts.signposter.endInterval(Signposts.teamAnswer, wait.interval, "2")
     }
@@ -518,9 +565,9 @@ public final class TeamChat {
         guard !isClosed, let index = entries.firstIndex(where: { $0.id == id }), let card = entries[index].consent, card.answer == nil else { return }
         // This answer is the person's word for every card still open (an older one from before a
         // card held its later questions): none is left offering the other choice.
-        var questions: [String] = []
+        var questions: [HeldQuestion] = []
         for i in entries.indices where entries[i].consent != nil && entries[i].consent?.answer == nil {
-            questions += entries[i].consent?.questions ?? []
+            questions += entries[i].consent?.held ?? []
             entries[i].consent?.answer = yes ? .yes : .no
         }
         let epoch = nextEpoch()
@@ -554,16 +601,22 @@ public final class TeamChat {
         Task {
             await sent.value
             await refresh()
-            guard let questions = held.removeValue(forKey: token) else { return }
-            for question in questions {
+            // One question at a time leaves the held list, and each goes on its own: one whose
+            // send stalls never holds back the next, and those not yet gone are the deadline's.
+            while let question = takeHeld(token) {
                 guard !isClosed else { return }
                 let interval = Signposts.signposter.beginInterval(Signposts.teamAnswer)
-                let decision = await decide(question)
-                let lang = HelpText.language(of: question)
+                let decision = await decide(question.text)
+                let lang = HelpText.language(of: question.text)
                 if answersWithAI, let provider {
-                    await askCloud(question, decision: decision, lang: lang, provider: provider, epoch: epoch, interval: interval, until: deadline)
+                    Task {
+                        await askCloud(
+                            question.text, decision: decision, lang: lang, provider: provider, epoch: epoch, interval: interval, until: deadline,
+                            asker: question.asker
+                        )
+                    }
                 } else {
-                    answerLocally(question, decision: decision, lang: lang)
+                    answerLocally(question.text, decision: decision, lang: lang, asker: question.asker)
                     Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
                 }
             }
@@ -571,17 +624,27 @@ public final class TeamChat {
         }
     }
 
-    /// Questions a consent card held, by the answer's `consentGeneration`, until they are asked.
-    @ObservationIgnored private var held: [Int: [String]] = [:]
+    /// Questions a consent card held, by the answer's `consentGeneration`, until each is asked.
+    @ObservationIgnored private var held: [Int: [HeldQuestion]] = [:]
 
-    /// The held questions of answer `token`, from the phone, if nothing took them yet.
+    /// The next held question of answer `token`, taken off the list (nil when none is left).
+    private func takeHeld(_ token: Int) -> HeldQuestion? {
+        guard var questions = held[token], !questions.isEmpty else {
+            held[token] = nil
+            return nil
+        }
+        let first = questions.removeFirst()
+        held[token] = questions.isEmpty ? nil : questions
+        return first
+    }
+
+    /// The held questions of answer `token` not asked yet, from the phone.
     private func answerHeldLocally(_ token: Int) async {
-        guard let questions = held.removeValue(forKey: token) else { return }
-        for question in questions {
+        while let question = takeHeld(token) {
             guard !isClosed else { return }
             let interval = Signposts.signposter.beginInterval(Signposts.teamAnswer)
-            let decision = await decide(question)
-            answerLocally(question, decision: decision, lang: HelpText.language(of: question))
+            let decision = await decide(question.text)
+            answerLocally(question.text, decision: decision, lang: HelpText.language(of: question.text), asker: question.asker)
             Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
         }
         isWriting = !waiting.isEmpty

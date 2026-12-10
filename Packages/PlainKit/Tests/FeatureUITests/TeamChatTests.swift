@@ -62,8 +62,12 @@ import Testing
             for waiter in waiting { waiter.resume() }
         }
 
+        /// Questions to the cloud wait until `releaseSends()` (everything else goes).
+        var holdsQuestions = false
+
         func send(_ body: Data, clientID: String?, stillWanted: @escaping @MainActor () -> Bool) async throws -> String {
-            if holdsSends { await withCheckedContinuation { sendWaiters.append($0) } }
+            let kind = (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["t"] as? String
+            if holdsSends || (holdsQuestions && kind == "team_q") { await withCheckedContinuation { sendWaiters.append($0) } }
             if failSends || !stillWanted() { throw CancellationError() }
             sent.append((try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:])
             let id = clientID ?? UUID().uuidString.lowercased()
@@ -382,6 +386,61 @@ import Testing
         // The read that came back late sends no question: its questions were answered.
         await until("the late read done") { chat.refreshes > refreshes }
         #expect(!recorder.kinds().contains("team_q"))
+    }
+
+    @Test func aStalledQuestionNeverHoldsBackTheNextPastTheWait() async {
+        let recorder = Recorder()
+        recorder.provider = "openai"
+        let chat = await make(recorder)
+        chat.ask("can I save my credit card")
+        await until("the consent card") { chat.entries.last?.consent != nil }
+        chat.ask("can I save my credit card")
+        await until("the second question held") { chat.entries.compactMap(\.consent).first?.later?.count == 1 }
+        // Every question's send stalls; the consent and the key's read go through.
+        recorder.holdsQuestions = true
+        let tapped = ContinuousClock.now
+        chat.answerConsent(true, entry: chat.entries.first { $0.consent != nil }!.id)
+        await until("both answered from the phone") { chat.entries.filter { $0.text == "Yes, in Settings › AutoFill." }.count == 2 }
+        #expect(ContinuousClock.now - tapped < FixedChoices.teamCloudAnswerWait + .seconds(2))
+        // The stalled sends end late: nothing more shows.
+        recorder.releaseSends()
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(chat.entries.filter { $0.text == "Yes, in Settings › AutoFill." }.count == 2)
+        #expect(!chat.isWriting)
+        #expect(chat.entries.allSatisfy { $0.owed != true })
+    }
+
+    @Test func aQuestionLeftUnansweredWhenTheAppEndedIsAnsweredAtTheNextOpen() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "team-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "log.json")
+        // Saved between Continue and its answer: the question owed, its card answered.
+        var asked = TeamEntry(date: Date(timeIntervalSince1970: 5), role: .me, text: "can I save my credit card")
+        asked.owed = true
+        var card = TeamConsentCard(provider: "openai", question: asked.text, answer: .yes)
+        card.askers = [asked.id]
+        // And one still on an open card: it waits for that card's answer.
+        var waiting = TeamEntry(date: Date(timeIntervalSince1970: 7), role: .me, text: "can I save my credit card")
+        waiting.owed = true
+        var open = TeamConsentCard(provider: "openai", question: waiting.text)
+        open.askers = [waiting.id]
+        let log = TeamLogFile(
+            entries: [
+                asked, TeamEntry(date: Date(timeIntervalSince1970: 6), role: .assistant, text: TeamWording.consentTitle, consent: card),
+                waiting, TeamEntry(date: Date(timeIntervalSince1970: 8), role: .assistant, text: TeamWording.consentTitle, consent: open),
+            ],
+            consent: nil, reports: []
+        )
+        try JSONEncoder().encode(log).write(to: url)
+        let chat = TeamChat(
+            conversation: UUID(), transport: Recorder(), facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
+            logURL: url, helpData: { Self.data() }
+        )
+        await until("the owed question answered") { chat.entries.last?.text == "Yes, in Settings › AutoFill." }
+        #expect(chat.entries.filter { $0.text == "Yes, in Settings › AutoFill." }.count == 1)
+        #expect(chat.entries.first { $0.id == asked.id }?.owed == nil)
+        #expect(chat.entries.first { $0.id == waiting.id }?.owed == true)
     }
 
     @Test func aSecondQuestionWaitsOnTheSameCardAndBothGetTheOneAnswer() async {

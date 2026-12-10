@@ -186,6 +186,9 @@ enum SiteCommentsWording {
     static let moreReplies = String(localized: "More Replies")
     static let hideReplies = String(localized: "Hide Replies")
     static let tryAgain = String(localized: "Try Again")
+    /// The username's VoiceOver label, and its hint where a tap opens the person.
+    static func commenter(_ handle: String) -> String { String(localized: "@\(handle), commenter") }
+    static let openHint = String(localized: "Double-tap to open.")
 
     static func replying(to handle: String) -> String { String(localized: "Replying to @\(handle)") }
     static func replies(_ count: Int) -> String {

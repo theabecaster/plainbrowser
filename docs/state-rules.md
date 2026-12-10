@@ -1003,7 +1003,10 @@ tab leaves, or Safari's empty tab overview text. The rules above do not depend o
 | Setup line | This phone is still setting up | The screen's parts |
 | New Message's "Add @x" | A typed valid username no friend has | Left out |
 | Add People's requested people | Someone asked has not answered: pickable, "@x · Requested" | — |
-| Site comment's Add @x / Message @x | Signed in, someone else's visible comment with a username; Message for a friend | Left out |
+| Site comment's Add @x / Message @x | Signed in, someone else's visible comment with a username; Message for a friend (opens the conversation); Add opens the commenter's person card | Left out |
+| A commenter's username (a button) | A visible comment, not posting, with its author's account: someone else's opens their person card; one's own, one's own Passport; signed out, the sign-in, then the card; setting up, the Passport (Start Fresh when the key is not here). `SiteCommentsModel.authorTap` | Plain words, no target: a deleted comment, a banned reader, a window without Messages |
+| A commenter's card's button | From the phone's own lists, no lookup to open it: Add (a stranger), then Requested · Message; Message (asked, no second Add; a friend); Accept (they asked), then Friends · Message; Unblock ("You blocked @x.", over any request of theirs) | "No account found for @x." and no button (the account went since the thread loaded, or its username changed hands); a limit, offline or not ready in the line, the button stays |
+| A commenter's card's ••• (Report…, Block @x) | The card is open and they are not blocked | Left out |
 | Share Plain (Settings > About) | Always | — |
 ## Site Comments (2026-12-05, site-comments lane)
 
@@ -1031,6 +1034,8 @@ Spec: `docs/research/site-comments.md`, section 8. One predicate each, tested.
 - **The composer's place:** the field (signed in, the thread takes writes); "Sign In to Comment"
   (signed out, or an account without a handle or session); "Commenting is paused right now."
   (read-only); the ban's line (banned). It follows the account while the sheet is open.
+- **The username** is a button that opens the person (docs/decisions.md, "Site Comments: a tap
+  on a person"; the rows in "Add Friends" above).
 - **Actions** (`SiteCommentsModel`): Reply and Like show signed out (they open the Passport
   screen, then happen once) or signed in while the thread takes writes; Unlike on a comment this
   phone liked, in every mode; Report signed out and signed in, never on one's own; Delete on

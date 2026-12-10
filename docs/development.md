@@ -461,7 +461,7 @@ runs only: no drag lift under the menu).
 
 ## TestFlight
 
-Every TestFlight build keeps the version in `project.yml` (`MARKETING_VERSION`) with a new build number: a new version puts its first build through a full Beta App Review, while later builds of a known version pass at once (owner, 2026-12-07). The version is `1.0` since 2026-12-09, the App Store version's string (it was 0.1.0 for every build before). Change it only when App Store Connect closes a version: once 1.0 is approved, it takes no more builds of 1.0 or lower, so the next build needs `1.0.1` (a hotfix) or `1.1`, with a matching App Store version.
+Every TestFlight build keeps the version in `project.yml` (`MARKETING_VERSION`) with a new build number: a new version puts its first build through a full Beta App Review, while later builds of a known version pass at once (owner, 2026-12-07). The version is `1.0` since 2026-12-09, for TestFlight and the App Store alike: Apple's beta review accepted the first 1.0 build that evening, so 1.0 builds pass at once and the owner said to keep 1.0 for TestFlight (he had first asked to keep `0.1.0` until the release; one 0.1.0 build, 2612091822, went out in between). Builds before that day are 0.1.0. Change it only when App Store Connect closes a version: once 1.0 is approved, it takes no more builds of 1.0 or lower, so the next build needs `1.0.1` (a hotfix) or `1.1`, with a matching App Store version.
 
 Ship when the tests pass: the perf A/B runs alongside and never holds a build. A bug testers hit gets a small hotfix lane: the fix, `dev`, and a TestFlight build from `dev`, quickly. TestFlight builds are cut from `dev`; `main` moves only for an App Store release candidate (owner, 2026-12-09).
 

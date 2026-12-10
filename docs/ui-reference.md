@@ -566,8 +566,13 @@ Spec: `docs/research/add-friends-redesign.md` (owner approved 2026-12-07).
   `person.badge.plus` (beside New Message; the Passport is the user's own picture, trailing, owner
   2026-12-07), the empty list's Add Friends, the list's "2 friend requests" row, New Message's Add
   Friends row and its "Add @ben" for a typed username, a group's Add People, the Passport's Add
-  Friends row, and "Add @leo" in a site comment's menu ("Message @leo" for a friend). From a
-  picker it opens over the picker; closing it comes back with the picks kept.
+  Friends row. From a picker it opens over the picker; closing it comes back with the picks kept.
+- **A commenter opens their person card** (2026-12-09): a tap on "@leo" in Site Comments (or the
+  comment menu's "Add @leo"; "Message @leo" for a friend opens the chat) shows the person card
+  over the thread, from what the phone already knows, with the one button for where things
+  stand (Add, Requested · Message, Accept, Message, Unblock) and the header's ••• with Report…
+  and Block. One's own username opens one's own Passport. docs/decisions.md, "Site Comments: a
+  tap on a person".
 - **Top to bottom, each part only when it has something:** the Username field; its result row;
   Friend Requests (three, then Show All) with Accept and a visible ••• (Delete, Report…, Block);
   Nearby; In Person (Show My Code and Scan Code tiles, Share My Link); Requested (people asked who
@@ -577,8 +582,8 @@ Spec: `docs/research/add-friends-redesign.md` (owner approved 2026-12-07).
   No jump into the conversation (owner, 2026-12-07). A failure is one line in the row and the
   button becomes Try Again.
 - **The word is Username** everywhere the user sees it (owner, 2026-12-07); `handle` stays in code.
-- **A scan or a link opens the person card:** their picture, name in New York, "@username", one
-  button. No title, no seal: a scan still verifies underneath, and a code that doesn't match offers
+- **A scan, a link or a commenter opens the person card:** their picture, name in New York,
+  "@username", one button. No title, no seal: a scan still verifies underneath, and a code that doesn't match offers
   Scan Again, never Add. A key change is the conversation's to show.
 - **People Nearby is a section**, not a drop-down: off until Turn On (that row says it goes both
   ways), then on whenever Add Friends is on top, paused under a sheet, off with Turn Off in its •••.

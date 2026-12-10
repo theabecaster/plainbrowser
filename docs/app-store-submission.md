@@ -34,7 +34,8 @@ Checked in App Store Connect on 2026-12-08: items 3 (App Privacy, published with
    `docs/research/messages-notifications.md` §13 and ship it as the first update. What App Review
    sees with and without it: `docs/app-review-guide.md`, "Notifications".
 1. **Marketing version: done (2026-12-09).** `project.yml` has `MARKETING_VERSION: "1.0"`, the
-   ASC version's string; the app and its three extensions read it. Every build before this is
+   ASC version's string, on `dev` too (TestFlight builds are 1.0 since Apple accepted the first
+   one); the app and its three extensions read it. Every build before this is
    `0.1.0`: none of them is the 1.0 build. The build on version 1.0 today is `2612070846`
    (0.1.0, attached through the API, which did not check the version); "The 1.0 build", below,
    replaces it with one whose version matches.
@@ -230,7 +231,7 @@ Set in App Store Connect when the build is chosen. The review accounts and why t
 | User name | The reviewer's address: `scripts/review-account.sh address` (Keychain `plain-review-account`). It is never written in the repo |
 | Password | The reviewer's fixed 6-digit code: `scripts/review-account.sh code` copies it to the clipboard |
 | Attachment | `~/plainbrowser/build/review-video/plain-review-demo-v3.mp4` on the owner's Mac, 103 seconds, recorded 2026-12-08 (guide, Gap 3): the bar's Messages button, the sign-in with the address and code blurred, Plain Team's hello and reply, a YouTube post in Post View sent to Plain Team with Send in Plain as a link card, Site Comments on plainbrowser.com, and Settings > AutoFill. Gitignored, so it stays outside the repo; the lead attaches it |
-| Notes | Below (3719 bytes of 4,000 with the placeholder; the pasted code is shorter) |
+| Notes | Below (3901 bytes of 4,000 with the placeholder; the pasted code is shorter) |
 
 ```
 Plain is a web browser for iPhone and iPad (iOS and iPadOS 27.2 or later). Free, no purchases, no ads. Browsing needs no account. Messages (end-to-end encrypted chat) and posting Site Comments need a free account: please use the demo account.
@@ -246,12 +247,12 @@ MESSAGES
 About 15 seconds after sign-in, Plain Team (@plain.team), an automatic test account, says hello. Reply, send a photo or link, or touch and hold a message. Add Friends (person+ button): by username or code. Nearby needs two devices with different accounts on one Wi-Fi.
 
 SITE COMMENTS
-Open plainbrowser.com/support in a regular (not private) tab. Tap the comment bubble in the address field, or More (•••), then Comments. A site's owner can ask us to turn its comments off.
+Open plainbrowser.com/support in a regular (not private) tab. Tap the comment bubble in the address field, or More (•••), then Comments. A site's owner can ask us to turn its comments off. Tap @plain.team on its comment: its card opens, and Message opens your chat. A stranger's card shows Add (a friend request).
 
 USER CONTENT (1.2)
 - Terms (plainbrowser.com/terms), agreed at sign-in: no tolerance for objectionable content or abusive users.
 - Filter: public comments pass a word and link filter. Messages are end-to-end encrypted, so our server cannot read or filter them; instead a stranger's request carries one message until accepted, and sending is rate-limited.
-- Report: touch and hold someone else's message or comment (Plain Team's), Report. A chat: tap its name, Report…. A friend request: its •••. A report sends us the messages you pick.
+- Report: touch and hold someone else's message or comment (Plain Team's), Report. A chat: tap its name, Report…. A friend request: its •••. A report sends us the messages you pick. Or tap a comment's username, then ••• on its card.
 - Block: same menus, Block @username. Their comments leave at once and they can't message you. A group has Report… and Leave Group.
 - We review every report within 24 hours, remove content that breaks the rules and end abusive accounts.
 - Contact: Settings > About > Support.

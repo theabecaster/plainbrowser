@@ -122,7 +122,10 @@ import Testing
     func until(_ what: String, sourceLocation: SourceLocation = #_sourceLocation, _ condition: () -> Bool) async {
         let deadline = ContinuousClock.now + .seconds(30)
         while !condition() {
-            guard ContinuousClock.now < deadline else { return Issue.record("never: \(what)", sourceLocation: sourceLocation) }
+            guard ContinuousClock.now < deadline else {
+                Issue.record("never: \(what)", sourceLocation: sourceLocation)
+                return
+            }
             // The poll's interval: the file's one sleep, never a guess at how long a step takes.
             try? await Task.sleep(for: .milliseconds(10))
         }

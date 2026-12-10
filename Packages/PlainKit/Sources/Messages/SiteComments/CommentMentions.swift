@@ -74,7 +74,7 @@ extension MessagesService {
         _ draft: CommentMentionDraft, post: @escaping @Sendable () async throws(CommentsError) -> Comment
     ) async throws(CommentsError) -> Comment {
         let result = await backend.postComment(draft) {
-            do { return .success(try await post()) } catch { return .failure(error) }
+            do throws(CommentsError) { return .success(try await post()) } catch { return .failure(error) }
         }
         return try result.get()
     }

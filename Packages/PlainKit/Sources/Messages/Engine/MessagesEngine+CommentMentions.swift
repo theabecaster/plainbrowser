@@ -530,26 +530,28 @@ extension MessagesEngine {
             var needsMine: Bool
             var lastSent: UInt64
         }
-        let rows = (try? await store.read { db in
+        let rows: [Pending] = (try? await store.read { db -> [Pending] in
             try Row.fetchAll(db, sql: "SELECT comment_id, needs_mine, coalesce(last_sent_at, tapped_at) AS last FROM comment_retraction WHERE phase = 0")
-                .map { Pending(key: $0["comment_id"], needsMine: ($0["needs_mine"] as Int64) == 1, lastSent: UInt64($0["last"] as Int64)) }
+                .map { row -> Pending in
+                    Pending(key: row["comment_id"] as String, needsMine: (row["needs_mine"] as Int64) == 1, lastSent: UInt64(row["last"] as Int64))
+                }
         }) ?? []
         for row in rows where !commentDeletesInFlight.contains(row.key) {
             guard let id = UUID(uuidString: row.key) else { continue }
             if row.needsMine {
                 let now = nowMs
                 guard now >= row.lastSent, now - row.lastSent >= UInt64(FixedChoices.commentMentionDeleteSettleAfter * 1000) else { continue }
-                switch await askCommentMine(id) {
-                case false?:
+                // No answer (offline, a session that cannot be used): asked again next run.
+                guard let present = await askCommentMine(id) else { continue }
+                if !present {
                     await confirmRetraction(row.key, id: id)
-                case true?:
+                } else {
+                    let key = row.key
                     await store.attempt("messages.commentRetractionRefused") { db -> Void in
-                        try db.execute(sql: "DELETE FROM comment_retraction WHERE comment_id = ? AND phase = 0", arguments: [row.key])
+                        try db.execute(sql: "DELETE FROM comment_retraction WHERE comment_id = ? AND phase = 0", arguments: [key])
                     }
                     publishCommentsDeleting()
                     emit(.commentDeleteRefused(id))
-                case nil:
-                    continue
                 }
             } else {
                 // A row nobody is sending: whatever became of the request before, its outcome

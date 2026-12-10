@@ -1,0 +1,317 @@
+#if canImport(UIKit)
+import BrowserCore
+@testable import FeatureUI
+import Foundation
+@testable import Messages
+import MessagesCore
+import Observation
+@testable import ShellUI
+import Testing
+
+/// This account, in Messages' preview.
+private let liveTestsMe = "00000000-0000-7000-8000-000000000001"
+
+/// Answers the feed's reads (no account), by path.
+private final class Reads: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var answers: [String: Data] = [:]
+    static let lock = NSLock()
+
+    static func set(_ path: String, _ object: Any) {
+        let data = try! JSONSerialization.data(withJSONObject: object)
+        lock.withLock { answers[path] = data }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        let answer = Self.lock.withLock { Self.answers[request.url?.path ?? ""] }
+        let response = HTTPURLResponse(url: request.url!, statusCode: answer == nil ? 500 : 200, httpVersion: "HTTP/2", headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: answer ?? Data())
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+/// Messages' signed-in session, standing in: keeps each request and answers a POST with the
+/// comment as the server stores it, with the mentions it kept.
+private final class Session: SiteCommentsSession, @unchecked Sendable {
+    let apiBaseURL = URL(string: "https://api.example.test")!
+    let clientHeader = "ios/1/1"
+    private let lock = NSLock()
+    private var sent: [URLRequest] = []
+
+    var requests: [URLRequest] { lock.withLock { sent } }
+
+    func authorizedData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        lock.withLock { sent.append(request) }
+        var data = Data()
+        if request.httpMethod == "POST", let body = request.httpBody,
+           let posted = try JSONSerialization.jsonObject(with: body) as? [String: Any] {
+            var stored: [String: Any] = [
+                "id": posted["id"] ?? "", "author": ["account_id": liveTestsMe, "handle": "abe"],
+                "body": posted["body"] ?? "", "created_at": 1_796_385_600_000, "like_count": 0, "reply_count": 0, "state": "visible",
+            ]
+            // The server keeps each mention, with the friend's current handle.
+            stored["mentions"] = ((posted["mentions"] as? [[String: Any]]) ?? []).map { m in
+                var kept = m
+                kept["handle"] = "ana"
+                return kept
+            }
+            data = try JSONSerialization.data(withJSONObject: stored)
+        }
+        let status = request.httpMethod == "POST" ? 201 : 204
+        return (data, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+    }
+}
+
+/// Comment mentions on the live path (docs/research/comment-mentions-design.md §1.1, §1.4, §2.1 to
+/// §2.3, §2.2 step 5): the shell's client over Messages' feed with the server's answers scripted
+/// at the wire, Messages' preview service behind it, the sheet's ties to Messages and its tab,
+/// and the Messages adapter's conversion of an engine message. No hand-built sheet fixtures.
+@MainActor @Suite(.serialized) struct CommentMentionsLiveTests {
+    static let host = "nytimes.com"
+    static let me = liveTestsMe
+    static let ana = "00000000-0000-7000-8000-000000000002"
+    static let comment = UUID(uuidString: "0193b000-0000-7000-8000-0000000000c1")!
+    static let page = "https://www.nytimes.com/2026/12/10/climate/story.html"
+
+    // MARK: Support
+
+    /// Messages' side of the client, recording what it was handed. A post runs the request the
+    /// client gave it, as Messages does.
+    @MainActor final class Owner: SiteCommentMentionsOwner {
+        var drafts: [CommentMentionDraft] = []
+        var deletes: [(id: UUID, host: String)] = []
+        var removed: [UUID] = []
+        var deleteAnswer = CommentDeleteOutcome.deleted
+        var removeFailure: CommentsError?
+
+        func postComment(
+            _ draft: CommentMentionDraft, post: @escaping @Sendable () async throws(CommentsError) -> Messages.Comment
+        ) async throws(CommentsError) -> Messages.Comment {
+            drafts.append(draft)
+            return try await post()
+        }
+
+        func deleteComment(_ id: UUID, host: String, tappedAt: Date) async -> CommentDeleteOutcome {
+            deletes.append((id, host))
+            return deleteAnswer
+        }
+
+        func removeMyName(fromComment id: UUID) async throws(CommentsError) {
+            removed.append(id)
+            if let removeFailure { throw removeFailure }
+        }
+    }
+
+    /// The tab the sheet opened over: its address and whether it is private.
+    @Observable @MainActor final class Tab {
+        var url: URL?
+        var isPrivate = false
+    }
+
+    private func feed(_ session: Session) -> SiteCommentsFeed {
+        let likes = CommentLikes(directory: nil)
+        return SiteCommentsFeed(client: CommentsClient(session: session, readProtocols: [Reads.self]), likes: likes) { SiteCommentsViewer() }
+    }
+
+    /// A bounded wait for what the check reads; it returns as soon as it holds.
+    private func until(_ condition: @MainActor () -> Bool) async {
+        let deadline = ContinuousClock.now + .seconds(30)
+        while !condition(), ContinuousClock.now < deadline {
+            // A poll's interval inside a bounded wait (docs/testing.md).
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    private static func wire(_ id: UUID, body: String, mentions: [[String: Any]]? = nil) -> [String: Any] {
+        var comment: [String: Any] = [
+            "id": id.uuidString.lowercased(), "author": ["account_id": "0193a1b2-0000-4000-8000-0000000000a1", "handle": "leo"],
+            "body": body, "created_at": 1_796_385_600_000, "like_count": 0, "reply_count": 0, "state": "visible",
+        ]
+        if let mentions { comment["mentions"] = mentions }
+        return comment
+    }
+
+    // MARK: Finding 1: the live adapter keeps the stored mentions and the thread's flag
+
+    @Test func liveReadMapsTheStoredMentionsAndTheThreadsFlag() async throws {
+        Reads.set("/v1/comments/read", [
+            "mode": "open", "mentions": true,
+            "comments": [Self.wire(Self.comment, body: "hi @ana look", mentions: [
+                ["account_id": Self.ana.uppercased(), "handle": "Ana", "s": 3, "l": 4, "name": "Ana García"],
+            ])],
+        ])
+        let client = LiveSiteCommentsClient(feed: feed(Session()), mentions: Owner())
+        let page = try await client.read(host: Self.host, cursor: nil)
+        #expect(page.mentionsOn)
+        let mention = try #require(page.comments.first?.mentions.first)
+        #expect(mention == SiteCommentMention(accountID: Self.ana, handle: "ana", start: 3, length: 4, name: "Ana García"))
+        // The feature off: no flag, no mentions, the words plain.
+        Reads.set("/v1/comments/read", ["mode": "open", "comments": [Self.wire(Self.comment, body: "hi @ana look")]])
+        let off = try await client.read(host: Self.host, cursor: nil)
+        #expect(!off.mentionsOn)
+        #expect(off.comments.first?.mentions == [])
+    }
+
+    // MARK: Finding 3: a post, a Delete and Remove My Name go through Messages
+
+    @Test func livePostNamingFriendsHandsMessagesTheDraftAndSendsTheMentions() async throws {
+        let session = Session()
+        let owner = Owner()
+        let client = LiveSiteCommentsClient(feed: feed(session), mentions: owner)
+        let id = client.makeID()
+        let sent = SiteComment(id: id, handle: "abe", isOwn: true, body: "@ana look", created: Date(), isPending: true)
+        let mentioning = SiteCommentMentionPost(
+            mentions: [CommentMentionOut(accountID: Self.ana, start: 0, length: 4, name: "Ana")], recipients: [Self.ana], page: Self.page
+        )
+        let stored = try await client.post(sent, host: Self.host, parent: nil, replyTo: nil, mentioning: mentioning)
+        // Messages froze the recipients and the page before the request went.
+        #expect(owner.drafts == [CommentMentionDraft(commentID: id, host: Self.host, page: Self.page, recipients: [Self.ana])])
+        // The POST carries the mentions.
+        let post = try #require(session.requests.first { $0.httpMethod == "POST" })
+        let body = try #require(try JSONSerialization.jsonObject(with: try #require(post.httpBody)) as? [String: Any])
+        let mentions = try #require(body["mentions"] as? [[String: Any]])
+        #expect(mentions.count == 1)
+        #expect(mentions.first?["account_id"] as? String == Self.ana)
+        #expect(mentions.first?["s"] as? Int == 0)
+        #expect(mentions.first?["l"] as? Int == 4)
+        #expect(mentions.first?["name"] as? String == "Ana")
+        // The stored comment comes back with the server's mentions.
+        #expect(stored.id == id)
+        #expect(stored.isOwn)
+        #expect(stored.mentions == [SiteCommentMention(accountID: Self.ana, handle: "ana", start: 0, length: 4, name: "Ana")])
+    }
+
+    @Test func livePostThroughTheMessagesServiceKeepsTheMentions() async throws {
+        let session = Session()
+        let client = LiveSiteCommentsClient(feed: feed(session), mentions: MessagesService.preview())
+        let sent = SiteComment(id: client.makeID(), handle: "abe", isOwn: true, body: "@ana look", created: Date(), isPending: true)
+        let mentioning = SiteCommentMentionPost(
+            mentions: [CommentMentionOut(accountID: Self.ana, start: 0, length: 4, name: nil)], recipients: [Self.ana], page: nil
+        )
+        let stored = try await client.post(sent, host: Self.host, parent: nil, replyTo: nil, mentioning: mentioning)
+        let post = try #require(session.requests.first { $0.httpMethod == "POST" })
+        let body = try #require(try JSONSerialization.jsonObject(with: try #require(post.httpBody)) as? [String: Any])
+        #expect((body["mentions"] as? [[String: Any]])?.first?["account_id"] as? String == Self.ana)
+        #expect(stored.mentions.map(\.accountID) == [Self.ana])
+    }
+
+    @Test func liveDeleteWithinTheWindowAndRemoveMyNameGoThroughMessages() async throws {
+        let owner = Owner()
+        let client = LiveSiteCommentsClient(feed: feed(Session()), mentions: owner)
+        let tapped = Date()
+        let cases: [(CommentDeleteOutcome, SiteCommentDeleteOutcome)] = [
+            (.outsideWindow, .outsideWindow),
+            (.deleted, .deleted),
+            (.pending, .pending),
+            (.notDeleted(.offline), .notDeleted(.offline)),
+            (.notDeleted(.banned), .notDeleted(.changed(.banned))),
+        ]
+        for (answer, expected) in cases {
+            owner.deleteAnswer = answer
+            #expect(await client.deleteWithinWindow(Self.comment, host: Self.host, tappedAt: tapped) == expected)
+        }
+        #expect(owner.deletes.allSatisfy { $0.id == Self.comment && $0.host == Self.host })
+        try await client.removeMyName(from: Self.comment)
+        #expect(owner.removed == [Self.comment])
+        owner.removeFailure = .offline
+        await #expect(throws: SiteCommentsActionError.offline) { try await client.removeMyName(from: Self.comment) }
+    }
+
+    // MARK: Finding 4: the adapter's conversion and Remove My Name on a card
+
+    @Test func liveConversionFillsTheMentionCardAndRemovalGoesThroughMessages() async throws {
+        let url = try #require(SiteCommentLink.url(host: Self.host, comment: Self.comment))
+        var card = MessageCard(url: url, title: Self.host, caption: "@abe look", handle: "ana")
+        card.commentMention = CommentMentionCard(page: URL(string: Self.page))
+        func converted(_ card: MessageCard) -> ChatMessage? {
+            let item = MessageItem(
+                id: "0193b000-0000-7000-8000-0000000000d1", conversationID: "0193b000-0000-7000-8000-0000000000e1",
+                sender: .init(accountID: Self.ana, handle: "ana", isMe: false), sentAt: Date(), content: .card(card, text: nil)
+            )
+            return MessagesServiceModel.message(item)
+        }
+        #expect(converted(card)?.commentMention == ChatCommentMention(comment: Self.comment, nameRemoved: false))
+        card.commentMention?.nameRemoved = true
+        #expect(converted(card)?.commentMention == ChatCommentMention(comment: Self.comment, nameRemoved: true))
+        // An ordinary comment card (the recipient rules failed, or no `mention`): nothing to offer.
+        card.commentMention = nil
+        #expect(converted(card)?.commentMention == nil)
+
+        let suite = "plain.test.comment-mentions.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = MessagesServiceModel(service: .preview(), defaults: defaults)
+        #expect(await model.removeMyName(fromComment: Self.comment))
+    }
+
+    // MARK: Finding 2: the sheet's ties to Messages and to its tab
+
+    @Test func wiringFeedsTheSheetFromMessagesAndFollowsTheTab() async throws {
+        let service = MessagesService.preview()
+        await until { service.friends.contains { $0.id == Self.ana } }
+        let model = SiteCommentsModel(
+            host: Self.host, account: .signedIn(handle: "abe", hasConversations: true),
+            client: LiveSiteCommentsClient(feed: feed(Session()), mentions: service)
+        )
+        let tab = Tab()
+        tab.url = URL(string: Self.page + "#part")
+        let wiring = SiteCommentsMentionWiring(model: model, messages: service) { (tab.url, tab.isPrivate) }
+        defer { wiring.stop() }
+        #expect(model.mentionFriends() == service.friends)
+        #expect(model.ownAccountID() == Self.me)
+        service.commentsDeleting = [Self.comment]
+        #expect(model.isDeleting(Self.comment))
+        // The capsule's page: the tab's address as sent (no fragment), re-fixed on a new one.
+        #expect(model.page == Self.page)
+        let next = "https://www.nytimes.com/2026/12/11/world/other.html"
+        tab.url = URL(string: next)
+        await until { model.page == next }
+        #expect(model.page == next)
+        // Never a private tab's, never plain http.
+        tab.isPrivate = true
+        await until { model.page == nil }
+        #expect(model.page == nil)
+        tab.isPrivate = false
+        await until { model.page == next }
+        #expect(model.page == next)
+        tab.url = URL(string: "http://www.nytimes.com/2026/12/11/world/other.html")
+        await until { model.page == nil }
+        #expect(model.page == nil)
+    }
+
+    @Test func wiringPutsBackARefusedDeleteAndFollowsTheFriends() async throws {
+        let service = MessagesService.preview()
+        await until { service.friends.contains { $0.id == Self.ana } }
+        Reads.set("/v1/comments/read", ["mode": "open", "mentions": true, "comments": [Self.wire(Self.comment, body: "mine")]])
+        let model = SiteCommentsModel(
+            host: Self.host, account: .signedIn(handle: "abe", hasConversations: true),
+            client: LiveSiteCommentsClient(feed: feed(Session()), mentions: service)
+        )
+        let wiring = SiteCommentsMentionWiring(model: model, messages: service) { (nil, false) }
+        defer { wiring.stop() }
+        // Messages is still repeating this comment's Delete: the read keeps it hidden.
+        service.commentsDeleting = [Self.comment]
+        await model.load()
+        #expect(model.mentionsOn)
+        #expect(model.threads.isEmpty)
+        // Refused in the end: it comes back with "Couldn't delete.", and the refusal is shown.
+        service.commentsDeleting = []
+        service.commentDeletesRefused.insert(Self.comment)
+        await until { model.threads.contains { $0.id == Self.comment } }
+        #expect(model.threads.map(\.id) == [Self.comment])
+        #expect(model.toast == String(localized: "Couldn't delete."))
+        #expect(service.commentDeletesRefused.isEmpty)
+
+        // The field names Messages' friends; a block takes that friend out at once.
+        let anaID = try #require(UUID(uuidString: Self.ana))
+        #expect(model.field.friends[anaID] != nil)
+        try await service.block(accountID: Self.ana)
+        await until { model.field.friends[anaID] == nil }
+        #expect(model.field.friends[anaID] == nil)
+    }
+}
+#endif

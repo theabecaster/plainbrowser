@@ -3,6 +3,7 @@ package comments
 import (
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"net/http"
 	"time"
@@ -129,9 +130,10 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 		ParentID *ids.ID `json:"parent_id"`
 		ReplyTo  *ids.ID `json:"reply_to"`
 		Body     string  `json:"body"`
-		// Mentions of friends (mentions.go): ignored while the feature is
-		// off.
-		Mentions []mentionIn `json:"mentions"`
+		// Mentions of friends (mentions.go): kept raw and read only while
+		// the feature is on, so with it off the member is ignored whatever
+		// it holds, as before the feature.
+		Mentions jsontext.Value `json:"mentions"`
 	}
 	if err := decode(w, r, &req); err != nil {
 		return err
@@ -141,11 +143,12 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 	body, bodyOK := CleanBody(req.Body)
 	hash := contentHash(req.Host, req.ParentID, req.ReplyTo, body)
 	links := ParseLinks(body)
+	// A fault in the mentions is answered only for a new comment: a retry
+	// of a stored one gets the stored comment, whatever it sends (§1.1).
 	var mentions []mentionIn
-	if s.Mentions && bodyOK {
-		if mentions, err = checkMentions(req.Body, body, req.Mentions); err != nil {
-			return err
-		}
+	var mentionsErr error
+	if s.Mentions && bodyOK && len(req.Mentions) > 0 {
+		mentions, mentionsErr = parseMentions(req.Body, body, req.Mentions)
 	}
 	var out *Comment
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
@@ -174,6 +177,9 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
+		}
+		if mentionsErr != nil {
+			return mentionsErr
 		}
 		// A new comment: its shape.
 		if !ValidKey(req.Host) {

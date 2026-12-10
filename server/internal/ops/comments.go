@@ -139,6 +139,10 @@ func (e *Env) commentsShow(ctx context.Context, s string) error {
 		} else {
 			e.printf("    Text: (none)\n")
 		}
+		if err := e.printMentions(ctx, "    Mentions", `SELECT m.account_id::text, a.handle, m.s, m.l, m.name
+			FROM comment_mentions m LEFT JOIN accounts a ON a.id = m.account_id WHERE m.comment_id = $1 ORDER BY m.s`, id); err != nil {
+			return nil, err
+		}
 		return parent, nil
 	}
 	parent, err := show("Comment", id)
@@ -258,6 +262,10 @@ func (e *Env) commentReportShow(ctx context.Context, r *commentReport) error {
 		e.printf("Author: %s  %s\n", e.handleOf(ctx, *r.Author), *r.Author)
 	}
 	e.printf("Text when reported: %s\n", devices.Safe(r.Body))
+	if err := e.printMentions(ctx, "Mentions when reported", `SELECT x->>'account_id', x->>'handle', (x->>'s')::int, (x->>'l')::int, x->>'name'
+		FROM comment_reports r, jsonb_array_elements(r.mentions_copy) x WHERE r.id = $1 ORDER BY (x->>'s')::int`, r.ID); err != nil {
+		return err
+	}
 	if e.ReadOnly {
 		return nil
 	}
@@ -315,4 +323,40 @@ func (e *Env) commentReportForBan(ctx context.Context, id string, account ids.ID
 		return nil, fmt.Errorf("refused: the reported comment was not written by that account. Nothing changed")
 	}
 	return &r.ID, nil
+}
+
+// printMentions prints a comment's mentions (docs/research/comment-mentions-design.md
+// §4): each account, its handle, the range of the words it covers and the
+// name readers were shown, so a spoofed name keeps the account it targeted.
+// The query returns account id, handle, s, l and name. Nothing when none.
+func (e *Env) printMentions(ctx context.Context, label, query string, id ids.ID) error {
+	rows, err := e.Pool.Query(ctx, query, id)
+	if err != nil {
+		return err
+	}
+	type mention struct {
+		account      string
+		handle, name *string
+		s, l         int
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (mention, error) {
+		var m mention
+		err := row.Scan(&m.account, &m.handle, &m.s, &m.l, &m.name)
+		return m, err
+	})
+	if err != nil || len(list) == 0 {
+		return err
+	}
+	e.printf("%s:\n", label)
+	for _, m := range list {
+		handle, name := "deleted account", "(no name: the handle)"
+		if m.handle != nil {
+			handle = "@" + *m.handle
+		}
+		if m.name != nil {
+			name = "\u201c" + devices.Safe(*m.name) + "\u201d"
+		}
+		e.printf("  %s  %s  shown as %s  (units %d+%d)\n", handle, m.account, name, m.s, m.l)
+	}
+	return nil
 }

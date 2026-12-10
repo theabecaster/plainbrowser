@@ -1,7 +1,9 @@
 package comments
 
 import (
+	"cmp"
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"net/http"
 	"slices"
@@ -53,29 +55,43 @@ type mentionIn struct {
 	Name      *string `json:"name"`
 }
 
-// checkMentions applies §1.1's structural rules. raw is the text the post
-// sent and body the text as it is stored: CleanBody only trims white space
-// at the ends, so each range moves by what the leading trim took. It
-// returns the mentions, moved, in order of their start. A fault is 400
-// malformed: an honest client never sends one.
-func checkMentions(raw, body string, in []mentionIn) ([]mentionIn, error) {
+// parseMentions reads a post's raw mentions member (null or absent: none)
+// and applies §1.1's structural rules. raw is the text the post sent and
+// body the text as it is stored: CleanBody only trims white space at the
+// ends, so each range moves by what the leading trim took. It returns the
+// mentions, moved, in order of their start. A fault is 400 malformed: an
+// honest client never sends one.
+func parseMentions(raw, body string, member jsontext.Value) ([]mentionIn, error) {
+	if member.Kind() == 'n' {
+		return nil, nil
+	}
+	var in []mentionIn
+	if err := httpx.DecodeJSON(member, &in); err != nil {
+		return nil, httpx.ErrMalformed
+	}
 	if len(in) == 0 {
 		return nil, nil
 	}
 	if len(in) > maxMentions {
 		return nil, httpx.ErrMalformed
 	}
+	rawUnits := utf16LenOf(raw)
 	lead := utf16LenOf(raw[:len(raw)-len(strings.TrimLeftFunc(raw, unicode.IsSpace))])
 	units := utf16.Encode([]rune(body))
 	list := slices.Clone(in)
-	for i := range list {
-		list[i].S -= lead
+	for i, m := range list {
+		// Bounds on the numbers as sent, before any arithmetic, so no sum
+		// can overflow.
+		if m.S < lead || m.L < 2 || m.S > rawUnits || m.L > rawUnits-m.S {
+			return nil, httpx.ErrMalformed
+		}
+		list[i].S = m.S - lead
 	}
-	slices.SortFunc(list, func(a, b mentionIn) int { return a.S - b.S })
+	slices.SortFunc(list, func(a, b mentionIn) int { return cmp.Compare(a.S, b.S) })
 	seen := map[ids.ID]bool{}
 	end := 0
 	for _, m := range list {
-		if m.AccountID == ids.Nil || seen[m.AccountID] || m.S < end || m.L < 2 || m.S+m.L > len(units) || units[m.S] != '@' {
+		if m.AccountID == ids.Nil || seen[m.AccountID] || m.S < end || m.L > len(units)-m.S || units[m.S] != '@' {
 			return nil, httpx.ErrMalformed
 		}
 		if m.Name != nil && !mentionNameOK(*m.Name) {
@@ -87,15 +103,16 @@ func checkMentions(raw, body string, in []mentionIn) ([]mentionIn, error) {
 	return list, nil
 }
 
-// mentionNameOK: 1 to 64 scalars, no white space at either end, one line,
-// no forbidden character, no link.
+// mentionNameOK: 1 to 64 scalars, no white space at either end, one line
+// (no line feed, line separator or paragraph separator), no forbidden
+// character, no link.
 func mentionNameOK(name string) bool {
 	if name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > mentionNameScalars ||
 		strings.TrimFunc(name, unicode.IsSpace) != name {
 		return false
 	}
 	for _, r := range name {
-		if r == '\n' || forbiddenRune(r) {
+		if r == '\n' || r == '\u2028' || r == '\u2029' || forbiddenRune(r) {
 			return false
 		}
 	}
@@ -131,10 +148,11 @@ func (s *Service) filterMentionNames(ctx context.Context, tx pgx.Tx, now time.Ti
 	if err != nil {
 		return nil, err
 	}
-	if used >= limMentionNameDropped.Limit {
-		return dropAll(), nil
-	}
 	for i, m := range out {
+		// Once the counter is full, no name reaches the filter.
+		if used >= limMentionNameDropped.Limit {
+			return dropAll(), nil
+		}
 		if m.Name == nil || !s.blockedWord(*m.Name) {
 			continue
 		}
@@ -147,6 +165,7 @@ func (s *Service) filterMentionNames(ctx context.Context, tx pgx.Tx, now time.Ti
 		case err != nil:
 			return nil, err
 		}
+		used++
 	}
 	return out, nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/config"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/reportalerts"
 	"plainbrowser.com/server/internal/wordlist"
 )
 
@@ -261,7 +263,11 @@ func TestMentionStructure(t *testing.T) {
 	e.want(e.postMentions(ana, host, "x @aa", map[string]any{"account_id": people[0].id, "s": 0, "l": 3}), 400, "malformed") // not at "@"
 	e.want(e.postMentions(ana, host, "@aa @bb", mention(people[0], "@aa @bb", "@aa", nil),
 		map[string]any{"account_id": people[1].id, "s": 2, "l": 3}), 400, "malformed") // overlap
-	for _, bad := range []string{"", " Ana", "Ana ", "a\nb", "a‮b", "see www.example.com", string(make([]rune, 65))} {
+	// Numbers past every bound never overflow into a valid range.
+	e.want(e.postMentions(ana, host, "@aa", map[string]any{"account_id": people[0].id, "s": int64(9223372036854775807), "l": 2}), 400, "malformed")
+	e.want(e.postMentions(ana, host, "@aa", map[string]any{"account_id": people[0].id, "s": 0, "l": int64(9223372036854775807)}), 400, "malformed")
+	e.want(e.postMentions(ana, host, "@aa", map[string]any{"account_id": people[0].id, "s": -1, "l": 3}), 400, "malformed")
+	for _, bad := range []string{"", " Ana", "Ana ", "a\nb", "Robin\u2028Admin", "Robin\u2029Admin", "a‮b", "see www.example.com", string(make([]rune, 65))} {
 		if bad == string(make([]rune, 65)) {
 			bad = ""
 			for i := 0; i < 65; i++ {
@@ -328,6 +334,19 @@ func TestMentionNameFiltered(t *testing.T) {
 	if e.blockedCount(ana) != 0 {
 		t.Fatal("blocked_text charged")
 	}
+	// The counter fills inside one post: at 9, a filtered first name
+	// makes it 10, and the second name never reaches the filter.
+	cy := e.old("cy")
+	e.friends(ana, cy)
+	e.exec(`UPDATE rate_limits SET n = 9 WHERE bucket = 'mention_name_dropped' AND key = $1`, ana.id[:])
+	b4 := "@robin and @cy"
+	r = e.want(e.postMentions(ana, host, b4, mention(rob, b4, "@robin", "Frobnitz"), mention(cy, b4, "@cy", "Cy")), 201, "")
+	if l, _ := mentionsOf(r.Body); len(l) != 2 || l[0]["name"] != nil || l[1]["name"] != nil {
+		t.Fatalf("a name passed the full counter: %s", r.Raw)
+	}
+	if dropped() != 10 {
+		t.Fatalf("dropped %d, want 10", dropped())
+	}
 }
 
 // S6: a retry of the same id answers the stored comment and mentions.
@@ -345,6 +364,25 @@ func TestMentionRetry(t *testing.T) {
 	if l, _ := mentionsOf(r.Body); len(l) != 1 || l[0]["name"] != "Robin" {
 		t.Fatalf("retry: %s", r.Raw)
 	}
+	// A retry whose mentions are now malformed still gets the stored
+	// comment: the post did happen.
+	for _, bad := range []any{
+		[]map[string]any{{"account_id": rob.id, "s": 0, "l": 99}},
+		[]map[string]any{mention(rob, body, "@robin", "a\nb")},
+		"anything",
+	} {
+		b["mentions"] = bad
+		r = e.want(e.call("POST", "/v1/comments", ana.token, b), 201, "")
+		if l, _ := mentionsOf(r.Body); len(l) != 1 || l[0]["name"] != "Robin" {
+			t.Fatalf("retry with %v: %s", bad, r.Raw)
+		}
+	}
+	// The same fault on a new comment is refused.
+	b2 := postBody(ids.NewV7(e.clock.Now()), host, body, nil, nil)
+	b2["mentions"] = []map[string]any{{"account_id": rob.id, "s": 0, "l": 99}}
+	e.want(e.call("POST", "/v1/comments", ana.token, b2), 400, "malformed")
+	b2["mentions"] = nil
+	e.want(e.call("POST", "/v1/comments", ana.token, b2), 201, "")
 }
 
 // S8, S11: Delete Account and deleted comments take the rows with them.
@@ -500,8 +538,14 @@ func TestMentionsOff(t *testing.T) {
 	if _, ok := mentionsOf(r.Body); ok {
 		t.Fatalf("answer has mentions: %s", r.Raw)
 	}
-	// Even a malformed list is ignored.
+	// Even a malformed list is ignored, whatever its type.
 	e.want(e.postMentions(ana, host, "x @robin", map[string]any{"account_id": rob.id, "s": 0, "l": 99}), 201, "")
+	e.want(e.postMentions(ana, host, "y @robin", map[string]any{"account_id": rob.id, "s": "zero", "l": true}), 201, "")
+	for i, odd := range []any{"anything", 7, map[string]any{"a": 1}} {
+		b := postBody(ids.NewV7(e.clock.Now()), host, fmt.Sprintf("odd %d", i), nil, nil)
+		b["mentions"] = odd
+		e.want(e.call("POST", "/v1/comments", ana.token, b), 201, "")
+	}
 	if e.count(`SELECT count(*) FROM comment_mentions`) != 0 {
 		t.Fatal("rows stored with the flag off")
 	}
@@ -528,6 +572,30 @@ func TestMentionReportSnapshot(t *testing.T) {
 	}
 	if len(snap) != 1 || snap[0]["account_id"] != rob.id.String() || snap[0]["handle"] != "robin" || snap[0]["name"] != "Totally Not Robin" {
 		t.Fatalf("snapshot %v", snap)
+	}
+	// The moderator sees the name the readers saw, and the account it
+	// pointed at, after Robin removed it: in reports show and the alert.
+	rid := e.text(`SELECT id::text FROM comment_reports WHERE comment_id = $1`, id)
+	if out := e.mustOps("reports", "show", rid); !strings.Contains(out, "@robin") || !strings.Contains(out, "Totally Not Robin") || !strings.Contains(out, rob.id.String()) {
+		t.Fatalf("reports show:\n%s", out)
+	}
+	items, err := reportalerts.OpenReports(context.Background(), e.app.Pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := false
+	for _, it := range items {
+		if it.Comment == id {
+			seen = strings.Contains(it.Text, `@robin shown as "Totally Not Robin"`)
+		}
+	}
+	if !seen {
+		t.Fatalf("alert text lacks the snapshot: %+v", items)
+	}
+	// comments show prints the stored mentions while they stand.
+	other := idOf(e.want(e.postMentions(ana, host, "yo @robin", mention(rob, "yo @robin", "@robin", "Robin R")), 201, ""))
+	if out := e.mustOps("comments", "show", other.String()); !strings.Contains(out, "Robin R") || !strings.Contains(out, "@robin") {
+		t.Fatalf("comments show:\n%s", out)
 	}
 	// No mentions: no snapshot.
 	plain := e.post(ana, host, "no one")

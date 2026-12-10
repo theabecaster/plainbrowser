@@ -344,22 +344,23 @@ comment id includes that person again.
    remove the table's rows.
 5. **Deleting the comment (D5).** The window is measured from the **comment's own time** (its id's
    UUIDv7 time, chosen on the author's phone at Post) to the **Delete tap**, on the same clock.
-   Delete itself stays as it is today: the comment leaves the list at once; a refusal or a failure
-   puts it back with "Couldn't delete." A tap within 2 minutes also writes a local
-   `comment_retraction (comment_id, host, tapped_at, phase)` row **before** the `DELETE` is sent,
-   kept 24 hours (the recipients' unsend window), so the cards follow what really happened to the
-   comment, whatever happens to the sheet or the app:
-   - **`deleting`:** the model hands the engine the `DELETE`'s outcome. `204` (also "already
-     gone") → `confirmed`. A refusal (`403`, `account_banned`, a session error): the comment is
-     still there and the writer sees it back with "Couldn't delete."; the row ends and the cards
-     stay, which is the truth. **An unknown outcome** (offline, a lost answer, the sheet closed or
-     the app killed first): the writer saw "Couldn't delete." and the comment back, but the delete
-     may have landed. The engine never sends the `DELETE` again behind the writer's back (they were
-     told it failed); at its next run online it reads `one(comment_id, host)` (no account): absent
-     → the comment is gone for readers → `confirmed`; present → the delete did not land → the row
-     ends and the cards stay; a failed read → asked again at the next run, while the row lives.
-     A `confirmed` row whose comment the writer still sees (an unknown outcome that landed) also
-     takes it out of an open thread.
+   A tap within 2 minutes writes a local `comment_retraction (comment_id, host, tapped_at, phase)`
+   row **before** the `DELETE` is sent, kept 24 hours (the recipients' unsend window). The
+   **engine** then owns that delete, not the sheet, so the cards follow what really happens to
+   the comment whatever happens to the sheet or the app:
+   - **`deleting`:** the engine sends `DELETE /v1/comments/{id}` and, after an unknown outcome
+     (offline, a lost answer, the app killed), sends it again at each run online until it gets a
+     definite answer. The route answers `204` to a repeat and to a comment already gone, so a
+     retry is safe, and an earlier request still in flight can only end the same way. A read of the
+     comment is never taken as the answer: a comment still present may yet be deleted by a request
+     in flight. `204` → `confirmed`. A refusal (`403`, `account_banned`, a session error): the
+     comment is still there, the row ends, the cards stay, and an open thread puts the comment back
+     with "Couldn't delete." (today's line).
+   - **What the writer sees meanwhile:** the comment leaves the list at once, as today. An unknown
+     outcome shows no "Couldn't delete.": the delete is not failed, it is waiting for the network,
+     and it will happen (the writer asked for it and nothing has refused it). Only a definite
+     refusal brings the comment back. (Deletes outside this window keep today's behaviour: no
+     cards hang on them.)
    - **`confirmed`:** take back every **mention card** (a card with `mention`, never an ordinary
      comment card sent with Send in Messages) from this account whose `url` names this comment,
      through the existing `MessagesEngine.unsend` path: it drops a card that never left the outbox
@@ -592,7 +593,7 @@ Author's phone (engine)
   waiting ──refused──▶ idle            waiting ──unknown──▶ one(id) ──▶ as 201 | idle | waiting
   Delete tap ≤ 2 min after the comment ──▶ retraction row (deleting) ──DELETE──204──▶ confirmed ──▶ unsend each
                                           ├─refused──▶ ended (comment back, cards stay)
-                                          └─unknown──▶ next run: one() ──absent──▶ confirmed · present──▶ ended
+                                          └─unknown──▶ DELETE again at each run online, until 204 or refused
                                           mention card (and late self copies, 24 h); rows ──▶ unsent / cancelled
 Friend's device
   Envelope ──▶ NSE: DM accepted ∧ valid link ∧ mention ──▶ mention row (msg.cm) | other rows
@@ -704,9 +705,10 @@ Friend's device
 | 52b | App killed after the tap, before or after the `204` | Next run: DELETE again, then the unsends | engine |
 | 52c | Comment also sent to someone with Send in Messages | That ordinary card stays | engine |
 | 52d | Delete tapped within 2 min; the comment is held before the `DELETE` runs (`204`) | Cards taken back | engine |
-| 52e | DELETE refused (`account_banned`, `403`, session) | Comment back with "Couldn't delete."; row ends; cards stay | engine, model |
-| 52f | Unknown outcome; next run `one()` absent / present / fails | Cards taken back, open thread drops it / row ends, cards stay / asked again | engine |
-| 52g | Killed in `confirmed` before the unsends | Next run: the unsends; no `DELETE` is ever re-sent | engine |
+| 52e | DELETE refused (`account_banned`, `403`, session) | Comment back with "Couldn't delete." in an open thread; row ends; cards stay | engine, model |
+| 52f | Unknown outcome (offline, lost answer, killed); later online | No "Couldn't delete."; the engine sends DELETE again until `204` or a refusal; then as 52 / 52e | engine, model |
+| 52f2 | First DELETE still in flight while the retry runs | Both end `204`; cards taken back once | engine |
+| 52g | Killed in `confirmed` before the unsends | Next run: the unsends; no second DELETE | engine |
 | 52h | Sign Out with a row in either phase | Rows end with the account's data | engine |
 | 53 | Delete tapped after 2 min; card delivered late for an old comment; held by moderation with no Delete | Nothing taken back | engine |
 | 54 | Old build reads a comment with mentions | Plain `@robin` (unknown member ignored) | fixture |
@@ -759,7 +761,8 @@ Friend's device
 the account), B removes their name, either of them blocks the other, or B deletes the account.
 Hidden from readers, but still stored, while B is banned or the comment is held or removed by
 moderation. A report keeps its copy, names
-included, for 90 days. Database history keeps about 4 weeks more (moderation §9).
+included, for 90 days; longer while Plain holds the report for a safety or legal reason, and at
+least 7 days after such a hold is released (moderation §9). Database history keeps about 4 weeks more (moderation §9).
 
 **The policy changes in two places.** Both are proposals, **NOT approved until the owner says so**:
 
@@ -793,7 +796,7 @@ clear") gains the same exception.
 - **D5. After the writer deletes the comment:** the card is taken back if within 2 minutes; later
   the friend keeps the copy.
 - **Open:** the two privacy sentences in section 7.
-- **Q1 (open), "Your name in comments":** D1 publishes a friend's name, and a modified client could
+- **Q1 (open; the flag stays off until it is answered), "Your name in comments":** D1 publishes a friend's name, and a modified client could
   mention someone without sending the card, so the person would never know. Should the Passport
   list every comment that shows your name (site, who wrote it, when) with Remove My Name on each,
   served only to your own account? **Recommended: yes**: the only way a person can find every place
@@ -808,7 +811,7 @@ finding. Each open finding, decided on what the user should see:
 | Open finding (round 7) | Decision and why |
 |---|---|
 | Remove My Name unreachable for a banned friend; an unban republishes | **Hide while banned, back on unban** (1.2): a ban is reversible moderation, not anyone's choice to remove; nothing is public while hidden, and the friend can remove it once it shows. The card's menu and the route work while banned. A short-cut "ban deletes" was rejected |
-| D5 recovery after an unknown or refused Delete | **The cards follow the truth about the comment** (2.2 step 5): refused → the comment is back and the cards stay; unknown → read `one()` later, gone → take back, present → stay. The `DELETE` is never re-sent behind the writer's back (they were told it failed) |
+| D5 recovery after an unknown or refused Delete | **The cards follow the truth about the comment** (2.2 step 5): the engine owns a Delete within the window and repeats it until a definite answer (a present comment proves nothing while a request may be in flight; round 8); an unknown outcome is shown as pending, never as "Couldn't delete."; only a refusal brings the comment back, and then the cards stay |
 | D5 when moderation holds the comment between tap and `DELETE` | **Take back** when the comment ends up gone: the writer's intent is Unsend's; moderation keeps its own copy; the friend's card would show "no longer here" anyway |
 | A filtered friend's name charged to the writer | **Never charged.** Dropped, shown as `@robin` in the mention look (the writer sees it in the answer); probing bounded by its own counter, after which names are dropped without asking the filter |
 | Retention after moderation removal (minor) | Stated in §7 |

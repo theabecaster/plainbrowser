@@ -21,7 +21,7 @@ enum Assumptions {
         ("C14 b, d", "A write with a stamp older than the card's is ignored and leaves the card's content as it was, in either arrival order of a push and an app write (passed for app writes; the channel half for pushes)."),
         ("C14 e", "Plain's end ends any card whatever its stamp (passed for local cards; the channel half for a channel-backed card)."),
         ("C14 f", "A push-to-start delivered after the channel stored a newer message gets that message (explored both ways: `lateStartGetsStoredEnd`)."),
-        ("C15", "At its `staleDate` a card turns stale and its view redraws without answer buttons, with no process running and no update (device check C15)."),
+("C15", "Not assumed: P2c showed no redraw at the `staleDate` within 15 s, screen on. C15 asks whether a screen wake redraws a stale card; until then the stale date only hides buttons at the next redraw."),
         ("iOS", "A pending interval request fires at its moment unless removed; removal and delivery are atomic; reboot keeps pending requests and ends live cards; turning Live Activities off ends the app's cards; a request delivered with notifications off rings nothing."),
         ("server", "The server folds the same events with the same checks (§13.5), stamps only grow, and an end, once published, is final. Its internals (pool, repairs, quotas) are not in this model: the Go tests cover them."),
     ]
@@ -70,9 +70,12 @@ extension World {
                     out.append(Failure(property: "stopActsAtOnce", phone: p, detail: "a request is pending under a closed stop"))
                 }
             }
-            // An ended countdown never shows as running: with no process running, a card shows
-            // answer buttons only until its end (within the sample error, one tick here).
-            for c in ph.cards where showsButtons(p, c) && server.now > c.content.e {
+            // An ended countdown never shows as running once the server's zero update reached the
+            // phone (tier B, no process needed). Stated residual R3 (§13.8): before that, and on a
+            // local card, the card keeps its buttons until Plain runs.
+            let allDelivered = server.contentInFlight[p] == 0 && !server.startInFlight[p]
+            for c in ph.cards where c.pushed && !c.missedContent && allDelivered
+                && showsButtons(p, c) && server.now > c.content.e {
                 out.append(Failure(property: "endedShowsEnded", phone: p,
                                    detail: "card \(c.id) shows buttons at \(server.now), its end is \(c.content.e)"))
             }

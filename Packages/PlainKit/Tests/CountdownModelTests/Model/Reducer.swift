@@ -827,15 +827,6 @@ extension World {
             if !signedInR(p) {
                 a.sent = .ignored
             } else {
-                // A newer In or Late lifts an older local stop, read or not (§13.7): both are this
-                // person's intent in local order; an In that turns out ignored arms nothing anyway.
-                if v.isInOrLate, let s = phones[p].stopLc, e.lc > s {
-                    phones[p].stopLc = nil
-                    phones[p].stopMark = false
-                    phones[p].stopRemoveOpen = false
-                    phones[p].stopEndOpen = []
-                    cov.hit(unread ? "13.7.stopClearedUnread" : "13.7.stopCleared")
-                }
                 if unread {
                     a.unread = !f.held
                 } else if postEnd {
@@ -846,6 +837,17 @@ extension World {
                         a.sent = .ignored
                         cov.hit("13.7.ignored")
                     }
+                }
+                // A newer In or Late lifts an older local stop when it is validated as an answer,
+                // or when it is unread (§13.7): an unread action is promoted later and never
+                // validated again, and it is this person's latest intent in local order. An In
+                // that answers nothing (ignored) never lifts a stop.
+                if v.isInOrLate, a.sent != .ignored, let s = phones[p].stopLc, e.lc > s {
+                    phones[p].stopLc = nil
+                    phones[p].stopMark = false
+                    phones[p].stopRemoveOpen = false
+                    phones[p].stopEndOpen = []
+                    cov.hit(unread ? "13.7.stopClearedUnread" : "13.7.stopCleared")
                 }
             }
             phones[p].actions.append(a)

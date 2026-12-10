@@ -196,10 +196,11 @@ extension World {
         serverMinusWall(p).map { e - $0 }
     }
 
-    /// What the Lock Screen shows with no process running: answer buttons only while the content
-    /// is not at zero and the system has not marked the card stale (wall clock < `staleDate`).
+    /// What the Lock Screen shows with no process running: the buttons it was last drawn with,
+    /// until a content at zero lands. The system does not redraw at the `staleDate` (§9.1 P2c), so
+    /// the stale date hides nothing here; device check C15 asks whether a screen wake does.
     func showsButtons(_ p: Int, _ c: Card) -> Bool {
-        c.drawn.buttons && !c.content.z && server.now + phones[p].wallOffset < c.staleWall
+        c.drawn.buttons && !c.content.z
     }
 
     /// The record's content without its revision, to tell whether a write changes it.

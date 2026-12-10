@@ -53,13 +53,12 @@ public final class NoticesCenter {
     /// so a toast lost with the process would never come again. A claim under way is kept here
     /// too, at the revision it sends, so one place says what a later open may owe.
     @ObservationIgnored public private(set) var heldToast: Toast?
-    /// When Notices showed every entry (`toldAllAt`) or the ban notice its own (`toldAt`), on the
-    /// `toldTick` count: a claim under way then is not held for a later open.
+    /// When Notices or the ban notice drew each entry (`toldAt`), on the `toldTick` count: a
+    /// claim under way then is not kept for a later open.
     @ObservationIgnored private var toldTick = 0
-    /// Notices or the ban notice showed entries (`nil`: all of them): the shell takes its notice
-    /// toast away if it tells one of them, so nothing says it twice on screen.
-    @ObservationIgnored public var onTold: ((Set<String>?) -> Void)?
-    @ObservationIgnored private var toldAllAt = -1
+    /// Notices or the ban notice drew these entries: the shell takes its notice toast away if it
+    /// tells one of them, so nothing says it twice on screen.
+    @ObservationIgnored public var onTold: ((Set<String>) -> Void)?
     @ObservationIgnored private var toldAt: [String: Int] = [:]
     public private(set) var isLoadingMore = false
     /// Under way: the first read, or acknowledging what the screen is about to draw.
@@ -530,27 +529,44 @@ public final class NoticesCenter {
     private func told(_ toast: Toast, since tick: Int) -> Bool { told(id: toast.id, since: tick) }
 
     private func told(id: String, since tick: Int) -> Bool {
-        toldAllAt > tick || (toldAt[id] ?? -1) > tick
+        (toldAt[id] ?? -1) > tick
     }
 
     /// A held toast still tells the decision as it stands: from the list, or, for an entry past
     /// the pages read since (found on a later page, the list read again from its start), from
     /// the server, so a decision that moved on meanwhile never toasts. Nil: the server couldn't
-    /// say.
+    /// say, and the toast stays kept. False only on the server's word: the entry moved on, was
+    /// never counted seen, or is gone while Notices are on.
     private func stillStands(_ held: Toast) async -> Bool? {
-        guard held.session == session, availability == .available else { return false }
+        guard held.session == session else { return false }
         if notice(held.id) != nil || removedAt[held.id] != nil || next == nil { return stillCurrent(held) }
+        let now: ModerationNotice
         do {
-            let now = try await client.one(held.id)
-            guard held.session == session, availability == .available else { return false }
-            return now.rev == held.rev && NoticeRules.toastKind(now) == held.kind && now.seen
+            now = try await client.one(held.id)
         } catch {
             guard held.session == session else { return false }
             switch error {
-            case .notFound, .unavailable, .notSignedIn: return false
-            default: return nil
+            case .notFound:
+                // Gone, or Notices turned off (§12b: every route answers 404 then): the list says
+                // which, as for an appeal.
+                do {
+                    let page = try await client.list()
+                    guard held.session == session else { return false }
+                    guard let listed = page.notices.first(where: { $0.id == held.id }) else { return false }
+                    now = listed
+                } catch {
+                    if case .unavailable = error, held.session == session { handle(error, line: false) }
+                    return held.session == session ? nil : false
+                }
+            default:
+                // Offline, the server failing, or the session needing a sign-in again (a sign-out's
+                // reset ends the toast): kept.
+                return nil
             }
         }
+        guard held.session == session else { return false }
+        guard availability == .available else { return nil }
+        return now.rev == held.rev && NoticeRules.toastKind(now) == held.kind && now.seen
     }
 
     /// The toast could not show after all (a sheet, or Plain left the front, while the server
@@ -562,20 +578,14 @@ public final class NoticesCenter {
         keep(toast)
     }
 
-    /// Notices showed the entries (`ids` nil: the whole list), or the ban notice showed the ban
-    /// (`ids` its own): a held toast for one of them would tell it twice. A toast for another
-    /// entry keeps waiting.
-    public func told(_ ids: Set<String>? = nil) {
+    /// Notices drew these entries' rows, or the ban notice drew the ban: a toast for one of them
+    /// would tell it twice. Only an entry drawn counts: one never scrolled to keeps its toast.
+    public func told(_ ids: Set<String>) {
         toldTick += 1
         onTold?(ids)
-        if let ids {
-            for id in ids { toldAt[id] = toldTick }
-        } else {
-            toldAllAt = toldTick
-        }
+        for id in ids { toldAt[id] = toldTick }
         // Kept for later, or a claim under way: told now, so no later open or launch says it again.
-        guard let held = heldToast else { return }
-        if ids == nil || ids?.contains(held.id) == true { keep(nil) }
+        if let held = heldToast, ids.contains(held.id) { keep(nil) }
     }
 
     /// The gravest unseen entry that deserves a toast, looking past the first page while the

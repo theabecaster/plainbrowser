@@ -27,10 +27,10 @@ extension BrowserViewController {
             self.tabsUI.toast.show(toast.message, button: NoticesCenter.Toast.button) {
                 PassportHost.shared.present(route: .notices)
             }
-            // Notices or the ban notice opened while it shows (an iPad's sheet leaves the page in
-            // view): the entry is on screen there, so the toast goes.
+            // Notices or the ban notice drew its entry while it shows (an iPad's sheet leaves the
+            // page in view): the entry is on screen there, so the toast goes.
             center.onTold = { [weak self] ids in
-                guard let self, ids == nil || ids?.contains(toast.id) == true,
+                guard let self, ids.contains(toast.id),
                       self.tabsUI.toast.message == toast.message else { return }
                 self.tabsUI.toast.hide(animated: true)
             }

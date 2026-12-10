@@ -447,7 +447,7 @@ import Testing
         #expect(again.id == toast.id && again.rev == toast.rev)
         #expect(await server.acknowledged.count == calls, "no second claim")
         center.hold(again)
-        center.told()
+        center.told(["r1"])
         center.beginOpen()
         #expect(await center.claimToast() == nil, "Notices told it: never twice")
     }
@@ -531,7 +531,7 @@ import Testing
         await server.add(Self.removed(), toast: true)
         await center.becameActive()
         let toast = try #require(await center.claimToast())
-        center.told()
+        center.told(["r1"])
         center.hold(toast)
         center.beginOpen()
         #expect(await center.claimToast() == nil)
@@ -746,7 +746,7 @@ import Testing
         box.defaults = defaults
         let hooked = Hooked(server: server) { path in
             guard path.hasSuffix("/notices/seen"), let center = box.center else { return }
-            center.told()
+            center.told(["r1"])
             box.keptAfterTold = box.defaults?.dictionary(forKey: NoticesCenter.pendingKey) != nil
         }
         let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now }, defaults: defaults)
@@ -786,7 +786,7 @@ import Testing
         let later = try #require(box.later)
         #expect(center.heldToast == later)
         #expect(defaults.dictionary(forKey: NoticesCenter.pendingKey) != nil)
-        center.told()
+        center.told(["r1"])
         #expect(center.heldToast == nil && defaults.dictionary(forKey: NoticesCenter.pendingKey) == nil)
     }
 
@@ -804,7 +804,7 @@ import Testing
         let hooked = Hooked(server: server) { path in
             // The one-entry read that checks the kept toast.
             guard path.hasSuffix("/notices/r1"), let center = box.center else { return }
-            center.told()
+            center.told(["r1"])
         }
         let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now }, defaults: defaults)
         box.center = center
@@ -857,6 +857,45 @@ import Testing
         #expect(center.availability == .unavailable)
         await server.setRoutesOff(false)
         await center.becameActive()
+        #expect(await center.claimToast()?.id == "r1")
+    }
+
+    // MARK: Review round 14 (Codex)
+
+    /// A kept toast for an entry past the first page, then Notices off while it is checked: the
+    /// 404 is not taken for the entry gone, and the toast shows once Notices are back.
+    @Test func aKeptToastCheckedWhileNoticesAreOffStaysKept() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        let center = NoticesCenter(client: NoticesClient(transport: server, now: { Self.now }), now: { Self.now })
+        await server.add(ModerationNotice(id: "r1", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now.addingTimeInterval(-3600), host: "example.com", text: "x"), toast: true)
+        for i in 0..<50 {
+            await server.add(ModerationNotice(id: "h\(i)", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now.addingTimeInterval(Double(i + 1)), text: "x"))
+        }
+        await center.becameActive()
+        center.hold(try #require(await center.claimToast()))
+        await center.becameActive()
+        #expect(center.notice("r1") == nil)
+        await server.setRoutesOff(true)
+        #expect(await center.claimToast() == nil)
+        #expect(center.heldToast?.id == "r1" && center.availability == .unavailable)
+        await server.setRoutesOff(false)
+        await center.becameActive()
+        #expect(await center.claimToast()?.id == "r1")
+    }
+
+    /// Notices opened and closed without drawing the kept toast's entry (past the first page):
+    /// only the rows drawn are told, and the toast still shows.
+    @Test func aKeptToastForAnEntryNeverDrawnStillShows() async throws {
+        let (server, center) = Self.make()
+        await server.add(ModerationNotice(id: "r1", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now.addingTimeInterval(-3600), host: "example.com", text: "x"), toast: true)
+        for i in 0..<50 {
+            await server.add(ModerationNotice(id: "h\(i)", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now.addingTimeInterval(Double(i + 1)), text: "x"))
+        }
+        await center.becameActive()
+        center.hold(try #require(await center.claimToast()))
+        await center.becameActive()
+        center.told(Set(center.notices.map(\.id)))
+        center.beginOpen()
         #expect(await center.claimToast()?.id == "r1")
     }
 

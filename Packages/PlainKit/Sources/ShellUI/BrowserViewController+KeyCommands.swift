@@ -119,6 +119,11 @@ extension BrowserViewController {
     /// opening a tab, the overview key and Escape (back to the page) act.
     func allowsShortcut(_ shortcut: KeyShortcut) -> Bool {
         guard presentedViewController == nil else { return false }
+        // Messages over the window (its full-window surface) owns the keys the page's controls
+        // would take, as a sheet does: a key never acts on a page out of sight. A key that asks
+        // for a page or the tabs is a page asked for: Messages gives way to it (`perform`;
+        // second round 11: ⌘2 changed the tab under Messages).
+        if isMessagesSurfaceOpen, !shortcut.asksForAPage { return false }
         if isShowingGallery {
             switch shortcut {
             case .newTab, .newPrivateTab, .showAllTabs, .dismiss: return true
@@ -153,6 +158,7 @@ extension BrowserViewController {
 
     /// Does what the control the shortcut stands for does, through the same path.
     func perform(_ shortcut: KeyShortcut) {
+        if isMessagesSurfaceOpen, shortcut.asksForAPage { givePageItsRoom(for: .outside) }
         switch shortcut {
         case .newTab, .newPrivateTab:
             if isShowingGallery, let shown = tabsUI.galleryTabs {
@@ -347,6 +353,19 @@ extension UIResponder {
 private extension Array {
     subscript(safe index: Int) -> Element? {
         indices.contains(index) ? self[index] : nil
+    }
+}
+private extension KeyShortcut {
+    /// The key brings a page or the tabs to the screen (rather than acting on the page there).
+    var asksForAPage: Bool {
+        switch self {
+        case .newTab, .newPrivateTab, .reopenClosedTab, .undoCloseTab, .openLocation, .nextTab, .previousTab,
+             .selectTab, .showAllTabs:
+            true
+        case .closeTab, .closeOtherTabs, .reload, .stop, .reloadFromOrigin, .back, .forward, .find, .findNext,
+             .findPrevious, .addFavorite, .readLater, .reader, .zoomIn, .zoomOut, .actualSize, .history, .dismiss:
+            false
+        }
     }
 }
 #endif

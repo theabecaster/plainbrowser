@@ -768,8 +768,9 @@ extension BrowserViewController {
     ///   from under it (owner, 2026-12-07);
     /// - a page asked for in a split's other pane closes the side pane, which covers it.
     ///
-    /// Inside the window, Messages' own coverings need no door: the surface covers every control
-    /// that could ask, and the post viewer goes with any other tab (`show`) or address (`load`).
+    /// Inside the window, Messages' own coverings need no other door: the surface covers every
+    /// control that could ask and owns the keys (`allowsShortcut`; one that asks for a page comes
+    /// here), and the post viewer goes with any other tab (`show`) or address (`load`).
     /// A tab picked or an address typed under Full Width stays out of sight, as the state rules
     /// say ("The page with the pane over the whole width"): that rule is not this function's.
     ///
@@ -791,6 +792,12 @@ extension BrowserViewController {
         if ask == .otherPane {
             // In a split the pane covers the second page (`DuoLayout.sidePaneCoversSecondPane`),
             // and with the whole width both: the page would open out of sight (second round 7).
+            return closeSidePane(animated: animated)
+        }
+        // A page that lands in a split's second pane, which the pane covers there (Switch to
+        // Window to that half): the pane closes for it, as for `.otherPane` (second round 11).
+        if ask == .outside, session.tabs.shownSplit != nil, session.tabs.focusedPane == 1,
+           duo.layout?.sidePaneCoversSecondPane == true {
             return closeSidePane(animated: animated)
         }
         let fromChat = (ask == .chat || ask == .post) && isMessagesInPane

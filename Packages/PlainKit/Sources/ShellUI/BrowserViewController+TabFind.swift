@@ -162,11 +162,13 @@ extension BrowserViewController {
         if isEditingAddress { endAddressEditing() }
         if presentedViewController != nil { closeSheet() }
         if isShowingGallery { dismissGalleryFading() }
-        // A page asked for from outside this window: Messages over it gives way, as for a link
-        // from another app (second round 9).
-        givePageItsRoom(for: .outside)
         sideTabsSelect(id)
-        return store.selectedTabID(in: session.tabs.windowID) == id
+        // A page asked for from outside this window: Messages over it gives way, as for a link
+        // from another app (second round 9), once the tab has its pane (a split's covered half
+        // closes the side pane; second round 11).
+        guard store.selectedTabID(in: session.tabs.windowID) == id else { return false }
+        givePageItsRoom(for: .outside)
+        return true
     }
 }
 

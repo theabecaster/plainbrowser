@@ -77,6 +77,23 @@ extension XCUIElement {
         return false
     }
 
+    /// Taps a button that a late keyboard can move. On the iPad simulator the full keyboard can
+    /// rise a second after the typing ends and slide a form sheet up: a tap computed before the
+    /// slide lands where the button was and does nothing (seen in the Notices appeal and the
+    /// banned Passport, 2026-12-10). Waits for the button to hold still, taps, and taps once more
+    /// only when `landed` stays false and the button still reads `label` (it took no tap; the
+    /// app ignores a second send while one is on its way). Returns whether `landed` came true.
+    @discardableResult
+    func tapWhenSettled(label: String, within timeout: TimeInterval = 3, landed: () -> Bool) -> Bool {
+        waitForStableFrame(timeout: 3, interval: 0.3)
+        tap()
+        if waitUntil(timeout: timeout, landed) { return true }
+        guard exists, isEnabled, self.label == label, !landed() else { return landed() }
+        waitForStableFrame(timeout: 3, interval: 0.3)
+        tap()
+        return waitUntil(timeout: timeout, landed)
+    }
+
     /// Deletes the text in a field (it taps the field first).
     func clearText() {
         guard let value = value as? String, !value.isEmpty else { return }

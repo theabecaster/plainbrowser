@@ -516,11 +516,19 @@ struct NewDeviceJoinTests {
         #expect(await server.exact("POST /v1/devices") == enrollments, "tried to enroll on a list older than the checkpoint")
         #expect(await !new.probe.account.isReady)
 
+        // iCloud Keychain loses the key again: only this phone's own copy is left. Two tries, each
+        // to its end, so no try still holds the iCloud copy.
+        try newCloud.forgetRetiredAccountKey(joined.publicKey, account: account)
+        await new.engine.retrySetup()
+        await new.engine.retrySetup()
+        #expect(await !new.probe.account.isReady)
         // The server shows the real list again: the key the scan brought sets the phone up.
         await server.showRealList(of: "ana")
         await server.fail("/v1/devices", times: 0)
         await new.engine.retrySetup()
         try await eventually("ready with the key the scan brought") { await new.probe.account.isReady }
+        #expect(try newCloud.accountKey(account, signing: joined.publicKey) == nil, "set up with the iCloud copy, not the phone's own")
+        #expect(try new.secrets.localAccountKey(account)?.key == joined)
     }
 
     /// A scan brought the key and its checkpoint, iCloud Keychain brings the same key before

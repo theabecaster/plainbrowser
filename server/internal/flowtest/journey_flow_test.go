@@ -248,6 +248,20 @@ func TestAStartFreshNoticeIsDroppedAfterItsTries(t *testing.T) {
 	if !strings.Contains(e.logs.String(), "start fresh mail dropped") {
 		t.Fatal("the dropped notice was not logged")
 	}
+
+	// A row past its tries (the delete after its last failure was lost) goes unsent.
+	e.mail.SetFail(nil)
+	_, r = ana.replaceKey(e.freshSignIn("ana@example.com"))
+	e.want(r, 200, "")
+	e.exec(`UPDATE start_fresh_mail SET attempts = 9`)
+	before := len(e.mail.Sent())
+	e.run("start_fresh_mail")
+	if len(e.mail.Sent()) != before {
+		t.Fatal("a notice past its tries was sent again")
+	}
+	if n := e.count(`SELECT count(*) FROM start_fresh_mail`); n != 0 {
+		t.Fatalf("%d notices past their tries left", n)
+	}
 }
 
 // Sign-ups that use up the part of the budget new addresses may use never

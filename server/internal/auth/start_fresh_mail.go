@@ -56,12 +56,13 @@ func (s *Service) SendStartFreshMail(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		done := s.sendStartFresh(ctx, account, at, now)
+		// A row past its tries (its last failure's delete was lost) goes unsent.
+		done := attempts <= startFreshMailTries && s.sendStartFresh(ctx, account, at, now)
 		if !done && attempts < startFreshMailTries {
 			continue // tried again at next_at
 		}
 		if !done {
-			s.Log.Error("start fresh mail dropped", "tries", attempts)
+			s.Log.Error("start fresh mail dropped", "tries", min(attempts, startFreshMailTries))
 		}
 		if _, err := s.Pool.Exec(ctx, `DELETE FROM start_fresh_mail WHERE account_id = $1 AND started_at = $2`, account, at); err != nil {
 			return err

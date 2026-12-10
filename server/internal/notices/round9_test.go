@@ -3,6 +3,7 @@ package notices_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 
 	"plainbrowser.com/server/internal/apns"
 	"plainbrowser.com/server/internal/auth"
+	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/mail"
 	"plainbrowser.com/server/internal/notices"
@@ -953,5 +955,72 @@ func TestNobodyToTellEndsEachRowWithWhy(t *testing.T) {
 	}
 	if len(e.mail.Sent()) != 0 || len(e.push.Sent()) != 0 {
 		t.Fatal("something was sent")
+	}
+}
+
+// The previous build checks a new row's id only against its own tables:
+// during the deploy overlap it could give an expired comment's or a purged
+// report's id to a new row, which the old decision, its appeal and the
+// operator's commands would then act on (review 51). The database refuses
+// it with the unique violation each old handler answers as a reused id; a
+// decision whose comment row is now someone else's is refused as well.
+func TestAPreviousBuildNeverTakesANamedID(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	ana, ben, cy := e.user("ana"), e.user("ben"), e.user("cy")
+	reused := func(err error, constraint string) bool {
+		var pg *pgconn.PgError
+		return errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == constraint
+	}
+	// An appealed removal whose thread expired.
+	c := e.post(ana, "gone soon")
+	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "6")
+	ev := e.commentEvent(c)
+	e.seen(ana, ev.ID, 1)
+	e.want(e.appeal(ana, ev.ID, "removed", 1, "This was not spam at all."), 200, "")
+	e.exec(`DELETE FROM comments WHERE id = $1`, c)
+	// The previous build's post, with that id, by ben.
+	const insert = `INSERT INTO comments (id, host, account_id, body, body_hash, state, author_tag, created_at, last_reply_at, expires_at)
+		VALUES ($1, $2, $3, 'not the same words', '\x00', 'visible', $4, $5, $5, $6)`
+	now := e.clock.Now()
+	if _, err := e.app.Pool.Exec(ctx, insert, c, host, ben.id, comments.AuthorTag(host, ben.id), now, now.Add(365*day)); !reused(err, "comments_pkey") {
+		t.Fatalf("the previous build's comment with a decided id: %v", err)
+	}
+	// A comment report closed (cy's entry names it), then purged.
+	d := e.post(ana, "reported, closed")
+	r := e.report(cy, d)
+	e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", itoa(e.crev(r)))
+	e.exec(`DELETE FROM comment_reports WHERE id = $1`, r)
+	if _, err := e.app.Pool.Exec(ctx, `INSERT INTO comment_reports (id, comment_id, reporter, category, host, author, body_copy, created_at)
+		VALUES ($1, $2, $3, 4, $4, $5, 'x', $6)`, r, d, ben.id, host, ana.id, now); !reused(err, "comment_reports_pkey") {
+		t.Fatalf("the previous build's comment report with a named id: %v", err)
+	}
+	// A Messages report id a keep still names.
+	m := ids.NewV4()
+	e.exec(`INSERT INTO report_keeps (kind, report_id, kept_until) VALUES ('message', $1, $2)`, m, now.Add(day))
+	const report = `INSERT INTO reports (reporter, report_id, reporter_device, conversation_id, category, manifest_hash, request, reported, items, received_at)
+		VALUES ($1, $2, $3, $4, 4, '\x00', '{}', ARRAY[$5]::uuid[], 1, $6)`
+	if _, err := e.app.Pool.Exec(ctx, report, cy.id, m, cy.device, ids.NewV4(), ana.id, now); !reused(err, "reports_id") {
+		t.Fatalf("the previous build's Messages report with a kept id: %v", err)
+	}
+	// Ids nothing names still go in, each kind under its own name: the same
+	// id as a comment report is a new Messages report.
+	e.exec(report, cy.id, r, cy.device, ids.NewV4(), ana.id, now)
+	e.exec(`INSERT INTO comment_reports (id, comment_id, reporter, category, host, author, body_copy, created_at)
+		VALUES ($1, $2, $3, 4, $4, $5, 'x', $6)`, m, d, ben.id, host, ana.id, now)
+	e.post(ben, "a new comment")
+	// Past the database (its trigger off, as on a build before 0032): the
+	// decision on ana's comment never acts on ben's.
+	e.exec(`ALTER TABLE comments DISABLE TRIGGER comments_id_unused`)
+	e.exec(insert, c, host, ben.id, comments.AuthorTag(host, ben.id), now, now.Add(365*day))
+	e.exec(`ALTER TABLE comments ENABLE TRIGGER comments_id_unused`)
+	// Removed by the previous build too, so a restore reaches the decision.
+	e.exec(`UPDATE comments SET state = 'removed' WHERE id = $1`, c)
+	before := e.snapshot()
+	e.refused("names a comment by someone else", "appeals", "uphold", ev.ID, "--account", "@ana", "--rev", "1")
+	e.refused("names a comment by someone else", "appeals", "reverse", ev.ID, "--account", "@ana", "--rev", "1")
+	e.refused("names a comment by someone else", "comments", "restore", c.String(), "--account", "@ana", "--rev", "1")
+	if e.snapshot() != before {
+		t.Fatal("a refused command changed something")
 	}
 }

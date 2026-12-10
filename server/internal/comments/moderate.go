@@ -300,10 +300,16 @@ func checkTarget(ctx context.Context, tx pgx.Tx, comment ids.ID, ev *modevents.E
 
 // checkCurrent refuses an active comment decision that is no longer the
 // comment's (modevents.CommentIsCurrent): nothing is acted on until the
-// backfill gives the comment its decision. Nil ev passes.
-func checkCurrent(ctx context.Context, tx pgx.Tx, ev *modevents.Event) error {
+// backfill gives the comment its decision. A comment row by another author
+// than the decision's is not the comment it was made on (an id taken again:
+// the database refuses that since 0032, so this is the last line). Nil ev
+// passes; nil c (its thread expired) checks only the lifts.
+func checkCurrent(ctx context.Context, tx pgx.Tx, ev *modevents.Event, c *row) error {
 	if ev == nil {
 		return nil
+	}
+	if c != nil && (c.Account == nil || *c.Account != ev.Account) {
+		return ErrIDTaken
 	}
 	if current, err := modevents.CommentIsCurrent(ctx, tx, ev); err != nil {
 		return err
@@ -312,6 +318,10 @@ func checkCurrent(ctx context.Context, tx pgx.Tx, ev *modevents.Event) error {
 	}
 	return nil
 }
+
+// ErrIDTaken refuses a comment decision whose comment id now names another
+// person's comment (checkCurrent).
+var ErrIDTaken = errors.New("refused: the comment's id now names a comment by someone else, not the one decided on. Nothing changed")
 
 // Silent is a silent removal's two requirements (design §3): rule 6 and
 // the operator's written reason.
@@ -436,7 +446,7 @@ func Restore(ctx context.Context, pool db.Beginner, id ids.ID, t Target, mistake
 			return err
 		}
 		// A decision a previous build's restore left behind lifts nothing now.
-		if err := checkCurrent(ctx, tx, ev); err != nil {
+		if err := checkCurrent(ctx, tx, ev, c); err != nil {
 			return err
 		}
 		restored, err := restoreLocked(ctx, tx, c, root, t.Now)
@@ -486,7 +496,7 @@ func Unsilence(ctx context.Context, pool db.Beginner, id ids.ID, t Target) (*Res
 			return err
 		}
 		// A decision a previous build's restore left behind is not unsilenced.
-		if err := checkCurrent(ctx, tx, ev); err != nil {
+		if err := checkCurrent(ctx, tx, ev, c); err != nil {
 			return err
 		}
 		reports, err := collectIDs(tx.Query(ctx, `SELECT id FROM comment_reports WHERE comment_id = $1 AND outcome = 'removed'`, c.ID))
@@ -534,10 +544,8 @@ func onEvent(ctx context.Context, pool db.Beginner, eventID ids.ID, t Target, fn
 		// Only while the comment exists: once its thread expired there is
 		// no restriction an answer could lift, and the backfill cannot reach it.
 		if c != nil {
-			if current, err := modevents.CommentIsCurrent(ctx, tx, ev); err != nil {
+			if err := checkCurrent(ctx, tx, ev, c); err != nil {
 				return err
-			} else if !current {
-				return modevents.ErrCommentMoved
 			}
 		}
 		return fn(tx, ev, c, root)

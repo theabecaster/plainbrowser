@@ -937,11 +937,18 @@ account's before the first of them, and someone who has only the email inbox mus
   again and a reinstall; it deletes them on Delete Account and when another account signs in;
   at most 8 (the oldest go first) and 90 days (the server's rows live as long; expired ones go
   whenever the list is read or added to). The answer can reach the phone three ways, and each
-  keeps the proof: the current session's next call; the "Sign in again" check at each start
-  with the ended token (which also keeps a proof the Keychain refused the first time; signing
-  in again keeps such a refused one first, or fails with a Keychain error and changes nothing);
-  and a pending sign-out's answer (Sign Out before the phone heard, or a deleted install's
-  session), which names the account and stays pending until the proof is kept. Each Start Fresh
+  keeps the proof: the current session's next call (a request that finds its session gone only
+  under its transaction's locks, racing the Start Fresh, gets the same answer); the "Sign in
+  again" check at each start with the ended token, which the phone keeps whatever the reason
+  (a session that merely expired answers nothing, and the check drops it); and a pending
+  sign-out's answer (Sign Out before the phone heard, or a deleted install's session), which
+  names the account and stays pending until the proof is kept. When the Keychain refuses the
+  proof, the session file marks it pending (`resetProofPending`, written before the token's item
+  goes) and the token stays in the ended credential or, if that could not be written either, in
+  the session's own item, which an ended session never uses again. The start check, signing in
+  again (before it replaces the token; a Keychain that fails there fails the sign-in, which
+  changes nothing) and Sign Out (before the erase; else held as a pending sign-out) each keep it
+  from there. Each Start Fresh
   sends the account's proofs as `ended` (base64url tokens, newest first), read once so every
   resend carries the same body.
 - **The server.** At the limit only, under the account lock: one more is allowed when no

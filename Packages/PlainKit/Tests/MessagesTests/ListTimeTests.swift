@@ -166,79 +166,52 @@ import Testing
         #expect(try await time(store) == 1_000)
     }
 
-    /// "Message unsent" placeholders a phone wrote before 2026-12-10 from the history log carry the
-    /// unsend's server time as their own. The repair (`m16.unsent-list-time`) clears that time
-    /// only where a later message the server took more than a minute earlier proves it is not the
-    /// message's; a row that only looks like one (a snapshot's message unsent later) keeps its own.
-    @Test func theRepairClearsOnlyATimeProvenNotThePlaceholders() async throws {
-        let (store, contact) = try await store()
-        // A legacy placeholder (no device, membership version 0, the unsend's time 130000, two
-        // minutes after it was sent) with a later message the server took at 12000, more than a
-        // minute before: 130000 cannot be its own time. It loses it.
-        try await message(store, contact, seq: 9, sent: 9_000, server: 9_100)
-        try await store.write { db in
-            try db.execute(
-                sql: """
-                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state)
-                    VALUES (1, ?, ?, 10, 10, 0, 10000, 130000, 0, 4)
-                    """,
-                arguments: [contact, ID16.random().bytes]
-            )
+    /// Migration `m16.unsent-list-time` never touches a message's server time. A message restored
+    /// from a snapshot and unsent later looks like an old build's "Message unsent" placeholder
+    /// (no device, membership version 0) and its time is its own, whether it is the chat's newest
+    /// row or has a later message the server stamped more than a minute earlier (the server's
+    /// stamps follow its wall clock, which can step back). Run through the real migrator: the
+    /// store is opened again with m16 not yet applied.
+    @Test func m16KeepsTheTimeOfAMessageUnsentAfterASnapshotRestore() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "m16-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = try MessagesStore.open(directory: folder)
+        try await first.write { db in
+            let contact = try db.contactID(ID16.random(), nowMs: 1)
+            try db.execute(sql: "INSERT INTO conversation (server_id, kind, state, last_activity_at, created_at) VALUES ('c', 0, 0, 999999, 1000)")
+            try db.execute(sql: "INSERT INTO conversation (server_id, kind, state, last_activity_at, created_at) VALUES ('d', 0, 0, 999999, 500)")
+            let insert = """
+                INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state, author_device)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """
+            // Chat 1: the restored-then-unsent message is not the newest; the message after it
+            // came with its device and carries a server time two minutes older.
+            for (seq, version, sent, server, state, device) in [
+                (9, 1, 9_000, 9_100, 3, "dev"), (10, 0, 130_000, 130_050, 4, nil), (11, 1, 11_900, 12_000, 3, "dev"),
+            ] as [(Int64, Int64, Int64, Int64, Int64, String?)] {
+                try db.execute(sql: insert, arguments: [1, contact, ID16.random().bytes, seq, seq, version, sent, server, state, device])
+            }
+            // Chat 2: it is the newest row.
+            try db.execute(sql: insert, arguments: [2, contact, ID16.random().bytes, 3, 3, 0, 63_000, 63_040, 4, nil as String?])
+            try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = 'm16.unsent-list-time'")
         }
-        try await message(store, contact, seq: 11, sent: 11_900, server: 12_000)
-        try await store.write { db in
-            try db.execute(sql: "UPDATE message SET author_device = 'dev' WHERE seq = 11")
-            // A second chat whose newest row looks the same and has nothing after it: nothing
-            // proves its time is not its own (a snapshot's message unsent later looks like this).
-            try db.execute(sql: "INSERT INTO conversation (server_id, kind, state, last_activity_at, created_at) VALUES ('d', 0, 0, 500, 500)")
-            try db.execute(
-                sql: """
-                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state)
-                    VALUES (2, ?, ?, 3, 3, 0, 3000, 63000, 0, 4)
-                    """,
-                arguments: [contact, ID16.random().bytes]
-            )
-            // A third: a later message only seconds earlier (the server may stamp a message a
-            // moment before the one it numbered just ahead of it): not proof either.
-            try db.execute(sql: "INSERT INTO conversation (server_id, kind, state, last_activity_at, created_at) VALUES ('e', 0, 0, 500, 500)")
-            try db.execute(
-                sql: """
-                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state)
-                    VALUES (3, ?, ?, 3, 3, 0, 3000, 40000, 0, 4)
-                    """,
-                arguments: [contact, ID16.random().bytes]
-            )
-            try db.execute(
-                sql: """
-                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state, author_device)
-                    VALUES (3, ?, ?, 4, 4, 1, 39000, 39500, 0, 3, 'dev')
-                    """,
-                arguments: [contact, ID16.random().bytes]
-            )
-            // A fourth: a message that could not be read (kind 1), unsent later: never a placeholder.
-            try db.execute(sql: "INSERT INTO conversation (server_id, kind, state, last_activity_at, created_at) VALUES ('f', 0, 0, 500, 500)")
-            try db.execute(
-                sql: """
-                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state)
-                    VALUES (4, ?, ?, 3, 3, 0, 3000, 90000, 1, 4)
-                    """,
-                arguments: [contact, ID16.random().bytes]
-            )
-            try db.execute(
-                sql: """
-                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state, author_device)
-                    VALUES (4, ?, ?, 4, 4, 1, 4000, 4100, 0, 3, 'dev')
-                    """,
-                arguments: [contact, ID16.random().bytes]
-            )
-        }
-        let serverTimes = {
-            try await store.read { db in try Row.fetchAll(db, sql: "SELECT server_at FROM message WHERE state = 4 ORDER BY conversation_id").map { $0["server_at"] as Int64? } }
+        first.close()
+        let state = { (store: MessagesStore) in
+            try await store.read { db in
+                (
+                    server: try Row.fetchAll(db, sql: "SELECT server_at FROM message WHERE state = 4 ORDER BY conversation_id").map { $0["server_at"] as Int64? },
+                    times: try Int64.fetchAll(db, sql: "SELECT last_activity_at FROM conversation ORDER BY id"),
+                    applied: try MessagesStore.migrator.appliedMigrations(db).last
+                )
+            }
         }
         for _ in 0..<2 {
-            try await store.write { db in try MessagesEngine.repairUnsentPlaceholderTimes(in: db) }
-            let got = try await serverTimes()
-            #expect(got == [nil, 63_000, 40_000, 90_000])
+            let store = try MessagesStore.open(directory: folder)
+            let after = try await state(store)
+            store.close()
+            #expect(after.applied == "m16.unsent-list-time")
+            #expect(after.server == [130_050, 63_040])
+            #expect(after.times == [12_000, 63_040])
         }
     }
 
@@ -556,8 +529,8 @@ import Testing
 
     /// A message a new phone restored from a snapshot in the log (no device of its own, as the
     /// snapshot does not say which), unsent afterwards: it keeps its server time through the
-    /// repair (`m16.unsent-list-time`), and its chat stays dated by it. Only a placeholder the
-    /// repair can prove was dated by its unsend loses that time.
+    /// repair (`m16.unsent-list-time`, which only dates every chat again), and its chat stays
+    /// dated by it.
     @Test func aSnapshotMessageUnsentLaterKeepsItsTimeThroughTheRepair() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -608,10 +581,7 @@ import Testing
         clock.advance(60)
         try await ben.engine.unsend(messageID: oops, conversationID: chat)
         try await eventually("ana2 shows it unsent") { await row()?.state == StoredMessageState.unsent.rawValue }
-        try await store2.write { db in
-            try MessagesEngine.repairUnsentPlaceholderTimes(in: db)
-            try MessagesEngine.repairListTimes(in: db)
-        }
+        try await store2.write { db in try MessagesEngine.repairListTimes(in: db) }
         #expect(await row()?.at == own)
         let listed = try await store2.read { db in try db.int("SELECT last_activity_at FROM conversation WHERE upper(server_id) = upper(?)", [chat]) }
         #expect(listed == own)

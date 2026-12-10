@@ -15172,36 +15172,33 @@ itself, its re-authentication and the trust policy are unchanged.
   is a second migration, `m16.unsent-list-time`).** A chat whose only message was deleted for me,
   or whose only send was taken back before it left, kept that message's time (an empty chat fell
   back to the row's stored time, which the message had raised): an empty chat now takes the time
-  it was made here (`created_at`). A "Message unsent" placeholder a phone wrote while reading the
-  history log (the unsend there, its message's words forgotten) stored the unsend's server time as
-  the message's, and the list reads that time first: the chat was dated by the unsend, up to the
-  2-minute unsend window later (more if the unsend left late). Both placeholder paths (the
-  unsend from the log, and the log's own "unsent" record, which builds before this one filled from
-  such a placeholder) now keep only the message's own time.
-- **m16 clears a stored time only where it is proven wrong (Codex round 2, 2026-12-10).** A
-  message restored from a snapshot and unsent later carries every mark of an old placeholder
-  (unsent, no sending device, membership version 0, text, no edit or mention left) and its real
-  server time; nothing else in the file tells the two apart (its `sent_at` is its client id's
-  time, as a placeholder's is; the records that would say live only in the log, under keys the
-  migration does not hold). So m16 clears a placeholder's server time only when a later message
-  of the same chat, one that came with its sending device, was stamped by the server more than a
-  minute before it: the server numbers and stamps a chat's messages in the order it takes them,
-  so that time came after the message and is the unsend's. The minute covers two messages the
-  server stamps a moment apart in the other order. A message that could not be read, was edited,
-  mentions someone or came from a snapshot that recorded an edit is never touched.
-  Residual error: a placeholder that is the newest message of its chat has nothing after it to
-  prove anything, so it keeps the unsend's time. That chat sorts by when the message was taken
-  back instead of when it was sent: usually under 2 minutes later (the Undo Send window), more
-  if the unsend waited to leave. Only on a phone that restored the chat from the history log on
-  a build before this one, with the message's words already forgotten there, and only until the
-  next message in that chat. Every other chat and every other phone is exact.
+  it was made here (`created_at`), and m16 dates every chat again. A "Message unsent" placeholder
+  a phone wrote while reading the history log (the unsend there, its message's words forgotten)
+  stored the unsend's server time as the message's, and the list reads that time first: the chat
+  was dated by the unsend. Both placeholder paths (the unsend from the log, and the log's own
+  "unsent" record, which builds before this one filled from such a placeholder) now store no
+  server time, so new restores are right.
+- **Placeholders already stored keep the unsend's time (accepted, Codex rounds 2 and 3,
+  2026-12-10).** A message restored from a snapshot and unsent later carries every mark of such
+  a placeholder (unsent, no sending device, membership version 0, its words gone) and its own,
+  real server time. Nothing stored tells the two apart: its `sent_at` is its client id's time,
+  as a placeholder's is, and the records that would say live only in the log, under keys a
+  migration does not hold. Order does not prove it either: the server stamps each message with
+  its wall clock (`clock.System`, `time.Now()`, no guard against a step back), so a later message
+  can carry an earlier time. Clearing the time would damage real messages, so m16 leaves every
+  server time alone. Residual: on a phone that restored a chat from the history log on a build
+  before this one, with the unsent message's words already forgotten there, a chat whose newest
+  row is such a placeholder is dated by the unsend: up to about 2 minutes late (the Undo Send
+  window; more if the unsend waited to leave), until the next message in that chat. A
+  placeholder that is not the newest row changes nothing the list shows.
 - **Proven on the upgrade path.** `ListTimeUpgradeTests` opens a store file written by the
   TestFlight build before the fix (tf/2612092337), through that build's own restore path (a
   throwaway test on a checkout of the tag: chats with messages, an empty chat, a group with only
   its own lines, a restored "Message unsent" placeholder, a message on its way; every chat dated
   by the restore). The current store opens it as an updated phone does: m15 and m16 run once,
   every chat takes its last message's time by the rule (an empty one its own; Dan's, whose
-  newest row is the placeholder, keeps the unsend's time, the residual above), the list order
+  newest row is the placeholder, keeps the unsend's time, the accepted residual), no server
+  time changes, the list order
   follows, nothing else in the file changes, a second open changes nothing, and the repair reads
   the message index per chat (no scan of every message). The open took about 3 ms.
 - **On screen.** A move is the list's own diffable move, once; under Reduce Motion the rows

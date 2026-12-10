@@ -672,12 +672,8 @@ final class ChatMessageCell: UICollectionViewCell {
         var waiting: [UIView] = [reactions]
         for (bubble, label) in editBubbles { waiting += [bubble, label] }
         holdContent(waiting)
-        // The outline as drawn now: the cover at a reveal's first move; mid-way through it, when
-        // the row moves again, wherever the opening has reached (the cover's frame is already
-        // the end of it then), as that move restarts from what is on screen.
-        let opening = liftClipped ? (revealMask.layer.presentation()?.frame ?? revealMask.frame) : coverView.frame
         clipLift(to: coverView.frame, radius: coverView.layer.cornerRadius)
-        if captionView != nil, let target = layout?.contentFrame { holdCaptionWords(opening: opening, to: placed(target)) }
+        if captionView != nil, let target = layout?.contentFrame { holdCaptionWords(opening: coverView.frame, to: placed(target)) }
         // It comes in where it stands once the outline has reached it (the spring's perceptual
         // duration), not at the end of the spring's long settling tail. A Hide meanwhile stops
         // this fade (`holdContent`).
@@ -710,21 +706,23 @@ final class ChatMessageCell: UICollectionViewCell {
         let drawn = CGRect(x: frame.minX - 2, y: frame.midY - lines / 2, width: frame.width + 4, height: lines)
         let words = drawn.intersection(to).isNull ? drawn : drawn.intersection(to)
         let needed = Self.shareToHold(words, opening: from, to: to)
-        // A second move of the same reveal: words the drawn outline already holds keep the fade
-        // they are in.
-        let keeps = needed <= 0 && textLabel.layer.animation(forKey: "opacity") != nil
         let delay = Motion.time(of: Motion.contentSpring, toReach: needed)
         #if DEBUG
-        debugCaptionHolds.append("from \(from) to \(to) words \(words) share \(needed) delay \(delay) keeps \(keeps) at \(CACurrentMediaTime())")
+        debugCaptionHolds.append("from \(from) to \(to) words \(words) share \(needed) delay \(delay)")
         #endif
-        if keeps { return }
-        let alpha = textLabel.alpha
-        textLabel.layer.removeAnimation(forKey: "opacity")
-        textLabel.alpha = 0
-        UIView.animate(
-            withDuration: Motion.suggestionFade, delay: delay,
-            options: [.curveLinear, .allowUserInteraction]
-        ) { self.textLabel.alpha = alpha }
+        // The wait is counted in the label's own layer time, the clock the outline's spring runs
+        // on: a `UIView.animate` delay passes in wall time, so a window slowed for frame strips
+        // (`-PlainAnimationSpeed`) showed the words long before the outline held them.
+        let layer = textLabel.layer
+        layer.removeAnimation(forKey: "opacity")
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = Float(textLabel.alpha)
+        fade.duration = Motion.suggestionFade
+        fade.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + delay
+        fade.fillMode = .backwards
+        fade.timingFunction = CAMediaTimingFunction(name: .linear)
+        layer.add(fade, forKey: "opacity")
     }
 
     /// How far along its way (0 to 1) an outline opening from `from` to `to` must be before it

@@ -84,7 +84,11 @@ No new setting. One constant keeps the owner's choice cheap: `FixedChoices.messa
   outline, come in the same fade once the outline has reached them (after the spring's 0.32 s,
   not at the end of its settling tail). A photo's caption opens with the outline as a bubble;
   its words fade in once the spring has carried every edge of the outline past them
-  (`Motion.time(of:toReach:)`), so no letter shows cut by the moving edge. The name, picture, footer, time and faces ride with
+  (`Motion.time(of:toReach:)`), so no letter shows cut by the moving edge. That wait is counted
+  in the label's layer time (a Core Animation `beginTime`), the spring's own clock: a
+  `UIView.animate` delay passes in wall time, so frame strips slowed with `-PlainAnimationSpeed`
+  showed the words cut while the phone at full speed did not (`HiddenRevealCaptionTests` samples
+  the drawn frames at a tenth of the speed). The name, picture, footer, time and faces ride with
   the row from where they stood. The message is laid out at its new size before the move, so a
   photo never grows from a corner. Rows that come on screen or leave it in the move slide with
   the rest instead of fading where they stand.

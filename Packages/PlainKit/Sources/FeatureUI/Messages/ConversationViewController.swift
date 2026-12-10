@@ -2613,5 +2613,11 @@ final class ConversationRootView: UIView {
         }
         set {}
     }
+
+    /// UI tests see the order VoiceOver reads (XCUITest otherwise takes the subviews' order).
+    override var automationElements: [Any]? {
+        get { accessibilityElements }
+        set {}
+    }
 }
 #endif

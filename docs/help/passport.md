@@ -3,7 +3,7 @@ title: Your Passport: name, photo and account
 title_es: Tu Passport: nombre, foto y cuenta
 keys: { en: [passport, profile, my account, name, photo, profile picture, change name, my picture, change photo, remove photo, my code, member number, member since, card, username, account page, open my account, account settings, my profile], es: [pasaporte, perfil, mi cuenta, foto, cambiar nombre, cambiar foto, quitar foto, mi código, tarjeta, número de miembro, nombre de usuario, página de mi cuenta, ajustes de cuenta, mi perfil] }
 context: { en: "Messages: your account card, name, photo and code to add friends.", es: "Messages: tu tarjeta de cuenta, nombre, foto y código para amigos." }
-asks: { en: ["change my profile picture", "how do i change my name", "where is my friend code", "where do i manage my messages account", "show my username", "edit my photo", "what is the card with my number", "see when i joined"], es: ["cambiar mi foto de perfil", "como cambio mi nombre", "donde esta mi codigo para amigos", "donde administro mi cuenta de messages", "ver mi nombre de usuario", "editar mi foto"] }
+asks: { en: ["change my profile picture", "how do i change my name", "what's on the back of my card", "where do i manage my messages account", "show my username", "update the picture friends see", "what is the card with my number", "see when i joined"], es: ["cambiar mi foto de perfil", "como cambio mi nombre", "que hay atras de mi tarjeta", "donde administro mi cuenta de messages", "ver mi nombre de usuario", "desde cuando tengo cuenta"] }
 place: passport
 kind: howto
 since: 2612091530

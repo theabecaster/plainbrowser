@@ -3,7 +3,7 @@ title: Site Comments
 title_es: Site Comments
 keys: { en: [site comments, comments, discuss, talk about this site, comment bubble, public comments, write a comment, send a comment to a friend, share a comment, send in messages, like a comment, unlike], es: [comentarios, comentar, comentarios del sitio, enviar comentario a un amigo, compartir un comentario, comentario por mensaje, escribir un comentario, comentarios públicos, comento, comentar en una página] }
 context: { en: "Address bar bubble: the public thread every website has in Plain.", es: "Burbuja de la barra: el hilo público que cada sitio tiene en Plain." }
-asks: { en: ["read what other people say about a website", "leave a comment on a site", "public chat for every page", "who sees my comments", "reply to someone's comment", "send a comment to a friend", "report a rude comment", "what is the speech bubble"], es: ["leer lo que otros dicen de un sitio", "dejar un comentario en un sitio", "chat publico para cada pagina", "quien ve mis comentarios", "responder el comentario de alguien", "que es la burbuja de la barra"] }
+asks: { en: ["read what other people say about a website", "leave a comment on a site", "public chat for every page", "who sees my comments", "reply to someone's comment", "send a comment to a friend", "like a comment", "what is the speech bubble"], es: ["leer lo que otros dicen de un sitio", "dejar un comentario en un sitio", "chat publico para cada pagina", "quien ve mis comentarios", "responder el comentario de alguien", "que es la burbuja de la barra"] }
 place: page.comments
 kind: howto
 since: 2612091530

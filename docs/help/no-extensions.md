@@ -3,7 +3,7 @@ title: Extensions
 title_es: Extensiones
 keys: { en: [extensions, chrome extensions, add-ons, plugins, install extension, safari extensions, ublock], es: [extensiones, complementos, instalar extensión] }
 context: { en: "Why Plain has no add-ons, and what it does by itself instead.", es: "Por qué Plain no tiene complementos y qué hace por sí solo." }
-asks: { en: ["can i install an ad blocker add on", "does plain support chrome extensions", "add on for passwords", "install a browser plugin", "is there an extension store", "do i need an adblock app", "how do i add extra features", "userscripts support"], es: ["puedo instalar un bloqueador de anuncios", "plain soporta extensiones de chrome", "complemento para contraseñas", "instalar un plugin del navegador", "hay tienda de extensiones", "necesito una app de adblock"] }
+asks: { en: ["can i install an ad blocker add on", "does plain support chrome extensions", "safari extensions in plain", "install a browser plugin", "is there an extension store", "do i need an adblock app", "how do i add extra features", "userscripts support"], es: ["puedo instalar un bloqueador de anuncios", "plain soporta extensiones de chrome", "extensiones de safari en plain", "instalar un plugin del navegador", "hay tienda de extensiones", "necesito una app de adblock"] }
 place: none
 kind: absent
 since: 2612091530

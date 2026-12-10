@@ -3,7 +3,7 @@ title: Remove someone from a group, or leave it
 title_es: Quitar a alguien de un grupo, o salir
 keys: { en: [remove from group, remove member, kick from group, remove someone from group, leave group, exit group, group admin, get out of group], es: [quitar del grupo, sacar del grupo, salir del grupo, eliminar miembro, salirme del grupo, dejar el grupo, abandonar grupo, salir de un grupo] }
 context: { en: "Group chat info: take someone out, add people, or leave yourself.", es: "Info del grupo: quita a alguien, agrega gente o sal tú." }
-asks: { en: ["kick someone out of a group", "i want out of this group chat", "remove a member from the group", "how do i leave a group", "who is the group admin", "why can't i remove someone", "add one more person to the group", "stop getting group messages"], es: ["sacar a alguien de un grupo", "quiero salirme de este grupo", "quitar a un miembro del grupo", "como dejo un grupo", "quien es el administrador del grupo", "por que no puedo quitar a alguien"] }
+asks: { en: ["kick someone out of a group", "i want out of this group chat", "remove a member from the group", "how do i leave a group", "who is the group admin", "why can't i remove someone", "add one more person to the group", "can i still read a group after leaving"], es: ["sacar a alguien de un grupo", "quiero salirme de este grupo", "quitar a un miembro del grupo", "como dejo un grupo", "quien es el administrador del grupo", "por que no puedo quitar a alguien"] }
 place: messages
 kind: howto
 since: 2612091530

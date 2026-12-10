@@ -3,7 +3,7 @@ title: Plain's rules, in plain words
 title_es: Las reglas de Plain, en palabras simples
 keys: { en: [rules, terms, terms of use, allowed, age, how old, community guidelines], es: [reglas, términos, edad, qué está permitido] }
 context: { en: "Settings, About: the rules for using Plain and what gets enforced.", es: "Settings, About: las reglas para usar Plain y qué se aplica." }
-asks: { en: ["what is not allowed in plain", "how old do i need to be", "can two people share an account", "what gets people banned", "rules for using messages", "can i make a fake account", "what happens if i break the rules", "is harassment allowed"], es: ["que no se permite en plain", "que edad necesito", "dos personas pueden compartir una cuenta", "por que banean a la gente", "reglas para usar messages", "puedo hacer una cuenta falsa"] }
+asks: { en: ["what is not allowed in plain", "how old do i need to be", "can two people share an account", "what gets people banned", "rules for using messages", "can i make a fake account", "what happens if i break the rules", "is harassment allowed"], es: ["que no se permite en plain", "cuantos años necesito tener", "dos personas pueden compartir una cuenta", "por que banean a la gente", "reglas para usar messages", "puedo hacer una cuenta falsa"] }
 place: none
 kind: privacy
 since: 2612091530

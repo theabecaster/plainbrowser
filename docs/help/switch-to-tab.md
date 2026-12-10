@@ -3,7 +3,7 @@ title: Jump to a tab you already have open
 title_es: Saltar a una pestaña que ya tienes abierta
 keys: { en: [switch to tab, switch to window, find open tab, already open, duplicate tab, search my tabs, go to open tab, which tab, page already open], es: [cambiar de pestaña, pestaña abierta, ya abierta, buscar pestaña, pestaña duplicada, cambiar a ventana] }
 context: { en: "Address bar: jump to a page you already have open instead of a copy.", es: "Barra de direcciones: salta a una página que ya tienes abierta." }
-asks: { en: ["stop opening the same page twice", "go to an open tab by typing its name", "which tab was that site in", "find an open tab fast", "search my open tabs", "avoid duplicate tabs", "jump to a window", "the row that says switch to tab"], es: ["no abrir la misma pagina dos veces", "ir a una pestaña abierta escribiendo su nombre", "en que pestaña estaba ese sitio", "encontrar una pestaña abierta rapido", "buscar entre mis pestañas abiertas", "evitar pestañas repetidas"] }
+asks: { en: ["stop opening the same page twice", "go to an open tab by typing its name", "which tab was that site in", "find an open tab fast", "search my open tabs", "avoid duplicate tabs", "it says switch to window when i type a site", "the row that says switch to tab"], es: ["no abrir la misma pagina dos veces", "ir a una pestaña abierta escribiendo su nombre", "en que pestaña estaba ese sitio", "encontrar una pestaña abierta rapido", "buscar entre mis pestañas abiertas", "evitar pestañas repetidas"] }
 place: none
 kind: howto
 since: 2612091530

@@ -2,8 +2,8 @@
 title: See the earlier pages of a tab
 title_es: Ver las páginas anteriores de una pestaña
 keys: { en: [history of this tab, earlier pages, previous pages, go back several pages, back list, jump back, back button menu, forward list, pages I came from], es: [páginas anteriores, volver varias páginas, historial de la pestaña, lista de atrás, saltar atrás] }
-context: { en: "Bar: touch and hold Back to see and jump to this tab's earlier pages.", es: "Barra: mantén pulsado Back para ver y saltar a páginas anteriores." }
-asks: { en: ["go back several pages at once", "see the pages i visited in this tab", "jump back to a page i just left", "skip back without tapping many times", "how far back did i go", "where did i come from", "return to the first page in this tab", "list of pages in one tab"], es: ["volver varias paginas de una vez", "ver las paginas que visite en esta pestaña", "saltar a una pagina anterior", "como regreso sin tocar muchas veces", "de donde vine", "lista de paginas de una pestaña"] }
+context: { en: "Bar: touch and hold Back to see and jump to this tab's earlier pages.", es: "Barra: mantén presionado Back para ver y saltar a páginas anteriores." }
+asks: { en: ["go back several pages at once", "see the pages i visited in this tab", "jump back to a page i just left", "skip back without tapping many times", "go forward again after going back", "where did i come from", "return to the first page in this tab", "list of pages in one tab"], es: ["volver varias paginas de una vez", "ver las paginas que visite en esta pestaña", "saltar a una pagina anterior", "como regreso sin tocar muchas veces", "de donde vine", "lista de paginas de una pestaña"] }
 place: none
 kind: howto
 since: 2612091530

@@ -3,7 +3,7 @@ title: Import step by step
 title_es: Importar paso a paso
 keys: { en: [import steps, how to import, export from safari, choose file, choose browser, history from, import button, bookmarks file, import not working, after importing, imported file, what next after import], es: [pasos para importar, cómo importar, exportar de safari, elegir archivo, elegir navegador, importar historial, después de importar, archivo exportado, importar archivo, no funciona importar] }
 context: { en: "Settings, Import from Another Browser: the exact buttons, in order.", es: "Settings, Import from Another Browser: los botones exactos, en orden." }
-asks: { en: ["i can't find the import button", "which file do i pick to import", "import asks for a file how do i get one", "pick which profile's history to bring", "import is stuck on export", "step by step import from safari", "what do i tap after export", "it found nothing to import"], es: ["no encuentro el boton de importar", "que archivo elijo para importar", "importar pide un archivo como lo consigo", "elegir de que perfil traer el historial", "paso a paso importar desde safari", "que toco despues de exportar"] }
+asks: { en: ["where do i save the safari export", "which file do i pick to import", "import asks for a file how do i get one", "pick which profile's history to bring", "export from safari button", "step by step import from safari", "what do i tap after export", "import is taking a while"], es: ["donde guardo lo que exporte de safari", "que archivo elijo para importar", "importar pide un archivo como lo consigo", "elegir de que perfil traer el historial", "paso a paso para importar desde safari", "que toco despues de exportar"] }
 place: settings.import
 kind: howto
 since: 2612091530

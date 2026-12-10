@@ -3,7 +3,7 @@ title: The More menu
 title_es: El menú More
 keys: { en: [more, menu, three dots, page menu, options, where is, toolbar, settings, plain settings, where are settings], es: [menú, tres puntos, opciones, ajustes, ajustes de plain, configuración de plain, opciones de la página, más opciones, menú de tres puntos] }
 context: { en: "The three dots in the bar: everything you can do with the page.", es: "Los tres puntos de la barra: todo lo que puedes hacer con la página." }
-asks: { en: ["where is the menu", "what can i do with this page", "where did a button go", "where are the three dots", "find the options for a page", "how do i see all the options", "where are settings", "what is in the dots menu"], es: ["donde esta el menu", "que puedo hacer con esta pagina", "a donde se fue un boton", "donde estan los tres puntos", "encontrar las opciones de una pagina", "donde estan los ajustes"] }
+asks: { en: ["where is the menu", "what can i do with this page", "where did a button go", "where are the three dots", "menu with share and find", "how do i see all the options", "where are settings", "what is in the dots menu"], es: ["donde esta el menu", "que puedo hacer con esta pagina", "a donde se fue un boton", "donde estan los tres puntos", "encontrar las opciones de una pagina", "donde estan los ajustes"] }
 place: page.menu
 kind: howto
 since: 2612091530

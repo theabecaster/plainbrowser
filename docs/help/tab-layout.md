@@ -3,7 +3,7 @@ title: Tab Layout: tabs at the side
 title_es: Tab Layout: pestañas al lado
 keys: { en: [show sidebar, hide sidebar, hide titles, show titles, tab layout, tab bar, sidebar, tabs on the side, tab list, vertical tabs, tab strip, ipad tabs], es: [mostrar barra lateral, ocultar barra lateral, disposición de pestañas, pestañas al lado, barra lateral] }
 context: { en: "Settings, Tab Layout: tabs above the page or in a side list.", es: "Settings, Tab Layout: pestañas sobre la página o en una lista lateral." }
-asks: { en: ["put tabs on the side", "move the tab bar", "tabs in a sidebar", "vertical tabs", "tab list is greyed out", "change where my tabs show", "hide the sidebar", "show tab names"], es: ["poner las pestañas a un lado", "mover la barra de pestañas", "pestañas en una barra lateral", "pestañas verticales", "la lista de pestañas esta en gris", "cambiar donde salen mis pestañas"] }
+asks: { en: ["put tabs on the side", "move the tab bar", "tabs in a sidebar", "vertical tabs", "tab list is greyed out", "change where my tabs show", "hide the tab list on the side", "show tab names"], es: ["poner las pestañas a un lado", "mover la barra de pestañas", "pestañas en una barra lateral", "pestañas verticales", "la lista de pestañas esta en gris", "cambiar donde salen mis pestañas"] }
 place: settings.tabLayout
 kind: howto
 since: 2612091530

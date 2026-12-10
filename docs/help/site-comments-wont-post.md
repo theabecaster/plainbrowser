@@ -3,7 +3,7 @@ title: Why a comment won't post
 title_es: Por qué no se publica un comentario
 keys: { en: [can't post, couldn't post, link not allowed, too many links, already posted, commenting paused], es: [no se publica, enlace no permitido, ya publicaste esto] }
 context: { en: "Site Comments: the reason shown when your comment is refused.", es: "Site Comments: el motivo que aparece cuando tu comentario es rechazado." }
-asks: { en: ["my comment is rejected", "why can't i post a comment", "it says i already posted this", "comment with a link won't send", "commenting is paused", "wait a little while to post again", "the arrow button does nothing", "can't write on a site"], es: ["mi comentario es rechazado", "por que no puedo publicar un comentario", "dice que ya publique esto", "un comentario con enlace no se envia", "los comentarios estan pausados", "el boton de la flecha no hace nada"] }
+asks: { en: ["my comment is rejected", "why can't i post a comment", "it says i already posted this", "comment with a link won't send", "commenting is paused", "wait a little while to post again", "the arrow button does nothing", "can't write on a site"], es: ["me rechazan el comentario", "por que no puedo publicar un comentario", "dice que ya publique esto", "un comentario con enlace no se envia", "los comentarios estan pausados", "el boton de la flecha no hace nada"] }
 place: none
 kind: howto
 since: 2612091530

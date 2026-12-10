@@ -3,7 +3,7 @@ title: Close all tabs
 title_es: Cerrar todas las pestañas
 keys: { en: [close all tabs, close tabs, too many tabs, clear tabs, close other tabs, close this tab, close one tab, close current tab, close every tab, undo closing all tabs, reopen all tabs, tabs button, closing tabs], es: [cerrar todas las pestañas, demasiadas pestañas, cerrar esta pestaña, cerrar la pestaña actual, cerrar todas, cierro todas las pestañas, deshacer cerrar todas, recuperar pestañas cerradas, cerrar otras pestañas] }
 context: { en: "Tabs button menu: close one tab, the others, or all of them at once.", es: "Menú del botón Tabs: cierra una pestaña, las demás o todas a la vez." }
-asks: { en: ["i have too many tabs open", "close everything at once", "close all but this one", "i closed all my tabs by mistake", "clean up my tabs", "shut a tab without opening the switcher", "how do i get rid of tabs fast", "undo closing everything"], es: ["tengo demasiadas pestañas abiertas", "cerrar todo de una vez", "cerrar todas menos esta", "cerre todas por error", "limpiar mis pestañas", "como cierro pestañas rapido"] }
+asks: { en: ["i have too many tabs open", "close everything at once", "close all but this one", "i closed all my tabs by mistake", "clean up my tabs", "shut a tab without opening the switcher", "how do i get rid of tabs fast", "close all private tabs"], es: ["tengo demasiadas pestañas abiertas", "cerrar todo de una vez", "cerrar todas menos esta", "cerre todas por error", "limpiar mis pestañas", "como cierro pestañas rapido"] }
 place: tabs.switcher
 kind: howto
 since: 2612091530

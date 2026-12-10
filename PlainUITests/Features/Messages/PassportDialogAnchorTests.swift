@@ -235,10 +235,15 @@ extension XCTestCase {
             // its top and bottom (the status bar, the home indicator, the Duo's inner system bar
             // along one side). At the accessibility text sizes a popover can cover the whole
             // middle of an iPhone SE (round of 2026-12-10), so the search runs to those margins.
+            var points: [CGPoint] = []
+            for y in stride(from: CGFloat(0.08), through: 0.92, by: 0.02) {
+                for x in stride(from: CGFloat(0.04), through: 0.96, by: 0.04) {
+                    points.append(CGPoint(x: window.minX + window.width * x, y: window.minY + window.height * y))
+                }
+            }
             let centre = CGPoint(x: window.midX, y: window.midY)
-            let points = stride(from: 0.08, through: 0.92, by: 0.02).flatMap { y in
-                stride(from: 0.04, through: 0.96, by: 0.04).map { x in CGPoint(x: window.minX + window.width * x, y: window.minY + window.height * y) }
-            }.sorted { hypot($0.x - centre.x, $0.y - centre.y) < hypot($1.x - centre.x, $1.y - centre.y) }
+            func distance(_ p: CGPoint) -> CGFloat { hypot(p.x - centre.x, p.y - centre.y) }
+            points.sort { distance($0) < distance($1) }
             guard let away = points.first(where: { p in !keepOff.contains { $0.contains(p) } }) else {
                 XCTFail("no point to tap away from the popover: popover \(frame), window \(window)", file: file, line: line)
                 return

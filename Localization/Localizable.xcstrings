@@ -7720,13 +7720,13 @@
         }
       }
     },
-    "No. %lld" : {
+    "No. %@" : {
       "comment" : "A member number on the Passport card: short for Number",
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "N.º %lld"
+            "value" : "N.º %@"
           }
         }
       }

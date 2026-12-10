@@ -320,9 +320,8 @@ final class ChatMessageCell: UICollectionViewCell {
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
         func placed(_ rect: CGRect) -> CGRect { self.placed(rect) }
         body.frame = CGRect(x: 0, y: 0, width: width, height: layout.height)
-        // Lifted into a menu, it is the menu's to place until it lands; cut to an opening cover,
-        // the reveal's.
-        if liftView.superview === body, !liftClipped { liftView.frame = body.bounds }
+        // Lifted into a menu, it is the menu's to place until it lands.
+        if liftView.superview === body { liftView.frame = body.bounds }
 
         guard case .bubble(_, let bubble) = layout.row else {
             coverHeld = false
@@ -419,6 +418,15 @@ final class ChatMessageCell: UICollectionViewCell {
             hasCoverView = true
             coverView.isHidden = false
             coverView.setStyle(own: own)
+            if coverHeld, revealing {
+                // A reveal cut short (Hide Again while it opened, its row kept off screen): the
+                // cover is whole and opaque again now, not left fading or cut.
+                endRevealClip()
+                coverView.layer.removeAllAnimations()
+                coverView.alpha = 1
+                coverView.frame = placed(frame)
+                coverView.setGlyphShown(true)
+            }
             if !coverHeld {
                 coverView.frame = placed(frame)
                 coverView.alpha = 1
@@ -672,8 +680,15 @@ final class ChatMessageCell: UICollectionViewCell {
         guard coverHeld, !coverPending else { return }
         coverHeld = false
         moveID = nil
-        guard layout?.cover == nil else { return }
         endRevealClip()
+        if let frame = layout?.cover {
+            // Covered at the end (a hide, or a reveal Hide Again turned back): whole and opaque.
+            coverView.layer.removeAllAnimations()
+            coverView.alpha = 1
+            coverView.frame = placed(frame)
+            coverView.setGlyphShown(true)
+            return
+        }
         coverView.isHidden = true
         coverView.alpha = 1
         // What waited outside the message's outline comes in where it stands.
@@ -689,6 +704,14 @@ final class ChatMessageCell: UICollectionViewCell {
     /// A reveal under way: `liftView` shows the message through the opening cover.
     private var revealing = false
     private var liftClipped = false
+    /// The opening cover's outline, as `liftView`'s mask: `liftView` itself never moves for it,
+    /// so a menu holding it (`LiftView`) keeps its own geometry and animations.
+    private lazy var revealMask: UIView = {
+        let mask = UIView()
+        mask.backgroundColor = .black
+        mask.layer.cornerCurve = .continuous
+        return mask
+    }()
     /// The parts around the message, where they stood before the move (`holdChrome`), and where
     /// they go (`holdShapeForMove`).
     private var chromeBefore: [(UIView, CGPoint)] = []
@@ -709,12 +732,13 @@ final class ChatMessageCell: UICollectionViewCell {
 
     /// `liftView` (the message's own parts) seen only inside `rect` of its own coordinates.
     private func clipLift(to rect: CGRect, radius: CGFloat) {
-        liftClipped = true
-        liftView.clipsToBounds = true
-        liftView.layer.cornerCurve = .continuous
-        liftView.layer.cornerRadius = radius
-        liftView.bounds = rect
-        liftView.center = CGPoint(x: rect.midX, y: rect.midY)
+        if !liftClipped {
+            liftClipped = true
+            revealMask.layer.removeAllAnimations()
+            liftView.mask = revealMask
+        }
+        revealMask.layer.cornerRadius = radius
+        revealMask.frame = rect
     }
 
     /// `liftView` whole again, over the row.
@@ -722,10 +746,8 @@ final class ChatMessageCell: UICollectionViewCell {
         revealing = false
         guard liftClipped else { return }
         liftClipped = false
-        liftView.layer.removeAllAnimations()
-        liftView.clipsToBounds = false
-        liftView.layer.cornerRadius = 0
-        if liftView.superview === body { liftView.frame = body.bounds }
+        revealMask.layer.removeAllAnimations()
+        liftView.mask = nil
     }
 
     #if DEBUG

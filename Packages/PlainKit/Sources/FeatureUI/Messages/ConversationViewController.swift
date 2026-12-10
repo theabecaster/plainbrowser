@@ -583,7 +583,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
            let frame = layout.frame(at: index) {
             let top = collectionView.contentOffset.y
             if frame.maxY > top, frame.minY < top + collectionView.bounds.height {
-                pinned = (old[index].id, top - frame.minY)
+                // Where the eye sees it: mid-way through another row's move the drawn place is
+                // not the model's yet.
+                var offset = top - frame.minY
+                if let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)),
+                   let drawn = cell.layer.presentation(), let view = collectionView.layer.presentation() {
+                    offset = view.bounds.minY - drawn.frame.minY
+                }
+                pinned = (old[index].id, offset)
             }
         }
         hiddenAnchor = nil
@@ -696,15 +703,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                         Signposts.signposter.endInterval(reveals ? Signposts.messagesHiddenRevealMove : Signposts.messagesHiddenCoverMove, interval)
                     }
                 }
-                // A message shown from its cover: VoiceOver reads what it holds now.
-                if reveals, UIAccessibility.isVoiceOverRunning, let id = pinned?.id.message,
-                   let cell = moving.first(where: { $0.0.message?.id == id })?.0 {
-                    UIAccessibility.post(notification: .layoutChanged, argument: cell)
-                }
             } else {
                 collectionView.layoutIfNeeded()
                 if wasAtEnd, pinned == nil { scrollToEnd(animated: false) } else { restoreAnchor() }
                 reconfigureVisible()
+            }
+            // A message shown from its cover: VoiceOver reads what it holds now, in a crossfade too.
+            if moves.values.contains(false), UIAccessibility.isVoiceOverRunning, let id = pinned?.id.message,
+               let cell = collectionView.visibleCells.lazy.compactMap({ $0 as? ChatMessageCell })
+                .first(where: { $0.message?.id == id && $0.layout?.cover == nil }) {
+                UIAccessibility.post(notification: .layoutChanged, argument: cell)
             }
         } else if newIDs.count > oldIDs.count, Array(newIDs.prefix(oldIDs.count)) == oldIDs {
             // Appended: new messages at the end.

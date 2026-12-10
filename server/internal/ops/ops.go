@@ -581,11 +581,12 @@ func (e *Env) logRowIn(ctx context.Context, q db.Querier, command string, accoun
 		n = &note
 	}
 	if account != nil && (strings.HasPrefix(command, "comments ") || strings.HasPrefix(command, "appeals ")) {
-		// A comment or appeal row names the account only while it exists:
-		// the row's lock (KEY SHARE) holds a Delete Account until this
-		// commits, whose clearing then sees the row; after one, it is NULL.
+		// A comment or appeal row names the account only while it exists
+		// (no lock: the command's own lock order stays as it is). A row
+		// written beside a Delete Account that missed its clearing is
+		// cleared within the hour (modevents.ClearGoneAccounts).
 		_, err := q.Exec(ctx, `INSERT INTO ops_log (at, command, account_id, report_id, rule, note)
-			VALUES ($1, $2, (SELECT a.id FROM accounts a WHERE a.id = $3 FOR KEY SHARE), $4, $5, $6)`,
+			VALUES ($1, $2, (SELECT a.id FROM accounts a WHERE a.id = $3), $4, $5, $6)`,
 			e.Clock.Now(), command, account, report, rule, n)
 		return err
 	}

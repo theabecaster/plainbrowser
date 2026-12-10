@@ -863,6 +863,16 @@ func queue(ctx context.Context, tx pgx.Tx, e *Event, email bool, now time.Time) 
 // account goes, with its appeals, holds and pending notices (by the
 // tables' cascade). The ban record (tombstones, sanctions, the banned/
 // object) is not here and stays.
+// ClearGoneAccounts clears the account from comment and appeal log rows
+// whose account no longer exists: one written beside a Delete Account
+// after its clearing read the log, or left by a previous build's deletion.
+// The hourly job runs it.
+func ClearGoneAccounts(ctx context.Context, q db.Querier) error {
+	_, err := q.Exec(ctx, `UPDATE ops_log l SET account_id = NULL WHERE l.account_id IS NOT NULL AND (l.command LIKE 'comments %' OR l.command LIKE 'appeals %')
+		AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = l.account_id)`)
+	return err
+}
+
 func DeleteAccount(ctx context.Context, tx pgx.Tx, account ids.ID) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM mod_events WHERE account_id = $1`, account); err != nil {
 		return err
@@ -1424,10 +1434,6 @@ func Backfill(ctx context.Context, tx pgx.Tx, now time.Time) (Counts, error) {
 func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 	for _, s := range []string{
 		`DELETE FROM mod_events e WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = e.account_id)`,
-		// A Delete Account by a previous build left its comment and appeal
-		// log rows naming the account: they lose it, as DeleteAccount does.
-		`UPDATE ops_log l SET account_id = NULL WHERE l.account_id IS NOT NULL AND (l.command LIKE 'comments %' OR l.command LIKE 'appeals %')
-			AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = l.account_id)`,
 		// A reporter's entry goes with its report's own time: 90 days from
 		// when the report arrived, seen or not.
 		`DELETE FROM mod_events e WHERE e.kind = 'report' AND e.at <= $1::timestamptz - interval '90 days'`,

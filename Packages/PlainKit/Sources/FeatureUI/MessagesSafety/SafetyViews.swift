@@ -265,6 +265,9 @@ public struct BannedNoticeView: View {
                             if leaving == .signOut { ProgressView().controlSize(.small) }
                             Text(String(localized: "Sign Out"))
                         }
+                        // The wait comes in beside the words on the curve (only here: the
+                        // buttons' disabled look changes at once, as before).
+                        .animation(reduceMotion ? nil : Motion.quick, value: leaving == .signOut)
                         .frame(maxWidth: 320)
                     }
                         .font(.headline)
@@ -281,6 +284,7 @@ public struct BannedNoticeView: View {
                                         .alignmentGuide(.leading) { $0[.trailing] + Spacing.s }
                                 }
                             }
+                            .animation(reduceMotion ? nil : Motion.quick, value: leaving == .delete)
                     }
                         .buttonStyle(QuietDestructiveButtonStyle())
                         .accessibilityLabel(Text("Delete Account"))
@@ -293,10 +297,9 @@ public struct BannedNoticeView: View {
                             .accessibilityIdentifier("banned.line")
                     }
                 }
-                .disabled(leaving != nil)
-                // The wait beside Sign Out and the line under the buttons come in on the curve.
-                .animation(reduceMotion ? nil : Motion.quick, value: leaving)
+                // The line under the buttons comes in on the curve.
                 .animation(reduceMotion ? nil : Motion.quick, value: line)
+                .disabled(leaving != nil)
                 .padding(.top, Spacing.s)
             }
             // The ban's entry arriving grows what is above the buttons: they move with it, on the

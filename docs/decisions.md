@@ -14489,7 +14489,13 @@ stays on the Messages sheet; it should dismiss then and just show me the link I 
     the chat and the bar stay in reach; over Messages it is. It also sits under the top bar and
     under the pane and its divider (`stackPostViewer`): before, it was in front of everything,
     over the bar this table says stays in reach and over a pane taking the whole width (second
-    round 2, 2026-12-10; true of a post opened beside the pane on dev too). Proof:
+    round 2, 2026-12-10; true of a post opened beside the pane on dev too). What VoiceOver
+    reaches follows what is drawn (`updatePostViewerAccessibility`, every layout pass): the page
+    the post covers leaves the tree, and the post leaves it under a pane with the whole width.
+    Placing the post brings a collapsed bar back, so it always starts under the whole bar (Codex
+    r31). After an unfold the pane's Messages resumes (`show(.messages)`): the fold had put it
+    out of sight, and the layout shows the pane again without telling it (second round 3).
+    Proof:
     `MessagesButtonTapsTests/testWideningKeepsThePostOpen`, which lays the window out narrow
     until the post opens (`-PlainStartNarrow`) because a test cannot unfold at a chosen moment.
   - Reduce Motion: the bar fades with Messages' surface, its place set at once, instead of

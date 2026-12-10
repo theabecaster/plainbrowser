@@ -620,6 +620,11 @@ extension BrowserViewController {
                 makeSidePaneIfNeeded().show(.messages)
                 setSidePane(open: true, flicked: false, animated: false)
                 acted = true
+            } else if isMessagesOpen, surfaceLeft {
+                // The layout already showed the pane again (`applySidePaneLayout`), but its Messages
+                // went out of sight with the fold (`paneWillHide`): its life resumes now, after the
+                // surface kept its draft, so the draft and what counts as read follow the chat.
+                sidePaneUI.controller?.show(.messages)
             }
             if isMessagesOpen, let carried { sidePaneUI.controller?.messages?.open(carried, animated: false) }
             // A zoom's end wrote the state without moving the pane (the window widened while

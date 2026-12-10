@@ -257,10 +257,14 @@ final class MessagesButtonTapsTests: XCTestCase {
             XCTAssertEqual(fastWait(for: [beside], timeout: 10), .completed,
                            "the post stays open, beside the pane's chat, under the bar (\(when)): viewer \(viewer.frame), chat \(chat.frame), bar button \(bar.frame)")
             attachScreenInUse(app, "widened-\(when)")
+            // The page under the post (the start page) is out of VoiceOver's reach while covered.
+            let coveredPage = app.buttons["start.privateTab"].firstMatch
+            XCTAssertFalse(coveredPage.exists, "the page the post covers leaves the accessibility tree (\(when))")
             // Close still works where it is now, and leaves the chat.
             app.tapMiddle(of: app.buttons["postViewer.close"].firstMatch)
             let closed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !viewer.exists && app.showsInWindow(chat) }, object: nil)
             XCTAssertEqual(fastWait(for: [closed], timeout: 10), .completed, "Close leaves the chat beside the page (\(when))")
+            XCTAssertTrue(coveredPage.waitFor(timeout: 5), "the page is VoiceOver's again once the post closes (\(when))")
             app.terminate()
         }
     }

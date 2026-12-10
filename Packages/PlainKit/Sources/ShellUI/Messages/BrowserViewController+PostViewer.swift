@@ -127,6 +127,7 @@ extension BrowserViewController {
         // Beside the pane it starts under the whole bar: a bar the page had collapsed comes
         // back, so no strip of the page shows between them.
         if placement == .pageArea { revealWholeBar(.postViewer) }
+        updatePostViewerAccessibility()
         viewerView.layoutIfNeeded()
         let picture = controller.postPicture(for: post.message)
         let pageSize = viewerView.pageContainer.bounds.size
@@ -312,14 +313,33 @@ extension BrowserViewController {
         stackPostViewer(viewerView, .pageArea)
         // It starts under the whole bar: a collapsed one comes back (as when one opens here).
         revealWholeBar(.postViewer)
+        updatePostViewerAccessibility()
         view.setNeedsLayout()
         // VoiceOver lands on the post where it is now (the surface's leaving spoke before).
         UIAccessibility.post(notification: .screenChanged, argument: viewerView)
         return true
     }
 
+    /// What VoiceOver reaches follows what is drawn. A post beside the pane covers its page: the
+    /// page leaves the accessibility tree while it does. A pane with the whole width covers the
+    /// post: the post leaves it then, as the pages do (`applySidePaneLayout`). Derived on every
+    /// layout pass and when the viewer goes, so nothing is left hidden after it.
+    func updatePostViewerAccessibility() {
+        let viewer = viewerUI
+        let viewerView = viewer.view
+        let beside = viewer.placement == .pageArea && viewer.rules.phase != .closed
+            && viewerView?.superview === view && viewerView?.isHidden == false
+        let underPane = beside && sidePaneUI.isRequested && duo.layout?.sidePaneTakesOver == true && !sidePaneUI.revealsPage
+        if let viewerView, viewerView.accessibilityElementsHidden != underPane { viewerView.accessibilityElementsHidden = underPane }
+        for (index, slot) in panes.slots.enumerated() {
+            let covered = beside && index == session.tabs.focusedPane
+            if slot.clip.accessibilityElementsHidden != covered { slot.clip.accessibilityElementsHidden = covered }
+        }
+    }
+
     /// The window was laid out: the viewer follows its place (a fold, a divider's move).
     func layoutPostViewer() {
+        updatePostViewerAccessibility()
         let viewer = viewerUI
         guard let viewerView = viewer.view, viewerView.superview === view, messagesUI.zoom == nil else { return }
         if viewer.placement == .pageArea, !isMessagesInPane {
@@ -411,6 +431,8 @@ extension BrowserViewController {
         viewer.closing = nil
         viewer.view?.setCover(nil)
         viewer.view?.removeFromSuperview()
+        // The page it covered is VoiceOver's again.
+        updatePostViewerAccessibility()
     }
 
     /// The pool releases everything it held for a viewer's page.

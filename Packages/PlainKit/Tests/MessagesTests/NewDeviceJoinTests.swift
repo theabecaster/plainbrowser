@@ -10,6 +10,9 @@ import Testing
 struct NewDeviceJoinTests {
     static let base = URL(string: "https://fake.invalid")!
 
+    /// The engine's own pauses (join polls, enrollment tries), shortened: no check follows one.
+    static let shortPause: @Sendable (TimeInterval) async -> Void = { _ in try? await Task.sleep(for: .milliseconds(20)) }
+
     /// Ana's first phone (its own iCloud Keychain) signed up, and a second phone on another Apple
     /// Account signed in to the same account: it lacks the key and asks.
     /// `fast`: the new phone's waits are short (its join polls and enrollment tries).
@@ -19,9 +22,7 @@ struct NewDeviceJoinTests {
         let old = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore())
         try await old.signUp(name: name, handle: name)
         await old.engine.reportJoinCapable()
-        // The engine's own pauses (join polls, enrollment tries), shortened: no check follows it.
-        var sleep: (@Sendable (TimeInterval) async -> Void)?
-        if fast { sleep = { @Sendable _ in try? await Task.sleep(for: .milliseconds(20)) } }
+        let sleep = fast ? Self.shortPause : nil
         let new = await TestDevice.make(
             transport: server, baseURL: Self.base, secret: "s", directory: directory, sleep: sleep, cloud: InMemorySecretStore(), keyWait: 0.1,
             enrollRetry: enrollRetry
@@ -254,6 +255,33 @@ struct NewDeviceJoinTests {
         #expect(try new.secrets.read(.pendingAccountKey(account)) == nil)
     }
 
+    /// Start Fresh's answer lost, and the sign-out cannot keep its list on disk (a full disk):
+    /// the session ends without the pass that settles keys, and the key stays on this phone for
+    /// the next sign-in to the account, which sets up with it and syncs it.
+    @Test func anUnsettledKeyOutlivesASignOutThatCouldNotBeKept() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "join-unkept-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let newCloud = InMemorySecretStore()
+        let (_, new) = try await phoneWithoutTheKey(server, oldCloud: InMemorySecretStore(), newCloud: newCloud, directory: directory)
+        let account = try #require(ID16(uuidString: await new.accountID))
+        await server.loseAnswer("/v1/account/identity/replace", times: 1)
+        await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
+        let pending = try #require(try new.secrets.read(.pendingAccountKey(account)))
+        // A folder where the list goes: writing it fails.
+        let blocker = directory.appending(path: "signouts.json")
+        try FileManager.default.createDirectory(at: blocker, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: blocker.appending(path: "x"))
+        await new.engine.signOut()
+        await new.engine.leavingTask?.value
+        try FileManager.default.removeItem(at: blocker)
+        #expect(try new.secrets.read(.pendingAccountKey(account)) == pending, "the account's only key went with the sign-out")
+
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("ready with the kept key") { await new.probe.account.isReady }
+        #expect(try newCloud.accountKey(account)?.signing.seed == pending)
+    }
+
     /// Start Fresh's answer lost, Sign Out offline, and the kept session ended before the phone
     /// was back: nothing can say whether the key serves, so it stays on this phone; the next
     /// sign-in to the account sets up with it and syncs it.
@@ -323,7 +351,7 @@ struct NewDeviceJoinTests {
         try await old.signUp(name: "ana", handle: "ana")
         await old.engine.reportJoinCapable()
         let new = await TestDevice.make(
-            transport: server, baseURL: Self.base, secret: "s", directory: directory, sleep: { @Sendable _ in try? await Task.sleep(for: .milliseconds(20)) },
+            transport: server, baseURL: Self.base, secret: "s", directory: directory, sleep: Self.shortPause,
             cloud: newCloud, keyWait: 0.1
         )
         try await new.engine.signInForDevelopment(name: "ana")
@@ -353,6 +381,46 @@ struct NewDeviceJoinTests {
         try await eventually("ready with the kept key") { await new.probe.account.isReady }
         #expect(try newCloud.accountKey(account)?.signing.seed == pending)
         #expect(try new.secrets.read(.pendingAccountKey(account)) == nil)
+    }
+
+    /// A scan brought the key and its checkpoint, and enrollment has not finished when iCloud
+    /// Keychain brings the same key: a server showing a list older than the checkpoint is still
+    /// refused, and nothing is enrolled on it.
+    @Test func iCloudBringingAJoinedKeyNeverSkipsItsCheckpoint() async throws {
+        let server = FakeServer()
+        let (oldCloud, newCloud) = (InMemorySecretStore(), InMemorySecretStore())
+        let old = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: oldCloud)
+        try await old.signUp(name: "ana", handle: "ana")
+        await old.engine.reportJoinCapable()
+        // The list before Ana's iPad joined: the one a server could show again.
+        await server.rememberList(of: "ana")
+        let iPad = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: oldCloud)
+        try await iPad.engine.signInForDevelopment(name: "ana")
+        try await eventually("the iPad ready") { await iPad.probe.account.isReady }
+        let new = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "s", sleep: Self.shortPause, cloud: newCloud, keyWait: 0.1, enrollRetry: 0.05
+        )
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("the ask") { await new.probe.setupStep == .keyMissing }
+        let account = try #require(ID16(uuidString: await new.accountID))
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        await server.fail("/v1/devices", times: 1000)
+        let allowing = Task { try? await old.engine.allowJoin(try await old.engine.inspectJoin(text: text)) }
+        defer { allowing.cancel() }
+        try await eventually("the joined key kept, unenrolled") {
+            await new.probe.joinCode == .idle && (try? new.secrets.localAccountKey(account))?.provenance == .joined
+        }
+        let joined = try #require(try new.secrets.localAccountKey(account)).key
+        try newCloud.store(joined, account: account)
+        await server.restoreList(of: "ana", shown: true)
+        let reads = await server.count("GET /v1/accounts/\(account.uuidString)/devices")
+        let enrollments = await server.exact("POST /v1/devices")
+        await server.fail("/v1/devices", times: 0)
+        await new.engine.setActive(true)
+        try await eventually("two more tries") { await server.count("GET /v1/accounts/\(account.uuidString)/devices") >= reads + 2 }
+        #expect(await server.exact("POST /v1/devices") == enrollments, "enrolled on a list older than the checkpoint")
+        #expect(await !new.probe.account.isReady)
     }
 
     /// The list read that checks a delivered answer fails for a while (503): the answer waits on

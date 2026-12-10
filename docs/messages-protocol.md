@@ -423,7 +423,9 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    a list chained after it link by link (`devices/history`), so a server replaying an older list
    is refused. It keeps the seed **on this device only** (`local-account-key`, marked joined; never
    in this Apple Account's iCloud Keychain) and enrolls with `POST /v1/devices` like any new
-   device. A failure ends the join as `failed` and shows a new code.
+   device; every enrollment with that key checks the chain again, the same key arriving from
+   iCloud Keychain meanwhile included. A failure ends the join as `failed` and shows a new code;
+   a list that could not be read (no answer, a limit, a 5xx) keeps the answer for the next look.
 5. **History stays with its key.** A device seeds the history log (`history_seed`) only under a
    key it made or got from its own iCloud Keychain; under a joined key it uploads none of the
    messages it held before.
@@ -452,7 +454,9 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    reading the list that checks a delivered join answer keeps the answer; it opens again later. A
    replacement elsewhere deletes this device's copy, whatever its provenance; a removal
    elsewhere deletes a joined one. A joined key whose list no longer chains from its checkpoint
-   is dropped, and setup asks again.
+   is dropped, and setup asks again; if iCloud Keychain holds the same key, the list is refused
+   and the check stays. Ending a session never drops an unsettled key (a pending key, or a made
+   key iCloud Keychain does not hold), even when the sign-out could not be kept on disk.
 
 The server can see that a join happened; it cannot open or forge an answer (no `S`, no `En`
 private key), pass off an older list (the checkpoint), or add a device (the list is signed by the

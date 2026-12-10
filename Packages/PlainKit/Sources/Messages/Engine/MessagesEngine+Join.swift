@@ -576,8 +576,7 @@ extension MessagesEngine {
     func keepLocalKeyUntilSignedOut(_ account: ID16) {
         guard let url = forgetLocalKeyURL else {
             // No folder to keep the list in (tests): nothing waits.
-            try? config.secrets.deleteLocalAccountKey(account)
-            try? config.secrets.delete(.pendingAccountKey(account))
+            dropSettledCopies(account)
             return
         }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -586,16 +585,28 @@ extension MessagesEngine {
         try? Data(accounts.sorted().joined(separator: "\n").utf8).write(to: url, options: .atomic)
     }
 
-    /// Every pending sign-out reached the server: the copy kept for it goes, and a pending
-    /// Start Fresh key with it (settled by then). Signed in again to the same account meanwhile,
-    /// they stay (the session uses them again).
+    /// Every pending sign-out reached the server: the copy kept for it goes, if settled (a key
+    /// iCloud Keychain holds). Signed in again to the same account meanwhile, it stays (the
+    /// session uses it again).
     func forgetLocalKeyAfterSignOut() {
         guard pendingSignOutIDs().isEmpty, let url = forgetLocalKeyURL else { return }
         for account in accountsWaitingForSignOut() where session?.accountID != account.uuidString {
-            try? config.secrets.deleteLocalAccountKey(account)
-            try? config.secrets.delete(.pendingAccountKey(account))
+            dropSettledCopies(account)
         }
         try? FileManager.default.removeItem(at: url)
+    }
+
+    /// Drops this device's copy of the account's key where nothing needs it: a key a scan
+    /// brought, or one made here that iCloud Keychain holds. A key nothing has settled (a Start
+    /// Fresh's pending key; a made key iCloud Keychain does not hold) stays until a list read
+    /// proves what it is: the sign-out's pass, or this account's next enrollment here.
+    func dropSettledCopies(_ account: ID16) {
+        guard let local = try? config.secrets.localAccountKey(account) else { return }
+        let settled: Bool = switch local.provenance {
+        case .joined: true
+        case .made: (try? config.secrets.accountKey(account, signing: local.key.publicKey)) != nil
+        }
+        if settled { try? config.secrets.deleteLocalAccountKey(account) }
     }
 
     /// The accounts whose keys wait here for a sign-out to reach the server.
@@ -654,6 +665,8 @@ extension MessagesEngine {
                 }
                 let replaced: Bytes32? = if let local, local.key == serving, case .made(let r) = local.provenance { r } else { nil }
                 do { try promoteAccountKey(serving, account: account, retiring: replaced) } catch { return false }
+            } else {
+                try? config.secrets.deleteLocalAccountKey(account) // the account is gone
             }
             try? config.secrets.delete(.pendingAccountKey(account))
         }

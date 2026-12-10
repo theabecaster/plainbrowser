@@ -416,10 +416,13 @@ extension MessagesEngine {
         // it is the one the server's list is signed by (key-recovery-design §7.3).
         let local = try? config.secrets.localAccountKey(account)
         if let local, let serverHead, local.key.publicKey == serverHead.list.accountKey,
-           accountKey?.publicKey != serverHead.list.accountKey, !(replaceKey && local.provenance == .joined)
+           local.provenance == .joined || accountKey?.publicKey != serverHead.list.accountKey,
+           !(replaceKey && local.provenance == .joined)
         {
             // A key a scan brought signs only a list that is the one sealed with it or chains
-            // from it: a server replaying an older list, or one it made up, is refused.
+            // from it: a server replaying an older list, or one it made up, is refused. That
+            // holds however else the key came meanwhile: iCloud Keychain bringing the same key
+            // does not skip the check.
             // The checkpoint as the session holds it now (a join may have finished while the list
             // was fetched); a joined key without one is an orphan from an earlier sign-in and goes.
             if local.provenance == .joined {
@@ -437,8 +440,11 @@ extension MessagesEngine {
                     } catch is JoinRefusal {
                         // The list does not chain from the one sealed with the key: it is not
                         // trusted, and setup asks again (a scan, or Start Fresh) instead of
-                        // stopping here for good.
+                        // stopping here for good. The same key from iCloud Keychain does not
+                        // sign it either: the server is refused, and the check stays for the
+                        // next try.
                         try stillCurrent(epoch, token)
+                        if accountKey?.publicKey == local.key.publicKey { throw MessagesError.server(code: "join_checkpoint") }
                         try? config.secrets.deleteLocalAccountKey(account)
                         self.session?.joinCheckpointVersion = nil
                         self.session?.joinCheckpointHash = nil
@@ -1604,14 +1610,13 @@ extension MessagesEngine {
                 // this device made stays while a sign-out still has to reach the server (its
                 // leftovers are sealed under it, and its removal from the list is signed with
                 // it), until that is done; a joined key goes now, whatever is still to send.
-                // A Start Fresh still unresolved (its answer lost, or come after Sign Out) keeps
-                // its pending key for the sign-out's pass, which settles it with the session's
-                // token before the last copy goes (`settleUnresolvedKeys`).
+                // A key nothing has settled (a Start Fresh's pending key, a made key iCloud
+                // Keychain does not hold) never goes here, whatever ended the session or failed
+                // on the way: the sign-out's pass settles it with the session's token
+                // (`settleUnresolvedKeys`), else this account's next enrollment here does.
                 let waiting = !pendingSignOutIDs().isEmpty
-                let joined = (try? config.secrets.localAccountKey(account))?.provenance == .joined
-                if !waiting { try? config.secrets.delete(.pendingAccountKey(account)) }
-                if joined || !waiting { try? config.secrets.deleteLocalAccountKey(account) }
-                if waiting { keepLocalKeyUntilSignedOut(account) }
+                if (try? config.secrets.localAccountKey(account))?.provenance == .joined { try? config.secrets.deleteLocalAccountKey(account) }
+                if waiting { keepLocalKeyUntilSignedOut(account) } else { dropSettledCopies(account) }
             }
         }
         joins.task?.cancel()

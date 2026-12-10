@@ -63,6 +63,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// Opening Run club plays people reading on (`playSeen`), for the frame strips. Leo's
         /// key change waits, so nothing reaches him and he reads nothing.
         case seen
+        /// A message arriving (the list's order): the standard world; four seconds after the list
+        /// opens, Noor's conversation, the list's last row, gets "Home safe" and moves to the top
+        /// (`playArrival`), for the order's UI test and its frame strip.
+        case arrival
     }
 
     public private(set) var me: ChatPerson
@@ -118,7 +122,25 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if scenario == .pending { buildPending() }
         if scenario == .typing { buildTyping() }
         if scenario == .seen { buildSeen() }
+        if scenario == .arrival { playArrival() }
         loadPictures()
+    }
+
+    // MARK: Arrival (the `arrival` scenario)
+
+    @ObservationIgnored private var arrivalPlay: Task<Void, Never>?
+
+    /// Noor's "Home safe", a minute after the made-up now, four seconds from the start.
+    private func playArrival() {
+        guard let noor = friends.first(where: { $0.handle == "noor" }) else { return }
+        arrivalPlay = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard let self, !Task.isCancelled else { return }
+            let message = ChatMessage(id: UUID(), sender: noor, isOwn: false, text: "Home safe", date: self.now.addingTimeInterval(60))
+            self.history[Conversation.studio, default: []].append(message)
+            self.update(Conversation.studio) { $0.unreadCount += 1 }
+            self.refreshSummary(Conversation.studio)
+        }
     }
 
     /// Friday 5 December 2026, 9:41 in the morning, local time.

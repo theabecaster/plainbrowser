@@ -9,7 +9,7 @@ changed: {}
 ---
 Tap Messages in the bar. Continue with Apple or Continue with Email, then pick a username: 3 to 20 letters, numbers, periods or underscores.
 
-Your name is optional. Messages are end-to-end encrypted: only the phones in the conversation can read them, except what you send Plain Team, which Plain reads. Browsing never needs an account.
+Your name is optional: type it in the Name (optional) field. Messages are end-to-end encrypted: only the phones in the conversation can read them, except what you send Plain Team, which Plain reads. Browsing never needs an account, and Not Now on the intro's Messages step skips it.
 
 With Continue with Email, Plain emails you a 6-digit code. Type it in. Not there? Look in your spam folder, tap Open Email App, or ask for a new code with the button under the field.
 <!-- es -->

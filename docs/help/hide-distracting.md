@@ -7,7 +7,7 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-Open More › Site Settings › Hide Distracting Items, then tap what you want gone and Done. Plain remembers it for that site.
+Open More › Site Settings › Hide Distracting Items, then tap what you want gone and Done. A bar says Tap Items to Hide; Cancel leaves without hiding. Plain remembers it for that site.
 
 To bring them back, Site Settings › Hidden Items › Show Hidden Items.
 

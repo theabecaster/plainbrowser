@@ -7,7 +7,7 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-In any app, tap Share and pick Plain: send the link or text to friends without leaving that app, or tap Read Later or Add to Favorites.
+In any app, tap Share and pick Plain: send the link or text to friends, with a note in Add a message… if you like, without leaving that app, or tap Read Later or Add to Favorites.
 
 It lists people you have a chat with. If nobody shows, open Plain once so it can load your friends; signed out, it says Sign in to Messages in Plain to send.
 

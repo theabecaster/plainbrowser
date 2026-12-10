@@ -9,7 +9,7 @@ changed: {}
 ---
 Your Passport is your Messages account. In Messages, tap your picture at the top.
 
-The card shows your username, when you joined and your number. Tap the card to flip it to your code, which friends scan to add you.
+The card shows your username, when you joined (Member since) and your number. Tap the card to flip it to your code, which friends scan to add you.
 
 To change your name or photo, tap Name and Photo under the card. Type a name. Tap the picture, then Choose Photo or Take Photo, or Remove Photo. Under Move and Scale, drag and pinch, then tap Choose. Tap Save at the top right. Friends see your name and photo.
 

@@ -7,7 +7,7 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-Swipe a chat in Messages: right for Pin and Mark Unread, left for Mute and Delete. Mute asks how long: For 1 Hour, For 8 Hours, For 1 Week or Always.
+Swipe a chat in Messages: right for Pin and Mark Unread (Unpin and Mark Read once set), left for Mute and Delete (Unmute once muted). Mute asks how long: For 1 Hour, For 8 Hours, For 1 Week or Always.
 
 Delete asks first; it removes the chat from your devices, and others keep their copies.
 

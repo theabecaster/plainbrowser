@@ -9,7 +9,7 @@ changed: {}
 ---
 They're in Favorites: open More, then Favorites. Plain brings bookmarks in as one list, without folders.
 
-Tap Edit to reorder or delete; swipe right on one to Rename. Favorites also show when you tap the address bar.
+Tap Edit to reorder or delete, then Done. Swipe right on one to Rename: a box called Rename Favorite asks for the Name. Touch and hold one for Open, Rename, Copy Link or Delete. Favorites also show when you tap the address bar.
 
 Tap the address bar to see your favorites, then touch and hold one for Edit Favorites. If the list is empty, tap Import from Another Browser.
 <!-- es -->

@@ -9,6 +9,6 @@ changed: {}
 ---
 In Messages, tap New Message and pick a friend; your chat opens at once.
 
-Only friends are listed. Someone missing? Tap Add Friends first.
+If Done shows at the top, it closes Messages. Only friends are listed. Someone missing? Tap Add Friends first.
 <!-- es -->
 En Messages, toca New Message y elige a un amigo.

@@ -7,7 +7,7 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-Sign in on the new iPhone. With the same Apple Account and iCloud Keychain on, your messages arrive on their own (Looking for your messages).
+Sign in on the new iPhone. With the same Apple Account and iCloud Keychain on, your messages arrive on their own. You may see Setting up Messages or Looking for your messages for a moment.
 
 If they can't, Start Fresh sets up this iPhone without your earlier messages: your other devices are signed out of Messages, and friends see that your key changed. Plain asks before it does that.
 

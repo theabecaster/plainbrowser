@@ -7,7 +7,7 @@ kind: about
 since: 2612091530
 changed: {}
 ---
-Plain 1.0 brings Listen to Page, a simpler More menu with Zoom and Hide Distracting Items in Site Settings, and Allow Pop-ups for a site.
+Under New in Plain, Plain 1.0 brings Listen to Page, a simpler More menu with Zoom and Hide Distracting Items in Site Settings, and Allow Pop-ups for a site.
 
 Also new: Read Later and Add to Favorites from other apps' share sheet, group photos and names, Hide for messages, and this chat. Your version is in Settings › About.
 <!-- es -->

@@ -7,7 +7,7 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-Tap the group's name at the top for its info, then swipe a member left and tap Remove (only its admin can). To leave the group yourself, tap Leave Group there.
+Tap the group's name at the top for its info, then find Members, swipe one left and tap Remove (only the one marked Admin can). Add People is below the list. To leave the group yourself, tap Leave Group there.
 
 When you leave, the group's messages stay on this device until you delete the conversation.
 <!-- es -->

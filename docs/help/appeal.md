@@ -7,7 +7,7 @@ kind: about
 since: 2612091530
 changed: {}
 ---
-If Plain closed your account, that screen says which rule it broke. Tap Think it's a mistake? Ask for a Review: it opens Plain's support page, where you can write to a person. A person reads every appeal.
+If Plain closed your account, that screen says Your account was closed, with the Reason: the rule it broke. Tap Think it's a mistake? Ask for a Review: it opens Plain's support page, where you can write to a person. A person reads every appeal.
 
 I can't change a ban, and I don't see reports or who made them. Only a person ends an account, never a machine.
 <!-- es -->

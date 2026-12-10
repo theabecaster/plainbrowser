@@ -9,6 +9,6 @@ changed: {}
 ---
 To turn AI answers off, tap Plain Team at the top of this chat, then switch off AI Answers. Nothing more goes to the AI, and I answer from the help on your iPhone.
 
-The first time a question could go to an AI, a card asks first, names the provider and says what goes: your questions here, with the last day of questions and answers. No Thanks keeps answers on your iPhone; Continue sends that question. Turning AI Answers back on shows the card again.
+The first time a question could go to an AI, a card called Answers with AI asks first, names the provider and says what goes: your questions here, with the last day of questions and answers. No Thanks keeps answers on your iPhone; Continue sends that question. Turning AI Answers back on shows the card again.
 <!-- es -->
 Para apagarlas, toca Plain Team arriba en este chat y desactiva AI Answers. Ya no se envía nada a la IA y respondo con la ayuda de tu iPhone.

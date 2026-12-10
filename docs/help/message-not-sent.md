@@ -7,9 +7,9 @@ kind: problem
 since: 2612091530
 changed: {}
 ---
-A message that didn't go shows Not sent: tap it, then Retry. Offline, messages wait and go when you're back.
+A message that didn't go shows Not sent: tap it, then Retry (Try Again if it fails twice). Offline, messages wait and go when you're back.
 
-Sends when Ana accepts means your friend request isn't accepted yet: it goes the moment they accept. Not delivered, with Review, means a key change is waiting for your Accept.
+Sends when Ana accepts means your friend request isn't accepted yet: it goes the moment they accept. Under their name you see Hasn't accepted yet. Not delivered, with Review, means a key change is waiting for your Accept.
 
 To drop a message that didn't send, touch and hold it and tap Delete.
 

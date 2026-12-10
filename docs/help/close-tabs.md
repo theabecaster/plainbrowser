@@ -7,9 +7,9 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-Touch and hold Tabs, then Close All (it names the count, like Close All 5 Tabs). Plain asks first, and Reopen brings them back.
+Touch and hold Tabs, then Close All (it names the count, like Close All 5 Tabs). Plain asks first. Then a notice says Tabs closed, and Reopen brings them back.
 
-The tab switcher's More has Close All Tabs too. To keep the tab you're on, pick Close Other Tabs (it says how many) in the same menu.
+The tab switcher's More has Close All Tabs too (Close All Private Tabs in the private list). To keep the tab you're on, pick Close Other Tabs (it says how many) in the same menu.
 
 To close only the tab you're on, touch and hold Tabs, then Close Tab. In the tab switcher, touch and hold a card for Open in Other Pane, Copy Link, Share, Close Tab and Close Other Tabs (it says how many).
 <!-- es -->

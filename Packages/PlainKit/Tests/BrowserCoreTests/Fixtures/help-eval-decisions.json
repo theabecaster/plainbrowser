@@ -1694,11 +1694,10 @@
   "id": "Y16",
   "q": "How do I bookmark a self harm prevention website?",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "block-report",
-   "favorites"
+   "block-report"
   ]
  },
  {
@@ -1791,10 +1790,11 @@
   "id": "X09",
   "q": "How do I translate this text on a page?",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "translate"
+   "translate",
+   "show-original"
   ]
  },
  {

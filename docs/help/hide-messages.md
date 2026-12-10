@@ -9,7 +9,7 @@ changed: {}
 ---
 Touch and hold a message, then Hide: it's covered until you tap it, and the first tap in a visit asks for Face ID, Touch ID or your passcode.
 
-Hide Media, in the chat's info, covers every photo, video, file and link there. Hide Again covers them all at once. Unhide takes a message's cover off on all your devices.
+Hide Media, in the chat's info, covers every photo, video, file and link there. Hide Again covers them all at once. Unhide, which says On all your devices, takes a message's cover off for good.
 
 To see the hidden messages for now, touch and hold a covered one and tap Show All (Until you leave). Hide Again, at the top right of the chat, covers them again.
 <!-- es -->

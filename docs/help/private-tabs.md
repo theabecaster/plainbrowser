@@ -9,7 +9,7 @@ changed: {}
 ---
 Touch and hold Tabs, then New Private Tab. Or open your tabs and tap Private at the top.
 
-Plain keeps no history of private tabs, and their site data goes when they close. When you leave Plain, private tabs lock: Face ID, Touch ID or your passcode opens them again. There's no setting for the lock. Leave Private takes you back.
+Plain keeps no history of private tabs, and their site data goes when they close. When you leave Plain, private tabs lock and say Private Browsing is Locked. Tap Unlock with Face ID (or Touch ID, or Optic ID, as your iPhone has). Your passcode works too. There's no setting for the lock. Leave Private takes you back.
 
 On a new tab's start screen, tap Private Tab. To open a link privately, touch and hold it and tap Open in Private Tab; that shows only in regular tabs. On a private tab's start screen, Leave Private goes back.
 <!-- es -->

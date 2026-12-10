@@ -9,7 +9,7 @@ changed: {}
 ---
 A post from Instagram, TikTok, X, YouTube and a few others shows in Post View, Plain's clean view of it. Tap Show Website for the post's own page.
 
-If you have the platform's app, a post sent in a chat opens there. Links from other apps open the site's own page.
+If you have the platform's app, touch and hold a post sent in a chat and tap Open in with the app's name. Links from other apps open the site's own page.
 
 In Post View, tap Open as Tab to keep the page as a tab. The small menu has Share… and Copy Link.
 <!-- es -->

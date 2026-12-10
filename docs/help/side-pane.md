@@ -11,7 +11,7 @@ The side pane puts Reader, Find, History and Messages next to your page. Tap Mor
 
 Pick the section at the top. Messages is there only if you use Messages.
 
-To change the width, touch and hold the divider between the page and the pane. Choose Narrow, Half or Two Thirds, or Full Width. Show Page brings the page back.
+To change the width, touch and hold the divider between the page and the pane. Choose Narrow, Half or Two Thirds, or Full Width. On a narrow screen the first choice is Beside the Page. Show Page brings the page back.
 
 On a keyboard, Control-Command-S opens and closes it, and Control-Command-] and Control-Command-[ make it wider or narrower.
 <!-- es -->

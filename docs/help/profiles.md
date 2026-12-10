@@ -7,7 +7,7 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-Yes: open your tabs, then More › New Profile…. A profile has its own tabs, history, favorites and website logins.
+Yes: open your tabs, then More › New Profile…. Type a Name and tap Create. A profile has its own tabs, history, favorites and website logins.
 
 With two or more, the name above the cards switches between them; its menu has Rename Profile… and Delete Profile…. Personal is always there.
 <!-- es -->

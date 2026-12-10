@@ -7,7 +7,7 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-Right after you close a tab, tap Reopen in the notice. Later, touch and hold Tabs, then Reopen Closed Tab.
+Right after you close a tab, a notice says Tab closed. Tap Reopen in it. Later, touch and hold Tabs, then Reopen Closed Tab.
 
 Private tabs don't come back once closed.
 

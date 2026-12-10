@@ -13,6 +13,6 @@ In a narrow window the row is dimmed: This screen is too narrow for a tab list. 
 
 Above: touch and hold a tab for Open in Other Pane (only where two pages fit) or Close Tab.
 
-Left or Right: the sidebar has New Tab, Private, All Tabs and More. Show Titles or Hide Titles switches the names. Tap Hide Sidebar in the bar to put it away, and Show Sidebar to bring it back.
+Left or Right: the sidebar has New Tab, Private, All Tabs and More. In Private, New Tab reads New Private Tab. Show Titles or Hide Titles switches the names. Tap Hide Sidebar in the bar to put it away, and Show Sidebar to bring it back.
 <!-- es -->
 En una ventana ancha, como un iPad o el iPhone Duo abierto, Settings › Tab Layout pone tus pestañas Above, Left o Right. En una ventana estrecha la opción está atenuada. En la barra lateral, Show Sidebar y Hide Sidebar la muestran u ocultan.

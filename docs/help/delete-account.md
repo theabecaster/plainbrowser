@@ -7,7 +7,7 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-In your Passport, at the bottom: Delete Account. It asks before it deletes anything, and checks it's you.
+In your Passport, at the bottom: Delete Account. It asks before it deletes anything, and checks it's you. If you signed in with email, type the 6-digit code Plain emails you, then tap Delete Account.
 
 Your Passport, username and messages are deleted; friends keep their copies. Your browsing on this iPhone stays.
 <!-- es -->

@@ -7,7 +7,7 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-Open More and tap History. Search it at the top; swipe a row to delete it.
+Open More and tap History. Type in Search History at the top. Swipe a row to Delete it, or touch and hold it for Open, Copy Link or Delete.
 
 Clear… removes the Last Hour, Today or All History.
 <!-- es -->

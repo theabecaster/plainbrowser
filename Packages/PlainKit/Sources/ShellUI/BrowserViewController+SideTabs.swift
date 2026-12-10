@@ -615,9 +615,12 @@ extension BrowserViewController {
             guard !pages.isEmpty || !privatePages.isEmpty else { return }
             let paced = pages.count + privatePages.count > 4
             // The pages arrive as content from outside does: the window's fallback takes the
-            // first (principle 1 of the tab model), and one left untouched goes.
+            // first (principle 1 of the tab model), and one left untouched goes. Untouched is
+            // "still the fallback": a filled one ends being it at once, while "empty" stays true
+            // until its load starts, which waits for the session cookies (seconds on a loaded
+            // Mac), and the first page's tab went with it (2026-12-10).
             let fallback = currentTab.flatMap { session.tabs.isFallback($0.id) ? $0 : nil }
-            defer { if let fallback { dropEmptyTab(fallback) } }
+            defer { if let fallback, session.tabs.isFallback(fallback.id) { dropEmptyTab(fallback) } }
             for (page, isPrivate) in pages.map({ ($0, false) }) + privatePages.map({ ($0, true) }) {
                 let tab = tabForArrivingContent(private: isPrivate)
                 tab.load(page)

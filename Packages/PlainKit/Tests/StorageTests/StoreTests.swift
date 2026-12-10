@@ -78,6 +78,16 @@ import Testing
         #expect(try await database.savedCustomSearchEngine() == nil)
     }
 
+    @Test func archiveDefaultIsOneDayAndAChosenValueKeeps() async throws {
+        #expect(BrowserSettings.defaults.archiveAfter == .oneDay)
+        let database = try AppDatabase.inMemory()
+        #expect(try await database.settings().archiveAfter == .oneDay)
+        try await database.saveSettings(BrowserSettings(searchEngine: .google, tabLayout: .above, archiveAfter: .oneWeek))
+        #expect(try await database.settings().archiveAfter == .oneWeek)
+        _ = try await database.updateSettings { $0.tabLayout = .left }
+        #expect(try await database.settings().archiveAfter == .oneWeek)
+    }
+
     @Test func settingsRoundTrip() async throws {
         let database = try AppDatabase.inMemory()
         let settings = BrowserSettings(searchEngine: .kagi, tabLayout: .right, archiveAfter: .never, appearance: .dark, pageAppearance: .light)

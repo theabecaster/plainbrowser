@@ -2334,7 +2334,7 @@ Research: docs/research/groups-profiles.md.
 - **Profiles only.** A profile is its own open tabs, archive, recently closed tabs, history,
   favorites, typed-input learning, and its own website data store (cookies, logins, caches, site
   storage). Settings, per-site choices (zoom, Desktop Site, blocking, permissions), downloads and
-  private tabs belong to the app. **No tab groups:** tabs archive themselves after a week by default, so the
+  private tabs belong to the app. **No tab groups:** tabs archive themselves after a day by default (a week until 2026-12-09), so the
   list stays short, and groups are where Safari's iPhone confusion and "lost tabs" come from. Two
   logins to one site is the need people state, and only a separate store meets it.
 - **Personal is the first profile and keeps everything Plain had** (`Profile.defaultID`, fixed):
@@ -2558,6 +2558,13 @@ From docs/research/ux-audit.md, items 6, 10, 11, 12 (gallery part) and 25.
 ## Archive after a week by default (2026-11-27)
 
 The owner asked for a week instead of a day. A day archived tabs people still meant to come back to within the week; a week keeps those and still clears the clutter. People who already picked a value in Settings keep it; only the default changes (`FixedChoices.defaultArchiveAfter`).
+
+## Archive after a day by default, again (2026-12-09)
+
+The owner: "change the default clean up for tabs to one day, I like it better." `FixedChoices.defaultArchiveAfter` goes from One Week back to One Day; the 2026-11-27 entry above stays as history. "After 1 Day" was already a choice, so no choice is added. The Intro's "Tabs you leave for a day move to a searchable archive." and the App Store text follow.
+
+- **Who gets it:** a person who never changed a setting has no value stored, so the default applies. Settings writes all its values on any change, so a person who changed another setting (search engine, layout, appearance) has "After 1 Week" stored and keeps it, as does anyone who picked it. No migration was added.
+- **First pass after the update:** one pass at launch archives every tab not opened for a day, with no cap, except pinned, private, empty, on-screen and media-playing tabs. Nothing is deleted: the tabs sit in Archived Tabs for 30 days, one tap brings one back, and the switcher says "N tabs archived · Show" once. Behaviour unchanged.
 
 ## UX audit leftovers: legibility, landscape, Back to the opener, errors (2026-11-27)
 

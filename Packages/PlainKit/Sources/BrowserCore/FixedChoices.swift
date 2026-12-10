@@ -13,9 +13,10 @@ public enum FixedChoices {
     /// It hides with the bar while reading. Left and Right show a rail of site icons instead, in
     /// both orientations (`sidebarRailMinimumPageWidth`).
     public static let defaultTabLayout = TabLayout.above
-    /// A week keeps the tabs you come back to across a few days at hand and still clears the
-    /// clutter without asking (owner's choice, 2026-11-27; a day archived tabs people still wanted).
-    public static let defaultArchiveAfter = ArchiveAfter.oneWeek
+    /// A day keeps the list to what you are using today; the rest waits in the Archive for 30
+    /// days and comes back with one tap (owner's choice, 2026-12-09, after a week in 2026-11-27).
+    /// Someone who picked a value in Settings keeps it.
+    public static let defaultArchiveAfter = ArchiveAfter.oneDay
     /// Follow iOS: people set light or dark once for every app, often on a schedule, and Safari,
     /// Chrome and Firefox all start there. Light and Dark are for someone who wants the browser
     /// different from the rest of the phone.

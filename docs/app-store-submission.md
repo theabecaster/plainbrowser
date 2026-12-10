@@ -181,7 +181,7 @@ READER
 The article, without the clutter, on a clean page.
 
 TABS
-Tabs as cards, or as a strip or sidebar on wide screens. Swipe the address bar to move between them. Tabs you leave for a week move to a searchable archive.
+Tabs as cards, or as a strip or sidebar on wide screens. Swipe the address bar to move between them. Tabs you leave for a day move to a searchable archive.
 
 PRIVATE TABS
 Private visits stay out of your history, and their site data is cleared when you close your last private tab. On a device with a passcode, private tabs lock when you leave Plain (unless one is playing sound or video), and Face ID, Touch ID or your passcode opens them again.
@@ -203,7 +203,7 @@ No analytics, no ads, no tracking. Browsing needs no account and doesn't use a s
 ```
 
 Where each claim comes from: blocking, per-site switch and memory (`docs/ui-reference.md`, Site
-Settings); Reader (decisions, "Reader"); tabs, archive after a week (decisions, "Archive after a
+Settings); Reader (decisions, "Reader"); tabs, archive after a day (decisions, "Archive after a
 week by default"); private tabs and the lock (`docs/state-rules.md`, "Private lock"; privacy policy);
 Messages' encryption scope, People Nearby, the code scanner, Site Comments never learning pages
 (`docs/privacy.md`); Duo and iPad (decisions, "M3 Duo layouts", "iPad: the Duo's inner screen",

@@ -132,6 +132,16 @@ each Spanish page says so at the top (owner, 2026-12-10). A Spanish user's links
 page. Change the English page, change the Spanish one in the same change: the lint compares a hash
 of the English page recorded beside the Spanish one.
 
+- Files: `server/internal/web/privacy.es.md` and `terms.es.md`, beside the English copies of
+  `docs/privacy.md` and `docs/terms.md`. `legal-es.sha256` holds the sha256 of each English file the
+  Spanish follows; after updating the Spanish, run `shasum -a 256 privacy.md terms.md` there and
+  replace those lines.
+- Serving: `/privacy?lang=es` and `/terms?lang=es` serve Spanish; any other `lang` serves English.
+  The app adds `?lang=es` when its own language is Spanish (`FixedChoices.legalURL`).
+- Words: the app's own terms (Reportar, Comentarios del sitio, Passport, nombre de usuario). A ban is
+  "expulsión", so it stays apart from "suspender" (suspend). The first drafts and every departure
+  from a literal translation are in the lane's proof folder (`build/spanish-proof/legal/`).
+
 ## Stays in English
 
 Plain, Passport (owner, 2026-12-10), iPhone, iPad, iPhone Duo, Face ID, Touch ID, Optic ID, iCloud, Apple Intelligence, Siri,

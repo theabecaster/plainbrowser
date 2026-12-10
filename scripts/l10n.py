@@ -38,6 +38,9 @@ INFOPLIST_CATALOG = "Plain/InfoPlist.xcstrings"
 # Siri and Spotlight phrases of the App Shortcuts (Plain/Intents/PlainIntents.swift): their own catalog,
 # keys with ${applicationName} and ${parameter} tokens, as App Intents reads them.
 SHORTCUTS_CATALOG = "Plain/AppShortcuts.xcstrings"
+# The legal pages' Spanish courtesy translations, and the English each one follows (sha256 lines).
+LEGAL_DIR = "server/internal/web"
+LEGAL_HASHES = "server/internal/web/legal-es.sha256"
 INFOPLIST = "Plain/Info.plist"
 NOT_SHOWN = "Localization/not-shown.txt"
 PENDING = "Localization/pending.txt"
@@ -709,6 +712,26 @@ def check_translation(key, entry, problems, pend):
             problems.append(f"(d) Spanish never uses every English specifier: {key!r}: English {want}, Spanish {sorted(got_all)}")
 
 
+def legal_problems():
+    import hashlib
+    out = []
+    recorded = {}
+    for row in read_list(LEGAL_HASHES):
+        parts = row[0].split()
+        if len(parts) == 2:
+            recorded[parts[1]] = parts[0]
+    for name in ("privacy.md", "terms.md"):
+        es = name.replace(".md", ".es.md")
+        if not os.path.exists(os.path.join(ROOT, LEGAL_DIR, es)):
+            out.append(f"(b) {LEGAL_DIR}/{es}: no Spanish page")
+            continue
+        now = hashlib.sha256(open(os.path.join(ROOT, LEGAL_DIR, name), "rb").read()).hexdigest()
+        if recorded.get(name) != now:
+            out.append(f"(c) {LEGAL_DIR}/{name} changed: bring {es} up to date, then record the English's "
+                       f"sha256 in {LEGAL_HASHES} (shasum -a 256 {name})")
+    return out
+
+
 def cmd_lint(args):
     problems = []
     scan = Scan()
@@ -773,6 +796,8 @@ def cmd_lint(args):
             for name, val, _ in units(e.get("localizations", {}).get(lang, {})):
                 if sorted(re.findall(r"\$\{\w+\}", val)) != tokens:
                     problems.append(f"(d) {SHORTCUTS_CATALOG}: the phrase's tokens differ: {k!r}: {val!r}")
+    # The legal pages: each Spanish translation follows the English it was made from.
+    problems += legal_problems()
     # The pending list only names what is still there.
     for p in sorted(pend):
         if p[0] == "key" and p[1] in strings and all(st == "translated" for lang in LANGS for _, _, st in units(strings[p[1]].get("localizations", {}).get(lang, {})) or [("", "", "")]) and strings[p[1]].get("localizations", {}).get("es"):

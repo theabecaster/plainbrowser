@@ -187,6 +187,8 @@ type Site struct {
 	support   []byte // nil: no support address is configured
 	privacy   []byte
 	terms     []byte
+	privacyES []byte // the Spanish courtesy translations, for ?lang=es (legal.go)
+	termsES   []byte
 	aasa      []byte
 	cspPlain  string
 	cspScript string
@@ -214,8 +216,10 @@ func New(cfg Config) *Site {
 	s.cspPlain = base + tail
 	s.cspScript = base + "; script-src " + hashSource(pageScript) + tail
 	s.cspDoc = "default-src 'none'; img-src 'self'; style-src " + hashSource(docStyle) + tail
-	s.privacy = renderDocPage("Privacy Policy", privacyText)
-	s.terms = renderDocPage("Terms of Use", termsText)
+	s.privacy = renderDocPage("en", "Privacy Policy", "Privacy Policy for Plain.", privacyText)
+	s.terms = renderDocPage("en", "Terms of Use", "Terms of Use for Plain.", termsText)
+	s.privacyES = renderDocPage("es", "Política de privacidad", "Política de privacidad de Plain.", privacyTextES)
+	s.termsES = renderDocPage("es", "Términos de uso", "Términos de uso de Plain.", termsTextES)
 	if len(cfg.AASAApps) > 0 {
 		// Only webcredentials: no applinks section (auth §3).
 		s.aasa, _ = json.Marshal(map[string]any{"webcredentials": map[string]any{"apps": cfg.AASAApps}})
@@ -350,9 +354,9 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case routeSupport:
 		s.page(w, r, s.support, s.cspPlain, "public, max-age=300")
 	case routePrivacy:
-		s.page(w, r, s.privacy, s.cspDoc, "public, max-age=300")
+		s.page(w, r, pickLanguage(r, s.privacy, s.privacyES), s.cspDoc, "public, max-age=300")
 	case routeTerms:
-		s.page(w, r, s.terms, s.cspDoc, "public, max-age=300")
+		s.page(w, r, pickLanguage(r, s.terms, s.termsES), s.cspDoc, "public, max-age=300")
 	case routeAASA:
 		// Status 200, application/json, no redirect (auth §3).
 		h.Set("Content-Type", "application/json")

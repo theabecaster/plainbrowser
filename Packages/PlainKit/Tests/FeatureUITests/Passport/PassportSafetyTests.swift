@@ -57,6 +57,21 @@ import Testing
         #expect(PassportEnvironment.dev.termsURL.absoluteString == "https://dev.plainbrowser.com/terms")
     }
 
+    /// In Spanish the documents open their Spanish courtesy translation (the English governs);
+    /// a language without one opens the English.
+    @Test func legalPagesOpenInTheAppsLanguageWhenTranslated() {
+        #expect(FixedChoices.privacyPolicyURL(webHost: "plainbrowser.com", language: "es").absoluteString
+            == "https://plainbrowser.com/privacy?lang=es")
+        #expect(FixedChoices.termsURL(webHost: "plainbrowser.com", language: "es-419").absoluteString
+            == "https://plainbrowser.com/terms?lang=es")
+        #expect(FixedChoices.termsURL(webHost: "plainbrowser.com", language: "en").absoluteString
+            == "https://plainbrowser.com/terms")
+        #expect(FixedChoices.privacyPolicyURL(webHost: "plainbrowser.com", language: "fr").absoluteString
+            == "https://plainbrowser.com/privacy")
+        #expect(FixedChoices.privacyPolicyURL(webHost: "plainbrowser.com", language: nil).absoluteString
+            == "https://plainbrowser.com/privacy")
+    }
+
     // MARK: Requests (M17, M28)
 
     /// While Accept runs, the request shows it and a second tap (Accept or Delete) does nothing.

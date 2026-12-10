@@ -21,6 +21,7 @@ Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillWording.swift	address/\(�
 Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillWording.swift	card/\(…)/\(…)/\(…)/\(…)	dedupe key for a save offer, never shown
 Packages/PlainKit/Sources/BrowserCore/AutoFill/Regions.swift	*	state/province names and country aliases matched against form fields, never shown; Settings shows countries via Locale.current
 Packages/PlainKit/Sources/BrowserCore/CalendarFile.swift	*	iCalendar property names and Windows time-zone names parsed from .ics files, never shown
+Packages/PlainKit/Sources/BrowserCore/FixedChoices+MessagesSafety.swift	?lang=	URL query that picks the legal page's language, never shown
 Packages/PlainKit/Sources/BrowserCore/FixedChoices+ShortTitles.swift	*	title words matched to trim page titles (multilingual heuristics), never shown
 Packages/PlainKit/Sources/BrowserCore/HiddenItemsChoices.swift	*	internal marker id, never shown
 Packages/PlainKit/Sources/BrowserCore/PostFrame/EmbedHostPage.swift	*	HTML, CSS, JS and URL parameters of the embed host page, never shown

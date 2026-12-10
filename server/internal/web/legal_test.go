@@ -8,6 +8,8 @@ import (
 )
 
 // The served documents are the repository's: docs/privacy.md and docs/terms.md.
+// Each has a Spanish courtesy translation beside it; scripts/l10n.py lint
+// fails when the English changes and the Spanish is not brought up to date.
 func TestLegalCopies(t *testing.T) {
 	for _, name := range []string{"privacy.md", "terms.md"} {
 		doc, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", name))
@@ -20,6 +22,10 @@ func TestLegalCopies(t *testing.T) {
 		}
 		if string(doc) != string(copied) {
 			t.Errorf("server/internal/web/%s differs from docs/%s: copy it", name, name)
+		}
+		es, err := os.ReadFile(strings.TrimSuffix(name, ".md") + ".es.md")
+		if err != nil || !strings.Contains(string(es), "rige la versión en inglés") {
+			t.Errorf("%s: the Spanish translation is missing or lacks the governing-language line", name)
 		}
 	}
 }
@@ -35,6 +41,16 @@ func TestLegalPages(t *testing.T) {
 		"/terms": {"<title>Plain: Terms of Use</title>", "<h1>Terms of Use</h1>", "<h2>What is not allowed</h2>",
 			"Plain does not tolerate objectionable content or abusive users.", "<ol>", "<li><strong>Child safety.</strong>",
 			"acts within 24 hours", `<a href="https://plainbrowser.com/support">`},
+		// The Spanish courtesy translation, for an app in Spanish; English governs.
+		"/privacy?lang=es": {`<html lang="es">`, "<title>Plain: Política de privacidad</title>", "<h1>Privacidad</h1>",
+			"rige la versión en inglés: " + `<a href="https://plainbrowser.com/privacy">`, "<strong>Eliminar cuenta</strong>",
+			"<code>nytimes.com</code>", "<strong>Quién más maneja tus datos:</strong>"},
+		"/terms?lang=es": {`<html lang="es">`, "<title>Plain: Términos de uso</title>", "<h1>Términos de uso</h1>",
+			"rige la versión en inglés: " + `<a href="https://plainbrowser.com/terms">`, "<h2>Lo que no está permitido</h2>",
+			"<li><strong>Seguridad infantil.</strong>", "actúa en un plazo de 24 horas"},
+		// Any other language gets the English.
+		"/privacy?lang=fr": {`<html lang="en">`, "<title>Plain: Privacy Policy</title>"},
+		"/terms?lang=fr":   {`<html lang="en">`, "<title>Plain: Terms of Use</title>"},
 	} {
 		rec := do(s, "GET", path)
 		if rec.Code != 200 || rec.Header().Get("Content-Type") != "text/html; charset=utf-8" ||

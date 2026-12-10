@@ -1,0 +1,4 @@
+# The English each Spanish courtesy translation follows: sha256 of privacy.md and terms.md.
+# scripts/l10n.py lint fails when one differs; update the .es.md, then this line (shasum -a 256).
+49317042414d699c3f0fdd2fb0ac72938659617278d0d2c06560244e7d3dac94  privacy.md
+9b25791e3d5c1ca3e0e205064e34dffa9b80f81c3090f5b56a7ede229719d0ea  terms.md

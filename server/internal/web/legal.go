@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"html"
 	"html/template"
+	"net/http"
 	"regexp"
 	"strings"
 )
@@ -13,12 +14,25 @@ import (
 // (guideline 1.2), and the rules moderation §3 cites. The texts are copies
 // of docs/privacy.md and docs/terms.md, kept equal by TestLegalCopies, and
 // rendered once at start from a small Markdown subset (renderDoc).
+//
+// Spanish has a courtesy translation (owner, 2026-12-10): privacy.es.md and
+// terms.es.md, served for `?lang=es`, each saying at its top that the
+// English governs. The app asks for it when it runs in Spanish; a server
+// without it ignores the query and serves the English. legal-es.sha256
+// records the English each translation follows: scripts/l10n.py lint fails
+// when an English page changes and its Spanish does not.
 
 //go:embed privacy.md
 var privacyText string
 
 //go:embed terms.md
 var termsText string
+
+//go:embed privacy.es.md
+var privacyTextES string
+
+//go:embed terms.es.md
+var termsTextES string
 
 const (
 	routePrivacy = "/privacy"
@@ -35,12 +49,12 @@ const docStyle = `html{background:#FFF6E6;color:#121552;font:17px/1.5 ui-serif,"
 	`a{color:#2973FF}`
 
 var docTemplate = template.Must(template.New("doc").Parse(`<!doctype html>
-<html lang="en">
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Plain: {{.Title}}</title>
-<meta name="description" content="{{.Title}} for Plain.">
+<meta name="description" content="{{.Description}}">
 <link rel="apple-touch-icon" href="/get.png">
 <style>{{.Style}}</style>
 </head>
@@ -49,14 +63,17 @@ var docTemplate = template.Must(template.New("doc").Parse(`<!doctype html>
 `))
 
 type docData struct {
-	Title string
-	Style template.CSS
-	Body  template.HTML // renderDoc's output: every text run is escaped there
+	Lang        string
+	Title       string
+	Description string
+	Style       template.CSS
+	Body        template.HTML // renderDoc's output: every text run is escaped there
 }
 
-func renderDocPage(title, markdown string) []byte {
+func renderDocPage(lang, title, description, markdown string) []byte {
 	var b strings.Builder
-	if err := docTemplate.Execute(&b, docData{Title: title, Style: template.CSS(docStyle), Body: template.HTML(renderDoc(markdown))}); err != nil {
+	data := docData{Lang: lang, Title: title, Description: description, Style: template.CSS(docStyle), Body: template.HTML(renderDoc(markdown))}
+	if err := docTemplate.Execute(&b, data); err != nil {
 		panic(err) // constants only: a failure is a programming error
 	}
 	return []byte(b.String())
@@ -152,4 +169,13 @@ func renderInline(s string) string {
 		s = strings.Replace(s, "\x00"+string(rune('A'+i))+"\x00", c, 1)
 	}
 	return s
+}
+
+// pickLanguage is a legal page's Spanish for `?lang=es` and its English for
+// anything else: the URL names the language, so a cache keeps both apart.
+func pickLanguage(r *http.Request, en, es []byte) []byte {
+	if r.URL.Query().Get("lang") == "es" {
+		return es
+	}
+	return en
 }

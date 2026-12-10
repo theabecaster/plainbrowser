@@ -1,7 +1,7 @@
 ---
 title: Split two tabs
 title_es: Dividir dos pestañas
-keys: { en: [split, split view, split screen, two tabs, side by side, two pages, drag tab onto tab, separate tabs, swap sides, close split, ipad split, duo split], es: [dividir, pantalla dividida, dos pestañas, dos páginas, lado a lado, separar pestañas, intercambiar lados] }
+keys: { en: [split, split view, split screen, two tabs, side by side, two pages, drag tab onto tab, separate tabs, swap sides, close split, ipad split, duo split, splitting], es: [dividir, pantalla dividida, dos pestañas, dos páginas, lado a lado, separar pestañas, intercambiar lados] }
 place: none
 kind: howto
 since: 2612091530

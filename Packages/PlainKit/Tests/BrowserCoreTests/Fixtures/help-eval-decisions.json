@@ -3,10 +3,11 @@
   "id": "S01",
   "q": "I imported from Safari and can't find my bookmarks",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "favorites"
+   "favorites",
+   "import"
   ]
  },
  {
@@ -287,7 +288,7 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "appearance",
+   "page-appearance",
    "no-scheduled-dark"
   ]
  },
@@ -665,11 +666,10 @@
   "id": "E05",
   "q": "importé mis marcadores de Safari y no los encuentro",
   "lang": "es",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "import",
-   "favorites"
+   "import"
   ]
  },
  {
@@ -885,10 +885,11 @@
   "id": "Y05",
   "q": "shoot, I closed the wrong tab",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "reopen-tab"
+   "reopen-tab",
+   "archived-tabs"
   ]
  },
  {
@@ -959,7 +960,7 @@
   "line": "which",
   "articles": [
    "appearance",
-   "page-appearance-all"
+   "no-scheduled-dark"
   ]
  },
  {
@@ -1049,10 +1050,11 @@
   "id": "G13",
   "q": "open Reader",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "reader"
+   "reader",
+   "side-pane"
   ]
  },
  {
@@ -1069,20 +1071,22 @@
   "id": "G15",
   "q": "take me to Summarize",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "summarize"
+   "summarize",
+   "browse-for-me"
   ]
  },
  {
   "id": "G16",
   "q": "take me to Find on Page",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "find-on-page"
+   "find-on-page",
+   "side-pane"
   ]
  },
  {
@@ -1092,8 +1096,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "share",
-   "post-view"
+   "send-page",
+   "share"
   ]
  },
  {
@@ -1226,7 +1230,7 @@
   "line": "which",
   "articles": [
    "page-appearance",
-   "appearance"
+   "page-appearance-all"
   ]
  },
  {
@@ -1237,7 +1241,7 @@
   "line": "which",
   "articles": [
    "tab-layout",
-   "tab-switcher"
+   "shortcuts-siri"
   ]
  },
  {
@@ -1255,9 +1259,10 @@
   "id": "G33",
   "q": "take me to Archived Tabs",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
+   "archive-tabs",
    "archived-tabs"
   ]
  },
@@ -1299,7 +1304,7 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "add-favorite",
+   "favorites",
    "no-bookmark-folders"
   ]
  },
@@ -1686,8 +1691,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "read-receipts",
-   "message-not-sent"
+   "edit-unsend",
+   "read-receipts"
   ]
  },
  {
@@ -1752,10 +1757,11 @@
   "id": "X05",
   "q": "how do I leave private mode",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "leave-private"
+   "leave-private",
+   "private-tabs"
   ]
  },
  {

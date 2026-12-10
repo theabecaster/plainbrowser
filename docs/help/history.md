@@ -1,7 +1,7 @@
 ---
 title: History
 title_es: Historial
-keys: { en: [history, visited, past pages, previous sites, browsing history, delete history entry, yesterday page], es: [historial, páginas visitadas] }
+keys: { en: [history, visited, past pages, previous sites, browsing history, delete history entry, yesterday page, find a page i visited, search history, recently visited, sites i visited, see history, my history], es: [historial, páginas visitadas, página que vi, páginas que visité, ayer, buscar en el historial, sitios visitados, ver el historial, mi historial] }
 place: history
 kind: howto
 since: 2612091530

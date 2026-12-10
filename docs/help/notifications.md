@@ -1,7 +1,7 @@
 ---
 title: Message notifications
 title_es: Notificaciones de mensajes
-keys: { en: [notifications, no notifications, push, alerts, not getting notified, sound, badge, turn on notifications, not now, know when replies], es: [notificaciones, avisos, no me llegan notificaciones, activar notificaciones, ahora no] }
+keys: { en: [notifications, no notifications, push, alerts, not getting notified, sound, badge, turn on notifications, not now, know when replies, buzzing, vibrate, stop notifications from one chat, mute a chat, mute conversation, too many notifications, silence notifications, know when they reply, notified, notification, alerting, message alerts], es: [notificaciones, avisos, no me llegan notificaciones, activar notificaciones, ahora no, silenciar un chat, vibra, dejar de recibir notificaciones, notificaciones de un chat, silenciar conversación, saber cuando responda, notificación, vibrar] }
 place: passport.notifications
 kind: howto
 since: 2612091530

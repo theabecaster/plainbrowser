@@ -1,7 +1,7 @@
 ---
 title: Find words on a page
 title_es: Buscar palabras en una página
-keys: { en: [find, find on page, search in page, search this page, find text, ctrl f, find word], es: [buscar en la página, buscar texto, encontrar palabra] }
+keys: { en: [find, find on page, search in page, search this page, find text, ctrl f, find word, searching the page, finding], es: [buscar en la página, buscar texto, encontrar palabra] }
 place: page.find
 kind: howto
 since: 2612091530

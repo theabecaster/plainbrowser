@@ -1,7 +1,7 @@
 ---
 title: Reply from a notification
 title_es: Responder desde una notificación
-keys: { en: [reply from notification, quick reply, answer from lock screen, reply without opening, notification reply], es: [responder desde la notificación, respuesta rápida, responder sin abrir, pantalla de bloqueo] }
+keys: { en: [reply from notification, quick reply, answer from lock screen, reply without opening, notification reply], es: [responder desde la notificación, respuesta rápida, responder sin abrir, pantalla de bloqueo, responder desde las notificaciones] }
 place: none
 kind: howto
 since: 2612091530

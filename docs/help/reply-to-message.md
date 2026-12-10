@@ -1,7 +1,7 @@
 ---
 title: Reply to a message
 title_es: Responder a un mensaje
-keys: { en: [reply, reply to message, answer a message, quote, respond to one message, swipe to reply, reply to a specific message], es: [responder, responder a un mensaje, citar, contestar un mensaje, deslizar para responder] }
+keys: { en: [reply, reply to message, answer a message, quote, respond to one message, swipe to reply, reply to a specific message, replying, replies], es: [responder, responder a un mensaje, citar, contestar un mensaje, deslizar para responder, responder a un mensaje específico, contestar a un mensaje] }
 place: none
 kind: howto
 since: 2612091530

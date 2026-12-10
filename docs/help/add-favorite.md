@@ -1,7 +1,7 @@
 ---
 title: Add a page to Favorites
 title_es: Añadir una página a Favorites
-keys: { en: [add favorite, bookmark this, bookmark page, save site, star, favorite this page, add bookmark, bookmark a website], es: [añadir a favoritos, guardar sitio, marcador, marcar página] }
+keys: { en: [add favorite, bookmark this, bookmark page, save site, star, favorite this page, add bookmark, bookmark a website, favourite, bookmarking], es: [añadir a favoritos, guardar sitio, marcador, marcar página, añadir a marcadores] }
 place: page.favorite
 kind: howto
 since: 2612091530

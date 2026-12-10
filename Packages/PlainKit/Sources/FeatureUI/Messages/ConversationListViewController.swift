@@ -194,13 +194,39 @@ final class ChatHeaderView: UIView {
         button.showsLargeContentViewer = true
         button.isHidden = false
         button.removeTarget(nil, action: nil, for: .allEvents)
-        button.addAction(UIAction { _ in action() }, for: .primaryActionTriggered)
+        button.addAction(UIAction(identifier: button === trailing ? Self.trailingAction : nil) { _ in action() }, for: .primaryActionTriggered)
         NSLayoutConstraint.activate([
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget),
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget),
         ])
         Pointer.highlight(button, .rounded(Radius.large))
     }
+
+    /// A new word for the trailing text control, set in place (a conversation's Show All turning
+    /// into Hide Again): the words crossfade where they stand, nothing slides. Configure it first
+    /// (`setTrailing(title:)`).
+    func retitleTrailing(_ title: String, identifier: String, animated: Bool, action: @escaping () -> Void) {
+        guard var configuration = trailing.configuration else { return }
+        configuration.attributedTitle = AttributedString(title, attributes: AttributeContainer([
+            .font: UIFont.preferredFont(forTextStyle: .headline),
+        ]))
+        let change = {
+            self.trailing.configuration = configuration
+            self.trailing.accessibilityLabel = title
+            self.trailing.largeContentTitle = title
+        }
+        trailing.accessibilityIdentifier = identifier
+        // Same identifier: the new action replaces the old one.
+        trailing.addAction(UIAction(identifier: Self.trailingAction) { _ in action() }, for: .primaryActionTriggered)
+        if animated, trailing.alpha > 0 {
+            UIView.transition(with: trailing, duration: Motion.crossfadeDuration, options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState], animations: change)
+        } else {
+            change()
+        }
+    }
+
+    /// The trailing control's one action, replaced whole by `retitleTrailing`.
+    private static let trailingAction = UIAction.Identifier("chat.header.trailing")
 
     /// The trailing control (a conversation's Hide Again) comes and goes in a quick fade, out of
     /// VoiceOver's and the finger's way while gone. Configure it first (`setTrailing`).

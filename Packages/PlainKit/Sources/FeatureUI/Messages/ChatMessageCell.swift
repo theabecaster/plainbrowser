@@ -279,8 +279,13 @@ final class ChatMessageCell: UICollectionViewCell {
         if hasCoverView {
             coverHeld = false
             coverPending = false
+            moveID = nil
+            endRevealClip()
+            heldChrome = []
+            chromeBefore = []
             coverView.layer.removeAllAnimations()
             coverView.isHidden = true
+            coverView.alpha = 1
             releaseContent()
         }
         // A row reused as a separator or a notice never shows the last bubble's faces.
@@ -315,8 +320,9 @@ final class ChatMessageCell: UICollectionViewCell {
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
         func placed(_ rect: CGRect) -> CGRect { self.placed(rect) }
         body.frame = CGRect(x: 0, y: 0, width: width, height: layout.height)
-        // Lifted into a menu, it is the menu's to place until it lands.
-        if liftView.superview === body { liftView.frame = body.bounds }
+        // Lifted into a menu, it is the menu's to place until it lands; cut to an opening cover,
+        // the reveal's.
+        if liftView.superview === body, !liftClipped { liftView.frame = body.bounds }
 
         guard case .bubble(_, let bubble) = layout.row else {
             coverHeld = false
@@ -537,7 +543,8 @@ final class ChatMessageCell: UICollectionViewCell {
         bubbleView.alpha = failed ? 0.82 : 1
         if hasCardView { cardView.alpha = failed ? 0.7 : 1 }
         if hasMediaView { mediaView.alpha = failed ? 0.7 : 1 }
-        if coverHeld, layout.cover == nil { holdContent() }
+        // A reveal shows the message through its opening cover (`holdShapeForMove`).
+        if coverHeld, layout.cover == nil, !revealing { holdContent() }
 
         timeLabel.text = layout.time
         timeLabel.sizeToFit()
@@ -588,8 +595,11 @@ final class ChatMessageCell: UICollectionViewCell {
     func beginCover() {
         guard let layout, let content = layout.contentFrame, case .bubble(_, let bubble) = layout.row else { return }
         let own = bubble.message.isOwn
+        // A reveal still opening: its content goes under the cover now, unclipped.
+        endRevealClip()
         hasCoverView = true
         coverHeld = true
+        holdChrome()
         // Covered in place already (`coveredInPlace`): nothing is pending.
         coverPending = layout.cover == nil
         // VoiceOver hears the cover from now on, never the message under it.
@@ -602,42 +612,120 @@ final class ChatMessageCell: UICollectionViewCell {
         coverView.isHidden = false
         coverView.alpha = 1
         coverView.frame = placed(content)
-        coverView.setGlyphShown(true)
+        coverView.setGlyphShown(false)
         liftView.bringSubviewToFront(coverView)
         // Nothing of the message shows around the cover either (its reactions, an edit's bubbles).
         holdContent()
     }
 
-    /// Show: the glyph goes first; `settleCover` then opens the cover to the message's size with
-    /// the row, and `endCoverTransition` lifts it off.
+    /// Show: the cover opens from its own size to the message's with the row (`settleCover`),
+    /// and the message shows through it as it opens: `liftView` is cut to the opening cover's
+    /// outline (`holdShapeForMove`) while the cover's tint lifts off in a short crossfade
+    /// (`Motion.suggestionFade`, the two contents of one place). One motion, nothing after it.
     func beginReveal() {
         guard hasCoverView, layout?.cover != nil, !coverPending else { return }
         coverHeld = true
-        Motion.animate(Motion.quick) { self.coverView.setGlyphShown(false) }
+        revealing = true
+        holdChrome()
+        coverView.layer.removeAllAnimations()
+        coverView.alpha = 1
+        UIView.animate(withDuration: Motion.suggestionFade, delay: 0, options: [.curveLinear, .allowUserInteraction, .beginFromCurrentState]) {
+            self.coverView.alpha = 0
+        }
     }
 
-    /// Inside the row's animation: the cover takes its new size (its own, or the message's).
+    /// After the row took its new layout, before the move: what moves starts from where it was.
+    /// The parts around the message (its name, picture, footer, time, faces) go back to where
+    /// they stood; a reveal's content shows only through the cover's outline, and what lies
+    /// outside the message's outline (its reactions, earlier versions) waits for the end.
+    func holdShapeForMove() {
+        heldChrome = chromeBefore.compactMap { view, from in
+            let to = view.center
+            return abs(from.x - to.x) < 0.5 && abs(from.y - to.y) < 0.5 ? nil : (view, from, to)
+        }
+        chromeBefore = []
+        for (view, from, _) in heldChrome { view.center = from }
+        guard revealing, coverHeld, layout?.cover == nil else { return }
+        // `configure` held every part under the lifting cover: the message's own parts show
+        // again, cut to the cover; the rest waits.
+        releaseContent()
+        var waiting: [UIView] = [reactions]
+        for (bubble, label) in editBubbles { waiting += [bubble, label] }
+        holdContent(waiting)
+        clipLift(to: coverView.frame, radius: coverView.layer.cornerRadius)
+    }
+
+    /// Inside the row's animation: the cover takes its new size (its own, or the message's), the
+    /// outline a reveal shows through opens with it, and the parts around the message move.
     func settleCover() {
+        for (view, _, to) in heldChrome { view.center = to }
+        heldChrome = []
         guard coverHeld, !coverPending, let layout, let target = layout.cover ?? layout.contentFrame else { return }
         coverView.frame = placed(target)
         coverView.setGlyphShown(layout.cover != nil)
+        if revealing, liftClipped { clipLift(to: placed(target), radius: contentRadius) }
     }
 
-    /// After the row's animation: a covered row keeps its cover; a shown one sees it lifted off
-    /// as the message comes in under it.
+    /// After the row's animation: a covered row keeps its cover; a shown one is the message.
     func endCoverTransition() {
         // Covered early and still waiting for its covered layout: the cover stays.
         guard coverHeld, !coverPending else { return }
         coverHeld = false
+        moveID = nil
         guard layout?.cover == nil else { return }
-        Motion.animate(Motion.quick) {
-            self.coverView.alpha = 0
+        endRevealClip()
+        coverView.isHidden = true
+        coverView.alpha = 1
+        // What waited outside the message's outline comes in where it stands.
+        UIView.animate(withDuration: Motion.suggestionFade, delay: 0, options: [.curveLinear, .allowUserInteraction, .beginFromCurrentState]) {
             self.releaseContent()
-        } completion: {
-            guard !self.coverHeld, self.layout?.cover == nil else { return }
-            self.coverView.isHidden = true
-            self.coverView.alpha = 1
         }
+    }
+
+    /// The move this row's cover is part of (`ConversationViewController.apply`): a move's end
+    /// touches only its own rows, so a second tap mid-flight is never cut short by the first's.
+    var moveID: Int?
+
+    /// A reveal under way: `liftView` shows the message through the opening cover.
+    private var revealing = false
+    private var liftClipped = false
+    /// The parts around the message, where they stood before the move (`holdChrome`), and where
+    /// they go (`holdShapeForMove`).
+    private var chromeBefore: [(UIView, CGPoint)] = []
+    private var heldChrome: [(UIView, CGPoint, CGPoint)] = []
+
+    private func holdChrome() {
+        var views: [UIView] = [nameLabel, avatar, footerLabel, footerGlyph, footerSpinner, timeLabel, replyGlyph]
+        if hasSeenView { views.append(seenView) }
+        chromeBefore = views.map { ($0, $0.center) }
+    }
+
+    /// The message's outline as it shows at rest: its bubble's corner, which its photos and its
+    /// card share (a grid's inner corners are smaller, inside it).
+    private var contentRadius: CGFloat {
+        guard let frame = layout?.contentFrame else { return 0 }
+        return min(MessagesDesign.bubbleRadius, frame.height / 2)
+    }
+
+    /// `liftView` (the message's own parts) seen only inside `rect` of its own coordinates.
+    private func clipLift(to rect: CGRect, radius: CGFloat) {
+        liftClipped = true
+        liftView.clipsToBounds = true
+        liftView.layer.cornerCurve = .continuous
+        liftView.layer.cornerRadius = radius
+        liftView.bounds = rect
+        liftView.center = CGPoint(x: rect.midX, y: rect.midY)
+    }
+
+    /// `liftView` whole again, over the row.
+    private func endRevealClip() {
+        revealing = false
+        guard liftClipped else { return }
+        liftClipped = false
+        liftView.layer.removeAllAnimations()
+        liftView.clipsToBounds = false
+        liftView.layer.cornerRadius = 0
+        if liftView.superview === body { liftView.frame = body.bounds }
     }
 
     #if DEBUG
@@ -656,11 +744,12 @@ final class ChatMessageCell: UICollectionViewCell {
 
     /// What the message holds (not who sent it, when, or how its send stands) waits unseen, each
     /// part keeping the alpha it comes back to.
-    private func holdContent() {
+    private func holdContent(_ only: [UIView]? = nil) {
         var parts: [UIView] = [bubbleView, textLabel, quoteRule, quoteAuthor, quoteText, reactions]
         if hasCardView { parts.append(cardView) }
         if hasMediaView { parts.append(mediaView) }
         for (bubble, label) in editBubbles { parts += [bubble, label] }
+        if let only { parts = only }
         // A part this configure set again (a failed send's dimming) keeps the new value.
         heldAlphas = parts.map { part in (part, part.alpha > 0 ? part.alpha : heldAlphas.first { $0.view === part }?.alpha ?? 1) }
         for part in parts { part.alpha = 0 }
@@ -673,9 +762,16 @@ final class ChatMessageCell: UICollectionViewCell {
 
     /// The cover, at once and with no motion (Reduce Motion, or a cell that was not on screen).
     func endCoverNow() {
-        guard coverHeld, !coverPending else { return }
+        // A move still under way is its own to end.
+        guard coverHeld, !coverPending, moveID == nil else { return }
         coverHeld = false
+        moveID = nil
+        endRevealClip()
+        for (view, _, to) in heldChrome { view.center = to }
+        heldChrome = []
+        chromeBefore = []
         coverView.layer.removeAllAnimations()
+        coverView.alpha = 1
         if let frame = layout?.cover {
             coverView.frame = placed(frame)
             coverView.setGlyphShown(true)

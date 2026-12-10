@@ -175,6 +175,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Rows whose cover moves with the next layout: closing over the message (true), or opening
     /// off it (false).
     var coverMoves: [UUID: Bool] = [:]
+    /// The message a Show, Hide or Unhide acted on: the next change in place keeps its top where
+    /// it is on screen, so it opens or closes in place and nothing above it moves
+    /// (docs/research/hidden-rework.md). Nil: the history keeps its place as for any change.
+    var hiddenAnchor: UUID?
+    /// The header's word for hidden messages now (`updateHiddenHeader`).
+    var hiddenHeader: HiddenVisit.HeaderAction = .none
+    /// Counts the covers' moves, so each move's end touches only its own rows.
+    var coverMoveCount = 0
     var sceneObservers: [any NSObjectProtocol] = []
 
     var summary: ChatSummary? { model.summary(conversationID) }
@@ -216,7 +224,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             self.host?.conversationShowInfo(self)
         }, for: .touchUpInside)
         header.setTitleView(titleButton)
-        // Hide Again: there while this visit shows hidden messages (`updateHideAgain`).
+        // Show All or Hide Again: there while the chat holds hidden messages (`updateHiddenHeader`).
         // Words, not the cover's glyph: the glyph would read as a state (design review 1).
         header.setTrailing(title: MessagesWording.hideAgain, identifier: "chat.hideAgain") { [weak self] in
             self?.endHiddenVisit("hideAgain")
@@ -566,10 +574,29 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 anchor = (old[index].id, top - frame.minY)
             }
         }
+        // A message the user just showed or hid, on screen: it keeps its top where it is, at the
+        // end of the history too (the end used to stay put, so a message opening above it pushed
+        // everything up: the owner's "weird scroll up").
+        var pinned: (id: ChatTimeline.RowID, offset: CGFloat)?
+        if let id = hiddenAnchor, hasShownFirstRows, newIDs == oldIDs,
+           let index = old.indices.first(where: { old[$0].id.message == id && old[$0].id.part == .message }),
+           let frame = layout.frame(at: index) {
+            let top = collectionView.contentOffset.y
+            if frame.maxY > top, frame.minY < top + collectionView.bounds.height {
+                pinned = (old[index].id, top - frame.minY)
+            }
+        }
+        hiddenAnchor = nil
         /// Puts the anchored row back where it was.
         func restoreAnchor() {
-            guard let anchor, let index = new.firstIndex(where: { $0.id == anchor.id }), let frame = layout.frame(at: index) else { return }
             let limit = max(0, layout.contentHeight - collectionView.bounds.height)
+            if let pinned, let index = new.firstIndex(where: { $0.id == pinned.id }), let frame = layout.frame(at: index) {
+                collectionView.contentOffset.y = Self.pinnedOffset(
+                    rowTop: frame.minY, rowHeight: frame.height, offset: pinned.offset, visible: collectionView.bounds.height, limit: limit
+                )
+                return
+            }
+            guard let anchor, let index = new.firstIndex(where: { $0.id == anchor.id }), let frame = layout.frame(at: index) else { return }
             collectionView.contentOffset.y = min(limit, max(0, frame.minY + anchor.offset))
         }
         rows = new
@@ -619,42 +646,64 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if settles, Motion.prefersCrossfade, !moves.isEmpty, moves.values.allSatisfy({ $0 }) {
                 // Reduce Motion: Hide covers in one frame, nothing fades.
                 collectionView.layoutIfNeeded()
-                if wasAtEnd { scrollToEnd(animated: false) } else { restoreAnchor() }
+                if wasAtEnd, pinned == nil { scrollToEnd(animated: false) } else { restoreAnchor() }
                 reconfigureVisible()
             } else if settles, Motion.prefersCrossfade {
                 // Reduce Motion: the new shape in a crossfade of the history, nothing moves.
                 Motion.crossfade(collectionView) {
                     self.reconfigureVisible()
                     self.collectionView.layoutIfNeeded()
-                    if wasAtEnd { self.scrollToEnd(animated: false) } else { restoreAnchor() }
+                    if wasAtEnd, pinned == nil { self.scrollToEnd(animated: false) } else { restoreAnchor() }
                 }
             } else if settles {
                 // A cover closing over its message, or opening off it (docs/ui-reference.md,
                 // "Hidden messages"), from the row's shape before this layout.
                 let moving = coverCells(moves)
+                coverMoveCount += 1
+                let move = coverMoveCount
                 for (cell, covering) in moving {
                     if covering { cell.beginCover() } else { cell.beginReveal() }
+                    cell.moveID = move
                 }
                 reconfigureVisible(settlingCovers: false)
+                // Each moving row starts from its shape before this layout: the parts around the
+                // message (its footer, time, faces) where they stood, and a lifting cover's
+                // content seen only through the opening cover.
+                for (cell, _) in moving { cell.holdShapeForMove() }
                 // The faces' copies start where the faces were, before the rows move.
                 let glide = seenMoved ? startSeenGlide(from: facesBefore, shift: 0) : nil
-                Motion.animate(Motion.content, crossfading: collectionView) {
+                let reveals = moves.values.contains(false), covers = moves.values.contains(true)
+                let interval = reveals || covers
+                    ? Signposts.signposter.beginInterval(reveals ? Signposts.messagesHiddenRevealMove : Signposts.messagesHiddenCoverMove)
+                    : nil
+                // A Core Animation spring: the render server draws every frame of it at the
+                // screen's rate. UIKit's own stepping of a SwiftUI animation ran at 60 Hz on a
+                // 120 Hz screen (docs/research/tab-gallery-feel.md, docs/research/hidden-rework.md).
+                Motion.animate(spring: Motion.contentSpring) {
                     self.collectionView.layoutIfNeeded()
-                    if wasAtEnd { self.scrollToEnd(animated: false) } else { restoreAnchor() }
+                    if wasAtEnd, pinned == nil { self.scrollToEnd(animated: false) } else { restoreAnchor() }
                     for (cell, _) in moving { cell.settleCover() }
                     // Cells the scroll brought in are there before the faces wait in them.
                     if glide != nil { self.collectionView.layoutIfNeeded() }
                     glide?.land()
                 } completion: {
                     glide?.finish()
-                    let moved = Set(moving.map { ObjectIdentifier($0.0) })
-                    for case let cell as ChatMessageCell in self.collectionView.visibleCells {
-                        if moved.contains(ObjectIdentifier(cell)) { cell.endCoverTransition() } else { cell.endCoverNow() }
+                    // This move's rows, on screen or scrolled off meanwhile (a reused one has
+                    // left it); any other held cover takes its place at once.
+                    for (cell, _) in moving where cell.moveID == move { cell.endCoverTransition() }
+                    for case let cell as ChatMessageCell in self.collectionView.visibleCells { cell.endCoverNow() }
+                    if let interval {
+                        Signposts.signposter.endInterval(reveals ? Signposts.messagesHiddenRevealMove : Signposts.messagesHiddenCoverMove, interval)
                     }
+                }
+                // A message shown from its cover: VoiceOver reads what it holds now.
+                if reveals, UIAccessibility.isVoiceOverRunning, let id = pinned?.id.message,
+                   let cell = moving.first(where: { $0.0.message?.id == id })?.0 {
+                    UIAccessibility.post(notification: .layoutChanged, argument: cell)
                 }
             } else {
                 collectionView.layoutIfNeeded()
-                if wasAtEnd { scrollToEnd(animated: false) } else { restoreAnchor() }
+                if wasAtEnd, pinned == nil { scrollToEnd(animated: false) } else { restoreAnchor() }
                 reconfigureVisible()
             }
         } else if newIDs.count > oldIDs.count, Array(newIDs.prefix(oldIDs.count)) == oldIDs {
@@ -752,7 +801,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             collectionView.reloadData()
             collectionView.layoutIfNeeded()
             // Older messages came in above, or one went away: the same message stays under the eye.
-            if wasAtEnd { scrollToEnd(animated: false) } else { restoreAnchor() }
+            if wasAtEnd, pinned == nil { scrollToEnd(animated: false) } else { restoreAnchor() }
         }
         if let hiddenPicture { setPostPictureHidden(hiddenPicture) }
         placeTyping()
@@ -761,6 +810,17 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             self.pendingJump = nil
             scroll(to: pendingJump, flash: true)
         }
+    }
+
+    /// Where the history scrolls so a row the user showed or hid stays where it was: its top
+    /// `offset` below (negative) or above the view's top, as before the change. A row that opens
+    /// past the view's bottom rises just enough to show whole, never past the view's top; one
+    /// taller than the view keeps its top at the top. `limit` is the furthest the history scrolls.
+    nonisolated static func pinnedOffset(rowTop: CGFloat, rowHeight: CGFloat, offset: CGFloat, visible: CGFloat, limit: CGFloat) -> CGFloat {
+        var y = rowTop + offset
+        let overflow = rowTop + rowHeight - (y + visible)
+        if overflow > 0 { y += min(overflow, max(0, rowTop - y)) }
+        return min(max(0, limit), max(0, y))
     }
 
     // MARK: Typing

@@ -189,10 +189,31 @@ nonisolated struct HiddenVisit: Equatable {
         if !messages.contains(where: { isHidden($0, hidesMedia: hidesMedia) }) { end() }
     }
 
-    /// Hide Again shows while the visit may show without asking, or shows something, and the chat
-    /// holds a hidden message.
-    func offersHideAgain(_ messages: [ChatMessage], hidesMedia: Bool) -> Bool {
-        (mayShow || !shown.isEmpty) && messages.contains { isHidden($0, hidesMedia: hidesMedia) }
+    /// A hidden message shows now (not covered): the chat is open.
+    func showsHidden(_ messages: [ChatMessage], hidesMedia: Bool) -> Bool {
+        !shown.isEmpty && messages.contains { shown.contains($0.id) && isHidden($0, hidesMedia: hidesMedia) }
+    }
+
+    /// Nothing hidden shows any more (the last shown one was hidden again, unsent or deleted): the
+    /// next show asks, as at the start of the visit. An ask already under way keeps its answer.
+    mutating func closeIfNothingShows(_ messages: [ChatMessage], hidesMedia: Bool) {
+        if mayShow, !showsHidden(messages, hidesMedia: hidesMedia) { mayShow = false }
+    }
+
+    /// The header's one word for hidden messages (docs/research/hidden-rework.md): the way out of
+    /// the state the chat is in.
+    enum HeaderAction: Equatable {
+        /// Nothing hidden here: no word.
+        case none
+        /// Something is covered and nothing hidden shows.
+        case showAll
+        /// Something hidden shows.
+        case hideAgain
+    }
+
+    func headerAction(_ messages: [ChatMessage], hidesMedia: Bool) -> HeaderAction {
+        guard messages.contains(where: { isHidden($0, hidesMedia: hidesMedia) }) else { return .none }
+        return showsHidden(messages, hidesMedia: hidesMedia) ? .hideAgain : .showAll
     }
 }
 

@@ -99,6 +99,22 @@ final class HiddenMessagesTests: XCTestCase {
         XCTAssertTrue(waitForCoverCount(app, 0), "every hidden message shows")
     }
 
+    /// The header says the way out of the state the chat is in: Show All while only covers show
+    /// (it shows them all), Hide Again while anything hidden shows (hidden-rework).
+    func testTheHeaderShowsAllAndHidesAgain() throws {
+        let app = launch(answer: "unlock")
+        let showAll = app.buttons["chat.showAll"].firstMatch
+        XCTAssertTrue(showAll.waitFor(timeout: 3), "Show All is in the header while covers show")
+        showAll.tap()
+        XCTAssertTrue(waitForCoverCount(app, 0), "every hidden message shows")
+        let again = app.buttons["chat.hideAgain"].firstMatch
+        XCTAssertTrue(again.waitFor(timeout: 3), "the header turns into Hide Again")
+        XCTAssertFalse(app.buttons["chat.showAll"].exists, "one word at a time")
+        again.tap()
+        XCTAssertTrue(app.buttons["chat.showAll"].firstMatch.waitFor(timeout: 4), "and back to Show All")
+        XCTAssertGreaterThan(visibleCovers(app).count, 0, "everything is covered again")
+    }
+
     /// Hide on a shown text covers it at once, with no ask.
     func testHideCoversAMessage() throws {
         let app = launch(answer: "fail")

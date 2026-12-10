@@ -58,11 +58,11 @@ import UIKit
         let a = Self.text("one", hidden: true), b = Self.text("two", hidden: true), c = Self.text("plain")
         var visit = HiddenVisit()
         #expect(visit.apply([a, b, c], hidesMedia: false).map(\.isCovered) == [true, true, false])
-        #expect(!visit.offersHideAgain([a, b, c], hidesMedia: false))
+        #expect(visit.headerAction([a, b, c], hidesMedia: false) == .showAll)
         visit.confirm()
         visit.show([a.id])
         #expect(visit.apply([a, b, c], hidesMedia: false).map(\.isCovered) == [false, true, false])
-        #expect(visit.mayShow && visit.offersHideAgain([a, b, c], hidesMedia: false))
+        #expect(visit.mayShow && visit.headerAction([a, b, c], hidesMedia: false) == .hideAgain)
         // The end: everything covers, and the next show asks.
         let before = visit.generation
         visit.end()
@@ -183,6 +183,56 @@ import UIKit
         visit.endIfNothingHidden([Self.text("plain")], hidesMedia: false)
         #expect(!visit.mayShow)
     }
+
+    /// The header's one word: none with nothing hidden, Show All while only covers show, Hide
+    /// Again while anything hidden shows (hidden-rework).
+    @Test func theHeaderSaysTheWayOut() {
+        let a = Self.text("one", hidden: true), plain = Self.text("plain")
+        var visit = HiddenVisit()
+        #expect(visit.headerAction([plain], hidesMedia: false) == .none)
+        #expect(visit.headerAction([a, plain], hidesMedia: false) == .showAll)
+        visit.confirm()
+        // Confirmed, nothing shown yet: still the way in.
+        #expect(visit.headerAction([a, plain], hidesMedia: false) == .showAll)
+        visit.show([a.id])
+        #expect(visit.headerAction([a, plain], hidesMedia: false) == .hideAgain)
+        // An own send shown here that is not hidden says nothing about hidden messages.
+        var other = HiddenVisit()
+        other.sent([plain.id])
+        #expect(other.headerAction([a, plain], hidesMedia: false) == .showAll)
+    }
+
+    /// Once nothing hidden shows (the shown one hidden again), the next show asks again; an
+    /// ask under way keeps its answer (the generation does not move).
+    @Test func nothingShowingClosesTheChat() {
+        let a = Self.text("one", hidden: true), b = Self.text("two", hidden: true)
+        var visit = HiddenVisit()
+        visit.confirm()
+        visit.show([a.id], in: [a, b], hidesMedia: false)
+        visit.closeIfNothingShows([a, b], hidesMedia: false)
+        #expect(visit.mayShow)
+        let generation = visit.generation
+        visit.hide(a.id)
+        visit.closeIfNothingShows([a, b], hidesMedia: false)
+        #expect(!visit.mayShow && visit.generation == generation)
+    }
+
+    #if os(iOS)
+    /// A row shown or hidden keeps its top where it was; one opening past the bottom rises just
+    /// enough to show whole, never past the top; the history never scrolls past its ends.
+    @Test @MainActor func theRowActedOnStaysPut() {
+        // In the middle with room below: nothing moves (top 300 pt down a 700 pt view, 200 tall).
+        #expect(ConversationViewController.pinnedOffset(rowTop: 1300, rowHeight: 200, offset: -300, visible: 700, limit: 5000) == 1000)
+        // Near the bottom: 500 tall from 400 down overflows by 200; it rises 200.
+        #expect(ConversationViewController.pinnedOffset(rowTop: 1400, rowHeight: 500, offset: -400, visible: 700, limit: 5000) == 1200)
+        // Taller than the view: its top goes to the view's top, no further.
+        #expect(ConversationViewController.pinnedOffset(rowTop: 1400, rowHeight: 900, offset: -400, visible: 700, limit: 5000) == 1400)
+        // Partly above the top already: it never moves down for the overflow.
+        #expect(ConversationViewController.pinnedOffset(rowTop: 1400, rowHeight: 900, offset: 50, visible: 700, limit: 5000) == 1450)
+        // A close at the end: the history cannot scroll past its end, so it comes down.
+        #expect(ConversationViewController.pinnedOffset(rowTop: 1400, rowHeight: 44, offset: -400, visible: 700, limit: 900) == 900)
+    }
+    #endif
 
     @Test func aChatWithNothingHiddenIsShownAsItIs() {
         let messages = [Self.text("a"), Self.photo()]

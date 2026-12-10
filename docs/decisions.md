@@ -15460,3 +15460,24 @@ the screen.
   screen must show it; iOS 27 shows it on the phones too, where the bottom sheet is also
   accepted), and that each dismissal leaves the control usable; the class is in the Wide plan
   for the iPad run.
+
+## Plain Team's retrieval: embeddings beside BM25, on dev first (owner, 2026-12-10, team-friend-design)
+
+**The decision.** The bot can find the articles for an AI question with OpenAI's embeddings endpoint (`POST /v1/embeddings`, `text-embedding-3-small`, $0.02 per 1M tokens, developers.openai.com/api/docs/pricing, 2026-12-10). It is behind `PLAIN_TEAM_RETRIEVAL=bm25|embed`: `embed` on dev, `bm25` in production until the owner sees the measured number. Owner, 2026-12-10: "Yes, on dev first."
+
+**Why.**
+- Keyword search (BM25) finds the needed article among the 3 sent for 92 % of questions it was not tuned on. The bar is 98 %.
+- The misses are paraphrases that share no word with the article ("keep my best friend's chat at the top" against Pin).
+- More keys fit the questions they were written from and did not generalise.
+
+**What it costs and touches.**
+- A question is about 20 tokens: about $0.0000004. The articles are embedded once per help file on the server. The cost counts inside the existing daily and monthly caps.
+- Embeddings are only for people who said yes to AI answers. They go after moderation, with the hashed `user` identifier (the endpoint has no `safety_identifier`), and nothing about the account.
+- A timeout or error falls back to BM25.
+- People who said No to AI never reach OpenAI. Their answers come from the phone's own help.
+- The key is needed only on the bot's host. CI and the Macs need none: the offline retrieval gate stays BM25.
+
+**Rejected:**
+- More keys: they overfit.
+- More articles per answer (k=5 reached 95.7 %): still short, and more for the model to sort through.
+- A local embedding model: a second runtime in the bot.

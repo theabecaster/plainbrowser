@@ -118,6 +118,9 @@ extension BrowserViewController {
         viewer.view = viewerView
         viewerView.alpha = 1
         viewerView.isHidden = false
+        // Over Messages it is the screen; beside the pane the chat and the bar stay in reach,
+        // for VoiceOver too.
+        viewerView.accessibilityViewIsModal = placement == .overMessages
         viewerView.frame = postViewerFrame(placement)
         view.addSubview(viewerView)
         viewerView.layoutIfNeeded()
@@ -247,21 +250,31 @@ extension BrowserViewController {
         }
     }
 
+    /// A post shows at rest over the chat: when the window widens, it can go with Messages.
+    var postViewerCanMoveBesidePane: Bool {
+        let viewer = viewerUI
+        guard viewer.rules.phase == .shown, viewer.placement == .overMessages, messagesUI.zoom == nil,
+              let viewerView = viewer.view, viewerView.superview === view
+        else { return false }
+        return !viewerView.isHidden
+    }
+
     /// The window widened with a post open over the chat (an unfold, an iPad resize, or either
     /// during the card's zoom, at its end): the post goes with Messages into the page area beside
     /// the pane, where one opened there shows (`messages-placement.md`, "Unfold with Messages
-    /// open": what was on screen is kept). The pane gives the page area its room, as for a post
-    /// opened beside it.
+    /// open": what was on screen is kept). The caller has already given that area its room (the
+    /// pane at its rest width, the first page focused in a split), before the layout, so nothing
+    /// waits on the resize; each layout pass places the viewer from here on (`layoutPostViewer`).
     /// - Returns: false when there is no post at rest over the chat, or no pane to sit beside.
     func carryPostViewerBesidePane() -> Bool {
-        let viewer = viewerUI
-        guard viewer.rules.phase == .shown, viewer.placement == .overMessages, messagesUI.zoom == nil,
-              isMessagesInPane, let viewerView = viewer.view, viewerView.superview === view, !viewerView.isHidden
-        else { return false }
-        viewer.placement = .pageArea
-        messagesMakeWayForPage()
+        guard postViewerCanMoveBesidePane, isMessagesInPane, let viewerView = viewerUI.view else { return false }
+        viewerUI.placement = .pageArea
+        // Beside the pane the chat and the bar stay in reach, for VoiceOver too.
+        viewerView.accessibilityViewIsModal = false
+        updateDuoLayout()
         viewerView.frame = postViewerFrame(.pageArea)
         view.bringSubviewToFront(viewerView)
+        view.setNeedsLayout()
         return true
     }
 
@@ -270,8 +283,9 @@ extension BrowserViewController {
         let viewer = viewerUI
         guard let viewerView = viewer.view, viewerView.superview === view, messagesUI.zoom == nil else { return }
         if viewer.placement == .pageArea, !isMessagesInPane {
-            // The pane closed: nothing holds the viewer beside it.
+            // The pane closed: nothing holds the viewer beside it, and it is the screen again.
             viewer.placement = .overMessages
+            viewerView.accessibilityViewIsModal = true
         }
         let frame = postViewerFrame(viewer.placement)
         if viewerView.frame != frame { viewerView.frame = frame }
@@ -680,7 +694,8 @@ extension BrowserViewController {
 
     /// `-PlainStartNarrow`: the window is laid out narrow (Messages over all of it) until
     /// `-PlainWidenWhen zoom|rest` widens it, once a post opens: while the card's zoom runs, or
-    /// once the viewer is at rest. The stand-in for an unfold or an iPad resize, which a test
+    /// once the viewer is at rest (with `-PlainPaneTakesOver`, the pane left at the whole width
+    /// comes back with it). The stand-in for an unfold or an iPad resize, which a test
     /// cannot make at a chosen moment; the layout and everything after it are the real ones.
     static var debugNarrowLayout = TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainStartNarrow")
 
@@ -696,6 +711,8 @@ extension BrowserViewController {
                 let zooming = messagesUI.zoom != nil
                 if atRest ? !zooming && viewerUI.rules.phase == .shown : zooming {
                     let said = "phase=\(viewerUI.rules.phase) zoom=\(zooming ? 1 : 0)"
+                    // `-PlainPaneTakesOver`: the pane was left at the whole width before the fold.
+                    if arguments.contains("-PlainPaneTakesOver") { sidePaneUI.takesOver = true }
                     Self.debugNarrowLayout = false
                     updateDuoLayout()
                     view.setNeedsLayout()

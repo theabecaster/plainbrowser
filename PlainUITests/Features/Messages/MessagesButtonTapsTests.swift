@@ -214,15 +214,20 @@ final class MessagesButtonTapsTests: XCTestCase {
     /// page area beside the pane, never away (Codex second round, 2026-12-10: the zoom's end
     /// discarded it). A test cannot unfold at a chosen moment, so the app lays the window out
     /// narrow until the post opens, then widens it (`-PlainStartNarrow`); the layout and all
-    /// that follows it are the real ones. Wide windows only (the Duo's inner screen, an iPad).
+    /// that follows it are the real ones. `zoom-full`: the pane was left at the whole width, so
+    /// the page area must come back in sight (Codex r30). The chat found beside the viewer also
+    /// shows the viewer is not modal there: a modal one hides it from the accessibility tree.
+    /// Wide windows only (the Duo's inner screen, an iPad).
     func testWideningKeepsThePostOpen() throws {
-        for when in ["zoom", "rest"] {
+        for when in ["zoom", "rest", "zoom-full"] {
             let origin = "http://" + server.address("")
             let app = XCUIApplication.introSeen()
             app.launchArguments += [
                 "-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:3", "-PlainPostViewTestSite", origin,
-                "-PlainFixturePost", origin + "/post/www.instagram.com/p/ABC123/", "-PlainStartNarrow", "-PlainWidenWhen", when,
+                "-PlainFixturePost", origin + "/post/www.instagram.com/p/ABC123/", "-PlainStartNarrow",
+                "-PlainWidenWhen", when == "rest" ? "rest" : "zoom",
             ]
+            if when == "zoom-full" { app.launchArguments.append("-PlainPaneTakesOver") }
             app.launch()
             let window = app.windows.firstMatch
             XCTAssertTrue(window.waitFor(timeout: 10))
@@ -239,7 +244,7 @@ final class MessagesButtonTapsTests: XCTestCase {
             let widened = app.descendants(matching: .any)["debug.widen"].firstMatch
             XCTAssertTrue(widened.waitFor(timeout: 10), "the window widened (\(when))")
             let said = widened.value as? String ?? ""
-            XCTAssertTrue(said.contains(when == "zoom" ? "zoom=1" : "phase=shown zoom=0"), "widened at the moment asked for: \(said)")
+            XCTAssertTrue(said.contains(when == "rest" ? "phase=shown zoom=0" : "zoom=1"), "widened at the moment asked for: \(said)")
             let viewer = app.descendants(matching: .any)["postViewer"].firstMatch
             let beside = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 guard viewer.exists, chat.exists, app.showsInWindow(viewer), app.showsInWindow(chat) else { return false }

@@ -14481,7 +14481,12 @@ stays on the Messages sheet; it should dismiss then and just show me the link I 
     end, as after a card's zoom into a tab (`messagesFollowLayout`). A post open over the chat
     goes with it into the page area beside the pane (`carryPostViewerBesidePane`), at rest or as
     the zoom lands; VoiceOver is told once it is there. Before, the widening discarded the post
-    (Codex second round, 2026-12-10; at rest the same was true on dev). Proof:
+    (Codex second round, 2026-12-10; at rest the same was true on dev). The page area is made
+    ready before the pane is laid out, so nothing waits on the resize (Codex r30: a divider move
+    is refused mid-resize): a pane left at the whole width comes back at its rest width, and in
+    a split the first page takes the focus, as `openSidePane` does, without closing the post.
+    Beside the pane the viewer is not modal for VoiceOver (it was, from its first version), so
+    the chat and the bar stay in reach; over Messages it is. Proof:
     `MessagesButtonTapsTests/testWideningKeepsThePostOpen`, which lays the window out narrow
     until the post opens (`-PlainStartNarrow`) because a test cannot unfold at a chosen moment.
   - Reduce Motion: the bar fades with Messages' surface, its place set at once, instead of

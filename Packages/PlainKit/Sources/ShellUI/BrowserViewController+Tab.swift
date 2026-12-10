@@ -379,11 +379,13 @@ extension BrowserViewController {
     ///   the window may move to that profile. Every other way to a tab stays in the window's
     ///   profile: a regular tab of another one is refused (F14 of the tab model, "The window's
     ///   profile changes only by an explicit pick").
-    func show(_ tab: Tab, pickingProfile: Bool = false) {
+    /// - Parameter keepingPostViewer: the layout changed the focused pane (`focusPane`), so a
+    ///   post open beside the chat stays.
+    func show(_ tab: Tab, pickingProfile: Bool = false, keepingPostViewer: Bool = false) {
         guard self.currentTab !== tab else { return }
         // Another tab takes the screen (a link from outside, a tab picked beside the chat): the
         // post viewer does not stay over it. "Open as Tab" has already let go of its page here.
-        dismissPostViewer()
+        if !keepingPostViewer { dismissPostViewer() }
         guard pickingProfile || !session.tabs.isOfOtherProfile(tab) else {
             Signposts.signposter.emitEvent(Signposts.profileKept)
             return Haptic.nothingThere.play(in: view)

@@ -603,6 +603,10 @@ extension BrowserViewController {
         if messagesShowsInPane {
             var carried: UUID?
             var surfaceLeft = false
+            // A post at rest over the chat goes with Messages into the page area beside the pane
+            // (below). That area must be in sight: the pane comes back at its rest width, not the
+            // whole width. Set before the pane is laid out, so nothing waits on the resize.
+            if isMessagesOpen, postViewerCanMoveBesidePane { sidePaneUI.takesOver = false }
             // The surface is still up (drawn for the narrow window, or left there by a zoom).
             if let surface = state.surface, state.surfaceTarget || !surface.view.isHidden {
                 let conversation = surface.openConversation
@@ -629,6 +633,10 @@ extension BrowserViewController {
                     updatePageInsets()
                 }
             }
+            // In a split the pane covers the second page: the first one, beside it, has the focus,
+            // as when the pane opens (`openSidePane`); the bar and a post beside the chat are its.
+            // The layout moved the focus, so a post carried below stays.
+            if acted, isMessagesInPane, isSplit, session.tabs.focusedPane != 0 { focusPane(0, keepingPostViewer: true) }
             // A post open over the chat goes with Messages into the page area beside the pane, as
             // one opened there shows (an unfold keeps what was on screen). One that cannot (no
             // pane, or not at rest) goes, as before.

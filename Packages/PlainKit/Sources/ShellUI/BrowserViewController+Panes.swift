@@ -481,13 +481,15 @@ extension BrowserViewController {
     }
 
     /// Moves the focus to pane `index`: the pill, the shared buttons and the page menu act on it.
-    func focusPane(_ index: Int) {
+    /// - Parameter keepingPostViewer: the layout moved the focus (Messages' pane came to cover
+    ///   the second page), not a person: a post open beside the chat stays.
+    func focusPane(_ index: Int, keepingPostViewer: Bool = false) {
         guard session.tabs.panes.indices.contains(index), index != session.tabs.focusedPane else { return }
         if isEditingAddress { endAddressEditing() }
         let outgoing = currentTab
         session.tabs.focusPane(index)
         if let id = session.tabs.panes[index] {
-            show(session.tabs.tab(id))
+            show(session.tabs.tab(id), keepingPostViewer: keepingPostViewer)
         } else {
             clearPage()
         }

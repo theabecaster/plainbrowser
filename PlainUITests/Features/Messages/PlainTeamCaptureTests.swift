@@ -91,7 +91,7 @@ final class PlainTeamCaptureTests: XCTestCase {
         XCTAssertTrue(list.waitFor(timeout: 30), "the list shows")
         pause(1)
         // Wide windows open with the search field up: put it away first.
-        if app.keyboards.firstMatch.exists {
+        for _ in 0..<2 where app.keyboards.firstMatch.exists || app.buttons["search.cancel"].exists || app.buttons["search.close"].exists {
             app.closeSearchSheet()
             pause(1)
         }

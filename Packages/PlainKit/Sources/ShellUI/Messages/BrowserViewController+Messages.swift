@@ -615,6 +615,10 @@ extension BrowserViewController {
                 carried = conversation
                 acted = true
             }
+            // The pane's Messages shows what the surface showed (the chat, or the list) while it
+            // is still out of sight, so the chat it held before the fold never counts as on
+            // screen, nor is marked read, on its way out.
+            if isMessagesOpen, surfaceLeft { Self.messagesLand(sidePaneUI.controller?.messages, on: carried) }
             // Open, with no pane on screen yet (it was never made in this window, or is hidden).
             if isMessagesOpen, sidePaneUI.controller?.view.isHidden != false {
                 makeSidePaneIfNeeded().show(.messages)
@@ -651,6 +655,9 @@ extension BrowserViewController {
         } else if isMessagesOpen, !state.surfaceTarget {
             if isEditingAddress { endAddressEditing() }
             let conversation = sidePaneUI.controller?.messages?.openConversation
+            // The surface shows what the pane showed while it is still out of sight (as the
+            // other way round, above), then comes up.
+            Self.messagesLand(state.surface, on: conversation)
             renderMessagesSurface()
             if let conversation { state.surface?.open(conversation, animated: false) }
             // A post open beside the pane is over Messages now (`layoutPostViewer`), as one
@@ -686,6 +693,13 @@ extension BrowserViewController {
     /// behind the one on screen, or a tab that changes under Messages by itself (one closed):
     /// those never call this. Messages keeps its place: opened again, it is on the same chat,
     /// where it was.
+    /// Where Messages lands after a fold or an unfold shows `conversation`, or the list with
+    /// none. Called while it is out of sight: only what it shows then is marked on screen.
+    private static func messagesLand(_ messages: MessagesViewController?, on conversation: UUID?) {
+        guard let messages else { return }
+        if let conversation { messages.open(conversation, animated: false) } else { messages.showList(animated: false) }
+    }
+
     func messagesGiveWayToPage(animated: Bool = true) {
         // A card's zoom into its tab is already putting a page on screen. (The post viewer's
         // own zoom is not: the viewer goes with Messages, `hideMessagesSurface`.)
@@ -693,6 +707,9 @@ extension BrowserViewController {
         if isMessagesSurfaceOpen {
             hideMessagesSurface(animated: animated)
         } else if isSidePaneShown {
+            // A post beside the chat closes for the page asked for, as for another tab (state
+            // rules, "The post viewer"): an arrival that fills the tab on screen shows no tab.
+            dismissPostViewer()
             // The sheet or the switcher this page replaces is still on its way out: the pane
             // gives the page its room all the same (the divider's own gate waits for them).
             showPageBesideSidePane(arriving: true)

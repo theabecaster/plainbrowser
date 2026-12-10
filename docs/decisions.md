@@ -14500,7 +14500,12 @@ stays on the Messages sheet; it should dismiss then and just show me the link I 
       and the post leaves it under a pane with the whole width (Codex r30, second round 3).
     - After an unfold the pane's Messages resumes (`show(.messages)`): the fold had put it out
       of sight, and the layout shows the pane again without telling it, so the draft and what
-      counts as read follow the chat again (second round 3).
+      counts as read follow the chat again (second round 3). The side it lands on first shows
+      what the other showed (the chat, or the list) while still out of sight, both ways, so a
+      chat it held before is never marked read on its way out (second round 4).
+    - A page arriving from outside closes a post beside the pane, as another tab does, also
+      when it fills the tab on screen (second round 4). Open as Tab's picture of the viewer
+      keeps the viewer's place under the bar (Codex r33).
     Proof: `MessagesButtonTapsTests/testWideningKeepsThePostOpen` (during the zoom, at rest, and
     with a pane left at the whole width), which lays the window out narrow until the post opens
     (`-PlainStartNarrow`) because a test cannot unfold at a chosen moment.

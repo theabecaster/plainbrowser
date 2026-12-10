@@ -672,9 +672,12 @@ extension BrowserViewController {
         #if DEBUG
         let navigationsBefore = tab.navigationCount
         #endif
-        // The viewer's picture stays over the change of place for one crossfade.
+        // The viewer's picture stays over the change of place for one crossfade. A picture of
+        // the viewer alone keeps its place among the views: beside the pane, under the bar and
+        // the pane, as the viewer was (`stackPostViewer`). The screen's picture is all of it.
         let picture = onScreen ?? viewerView.snapshotView(afterScreenUpdates: false)
         if onScreen == nil { picture?.frame = viewerView.frame }
+        let pictureUnderBar = onScreen == nil && viewer.placement == .pageArea
         viewer.tab = nil
         clearPostViewer()
         tab.onProgress = nil
@@ -696,7 +699,11 @@ extension BrowserViewController {
             messagesMakeWayForPage()
         }
         if let picture {
-            view.addSubview(picture)
+            if pictureUnderBar, panes.view.superview === view {
+                view.insertSubview(picture, aboveSubview: panes.view)
+            } else {
+                view.addSubview(picture)
+            }
             UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) {
                 picture.alpha = 0
             } completion: { _ in picture.removeFromSuperview() }

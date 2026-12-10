@@ -17,8 +17,11 @@ public struct PassportView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The window's own width class: the Passport's form sheet reports a compact width inside it
-    /// on an iPad, so a sheet over it reads the window's to know it is over a form sheet.
-    @State private var windowIsRegular = false
+    /// on an iPad, so a sheet over it reads the window's to know it is over a form sheet. Nil
+    /// until the window has said: the join question and the scanner wait for it, since a sheet
+    /// sized for the wrong width keeps that size (an iPad's question opened at launch filled a
+    /// whole form sheet).
+    @State private var windowIsRegular: Bool?
 
     /// Which of the Passport's screens shows, for the crossfade between them. Each screen keeps
     /// its own identity, so the one leaving is never redrawn as another (review round 1).
@@ -98,9 +101,9 @@ public struct PassportView: View {
         .sheet(isPresented: $coordinator.showsJoinCode) {
             JoinCodeView(service: coordinator.service) { coordinator.showsJoinCode = false }
         }
-        .sheet(item: $coordinator.joinAllow, onDismiss: { coordinator.joinAllowDismissed() }) { sheet in
+        .sheet(item: windowIsRegular == nil ? .constant(nil) : $coordinator.joinAllow, onDismiss: { coordinator.joinAllowDismissed() }) { sheet in
             JoinAllowView(
-                service: coordinator.service, phase: sheet.phase, isRegular: windowIsRegular,
+                service: coordinator.service, phase: sheet.phase, isRegular: windowIsRegular == true,
                 onDone: { coordinator.joinAllow = nil }, onScanAgain: { coordinator.scanAgain() }
             )
         }
@@ -109,7 +112,10 @@ public struct PassportView: View {
         }
         // The window's width, not the sheet's: on an iPad the scanner belongs to the Passport's
         // form sheet, never over the whole screen.
-        .modifier(ScannerPresentation(coordinator: coordinator, isCompact: ScannerPresentation.coversScreen(windowIsRegular: windowIsRegular)))
+        .modifier(ScannerPresentation(
+            coordinator: coordinator, isCompact: ScannerPresentation.coversScreen(windowIsRegular: windowIsRegular == true),
+            ready: windowIsRegular != nil
+        ))
         .background { WindowWidthClassReader { windowIsRegular = $0 } }
         .onAppear {
             coordinator.flow.opened()
@@ -151,17 +157,19 @@ public struct PassportView: View {
 struct ScannerPresentation: ViewModifier {
     @Bindable var coordinator: PassportCoordinator
     var isCompact: Bool
+    /// The window's width is known: until then the scanner waits (`windowIsRegular`).
+    var ready = true
 
     /// Full screen only in a compact window (an iPhone); a sheet the size of a form otherwise.
     static func coversScreen(windowIsRegular: Bool) -> Bool { !windowIsRegular }
 
     func body(content: Content) -> some View {
         if isCompact {
-            content.fullScreenCover(isPresented: $coordinator.showsScanner, onDismiss: { coordinator.scannerDismissed() }) {
+            content.fullScreenCover(isPresented: ready ? $coordinator.showsScanner : .constant(false), onDismiss: { coordinator.scannerDismissed() }) {
                 PassportScannerView(coordinator: coordinator)
             }
         } else {
-            content.sheet(isPresented: $coordinator.showsScanner, onDismiss: { coordinator.scannerDismissed() }) {
+            content.sheet(isPresented: ready ? $coordinator.showsScanner : .constant(false), onDismiss: { coordinator.scannerDismissed() }) {
                 PassportScannerView(coordinator: coordinator).presentationSizing(.form)
             }
         }

@@ -1063,6 +1063,46 @@ import Testing
         #expect(await last.claimToast() == nil)
     }
 
+    // MARK: Review round 19 (Codex)
+
+    /// Two rows' acknowledgment still on its way when Plain opens again: the open's read finds
+    /// both unseen and claims one. The first call then counts both seen, and its answer is lost.
+    /// The other's toast was never ended by "unseen", so a later launch still shows it.
+    @Test func anUnseenVerdictNeverEndsAToastWhoseCallIsStillOnItsWay() async throws {
+        let (defaults, name) = Self.scratchDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(id: "r1"), toast: true)
+        await server.add(Self.removed(id: "r2"), toast: true)
+        let box = CenterBox()
+        let hooked = Hooked(server: server) { path in
+            guard path.hasSuffix("/notices/seen"), !box.hooked, let center = box.center else { return }
+            box.hooked = true
+            // The rows' call has left; the screen closes and Plain opens again before it lands.
+            center.screenClosed()
+            await center.becameActive()
+            box.later = await center.claimToast()
+        }
+        let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now }, defaults: defaults)
+        box.center = center
+        await center.becameActive()
+        center.noToastThisOpen()
+        // The open's claim reaches the server first and is answered; the rows' call lands after
+        // it, counting both, and its answer is lost.
+        await server.fail("seen", with: .pass)
+        await server.fail("seen", with: .lost)
+        for id in ["r1", "r2"] { center.entryAppeared(try #require(center.notice(id))) }
+        await center.settled()
+        let first = try #require(box.later)
+        let next = Self.relaunch(server, defaults)
+        await next.becameActive()
+        let second = try #require(await next.claimToast())
+        #expect(Set([first.id, second.id]) == ["r1", "r2"])
+        let last = Self.relaunch(server, defaults)
+        await last.becameActive()
+        #expect(await last.claimToast() == nil)
+    }
+
     // MARK: Wording
 
     /// A release build's entries point at production's support page, never dev's.

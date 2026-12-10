@@ -470,29 +470,34 @@ public final class NoticesCenter {
         claiming = true
         defer { if claimID == mine { claiming = false } }
         let claimedAt = toldTick
-        // Owed before and never seen, gravest first: the first that still stands is this open's
-        // toast, with no second claim. Each stays kept while the server is asked, so Notices
-        // showing it meanwhile drops it.
+        // Owed before and never shown, gravest first: the first the server counts seen at its
+        // revision is this open's toast, with no second claim. Each stays kept while the server
+        // is asked, so Notices showing it meanwhile drops it.
         for held in kept {
-            let stands = await stillStands(held)
+            let standing = await stillStands(held)
             guard generation == self.generation else { return nil }
             // Notices or the ban notice showed it while the server was asked: told already.
             guard kept.contains(where: { $0.owes(as: held) }), !told(held, since: held.claimedAt) else {
                 release(held)
                 continue
             }
-            switch stands {
-            case true?:
+            switch standing {
+            case .stands:
                 guard !toldThisOpen else { return nil }
                 toldThisOpen = true
                 // The shell shows it now, or holds it again (`hold`).
                 release(held)
                 return held
-            case nil:
+            case .unknown:
                 // Couldn't ask now (offline, the server failing, a list not read in this open):
                 // every one keeps waiting, and nothing new is claimed on top of them.
                 return nil
-            case false?:
+            case .notYet:
+                // Not counted seen yet: the call that may count it could still be on its way, so
+                // it stays owed. Unseen, the entry is claimed as any other; its claim, or its row
+                // drawn, ends this one.
+                continue
+            case .ended:
                 release(held)
             }
         }
@@ -592,42 +597,61 @@ public final class NoticesCenter {
         (toldAt[key] ?? -1) > tick
     }
 
-    /// A held toast still tells the decision as it stands. The list is the evidence: an entry
-    /// past the pages read since is read on to, page by page, until it is found or the list ends
-    /// (gone). Past `noticesToastPages` pages, the entry's own answer decides. Nil: the server
-    /// couldn't say (offline, failing, or Notices turned off), and the toast stays kept. False
-    /// only on the server's word: the entry moved on, was never counted seen, or is gone.
-    private func stillStands(_ held: Toast) async -> Bool? {
-        guard held.session == session else { return false }
+    /// What the server's word says of a kept toast.
+    private enum Standing {
+        /// Counted seen at its revision, still this decision: it shows.
+        case stands
+        /// Not counted seen yet: still owed (a call that counts it may still be on its way).
+        case notYet
+        /// The entry moved on, or is gone: nothing owed.
+        case ended
+        /// The server couldn't say (offline, failing, Notices off, no read in this open).
+        case unknown
+    }
+
+    /// A kept toast against the decision as it stands. The list is the evidence: an entry past
+    /// the pages read since is read on to, page by page, until it is found or the list ends
+    /// (gone). Past `noticesToastPages` pages, the entry's own answer decides. Ended only on the
+    /// server's word that the entry moved on or is gone; never on "unseen", which a call still
+    /// on its way may turn into seen.
+    private func stillStands(_ held: Toast) async -> Standing {
+        guard held.session == session else { return .ended }
         // The list says nothing of now unless this open read it: a read that failed leaves an
         // older one, where an entry since changed or retracted still looks as it was.
-        guard listFresh, availability == .available else { return nil }
+        guard listFresh, availability == .available else { return .unknown }
         var pages = 0
         while notice(held.id) == nil, removedAt[held.id] == nil, next != nil, pages < FixedChoices.noticesToastPages {
             let before = notices.count
             await loadMore()
-            guard held.session == session else { return false }
+            guard held.session == session else { return .ended }
             // Notices off (a 404 on the page), a page that failed, or a read already under way.
-            guard availability == .available, !pageFailed, notices.count > before || next == nil else { return nil }
+            guard availability == .available, !pageFailed, notices.count > before || next == nil else { return .unknown }
             pages += 1
         }
-        if notice(held.id) != nil || removedAt[held.id] != nil || next == nil { return stillCurrent(held) }
+        if let now = notice(held.id) { return standing(of: held, now, seen: isDrawable(now)) }
+        // Removed by an answer, or not in a list read to its end: gone.
+        if removedAt[held.id] != nil || next == nil { return .ended }
         let now: ModerationNotice
         do {
             now = try await client.one(held.id)
         } catch {
-            guard held.session == session else { return false }
+            guard held.session == session else { return .ended }
             switch error {
-            case .notFound: return false
+            case .notFound: return .ended
             default:
                 // Offline, the server failing, or the session needing a sign-in again (a sign-out's
                 // reset ends the toast): kept.
-                return nil
+                return .unknown
             }
         }
-        guard held.session == session else { return false }
-        guard availability == .available else { return nil }
-        return now.rev == held.rev && NoticeRules.toastKind(now) == held.kind && now.seen
+        guard held.session == session else { return .ended }
+        guard availability == .available else { return .unknown }
+        return standing(of: held, now, seen: now.seen)
+    }
+
+    private func standing(of held: Toast, _ now: ModerationNotice, seen: Bool) -> Standing {
+        guard now.rev == held.rev, NoticeRules.toastKind(now) == held.kind else { return .ended }
+        return seen ? .stands : .notYet
     }
 
     /// The toast could not show after all (a sheet, or Plain left the front, while the server

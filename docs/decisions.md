@@ -15058,6 +15058,11 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
   stands (still one toast per open). A kept toast is checked only against a list read in this
   open: a failed read leaves an older list, where a decision since reversed still looks as it
   was, so the toast waits.
+- **Review round 19 (Codex), "unseen" is not an answer.** A `seen` call that has left can still
+  land after a later read, so a kept toast whose entry reads unseen stays owed instead of ending.
+  It ends only when it shows, when its row is drawn, when the entry moves on or is gone, or when
+  the entry, unseen, is claimed and shown as any other. This also covers a quit while the call is
+  on its way: nothing about the call needs to be known.
 - **The banned Passport's buttons move with the ban's entry.** The strip showed Sign Out and
   Delete Account jump 41 pt in one frame while the notice above eased in. The animation now sits
   on the stack that holds both.

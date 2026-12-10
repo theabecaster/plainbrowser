@@ -339,6 +339,14 @@ extension BrowserViewController: HelpPlaceOpening {
                 mark.fire()
             }
         }
+        // Up in another window (one Passport for the app): it closes there and opens here, in the
+        // window whose card was tapped, so the mark is where the person is.
+        if let sheet = host.shownSheet, sheet.view.window !== view.window {
+            return host.dismiss { [weak self] in
+                guard let self, self.isPlaceOpen(generation) else { return }
+                self.clearSheetsForPlace(generation, then: open)
+            }
+        }
         if host.isShownAtHome { return open() }
         clearSheetsForPlace(generation, then: open)
     }

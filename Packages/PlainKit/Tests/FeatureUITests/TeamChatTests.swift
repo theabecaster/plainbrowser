@@ -342,6 +342,24 @@ import Testing
         #expect(heardB == [true])
     }
 
+    @Test func closingWhileAReportIsQueuedDropsItsFeedback() async {
+        let recorder = Recorder()
+        let chat = await make(recorder)
+        chat.ask("the page goes blank when I rotate")
+        await until("the report card") { chat.entries.last?.report != nil }
+        recorder.holdsSends = true
+        var heard: [Bool] = []
+        chat.sendReport(entry: chat.entries.last!.id, subject: "a", words: "b") { heard.append($0) }
+        await until("its send on its way") { recorder.sendWaiters.count == 1 }
+        #expect(chat.reportsAwaitingFeedback == 1)
+        chat.close()
+        #expect(chat.reportsAwaitingFeedback == 0)
+        recorder.failSends = true
+        recorder.releaseSends()
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(heard.isEmpty)
+    }
+
     @Test func fiveReportsADayThenTheLine() async {
         let recorder = Recorder()
         let chat = await make(recorder)

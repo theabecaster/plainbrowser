@@ -686,10 +686,22 @@ public final class TeamChat {
     /// Each report's own feedback, by outbox id: the screen that sent it hears how it ended.
     @ObservationIgnored private var settledActions: [String: (Bool) -> Void] = [:]
 
+    /// Each report's `team.report.send` interval, by outbox id: from its tap to how it ended.
+    @ObservationIgnored private var reportIntervals: [String: OSSignpostIntervalState] = [:]
+
+    /// Reports waiting for their feedback (tests).
+    var reportsAwaitingFeedback: Int { settledActions.count }
+
     /// The report `client` ended: taken (Sent) or not (ready again).
     private func reportSettled(_ client: String, _ taken: Bool) {
+        endReportInterval(client, taken ? "sent" : "failed")
         settledActions.removeValue(forKey: client)?(taken)
         onReportSettled?(taken)
+    }
+
+    private func endReportInterval(_ client: String, _ outcome: StaticString) {
+        guard let interval = reportIntervals.removeValue(forKey: client) else { return }
+        Signposts.signposter.endInterval(Signposts.teamReportSend, interval, outcome)
     }
 
     /// Send to Abe on a report card, with the card's subject and words as they are now (an edit
@@ -714,7 +726,6 @@ public final class TeamChat {
             append(TeamEntry(role: .assistant, text: line(.tooMany, lang)))
             return false
         }
-        let interval = Signposts.signposter.beginInterval(Signposts.teamReportSend)
         let newSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
         let newWords = words.trimmingCharacters(in: .whitespacesAndNewlines)
         if !newWords.isEmpty { draft.words = TeamReportDraft.clamp(newWords, FixedChoices.teamReportWordsMaxScalars) }
@@ -731,27 +742,24 @@ public final class TeamChat {
         let now = Date()
         reportsToday.append(now)
         reserved[client] = now
+        reportIntervals[client] = Signposts.signposter.beginInterval(Signposts.teamReportSend)
         if let settled { settledActions[client] = settled }
         save()
         Task {
             guard await queueReport(draft, client: client) else {
                 // Nothing went: the card is ready again, and the day's count gets its place back,
                 // once (a look at reports meanwhile may have settled it already).
-                guard let i = entries.firstIndex(where: { $0.reportClient == client && $0.reportState == .sending }) else {
-                    Signposts.signposter.endInterval(Signposts.teamReportSend, interval, "failed")
-                    return
-                }
+                guard let i = entries.firstIndex(where: { $0.reportClient == client && $0.reportState == .sending }) else { return }
                 entries[i].reportState = .ready
                 entries[i].reportClient = nil
                 release(client)
                 if !isTrusted { append(TeamEntry(role: .assistant, text: line(.cantReach, lang))) }
                 save()
                 reportSettled(client, false)
-                Signposts.signposter.endInterval(Signposts.teamReportSend, interval, "failed")
                 return
             }
+            // Its interval ends when it settles (`reportSettled`), whoever follows it.
             await followReports()
-            Signposts.signposter.endInterval(Signposts.teamReportSend, interval, "settled")
         }
         return true
     }
@@ -814,6 +822,10 @@ public final class TeamChat {
                 if followAgain { break }
             }
         } while followAgain && !isClosed
+        // Ten minutes and still on its way: the next open looks again; its interval ends here.
+        for client in entries.filter({ $0.reportState == .sending }).compactMap(\.reportClient) {
+            endReportInterval(client, "unsettled")
+        }
     }
 
     /// Reports on their way: "Sent" only once the server took one (§7.5); one it refused is
@@ -957,6 +969,10 @@ public final class TeamChat {
         }
         waiting = [:]
         isWriting = false
+        // Reports on their way end here for this chat: no feedback (its screen is gone), their
+        // intervals closed.
+        settledActions = [:]
+        for client in Array(reportIntervals.keys) { endReportInterval(client, "closed") }
         entries = []
         transport.onAnswer = nil
         if let logURL { Task { await writer.remove(logURL) } }

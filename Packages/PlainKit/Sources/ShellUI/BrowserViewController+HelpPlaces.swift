@@ -813,7 +813,9 @@ extension BrowserViewController: HelpPlaceOpening {
         if let hold = DesignPrototypes.value(after: "-PlainHelpPlaceHold").flatMap(Double.init) { PlaceMark.debugHold = hold }
         let arguments = ProcessInfo.processInfo.arguments
         Task { [weak self] in
-            Self.helpPlaceTraceStart = ContinuousClock.now
+            // From the first step traced (a capture's set-up may come first), so the steps line up.
+            if Self.helpPlaceTrace.isEmpty { Self.helpPlaceTraceStart = ContinuousClock.now }
+            Self.traceHelpPlace("hook")
             guard let place = HelpPlace(id: id) else { self?.noteOutcomeForTests("unknown id"); return }
             // The page asked for, loaded (at most 30 s: a loaded test Mac's first load can take 20).
             if arguments.contains("-PlainOpen") {
@@ -853,6 +855,15 @@ extension BrowserViewController: HelpPlaceOpening {
                     guard let control = Self.findView("pill.pageAppearance", in: controller.pill) else { return false }
                     return Self.isOnScreen(control)
                 }
+            }
+            // The bar at rest: the launch's search closed (a capture's set-up ends it, and its
+            // fade runs long on a loaded test Mac), no sheet on its way, the pill not moving. A
+            // menu opened under that fade was closed by it as it ended (2026-12-10 recordings).
+            await self?.waitForTests(seconds: 10, step: "bar") { controller in
+                guard let window = controller.view.window else { return false }
+                return !controller.isEditingAddress && controller.tabsUI.start.isHidden
+                    && controller.presentedViewController?.isBeingDismissed != true
+                    && Self.isStill(controller.pill, in: window)
             }
             // The page read: the place applies (at most 20 s, for a loaded test Mac: the page's
             // appearance and site reads land after the load; one that never applies goes on as it is).

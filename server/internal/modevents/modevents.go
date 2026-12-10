@@ -908,7 +908,9 @@ func BackfillBan(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) 
 	var kinds []string
 	err = tx.QueryRow(ctx, `SELECT s.report_id,
 			CASE s.report_kind WHEN 'message' THEN 'messages' WHEN 'comment' THEN 'comments' ELSE
-				CASE WHEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id) THEN 'messages'
+				CASE WHEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id)
+						AND EXISTS (SELECT 1 FROM comment_reports r WHERE r.id = s.report_id) THEN NULL -- not known: no guess
+					WHEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id) THEN 'messages'
 					WHEN EXISTS (SELECT 1 FROM comment_reports r WHERE r.id = s.report_id) THEN 'comments' END END,
 			CASE WHEN s.report_id IS NOT NULL THEN 'report' ELSE 'own' END,
 			CASE WHEN s.report_kind IS NOT NULL THEN ARRAY[s.report_kind] ELSE array_remove(ARRAY[

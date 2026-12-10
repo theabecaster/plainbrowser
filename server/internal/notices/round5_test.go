@@ -40,6 +40,10 @@ func TestReportsOfTwoKindsShareAnID(t *testing.T) {
 	if e.str(`SELECT outcome FROM comment_reports WHERE id = $1`, x) != "banned" || e.str(`SELECT outcome FROM reports WHERE report_id = $1`, x) != "no_action" {
 		t.Fatal("a close changed the other report")
 	}
+	if e.count(`SELECT count(*) FROM ops_log WHERE command = 'reports close banned --kind comment' AND report_id = $1`, x) != 1 ||
+		e.count(`SELECT count(*) FROM ops_log WHERE command = 'reports close no_action --kind message' AND report_id = $1`, x) != 1 {
+		t.Fatal("the log does not say which report each close was")
+	}
 	if e.str(`SELECT outcome FROM mod_events WHERE kind = 'report' AND report_id = $1 AND account_id = $2`, x, ben.id) != "acted" ||
 		e.str(`SELECT outcome FROM mod_events WHERE kind = 'report' AND report_id = $1 AND account_id = $2`, x, cy.id) != "no_action" {
 		t.Fatal("one reporter's entry took the other's")

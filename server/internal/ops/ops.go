@@ -58,6 +58,10 @@ type Env struct {
 	ServerEnv string
 	// Version names the build (capabilities).
 	Version string
+	// kindTag is " --kind <kind>" while a reports command given --kind
+	// runs: its log rows carry it, so two commands on an id two kinds
+	// share stay apart in ops_log.
+	kindTag string
 	// NoBucket: no bucket is configured where the command runs
 	// (PLAIN_BUCKET_* unset); Bucket is then a memory stand-in, and a
 	// command that changes a ban's banned/ object is refused.
@@ -232,6 +236,10 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 			if err != nil {
 				return err
 			}
+			if flags["kind"] != "" {
+				e.kindTag = " --kind " + kind
+				defer func() { e.kindTag = "" }()
+			}
 			switch arg(1) {
 			case "show":
 				if e.JSON {
@@ -377,20 +385,29 @@ func (e *Env) reportKind(ctx context.Context, id, want string) (string, error) {
 	return "message", nil
 }
 
-// aiReportIf and commentReportIf look a report up only when the id names
-// that kind (reportKind).
+// aiReportIf and commentReportIf look a report up only when kind
+// (reportKind) is theirs, and then a report gone meanwhile is "no such
+// report": a command never falls through to a report of another kind.
 func (e *Env) aiReportIf(ctx context.Context, id, kind string) (*aiReport, error) {
 	if kind != "ai" {
 		return nil, nil
 	}
-	return e.aiReportByID(ctx, id)
+	r, err := e.aiReportByID(ctx, id)
+	if err == nil && r == nil {
+		err = errors.New("no such report")
+	}
+	return r, err
 }
 
 func (e *Env) commentReportIf(ctx context.Context, id, kind string) (*commentReport, error) {
 	if kind != "comment" {
 		return nil, nil
 	}
-	return e.commentReport(ctx, id)
+	r, err := e.commentReport(ctx, id)
+	if err == nil && r == nil {
+		err = errors.New("no such report")
+	}
+	return r, err
 }
 
 func (e *Env) report(ctx context.Context, id string) (*reportRow, error) {
@@ -552,6 +569,9 @@ func (e *Env) logRow(ctx context.Context, command string, account, report *ids.I
 
 // logRowIn is logRow in a transaction (or the pool).
 func (e *Env) logRowIn(ctx context.Context, q db.Querier, command string, account, report *ids.ID, rule *int, note string) error {
+	if e.kindTag != "" && strings.HasPrefix(command, "reports ") {
+		command += e.kindTag
+	}
 	var n *string
 	if note != "" {
 		n = &note
@@ -672,7 +692,7 @@ func (e *Env) closeReport(ctx context.Context, c closing, outcome, note string, 
 				return err
 			}
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO ops_log (at, command, report_id, note) VALUES ($1, $2, $3, $4)`, now, "reports close "+outcome, c.id, n)
+		_, err := tx.Exec(ctx, `INSERT INTO ops_log (at, command, report_id, note) VALUES ($1, $2, $3, $4)`, now, "reports close "+outcome+e.kindTag, c.id, n)
 		return err
 	}); err != nil {
 		return err
@@ -689,6 +709,9 @@ func (e *Env) closeReport(ctx context.Context, c closing, outcome, note string, 
 func (e *Env) reportsHold(ctx context.Context, id, onOff, reason, kind string) error {
 	if (onOff != "on" && onOff != "off") || reason == "" {
 		return errors.New("reports hold <id> on|off --reason <text>")
+	}
+	if kind == "ai" {
+		return errors.New("refused: an AI summary report has no hold. Nothing changed")
 	}
 	if cr, err := e.commentReportIf(ctx, id, kind); err != nil {
 		return err

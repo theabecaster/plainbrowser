@@ -57,7 +57,7 @@ never removed within `v` 1.
 
 ```json
 {"v": 1, "version": "<commit or dev>", "env": "prod" | "dev",
- "capabilities": ["b64", "sites", "guards", "targets", "appeals", "silent", "mistake", "history", "report_rev", "notices"],
+ "capabilities": ["b64", "sites", "guards", "targets", "appeals", "silent", "mistake", "history", "report_rev", "report_kind", "notices"],
  "tells": ["app", "push", "email"]}
 ```
 
@@ -72,6 +72,7 @@ never removed within `v` 1.
 | `mistake` | `--mistake` on `comments restore` and `unban` |
 | `history` | `account history`, `Repeat` on `reports show`, `comments show`, `appeals show` |
 | `report_rev` | every `Report` has `rev`, and `reports close` needs `--rev <rev>` (below). Without it (an older server) send no `--rev` |
+| `report_kind` | `reports show`, `close` and `hold` take `--kind message\|comment\|ai` (the `Report`'s `kind`), and refuse an id that names reports of two kinds without it. Send it always; without the capability (an older server) send none |
 | `notices` | listed only while the app's routes are on: a person is told in the app. `tells` names the channels: `[]` (off: nobody is told now; the decision waits for the routes), `["app"]`, or `["app", "push", "email"]` |
 
 Without `--json` it prints the names, one a line.
@@ -306,6 +307,7 @@ record. Logs `appeals show`.
    "text": "…" | null,                // the person's appeal of the current decision
    "silent": false, "silent_reason": "…" | null, "auto": false, "basis": "comments" | "messages" | "account" | null,
    "source": "report" | "own" | null, "report_ids": ["<uuid>", …],
+   "reports": [{"kind": "message" | "comment", "id": "<uuid>"}, …],   // the same, with each one's kind (an id can name one of each)
    "state": "active" | "reversed" | "retracted" | "closed",
    "shown_at": "<time>" | null, "appeal_until": "<time>" | null, "can_retract": false,
    "appeal_state": "waiting" | "upheld" | "reversed" | "withdrawn" | null,

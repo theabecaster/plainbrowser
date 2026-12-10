@@ -146,7 +146,9 @@ CREATE INDEX mod_outbox_sent ON mod_outbox (account_id, done_at) WHERE state = '
 -- kind of report its last ban rests on, or NULL.
 INSERT INTO mod_events (id, account_id, kind, rule, basis, at, source, state, rev, toast_rev, changed_at, backfilled)
 SELECT gen_random_uuid(), a.id, 'ban', a.ban_rule,
-    (SELECT CASE WHEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id) THEN 'messages'
+    (SELECT CASE WHEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id)
+                      AND EXISTS (SELECT 1 FROM comment_reports r WHERE r.id = s.report_id) THEN NULL  -- an id both hold: not known
+                 WHEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id) THEN 'messages'
                  WHEN EXISTS (SELECT 1 FROM comment_reports r WHERE r.id = s.report_id) THEN 'comments' END
        FROM sanctions s WHERE s.account_id = a.id AND s.kind = 'ban' ORDER BY s.at DESC, s.id DESC LIMIT 1),
     a.banned_at,

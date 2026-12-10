@@ -308,9 +308,29 @@ func (e *Env) appealsShow(ctx context.Context, s string) error {
 	if err != nil {
 		return err
 	}
-	reports, err := collect(e.Pool.Query(ctx, `SELECT report_id FROM report_holds WHERE event_id = $1 ORDER BY report_id`, ev.ID))
+	reports, err := collect(e.Pool.Query(ctx, `SELECT DISTINCT report_id FROM report_holds WHERE event_id = $1 ORDER BY report_id`, ev.ID))
 	if err != nil {
 		return err
+	}
+	// The same with each report's kind: an id can name a Messages report
+	// and a comment report (reports show --kind).
+	type heldReport struct {
+		Kind string `json:"kind"`
+		ID   ids.ID `json:"id"`
+	}
+	hrows, err := e.Pool.Query(ctx, `SELECT kind, report_id FROM report_holds WHERE event_id = $1 ORDER BY report_id, kind`, ev.ID)
+	if err != nil {
+		return err
+	}
+	held, err := pgx.CollectRows(hrows, func(r pgx.CollectableRow) (heldReport, error) {
+		var h heldReport
+		return h, r.Scan(&h.Kind, &h.ID)
+	})
+	if err != nil {
+		return err
+	}
+	if held == nil {
+		held = []heldReport{}
 	}
 	rows, err := e.Pool.Query(ctx, `SELECT `+modevents.AppealColumns+` FROM mod_appeals WHERE event_id = $1 AND phase <> $2 ORDER BY at`, ev.ID, ev.AppealPhase())
 	if err != nil {
@@ -333,7 +353,7 @@ func (e *Env) appealsShow(ctx context.Context, s string) error {
 		earlierOut = append(earlierOut, earlier{Phase: x.Phase, Text: devices.Safe(x.Text), At: jt(x.At), State: x.State, AnsweredAt: jtp(x.AnsweredAt), Answer: x.Code})
 	}
 	m, err := mergeAny(base, map[string]any{
-		"text": nil, "silent": ev.Silent, "auto": ev.Auto, "source": ev.Source, "report_ids": reports, "state": ev.State,
+		"text": nil, "silent": ev.Silent, "auto": ev.Auto, "source": ev.Source, "report_ids": reports, "reports": held, "state": ev.State,
 		"shown_at": jtp(ev.ShownAt), "appeal_until": jtp(ev.AppealUntil), "can_retract": canRetract, "appeal_state": nil,
 		"answered_at": nil, "answer": nil, "answer_note": nil, "decided_by": ev.DecidedBy, "answered_by": nil,
 		"earlier_appeals": earlierOut, "basis": ev.Basis, "silent_reason": safep(ev.SilentReason),

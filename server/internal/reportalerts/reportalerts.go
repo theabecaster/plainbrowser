@@ -512,13 +512,13 @@ func writeItem(b *strings.Builder, it Item, now time.Time) {
 		fmt.Fprintf(b, "Messages report %s  %s  %s ago\n", it.ID, Categories[it.Category], Age(now, it.Received))
 		fmt.Fprintf(b, "  Reported: %s  (%s)\n", strings.Join(it.Reported, " "), plural(it.Items, "item", "items"))
 		fmt.Fprintf(b, "  The messages are private and are not in this email: open with reports show.\n")
-		fmt.Fprintf(b, "  plain-server reports show %s\n", it.ID)
+		fmt.Fprintf(b, "  plain-server reports show %s --kind message\n", it.ID)
 		ban := "<@handle>"
 		if len(it.Reported) == 1 && strings.HasPrefix(it.Reported[0], "@") {
 			ban = it.Reported[0]
 		}
 		fmt.Fprintf(b, "  plain-server ban %s --rule <1-9> --report %s\n", ban, it.ID)
-		fmt.Fprintf(b, "  plain-server reports close %s --outcome no_action|banned --note \"<why>\" --rev <n>\n", it.ID) // reports show: rev
+		fmt.Fprintf(b, "  plain-server reports close %s --kind %s --outcome no_action|banned --note \"<why>\" --rev <n>\n", it.ID, it.Kind) // reports show: rev
 	case KindComment:
 		state := it.CommentState
 		switch {
@@ -544,12 +544,12 @@ func writeItem(b *strings.Builder, it Item, now time.Time) {
 			fmt.Fprintf(b, "  plain-server comments restore %s --account %s --rev <n>\n", it.Comment, account)
 		}
 		fmt.Fprintf(b, "  plain-server ban %s --rule <1-11> --comment-report %s\n", author, it.ID)
-		fmt.Fprintf(b, "  plain-server reports close %s --outcome no_action|banned --note \"<why>\" --rev <n>\n", it.ID) // reports show: rev
+		fmt.Fprintf(b, "  plain-server reports close %s --kind %s --outcome no_action|banned --note \"<why>\" --rev <n>\n", it.ID, it.Kind) // reports show: rev
 	case KindAI:
 		fmt.Fprintf(b, "AI summary report %s  %s  %s  %s ago\n", it.ID, it.Feature, AIReasons[it.Reason], Age(now, it.Received))
 		fmt.Fprintf(b, "  The summary, the page and the search are the reporter's: open with reports show.\n")
-		fmt.Fprintf(b, "  plain-server reports show %s\n", it.ID)
-		fmt.Fprintf(b, "  plain-server reports close %s --outcome no_action --note \"<what changes>\" --rev <n>\n", it.ID) // reports show: rev
+		fmt.Fprintf(b, "  plain-server reports show %s --kind ai\n", it.ID)
+		fmt.Fprintf(b, "  plain-server reports close %s --kind ai --outcome no_action --note \"<what changes>\" --rev <n>\n", it.ID) // reports show: rev
 	}
 }
 

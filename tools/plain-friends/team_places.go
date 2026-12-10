@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+
+	"plainbrowser.com/plain-friends/assist"
 )
 
 var catalogPlaces = []string{"settings.searchEngine", "settings.tabLayout", "settings.archiveTabs", "settings.appearance", "settings.pageAppearance", "settings.appIcon", "settings.import", "settings.autofill", "settings.privacyReport", "settings.clearHistory", "settings.about", "page.menu", "page.reader", "page.translate", "page.summarize", "page.find", "page.share", "page.favorite", "page.readLater", "page.send", "page.comments", "page.listen", "page.siteSettings", "page.contentBlocking", "page.cookieBanners", "page.zoom", "page.popups", "page.desktopSite", "page.permissions", "page.appearance", "tabs.switcher", "tabs.private", "tabs.archived", "tabs.menu", "history", "readingList", "favorites", "downloads", "messages", "messages.new", "messages.addFriends", "passport", "passport.readReceipts", "passport.notifications", "passport.signOut", "passport.deleteAccount"}
@@ -29,6 +31,9 @@ func (t *Team) knownPlace(id string) bool {
 	}
 	files, _ := filepath.Glob(filepath.Join(t.cfg.HelpDir, "help-*.json"))
 	for _, name := range files {
+		if filepath.Base(name) == assist.DevHelpFile {
+			continue // the dev bundle holds articles no shipped build has yet
+		}
 		b, err := os.ReadFile(name)
 		if err != nil {
 			continue

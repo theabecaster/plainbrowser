@@ -3,7 +3,9 @@
 # (docs/research/team-friend-design.md §5.2, §18).
 #
 #   scripts/help-build.sh              compile the dev bundle (build 0: every article) into
-#                                      Packages/PlainKit/Sources/FeatureUI/Resources/help.json;
+#                                      Packages/PlainKit/Sources/FeatureUI/Resources/help.json, and
+#                                      the bot's copy of it, tools/plain-friends/help/help-dev.json
+#                                      (the dev server answers Plain Dev builds from it);
 #                                      commit it with the articles
 #   scripts/help-build.sh --check      fail when the committed bundle is stale (check.sh --lint)
 #   scripts/help-build.sh --build <n>  the app's bundle for build n, and the bot's copy of exactly
@@ -52,9 +54,12 @@ changed_since() {  # 0 when the help differs from tf/$1 (or there is no tag)
 case ${1:-} in
   "")
     $py compile 0
-    print "help: wrote Packages/PlainKit/Sources/FeatureUI/Resources/help.json (dev, every article)" ;;
+    bot_copy dev
+    print "help: wrote Packages/PlainKit/Sources/FeatureUI/Resources/help.json (dev, every article) and tools/plain-friends/help/help-dev.json" ;;
   --check)
-    $py check ;;
+    $py check
+    cmp -s $bundle tools/plain-friends/help/help-dev.json \
+      || die "tools/plain-friends/help/help-dev.json is not the committed bundle: run scripts/help-build.sh" ;;
   --build)
     [[ ${2:-} =~ '^[0-9]+$' ]] || die "--build needs a build number"
     if on_scale $2; then

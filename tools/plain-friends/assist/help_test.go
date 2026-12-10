@@ -151,3 +151,45 @@ func TestParseHelpJSONLanguageFirst(t *testing.T) {
 		t.Fatalf("small talk %v", h.Phrases)
 	}
 }
+
+// The dev server answers a Plain Dev build (a build number with no bundle of
+// its own) from help-dev.json; production never does (PLAIN_TEAM_ENV unset).
+func TestDevHelpOnlyOnTheDevServer(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "help", DevHelpFile))
+	if err != nil {
+		t.Fatalf("the committed dev bundle: %v (scripts/help-build.sh writes it)", err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, DevHelpFile), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dev := &DirSource{Dir: dir, DevFallback: true}
+	h, ok := dev.Help(1)
+	if !ok || len(h.Articles) == 0 || len(h.Search("autofill", 3)) == 0 {
+		t.Fatal("dev server: a Plain Dev build gets no help")
+	}
+	if _, ok := (&DirSource{Dir: dir}).Help(1); ok {
+		t.Fatal("production answered from the dev bundle")
+	}
+	for _, v := range []string{"", "production", "Dev", "dev ", "development"} {
+		if IsDevEnv(v) {
+			t.Fatalf("PLAIN_TEAM_ENV=%q counted as dev", v)
+		}
+	}
+	t.Setenv("PLAIN_TEAM_ENV", "dev")
+	t.Setenv("PLAIN_TEAM_HELP_DIR", dir)
+	cfg := ConfigFromEnv()
+	cfg.fill()
+	if !cfg.Dev {
+		t.Fatal("PLAIN_TEAM_ENV=dev not read")
+	}
+	if _, ok := cfg.Help.Help(1); !ok {
+		t.Fatal("the dev config's help source has no fallback")
+	}
+	t.Setenv("PLAIN_TEAM_ENV", "")
+	cfg = ConfigFromEnv()
+	cfg.fill()
+	if _, ok := cfg.Help.Help(1); ok {
+		t.Fatal("the production config's help source fell back to the dev bundle")
+	}
+}

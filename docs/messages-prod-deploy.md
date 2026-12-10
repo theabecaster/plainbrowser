@@ -454,10 +454,12 @@ layer; without `PLAIN_TEAM_AI_KEY`, or with `PLAIN_TEAM_AI=off`, it never calls 
 | `PLAIN_TEAM_AI_CONCURRENCY`, `PLAIN_TEAM_AI_TOTAL_DAY` | Unset: 4 calls at once and 1,000 answers a day; for a launch at ten times today's caps, 12 and 5,000 (design §8.5) |
 | `PLAIN_TEAM_BUCKET_NAME`, `PLAIN_TEAM_BUCKET_ENDPOINT`, `PLAIN_TEAM_BUCKET_REGION`, `PLAIN_TEAM_BUCKET_ACCESS_KEY_ID`, `PLAIN_TEAM_BUCKET_SECRET_ACCESS_KEY` | Step 1, as references |
 | `PLAIN_TEAM_AGE_IDENTITY`, `PLAIN_TEAM_AGE_RECIPIENT` | Step 5 |
-| `PLAIN_TEAM_HELP_DIR` | The shipped help bundles (`help-<build>.json`), as the assist package reads them; `feedback reply --place` also takes a newer build's places from them |
+| `PLAIN_TEAM_ENV` | Production: unset. The dev service only: `dev`, exactly. With it, a Plain Dev build (whose build number has no bundle of its own) is answered from `help-dev.json`; anything else is production |
 
    Leave unset: `PLAIN_TEAM_SERVER` (`https://api.plainbrowser.com`), `PLAIN_TEAM_DB`
-   (`/data/plain-team.db`), `PLAIN_TEAM_REPLICA_METRICS` (the start script sets Litestream's
+   (`/data/plain-team.db`), `PLAIN_TEAM_HELP_DIR` (the image's help bundles,
+   `/usr/local/share/plain-team/help`: every `tools/plain-friends/help/help-<build>.json` committed
+   after a TestFlight build, and `help-dev.json`), `PLAIN_TEAM_REPLICA_METRICS` (the start script sets Litestream's
    local metrics address when the bucket is set).
 
 7. **Deploy** (`railway up` is not used; the service follows `server-prod`). The log says

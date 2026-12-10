@@ -22,5 +22,9 @@ COPY --from=build /out/plain-team /usr/local/bin/plain-team
 COPY --from=litestream /usr/local/bin/litestream /usr/local/bin/litestream
 COPY deploy/litestream.yml /etc/litestream.yml
 COPY deploy/start.sh /usr/local/bin/plain-team-start
+# The help bundles (scripts/help-build.sh): help-<build>.json for each TestFlight build, and
+# help-dev.json, which only the dev server (PLAIN_TEAM_ENV=dev) answers Plain Dev builds from.
+COPY help /usr/local/share/plain-team/help
 ENV PLAIN_TEAM_DB=/data/plain-team.db
+ENV PLAIN_TEAM_HELP_DIR=/usr/local/share/plain-team/help
 CMD ["/usr/local/bin/plain-team-start"]

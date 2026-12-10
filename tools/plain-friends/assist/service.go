@@ -22,6 +22,10 @@ type Config struct {
 	Key      string // PLAIN_TEAM_AI_KEY
 	Off      bool   // PLAIN_TEAM_AI=off: the kill switch
 	HelpDir  string // PLAIN_TEAM_HELP_DIR: help-<build>.json per shipped build
+	// Dev is PLAIN_TEAM_ENV=dev, exactly: the dev server's bot. Only then does a
+	// build with no help of its own (a Plain Dev build) get help-dev.json, the
+	// committed bundle. Unset or anything else is production.
+	Dev bool
 
 	DailyUSD   float64 // PLAIN_TEAM_AI_DAILY_USD, default 0.50
 	MonthlyUSD float64 // PLAIN_TEAM_AI_MONTHLY_USD, default 10
@@ -68,6 +72,7 @@ func ConfigFromEnv() Config {
 		Key:      strings.TrimSpace(os.Getenv("PLAIN_TEAM_AI_KEY")),
 		Off:      strings.EqualFold(strings.TrimSpace(os.Getenv("PLAIN_TEAM_AI")), "off"),
 		HelpDir:  strings.TrimSpace(os.Getenv("PLAIN_TEAM_HELP_DIR")),
+		Dev:      IsDevEnv(os.Getenv("PLAIN_TEAM_ENV")),
 	}
 	if v, err := strconv.ParseFloat(os.Getenv("PLAIN_TEAM_AI_DAILY_USD"), 64); err == nil && v >= 0 {
 		c.DailyUSD = v
@@ -91,6 +96,11 @@ func ConfigFromEnv() Config {
 	}
 	return c
 }
+
+// IsDevEnv reports whether PLAIN_TEAM_ENV names the dev server. Only the
+// exact word "dev" does: a typo, an empty value or "production" is production,
+// so a mistake can only switch dev-only behaviour off.
+func IsDevEnv(v string) bool { return v == "dev" }
 
 // Workers is how many questions the bot hands the assistant at once: the
 // call cap, defaults filled.
@@ -129,7 +139,7 @@ func (c *Config) fill() {
 		c.TotalDay = DefaultTotalDay
 	}
 	if c.Help == nil && c.HelpDir != "" {
-		c.Help = &DirSource{Dir: c.HelpDir}
+		c.Help = &DirSource{Dir: c.HelpDir, DevFallback: c.Dev}
 	}
 	if c.Logf == nil {
 		c.Logf = log.Printf

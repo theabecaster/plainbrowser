@@ -402,9 +402,16 @@ func LoadSeedFile(path string, build int64) (*Help, error) {
 
 // DirSource reads help-<build>.json from a directory, once per build. A
 // build with no file is unknown; the miss is not cached, so a file the lead
-// adds later is found without a restart.
+// adds later is found without a restart. With DevFallback (the dev server
+// only), a build with no file of its own gets help-dev.json, the committed dev
+// bundle that Plain Dev builds ship: their build numbers are not TestFlight's.
+// DevHelpFile is the dev bundle's name in the help directory
+// (scripts/help-build.sh writes it beside the TestFlight builds' copies).
+const DevHelpFile = "help-dev.json"
+
 type DirSource struct {
-	Dir string
+	Dir         string
+	DevFallback bool
 
 	mu    sync.Mutex
 	cache map[int64]*Help
@@ -420,11 +427,16 @@ func (d *DirSource) Help(build int64) (*Help, bool) {
 		return h, true
 	}
 	data, err := os.ReadFile(filepath.Join(d.Dir, fmt.Sprintf("help-%d.json", build)))
+	dev := false
+	if err != nil && d.DevFallback {
+		data, err = os.ReadFile(filepath.Join(d.Dir, DevHelpFile))
+		dev = true
+	}
 	if err != nil {
 		return nil, false
 	}
 	h, err := ParseHelpJSON(data)
-	if err != nil || h.Build != build {
+	if err != nil || (!dev && h.Build != build) {
 		return nil, false
 	}
 	if d.cache == nil {

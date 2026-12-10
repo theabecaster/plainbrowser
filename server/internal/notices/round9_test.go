@@ -724,12 +724,15 @@ func TestAReportersEntryGoesWithItsReportsTime(t *testing.T) {
 	if e.count(entry, r, ben.id) != 1 {
 		t.Fatal("no entry")
 	}
-	e.clock.Advance(89 * day)
+	received := e.clock.Now()
+	e.exec(`UPDATE mod_events SET at = $3 WHERE kind = 'report' AND report_id = $1 AND account_id = $2`, r, ben.id, received)
+	e.clock.Set(received.Add(90*day - time.Second))
 	e.runJob("expire_mod_events")
 	if e.count(entry, r, ben.id) != 1 {
 		t.Fatal("the entry went before 90 days")
 	}
-	e.clock.Advance(2 * day)
+	// At exactly 90 days the entry goes, as no entry is written then.
+	e.clock.Set(received.Add(90 * day))
 	e.runJob("expire_mod_events")
 	if e.count(entry, r, ben.id) != 0 {
 		t.Fatal("an unseen reporter's entry outlived 90 days")
@@ -740,6 +743,9 @@ func TestAReportersEntryGoesWithItsReportsTime(t *testing.T) {
 	r2 := e.report(ben, d)
 	e.clock.Advance(91 * day)
 	e.mustOps("reports", "close", r2.String(), "--outcome", "no_action", "--rev", itoa(e.crev(r2)))
+	if e.count(entry, r2, ben.id) != 0 {
+		t.Fatal("a late close wrote an entry")
+	}
 	d3 := e.post(ana, "reported, closed by the previous build")
 	r3 := e.report(ben, d3)
 	e.clock.Advance(91 * day)

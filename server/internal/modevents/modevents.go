@@ -1426,7 +1426,7 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 		`DELETE FROM mod_events e WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = e.account_id)`,
 		// A reporter's entry goes with its report's own time: 90 days from
 		// when the report arrived, seen or not.
-		`DELETE FROM mod_events e WHERE e.kind = 'report' AND e.at < $1::timestamptz - interval '90 days'`,
+		`DELETE FROM mod_events e WHERE e.kind = 'report' AND e.at <= $1::timestamptz - interval '90 days'`,
 		`DELETE FROM mod_events e WHERE (e.silent OR e.state = 'retracted') AND e.changed_at < $1::timestamptz - interval '90 days'
 			AND NOT EXISTS (SELECT 1 FROM mod_appeals p WHERE p.event_id = e.id AND p.state = 'waiting')`,
 		`DELETE FROM mod_events e WHERE NOT e.silent AND e.state <> 'retracted'

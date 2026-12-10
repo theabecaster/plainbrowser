@@ -1053,6 +1053,12 @@ cut defined, lifts undone by a newer cut, "while running"), R33, R40 (a chat cut
 mark), R41 and S20 (flag off still applies changes), L2, P11, C5, V2 and V6 (the start log), R26
 marked superseded.
 
+Round 7, the last the lead allowed (2026-12-10): Codex (`edge-r7-codex.md`) 2 blocking (a queue read
+must start after the server's write for R30; card buttons after a late extension vs R14), Neon
+(`edge-r7-neon.md`) 5 blocking (R30 timing and pass order, the reminder budget against removals,
+the top 2 without settle, the start log's fields). **The gate did not pass.** Four of the seven are
+tier B (the pushed card reconciled with the encrypted fold); the lead decides the cut (HANDOFF).
+
 ### 14.9 Code review of step B (2026-12-09)
 
 Codex round 1 (`b-code-r1-codex.md`): 20 blocking, 5 minor, all fixed in one commit: the NSE's

@@ -439,13 +439,16 @@ extension BrowserViewController: HelpPlaceOpening {
                 guard let side = Self.findView("galleryPrivate", in: gallery.view) as? UIControl else {
                     return self.finishPlace(.missing, generation: generation)
                 }
-                // The switcher's own way to its Private side (the segment's slide), then the mark.
-                if self.tabsUI.galleryTabs?.isShowingPrivateTabs != true { side.sendActions(for: .primaryActionTriggered) }
-                self.afterPlaceSettles(generation) { [weak self] in
+                // Already on its Private side: the mark at once. Else the switcher's own way there
+                // (the segment's slide), then the mark.
+                let markSide = { [weak self] in
                     guard let self else { return }
                     guard Self.isOnScreen(side) else { return self.finishPlace(.missing, generation: generation) }
                     self.mark(side, place: place, generation: generation)
                 }
+                guard self.tabsUI.galleryTabs?.isShowingPrivateTabs != true else { return markSide() }
+                side.sendActions(for: .primaryActionTriggered)
+                self.afterPlaceSettles(generation, markSide)
             }
         }
     }

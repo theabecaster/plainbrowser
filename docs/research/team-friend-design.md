@@ -442,7 +442,7 @@ The fallback is whichever of the first two passes second.
 > answer our 196 test questions. Please make two keys, one each at OpenAI and Anthropic; after the
 > test you delete the loser's key.
 >
-> - **OpenAI, model `gpt-6-luna`** (my likely pick): $0.10 per million words-pieces in, $0.50 out,
+> - **OpenAI, model `gpt-6-luna`** (my likely pick): $0.10 per million tokens (word pieces) in, $0.50 out,
 >   about $0.0005 an answer; fastest first words of the cheap models (about 1.4 s); does not train
 >   on what we send; keeps it up to 30 days for abuse checks only. Create it at
 >   platform.openai.com/api-keys, in a new project "Plain Team" (service account key). Buy $5 of

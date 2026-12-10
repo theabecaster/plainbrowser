@@ -178,6 +178,11 @@ final class MessagesButtonTapsTests: XCTestCase {
         ]
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 30), "the chat")
+        // Beside a side pane the launch's new tab keeps its address field focused over the pane.
+        if app.keyboards.firstMatch.exists {
+            app.closeSearchSheet()
+            pause(1)
+        }
         let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Ivy Tran")).firstMatch
         XCTAssertTrue(card.waitFor(timeout: 10), "the post's card")
         card.tap()

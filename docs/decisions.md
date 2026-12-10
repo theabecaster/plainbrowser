@@ -14339,7 +14339,9 @@ thing", and "research how to do this properly and fix it properly"
     (`MessagesSurfaceShield`) takes every touch while Messages arrives and fires Done itself
     when the touch is on Done as drawn this frame (the presentation tree); a touch where Done
     will rest does nothing. Before, a hole at Done's resting place swallowed a tap on the visible
-    Done and fired it from the empty top of the screen.
+    Done and fired it from the empty top of the screen. A press on Done still down when
+    Messages comes to rest ends on Done: the shield lets new touches through and leaves when
+    that finger lifts (Codex round 7). Closing Messages removes it at once.
   - **The divider turns around too** (Codex review, 2026-12-10). The Messages button pressed
     while the divider's close still settles turns that same spring back to the rest, from where
     the pane is and with its speed (`SidePaneDividerController.reopen`); the page narrows once
@@ -14399,8 +14401,10 @@ thing", and "research how to do this properly and fix it properly"
 - **Tests.** `MessagesButtonTapsTests`: 2 to 5 taps at 0, 50, 120 and 250 ms, 7 and 8 taps, Done
   mid-way, upright, on its side, while the window turns, across leaving the app; real touches
   with no wait; a tap while Messages leaves and while the divider settles; Done where it is
-  drawn mid-rise (the script routes the touch through the window, since XCUITest waits for an
-  idle app). Each run: the last intent won, button = state = screen, at rest and at every
+  drawn mid-rise and held across the rest (the script routes the touch through the window and
+  the shield's own press and lift, since XCUITest waits for an idle app; UIKit's own delivery
+  of that touch is not exercised); Show Website pressed while the post viewer still fades in
+  (`testShowWebsiteWhileTheViewerOpens`, on the local stand-in for the platform). Each run: the last intent won, button = state = screen, at rest and at every
   frame, no frame where Messages moves against the state (`pops`, a turn included), and the
   page takes touches once Messages is gone.
 

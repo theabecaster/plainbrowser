@@ -156,6 +156,7 @@ final class PostViewerCaptureTests: XCTestCase {
     private func leavesForApp(_ app: XCUIApplication) -> Bool {
         XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 30))
         pause(2)
+        closeSearchField(app)
         guard card(in: app).waitFor(timeout: 5) else { return false }
         card(in: app).tap()
         pause(3)
@@ -169,6 +170,14 @@ final class PostViewerCaptureTests: XCTestCase {
         return true
     }
 
+    /// Beside a side pane the launch's new tab keeps its address field focused, and its search
+    /// sheet covers the pane: a tap on the card only closed the field (dev, 2026-12-10).
+    private func closeSearchField(_ app: XCUIApplication) {
+        guard app.keyboards.firstMatch.exists else { return }
+        app.closeSearchSheet()
+        pause(1)
+    }
+
     /// The card's own button: the list under the conversation also names Ivy Tran.
     private func card(in app: XCUIApplication) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Ivy Tran")).firstMatch
@@ -180,6 +189,7 @@ final class PostViewerCaptureTests: XCTestCase {
         let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
         XCTAssertTrue(conversation.waitFor(timeout: 30))
         pause(2)
+        closeSearchField(app)
         let card = card(in: app)
         XCTAssertTrue(card.waitFor(timeout: 5), "the card is on screen")
         if let strip { shot("\(strip)-1-card") }

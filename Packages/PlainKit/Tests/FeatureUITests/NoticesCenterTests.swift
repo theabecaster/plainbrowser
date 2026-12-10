@@ -692,6 +692,56 @@ import Testing
         #expect(center.notices.firstIndex { $0.id == far } == 55)
     }
 
+    /// An appeal past the first page that succeeds while the list is read again: its entry, newer
+    /// than the page, stays (its field closed, the appeal in), and its page puts it in place.
+    @Test func anAppealAnsweredDuringAReadKeepsItsEntry() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
+        let box = CenterBox()
+        let ordered = Ordered(server: server) { url in
+            guard box.armed, !box.hooked, url.path.hasSuffix("/notices"), url.query?.contains("before") != true,
+                  let center = box.center, let far = box.log.first else { return }
+            box.hooked = true
+            await center.sendAppeal(far)
+            box.log.append("sent")
+        }
+        let center = NoticesCenter(client: NoticesClient(transport: ordered, now: { Self.now }), now: { Self.now })
+        box.center = center
+        await center.refresh(force: true)
+        await center.loadMore()
+        let far = center.notices[55].id
+        box.log = [far]
+        center.startAppeal(far)
+        center.drafts[far] = "It was my own shop, not spam."
+        box.armed = true
+        await center.refresh(force: true)
+        #expect(box.log.last == "sent")
+        #expect(center.notice(far)?.appeal?.state == .waiting)
+        #expect(center.appeals[far] == nil)
+        await center.loadMore()
+        #expect(center.notices.filter { $0.id == far }.count == 1)
+        #expect(center.notices.firstIndex { $0.id == far } == 55)
+    }
+
+    /// Two answers about one revision in either order: a window the server closed on a seen entry
+    /// never opens again.
+    @Test func aClosedWindowStaysClosedWhateverOrderTheAnswersCome() {
+        var closed = Self.removed()
+        closed.seen = true
+        closed.canAppeal = false
+        var open = Self.removed()
+        open.seen = true
+        open.canAppeal = true
+        #expect(!NoticesCenter.reconciled(closed, open).canAppeal)
+        #expect(!NoticesCenter.reconciled(open, closed).canAppeal)
+        // Unseen first, then the acknowledgment that opens it: open.
+        var unseen = Self.removed()
+        unseen.seen = false
+        unseen.canAppeal = false
+        #expect(NoticesCenter.reconciled(unseen, open).canAppeal)
+        #expect(NoticesCenter.reconciled(open, unseen).canAppeal)
+    }
+
     /// The same, with the entry's appeal field open past the first page and the server failing
     /// to answer for it alone: the row stays, but what it says is not trusted for the toast.
     @Test func aHeldToastForAnOpenFieldsEntryTheServerCouldNotConfirmNeverShows() async throws {

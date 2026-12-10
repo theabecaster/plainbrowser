@@ -65,6 +65,8 @@ public final class NoticesCenter {
     /// The same entries by place: under the first page, not where their own page puts them,
     /// until that page loads (an answer for one alone confirms it but does not move it).
     @ObservationIgnored private var outOfPlace: Set<String> = []
+    /// Entries an answer wrote since the read under way began (reads run one at a time).
+    @ObservationIgnored private var answeredDuringRead: Set<String> = []
     /// The tick each appeal's latest send started at: an older answer never closes its field.
     @ObservationIgnored private var sendStarted: [String: Int] = [:]
     /// When Notices or the ban notice drew each entry at each revision (`toldAt`), on the
@@ -260,6 +262,7 @@ public final class NoticesCenter {
         let started = nextTick()
         listEpoch += 1
         let epoch = listEpoch
+        answeredDuringRead = []
         var open: [String] = []
         do {
             let page = try await client.list()
@@ -275,10 +278,15 @@ public final class NoticesCenter {
             // not trusted (`heldPast`). The server is asked about it alone, below, unless it is
             // being sent: its send's answer settles it.
             let held = notices.filter { !freshIDs.contains($0.id) && appeals[$0.id] != nil }.map(\.id)
+            // An entry past the first page that an answer wrote while this read ran (an appeal
+            // sent, its field closed since) is newer than the page: it stays, trusted, in its
+            // place until its page loads.
+            let newer = notices.filter { !freshIDs.contains($0.id) && appeals[$0.id] == nil && answeredDuringRead.contains($0.id) }
+                .map(\.id)
             open = held.filter { appeals[$0] != .sending }
-            notices = fresh + notices.filter { held.contains($0.id) }
+            notices = fresh + notices.filter { held.contains($0.id) || newer.contains($0.id) }
             heldPast = Set(held)
-            outOfPlace = Set(held)
+            outOfPlace = Set(held).union(newer)
             next = page.next
             unseenTotal = page.unseen
             // Placeholders on screen that a failed acknowledgment left: asked again, and the
@@ -384,6 +392,7 @@ public final class NoticesCenter {
         setKept([])
         heldPast = []
         outOfPlace = []
+        answeredDuringRead = []
         sendStarted = [:]
         listFresh = false
         toldAt = [:]
@@ -981,7 +990,8 @@ public final class NoticesCenter {
     /// The limit's line goes and the arrow comes back on at the time the server named.
     private func liftLimit(_ id: String, at until: Date) {
         limitTasks[id]?.cancel()
-        let wait = max(0, until.timeIntervalSince(now()))
+        let left = until.timeIntervalSince(now())
+        let wait = left.isFinite ? min(max(0, left), FixedChoices.noticesLimitWaitMax) : 0
         limitTasks[id] = Task { [weak self] in
             try? await Task.sleep(for: .seconds(wait))
             guard !Task.isCancelled, let self else { return }
@@ -1033,8 +1043,10 @@ public final class NoticesCenter {
         out.appealUntil = b.appealUntil ?? a.appealUntil
         out.appeal = advanced(a.appeal, b.appeal)
         // The later answer says whether the window is open, unless it was taken before the
-        // acknowledgment that opened it.
-        out.canAppeal = out.appeal == nil && out.state == .active && (b.canAppeal || (a.canAppeal && !b.seen))
+        // acknowledgment that opened it. A window the server closed on a seen entry never opens
+        // again at the same revision, whatever order the answers arrive in.
+        let closed = (a.seen && !a.canAppeal && a.appeal == nil) || (b.seen && !b.canAppeal && b.appeal == nil)
+        out.canAppeal = out.appeal == nil && out.state == .active && !closed && (b.canAppeal || (a.canAppeal && !b.seen))
         return out
     }
 
@@ -1059,6 +1071,7 @@ public final class NoticesCenter {
         written[notice.id] = max(started, written[notice.id] ?? 0)
         // The server's word on the entry, as new as the row or newer: it is trusted again.
         heldPast.remove(notice.id)
+        answeredDuringRead.insert(notice.id)
     }
 
     private func remove(_ id: String, at started: Int) {

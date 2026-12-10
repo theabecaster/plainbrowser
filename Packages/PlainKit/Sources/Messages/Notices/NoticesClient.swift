@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 
 /// How Notices reach the server: any session of the account, banned or not bound to a device
@@ -155,7 +156,9 @@ public actor NoticesClient {
             }
         case 429:
             let header = response.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init)
-            let seconds = max(1, body?.retry_after_s ?? header ?? 60)
+            var seconds = body?.retry_after_s ?? header ?? 60
+            if !seconds.isFinite { seconds = 60 }
+            seconds = min(max(1, seconds), FixedChoices.noticesLimitWaitMax)
             return .limited(until: now.addingTimeInterval(seconds))
         default:
             return .server

@@ -425,13 +425,15 @@ struct NoticeAppealArea: View {
                         focused = true
                     }
                 } label: {
+                    // The whole 44-point target is the button's, not only its word.
                     Text(isOpen ? NoticeWording.cancel : opener)
                         .contentTransition(.opacity)
+                        .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
+                        .contentShape(Rectangle())
                 }
                 .font(centered ? .subheadline : .subheadline.weight(.semibold))
                 .buttonStyle(.borderless)
                 .foregroundStyle(Style.accent)
-                .frame(minHeight: Metrics.tapTarget)
                 .disabled(state == .sending)
                 .accessibilityIdentifier(isOpen ? "notice.cancel" : "notice.appeal")
             }

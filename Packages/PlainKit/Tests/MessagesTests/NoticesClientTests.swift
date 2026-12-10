@@ -202,6 +202,25 @@ import Testing
         #expect(sent.appeal?.state == .waiting)
     }
 
+    /// A 429 whose wait is missing, broken, huge or not a number: never a wait the app cannot
+    /// count; at most a day, at least a second.
+    @Test(arguments: [("1e300", 86_400.0), ("inf", 60.0), ("nan", 60.0), ("-5", 1.0), ("soon", 60.0), ("120", 120.0)])
+    func aLimitsWaitIsBounded(header: String, wait: Double) async {
+        struct Limited: NoticesTransport {
+            let apiBaseURL = URL(string: "https://api.example")!
+            let clientHeader = "ios/1/1"
+            let header: String
+            func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                let body = Data(#"{"error":"rate_limited","message":"x"}"#.utf8)
+                return (body, HTTPURLResponse(url: request.url!, statusCode: 429, httpVersion: nil, headerFields: ["Retry-After": header])!)
+            }
+        }
+        let client = NoticesClient(transport: Limited(header: header), now: { Self.now })
+        await #expect(throws: NoticesError.limited(until: Self.now.addingTimeInterval(wait))) {
+            try await client.appeal("r1", text: "It was my own shop.", phase: "removed", rev: 1)
+        }
+    }
+
     @Test func noConnectionIsOfflineAndAServerFailureIsServer() async {
         let (server, client) = Self.server()
         await server.add(Self.removed(), seen: true)

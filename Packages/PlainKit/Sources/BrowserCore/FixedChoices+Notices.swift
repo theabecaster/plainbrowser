@@ -30,6 +30,10 @@ extension FixedChoices {
     /// being told. Three pages is a read or two more only for such an account. A toast kept for a
     /// later open is looked for as deep before the entry's own answer decides.
     public static let noticesToastPages = 3
+    /// A limit's wait (429) is taken from the server only up to a day, its longest limit; a
+    /// missing, broken or larger value waits a minute or a day, never a wait the app cannot
+    /// count.
+    public static let noticesLimitWaitMax: TimeInterval = 86_400
     /// The person's own comment shows this many lines on an entry; a tap shows it whole.
     public static let noticesTextLines = 6
 }

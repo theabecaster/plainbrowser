@@ -1644,7 +1644,7 @@ extension MessagesEngine {
     private func keptResetProof(_ error: APIError, token: String) -> Bool {
         guard let raw = Base64URL.decode(token), raw.count == 32 else { return true }
         // Its account is in the answer: the session's own is gone with the erase.
-        let verdict = Self.verdict(error, account: nil)
+        let verdict = verdictHere(error, account: nil)
         do {
             try vault.record(raw, verdict, nowMs: nowMs)
             return true
@@ -1770,7 +1770,7 @@ extension MessagesEngine {
             }
             guard error.code == "session_invalid" else { continue }
             // Its answer, whatever the session did meanwhile: the vault keeps what it says.
-            do { try vault.record(raw, Self.verdict(error, account: nil), nowMs: now) } catch {
+            do { try vault.record(raw, verdictHere(error, account: nil), nowMs: now) } catch {
                 Self.logFailure("messages.resetProof", error)
             }
             // The check is about the session it came from, if that is still this one.

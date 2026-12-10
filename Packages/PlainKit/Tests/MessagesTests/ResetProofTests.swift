@@ -296,6 +296,26 @@ struct ResetProofTests {
         #expect(PendingSignOuts.read(in: directory).isEmpty)
     }
 
+    /// A pending sign-out of an account other than the one signed in here: its answer's proof is
+    /// not kept (proofs are the signed-in account's only).
+    @Test func anotherAccountsPendingSignOutKeepsNoProof() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        let oldToken = try #require(try old.secrets.read(.session))
+        await server.setProofOnReplace(true)
+        try await new.engine.replaceAccountKey()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "reset-proof-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ben = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", directory: directory, cloud: InMemorySecretStore())
+        try await ben.signUp(name: "ben", handle: "ben")
+        let id = try #require(PendingSignOuts.id(of: oldToken))
+        try ben.secrets.write(.signOutToken(id), oldToken)
+        try PendingSignOuts.write([id], in: directory)
+        await ben.engine.retryPendingSignOut()
+        #expect(PendingSignOuts.read(in: directory).isEmpty)
+        #expect(try ben.secrets.resetProofNames().isEmpty)
+    }
+
     @Test func anotherAccountsSignInForgetsTheProofs() async throws {
         let server = FakeServer()
         let (old, new) = try await phones(server)

@@ -509,29 +509,45 @@ extension BrowserViewController {
     func postFrameWillShowWebsite(_ tab: Tab) -> Bool {
         let viewer = viewerUI
         guard tab === viewer.tab else { return true }
+        // Mid-fade the picture to leave from is the screen as drawn, not the viewer alone.
+        let onScreen = postViewerFadingPicture()
         postViewerEndOpeningNow()
-        if promotePostViewer() { return true }
+        if promotePostViewer(from: onScreen) { return true }
         Haptic.nothingThere.play(in: view)
         return false
     }
 
-    /// The viewer's fade in beside the pane ends now, where a tap asked for more of it.
+    /// The viewer's fade in beside the pane ends now, where a tap asked for more of it. Only the
+    /// phase ends: the fade itself runs on from the opacity it has, so nothing jumps. Promoted,
+    /// the viewer leaves under the picture of the screen (`postViewerFadingPicture`); refused,
+    /// it finishes fading in (codex review, 2026-12-10: forcing the opacity to 1 popped).
     private func postViewerEndOpeningNow() {
         let viewer = viewerUI
         guard viewer.rules.phase == .opening, messagesUI.zoom == nil, let viewerView = viewer.view, !viewerView.isHidden else { return }
-        // The phase first: the fade's own end, called as its animation comes off, then does nothing.
+        // The fade's own end, called as its animation comes off, then does nothing.
         viewer.rules.openEnded(landed: true)
-        viewerView.layer.removeAnimation(forKey: "opacity")
-        viewerView.alpha = 1
         UIAccessibility.post(notification: .screenChanged, argument: viewerView)
+    }
+
+    /// The viewer still fading in beside the pane: a picture of the screen where it sits, as
+    /// drawn this frame (the page under the viewer as far as it has faded in). nil otherwise.
+    private func postViewerFadingPicture() -> UIView? {
+        let viewer = viewerUI
+        guard viewer.rules.phase == .opening, messagesUI.zoom == nil, let viewerView = viewer.view, !viewerView.isHidden,
+              viewerView.superview === view, viewerView.layer.animation(forKey: "opacity") != nil else { return nil }
+        let picture = view.resizableSnapshotView(from: viewerView.frame, afterScreenUpdates: false, withCapInsets: .zero)
+        picture?.frame = viewerView.frame
+        return picture
     }
 
     /// "Open as Tab": the viewer's page becomes a tab of the window, with the web view it has
     /// (the pool moves it to the page's place; nothing loads, and what plays goes on playing).
     /// From here it is a tab like any other: in the list, in History, kept across a relaunch.
+    /// - Parameter onScreen: the picture the change of place leaves from, when the viewer alone
+    ///   is not what shows (its fade in had not ended); the viewer's own picture otherwise.
     /// - Returns: whether the page became a tab.
     @discardableResult
-    func promotePostViewer() -> Bool {
+    func promotePostViewer(from onScreen: UIView? = nil) -> Bool {
         let state = messagesUI
         let viewer = viewerUI
         guard state.zoom == nil, !isShowingGallery, presentedViewController == nil,
@@ -546,8 +562,8 @@ extension BrowserViewController {
         let navigationsBefore = tab.navigationCount
         #endif
         // The viewer's picture stays over the change of place for one crossfade.
-        let picture = viewerView.snapshotView(afterScreenUpdates: false)
-        picture?.frame = viewerView.frame
+        let picture = onScreen ?? viewerView.snapshotView(afterScreenUpdates: false)
+        if onScreen == nil { picture?.frame = viewerView.frame }
         viewer.tab = nil
         clearPostViewer()
         tab.onProgress = nil

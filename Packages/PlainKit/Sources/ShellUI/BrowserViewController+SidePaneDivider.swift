@@ -50,6 +50,9 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
     /// A settle is on its way to the whole width (Full Width, a fling) and has not ended yet.
     var isSettlingToTakeOver: Bool { driver.isRunning && pending?.outcome == .takeOver }
 
+    /// A close is settling (a fling, a release past the close line) and has not ended yet.
+    var isSettlingToClose: Bool { driver.isRunning && pending?.outcome == .close }
+
     private struct Pending {
         var outcome: SidePaneDividerOutcome
         var commitsPage: Bool
@@ -526,6 +529,32 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         Motion.animate(Motion.sidePaneArm, changes: { browser.view.layoutIfNeeded() })
         browser.updatePageInsets()
         browser.updateButtons()
+    }
+
+    /// The pane was asked for again while its close settles (the window's state says open again,
+    /// `BrowserViewController.openSidePane`): the same spring turns around from where the pane is,
+    /// at the speed it has, to the width it rests at, and the page narrows once inside it, as in
+    /// any opening. (Codex review, 2026-12-10: cancelling the close first hid the pane, and the
+    /// open slid it in again from the edge.)
+    func reopen() {
+        guard isSettlingToClose, let browser else { return }
+        let velocity = driver.velocity
+        if let interval = browser.sidePaneUI.closeInterval {
+            Signposts.signposter.endInterval(Signposts.sidePaneClose, interval, "reversed")
+            browser.sidePaneUI.closeInterval = nil
+        }
+        let outcome = restingOutcome()
+        settle(to: outcome, velocity: velocity)
+        commitPage(outcome)
+    }
+
+    /// The pane is closed while a settle to a width runs (a double tap, a key, the menu): the
+    /// same spring turns toward the edge from where the pane is, at the speed it has, instead of
+    /// jumping to the width first. false when no such settle runs.
+    func closeWhileSettling() -> Bool {
+        guard driver.isRunning, drag == nil, let outcome = pending?.outcome, outcome != .close else { return false }
+        settle(to: .close, velocity: driver.velocity)
+        return true
     }
 
     /// Stops a drag or settle where it is and puts everything at the window's state at once: the

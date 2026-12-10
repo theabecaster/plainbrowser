@@ -116,9 +116,22 @@ extension BrowserViewController {
     /// Opens the pane on `section` (or what it showed last), animated.
     func openSidePane(_ section: SidePaneSection? = nil, focus: Bool = false) {
         guard duo.layout?.sidePaneAvailable == true else { return Haptic.nothingThere.play() }
-        // A close by the divider still settling: it ends now, and the pane opens from there.
-        sidePaneUI.divider?.cancel()
         let controller = makeSidePaneIfNeeded()
+        // A close by the divider still settling turns around where the pane is, on the divider's
+        // own spring: the state says open, then the spring heads back to the rest.
+        if !sidePaneUI.isRequested, let divider = sidePaneUI.divider, divider.isSettlingToClose {
+            let section = section ?? sidePaneUI.section
+            sidePaneUI.takesOver = false
+            controller.show(section)
+            sidePaneUI.set(requested: true, section: section)
+            saveSidePaneState()
+            divider.reopen()
+            if isSplit, session.tabs.focusedPane != 0 { focusPane(0) }
+            if focus { controller.focusSection() }
+            return
+        }
+        // Anything else the divider is doing (a finger on it) ends now, and the pane opens from there.
+        sidePaneUI.divider?.cancel()
         if sidePaneUI.isRequested {
             showSidePaneSection(section ?? sidePaneUI.section)
             if focus { controller.focusSection() }
@@ -142,6 +155,8 @@ extension BrowserViewController {
     /// Closes the pane; the page gets its width back inside the same spring.
     func closeSidePane(animated: Bool, flicked: Bool = false) {
         guard sidePaneUI.isRequested else { return }
+        // A width change by the divider still settling turns toward the edge where the pane is.
+        if animated, let divider = sidePaneUI.divider, divider.closeWhileSettling() { return }
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.sidePaneClose, id: signposter.makeSignpostID())
         sidePaneUI.divider?.cancel()

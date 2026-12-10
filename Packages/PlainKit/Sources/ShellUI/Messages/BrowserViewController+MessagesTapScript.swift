@@ -12,7 +12,9 @@ import WebEngine
 // taps a link in the chat (the address after `-PlainMessagesTapsLink`), as a bubble sends it;
 // `n<ms>` and `b<ms>` open that address from a link's menu, in a new tab or in the background;
 // `s<ms>` swipes Messages away (the pane's divider to the edge; Done over the window).
-// `t<ms>` taps the button once more.
+// `t<ms>` taps the button once more. `w<ms>` steps the pane's divider one width (wider, or
+// narrower at the widest), a settle no finger holds. `D<ms>` taps Done where it is drawn (the surface still
+// rising: through its shield, as a finger's touch is routed).
 // XCUITest waits for the app to be idle before every tap, so it cannot tap inside a running
 // transition at a chosen gap; the script can. After each run it waits for the motion to end,
 // writes what it sees, and closes Messages for the next run.
@@ -31,6 +33,9 @@ import WebEngine
 //   chrome: the page's bar is on screen, opaque and in its place.
 //   gone:   nothing of Messages is left on screen or still moving.
 //   mid:    `ok` unless, at any frame of the run, the button's face and the state differed.
+//   done:   what the last `D` did: `fired` (the shield took the touch where Done rests and
+//           fired nothing, and fired Done where it is drawn), `rest` (no rise to tap through),
+//           or the step that failed (`early`, `missed`, `routed`, `atRest`, `noDone`).
 //   pops:   frames at which Messages moved against the state: more of it on screen than the
 //           frame before while the state says closed, or less while it says open (a flash, or
 //           a pane that leaves and comes back). A spring's small settle back is allowed.
@@ -88,14 +93,19 @@ extension BrowserViewController {
                 view.bringSubviewToFront(report)
                 var mid = "ok"
                 var pops = 0
+                var done = "-"
                 var before: (open: Bool, seen: CGFloat)?
                 let watch = DebugFrameWatch { [weak self] in
                     guard let self else { return }
                     if debugMessagesButtonSelected != isMessagesOpen { mid = "differed" }
                     let now = (open: isMessagesOpen, seen: debugMessagesSeen)
-                    if let before, before.open == now.open {
+                    // Against the state's way by more than a frame's travel. Across a turn too (the
+                    // frame where a reopen once threw the pane back to the edge): there the spring
+                    // may carry on its old way for a frame, so the bar is higher, not off.
+                    if let before {
                         let moved = now.seen - before.seen
-                        if now.open ? moved < -0.1 : moved > 0.1 { pops += 1 }
+                        let allowed: CGFloat = before.open == now.open ? 0.1 : 0.2
+                        if now.open ? moved < -allowed : moved > allowed { pops += 1 }
                     }
                     before = now
                 }
@@ -138,6 +148,23 @@ extension BrowserViewController {
                         let opened = isMessagesOpen
                         self.tab(tab, open: link, placement: step.op == "n" ? .newTab : .backgroundTab)
                         if step.op == "n", opened, !messagesShowsInPane { want = false }
+                    } else if step.op == "w" {
+                        // Beside the page, the divider one width wider, as a key or VoiceOver
+                        // steps it (a settle no finger holds). Nothing over the window.
+                        if messagesShowsInPane, let divider = sidePaneUI.divider, !divider.step(wider: true) {
+                            _ = divider.step(wider: false)
+                        }
+                    } else if step.op == "D" {
+                        // Done tapped where it is drawn, while Messages still rises over the
+                        // window: through the shield's own hit, as a finger's touch goes. At
+                        // rest (or beside the page) Done's own action.
+                        if !messagesShowsInPane, messagesUI.surfaceShield.superview != nil {
+                            done = messagesUI.surfaceShield.debugTapDone()
+                        } else {
+                            done = isMessagesOpen ? "rest" : "closed"
+                            if messagesShowsInPane { closeSidePane(animated: true) } else { hideMessagesSurface(animated: true) }
+                        }
+                        want = isMessagesOpen
                     } else if step.op == "t" {
                         // One more tap on the button, mid-way through what the steps before began
                         // (a divider's close still settling, Messages still leaving).
@@ -151,7 +178,7 @@ extension BrowserViewController {
                 report.accessibilityLabel = "rest"
                 lines.append(
                     "\(run.name) want=\(want ? 1 : 0) button=\(debugMessagesButtonSelected ? 1 : 0) owner=\(isMessagesOpen ? 1 : 0) "
-                        + "shown=\(debugMessagesShown ? 1 : 0) page=\(debugPageTakesTouches ? 1 : 0) mid=\(mid) pops=\(pops) "
+                        + "shown=\(debugMessagesShown ? 1 : 0) page=\(debugPageTakesTouches ? 1 : 0) mid=\(mid) pops=\(pops) done=\(done) "
                         + "tabs=\(session.tabs.userTabCount(private: false)) form=\(messagesShowsInPane ? "pane" : "surface") chrome=\(debugChromeShown ? 1 : 0) gone=\(debugMessagesGone ? 1 : 0) "
                         + "frames=\(watch.frames),late\(watch.late),worst\(Int((watch.worst * 1000).rounded())) view=\(debugMessagesViewState)"
                 )

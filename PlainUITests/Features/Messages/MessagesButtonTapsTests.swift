@@ -105,6 +105,43 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
+    /// Beside the page, the button pressed while the divider settles to another width: the pane
+    /// turns toward the edge from where it is; pressed again while that close settles, it turns
+    /// back. Over the window the divider step does nothing, and the taps toggle as ever.
+    func testATapWhileTheDividerSettles() throws {
+        let script = "1@0w1500d60;1@0w1500d60t60;1@0w1500d250t60"
+        let app = launch(["-PlainMessagesTaps", script])
+        check(finish(app, runs: script))
+        app.terminate()
+    }
+
+    /// Done tapped where it is drawn while Messages still rises over the window (a phone, the Duo
+    /// closed): the touch goes to Done as seen, and a touch where Done will rest does nothing
+    /// (codex review, 2026-12-10). XCUITest waits for the app to be idle before a tap, so the
+    /// script sends both touches through the window's own routing (`D`). Beside the page there
+    /// is no rise to tap through: Done closes the pane.
+    func testDoneWhereItIsDrawnWhileMessagesRises() throws {
+        let script = "1@0D40;1@0D90;1@0D150"
+        let app = launch(["-PlainMessagesTaps", script])
+        let text = finish(app, runs: script)
+        check(text)
+        for line in text.split(separator: "\n") where line != "done" {
+            let parts = line.split(separator: " ")
+            func value(_ key: String) -> String? {
+                parts.first { $0.hasPrefix(key + "=") }.map { String($0.dropFirst(key.count + 1)) }
+            }
+            XCTAssertEqual(value("owner"), "0", "Done closed Messages (\(line))")
+            if value("form") == "surface" {
+                // Under Reduce Motion (`17-motion`) Messages fades in place: Done is where it rests.
+                let fired = UIAccessibility.isReduceMotionEnabled ? "firedInPlace" : "fired"
+                XCTAssertEqual(value("done"), fired, "the touch reached Done where it was drawn, not where it rests (\(line))")
+            } else {
+                XCTAssertEqual(value("done"), "rest", "beside the page Done closes the pane (\(line))")
+            }
+        }
+        app.terminate()
+    }
+
     /// Real touches, no wait between them: two, three, four and five taps on the button. Where
     /// the button keeps its place and stays in reach while Messages is open (beside the Duo's
     /// vertical bar) every tap must arrive and the last one win. Where it moves or is covered

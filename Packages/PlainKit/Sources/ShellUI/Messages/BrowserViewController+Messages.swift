@@ -1352,14 +1352,85 @@ final class SidePaneMessages: UIViewController, SidePaneContent {
 
 /// The shield over Messages while it arrives (`MessagesShellState.surfaceShield`): it takes
 /// every touch but those on Messages' own Done, which turns the arrival around.
+///
+/// The surface rises by a presentation-only offset (`offsetMessagesSurface`): UIKit hit-tests
+/// Messages at its resting place, so Done's real target sits where the finger cannot see it.
+/// The shield takes every touch itself, and a tap on Done where it is on screen this frame
+/// fires Done (codex review, 2026-12-10: a hole at Done's resting place swallowed the visible
+/// Done and let a tap on the empty top fire it early).
 final class MessagesSurfaceShield: UIView {
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        guard super.point(inside: point, with: event) else { return false }
-        if let done = superview.flatMap({ Self.find("messages.done", in: $0) }), done.window != nil, !done.isHidden,
-           done.convert(done.bounds, to: self).insetBy(dx: -Spacing.s, dy: -Spacing.s).contains(point) {
-            return false
-        }
-        return true
+    /// The touch that went down on Done where it was drawn, and where it went down.
+    private var doneTouch: (touch: UITouch, at: CGPoint, done: UIControl)?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard doneTouch == nil, let touch = touches.first, let done = doneHit(at: touch.location(in: self)) else { return }
+        doneTouch = (touch, touch.location(in: self), done)
+        done.isHighlighted = true
+    }
+
+    /// Done, when `point` (in the shield's own coordinates, as touches come) is on it as drawn.
+    private func doneHit(at point: CGPoint) -> UIControl? {
+        guard let done = visibleDone(),
+              Self.onScreenRect(of: done, in: self).insetBy(dx: -Spacing.s, dy: -Spacing.s).contains(point) else { return nil }
+        return done
+    }
+
+    #if DEBUG
+    /// The tap script's `D`: a finger where Done will rest, then one where it is drawn this
+    /// frame, both routed by the window as touches are. "fired" when the window gives both to
+    /// the shield, the resting spot fires nothing and the drawn spot fires Done; else the step
+    /// that failed ("atRest": the two spots overlap, too late in the rise to tell them apart).
+    /// Under Reduce Motion Messages fades in place, so only the drawn spot is tapped:
+    /// "firedInPlace".
+    func debugTapDone() -> String {
+        guard let window, let done = visibleDone() else { return "noDone" }
+        let drawn = Self.onScreenRect(of: done, in: self)
+        let resting = done.convert(done.bounds, to: self)
+        let inPlace = Motion.prefersCrossfade
+        if !inPlace, drawn.insetBy(dx: -Spacing.s, dy: -Spacing.s).intersects(resting) { return "atRest" }
+        let spots = (inPlace ? [] : [CGPoint(x: resting.midX, y: resting.midY)]) + [CGPoint(x: drawn.midX, y: drawn.midY)]
+        guard spots.allSatisfy({ window.hitTest(convert($0, to: window), with: nil) === self }) else { return "routed" }
+        if !inPlace, doneHit(at: spots[0]) != nil { return "early" }
+        guard let hit = doneHit(at: spots[spots.count - 1]) else { return "missed" }
+        hit.sendActions(for: .primaryActionTriggered)
+        return inPlace ? "firedInPlace" : "fired"
+    }
+    #endif
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let pressed = doneTouch, touches.contains(pressed.touch) else { return }
+        doneTouch = nil
+        pressed.done.isHighlighted = false
+        // A tap, not a drag that started on it.
+        let end = pressed.touch.location(in: self)
+        guard hypot(end.x - pressed.at.x, end.y - pressed.at.y) < Metrics.tapTarget / 2 else { return }
+        pressed.done.sendActions(for: .primaryActionTriggered)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let pressed = doneTouch, touches.contains(pressed.touch) else { return }
+        doneTouch = nil
+        pressed.done.isHighlighted = false
+    }
+
+    override func removeFromSuperview() {
+        doneTouch?.done.isHighlighted = false
+        doneTouch = nil
+        super.removeFromSuperview()
+    }
+
+    private func visibleDone() -> UIControl? {
+        guard let done = superview.flatMap({ Self.find("messages.done", in: $0) }) as? UIControl, done.window != nil,
+              !done.isHidden, done.isEnabled, done.isUserInteractionEnabled, done.alpha > 0.01 else { return nil }
+        return done
+    }
+
+    /// `view`'s rect as drawn this frame (the presentation tree, the rise's offset included), in
+    /// `space`'s own coordinates (the model tree, where touches are reported).
+    private static func onScreenRect(of view: UIView, in space: UIView) -> CGRect {
+        guard let window = view.window, let shown = view.layer.presentation(),
+              let windowShown = window.layer.presentation() else { return view.convert(view.bounds, to: space) }
+        return space.convert(shown.convert(shown.bounds, to: windowShown), from: window)
     }
 
     private static func find(_ identifier: String, in root: UIView) -> UIView? {

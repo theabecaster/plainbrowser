@@ -9,7 +9,9 @@ import PerfSignposts
 // decisions of 2026-12-09). The person asks in their words and gets an answer at once from the
 // help on the phone, or, after one yes, from the cloud (with the phone's answer as the fallback).
 // What is asked and answered stays in a help log on this phone: it is not a message, never in the
-// history log or a backup, and only Send to Abe sends anything.
+// history log or a backup. Send to Abe sends a report; once the welcome that says Abe can read
+// this chat was on screen here, each later question and the answer shown go to Plain Team for
+// him (TeamChat+Log.swift).
 
 /// One entry of the local help log.
 nonisolated public struct TeamEntry: Codable, Hashable, Sendable, Identifiable {
@@ -45,6 +47,9 @@ nonisolated public struct TeamEntry: Codable, Hashable, Sendable, Identifiable {
     public var owed: Bool?
     /// The AI wrote it: the server said so (`team_a`'s `ai`), never the text. Shows the "AI" byline.
     public var ai: Bool?
+    /// A question asked after this device showed the welcome that says Abe can read the chat: it
+    /// and the answer shown go to Plain Team for him (TeamChat+Log.swift).
+    public var log: Bool?
 
     public init(id: UUID = UUID(), date: Date = Date(), role: Role, text: String, places: [String] = [], report: TeamReportDraft? = nil,
                 consent: TeamConsentCard? = nil, layer: Int = 1, ai: Bool = false) {
@@ -222,7 +227,7 @@ private struct CloudWait {
 public final class TeamChat {
     public let conversation: UUID
     /// The help log, oldest first.
-    public private(set) var entries: [TeamEntry] = []
+    public internal(set) var entries: [TeamEntry] = []
     /// A cloud answer is being written: the real typing dots show (§2.4).
     public private(set) var isWriting = false
     /// Plain Team's key is the shipped one; false: "Plain Team can't be reached safely."
@@ -266,6 +271,9 @@ public final class TeamChat {
     @ObservationIgnored private var lastTrustCheck: Date?
     /// How many reads of the trust and the kill switch have finished (tests wait for the first).
     @ObservationIgnored private(set) var refreshes = 0
+    /// The highest welcome notice shown on this device, and when (TeamChat+Log.swift).
+    @ObservationIgnored public internal(set) var notice = 0
+    @ObservationIgnored var noticeAt: Date?
 
     /// - Parameters:
     ///   - helpData: the bundled help (`help.json`), read off the main thread.
@@ -298,9 +306,11 @@ public final class TeamChat {
             consent = consent ?? log.consent
             reportsToday = log.reports
             reserved = log.reserved ?? [:]
+            mergeNotice(log)
         }
         isLoaded = true
-        if !entries.isEmpty { save() }
+        // A notice shown while the log was read is kept with it.
+        if !entries.isEmpty || notice > (log?.notice ?? 0) { save() }
         // The network checks run beside the chat: an ask never waits for them.
         Task { await self.refresh(force: true) }
         // Questions the app ended before answering (mid-wait, or after the consent card's answer):
@@ -316,7 +326,7 @@ public final class TeamChat {
     }
 
     /// Queues a body that needs no answer (a consent word), now, if the chat is still open.
-    private func sendNow(_ body: Data) async throws -> String {
+    func sendNow(_ body: Data) async throws -> String {
         try await transport.send(body, clientID: nil, stillWanted: { [weak self] in self.map { !$0.isClosed } ?? false })
     }
 
@@ -377,6 +387,7 @@ public final class TeamChat {
         append(asked)
         Task {
             await loaded?.value
+            markLoggable(asker)
             let decision = await decide(text)
             let lang = HelpText.language(of: text)
             // Danger, "tell Abe" and small talk are answered on the phone in every layer and never
@@ -480,7 +491,9 @@ public final class TeamChat {
 
     private func answerLocally(_ text: String, decision: HelpDecision, lang: String, asker: UUID?) {
         settle(asker)
-        append(localEntry(for: text, decision: decision, lang: lang))
+        let answer = localEntry(for: text, decision: decision, lang: lang)
+        append(answer)
+        logShown(answer, for: asker, asked: nil)
     }
 
     /// The question of entry `asker` has its answer (it is appended next, and saved with it).
@@ -499,6 +512,7 @@ public final class TeamChat {
         guard !isClosed, consent?.yes == true, consent?.epoch == epoch, consent?.provider == provider else {
             settle(asker)
             append(fallback)
+            logShown(fallback, for: asker, asked: nil)
             Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
             return
         }
@@ -519,7 +533,7 @@ public final class TeamChat {
         let expires = Int(Date().timeIntervalSince1970 + FixedChoices.teamQuestionLifetime)
         let body = TeamBodies.question(
             id: id, text: text, build: facts.build, lang: lang, provider: provider, epoch: epoch, expires: expires,
-            max: FixedChoices.teamQuestionMaxScalars
+            max: FixedChoices.teamQuestionMaxScalars, log: isLogged(asker)
         )
         let sent = try? await transport.send(body, clientID: nil, stillWanted: { [weak self] in
             guard let self else { return false }
@@ -540,6 +554,7 @@ public final class TeamChat {
         fallback.date = Date()
         settle(wait.asker)
         append(fallback)
+        logShown(fallback, for: wait.asker, asked: id)
         Signposts.signposter.endInterval(Signposts.teamAnswer, wait.interval, "1")
     }
 
@@ -953,9 +968,10 @@ public final class TeamChat {
         entries = kept
     }
 
-    private func save() {
+    func save() {
         guard let logURL, isLoaded, !isClosed else { return }
-        let file = TeamLogFile(entries: entries, consent: consent, reports: reportsToday, reserved: reserved)
+        let file = TeamLogFile(entries: entries, consent: consent, reports: reportsToday, reserved: reserved, notice: notice > 0 ? notice : nil,
+                               noticeAt: noticeAt)
         Task { await writer.write(file, to: logURL) }
     }
 
@@ -992,6 +1008,9 @@ nonisolated struct TeamLogFile: Codable, Sendable {
     var reports: [Date]
     /// Which place each report on its way holds (absent in logs from before it).
     var reserved: [String: Date]?
+    /// The highest welcome notice shown on this device, and when (absent before it).
+    var notice: Int?
+    var noticeAt: Date?
 }
 
 /// Writes the help log off the main thread, one write at a time, the newest last. The folder is

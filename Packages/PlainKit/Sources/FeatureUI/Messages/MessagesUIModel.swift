@@ -443,9 +443,13 @@ nonisolated public struct ChatTeamMark: Hashable, Sendable {
     public var consent: TeamConsentCard?
     /// An entry of the help log on this phone, not a message: no menu, no reply, no reactions.
     public var isLocal: Bool
+    /// A welcome's notice level (2: Abe can read this chat); once its cell was on screen, the
+    /// chat keeps its questions for him (`TeamChat.noticeShown`).
+    public var notice: Int?
 
     public init(byline: Byline?, places: [HelpPlace] = [], report: TeamReportDraft? = nil, reportState: TeamEntry.ReportState? = nil,
-                reportLine: String? = nil, consent: TeamConsentCard? = nil, isLocal: Bool) {
+                reportLine: String? = nil, consent: TeamConsentCard? = nil, isLocal: Bool, notice: Int? = nil) {
+        self.notice = notice
         self.byline = byline
         self.places = places
         self.report = report

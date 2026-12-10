@@ -322,6 +322,69 @@ group gets one "fixed" line per person.
 {"v": 1, "now": "…", "ok": true, "group": 3, "reports": [12, 15]}
 ```
 
+### Reading and answering chats: `plain-team chats …` (2026-12-10, tfd-chat-access)
+
+Abe reads every Plain Team chat and may answer in it himself (owner, 2026-12-10). Off by
+default: `PLAIN_TEAM_CHAT_READ=on` on the bot's service turns it on, and with it off the bot
+keeps nothing and these commands refuse with `reading chats is off (PLAIN_TEAM_CHAT_READ=on turns
+it on)`.
+
+What the bot keeps (`chat_log`, 30 days by the maintenance pass, deleted at once with the
+account): each question a person asks after their device showed the welcome that says Abe can
+read the chat ("I can read this chat and may answer myself", its mark `"notice": 2`), and the
+answer the chat showed. A question answered on the phone comes as a `team_log` body; a cloud
+question carries `"log": true` and the bot keeps it with the answer it sent. The bot sends that
+welcome once to every account it knows (outbox key `notice2-<account>`, at the welcomes' pace)
+when reading is on; the app decides on its own device whether it was shown. Questions from
+before stay on the phone. Nothing kept for reading is given to the assistant: only Abe's own
+replies are, and only for a person who said yes to AI answers.
+
+Every command writes an audit row (`chat_audit`: time, `--operator`, account, `list` | `show` |
+`reply`), kept 1 year; a deleted account's rows stay without its id. At most 60 `show` and 30
+`reply` an hour, refused with `<n> shows in the last hour, the most allowed: try again later`.
+There is no export. `<account>` is the account id or the short id (its first 8 characters) that
+`list` shows, when only one kept chat starts with it. `--operator <name>` (1 to 32 of
+`A-Z a-z 0-9 . _ -`, `-` when absent) names who ran it.
+
+#### `plain-team chats list [--operator <name>] --json`
+
+Metadata only, newest first, at most 50: no text.
+
+```json
+{"v": 1, "now": "…", "ok": true, "chats": [{"account": "1f0c2a9e", "last_at": "…", "turns": 6, "report": false}]}
+```
+
+#### `plain-team chats show <account> [--operator <name>] --json`
+
+The kept chat, its newest 200 turns, oldest first (`more` true when there are older ones).
+`role` is `person`, `automatic` (an answer from the phone or a fixed line), `ai` or `owner`
+(Abe's own reply). `text` is escaped as everywhere.
+
+```json
+{"v": 1, "now": "…", "ok": true, "account": "<uuid>", "report": false, "more": false,
+ "turns": [{"role": "person", "text": "…", "place": "", "at": "…"},
+           {"role": "automatic", "text": "…", "place": "settings.autofill", "at": "…"}]}
+```
+
+#### `plain-team chats reply <account> --text <base64url> [--operator <name>] --json`
+
+Sends Abe's words into the person's chat: a text marked `"by": "owner", "kind": "chat"`, which the
+app shows with no byline (not "AI", not "Automatic", not "Abe"), with the same push as a message
+from a friend. 1 to 4,000 characters of valid UTF-8, base64url as for `feedback reply`. Only to an
+account with a kept chat. It is kept as an `owner` turn; for a person who said yes to AI answers,
+the assistant sees his last replies (24 hours, 3 at most) so it never contradicts him, never
+writes as him and never says a person will answer. `accepted` and `queued` mean what they mean
+for `feedback reply`.
+
+```json
+{"v": 1, "now": "…", "ok": true, "accepted": true, "queued": true, "account": "<uuid>", "outbox": "chat-17"}
+```
+
+What deletes a kept chat: the account's deletion (at once, with its reports) and the 30 days.
+Not "AI answers off": that forgets the AI's turns (`assist_turns`), not the reading log. Not the
+person deleting the chat on their phone: that only tells their own devices, so the bot never
+learns of it.
+
 ### `plain-team status --json`
 
 ```json

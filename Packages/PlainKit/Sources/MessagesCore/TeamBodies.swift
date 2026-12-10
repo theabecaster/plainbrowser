@@ -9,7 +9,8 @@ import Foundation
 public struct TeamMark: Sendable, Hashable, Codable {
     public enum By: String, Sendable, Codable { case assistant, owner }
     /// `notice`: a fixed line from Plain Team itself (a daily limit reached), shown as automatic.
-    public enum Kind: String, Sendable, Codable { case welcome, answer, reply, fixed, notice }
+    /// `chat`: Abe's own words in the chat, shown with no byline (owner, 2026-12-10).
+    public enum Kind: String, Sendable, Codable { case welcome, answer, reply, fixed, notice, chat }
 
     public var by: By
     public var kind: Kind
@@ -20,6 +21,8 @@ public struct TeamMark: Sendable, Hashable, Codable {
     public var fixedIn: Int?
     /// `report`: show the Send to Abe card under the text.
     public var offer: String?
+    /// A welcome's notice level: 2 says Abe can read the chat (`TeamChat.readingNotice`).
+    public var notice: Int?
 
     public init(by: By, kind: Kind, place: String? = nil, inReplyTo: String? = nil, fixedIn: Int? = nil, offer: String? = nil) {
         self.by = by
@@ -49,6 +52,7 @@ public struct TeamMark: Sendable, Hashable, Codable {
         inReplyTo = TeamBodies.shortString(o, "in_reply_to", max: 64)
         fixedIn = (try? o.int("fixed_in")).flatMap { $0 <= UInt64(Int.max) ? Int($0) : nil }
         offer = TeamBodies.shortString(o, "offer", max: 16)
+        notice = (try? o.int("notice")).flatMap { $0 <= 1000 ? Int($0) : nil }
     }
 }
 
@@ -149,13 +153,27 @@ public enum TeamBodies {
         ])
     }
 
+    /// - Parameter log: this device showed the welcome that says Abe can read the chat before the
+    ///   question was asked: Plain Team keeps it and its answer for him.
     public static func question(
-        id: String, text: String, build: Int, lang: String, provider: String, epoch: Int, expires: Int, max: Int
+        id: String, text: String, build: Int, lang: String, provider: String, epoch: Int, expires: Int, max: Int, log: Bool = false
     ) -> Data {
-        json([
+        var body: [String: Any] = [
             "t": "team_q", "v": 1, "id": id, "text": clean(text, max: max), "build": build, "lang": lang, "provider": provider,
             "epoch": epoch, "expires": expires,
-        ])
+        ]
+        if log { body["log"] = true }
+        return json(body)
+    }
+
+    /// A question answered on the phone and the answer it showed, for Abe to read (`team_log`).
+    /// `at` is when it was asked, in seconds.
+    public static func log(id: String, question: String, answer: String, place: String?, at: Int, questionMax: Int, answerMax: Int) -> Data {
+        var body: [String: Any] = [
+            "t": "team_log", "v": 1, "id": id, "q": clean(question, max: questionMax), "a": clean(answer, max: answerMax), "at": at,
+        ]
+        if let place { body["place"] = place }
+        return json(body)
     }
 
     public enum ConsentState: String, Sendable { case yes, no, off }
@@ -165,6 +183,6 @@ public enum TeamBodies {
     }
 
     /// The kinds Plain Team's bodies use, for the receive path's checks.
-    public static let personKinds: Set<String> = ["team_report", "team_q", "team_consent"]
+    public static let personKinds: Set<String> = ["team_report", "team_q", "team_consent", "team_log"]
     public static let answerKind = "team_a"
 }

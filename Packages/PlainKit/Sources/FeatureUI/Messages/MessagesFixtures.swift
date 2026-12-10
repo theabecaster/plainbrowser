@@ -883,7 +883,7 @@ extension MessagesFixtureModel {
             text: "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. I can read this chat and may answer myself.",
             date: at(60 * 24)
         )
-        if trusted { welcome.team = ChatTeamMark(byline: .abe, isLocal: false) }
+        if trusted { welcome.team = ChatTeamMark(byline: .abe, isLocal: false, notice: TeamChat.readingNotice) }
         var messages = [welcome]
         var entries: [TeamEntry] = []
         if scenario == .team {

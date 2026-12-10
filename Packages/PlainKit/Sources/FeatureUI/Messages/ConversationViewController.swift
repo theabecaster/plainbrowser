@@ -378,6 +378,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // Back from a place (Settings, a sheet): the cards show its value and state as they are
         // now (a value is not part of the context, so they redraw whatever it says).
         helpPlacesMayHaveChanged(force: true)
+        noteTeamNotice()
         #if DEBUG
         startMediaWalkIfAsked()
         startHiddenWalkIfAsked()
@@ -410,7 +411,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if isSurfaceShown { reloadDraft() } else { saveDraftNow() }
             // Hidden (the surface kept, not removed): an Open still checking Plain Team's key is
             // outdated, even if the chat shows again before the check ends.
-            if !isSurfaceShown { teamActions += 1 }
+            if !isSurfaceShown { teamActions += 1 } else { noteTeamNotice() }
         }
     }
 
@@ -1066,10 +1067,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate { endScrollInterval() }
+        if !decelerate {
+            endScrollInterval()
+            noteTeamNotice()
+        }
     }
 
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { endScrollInterval() }
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        endScrollInterval()
+        noteTeamNotice()
+    }
 
     private func endScrollInterval() {
         guard let scrollInterval else { return }

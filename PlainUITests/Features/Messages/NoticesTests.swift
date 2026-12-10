@@ -10,15 +10,6 @@ import XCTest
 final class NoticesTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
-        // A ceiling, not a wait: on a loaded iPad simulator XCUITest's typing can leave its wait
-        // for the app to idle stuck at 60 s for every action after it ("App animations complete
-        // notification not received"), while the app's main thread is idle. Seen on origin/dev
-        // too (AutoFillTests typing into the search field, 2026-12-10). The banned appeal types,
-        // then makes up to three idle-waiting actions (send, a retried send, Notices): four 60 s
-        // waits and its own 25 s come to about 265 s; 2 minutes could not hold them. 300 s is
-        // also the runner's cap (scripts/test.sh) (docs/testing.md, "Raise a deadline only for
-        // a wait on something outside Plain").
-        executionTimeAllowance = 300
     }
 
     // MARK: The toast
@@ -138,6 +129,15 @@ final class NoticesTests: XCTestCase {
     /// The banned Passport: what the ban stops, the review link opening the appeal in place,
     /// "Appeal sent", the account's other entries one row away, Sign Out and Delete Account.
     func testBannedAccountAppealsInPlace() throws {
+        // A ceiling, not a wait. On a loaded iPad simulator XCUITest's typing can leave its wait
+        // for the app to idle stuck at 60 s before every later action ("App animations complete
+        // notification not received") while the app's main thread is idle (spindump). Seen on
+        // origin/dev too: AutoFillTests typing into the search field, 2026-12-10. Here the typing
+        // and up to three idle-waiting actions after it (send, a retried send, Notices) come to
+        // about 265 s with launch and checks. 300 s is the runner's cap (scripts/test.sh). No
+        // plan runs this class on an iPad; the lane's iPad checks do (docs/testing.md, "Raise a
+        // deadline only for a wait on something outside Plain").
+        executionTimeAllowance = 300
         let app = launchPassport("banned", notices: "banned")
         XCTAssertTrue(app.descendants(matching: .any)["bannedNotice"].waitFor(timeout: 10))
         XCTAssertTrue(app.staticTexts["You can't use Messages or post comments. Your comments are hidden."].waitFor(timeout: 10))

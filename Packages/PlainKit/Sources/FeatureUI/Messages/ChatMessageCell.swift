@@ -701,9 +701,7 @@ final class ChatMessageCell: UICollectionViewCell {
         // The lines as drawn (the label centers them in its frame, whose spare height reaches the
         // outline's last points), with two points of room at the sides for the outline's rounded
         // corners; never more than the outline at rest holds.
-        let frame = textLabel.frame
-        let lines = min(frame.height, textLabel.textRect(forBounds: textLabel.bounds, limitedToNumberOfLines: textLabel.numberOfLines).height)
-        let drawn = CGRect(x: frame.minX - 2, y: frame.midY - lines / 2, width: frame.width + 4, height: lines)
+        let drawn = captionLines(in: textLabel.frame).insetBy(dx: -2, dy: 0)
         let words = drawn.intersection(to).isNull ? drawn : drawn.intersection(to)
         let needed = Self.shareToHold(words, opening: from, to: to)
         let delay = Motion.time(of: Motion.contentSpring, toReach: needed)
@@ -723,6 +721,13 @@ final class ChatMessageCell: UICollectionViewCell {
         fade.fillMode = .backwards
         fade.timingFunction = CAMediaTimingFunction(name: .linear)
         layer.add(fade, forKey: "opacity")
+    }
+
+    /// The caption's lines within the label's `frame`: the label centers them, and its spare
+    /// height is empty.
+    private func captionLines(in frame: CGRect) -> CGRect {
+        let lines = min(frame.height, textLabel.textRect(forBounds: textLabel.bounds, limitedToNumberOfLines: textLabel.numberOfLines).height)
+        return CGRect(x: frame.minX, y: frame.midY - lines / 2, width: frame.width, height: lines)
     }
 
     /// How far along its way (0 to 1) an outline opening from `from` to `to` must be before it
@@ -824,16 +829,16 @@ final class ChatMessageCell: UICollectionViewCell {
     /// Each caption hold of this row, as set up (`HiddenRevealCaptionTests`).
     var debugCaptionHolds: [String] = []
 
-    /// A photo's caption as drawn now: its words, their opacity, and the opening outline it shows
+    /// A photo's caption as drawn now: its lines (`captionLines`), their opacity, and the opening outline it shows
     /// through (nil once the outline is gone), all in `liftView`'s space (`HiddenRevealCaptionTests`).
     func debugCaptionClip() -> (words: CGRect, opacity: Float, outline: CGRect?)? {
         // Only what has been drawn: nil before the first frame of it.
         guard captionView != nil, !textLabel.isHidden, let words = textLabel.layer.presentation() else { return nil }
         if liftClipped {
             guard let outline = revealMask.layer.presentation() else { return nil }
-            return (words.frame, words.opacity, outline.frame)
+            return (captionLines(in: words.frame), words.opacity, outline.frame)
         }
-        return (words.frame, words.opacity, nil)
+        return (captionLines(in: words.frame), words.opacity, nil)
     }
 
     /// The cover and the message's parts as drawn now, in the row (`HiddenTrace`).

@@ -7,9 +7,12 @@ import XCTest
 /// -only-testing:PlainUITests/PlainTeamCaptureTests`.
 @MainActor
 final class PlainTeamCaptureTests: XCTestCase {
+    private var server: TestServer!
+
     override func setUp() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         continueAfterFailure = true
+        server = try startTestServer()
     }
 
     /// The chat at its newest, its top (the welcome), and the report editor.
@@ -81,7 +84,9 @@ final class PlainTeamCaptureTests: XCTestCase {
 
     private func launch(_ scenario: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list"] + extra
+        // A page open at launch: with no tab, a launch dives into search, and on the Duo's inner
+        // screen that search came up over the pane after every try to put it away.
+        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list", "-PlainOpen", "http://" + server.address("/article")] + extra
         app.launch()
         let cancel = app.buttons["search.cancel"].firstMatch
         if cancel.waitFor(timeout: 5), cancel.isHittable { cancel.tap(); pause(1) }

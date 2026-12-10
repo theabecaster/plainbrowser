@@ -241,7 +241,9 @@ func TestMentionRangeMustSpellHandle(t *testing.T) {
 	if l, _ := mentionsOf(r.Body); len(l) != 0 {
 		t.Errorf("%q: stored", body)
 	}
-	// Case ignored, a trailing dot and punctuation end it.
+	// Case ignored, a trailing dot and punctuation end it. An hour on, so
+	// the posting limit of the posts above decides nothing.
+	e.clock.Advance(time.Hour)
 	for _, body := range []string{"hi @Robin", "bye @robin.", "(@robin)", "@robin. Next"} {
 		r := e.want(e.postMentions(ana, host, body, mention(rob, body, map[bool]string{true: "@Robin", false: "@robin"}[body == "hi @Robin"], "R")), 201, "")
 		if l, _ := mentionsOf(r.Body); len(l) != 1 {
@@ -409,7 +411,7 @@ func TestMentionRetry(t *testing.T) {
 		}
 	}
 	// The same fault on a new comment is refused.
-	b2 := postBody(ids.NewV7(e.clock.Now()), host, body, nil, nil)
+	b2 := postBody(ids.NewV7(e.clock.Now()), host, "hey @robin", nil, nil)
 	b2["mentions"] = []map[string]any{{"account_id": rob.id, "s": 0, "l": 99}}
 	e.want(e.call("POST", "/v1/comments", ana.token, b2), 400, "malformed")
 	b2["mentions"] = nil

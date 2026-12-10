@@ -428,7 +428,8 @@ extension MessagesEngine {
         }
         // Signed out while the list was read: nothing below may write a key for this session.
         try stillCurrent(epoch, token)
-        let pendingKey = try config.secrets.read(.pendingAccountKey(account)).map { try AccountKey(seed: $0) }
+        let pending = try config.secrets.pendingAccountKey(account)
+        let pendingKey = pending?.key
         // A Start Fresh of this phone that the server took and that never settled (its answer
         // lost; a sign-out that could not ask kept it): its key serves when it signs the list,
         // whether or not this device is in it, and no second replacement is needed.
@@ -438,7 +439,7 @@ extension MessagesEngine {
         {
             let held = try? config.secrets.localAccountKey(account)
             if held?.key.publicKey != pendingKey.publicKey {
-                try config.secrets.storeMade(pendingKey, replacing: held?.key.publicKey ?? pendingKey.publicKey, account: account)
+                try config.secrets.storeMade(pendingKey, replacing: pending?.replaces ?? held?.key.publicKey ?? pendingKey.publicKey, account: account)
             }
             accountKey = pendingKey
             replacing = false
@@ -448,15 +449,19 @@ extension MessagesEngine {
         let now = nowMs
         if let serverHead, serverHead.list.device(deviceID)?.deviceKey == key.publicKey {
             // The earlier attempt was accepted: the session is bound (or binds now with a repeat).
-            // Its prekeys are the ones it sent, which the server holds (review M13).
+            // Its prekeys are the ones it sent, which the server holds (review M13). Only a list
+            // this phone can vouch for counts: signed by a key it holds, and past the checkpoint
+            // a scan brought with that key. Anything else is a server making up an answer.
+            guard serverHead.isSignedByOwnKey, let vouching = accountKey, vouching.publicKey == serverHead.list.accountKey,
+                  try await headPassesJoinCheckpoint(serverHead, key: vouching, account: account, token: token, epoch: epoch)
+            else { throw MessagesError.server(code: "list_unverified") }
             signed = serverHead
             prekeys = (session.enrollmentPrekeys ?? []).compactMap { try? SignedPrekey(pk: $0.pk, sig: $0.sig) }
             // A replacement the server took while its answer was lost (taken up above): its key
             // syncs now.
             if let pendingKey, accountKey?.publicKey == pendingKey.publicKey {
-                try promoteAccountKey(pendingKey, account: account)
+                try promoteAccountKey(pendingKey, account: account, retiring: pending?.replaces)
             }
-            if accountKey?.publicKey != serverHead.list.accountKey { accountKey = nil }
         } else if let serverHead {
             if accountKey?.publicKey != serverHead.list.accountKey, !replacing {
                 // The key is on the person's other device: iCloud Keychain brings it, usually in
@@ -508,7 +513,7 @@ extension MessagesEngine {
                 // until the server says which: a new key now could cost the one a late request
                 // makes the account's. Refused as retired, it goes, and a new key is made (below).
                 let newKey = pendingKey ?? AccountKey()
-                try config.secrets.write(.pendingAccountKey(account), newKey.signing.seed)
+                try config.secrets.storePending(newKey, replacing: serverHead.list.accountKey, account: account)
                 // This device's own copy, with the key it replaces, before anything is sent: a
                 // lost answer, a crash or a late iCloud copy of the old key never leaves the new
                 // key only in iCloud Keychain (key-recovery-design §7.3). Unused until the server
@@ -544,7 +549,7 @@ extension MessagesEngine {
                     // this device, and this Start Fresh runs again with a new one (the refusal
                     // already cleared the request's device and idempotency key).
                     try stillCurrent(epoch, token)
-                    try? config.secrets.delete(.pendingAccountKey(account))
+                    try? config.secrets.deletePendingAccountKey(account)
                     if let held = try? config.secrets.localAccountKey(account), held.key == newKey { try? config.secrets.deleteLocalAccountKey(account) }
                     return try await enroll(replaceKey: true)
                 }
@@ -559,7 +564,7 @@ extension MessagesEngine {
                 let now: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
                 try stillCurrent(epoch, token)
                 guard let head = try now.list?.parsed(), head.isSignedByOwnKey, head.list.accountKey == newKey.publicKey else {
-                    try? config.secrets.delete(.pendingAccountKey(account))
+                    try? config.secrets.deletePendingAccountKey(account)
                     throw MessagesError.server(code: "replaced_since")
                 }
                 // This device keeps its own copy too, with the key it replaced (§7.3), and a joined
@@ -710,8 +715,8 @@ extension MessagesEngine {
         if let pendingKey {
             // The key this enrollment signed with is a Start Fresh's that never settled (kept
             // from an earlier sign-in): it signs the list now, so it syncs.
-            if pendingKey.publicKey == signer { try? promoteAccountKey(pendingKey, account: account) }
-            else { try? config.secrets.delete(.pendingAccountKey(account)) }
+            if pendingKey.publicKey == signer { try? promoteAccountKey(pendingKey, account: account, retiring: pending?.replaces) }
+            else { try? config.secrets.deletePendingAccountKey(account) }
         }
         if let held = try? config.secrets.localAccountKey(account), held.key.publicKey != signer {
             try? config.secrets.deleteLocalAccountKey(account)
@@ -827,10 +832,13 @@ extension MessagesEngine {
     /// when known (for older builds' single item).
     /// A pending Start Fresh key goes only when it is the key promoted: another one may still
     /// be on its way to the server, and nothing here proves it never lands.
+    /// `retiring`: the key `key` replaced, which its signing the list proves the server retired:
+    /// the older builds' item moves off it, and its own item leaves iCloud Keychain.
     func promoteAccountKey(_ key: AccountKey, account: ID16, retiring: Bytes32? = nil) throws {
         try config.secrets.store(key, account: account, retiring: retiring)
-        if let seed = try? config.secrets.read(.pendingAccountKey(account)), (try? AccountKey(seed: seed))?.publicKey == key.publicKey {
-            try? config.secrets.delete(.pendingAccountKey(account))
+        if let retiring, retiring != key.publicKey { try? config.secrets.forgetRetiredAccountKey(retiring, account: account) }
+        if (try? config.secrets.pendingAccountKey(account))??.key.publicKey == key.publicKey {
+            try? config.secrets.deletePendingAccountKey(account)
         }
     }
 

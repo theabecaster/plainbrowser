@@ -459,7 +459,11 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    The checkpoint stays with the session either way, kept with the key it came for, and is
    checked whenever enrollment signs with that key, however it came; only a newer scan replaces
    it. Under a checkpoint the account has a list: a server showing none is refused, and no
-   first list is signed. A new install drops the deleted install's settled copies (a joined key; a made key iCloud
+   first list is signed. An enrollment whose answer was lost takes a list with this device in
+   it only if a key this phone holds signs it and it passes that key's checkpoint. A pending
+   Start Fresh key is kept with the key it replaces from the moment it is sent; whichever path
+   later finds it in the list retires that key in iCloud Keychain and moves the older builds'
+   item off it. A new install drops the deleted install's settled copies (a joined key; a made key iCloud
    Keychain holds) and keeps a key only that phone holds. Ending a session never drops an unsettled key (a pending key, or a made
    key iCloud Keychain does not hold), even when the sign-out could not be kept on disk.
 

@@ -111,6 +111,10 @@ public enum SecretItem: Hashable, Sendable {
     /// to iCloud first, a refused replacement would overwrite the real key on the person's
     /// other devices (review B3).
     case pendingAccountKey(ID16)
+    /// The public key the pending Start Fresh replaces (the one that signed the list it was
+    /// built on): kept beside `pendingAccountKey` from the moment it is sent, so whichever path
+    /// later finds the new key in the list retires the right one in iCloud Keychain.
+    case pendingReplacedKey(ID16)
     /// The session token of a Sign Out the server has not confirmed yet (offline): retried until
     /// it is, so the server stops pushing to this phone (review M15). One item per token (its
     /// id is the token's hash), in the app's own group, so a later Sign Out, which deletes the
@@ -146,6 +150,7 @@ public enum SecretItem: Hashable, Sendable {
         case .pushSecret: "push-secret"
         case .snapshotKey: "snapshot-key"
         case .pendingAccountKey(let id): "pending-account-key.\(id.hex)"
+        case .pendingReplacedKey(let id): "pending-replaced-key.\(id.hex)"
         case .signOutToken(let id): "sign-out-token.\(id.hex)"
         case .endedSession: "ended-session"
         case .localAccountKey(let id): "local-account-key.\(id.hex)"
@@ -157,7 +162,7 @@ public enum SecretItem: Hashable, Sendable {
     /// pending one.
     public var group: Group {
         switch self {
-        case .pendingAccountKey, .signOutToken, .endedSession, .localAccountKey, .replacedAccountKey: .appOnly
+        case .pendingAccountKey, .pendingReplacedKey, .signOutToken, .endedSession, .localAccountKey, .replacedAccountKey: .appOnly
         default: isAccountKey ? .appOnly : .shared
         }
     }
@@ -169,7 +174,7 @@ public enum SecretItem: Hashable, Sendable {
     /// device (rules 2 and 3).
     public var accessibility: Accessibility {
         switch self {
-        case .localAccountKey, .replacedAccountKey, .pendingAccountKey: .whenUnlockedThisDeviceOnly
+        case .localAccountKey, .replacedAccountKey, .pendingAccountKey, .pendingReplacedKey: .whenUnlockedThisDeviceOnly
         default: isAccountKey ? .whenUnlocked : .afterFirstUnlockThisDeviceOnly
         }
     }
@@ -218,7 +223,7 @@ extension SecretStore {
     /// Delete Account (rule 4): the device items, and every account key too.
     public func deleteEverything(account: ID16) throws {
         try deleteDeviceItems()
-        try delete(.pendingAccountKey(account))
+        try deletePendingAccountKey(account)
         try deleteLocalAccountKey(account)
         for key in try syncedAccountKeyIDs(account) { try delete(.syncedAccountKey(account, key)) }
         try delete(.accountKey(account))
@@ -244,6 +249,23 @@ extension SecretStore {
     public func storeMade(_ key: AccountKey, replacing old: Bytes32, account: ID16) throws {
         try write(.replacedAccountKey(account), old.raw)
         try write(.localAccountKey(account), key.signing.seed)
+    }
+
+    /// A Start Fresh's new key, held here until the server takes it, with the key it replaces.
+    public func storePending(_ key: AccountKey, replacing old: Bytes32, account: ID16) throws {
+        try write(.pendingReplacedKey(account), old.raw)
+        try write(.pendingAccountKey(account), key.signing.seed)
+    }
+
+    /// The pending Start Fresh key and the key it replaces (nil from a build before it was kept).
+    public func pendingAccountKey(_ account: ID16) throws -> (key: AccountKey, replaces: Bytes32?)? {
+        guard let seed = try read(.pendingAccountKey(account)) else { return nil }
+        return (try AccountKey(seed: seed), try read(.pendingReplacedKey(account)).flatMap(Bytes32.init))
+    }
+
+    public func deletePendingAccountKey(_ account: ID16) throws {
+        try delete(.pendingAccountKey(account))
+        try delete(.pendingReplacedKey(account))
     }
 
     public func deleteLocalAccountKey(_ account: ID16) throws {

@@ -618,14 +618,15 @@ extension MessagesEngine {
     /// takes each list only on the one before, so an older Start Fresh can no longer land.
     func settleUnresolvedKeys(token: String) async -> Bool {
         for account in accountsWaitingForSignOut() where session?.accountID != account.uuidString {
-            let pending: AccountKey?
+            let pendingItem: (key: AccountKey, replaces: Bytes32?)?
             let local: LocalAccountKey?
             do {
-                pending = try config.secrets.read(.pendingAccountKey(account)).map { try AccountKey(seed: $0) }
+                pendingItem = try config.secrets.pendingAccountKey(account)
                 local = try config.secrets.localAccountKey(account)
             } catch {
                 return false
             }
+            let pending = pendingItem?.key
             let made = local.flatMap { if case .made = $0.provenance { $0.key } else { nil } }
             let candidates = [pending, made].compactMap { $0 }
             guard !candidates.isEmpty else { continue }
@@ -648,7 +649,7 @@ extension MessagesEngine {
             if let head {
                 // The key that signs the list goes to iCloud Keychain, whichever it is.
                 if let serving = candidates.first(where: { $0.publicKey == head.list.accountKey }) {
-                    let replaced: Bytes32? = if let local, local.key == serving, case .made(let r) = local.provenance { r } else { nil }
+                    let replaced: Bytes32? = if let local, local.key == serving, case .made(let r) = local.provenance { r } else if serving == pending { pendingItem?.replaces } else { nil }
                     do { try promoteAccountKey(serving, account: account, retiring: replaced) } catch { return false }
                 }
                 // Any other key proves nothing by not signing it: a Start Fresh still on its way
@@ -663,7 +664,7 @@ extension MessagesEngine {
             } else {
                 try? config.secrets.deleteLocalAccountKey(account) // the account is gone
             }
-            try? config.secrets.delete(.pendingAccountKey(account))
+            try? config.secrets.deletePendingAccountKey(account)
         }
         return true
     }

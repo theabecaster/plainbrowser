@@ -245,14 +245,40 @@ struct NewDeviceJoinTests {
         let (oldCloud, newCloud) = (InMemorySecretStore(), InMemorySecretStore())
         let (_, new) = try await phoneWithoutTheKey(server, oldCloud: oldCloud, newCloud: newCloud, directory: directory)
         let account = try #require(ID16(uuidString: await new.accountID))
+        let replaced = try #require(await server.headAccountKey(account))
+        let oldKey = try #require(try oldCloud.accountKey(account, signing: replaced))
         await server.loseAnswer("/v1/account/identity/replace", times: 1)
         await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
+        // An older build's item on this Apple Account still holds the key Start Fresh replaced.
+        try newCloud.write(.accountKey(account), oldKey.signing.seed)
         await new.engine.signOut()
         await new.engine.leavingTask?.value
         let synced = try #require(try newCloud.accountKey(account), "the account's key was lost")
         #expect(synced != (try oldCloud.accountKey(account)))
+        #expect(try newCloud.read(.accountKey(account)) == synced.signing.seed, "older builds still find the retired key")
         #expect(try new.secrets.localAccountKey(account) == nil)
         #expect(try new.secrets.read(.pendingAccountKey(account)) == nil)
+    }
+
+    /// Start Fresh's answer lost, and the phone's next try finds the new key in the list: the
+    /// older builds' item on this Apple Account moves off the key it replaced, so an older build
+    /// signing in finds the key that serves.
+    @Test func aRecoveredStartFreshMovesOlderBuildsToTheNewKey() async throws {
+        let server = FakeServer()
+        let (oldCloud, newCloud) = (InMemorySecretStore(), InMemorySecretStore())
+        let (_, new) = try await phoneWithoutTheKey(server, oldCloud: oldCloud, newCloud: newCloud)
+        let account = try #require(ID16(uuidString: await new.accountID))
+        let replaced = try #require(await server.headAccountKey(account))
+        let oldKey = try #require(try oldCloud.accountKey(account, signing: replaced))
+        await server.loseAnswer("/v1/account/identity/replace", times: 1)
+        await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
+        let pending = try #require(try new.secrets.read(.pendingAccountKey(account)))
+        // An older build's item on this Apple Account still holds the key Start Fresh replaced.
+        try newCloud.write(.accountKey(account), oldKey.signing.seed)
+        await new.engine.setActive(true)
+        try await eventually("ready with the new key") { await new.probe.account.isReady }
+        #expect(try newCloud.read(.accountKey(account)) == pending, "older builds still find the retired key")
+        #expect(try newCloud.accountKey(account, signing: replaced) == nil, "the retired key stays in iCloud Keychain")
     }
 
     /// Start Fresh's answer lost, and the sign-out cannot keep its list on disk (a full disk):
@@ -464,6 +490,39 @@ struct NewDeviceJoinTests {
         try await eventually("tries with no list") { await server.count(devices) >= reads + 3 }
         #expect(await server.exact("POST /v1/account/identity") == identities, "signed a first list for an account a scan proved has one")
         #expect(await !new.probe.account.isReady)
+    }
+
+    /// After a scan, the first enrollment lands but its answer is lost, and the server then
+    /// shows a list it made up under another account key with this phone's entry in it: the
+    /// phone never takes it for its enrollment, and keeps the key the scan brought.
+    @Test func aMadeUpListWithThisPhonesEntryIsNeverTakenAfterAScan() async throws {
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server, fast: true, enrollRetry: 0.05)
+        let account = try #require(ID16(uuidString: await new.accountID))
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        let enroll = "POST /v1/devices"
+        await server.hold("/v1/devices")
+        await server.loseAnswer("/v1/devices", times: 1)
+        let allowing = Task { try? await old.engine.allowJoin(try await old.engine.inspectJoin(text: text)) }
+        defer { allowing.cancel() }
+        try await eventually("the enrollment sent") { await server.waitingCount("/v1/devices") > 0 }
+        let deviceID = try #require(await new.engine.session?.deviceID.flatMap(ID16.init(uuidString:)))
+        let deviceKey = try #require(try new.secrets.deviceKey()).publicKey
+        let stranger = AccountKey()
+        let madeUp = try SignedDeviceList(
+            signing: DeviceListBuilder.first(account: account, accountKey: stranger.publicKey, device: (deviceID, deviceKey), nowMs: 1),
+            with: stranger
+        )
+        let json = try #require(try JSONSerialization.jsonObject(with: Wire.encode(Wire.SignedList(madeUp))) as? [String: Any])
+        await server.showList(of: "ana", json)
+        let devices = "GET /v1/accounts/\(account.uuidString)/devices"
+        let reads = await server.count(devices)
+        await server.release("/v1/devices")
+        try await eventually("tries on the made-up list") { await server.count(devices) >= reads + 3 }
+        #expect(await server.exact(enroll) >= 1)
+        #expect(await !new.probe.account.isReady, "took a list signed by a key it never held")
+        #expect(try new.secrets.localAccountKey(account)?.provenance == .joined, "dropped the key the scan brought")
     }
 
     /// A returning phone holds a key it made (it signs the list) and starts fresh again; the

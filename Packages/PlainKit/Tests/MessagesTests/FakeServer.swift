@@ -384,6 +384,12 @@ actor FakeServer: MessagesTransport {
         if shown { shownBehind.insert(id) }
     }
     private var shownBehind: Set<ID16> = []
+    /// `GET .../devices` shows `list` (`{dl, sig}`) as the account's: a server making one up.
+    func showList(of name: String, _ list: [String: Any]) {
+        guard let id = accounts[name]?.id else { return }
+        behind[id] = list
+        shownBehind.insert(id)
+    }
     /// `GET .../devices` answers with no list at all: a server hiding an account's list.
     func hideList(of name: String) { if let id = accounts[name]?.id { hiddenLists.insert(id) } }
     private var hiddenLists: Set<ID16> = []

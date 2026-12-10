@@ -122,8 +122,10 @@ extension XCUIApplication {
     /// or removed leaves the hierarchy, so a closed pane's list fails it.
     func showsInWindow(_ element: XCUIElement) -> Bool {
         guard element.exists else { return false }
-        let seen = windowFrame.intersection(element.frame)
-        return !seen.isNull && seen.width >= min(element.frame.width, 44) && seen.height >= min(element.frame.height, 20)
+        let frame = element.frame
+        guard !frame.isEmpty else { return false }
+        let seen = windowFrame.intersection(frame)
+        return !seen.isEmpty && seen.width >= min(frame.width, 44) && seen.height >= min(frame.height, 20)
     }
 
     /// A tap on the middle of `element`, through the window (`point(in:at:)`).

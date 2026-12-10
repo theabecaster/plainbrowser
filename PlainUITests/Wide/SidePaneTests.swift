@@ -218,5 +218,10 @@ final class SidePaneTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         XCTAssertTrue(app.showsInWindow(list), "the pane stays open after the second leading swipe")
         XCTAssertTrue(leading.waitForExistence(timeout: 3) && app.showsInWindow(leading), "the row's leading actions show again")
+        // The check can fail: closed, the pane's list is gone from the window.
+        app.putRowActionsAway(row, in: list, leading: true)
+        app.tapMiddle(of: app.buttons["bar.messages"].firstMatch)
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !app.showsInWindow(list) }, object: nil)
+        XCTAssertEqual(fastWait(for: [closed], timeout: 5), .completed, "closed, the pane's list no longer shows")
     }
 }

@@ -31,6 +31,9 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private let keepAlive: @MainActor () -> (@MainActor () -> Void)
     private let open: @MainActor (_ conversationID: String) -> Void
     private let openRequests: @MainActor () -> Void
+    /// A tap on a mention row (comment mentions, design §3): the app's pending route. Nil opens
+    /// the chat, as any row.
+    private let openCommentMention: (@MainActor (CommentMentionTap) -> Void)?
     private var center: UNUserNotificationCenter { .current() }
     /// The badge and the delivered rows (`NotificationBadge`); a fake in the tests.
     private let badgeCenter: any BadgeCenter
@@ -65,18 +68,19 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         registerForRemote: @escaping @MainActor () -> Void,
         keepAlive: @escaping @MainActor () -> (@MainActor () -> Void) = { {} },
         open: @escaping @MainActor (_ conversationID: String) -> Void,
-        openRequests: @escaping @MainActor () -> Void = {}
+        openRequests: @escaping @MainActor () -> Void = {},
+        openCommentMention: (@MainActor (CommentMentionTap) -> Void)? = nil
     ) -> MessagesNotifications {
         let n = MessagesNotifications(
             service: service, secrets: secrets, environment: environment, outbox: outbox, registerForRemote: registerForRemote,
-            keepAlive: keepAlive, open: open, openRequests: openRequests
+            keepAlive: keepAlive, open: open, openRequests: openRequests, openCommentMention: openCommentMention
         )
         current = n
         // An isolated test run never asks for permission, registers a token, or touches the
         // owner's badge and delivered notifications.
         guard !TestIsolation.isActive else { return n }
         n.center.delegate = n
-        n.center.setNotificationCategories([category, requestCategory])
+        n.center.setNotificationCategories([category, commentMentionCategory, requestCategory])
         n.token = earlyToken
         n.observe()
         n.watchHandoff()
@@ -95,8 +99,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         service: MessagesService, secrets: (any SecretStore)?, environment: MessagesSharedEnvironment?,
         outbox: (any HandoffOutbox)?, registerForRemote: @escaping @MainActor () -> Void,
         keepAlive: @escaping @MainActor () -> (@MainActor () -> Void), open: @escaping @MainActor (String) -> Void,
-        openRequests: @escaping @MainActor () -> Void = {}, badgeCenter: any BadgeCenter = SystemBadgeCenter()
+        openRequests: @escaping @MainActor () -> Void = {}, openCommentMention: (@MainActor (CommentMentionTap) -> Void)? = nil,
+        badgeCenter: any BadgeCenter = SystemBadgeCenter()
     ) {
+        self.openCommentMention = openCommentMention
         self.badgeCenter = badgeCenter
         self.service = service
         self.secrets = secrets
@@ -127,6 +133,16 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             intentIdentifiers: ["INSendMessageIntent"],
             hiddenPreviewsBodyPlaceholder: NotificationChoices.genericBody,
             options: []
+        )
+    }
+
+    /// The `msg.cm` category: a mention card's row (comment mentions, design §3). No actions (a
+    /// Reply under "Mentioned you on …" would read as a public reply); `msg`'s words under hidden
+    /// previews.
+    static var commentMentionCategory: UNNotificationCategory {
+        UNNotificationCategory(
+            identifier: NotificationChoices.commentMentionCategory, actions: [], intentIdentifiers: ["INSendMessageIntent"],
+            hiddenPreviewsBodyPlaceholder: NotificationChoices.genericBody, options: []
         )
     }
 
@@ -430,6 +446,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         let thread: String
         let action: String
         let text: String?
+        /// A mention row's tap, when its `userInfo` names one (comment mentions, design §3).
+        let commentMention: CommentMentionTap?
 
         init(_ response: UNNotificationResponse) {
             let content = response.notification.request.content
@@ -438,6 +456,16 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             thread = content.threadIdentifier
             action = response.actionIdentifier
             text = (response as? UNTextInputNotificationResponse)?.userText
+            commentMention = NotificationComposer.commentMentionTap(category: content.categoryIdentifier, userInfo: content.userInfo)
+        }
+
+        init(category: String, conversation: String?, thread: String, action: String, text: String?, commentMention: CommentMentionTap? = nil) {
+            self.category = category
+            self.conversation = conversation
+            self.thread = thread
+            self.action = action
+            self.text = text
+            self.commentMention = commentMention
         }
     }
 
@@ -450,7 +478,14 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             openRequests()
             return
         }
-        guard response.category == NotificationChoices.category else { return }
+        guard NotificationChoices.isMessageCategory(response.category) else { return }
+        // A mention row with a valid route goes to the app's pending route; anything else (a
+        // row without one, a build without the route) opens the chat.
+        if response.action == UNNotificationDefaultActionIdentifier, let tap = response.commentMention, let openCommentMention {
+            Signposts.signposter.emitEvent(Signposts.messagesNotificationOpen)
+            openCommentMention(tap)
+            return
+        }
         await handle(action: response.action, text: response.text, conversation: response.conversation, thread: response.thread)
     }
 

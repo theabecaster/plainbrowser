@@ -191,7 +191,7 @@ public enum NotificationPresenter {
     /// A delivered message row as a sweep reads it; nil for any other row (a friend request's).
     public static func shown(_ n: UNNotification) -> NotificationRows.Shown? {
         let content = n.request.content
-        guard content.categoryIdentifier == NotificationChoices.category else { return nil }
+        guard NotificationChoices.isMessageCategory(content.categoryIdentifier) else { return nil }
         return NotificationRows.Shown(
             identifier: n.request.identifier,
             conversation: (content.userInfo[NotificationChoices.conversationKey] as? String).flatMap { ID16(uuidString: $0.lowercased()) },
@@ -219,12 +219,18 @@ public enum NotificationPresenter {
         // Lower, never raise: the plan's sound and level are already at most the server's.
         c.sound = plan.sound ? (original.sound ?? .default) : nil
         c.interruptionLevel = plan.passive ? .passive : .active
-        c.categoryIdentifier = NotificationChoices.category
+        // A mention row's own category and route (comment mentions, design §3); under hidden
+        // previews it is an ordinary `msg` row with none of them.
+        var previews = false
+        if plan.commentRoute != nil { previews = await previewsShow() }
+        let route = NotificationComposer.route(for: plan, previewsShown: previews)
+        c.categoryIdentifier = route.category
         if let conversation = plan.conversation {
             c.userInfo[NotificationChoices.conversationKey] = conversation.uuidString
             // What the row was made with: every later sweep judges it against the chat's hiding.
             c.userInfo[NotificationRows.Made.key] = NotificationRows.Made(plan).userInfo
         }
+        for (key, value) in route.userInfo { c.userInfo[key] = value }
         // A rebuilt row says which message it now shows, so a later read or unsend finds it.
         if let seq = plan.shownSeq, var p = c.userInfo["p"] as? [String: Any] {
             p["s"] = seq

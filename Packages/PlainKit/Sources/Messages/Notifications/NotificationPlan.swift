@@ -62,6 +62,34 @@ public enum NotificationChoices {
     /// twice what Plain sends (2,048 px), so any photo from Plain fits and a picture made to
     /// decode huge from a few bytes never reaches the decoder.
     public static let pictureSourceMaxPixels = 4096
+
+    // Comment mentions (docs/research/comment-mentions-design.md §3).
+    /// A mention card's row: its own category, with no inline Reply (under "Mentioned you on …" a
+    /// Reply field reads as a public reply), and `msg`'s words under hidden previews.
+    public static let commentMentionCategory = "msg.cm"
+    /// `userInfo` members only an unredacted mention row carries (local only): `<host>/<comment
+    /// id>`, the card's message id, and the account the row was made for. Never the page:
+    /// Notification Center keeps `userInfo` outside Plain's encrypted store, and the tap reads the
+    /// page from the stored card.
+    public static let commentMentionKey = "plain.cm"
+    public static let messageKey = "plain.m"
+    public static let accountKey = "plain.u"
+
+    /// Every row that shows a message: `msg` and the mention row. Sweeps, unsends and taps treat
+    /// both the same.
+    public static func isMessageCategory(_ category: String) -> Bool {
+        category == self.category || category == commentMentionCategory
+    }
+
+    /// The mention row's body: `Mentioned you on nytimes.com: “<first line>”`, or without a caption
+    /// `Mentioned you on nytimes.com`. Clipped as rows are.
+    public static func commentMentionBody(host: String, caption: String?) -> String {
+        let line = caption.flatMap { $0.split(separator: "\n", omittingEmptySubsequences: true).first }
+            .map { MessageText.sanitized(String($0)).trimmingCharacters(in: .whitespaces) } ?? ""
+        let head = "Mentioned you on \(host)"
+        guard !line.isEmpty else { return NotificationComposer.clipped(head) }
+        return NotificationComposer.clipped(head + ": \u{201C}" + line + "\u{201D}")
+    }
 }
 
 /// What the push says about itself outside `p`: the server's choices, which the extension may
@@ -119,6 +147,13 @@ public struct NotificationPlan: Equatable, Sendable {
     /// before its Hide never shows after (`NotificationProcessor.stillShows`).
     public var messageID: ID16?
     public var madeHidden = false
+    /// A mention card's row (design §3): `<host>/<comment id>`, and the account it was made for.
+    /// Nil for every other row, a redacted or degraded one included.
+    public var commentRoute: String?
+    public var madeFor: ID16?
+
+    /// `msg.cm` for a mention row, `msg` for every other message row.
+    public var category: String { commentRoute == nil ? NotificationChoices.category : NotificationChoices.commentMentionCategory }
 
     public static let generic = NotificationPlan(
         title: NotificationChoices.genericTitle, body: NotificationChoices.genericBody, subtitle: nil, sound: false, passive: true
@@ -199,6 +234,22 @@ public enum NotificationComposer {
         plan.madeHidingMedia = conversation.hidesMedia || marked
         plan.messageID = opened.header.clientID
         plan.madeHidden = marked
+        // A mention card (design §2.1 rules a to c, §3): its own words, category and route, only
+        // when nothing redacts the row (Hide Media says "Link", a hidden message says so).
+        if !conversation.hidesMedia, !marked, case .card(let card, _) = opened.body, let target = CommentMentionRules.target(of: card),
+           CommentMentionRules.isMentionCard(
+               isDM: conversation.kind == .dm, isAccepted: conversation.state == .accepted, isRequest: conversation.state == .request,
+               senderBlocked: contact.blocked
+           ) {
+            plan.body = NotificationChoices.commentMentionBody(host: target.host, caption: card.caption)
+            plan.commentRoute = target.routeKey
+            plan.madeFor = snapshot.accountID
+            // A card for a comment over 24 hours old must not wake anyone (design §2.2 step 4).
+            if CommentMentionRules.isLate(comment: target.comment, nowMs: nowMs) {
+                plan.sound = false
+                plan.passive = true
+            }
+        }
         if isGroup {
             plan.group = NotificationPlan.Group(
                 name: conversation.name, avatar: conversation.avatar,
@@ -234,6 +285,34 @@ public enum NotificationComposer {
         plan.sender = sender
         plan.shownSeq = previous.seq
         return plan
+    }
+
+    /// The row's category and the `userInfo` members of its route (design §3). Only an
+    /// unredacted mention row, with previews shown, carries the route; any other row is `msg`
+    /// with none of them, so it can only open the chat. Never the page.
+    public static func route(for plan: NotificationPlan, previewsShown: Bool) -> (category: String, userInfo: [String: String]) {
+        guard previewsShown, let route = plan.commentRoute, let conversation = plan.conversation, let message = plan.messageID,
+              let account = plan.madeFor
+        else { return (NotificationChoices.category, [:]) }
+        return (NotificationChoices.commentMentionCategory, [
+            NotificationChoices.commentMentionKey: route, NotificationChoices.messageKey: message.uuidString,
+            NotificationChoices.accountKey: account.uuidString, NotificationChoices.conversationKey: conversation.uuidString,
+        ])
+    }
+
+    /// The tap a mention row's `userInfo` names; nil for any other row, or one Plain did not
+    /// write (design §3 step 1).
+    public static func commentMentionTap(category: String, userInfo: [AnyHashable: Any]) -> CommentMentionTap? {
+        guard category == NotificationChoices.commentMentionCategory,
+              let route = userInfo[NotificationChoices.commentMentionKey] as? String, let target = CommentMentionTarget.parse(routeKey: route),
+              let conversation = userInfo[NotificationChoices.conversationKey] as? String, ID16(uuidString: conversation.lowercased()) != nil,
+              let message = userInfo[NotificationChoices.messageKey] as? String, ID16(uuidString: message.lowercased()) != nil,
+              let account = userInfo[NotificationChoices.accountKey] as? String, ID16(uuidString: account.lowercased()) != nil
+        else { return nil }
+        return CommentMentionTap(
+            accountID: account.lowercased(), conversationID: conversation.lowercased(), messageID: message.lowercased(), host: target.host,
+            comment: target.comment
+        )
     }
 
     static func person(_ c: TrustSnapshot.Contact) -> NotificationPlan.Person {

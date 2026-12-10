@@ -4,11 +4,27 @@ import FeatureUI
 import Foundation
 import Messages
 
+/// What the sheet's client asks Messages for comment mentions (docs/research/
+/// comment-mentions-design.md §2.2, §1.4): the post whose answer decides the cards, the Delete
+/// within 2 minutes that takes them back, and Remove My Name. `MessagesService` in the app; the
+/// engine behind it owns each one, so it survives the sheet.
+@MainActor protocol SiteCommentMentionsOwner: AnyObject, Sendable {
+    func postComment(
+        _ draft: CommentMentionDraft, post: @escaping @Sendable () async throws(CommentsError) -> Comment
+    ) async throws(CommentsError) -> Comment
+    func deleteComment(_ id: UUID, host: String, tappedAt: Date) async -> CommentDeleteOutcome
+    func removeMyName(fromComment id: UUID) async throws(CommentsError)
+}
+
+extension MessagesService: SiteCommentMentionsOwner {}
+
 /// The sheet's client over Messages' `SiteCommentsFeed`: the same calls, in the sheet's types and
 /// failures. Reads carry no account (the feed's client reads over its own session); writes use
-/// Messages' signed-in session.
+/// Messages' signed-in session. A post that names friends, a Delete and Remove My Name go through
+/// Messages (`mentions`), which owns their cards.
 nonisolated struct LiveSiteCommentsClient: SiteCommentsClient {
     let feed: SiteCommentsFeed
+    let mentions: any SiteCommentMentionsOwner
 
     func makeID() -> UUID { CommentsClient.makeID() }
 
@@ -39,6 +55,44 @@ nonisolated struct LiveSiteCommentsClient: SiteCommentsClient {
         }
     }
 
+    /// A post that names friends (design §2.2): Messages freezes the recipients first, then sends
+    /// the post with its `mentions`; the server's answer decides each card. The stored comment
+    /// comes back with the mentions the server kept.
+    func post(
+        _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost
+    ) async throws(SiteCommentsPostFailure) -> SiteComment {
+        let draft = CommentMentionDraft(commentID: comment.id, host: host, page: mentioning.page, recipients: mentioning.recipients)
+        let feed = feed
+        let (id, body, sent) = (comment.id, comment.body, mentioning.mentions)
+        do {
+            let posted = try await mentions.postComment(draft) { () async throws(CommentsError) -> Comment in
+                try await feed.post(id: id, host: host, parent: parent, replyTo: replyTo, body: body, mentions: sent).comment
+            }
+            var stored = Self.comment(posted, isOwn: true, isLiked: false)
+            if stored.replyTo == nil, parent != nil { stored.replyTo = comment.replyTo }
+            return stored
+        } catch {
+            throw Self.postFailure(error)
+        }
+    }
+
+    func removeMyName(from comment: UUID) async throws(SiteCommentsActionError) {
+        do {
+            try await mentions.removeMyName(fromComment: comment)
+        } catch {
+            throw Self.actionError(error)
+        }
+    }
+
+    func deleteWithinWindow(_ comment: UUID, host: String, tappedAt: Date) async -> SiteCommentDeleteOutcome {
+        switch await mentions.deleteComment(comment, host: host, tappedAt: tappedAt) {
+        case .outsideWindow: .outsideWindow
+        case .deleted: .deleted
+        case .pending: .pending
+        case .notDeleted(let error): .notDeleted(Self.actionError(error))
+        }
+    }
+
     func setLiked(_ liked: Bool, comment: UUID) async throws(SiteCommentsActionError) -> (isLiked: Bool, count: Int) {
         do {
             return try await feed.setLiked(liked, comment: comment)
@@ -66,7 +120,7 @@ nonisolated struct LiveSiteCommentsClient: SiteCommentsClient {
     func one(_ comment: UUID, host: String) async throws(SiteCommentsReadError) -> (comment: SiteComment, parent: SiteComment?)? {
         do {
             guard let found = try await feed.one(host: host, id: comment) else { return nil }
-            return (Self.comment(found.comment), found.parent.map(Self.comment))
+            return (Self.comment(found.comment), found.parent.map { Self.comment($0) })
         } catch {
             throw Self.readError(error)
         }
@@ -75,16 +129,25 @@ nonisolated struct LiveSiteCommentsClient: SiteCommentsClient {
     // MARK: The sheet's types
 
     static func comment(_ item: SiteCommentItem) -> SiteComment {
-        let comment = item.comment
-        return SiteComment(
-            id: comment.id, authorID: comment.authorID, handle: comment.handle, isOwn: item.isOwn, replyTo: comment.replyToHandle,
-            body: comment.body, created: comment.created, likeCount: comment.likeCount, isLiked: item.isLiked,
-            replyCount: comment.replyCount, state: comment.isDeleted ? .deleted : .visible
+        comment(item.comment, isOwn: item.isOwn, isLiked: item.isLiked)
+    }
+
+    /// The server's comment with what this phone knows of it. Its mentions are the ones the
+    /// server stored (design §1.1): an answer without them (the feature off) has none.
+    static func comment(_ comment: Comment, isOwn: Bool, isLiked: Bool) -> SiteComment {
+        SiteComment(
+            id: comment.id, authorID: comment.authorID, handle: comment.handle, isOwn: isOwn, replyTo: comment.replyToHandle,
+            body: comment.body, created: comment.created, likeCount: comment.likeCount, isLiked: isLiked,
+            replyCount: comment.replyCount, state: comment.isDeleted ? .deleted : .visible,
+            mentions: (comment.mentions ?? []).map {
+                SiteCommentMention(accountID: $0.accountID, handle: $0.handle, start: $0.start, length: $0.length, name: $0.name)
+            }
         )
     }
 
+    /// A page in the sheet's types; `mentionsOn` is the thread's own `"mentions": true`.
     static func page(_ page: SiteCommentsFeedPage) -> SiteCommentsPage {
-        SiteCommentsPage(comments: page.items.map(comment), next: page.next, isReadOnly: page.isReadOnly)
+        SiteCommentsPage(comments: page.items.map { comment($0) }, next: page.next, isReadOnly: page.isReadOnly, mentionsOn: page.mentionsOn)
     }
 
     static func readError(_ error: CommentsError) -> SiteCommentsReadError {

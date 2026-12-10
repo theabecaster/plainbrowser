@@ -166,6 +166,8 @@ struct PassportHomeView: View {
     /// Sign Out's or Delete Account's confirmation, when one is up: one at a time, and never
     /// beside Start Fresh's confirmation or the code alert (`ask(_:)`).
     @State private var confirming: PassportLeaveConfirmation?
+    /// Start Fresh's button is on the screen: its confirmation hangs on it.
+    @State private var startFreshShown = false
     @State private var cardWidth: CGFloat = 354
     /// The last account on the card, for the moment the screen leaves after a sign-out.
     @State private var leavingAccount: MessagesAccount?
@@ -295,6 +297,12 @@ struct PassportHomeView: View {
                     }
                 }
                 .accessibilityIdentifier("passportSignOut")
+                .disabled(leavesDisabled)
+                // Outside `.disabled`, so the question never takes the row's disabled state; on a
+                // wide screen it points at the row that asked (owner, 2026-12-09).
+                .confirmationDialog(home.signOutMessage(device: deviceName), isPresented: confirmationBinding(.signOut), titleVisibility: .visible) {
+                    Button("Sign Out", role: .destructive) { Task { await home.signOut() } }
+                }
             } footer: {
                 // Delete Account (owner, 2026-12-09: "more elegant… a text-only button… the text
                 // can be red"): quiet red words, last on the screen and apart from Sign Out,
@@ -316,6 +324,10 @@ struct PassportHomeView: View {
                     .buttonStyle(QuietDestructiveButtonStyle())
                     .accessibilityLabel(Text("Delete Account"))
                     .accessibilityIdentifier("passportDelete")
+                    .disabled(leavesDisabled)
+                    .confirmationDialog(PassportHomeModel.deleteMessage, isPresented: confirmationBinding(.delete), titleVisibility: .visible) {
+                        Button("Delete Account", role: .destructive) { Task { await home.deleteAccount() } }
+                    }
                     if let line = home.leaveLine {
                         Text(line)
                             .font(.footnote)
@@ -330,36 +342,23 @@ struct PassportHomeView: View {
                 .padding(.bottom, Spacing.l)
             }
             .paperRows()
-            // Start Fresh running holds the fresh sign-in and its code alert: no Delete Account
-            // or Sign Out meanwhile.
-            .disabled(home.leaving != nil || home.isSettingUpAgain)
         }
-        // Every question lives on the screen, never on a row that comes and goes or is disabled
-        // (an alert or dialog takes the enabled state of the view it hangs on): Sign Out's and
-        // Delete Account's confirmations, Start Fresh's (asked from here or from outside, the
-        // Messages list), and the code alert below. Only one is ever up.
-        .confirmationDialog(home.signOutMessage(device: deviceName), isPresented: confirmationBinding(.signOut), titleVisibility: .visible) {
-            Button("Sign Out", role: .destructive) { Task { await home.signOut() } }
-        }
-        .confirmationDialog(PassportHomeModel.deleteMessage, isPresented: confirmationBinding(.delete), titleVisibility: .visible) {
-            Button("Delete Account", role: .destructive) { Task { await home.deleteAccount() } }
-        }
+        // Each confirmation hangs on the control that asked (Sign Out's row, Delete Account's
+        // words, Start Fresh's button), placed outside that control's `.disabled`: a dialog takes
+        // the enabled state of the view it hangs on, and on a wide screen it is a popover that
+        // points at that view (owner, 2026-12-09: on the screen they came up at its top). One
+        // state still asks them: only one is ever up (`ask(_:)`, `canAskStartFresh`). The code
+        // alert stays on the screen: the system centers an alert.
         .task(id: home.wantsStartFresh) {
             guard home.wantsStartFresh else { return }
             // The sheet's own arrival first.
             try? await Task.sleep(for: .seconds(FixedChoices.passportStartFreshAskDelay))
             guard !Task.isCancelled else { return }
-            home.showStartFreshIfWanted(othersAsk: confirming != nil)
+            // Asked from outside (the Messages list): from Start Fresh's button, so only while it
+            // is on the screen; otherwise dropped, as over another question.
+            home.showStartFreshIfWanted(othersAsk: confirming != nil || !startFreshShown)
         }
         .onChange(of: home.setup) { _, setup in if setup != .keyMissing { home.startFreshSettled() } }
-        .confirmationDialog(
-            MessagesWording.startFreshTitle(isPad: isPad), isPresented: Bindable(home).asksStartFresh, titleVisibility: .visible
-        ) {
-            Button(MessagesWording.startFresh, role: .destructive) { Task { await home.setUpAgain() } }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(MessagesWording.startFreshWarning(isPad: isPad))
-        }
         .tint(Style.ink)
         // On the screen, never on a row: the Delete Account row is disabled while it runs, and an
         // alert hung on it came up with its field and buttons dead (owner, 2026-12-09). A row
@@ -426,6 +425,10 @@ struct PassportHomeView: View {
         confirming = confirmation
     }
 
+    /// Start Fresh running holds the fresh sign-in and its code alert: no Delete Account or Sign
+    /// Out meanwhile, nor while one of them runs.
+    private var leavesDisabled: Bool { home.leaving != nil || home.isSettingUpAgain }
+
     private func confirmationBinding(_ confirmation: PassportLeaveConfirmation) -> Binding<Bool> {
         Binding(get: { confirming == confirmation }, set: { if !$0, confirming == confirmation { confirming = nil } })
     }
@@ -448,6 +451,21 @@ struct PassportHomeView: View {
             .passportMainButton()
             .accessibilityIdentifier("passportStartFresh")
             .disabled(home.isSettingUpAgain || home.leaving != nil)
+            // Outside `.disabled`, on the button that asks, as Sign Out's and Delete Account's.
+            .confirmationDialog(
+                MessagesWording.startFreshTitle(isPad: isPad), isPresented: Bindable(home).asksStartFresh, titleVisibility: .visible
+            ) {
+                Button(MessagesWording.startFresh, role: .destructive) { Task { await home.setUpAgain() } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(MessagesWording.startFreshWarning(isPad: isPad))
+            }
+            .onAppear { startFreshShown = true }
+            .onDisappear {
+                startFreshShown = false
+                // Its question goes with it: never a flag left up that no dialog shows.
+                if home.asksStartFresh { home.asksStartFresh = false }
+            }
             .listRowSeparator(.hidden, edges: .all)
         case .tooManyDevices:
             Button { home.keepWaiting() } label: { row(MessagesWording.tryAgain, "arrow.clockwise") }

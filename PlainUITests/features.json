@@ -680,6 +680,7 @@
         "SignedOutPassportTests",
         "PassportDeleteAccountTests",
         "NewPhoneStartFreshTests",
+        "PassportDialogAnchorTests",
         "KeyboardReturnTests",
         "MessageMenuKeyboardTests",
         "MessageHoldTests",

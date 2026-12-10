@@ -528,6 +528,15 @@ import Testing
         #expect(await server.acknowledged.isEmpty)
     }
 
+    /// Waits until `count` acknowledgments are held at the server (a test's gate).
+    private static func held(_ server: NoticesFixtureServer, _ count: Int) async throws -> Bool {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while await server.seenWaitingCount < count, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        return await server.seenWaitingCount >= count
+    }
+
     /// A row that left the screen while its acknowledgment was on the way: the newer revision
     /// the answer brings is not acknowledged in turn (its appeal window never starts unseen).
     @Test func aNewerRevisionOfARowThatLeftIsNotAcknowledged() async throws {
@@ -535,21 +544,50 @@ import Testing
         await server.add(Self.removed(id: "a"))
         await center.becameActive()
         await server.holdSeen(true)
-        center.entryAppeared(try #require(center.notice("a")))
-        // The acknowledgment of revision 1 is on its way: arrived, held unanswered.
-        let deadline = ContinuousClock.now + .seconds(10)
-        while await server.seenWaitingCount == 0, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(5))
+        do {
+            center.entryAppeared(try #require(center.notice("a")))
+            // The acknowledgment of revision 1 is on its way: arrived, held unanswered.
+            #expect(try await Self.held(server, 1), "the first acknowledgment went")
+            await server.operatorChanges("a") { $0.phase = .removed; $0.rule = 6 }
+            center.entryDisappeared("a")
+        } catch {
+            await server.holdSeen(false)
+            await server.releaseSeen()
+            throw error
         }
-        #expect(await server.seenWaitingCount == 1, "the first acknowledgment went")
-        await server.operatorChanges("a") { $0.phase = .removed; $0.rule = 6 }
-        center.entryDisappeared("a")
         await server.holdSeen(false)
         await server.releaseSeen()
         await center.settled()
         #expect(center.line == nil, "nothing on screen is owed")
         let sent = await server.acknowledged
         #expect(sent.map(\.rev) == [1], "only the revision on screen: \(sent)")
+    }
+
+    /// The server moves the entry on in every round, and the row leaves during the last one: it
+    /// is not owed, so no Try Again line comes up.
+    @Test func aRowThatLeftInTheLastRoundIsNotOwed() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(id: "a"))
+        await center.becameActive()
+        await server.holdSeen(true)
+        do {
+            center.entryAppeared(try #require(center.notice("a")))
+            for round in 1...FixedChoices.noticesSeenRounds {
+                #expect(try await Self.held(server, 1), "round \(round) asked")
+                await server.operatorChanges("a") { $0.rule = 6 }
+                if round == FixedChoices.noticesSeenRounds { center.entryDisappeared("a") }
+                await server.releaseSeen()
+            }
+        } catch {
+            await server.holdSeen(false)
+            await server.releaseSeen()
+            throw error
+        }
+        await server.holdSeen(false)
+        await server.releaseSeen()
+        await center.settled()
+        #expect(center.line == nil, "a row that left is not owed")
+        #expect(await server.acknowledged.map(\.rev) == [1, 2, 3])
     }
 
     /// An appeal answered "at the next open": reads while Notices is still in front do not

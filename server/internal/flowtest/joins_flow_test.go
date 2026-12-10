@@ -199,14 +199,30 @@ func TestJoinSwapKeepsTheJustReplacedCode(t *testing.T) {
 	if got.str("join_id") != b64u(a.id) {
 		t.Fatalf("read %v, want the replaced code's answer", got.str("join_id"))
 	}
-	// A third code drops the oldest: at most two per session.
+	// New codes drop the oldest unanswered one (at most two unanswered per session); the
+	// answered one stays for its reader, however many renewals come after it (one whose
+	// answer was lost included).
+	count := func(id []byte) int {
+		return e.count(`SELECT count(*) FROM device_joins WHERE join_id = $1`, id)
+	}
 	e.clock.Advance(time.Second)
 	e.startJoin(tok, 201, "")
-	if n := e.count(`SELECT count(*) FROM device_joins WHERE session_id = (SELECT session_id FROM device_joins WHERE join_id = $1)`, bJoin.id); n != 2 {
-		t.Fatalf("%d joins for the session, want 2", n)
+	if count(bJoin.id) != 1 {
+		t.Fatal("a third code dropped the newer unanswered one")
 	}
-	if n := e.count(`SELECT count(*) FROM device_joins WHERE join_id = $1`, a.id); n != 0 {
-		t.Fatal("the oldest join survived a third")
+	e.clock.Advance(time.Second)
+	e.startJoin(tok, 201, "")
+	if count(bJoin.id) != 0 {
+		t.Fatal("the oldest unanswered code survived")
+	}
+	if count(a.id) != 1 {
+		t.Fatal("renewals took an answered code before it was read or expired")
+	}
+	if n := e.count(`SELECT count(*) FROM device_joins WHERE session_id = (SELECT session_id FROM device_joins WHERE join_id = $1) AND blob IS NULL`, a.id); n != 2 {
+		t.Fatalf("%d unanswered joins for the session, want 2", n)
+	}
+	if got := e.want(e.joinBlob(tok), 200, ""); got.str("join_id") != b64u(a.id) {
+		t.Fatalf("read %v, want the answered code's", got.str("join_id"))
 	}
 }
 

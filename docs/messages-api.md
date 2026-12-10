@@ -268,7 +268,7 @@ review address, counted against the daily send budget, and deletes the row whate
 | Method and path | Caller | Body | Answer |
 |---|---|---|---|
 | `GET /v1/account/joins/status` | any session with a handle | — | 200 `{"can_join": "ready" \| "update" \| "none"}`: `ready` when a device of the account that is not signed out reported `joins`; `update` when such devices exist and none did; `none` otherwise and for review accounts |
-| `POST /v1/account/joins` | unbound session | `{"join_id" (16 bytes), "kind" (1 iPhone, 2 iPad), "commit" (32 bytes)}` | 201 `{"expires_in_s": 600}`. A session keeps 2 live joins; a third deletes the oldest. 403 `join_unavailable` for a review account, `forbidden` for a bound session. Sends `join` `{join_id, kind, expires_in_s}` to the account's streams |
+| `POST /v1/account/joins` | unbound session | `{"join_id" (16 bytes), "kind" (1 iPhone, 2 iPad), "commit" (32 bytes)}` | 201 `{"expires_in_s": 600}`. A session keeps 2 live unanswered joins; a third deletes the oldest unanswered one (an answered join stays until it is read or expires). 403 `join_unavailable` for a review account, `forbidden` for a bound session. Sends `join` `{join_id, kind, expires_in_s}` to the account's streams |
 | `DELETE /v1/account/joins/{join_id}?reason=cancelled\|failed` | the registering session | — | 204. Sends `join_ended` `{join_id, reason}` |
 | `GET /v1/account/joins/live` | bound | — | 200 `{"joins": [{join_id, kind, expires_in_s}]}`: live joins not yet answered |
 | `GET /v1/account/joins/{join_id}` | bound, same account | — | 200 `{kind, commit, at_cap}`; one 404 `not_found` for expired, answered or another account's. `at_cap`: the account has 5 live devices (signed-out and dormant ones do not count: enrollment drops or evicts them) |

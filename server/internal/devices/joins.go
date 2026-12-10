@@ -178,9 +178,12 @@ func (s *Service) HandleJoinStart(w http.ResponseWriter, r *http.Request) error 
 		if err := auth.SessionStillLive(ctx, tx, sess, now); err != nil {
 			return err
 		}
-		// Older joins of this session beyond the one just replaced go.
-		rows, err := tx.Query(ctx, `DELETE FROM device_joins WHERE session_id = $1 AND join_id NOT IN (
-				SELECT join_id FROM device_joins WHERE session_id = $1 AND expires_at > $2
+		// Older joins of this session beyond the one just replaced go, except one already
+		// answered and still valid: its sealed key waits for this session to read it (a
+		// renewal whose answer was lost must not take a delivered answer with it).
+		rows, err := tx.Query(ctx, `DELETE FROM device_joins WHERE session_id = $1
+			AND NOT (blob IS NOT NULL AND expires_at > $2) AND join_id NOT IN (
+				SELECT join_id FROM device_joins WHERE session_id = $1 AND expires_at > $2 AND blob IS NULL
 				ORDER BY created_at DESC LIMIT $3)
 			RETURNING join_id, blob IS NULL AND expires_at > $2`, sess.ID, now, joinsPerSession-1)
 		if err != nil {

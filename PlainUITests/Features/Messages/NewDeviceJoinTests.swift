@@ -265,13 +265,23 @@ final class NewDeviceJoinCaptureTests: XCTestCase {
 
     /// Beside the page (a wide window) launch opens the address field's search: its handle
     /// (bottom pill) or Cancel (top bar) closes it, else Command-period (IPadCaptureTests).
+    /// Closes the address field's search if it opened. The Duo opened reports its buttons
+    /// not hittable in a rotated window, so a button is tapped where it is drawn; a few tries.
     private func closeSearch(_ app: XCUIApplication) {
         let close = app.buttons["search.close"].firstMatch, cancel = app.buttons["search.cancel"].firstMatch
+        let keyboard = app.keyboards.firstMatch
+        func open() -> Bool { keyboard.exists && keyboard.frame.intersects(app.windows.firstMatch.frame) }
         _ = close.waitFor(timeout: 3) || cancel.waitFor(timeout: 1)
-        if close.exists, close.isHittable { close.tap() } else if cancel.exists, cancel.isHittable { cancel.tap() } else if app.keyboards.firstMatch.exists {
-            app.typeKey(".", modifierFlags: .command)
+        if close.exists, close.isHittable { close.tap() }
+        // Only while the keyboard is on screen: a tap anywhere else could land on the list.
+        for _ in 0..<3 where open() {
+            if cancel.exists {
+                cancel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            } else {
+                app.typeKey(".", modifierFlags: .command)
+            }
+            _ = keyboard.waitForNonExistence(timeout: 3)
         }
-        _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 5)
     }
 
     private func pause(_ seconds: TimeInterval) {

@@ -158,6 +158,13 @@ extension MessagesEngine {
                     }
                 } catch {
                     guard joinCurrent(run, epoch) else { return }
+                    // A new code that did not come: the code on screen, while still valid, stays
+                    // and is looked for (an answer to it may be waiting); a new one is asked
+                    // for again after a pause.
+                    if !joins.active.isEmpty, error.isUnknownOutcome {
+                        registerAfterMs = nowMs + UInt64(FixedChoices.messagesJoinPoll * 5 * 1000)
+                        continue
+                    }
                     switch error {
                     case .transport: setJoinCode(.offline)
                     case .http(_, "rate_limited", _, let retry):
@@ -722,11 +729,14 @@ extension MessagesEngine {
             if let synced = (try? config.secrets.accountKey(account, signing: pinned)).flatMap({ $0 }) { return synced }
             if local?.publicKey == pinned { return local }
         }
-        // No pin: this device's own, else the only key iCloud Keychain holds, else the older
-        // builds' single item.
+        // No pin: this device's own, else the only key iCloud Keychain holds, else (it holds
+        // none) the older builds' single item. Several and no pin: no guess, since one may be
+        // retired.
         let synced = (try? config.secrets.accountKeys(account)) ?? []
-        let legacy = (try? config.secrets.read(.accountKey(account))).flatMap { $0 }.flatMap { try? AccountKey(seed: $0) }
-        return local ?? (synced.count == 1 ? synced[0] : legacy)
+        if let local { return local }
+        if synced.count == 1 { return synced[0] }
+        guard synced.isEmpty else { return nil }
+        return (try? config.secrets.read(.accountKey(account))).flatMap { $0 }.flatMap { try? AccountKey(seed: $0) }
     }
 
     /// This device's account key that signs `wanted`: the iCloud Keychain copy or this device's

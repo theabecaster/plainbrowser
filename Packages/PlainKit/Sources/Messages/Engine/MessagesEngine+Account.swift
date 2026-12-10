@@ -1291,6 +1291,9 @@ extension MessagesEngine {
         var forget: [Data] = []
         /// A saved name and photo, sealed: written on top of the account's (protocol §9A).
         var profile: Data?
+        /// The account key they were made under (its public key): every write of them uses that
+        /// key alone, and only while it is still the account's. Nil in older builds' files.
+        var accountKey: Data?
 
         struct SealedRecord: Codable, Sendable, Equatable {
             var id: Data
@@ -1302,8 +1305,9 @@ extension MessagesEngine {
 
     /// The leftovers of this phone's account data, sealed; nil when everything went up.
     func accountDataLeftovers() async -> SignOutLeftovers? {
-        guard let store, let own, let keys = accountDataKeys() else { return nil }
+        guard let store, let own, let keys = accountDataKeys(), let key = ownAccountKey(own.account) else { return nil }
         var left = SignOutLeftovers(account: own.account.uuidString)
+        left.accountKey = key.publicKey.raw
         left.settings = await pendingSettings()
         if !left.settings.isEmpty, let known = await knownSettings() { left.settingsKnown = Self.settingsData(known) }
         let waiting = (try? await store.read { db in
@@ -1353,9 +1357,43 @@ extension MessagesEngine {
     /// try (sent, or refused for good); false when an answer was missing, with what went taken
     /// off `left`.
     func flushLeftovers(_ left: inout SignOutLeftovers, token: String, key held: AccountKey? = nil) async -> Bool {
-        guard let account = ID16(uuidString: left.account), let key = held ?? ownAccountKey(account) else { return true }
-        let keys = AccountData.Keys(key, account: account)
+        guard let account = ID16(uuidString: left.account) else { return true }
         func later(_ error: APIError) -> Bool { error.isUnknownOutcome || error.status == 429 }
+        // The key they were made under, and no other: with the pin gone, a guess among the keys
+        // iCloud Keychain holds could be a retired one.
+        let key: AccountKey
+        if let held {
+            key = held
+        } else if let made = left.accountKey.flatMap(Bytes32.init) {
+            let found: AccountKey?
+            do { found = try accountKeyMatching(made, account: account) } catch { return false } // locked: the next try
+            // Gone from this phone (the account replaced it): nothing can be written under it.
+            guard let found else { return true }
+            key = found
+        } else {
+            guard let own = ownAccountKey(account) else { return true }
+            key = own
+        }
+        let keys = AccountData.Keys(key, account: account)
+        // Settings and the profile are written over the account's: only while this key is still
+        // the account's. Under a key replaced since, they would hide the newer key's record from
+        // every device that holds it; they go instead.
+        if !left.settings.isEmpty || left.profile != nil {
+            do {
+                let answer: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
+                let head = try? answer.list?.parsed()
+                if head.map({ !$0.isSignedByOwnKey || $0.list.accountID != account || $0.list.accountKey != key.publicKey }) ?? true {
+                    left.settings = []
+                    left.settingsKnown = nil
+                    left.profile = nil
+                }
+            } catch {
+                if later(error) { return false }
+                left.settings = []
+                left.settingsKnown = nil
+                left.profile = nil
+            }
+        }
         while !left.forget.isEmpty {
             let chunk = Array(left.forget.prefix(200))
             do {

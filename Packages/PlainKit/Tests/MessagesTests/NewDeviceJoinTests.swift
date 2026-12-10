@@ -202,6 +202,36 @@ struct NewDeviceJoinTests {
         #expect(await old.engine.joins.pending.values.first?.isPad == true)
     }
 
+    /// A phone on the account's current key, whose iCloud Keychain still holds a retired key too
+    /// (in an older build's single item as well), signs out with a settings change unsent: the
+    /// change goes up under the key it was made under, never the retired one.
+    @Test func signOutLeftoversUseTheKeyTheyWereMadeUnder() async throws {
+        let server = FakeServer()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: cloud)
+        try await phone.signUp(name: "ana", handle: "ana")
+        let account = try #require(ID16(uuidString: await phone.accountID))
+        let head = try #require(await server.headAccountKey(account))
+        let current = try #require(try cloud.accountKey(account, signing: head))
+        let retired = AccountKey()
+        try cloud.write(.syncedAccountKey(account, retired.publicKey), retired.signing.seed)
+        try cloud.write(.accountKey(account), retired.signing.seed)
+        #expect(try phone.secrets.localAccountKey(account) == nil)
+        for path in ["/v1/account/settings", "/v1/auth", "/v1/devices"] { await server.fail(path, times: 1000) }
+        try await phone.engine.setReadReceipts(false)
+        await phone.engine.signOut()
+        try await eventually("signed out") { await phone.probe.account == .signedOut }
+        for path in ["/v1/account/settings", "/v1/auth", "/v1/devices"] { await server.fail(path, times: 0) }
+        await phone.engine.retryPendingSignOut()
+        #expect(await phone.engine.pendingSignOutIDs().isEmpty)
+        let blob = try #require(await server.settings["ana"]?.blob)
+        guard case .plaintext(let json) = AccountData.Keys(current, account: account).openSettings(blob) else {
+            Issue.record("the change went up under a retired key")
+            return
+        }
+        #expect(MessagesEngine.settingsJSON(json)["read_receipts"] as? Bool == false)
+    }
+
     /// A read of the list of codes answered slowly: the code's lifetime counts from when the read
     /// went out, so the row never outlives the code.
     @Test func aSlowListOfCodesNeverStretchesACodesLife() async throws {
@@ -695,6 +725,38 @@ struct NewDeviceJoinTests {
         // Due for renewal (30 s before the end of its 600), still valid on the server.
         clock.advance(575)
         try await eventually("the limit") { if case .tooManyCodes = await new.probe.joinCode { true } else { false } }
+        let allowing = Task { try? await old.engine.allowJoin(try await old.engine.inspectJoin(text: text)) }
+        defer { allowing.cancel() }
+        try await eventually("ready by the code on screen") { await new.probe.account.isReady }
+    }
+
+    /// A new code that does not come (the server fails) when the code on screen is due for
+    /// renewal: the code on screen stays and is looked for, so another phone answering it still
+    /// lets this one in.
+    @Test func aFailedRenewalStillLetsTheCodeOnScreenBeAnswered() async throws {
+        let server = FakeServer()
+        let clock = TestClock()
+        let old = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore())
+        try await old.signUp(name: "ana", handle: "ana")
+        await old.engine.reportJoinCapable()
+        let new = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "s", sleep: Self.shortPause, now: { clock.now }, cloud: InMemorySecretStore(),
+            keyWait: 0.1
+        )
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("the ask") { await new.probe.setupStep == .keyMissing }
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        let registered = await server.exact("POST /v1/account/joins")
+        await server.refuse("POST /v1/account/joins", times: 1000, status: 500, code: "internal")
+        // Due for renewal (30 s before the end of its 600), still valid on the server.
+        clock.advance(575)
+        try await eventually("a renewal tried") { await server.exact("POST /v1/account/joins") > registered }
+        if case .code(let shown, _, _) = await new.probe.joinCode {
+            #expect(shown == text)
+        } else {
+            Issue.record("the code on screen went while still valid")
+        }
         let allowing = Task { try? await old.engine.allowJoin(try await old.engine.inspectJoin(text: text)) }
         defer { allowing.cancel() }
         try await eventually("ready by the code on screen") { await new.probe.account.isReady }

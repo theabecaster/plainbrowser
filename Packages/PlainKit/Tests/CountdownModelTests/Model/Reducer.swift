@@ -58,7 +58,8 @@ extension World {
         var landed = false
         if let o = ph.op, case .remAdd = o.kind, o.phase == 1 { landed = true }
         if let o = ph.fastOp, case .remAdd = o.kind, o.phase == 1 { landed = true }
-        return landed && (ph.stopMark || ph.nseMark || ph.signOutOpen || (fold(p, cfg).held && !wants(p, cfg)))
+        return landed && (ph.stopMark || ph.nseMark || ph.signOutOpen || ph.deliveredRow != nil
+                          || (fold(p, cfg).held && !wants(p, cfg)))
     }
 
     /// Work a running process does at once (its own computation takes no time): unstarted queue
@@ -167,6 +168,7 @@ extension World {
         let ph = phones[p]
         guard let row = ph.deliveredRow else { return false }
         if ph.hidden && row == .full { return true }
+        if ph.chatOpened { return true }
         if !wants(p, cfg) || !beforeSettle(p, cfg) { return true }
         return fold(p, cfg).end > ph.deliveredEnd
     }
@@ -866,7 +868,7 @@ extension World {
         } else if serverFold.state != .running || serverFold.end != (ph.verificationEnd ?? serverFold.end) || !serverFold.member || serverFold.deleted {
             phones[p].unknownChangeRings += 1
         }
-        if ph.rings >= 1 { phones[p].badRing = "rang twice" }
+        if ph.rings >= 1, !ph.removalInFlight, !ph.orphaned { phones[p].badRing = "rang twice" }
         // Never past the late grace, on this phone's own clock (§13.3 step 4, G3).
         if let n = now(p), n > fold(p, cfg).end + cfg.grace, !ph.removalInFlight, !ph.orphaned {
             phones[p].badRing = "rang past the late grace"
@@ -1050,8 +1052,9 @@ extension World {
                 if !phones[p].notifAuth {
                     o.failed = true
                 } else if let at {
-                    if phones[p].rings > 0 { phones[p].addedAfterRing = true }
-                    phones[p].request = Request(fire: at, redacted: redacted)
+                    // The words are read right before the call too: a Hide during a stalled pass
+                    // is never undone by an add that captured the words earlier.
+                    phones[p].request = Request(fire: at, redacted: redacted || phones[p].hidden)
                     phones[p].remFire = at
                 } else {
                     o.failed = true
@@ -1122,6 +1125,13 @@ extension World {
                     submitRemoval(p)
                     phones[p].rem = o.sawFire ? .consumed : .none
                     cov.hit("13.3.stopMarkAfterAdd")
+                }
+                // G8: a reminder that rang while the add was out (a delivered row read back) is
+                // never added again.
+                if pending(p), phones[p].deliveredRow != nil {
+                    submitRemoval(p)
+                    phones[p].rem = .consumed
+                    cov.hit("13.3.rangDuringAdd")
                 }
                 // Whatever ended Wants while the call was out (a sign-out, a block, a leave) is
                 // checked after it too, like the marks.

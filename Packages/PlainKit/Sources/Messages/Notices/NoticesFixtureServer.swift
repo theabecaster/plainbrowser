@@ -13,6 +13,10 @@ public actor NoticesFixtureServer: NoticesTransport {
         case offline, server, limited(seconds: Int)
         /// One route's 404 while the others answer (Notices turned off and on between two calls).
         case notFound
+        /// Answers as usual: queued before a failure meant for a later call of the route.
+        case pass
+        /// The server does the work, and the answer never arrives (a dropped connection, a quit).
+        case lost
     }
 
     struct Entry: Sendable {
@@ -115,10 +119,13 @@ public actor NoticesFixtureServer: NoticesTransport {
         }
         calls.append(route)
         if routesOff { return answer(404, ["error": "not_found", "message": "Notices are off"], request) }
+        var lost = false
         if var queue = failures[route], !queue.isEmpty {
             let failure = queue.removeFirst()
             failures[route] = queue
             switch failure {
+            case .pass: break
+            case .lost: lost = true
             case .offline: throw URLError(.notConnectedToInternet)
             case .server: return answer(500, ["error": "internal", "message": "fixture"], request)
             case .notFound: return answer(404, ["error": "not_found", "message": "fixture"], request)
@@ -127,12 +134,15 @@ public actor NoticesFixtureServer: NoticesTransport {
             }
         }
         let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        let answer: (Data, HTTPURLResponse)
         switch route {
-        case "list": return list(request)
-        case "seen": return seen(body, request)
-        case "appeal": return appeal(path, body, request)
-        default: return one(path, request)
+        case "list": answer = list(request)
+        case "seen": answer = seen(body, request)
+        case "appeal": answer = appeal(path, body, request)
+        default: answer = one(path, request)
         }
+        if lost { throw URLError(.networkConnectionLost) }
+        return answer
     }
 
     // MARK: Routes

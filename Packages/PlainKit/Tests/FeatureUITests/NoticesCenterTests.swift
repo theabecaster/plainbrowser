@@ -711,6 +711,53 @@ import Testing
         #expect(center.appeals["r1"] == .failed(.couldNotSend) && center.canSend("r1"))
     }
 
+    // MARK: Review round 11 (Codex)
+
+    /// The claim's first round finds the entry moved on; the round for the newer revision is
+    /// counted by the server, and its answer lost. What is kept is the revision that round spent,
+    /// so the next launch shows it, with no third claim.
+    @Test func aClaimLostAfterTheEntryMovedOnKeepsTheRevisionItSpent() async throws {
+        let (defaults, name) = Self.scratchDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), toast: true)
+        let center = Self.relaunch(server, defaults)
+        await center.becameActive()
+        await server.operatorChanges("r1") { $0.state = .reversed; $0.restored = true }
+        await server.fail("seen", with: .pass)
+        await server.fail("seen", with: .lost)
+        #expect(await center.claimToast() == nil)
+        #expect(defaults.dictionary(forKey: NoticesCenter.pendingKey)?["rev"] as? Int == 2)
+        let next = Self.relaunch(server, defaults)
+        await next.becameActive()
+        let toast = try #require(await next.claimToast())
+        #expect(toast.rev == 2 && toast.kind == .restored)
+        #expect(await server.acknowledged.map(\.rev) == [1, 2], "no third claim")
+    }
+
+    /// Notices showed the entry while its claim was with the server: nothing is kept for a later
+    /// launch, even if the claim's answer is lost.
+    @Test func aClaimToldWhileUnderWayIsNotKeptAcrossAQuit() async {
+        let (defaults, name) = Self.scratchDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), toast: true)
+        let box = CenterBox()
+        box.defaults = defaults
+        let hooked = Hooked(server: server) { path in
+            guard path.hasSuffix("/notices/seen"), let center = box.center else { return }
+            center.told()
+            box.keptAfterTold = box.defaults?.dictionary(forKey: NoticesCenter.pendingKey) != nil
+        }
+        let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now }, defaults: defaults)
+        box.center = center
+        await center.becameActive()
+        await server.fail("seen", with: .lost)
+        #expect(await center.claimToast() == nil)
+        #expect(box.keptAfterTold == false)
+        #expect(defaults.dictionary(forKey: NoticesCenter.pendingKey) == nil)
+    }
+
     // MARK: Wording
 
     /// A release build's entries point at production's support page, never dev's.
@@ -733,6 +780,26 @@ import Testing
 @MainActor
 private final class CenterBox {
     var center: NoticesCenter?
+    var defaults: UserDefaults?
+    var keptAfterTold: Bool?
+}
+
+/// The fixture server, with a hook on the main actor before each request (by path).
+private actor Hooked: NoticesTransport {
+    nonisolated let server: NoticesFixtureServer
+    nonisolated var apiBaseURL: URL { server.apiBaseURL }
+    nonisolated var clientHeader: String { server.clientHeader }
+    private let before: @MainActor @Sendable (String) -> Void
+
+    init(server: NoticesFixtureServer, before: @escaping @MainActor @Sendable (String) -> Void) {
+        self.server = server
+        self.before = before
+    }
+
+    func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        await before(request.url?.path ?? "")
+        return try await server.accountData(for: request)
+    }
 }
 
 /// The fixture server, noting the appeal field's state (and its arrow) as each list read starts.

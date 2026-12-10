@@ -52,6 +52,8 @@ public final class NoticesCenter {
     /// Kept across a quit too (`pendingKey`): the server counted its entry seen when it answered,
     /// so a toast lost with the process would never come again.
     @ObservationIgnored public private(set) var heldToast: Toast?
+    /// The claim under way, as kept across a quit while the server is asked.
+    @ObservationIgnored private var claimed: Toast?
     /// When Notices showed every entry (`toldAllAt`) or the ban notice its own (`toldAt`), on the
     /// `toldTick` count: a claim under way then is not held for a later open.
     @ObservationIgnored private var toldTick = 0
@@ -253,6 +255,7 @@ public final class NoticesCenter {
         notices = []
         next = nil
         unseenTotal = 0
+        claimed = nil
         keep(nil)
         toldAt = [:]
         onTold = nil
@@ -356,14 +359,18 @@ public final class NoticesCenter {
     /// Sends `seen` for these entries at their revisions (50 a call), takes what comes back, and
     /// acknowledges a newer revision in turn (at most `noticesSeenRounds`). An entry the answer
     /// leaves out was retracted: it goes.
+    ///
+    /// `asking` hears each batch just before it goes (a toast's claim keeps the revision it may
+    /// spend).
     @discardableResult
-    public func acknowledge(_ entries: [ModerationNotice]) async -> Bool {
+    public func acknowledge(_ entries: [ModerationNotice], asking: ([ModerationNotice.Key]) -> Void = { _ in }) async -> Bool {
         let generation = self.generation
         var pending = entries.map(\.key)
         for _ in 0..<FixedChoices.noticesSeenRounds where !pending.isEmpty {
             var newer: [ModerationNotice.Key] = []
             for start in stride(from: 0, to: pending.count, by: FixedChoices.noticesSeenBatch) {
                 let batch = Array(pending[start..<min(start + FixedChoices.noticesSeenBatch, pending.count)])
+                asking(batch)
                 let answer: [ModerationNotice]
                 let started = nextTick()
                 do {
@@ -471,18 +478,26 @@ public final class NoticesCenter {
             }
         }
         guard let candidate = await toastCandidate(), generation == self.generation else { return nil }
-        // Kept before the server is asked: an answer lost to a quit or a dropped connection may
-        // still have counted the entry seen. The next open asks whether it did (`stillStands`).
-        if let kind = NoticeRules.toastKind(candidate) {
-            save(Toast(id: candidate.id, kind: kind, host: candidate.host, generation: generation, rev: candidate.rev, claimedAt: claimedAt))
+        // Kept before each round goes to the server, at the revision that round may spend: an
+        // answer lost to a quit or a dropped connection may still have counted it seen. The next
+        // open asks whether it did (`stillStands`). Notices showing the entry meanwhile drops it.
+        var pending: Toast?
+        let agreed = await acknowledge([candidate]) { keys in
+            pending = nil
+            if let key = keys.first(where: { $0.id == candidate.id }), let entry = notice(key.id), entry.rev == key.rev,
+               let kind = NoticeRules.toastKind(entry), !told(id: key.id, since: claimedAt) {
+                pending = Toast(id: entry.id, kind: kind, host: entry.host, generation: generation, rev: entry.rev, claimedAt: claimedAt)
+            }
+            claimed = pending
+            save(pending)
         }
-        let agreed = await acknowledge([candidate])
+        claimed = nil
         guard generation == self.generation else { return nil }
         guard agreed else {
             // No answer: held for the next open, which shows it only if the server did count it
             // seen (a claim it never got is claimed again then, as any unseen entry).
-            if let kind = NoticeRules.toastKind(candidate), notice(candidate.id) != nil {
-                keep(Toast(id: candidate.id, kind: kind, host: candidate.host, generation: generation, rev: candidate.rev, claimedAt: claimedAt))
+            if let pending, notice(pending.id) != nil, !told(pending, since: claimedAt) {
+                keep(pending)
             } else {
                 keep(nil)
             }
@@ -518,8 +533,10 @@ public final class NoticesCenter {
     }
 
     /// Notices (every entry) or the ban notice (its own) showed the toast's entry after `tick`.
-    private func told(_ toast: Toast, since tick: Int) -> Bool {
-        toldAllAt > tick || (toldAt[toast.id] ?? -1) > tick
+    private func told(_ toast: Toast, since tick: Int) -> Bool { told(id: toast.id, since: tick) }
+
+    private func told(id: String, since tick: Int) -> Bool {
+        toldAllAt > tick || (toldAt[id] ?? -1) > tick
     }
 
     /// A held toast still tells the decision as it stands: from the list, or, for an entry past
@@ -561,6 +578,11 @@ public final class NoticesCenter {
             for id in ids { toldAt[id] = toldTick }
         } else {
             toldAllAt = toldTick
+        }
+        // A claim under way, kept across a quit: told now, so a later launch never says it again.
+        if let claim = claimed, ids == nil || ids?.contains(claim.id) == true {
+            claimed = nil
+            save(heldToast)
         }
         guard let held = heldToast else { return }
         if ids == nil || ids?.contains(held.id) == true { keep(nil) }

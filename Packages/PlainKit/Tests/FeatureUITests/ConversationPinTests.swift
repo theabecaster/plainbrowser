@@ -189,7 +189,7 @@ import UIKit
         screen.model.replaceHistory(Array(window.dropFirst()) + [sent], in: conversation)
         try await settle(screen) { $0.controller.rows.first?.id.message != window.first?.id }
         #expect(shows(screen, id), "after the store's window: \(describe(screen))")
-        #expect(abs(screen.distanceFromEnd) < 0.5, describe(screen))
+        #expect(abs(screen.distanceFromEnd) < 0.5, "\(describe(screen))")
     }
 
     // MARK: The composer and the keyboard
@@ -209,7 +209,7 @@ import UIKit
         try await settle(screen, until: lastRowIs(id))
         screen.controller.view.layoutIfNeeded()
         #expect(shows(screen, id), "after Send emptied the field: \(describe(screen))")
-        #expect(abs(screen.distanceFromEnd) < 0.5, describe(screen))
+        #expect(abs(screen.distanceFromEnd) < 0.5, "\(describe(screen))")
     }
 
     /// The keyboard goes down and comes back up: at the end, the newest message stays over the
@@ -220,7 +220,7 @@ import UIKit
         for up in [true, false, true] {
             setKeyboard(screen, up: up)
             #expect(shows(screen, newest), "keyboard \(up ? "up" : "down"): \(describe(screen))")
-            #expect(abs(screen.distanceFromEnd) < 0.5, describe(screen))
+            #expect(abs(screen.distanceFromEnd) < 0.5, "\(describe(screen))")
         }
     }
 
@@ -256,7 +256,7 @@ import UIKit
         let theirs = incoming(2)
         screen.model.replaceHistory(Array(window.dropFirst()) + [theirs], in: conversation)
         try await settle(screen, until: lastRowIs(theirs.id))
-        #expect(shows(screen, theirs.id), describe(screen))
+        #expect(shows(screen, theirs.id), "\(describe(screen))")
     }
 
     // MARK: Arrivals while reading
@@ -284,14 +284,15 @@ import UIKit
         let next = incoming(4)
         screen.model.replaceHistory(Array(screen.model.messages(in: conversation).dropFirst()) + [next], in: conversation)
         try await settle(screen, until: lastRowIs(next.id))
-        #expect(shows(screen, next.id), describe(screen))
+        #expect(shows(screen, next.id), "\(describe(screen))")
     }
 
     /// The newest message grows after it showed (reactions, "Edited"): it stays whole.
     @Test func theNewestGrowingInPlaceStaysWhole() async throws {
         let screen = try await open(history(60))
         var messages = screen.model.messages(in: conversation)
-        var last = try #require(messages.popLast())
+        let popped = messages.popLast()
+        var last = try #require(popped)
         last.reactions = [ChatReaction(emoji: "👍", count: 3, isMine: true), ChatReaction(emoji: "😂", count: 1, isMine: false)]
         last.isEdited = true
         last.text += " Also: bring water, it's going to be hot on the second half."
@@ -299,7 +300,7 @@ import UIKit
         try await settle(screen) { $0.controller.rows.last.map { row in
             if case .bubble(_, let bubble) = row.row { bubble.message.isEdited } else { false }
         } ?? false }
-        #expect(shows(screen, last.id), describe(screen))
+        #expect(shows(screen, last.id), "\(describe(screen))")
     }
 }
 

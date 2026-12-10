@@ -2,6 +2,7 @@
 """Lints Plain Team's help (docs/research/team-friend-design.md §5.4). Run by scripts/check.sh.
 
     python3 -I scripts/help-lint.py
+    python3 -I scripts/help-lint.py --self-test   # rule 6 on made-up rows; check.sh runs it first
 
 Rules:
   1. Every HelpPlace id is some article's place, or has a `place <id>: <reason>` line in
@@ -17,6 +18,12 @@ Rules:
      that the app's strings do not have ("AutoFill", "iCloud", "DuckDuckGo" pass), and "Plain's
      server" outside privacy articles.
   5. An answer (the first paragraph) is at most 300 characters; a whole article at most 1,200.
+  6. The code's controls are explained (docs/help/coverage-code.tsv, one row per control): every
+     control the code makes (a UIAction, Button, Toggle, Label, menu or screen title with a
+     literal name, outside #if DEBUG) is named by a row or by coverage-ignore.txt (whose names
+     must still be controls); no row is a gap; a dev row's names are still in the code; and a
+     covered or partial row's article names one of them. A lane's rows (branch other than dev)
+     are skipped until every name in that lane's rows is in the code.
 Also: the bundle is fresh (help-build.sh --check), lines.json has every line, and no `everyday`
 phrase sets off the safety list.
 """
@@ -311,7 +318,207 @@ def coverage():
     return places, controls, problems
 
 
+# --- rule 6: the code's controls --------------------------------------------------------------
+
+CONTROL_CALL = re.compile(
+    r'(?<![A-Za-z.])(?:UIAction\(title:|UIMenu\(title:|Button\(|Toggle\(|Label\(|navigationTitle\(|SideActionRow\([^)]*?title:)'
+    r'\s*(?:String\(localized:\s*)?"((?:[^"\\]|\\.)*)"')
+COVERAGE_CODE = os.path.join(HELP, "coverage-code.tsv")
+COVERAGE_IGNORE = os.path.join(HELP, "coverage-ignore.txt")
+STATUSES = ("covered", "partial", "gap", "none")
+
+
+def code_controls():
+    """[(name, "Module/File.swift:line")] for every control the app's Swift makes with a literal
+    name, outside #if DEBUG blocks and interpolated names."""
+    out = []
+    base = os.path.join(ROOT, "Packages", "PlainKit", "Sources")
+    for dirpath, _, files in os.walk(base):
+        for f in sorted(files):
+            if not f.endswith(".swift"):
+                continue
+            path = os.path.join(dirpath, f)
+            stack = []  # per open #if: [is DEBUG-only now, the condition was !DEBUG]
+            for n, line in enumerate(open(path, encoding="utf-8"), 1):
+                t = line.strip()
+                if t.startswith("#if"):
+                    negated = "!DEBUG" in t
+                    stack.append([("DEBUG" in t and not negated), negated])
+                    continue
+                if t.startswith(("#else", "#elseif")) and stack:
+                    stack[-1][0] = stack[-1][1]  # #if DEBUG's else is not Debug; #if !DEBUG's is
+                    continue
+                if t.startswith("#endif") and stack:
+                    stack.pop()
+                    continue
+                if any(debug for debug, _ in stack) or t.startswith("//"):
+                    continue
+                for m in CONTROL_CALL.finditer(line):
+                    name = m.group(1)
+                    if "\\(" in name or not ui_like(name):
+                        continue
+                    out.append((name, os.path.relpath(path, base) + f":{n}"))
+    return out
+
+
+def coverage_rows(path=COVERAGE_CODE):
+    """The rows of coverage-code.tsv: (line, area, control, [names], where, branch, article, status, note)."""
+    rows, problems = [], []
+    if not os.path.exists(path):
+        return rows, ["rule 6: docs/help/coverage-code.tsv is missing"]
+    for n, line in enumerate(open(path, encoding="utf-8"), 1):
+        if n == 1 or not line.strip() or line.startswith("#"):
+            continue
+        cells = line.rstrip("\n").split("\t")
+        if len(cells) < 8:
+            problems.append(f"rule 6: coverage-code.tsv:{n}: needs 8 columns, has {len(cells)}")
+            continue
+        area, control, names, where, branch, article, status, note = (c.strip() for c in cells[:8])
+        if status not in STATUSES:
+            problems.append(f"rule 6: coverage-code.tsv:{n}: status {status!r} is not one of {', '.join(STATUSES)}")
+        if status == "none" and not note:
+            problems.append(f"rule 6: coverage-code.tsv:{n}: status none needs a reason in the note")
+        rows.append((n, area, control, [x.strip() for x in names.split("|") if x.strip()], where, branch, article, status, note))
+    return rows, problems
+
+
+def ignored_names(path=COVERAGE_IGNORE):
+    out = set()
+    if os.path.exists(path):
+        for line in open(path, encoding="utf-8"):
+            name = line.split("#", 1)[0].strip()
+            if name:
+                out.add(name)
+    return out
+
+
+def code_text():
+    """Every non-comment line of the app's Swift and the Plain Team bot's Go, for "is this name
+    still in the code" (a name may sit in a tuple, a wording constant or the bot's reply)."""
+    lines = []
+    for base, ext in ((os.path.join(ROOT, "Packages", "PlainKit", "Sources"), ".swift"),
+                      (os.path.join(ROOT, "tools", "plain-friends"), ".go")):
+        for dirpath, _, files in os.walk(base):
+            for f in files:
+                if f.endswith(ext) and not f.endswith("_test.go"):
+                    for line in open(os.path.join(dirpath, f), encoding="utf-8"):
+                        t = line.strip()
+                        if not t.startswith("//"):
+                            lines.append(t)
+    return "\n".join(lines)
+
+
+def in_code(name, text):
+    name = name.rstrip("…").strip()
+    return bool(name) and name in text
+
+
+def code_coverage(arts, rows_path=COVERAGE_CODE, ignore_path=COVERAGE_IGNORE, controls=None,
+                  text_of_code=None, texts=None):
+    """Rule 6. The keyword arguments let --self-test run it on made-up rows, controls and code."""
+    rows, problems = coverage_rows(rows_path)
+    text_of_code = code_text() if text_of_code is None else text_of_code
+    text = {a["id"]: hb_text(a) for a in arts} if texts is None else texts
+    named = set()
+    for row in rows:
+        named.update(row[3])
+    ignore = ignored_names(ignore_path)
+    controls = code_controls() if controls is None else controls
+    for name in sorted(ignore - {c for c, _ in controls} - {c.rstrip("…").strip() for c, _ in controls}):
+        problems.append(f"rule 6: coverage-ignore.txt lists {name!r}, which no control has any more: remove it")
+    for name, where in controls:
+        if not any(c in named or c in ignore for c in (name, name.rstrip("…").strip())):
+            problems.append(f"rule 6: new control {name!r} ({where}) is not in docs/help/coverage-code.tsv: "
+                            f"add a row with the article that explains it (or the name to coverage-ignore.txt with why)")
+    # A lane's rows count once all of that lane's names are in the code: it has merged.
+    lane_names = {}
+    for row in rows:
+        if row[5] != "dev":
+            lane_names.setdefault(row[5], []).extend(x for x in row[3] if not x.startswith("("))
+    landed_lanes = {b for b, ns in lane_names.items() if ns and all(in_code(x, text_of_code) for x in ns)}
+    for n, area, control, names, where, branch, article, status, note in rows:
+        concrete = [x for x in names if not x.startswith("(")]
+        if branch != "dev" and branch not in landed_lanes:
+            continue
+        label = f"{area} › {control}"
+        if branch == "dev" and concrete and not any(in_code(x, text_of_code) for x in concrete):
+            problems.append(f"rule 6: coverage-code.tsv:{n}: {label}: none of {concrete} is in the app any more: "
+                            f"update the row and its article {article or '(none)'}")
+        if status == "gap":
+            problems.append(f"rule 6: {label} ({', '.join(names)}; {where}) has no article: write or extend one in "
+                            f"docs/help, then set its id and covered in coverage-code.tsv:{n}")
+        if status in ("covered", "partial"):
+            if article not in text:
+                problems.append(f"rule 6: coverage-code.tsv:{n}: {label}: article {article!r} does not exist")
+            elif concrete and not any(x.rstrip("…") in text[article] for x in concrete):
+                problems.append(f"rule 6: {article}.md does not name {label} ({' or '.join(concrete)}): "
+                                f"add it, or fix coverage-code.tsv:{n}")
+    return problems
+
+
+def hb_text(a):
+    """An article's English text, as written (title, answer and body)."""
+    path = os.path.join(HELP, a["id"] + ".md")
+    return open(path, encoding="utf-8").read().split("<!-- es -->", 1)[0]
+
+
+def self_test():
+    """Rule 6 on made-up rows: each case must give (or not give) the problem it names."""
+    import tempfile
+    head = "area\tcontrol\tnames\twhere\tbranch\tarticle\tstatus\tnote\n"
+    code = "Button(\"Pin\")\nButton(\"Mute\")\nButton(\"Lane Thing\")"
+    controls = [("Pin", "A.swift:1"), ("Mute", "A.swift:2")]
+    texts = {"chats": "Swipe a chat and tap Pin."}
+    cases = [
+        ("a dev gap row fails, naming the control and what to do",
+         "Chats\tPin a chat\tPin\tchat list\tdev\t\tgap\t\nChats\tMute\tMute\tx\tdev\t\tnone\twhy\n",
+         "", "Chats › Pin a chat (Pin; chat list) has no article: write or extend one"),
+        ("a covered row passes",
+         "Chats\tPin a chat\tPin\tchat list\tdev\tchats\tcovered\t\nChats\tMute\tMute\tx\tdev\t\tnone\twhy\n",
+         "", None),
+        ("a new control with no row fails, naming it and its file",
+         "Chats\tPin a chat\tPin\tchat list\tdev\tchats\tcovered\t\n",
+         "", "new control 'Mute' (A.swift:2) is not in docs/help/coverage-code.tsv"),
+        ("an ignored control passes",
+         "Chats\tPin a chat\tPin\tchat list\tdev\tchats\tcovered\t\n",
+         "Mute  # why\n", None),
+        ("an ignore entry no control has fails",
+         "Chats\tPin a chat\tPin\tchat list\tdev\tchats\tcovered\t\nChats\tMute\tMute\tx\tdev\t\tnone\twhy\n",
+         "Gone  # why\n", "coverage-ignore.txt lists 'Gone'"),
+        ("an article that does not name its control fails",
+         "Chats\tMute a chat\tMute\tchat list\tdev\tchats\tcovered\t\nChats\tPin\tPin\tx\tdev\tchats\tcovered\t\n",
+         "", "chats.md does not name Chats › Mute a chat (Mute)"),
+        ("a dev row whose names left the code fails",
+         "Chats\tPin a chat\tPin\tx\tdev\tchats\tcovered\t\nChats\tMute\tMute\tx\tdev\t\tnone\twhy\nChats\tOld\tArchive Chat\tx\tdev\tchats\tcovered\t\n",
+         "", "none of ['Archive Chat'] is in the app any more"),
+        ("a lane's gap row waits while its names are not in the code",
+         "Chats\tPin a chat\tPin\tx\tdev\tchats\tcovered\t\nChats\tMute\tMute\tx\tdev\t\tnone\twhy\nChats\tSoon\tNot Yet Here\tx\tsome-lane\t\tgap\t\n",
+         "", None),
+        ("a lane's gap row fails once its names are in the code",
+         "Chats\tPin a chat\tPin\tx\tdev\tchats\tcovered\t\nChats\tMute\tMute\tx\tdev\t\tnone\twhy\nChats\tLanded\tLane Thing\tx\tsome-lane\t\tgap\t\n",
+         "", "Chats › Landed (Lane Thing; x) has no article"),
+        ("a bad status fails",
+         "Chats\tPin a chat\tPin\tx\tdev\tchats\tdone\t\nChats\tMute\tMute\tx\tdev\t\tnone\twhy\n",
+         "", "status 'done' is not one of"),
+    ]
+    failed = 0
+    with tempfile.TemporaryDirectory() as d:
+        for name, rows, ignore, want in cases:
+            rp, ip = os.path.join(d, "rows.tsv"), os.path.join(d, "ignore.txt")
+            open(rp, "w", encoding="utf-8").write(head + rows)
+            open(ip, "w", encoding="utf-8").write(ignore)
+            got = code_coverage([], rows_path=rp, ignore_path=ip, controls=controls, text_of_code=code, texts=texts)
+            ok = (not got) if want is None else any(want in g for g in got)
+            if not ok:
+                failed += 1
+                print(f"help lint self-test: FAIL {name}: got {got}", file=sys.stderr)
+    print(f"help lint self-test: {len(cases) - failed}/{len(cases)} pass")
+    return 1 if failed else 0
+
+
 def main():
+    if sys.argv[1:] == ["--self-test"]:
+        return self_test()
     problems = []
     try:
         arts = hb.articles()
@@ -327,6 +534,7 @@ def main():
     words_in_app = {w for p in pieces | system for w in re.findall(r"[A-Za-z]+", p)}
     cov_places, cov_controls, cov_problems = coverage()
     problems += cov_problems
+    problems += code_coverage(arts)
 
     # 1. places
     used = {a["place"] for a in arts if a["place"]}

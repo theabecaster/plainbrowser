@@ -58,7 +58,8 @@
      "save site",
      "star",
      "favorite this page",
-     "add bookmark"
+     "add bookmark",
+     "bookmark a website"
     ],
     "es": [
      "añadir a favoritos",
@@ -1328,7 +1329,7 @@
     "es": "En Messages, toca New Message y luego New Group. Elige 2 o más personas y toca Create. Para la foto del grupo, toca su nombre y luego Add Photo o Change Photo."
    },
    "body": {
-    "en": "In Messages, tap New Message, then New Group. Pick 2 or more people, add a name in Group name (optional) if you like, and tap Create.\n\nA group holds up to 32 people. Tap the group's name for Info. Anyone can change the Group Name and photo. Members lists everyone, with Admin marked; its admin can Add People or Remove them. Leave Group is there too.\n\nTo set the group's photo, tap its name, then Add Photo (or Change Photo) and choose Choose Photo or Take Photo. Remove Photo takes it off again.",
+    "en": "In Messages, tap New Message, then New Group. Pick 2 or more people, add a name in Group name (optional) if you like, and tap Create.\n\nA group holds up to 32 people. Tap the group's name for its info. Anyone can change the Group Name and photo. Members lists everyone, with Admin marked; its admin can Add People or Remove them. Leave Group is there too.\n\nTo set the group's photo, tap its name, then Add Photo (or Change Photo) and choose Choose Photo or Take Photo. Remove Photo takes it off again.",
     "es": "En Messages, toca New Message y luego New Group. Elige 2 o más personas y toca Create. Para la foto del grupo, toca su nombre y luego Add Photo o Change Photo."
    },
    "changed": []
@@ -2002,7 +2003,7 @@
     "es": "Toca Messages en la barra. Continue with Apple o Continue with Email, y elige un username. Con Continue with Email te llega un código de 6 dígitos. Si no llega, mira en spam o pide un código nuevo con el botón bajo el campo."
    },
    "body": {
-    "en": "Tap Messages in the bar. Continue with Apple or Continue with Email, then pick a username: 3 to 20 letters, numbers, periods or underscores.\n\nYour name is optional: type it in the Name (optional) field. Messages are end-to-end encrypted: only the phones in the conversation can read them, except what you send Plain Team, which Plain reads. Browsing never needs an account, and Not Now on the intro's Messages step skips it.\n\nWith Continue with Email, Plain emails you a 6-digit code. Type it in. Not there? Look in your spam folder, tap Open Email App, or ask for a new code with the button under the field.",
+    "en": "Tap Messages in the bar. Continue with Apple or Continue with Email, then pick a username: 3 to 20 letters, numbers, periods or underscores.\n\nYour name is optional: type it in the Name (optional) field. Messages are end-to-end encrypted: only the phones in the conversation can read them, except what you send Plain Team, which Plain reads. Browsing never needs an account, and Not Now on the intro's Messages step skips it.\n\nWith Continue with Email, Plain emails you a 6-digit code. Type it in. Not there? Look in your spam folder, tap Open Email App, or ask for a new code with the button under the field. Typed the wrong address? Tap Change.",
     "es": "Toca Messages en la barra. Continue with Apple o Continue with Email, y elige un username. Con Continue with Email te llega un código de 6 dígitos. Si no llega, mira en spam o pide un código nuevo con el botón bajo el campo."
    },
    "changed": []
@@ -3790,11 +3791,11 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Touch and hold your Home Screen or Lock Screen, add a widget, and pick Plain. The widget is called Search: tap it to search the web or open a favorite.",
+    "en": "Touch and hold your Home Screen or Lock Screen, add a widget, and pick Plain. The widget is called Search: tap it to search the web or open a favorite. The one-line Lock Screen size reads Search Plain.",
     "es": "Mantén pulsada tu pantalla de inicio o la pantalla bloqueada, añade un widget y elige Plain. Se llama Search: tócalo para buscar en la web o abrir un favorito. Hay tamaños pequeño y mediano para inicio, y otros para la pantalla bloqueada."
    },
    "body": {
-    "en": "Touch and hold your Home Screen or Lock Screen, add a widget, and pick Plain. The widget is called Search: tap it to search the web or open a favorite.\n\nIt comes in small and medium sizes for the Home Screen, and in small round, rectangle and one-line sizes for the Lock Screen.\n\nFor one press from Control Center, see the Plain controls.",
+    "en": "Touch and hold your Home Screen or Lock Screen, add a widget, and pick Plain. The widget is called Search: tap it to search the web or open a favorite. The one-line Lock Screen size reads Search Plain.\n\nIt comes in small and medium sizes for the Home Screen, and in small round, rectangle and one-line sizes for the Lock Screen.\n\nFor one press from Control Center, see the Plain controls.",
     "es": "Mantén pulsada tu pantalla de inicio o la pantalla bloqueada, añade un widget y elige Plain. Se llama Search: tócalo para buscar en la web o abrir un favorito. Hay tamaños pequeño y mediano para inicio, y otros para la pantalla bloqueada."
    },
    "changed": []

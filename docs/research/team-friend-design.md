@@ -582,6 +582,20 @@ of a wrong answer).
    "planned", "coming soon". "Plain's server" is allowed only in the privacy articles, in the
    policy's own words.
 5. An answer (the first sentences) under 300 characters; a whole article under 1,200.
+6. Every control the code makes is explained (owner, 2026-12-10: the assistant knows the whole
+   app). `docs/help/coverage-code.tsv` has one row per control or feature: area, control, its
+   exact names (`|` between; `(…)` is a description), where it is, the branch, the article and
+   a status (`covered`, `partial`, `gap`, `none` with a reason). The lint fails when:
+   - a control with a literal name in the code (`UIAction(title:`, `UIMenu(title:`, `Button(`,
+     `Toggle(`, `Label(`, `navigationTitle(`, outside `#if DEBUG`) is in no row and not in
+     `coverage-ignore.txt` (which takes a reason, and fails on a name no control has);
+   - a row is a `gap`;
+   - a row's names are all gone from the code;
+   - a `covered` or `partial` row's article does not name it.
+   A row whose branch is not `dev` belongs to a lane that has not merged. It is skipped until
+   every name in that lane's rows is in the code, then checked like a dev row. Its article waits
+   in `docs/help/pending/<branch>/`. `help-lint.py --self-test` proves these failures on made-up
+   rows; `check.sh --lint` runs it first.
 
 Rule 1 means about 70 articles, not 45: one per catalog place, plus the ones with no place (key
 changes, the default browser, appeals, things Plain does not do, privacy).

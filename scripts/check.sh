@@ -77,8 +77,10 @@ if ! python3 scripts/lib/check_select.py --lint; then
   exit 2
 fi
 # Plain Team's help (docs/research/team-friend-design.md §5.4): the articles, their quoted control
-# names, nothing internal, and the compiled bundle up to date.
-if ! python3 -I scripts/help-lint.py; then
+# names, nothing internal, the compiled bundle up to date, and every control the code makes
+# explained by an article (docs/help/coverage-code.tsv). The self-test proves rule 6 still fails
+# on a gap row before the lint trusts it.
+if ! python3 -I scripts/help-lint.py --self-test || ! python3 -I scripts/help-lint.py; then
   print -u2 "check.sh: fix docs/help first (scripts/help-lint.py; scripts/help-build.sh compiles the bundle)"
   exit 2
 fi

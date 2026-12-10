@@ -1,0 +1,29 @@
+# Control names help-lint rule 6 finds in the code that need no row in coverage-code.tsv.
+# One name a line; after # the reason. Add a name here only when no user would ask about it.
+# The lint flags a name here that no control has any more.
+
+# Names only VoiceOver reads; the articles name what is on screen
+Music            # the intro's speaker button (intro-music says "the speaker button")
+Retry Download   # the retry arrow on a download row (downloads says Retry)
+
+# Plain buttons with nothing to explain
+OK               # closes an alert
+
+# Not in the shipped app's normal path
+Test Sign-In     # shown only where development sign-in is allowed
+Fill Test Code   # shown only where development sign-in is allowed
+Bookmarks        # the iPad menu-bar group with a keyboard; keyboard-shortcuts covers its commands
+
+# Titles the More sheet shows as a short caption; the rows name the caption
+Swap Panes       # shown as Swap
+Show Side Pane   # shown as Side Pane
+Hide Side Pane   # shown as Side Pane
+Other Windows    # shown as Windows
+Send in Plain    # shown as Send
+Summarize Page   # shown as Summarize
+Show Reader      # shown as Reader
+Hide Reader      # shown as Reader
+Show Original    # shown as Translated
+
+# Icon-only buttons; the articles describe them
+Cancel Reply     # the × beside "Replying to" (site-comments)

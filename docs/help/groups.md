@@ -9,7 +9,7 @@ changed: {}
 ---
 In Messages, tap New Message, then New Group. Pick 2 or more people, add a name in Group name (optional) if you like, and tap Create.
 
-A group holds up to 32 people. Tap the group's name for Info. Anyone can change the Group Name and photo. Members lists everyone, with Admin marked; its admin can Add People or Remove them. Leave Group is there too.
+A group holds up to 32 people. Tap the group's name for its info. Anyone can change the Group Name and photo. Members lists everyone, with Admin marked; its admin can Add People or Remove them. Leave Group is there too.
 
 To set the group's photo, tap its name, then Add Photo (or Change Photo) and choose Choose Photo or Take Photo. Remove Photo takes it off again.
 <!-- es -->

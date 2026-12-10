@@ -7,7 +7,7 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-Touch and hold your Home Screen or Lock Screen, add a widget, and pick Plain. The widget is called Search: tap it to search the web or open a favorite.
+Touch and hold your Home Screen or Lock Screen, add a widget, and pick Plain. The widget is called Search: tap it to search the web or open a favorite. The one-line Lock Screen size reads Search Plain.
 
 It comes in small and medium sizes for the Home Screen, and in small round, rectangle and one-line sizes for the Lock Screen.
 

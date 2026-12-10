@@ -15078,7 +15078,11 @@ and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a f
   and shrinks on the way back. No animation of its own, nothing after the finger, the same at
   120 Hz. Page Appearance fades with Reload over the first third instead of leaving, so the host
   keeps its room and its text through the motion (the narrow pill's fits are the resting ones).
-  The widened glass takes taps and is VoiceOver's frame.
+  The widened glass takes taps and is VoiceOver's frame. While the glass widens the host keeps its
+  resting room (a width cap), so no frame measures or draws its text again; at the small pill the
+  cap goes and a long host takes the wide room, one fit, given back as the bar starts to return.
+  When the pill's resting place changes under a collapsed bar (Forward's slot, a new width), the
+  same layout pass places it again.
 - **Kept:** the page's inset still changes once per motion, at rest or as a reveal starts (engine
   rule 4), and the min/max viewport insets keep the layout viewport fixed, so the page never
   resizes while the bar moves (checked per gesture by `BarScrollMotionTests`). Reduce Motion as

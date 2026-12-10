@@ -55,9 +55,10 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     /// Check Code on a key change row: the Passport's scanner, whose match accepts the new key
     /// as verified. Nil: the row offers Accept only.
     public var onCheckCode: ((ChatPerson) -> Void)?
-    /// A mention tapped in a group (group mentions): that person's card, from what this phone
-    /// knows, or the user's own Passport (`isMe`). Account id and username.
-    public var onOpenPerson: ((_ accountID: String, _ handle: String, _ isMe: Bool) -> Void)?
+    /// A mention of someone else tapped in a group (group mentions): their person card, made from
+    /// what this phone knows (`PassportHost.commenterCard`, as a commenter's name opens it).
+    /// Account id and username. Nil, or no card: the group's Info, where they are listed.
+    public var makePersonCard: ((_ accountID: String, _ handle: String) -> PassportFoundModel?)?
 
     private let model: any MessagesUIModel
     private let style: Style
@@ -307,16 +308,43 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     /// A mention tapped. Nothing reaches the server for it (a tap must not say whom the user
     /// looked at; opening a chat with them would, by its read position and its visible signal):
-    /// one's own name opens the Passport, anyone else's the group's Info, already on screen's
-    /// conversation, where they are listed. A shell that has the person card (comment-person's,
-    /// opened from the phone's own lists) takes it through `onOpenPerson`.
+    /// one's own name opens the Passport, anyone else's their person card, shown from this
+    /// phone's own lists (friends, requests, blocks) as a commenter's is. Without a card (no
+    /// Passport, no username) the group's Info, where they are listed.
     func conversation(_ conversation: ConversationViewController, openPerson mention: ChatMention) {
-        if let onOpenPerson { return onOpenPerson(mention.person.uuidString.lowercased(), mention.handle, mention.isMe) }
         if mention.isMe {
             onShowPassport?()
             return
         }
+        if !mention.handle.isEmpty, let card = makePersonCard?(mention.person.uuidString.lowercased(), mention.handle) {
+            return showPersonCard(card)
+        }
         showInfo()
+    }
+
+    /// The person card as a sheet over the conversation: Message opens their chat with the user
+    /// (a friend's), Add sends a request from the card. Report and Block stay in the person's
+    /// chat and the group's Info: a mention is no content of theirs to report.
+    private func showPersonCard(_ card: PassportFoundModel) {
+        guard presentedViewController == nil else { return }
+        let outside = FoundCardOutside(
+            openConversation: { [weak self] id in
+                self?.dismiss(animated: true) {
+                    guard let self, let conversation = UUID(uuidString: id) else { return }
+                    self.open(conversation, animated: true)
+                }
+            },
+            report: nil, block: nil
+        )
+        let hosting = UIHostingController(rootView: FoundCardView(model: card, outside: outside))
+        hosting.view.accessibilityIdentifier = "chat.personCard"
+        hosting.modalPresentationStyle = .pageSheet
+        if let sheet = hosting.sheetPresentationController {
+            // Half the screen, the whole of it by a drag (the card scrolls at the accessibility sizes).
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+        }
+        present(hosting, animated: true)
     }
 
     func conversationDidDeliverSend(_ conversation: ConversationViewController) {

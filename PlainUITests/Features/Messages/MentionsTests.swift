@@ -59,9 +59,15 @@ final class MentionsTests: XCTestCase {
         shot("mention-held")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.55)).tap()
         pause(1)
-        // A tap on the name opens the person with no request: the group's Info, where she is listed.
+        // A tap on the name opens the person with no request: her person card, or the group's
+        // Info (where she is listed) when no Passport is installed.
         point.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["chat.info.name"].firstMatch.waitFor(timeout: 5), "the tap opens the group's Info")
+        let card = app.descendants(matching: .any)["foundCard"].firstMatch
+        let info = app.descendants(matching: .any)["chat.info.name"].firstMatch
+        let opened = NSPredicate { _, _ in card.exists || info.exists }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: opened, object: nil)], timeout: 5), .completed, "the tap opens the person")
+        pause(0.8)
+        shot(card.exists ? "mention-open-card" : "mention-open-info")
     }
 
     /// Backspace right after a name takes the whole name; typing inside one turns it to words.

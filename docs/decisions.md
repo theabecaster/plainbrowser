@@ -14662,10 +14662,11 @@ rounds: docs/research/group-mentions-design.md.
   or dropped while the suggestions show closes them for that `@`, as Escape does.
 - **A tap asks the server nothing** (who the user looked at is theirs; even opening a chat with
   them would say it, by its read position and visible signal): one's own name opens the Passport,
-  anyone else's the group's Info, where they are listed. comment-person had not merged into dev at
-  the merge-up (2026-12-09); when it does, `MessagesViewController.onOpenPerson` (set in
-  `BrowserViewController+Messages.swift`) opens its person card instead, from the phone's own
-  lists, for someone else's name.
+  anyone else's their person card (comment-person's, `PassportHost.commenterCard` through
+  `MessagesViewController.makePersonCard`), shown from the phone's own lists as a commenter's is:
+  Add, Requested, Accept, Message or Unblock as things stand. Message opens their chat. No Report
+  or Block on it (a mention is no content of theirs; both stay in the chat and Info). Without a
+  Passport or a username, the group's Info, where they are listed.
 - **DMs:** the composer offers no one, the engine sends no range and no `ping` for a typed
   `@username`, and a DM's Mentions row from an older sender keeps the server's level (a DM's
   message is to the reader anyway).

@@ -166,9 +166,9 @@ case, after NFC:
   (accent at 16% light, 26% dark), so it is found when scrolling. Own messages never highlight.
 - **Tap:** asks the server nothing. Your own name opens your Passport; anyone else's the group's
   Info, where they are listed (opening a chat with them would tell the server, by its read
-  position and visible signal). The comment-person lane had not merged into dev at the merge-up
-  (2026-12-09): once it does, someone else's opens its person card
-  (`PassportHost.commenterCard`), from the phone's own lists. A sent-words mention (person unknown) opens nothing (plain text). The tap wins over
+  position and visible signal). Since comment-person merged (2026-12-09), someone else's opens
+  their person card (`PassportHost.commenterCard`), from the phone's own lists; the group's Info
+  without a Passport or a username. A sent-words mention (person unknown) opens nothing (plain text). The tap wins over
   the bubble's own tap only on the name's glyphs, as links do today.
 - **VoiceOver:** the message reads its words as shown; each mention adds a custom action
   "Open Ana Martín".

@@ -5,9 +5,10 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// A photo's caption under an opening cover: its words show only once the outline holds them,
-/// never as letters cut by the outline's moving edge (Codex design rounds 1 and 2; the 17 row's
-/// reveal strip at the final code still showed them cut, 2026-12-10). Drawn frames are sampled.
+/// The hidden moves as drawn, frame by frame at a tenth of the speed. A photo's caption under an
+/// opening cover: its words show only once the outline holds them, never as letters cut by the
+/// outline's moving edge (Codex design rounds 1 and 2; the 17 row's reveal strip at the final
+/// code still showed them cut, 2026-12-10). Hide Again: no message is drawn twice.
 @MainActor
 @Suite(.serialized)
 struct HiddenRevealCaptionTests {
@@ -56,6 +57,73 @@ struct HiddenRevealCaptionTests {
         #expect(seenWhileOpening > 0, "the words were seen while the outline opened\nholds:\n\(holds.joined(separator: "\n"))")
         #expect(cut.isEmpty, "words shown cut by the outline:\n\(cut.prefix(6).joined(separator: "\n"))\nholds:\n\(holds.joined(separator: "\n"))")
         print("caption holds:", holds)
+    }
+
+    /// Hide Again at the end of a short pane: every row that moves is drawn once. The Duo inner
+    /// screen's strip showed a message twice on its way (2026-12-10): the history was laid out at
+    /// its old place, where that row was off screen, so its cell left and a second one slid in.
+    @Test(arguments: [CGSize(width: 323, height: 620), CGSize(width: 402, height: 874)])
+    func hideAgainDrawsEachMovingRowOnce(_ size: CGSize) async throws {
+        try #require(UIView.areAnimationsEnabled, "the move runs as it does in the app")
+        let model = MessagesFixtureModel(.hidden)
+        let conversation = MessagesFixtureModel.MediaConversation.ivy
+        let controller = ConversationViewController(conversation: conversation, model: model, host: CaptionHost())
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { withExtendedLifetime(window) {} }
+        controller.view.layoutIfNeeded()
+        let history = controller.collectionView
+        try await until("covers on screen") { cells(controller).contains { $0.message?.isCovered == true } }
+        // The simulator has no passcode to ask with; confirmed, as after Face ID.
+        controller.hiddenVisit.confirm()
+        controller.showAllHidden()
+        try await until("Show All settled") { controller.coverMovesRunning == 0 && !cells(controller).contains { $0.message?.isCovered == true } && !moving(history) }
+        // At the end, as in the strip: Hide Again shortens the history above where it is read.
+        history.contentOffset.y = max(0, history.contentSize.height - history.bounds.height)
+        history.layoutIfNeeded()
+        // A tenth of the speed: many drawn frames of the 0.32 s move.
+        window.layer.speed = 0.1
+        controller.endHiddenVisit("hideAgain")
+
+        var twice: [String] = [], places: Set<Int> = [], started = false
+        let clock = ContinuousClock(), start = clock.now, end = start.advanced(by: .seconds(30))
+        while true {
+            guard clock.now < end else { Issue.record("the move never ended"); break }
+            let running = controller.coverMovesRunning > 0 || moving(history)
+            started = started || running
+            if let shown = history.layer.presentation()?.bounds {
+                var drawn: [UUID: [CGRect]] = [:]
+                for cell in history.subviews.compactMap({ $0 as? ChatMessageCell }) where !cell.isHidden {
+                    guard let id = cell.message?.id, let layer = cell.layer.presentation(), layer.opacity > 0.02,
+                          layer.frame.intersects(shown) else { continue }
+                    drawn[id, default: []].append(layer.frame)
+                    places.insert(Int(layer.frame.minY - shown.minY))
+                }
+                for (id, frames) in drawn where frames.count > 1 {
+                    // Two cells in one place draw as one; apart, the message shows twice.
+                    let tops = frames.map(\.minY)
+                    if (tops.max() ?? 0) - (tops.min() ?? 0) > 1 {
+                        twice.append("at \(clock.now - start): \(id) at \(frames)")
+                    }
+                }
+            }
+            if started, !running { break }
+            // The poll's interval: a few drawn frames at a tenth of the speed.
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(started, "the move was seen running")
+        #expect(places.count > 5, "the rows were sampled moving: \(places.count) drawn places")
+        #expect(twice.isEmpty, "a message drawn twice:\n\(twice.prefix(6).joined(separator: "\n"))")
+    }
+
+    private func cells(_ controller: ConversationViewController) -> [ChatMessageCell] {
+        controller.collectionView.visibleCells.compactMap { $0 as? ChatMessageCell }
+    }
+
+    /// Any row of the history still on its way.
+    private func moving(_ history: UICollectionView) -> Bool {
+        history.subviews.contains { !($0.layer.animationKeys() ?? []).isEmpty } || !(history.layer.animationKeys() ?? []).isEmpty
     }
 
     private func cell(_ id: UUID, _ controller: ConversationViewController) -> ChatMessageCell? {

@@ -28,36 +28,42 @@ final class HiddenMessagesCaptureTests: XCTestCase {
             pause(1.2)
             shot("hidden-cover-menu")
             let showAll = app.buttons["chat.menu.showAll"].firstMatch
-            if showAll.waitFor(timeout: 3) { showAll.tap() }
+            XCTAssertTrue(showAll.waitFor(timeout: 3), "a cover's menu offers Show All")
+            showAll.tap()
             pause(2)
             shot("hidden-shown")
             let again = app.buttons["chat.hideAgain"].firstMatch
-            if again.waitFor(timeout: 3) { again.tap() }
+            XCTAssertTrue(again.waitFor(timeout: 3), "the header says Hide Again")
+            again.tap()
             pause(2)
             shot("hidden-again")
+        } else {
+            XCTFail("the conversation shows covers")
         }
 
         // A shown message's menu: Hide.
         let edited = app.descendants(matching: .any).matching(NSPredicate(
             format: "label CONTAINS %@ AND (identifier == 'chat.bubble.own' OR identifier == 'chat.bubble.theirs')", "See you at 9"
         )).firstMatch
-        if edited.waitFor(timeout: 3) {
-            edited.press(forDuration: 0.8)
-            pause(1.2)
-            shot("hidden-message-menu")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
-            pause(1)
-        }
+        XCTAssertTrue(edited.waitFor(timeout: 3), "a shown message is there")
+        edited.press(forDuration: 0.8)
+        pause(1.2)
+        shot("hidden-message-menu")
+        // Closed by key, not by a point: on the Duo's inner screen XCUITest takes the device as
+        // portrait while the app is landscape, and a point tap landed on the menu's reactions
+        // (duo-inner, 2026-12-10).
+        let reply = app.buttons["Reply"].firstMatch
+        close(reply, in: app, what: "the message menu")
 
         // Info: Hide Media under Mute.
         let title = app.descendants(matching: .any)["chat.title"].firstMatch
-        if title.waitFor(timeout: 3) {
-            title.tap()
-            pause(1.5)
-            shot("hidden-info")
-            app.swipeDown(velocity: .fast)
-            pause(1)
-        }
+        XCTAssertTrue(title.waitFor(timeout: 3), "the header shows the chat's name")
+        title.tap()
+        let hideMedia = app.descendants(matching: .any)["chat.info.hideMedia"].firstMatch
+        XCTAssertTrue(hideMedia.waitFor(timeout: 5), "Info shows Hide Media")
+        pause(1)
+        shot("hidden-info")
+        close(hideMedia, in: app, what: "Info")
 
         // The list: the kind only.
         let back = app.buttons["chat.back"].firstMatch
@@ -152,6 +158,14 @@ final class HiddenMessagesCaptureTests: XCTestCase {
             XCTAssertTrue(cancel.waitForNonExistence(timeout: 10), "the launch's search is closed")
         }
         return app
+    }
+
+    /// Escape, then Command-period, then a swipe down: what `element` belongs to closes.
+    private func close(_ element: XCUIElement, in app: XCUIApplication, what: String) {
+        if element.exists { app.typeKey(XCUIKeyboardKey.escape, modifierFlags: []) }
+        if element.exists, !element.waitForNonExistence(timeout: 2) { app.typeKey(".", modifierFlags: .command) }
+        if element.exists, !element.waitForNonExistence(timeout: 2) { app.swipeDown(velocity: .fast) }
+        XCTAssertTrue(element.waitForNonExistence(timeout: 5), "\(what) closed")
     }
 
     private func covers(_ app: XCUIApplication) -> [XCUIElement] {

@@ -68,7 +68,7 @@ final class PassportDialogAnchorTests: XCTestCase {
         for round in 0..<2 {
             button.tap()
             assertDialog(in: app, title: "Start fresh on this", confirm: "Start Fresh", comesFrom: button,
-                         shot: round == 0 ? "passport-startfresh-confirm" : nil)
+                         shot: round == 0 ? "passport-startfresh-confirm" : nil, alertAtLargeText: true)
         }
         XCTAssertTrue(button.isHittable, "Start Fresh went away after Cancel")
     }
@@ -116,9 +116,21 @@ extension XCTestCase {
     /// a dismissal (Cancel, or a tap outside a popover) closes it and leaves `source` usable.
     @MainActor
     func assertDialog(in app: XCUIApplication, title: String, confirm: String, comesFrom source: XCUIElement, shot name: String? = nil,
-                      answer: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
+                      answer: Bool = false, alertAtLargeText: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
         let titleText = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
         XCTAssertTrue(titleText.waitFor(timeout: 5), "no confirmation \"\(title)…\"", file: file, line: line)
+        // A question too tall to sit beside its control at the accessibility text sizes (Start
+        // Fresh's) is a centered alert there; anywhere else an alert is the bug.
+        let alert = app.alerts.firstMatch
+        if alert.exists, alert.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch.exists {
+            XCTAssertTrue(alertAtLargeText, "an alert, not a question from its control", file: file, line: line)
+            XCTAssertGreaterThanOrEqual(titleText.frame.height, 80, "an alert where the text is small enough for the popover", file: file, line: line)
+            if let name { attachScreens(name) }
+            alert.buttons[answer ? confirm : "Cancel"].firstMatch.tap()
+            XCTAssertTrue(titleText.waitForNonExistence(timeout: 5), "the alert stayed after its answer", file: file, line: line)
+            if !answer { XCTAssertTrue(source.exists && source.isEnabled, "the control did not come back usable", file: file, line: line) }
+            return
+        }
         // The dialog's own answer: the one that can be tapped. Another screen's button with the
         // same words (the Messages list's Start Fresh, under the Passport) is not it.
         let answers = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", confirm, source.identifier))
@@ -180,35 +192,33 @@ extension XCTestCase {
             XCTAssertTrue(titleText.waitForNonExistence(timeout: 5), "the confirmation stayed after its answer", file: file, line: line)
             return
         }
-        // A way out: Cancel, or a tap away from the popover and its control (the popover's own
-        // dismiss region when the system lists it: a point tap misses on the Duo's inner screen,
-        // where XCUITest's coordinates follow the device's portrait orientation).
-        let dismissRegion = app.otherElements["PopoverDismissRegion"].firstMatch
+        // A way out: Cancel, or a tap away from the popover and its control: mid-width (the Duo's
+        // inner screen keeps its system bar along an edge, where a tap reaches no app), at the
+        // first height clear of both.
         if let cancel {
             cancel.tap()
-        } else if dismissRegion.exists {
-            dismissRegion.tap()
         } else {
-            let away = dialog.midY > screen.midY ? CGPoint(x: screen.minX + 24, y: screen.minY + screen.height * 0.3)
-                                                  : CGPoint(x: screen.minX + 24, y: screen.maxY - screen.height * 0.2)
-            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: away.x, dy: away.y)).tap()
+            let heights = stride(from: 0.15, through: 0.9, by: 0.05).map { screen.minY + screen.height * $0 }
+            let y = heights.first { y in
+                let point = CGPoint(x: screen.midX, y: y)
+                return !dialog.insetBy(dx: -16, dy: -16).contains(point) && !anchor.insetBy(dx: -16, dy: -16).contains(point)
+            } ?? screen.minY + screen.height * 0.15
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: screen.midX, dy: y)).tap()
         }
         XCTAssertTrue(titleText.waitForNonExistence(timeout: 5), "the confirmation stayed after its dismissal", file: file, line: line)
         XCTAssertTrue(source.exists && source.isEnabled, "the control did not come back usable", file: file, line: line)
     }
 
-    /// Swipes the Passport's list until `element` can be tapped, from a row (never the card, which
-    /// takes drags). On the Duo's inner screen XCUITest's swipe directions follow the device's
+    /// Swipes the Passport's list until `element` can be tapped (across the screen: a swipe within
+    /// one row barely moves the list at the large text sizes). On the Duo's inner screen XCUITest's swipe directions follow the device's
     /// portrait orientation while the app is landscape, so up may move the list sideways: left
     /// and right are tried after it, and the first that brings `element` in wins.
     @MainActor
     func scrollUntilHittable(_ app: XCUIApplication, _ element: XCUIElement) {
-        let rows = ["passportProfile", "passportAddFriends", "passportSignOut", "passportDelete"]
         let swipes: [(XCUIElement) -> Void] = [{ $0.swipeUp() }, { $0.swipeLeft() }, { $0.swipeRight() }]
-        var tries = swipes.flatMap { Array(repeating: $0, count: 5) }[...]
+        var tries = swipes.flatMap { Array(repeating: $0, count: 6) }[...]
         while !(element.exists && element.isHittable), let swipe = tries.popFirst() {
-            let from = rows.lazy.map { app.descendants(matching: .any)[$0].firstMatch }.first { $0.exists && $0.isHittable }
-            swipe(from ?? app)
+            swipe(app)
         }
         // Settled: a tap on a list still coasting only stops it.
         var last = CGRect.null

@@ -471,8 +471,17 @@ struct PassportHomeView: View {
             .disabled(home.isSettingUpAgain || home.leaving != nil)
             // Outside `.disabled`, on the button that asks, as Sign Out's and Delete Account's.
             .confirmationDialog(
-                MessagesWording.startFreshTitle(isPad: isPad), isPresented: Bindable(home).asksStartFresh, titleVisibility: .visible
+                MessagesWording.startFreshTitle(isPad: isPad), isPresented: startFreshQuestion(asAlert: false), titleVisibility: .visible
             ) {
+                Button(MessagesWording.startFresh, role: .destructive) { Task { await home.setUpAgain() } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(MessagesWording.startFreshWarning(isPad: isPad))
+            }
+            // At the accessibility text sizes the question is taller than the room above or below
+            // the button, and the system laid the popover over it, its arrow at the card: there it
+            // is an alert, centered, its text scrolling.
+            .alert(MessagesWording.startFreshTitle(isPad: isPad), isPresented: startFreshQuestion(asAlert: true)) {
                 Button(MessagesWording.startFresh, role: .destructive) { Task { await home.setUpAgain() } }
                 Button("Cancel", role: .cancel) {}
             } message: {
@@ -501,6 +510,12 @@ struct PassportHomeView: View {
             Button { home.keepWaiting() } label: { row(MessagesWording.tryAgain, "arrow.clockwise") }
                 .accessibilityIdentifier("passportSetupTryAgain")
         }
+    }
+
+    /// Start Fresh's question in one form: the popover from its button, or at the accessibility
+    /// text sizes the alert. One state asks either way (`asksStartFresh`).
+    private func startFreshQuestion(asAlert: Bool) -> Binding<Bool> {
+        Binding(get: { home.asksStartFresh && typeSize.isAccessibilitySize == asAlert }, set: { home.asksStartFresh = $0 })
     }
 
     /// Start Fresh's row, for scrolling to it when it is asked from outside.

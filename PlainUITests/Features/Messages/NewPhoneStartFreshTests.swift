@@ -32,7 +32,7 @@ final class NewPhoneStartFreshTests: XCTestCase {
 
         // Asked from the list, it still comes from the Passport's Start Fresh button (on a wide
         // screen a popover pointing at it), and Cancel leaves the choice where it was.
-        assertDialog(in: app, title: Self.title, confirm: "Start Fresh", comesFrom: app.buttons["passportStartFresh"].firstMatch)
+        assertDialog(in: app, title: Self.title, confirm: "Start Fresh", comesFrom: app.buttons["passportStartFresh"].firstMatch, alertAtLargeText: true)
         XCTAssertTrue(app.buttons["passportStartFresh"].firstMatch.isHittable, "Start Fresh went away after Cancel")
         app.terminate()
     }

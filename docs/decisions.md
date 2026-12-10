@@ -15080,6 +15080,12 @@ the screen.
   button: when the button is off the screen the list scrolls to it and the question waits for it
   to show, then asks only if the choice is still there; a question left up when the button goes
   is cleared, so nothing waits unseen and blocks Sign Out or Delete Account.
+- **Start Fresh at the accessibility text sizes is an alert.** Its question (a title and three
+  sentences) is taller there than the room above or below its button: on iPhone 17 at AX3 the
+  system laid the popover over the button, its arrow at the card below. An alert is centered and
+  scrolls its text; the same state asks (`asksStartFresh`), so one question at a time still
+  holds. Sign Out's and Delete Account's shorter questions fit beside their controls at AX3 and
+  keep the popover.
 - **The same fix elsewhere:** the banned Passport's Sign Out and Delete Account
   (`BannedNoticeView` asks from each button, given `Questions`), History's Clear menu, and
   Downloads' Delete File (on the row). "This is a different account" after a sign-in is an alert:

@@ -159,8 +159,9 @@ public final class MessagesService {
     }
 
     /// Sends `request` with any session's token, bound or not and banned too (the account's own
-    /// Notices, docs/messages-api.md §12b). Throws `.notSignedIn` with no session and `.offline`
-    /// on a transport failure; a 401 ends the session as for Messages' own calls.
+    /// Notices, docs/messages-api.md §12b). Throws `.notSignedIn` with no session, a transport's
+    /// `URLError` as it is (no connection or a timeout: the caller tells them apart), `.offline`
+    /// for any other transport failure; a 401 ends the session as for Messages' own calls.
     public nonisolated func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         try await backend.accountData(for: request)
     }

@@ -194,8 +194,14 @@ struct JoinCodeView: View {
 
     @ViewBuilder private func codeArea(side: CGFloat) -> some View {
         ZStack {
-            RoundedRectangle(cornerRadius: PassportCardMetrics.radius, style: .continuous)
-                .fill(Color(uiColor: BrandArt.paperField))
+            // The light plate a scanner reads the code on: only under a code. A wait or the
+            // spinner sits on the screen itself (in dark mode an empty plate is a blank box).
+            if rendered != nil, !isBringing {
+                RoundedRectangle(cornerRadius: PassportCardMetrics.radius, style: .continuous)
+                    .fill(Color(uiColor: BrandArt.paperField))
+                    .environment(\.colorScheme, .light)
+                    .transition(.opacity)
+            }
             if isBringing {
                 ProgressView()
                     .transition(.opacity)
@@ -214,6 +220,7 @@ struct JoinCodeView: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(JoinWording.codeSpoken)
                     .accessibilityIdentifier("joinCode")
+                    .environment(\.colorScheme, .light)
             } else if isDimmed {
                 // A wait with no code yet: a still mark, never a spinner that suggests work.
                 Image(systemName: service.joinCode == .offline ? Glyph.offline.rawValue : Glyph.waiting.rawValue)
@@ -226,7 +233,6 @@ struct JoinCodeView: View {
             }
         }
         .frame(width: side, height: side)
-        .environment(\.colorScheme, .light)
         .task(id: renderKey(side: side)) {
             guard case .code(let text, let generation, _) = service.joinCode, rendered?.generation != generation || renderedSide != side
             else { return }

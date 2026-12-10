@@ -1,0 +1,134 @@
+import Foundation
+import PlainTestSupport
+import Testing
+
+/// The countdown model's gate: every property holds in every state the explorer reaches, from
+/// each seed, in each scenario, both ways for device check C14 (f). A failure prints the shortest
+/// trace that reached it. See Model/World.swift.
+struct ExplorerTests {
+    /// Scenarios narrow the alphabet so the bounded search goes deep where it matters; the
+    /// random walks use every event.
+    static func scenarios() -> [(String, Config)] {
+        var out: [(String, Config)] = []
+        for lateStart in [true, false] {
+            var answers = Config()
+            answers.tierB = false
+            answers.families = [.tick, .sender, .deliver, .tap, .appStep, .fast, .dispatch, .refuse, .fire, .crash, .launch]
+            answers.senderEvents = [.extend, .cancel]
+            answers.tapValues = [.inn, .cant, .none]
+            answers.individualDelivery = false
+            answers.phoneOneFull = false
+            answers.budget = Budget(taps: 3, senderChanges: 1, crashes: 1, refusals: 1)
+            out.append(("answers", answers))
+
+            var reminders = Config()
+            reminders.tierB = false
+            reminders.families = [.tick, .sender, .deliver, .tap, .appStep, .fast, .nse, .fire, .drop, .crash, .launch, .sample, .hide, .reboot, .unlock]
+            reminders.senderEvents = [.extend, .cancel]
+            reminders.tapValues = [.inn, .cant]
+            reminders.phoneOneFull = false
+            reminders.budget = Budget(taps: 2, senderChanges: 2, crashes: 1, reboots: 1, samples: 1, hides: 1, drops: 1, nse: 2)
+            out.append(("reminders", reminders))
+
+            var cards = Config()
+            cards.lateStartGetsStoredEnd = lateStart
+            cards.families = [.tick, .sender, .deliver, .start, .content, .tap, .appStep, .fast, .swipe, .crash, .launch, .background, .reboot, .unlock, .wallJump, .hide]
+            cards.senderEvents = [.extend, .cancel, .deleted]
+            cards.tapValues = [.inn, .cant]
+            cards.individualDelivery = false
+            cards.phoneOneFull = false
+            cards.budget = Budget(taps: 1, senderChanges: 1, crashes: 1, reboots: 1, wallJumps: 1, hides: 1, swipes: 1)
+            out.append(("cards", cards))
+
+            var people = Config()
+            people.lateStartGetsStoredEnd = lateStart
+            people.families = [.tick, .sender, .deliver, .start, .content, .tap, .appStep, .fast, .signOut, .block, .mute, .dispatch]
+            people.senderEvents = [.cancel]
+            people.tapValues = [.inn, .cant]
+            people.individualDelivery = false
+            people.phoneOneFull = false
+            people.budget = Budget(taps: 2, senderChanges: 1, signOuts: 1, blocks: 1, mutes: 1)
+            out.append(("people", people))
+        }
+        // The two tier A scenarios do not depend on C14 (f): keep one copy of each.
+        var seen = Set<String>()
+        return out.filter { seen.insert("\($0.0)\($0.1.tierB ? "\($0.1.lateStartGetsStoredEnd)" : "")").inserted }
+            .map { ("\($0.0)\($0.1.tierB && !$0.1.lateStartGetsStoredEnd ? " (C14 f fails)" : "")", $0.1) }
+    }
+
+    static let maxDepth = SlowTests.enabled ? 14 : 10
+    static let maxStates = SlowTests.enabled ? 60_000_000 : 4_000_000
+    /// Every seed of every scenario is searched completely at least this deep.
+    static let minDepth = SlowTests.enabled ? 9 : 7
+
+    @Test("bounded exhaustive search: every property holds", arguments: 0..<6)
+    func exhaustive(_ index: Int) {
+        let (name, cfg) = Self.scenarios()[index]
+        for (seedName, seed, prefix) in Explorer.seeds(cfg) {
+            let r = Explorer.deepen("\(name) from \(seedName)", cfg, from: seed, prefix: prefix, maxDepth: Self.maxDepth,
+                                    maxStates: Self.maxStates)
+            print(r)
+            #expect(r.failures.isEmpty, "\(r)")
+            #expect(r.completeDepth >= Self.minDepth, "\(r)")
+        }
+    }
+
+    @Test("random walks over every event family: every property holds", arguments: [true, false])
+    func randomWalks(_ lateStart: Bool) {
+        do {
+            var cfg = Config()
+            cfg.lateStartGetsStoredEnd = lateStart
+            cfg.budget = Budget(taps: 4, senderChanges: 3, crashes: 2, reboots: 1, samples: 3, wallJumps: 2, hides: 2,
+                                signOuts: 1, blocks: 1, mutes: 1, swipes: 2, drops: 1, refusals: 1, nse: 3)
+            for (seedName, seed, prefix) in Explorer.seeds(cfg) {
+                let r = Explorer.walks("random from \(seedName)\(lateStart ? "" : " (C14 f fails)")", cfg, from: seed,
+                                       prefix: prefix, walks: SlowTests.enabled ? 200_000 : 20_000, length: 60,
+                                       seed: 0xC0FFEE &+ UInt64(seedName.count))
+                print(r)
+                #expect(r.failures.isEmpty, "\(r)")
+            }
+        }
+    }
+
+    @Test("every modeled row of §13.3 and §13.4 is reached")
+    func coverage() {
+        var hits = Set<String>()
+        for (_, cfg) in Self.scenarios() {
+            var all = cfg
+            all.families = Set(Family.allCases)
+            all.senderEvents = Set(SenderEvent.allCases)
+            all.tapValues = [.inn, .cant, .none]
+            all.individualDelivery = true
+            all.phoneOneFull = true
+            all.budget = Budget(taps: 4, senderChanges: 3, crashes: 2, reboots: 1, samples: 3, wallJumps: 2, hides: 2,
+                                signOuts: 1, blocks: 1, mutes: 1, swipes: 2, drops: 1, refusals: 1, nse: 3)
+            for (seedName, seed, prefix) in Explorer.seeds(all) {
+                let r = Explorer.walks("coverage", all, from: seed, prefix: prefix, walks: 3_000, length: 60,
+                                       seed: 7 &+ UInt64(seedName.count))
+                hits.formUnion(r.coverage.hits)
+            }
+        }
+        let missing = Rules.branches.filter { !hits.contains($0) }
+        #expect(missing.isEmpty, "never reached: \(missing)")
+    }
+
+    @Test("the plan's tables list exactly the model's rows")
+    func tablesMatchPlan() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let plan = try String(contentsOf: root.appendingPathComponent("docs/research/chat-timer-plan.md"), encoding: .utf8)
+        func rows(from start: String, to end: String) -> [String] {
+            guard let a = plan.range(of: start), let b = plan.range(of: end, range: a.upperBound..<plan.endIndex) else { return [] }
+            return plan[a.upperBound..<b.lowerBound].split(separator: "\n").compactMap { line in
+                let cells = line.split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+                guard cells.count > 2, let first = cells[1].first, first.isNumber else { return nil }
+                return cells[1]
+            }
+        }
+        let reminderRows = rows(from: "### 13.3 This phone's reminder", to: "### 13.4")
+        let cardRows = rows(from: "### 13.4 This phone's Live Activity", to: "### 13.5")
+        #expect(reminderRows == Rules.reminder.map(\.0), "§13.3 rows \(reminderRows)")
+        #expect(Set(cardRows) == Set(Rules.card.map(\.0)), "§13.4 rows \(cardRows)")
+    }
+}

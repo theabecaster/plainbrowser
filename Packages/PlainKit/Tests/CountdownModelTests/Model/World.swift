@@ -1,0 +1,475 @@
+// The countdown model: an executable, pure model of the phone side of §13 of
+// docs/research/chat-timer-plan.md (the answer, the reminder, the Live Activity, the buttons), with
+// just enough of the server (§13.5) to produce its pushes. No UIKit, ActivityKit,
+// UserNotifications, files or network: states, events, one reducer (Reducer.swift), and every
+// outside effect as a recorded intent (G13). The explorer (Explorer.swift) runs the properties
+// (Properties.swift) over every interleaving of events to a bounded depth, and over long random
+// walks. The plan's §13 and §14 follow this model; where they disagree, the model is the source.
+//
+// Time is whole ticks of server time. One countdown, key `c`, sent by account S at server time 0 to
+// a chat with account R, who has two phones. Phone 0 and phone 1 are the same code.
+
+/// An answer value. `none` is a plain reaction or a reaction removal: it clears the answer.
+enum Ans: UInt8, Hashable, Sendable, CustomStringConvertible {
+    case none, inn, late, cant
+    var description: String { ["none", "in", "late", "cant"][Int(rawValue)] }
+    var isInOrLate: Bool { self == .inn || self == .late }
+}
+
+/// The account a phone is signed in as. `other` is a second account on the same phone.
+enum Acct: UInt8, Hashable, Sendable, CustomStringConvertible {
+    case none, r, other
+    var description: String { ["none", "R", "other"][Int(rawValue)] }
+}
+
+/// The bounds of one exploration. Durations are ticks; the plan's values are in comments.
+struct Config: Hashable, Sendable {
+    var duration = 3          // the countdown's duration (60 s to 4 h)
+    var extendBy = 2          // +5 min
+    var maxExtensions = 1     // 3 in the plan; 1 keeps the space small, the rule is the same
+    var settleAfter = 3       // settle = end + 15 min
+    var grace = 2             // messagesCountdownLateReminderGrace, 60 s
+    var minLeadReminder = 1   // Armable: at least 5 s left
+    var minLeadCard = 1       // CardStartable: at least 30 s left
+    var maxTime = 7           // the last tick explored
+    var tierB = true          // the server starts a pushed card (tier B)
+    /// Device check C14 (f): a push-to-start delivered after the channel's stored message
+    /// receives that stored message (its end). Explored both ways.
+    var lateStartGetsStoredEnd = true
+    /// Two phones of account R; phone 1 may be limited to answering (see `phoneOneFull`).
+    var phoneOneFull = true
+    var families: Set<Family> = Set(Family.allCases)
+    var budget = Budget()
+    /// Narrower alphabets for the bounded search (the random walks use everything).
+    var senderEvents: Set<SenderEvent> = Set(SenderEvent.allCases)
+    var tapValues: [Ans] = [.inn, .cant, .none]
+    /// Each stored event may reach a phone on its own, in any order; else only queue reads.
+    var individualDelivery = true
+}
+
+enum SenderEvent: Int, CaseIterable, Hashable, Sendable { case extend, cancel, unsend, replace, deleted }
+
+/// How many times an event family may happen in one trace (keeps the space finite).
+struct Budget: Hashable, Sendable {
+    var taps = 2
+    var senderChanges = 2
+    var crashes = 1
+    var reboots = 1
+    var samples = 2
+    var wallJumps = 1
+    var hides = 1
+    var signOuts = 1
+    var blocks = 1
+    var mutes = 1
+    var swipes = 1
+    var drops = 1
+    var refusals = 1
+    var nse = 2
+
+    func limit(_ f: Family) -> Int {
+        switch f {
+        case .tap: taps
+        case .sender: senderChanges
+        case .crash: crashes
+        case .reboot: reboots
+        case .sample: samples
+        case .wallJump: wallJumps
+        case .hide: hides
+        case .signOut: signOuts
+        case .block: blocks
+        case .mute: mutes
+        case .swipe: swipes
+        case .drop: drops
+        case .refuse: refusals
+        case .nse: nse
+        default: Int.max
+        }
+    }
+}
+
+/// Event families: what a scenario allows, and what a budget counts.
+enum Family: Int, CaseIterable, Hashable, Sendable {
+    case tick, sender, deliver, start, content, tap, appStep, fast, nse, dispatch, refuse, fire,
+         swipe, drop, crash, launch, background, reboot, unlock, sample, wallJump, hide, signOut,
+         block, mute
+}
+
+/// Every event the world can take. Phone events carry the phone's index.
+enum Ev: Hashable, Sendable, CustomStringConvertible {
+    case tick
+    case extend, cancel, unsend, replace, senderDeleted
+    case deliver(Int, Int)          // the phone's queue read stores server event `seq`
+    case queueRead(Int)             // a queue read to the head: stores every server event
+    case deliverStart(Int)          // the push-to-start reaches the phone
+    case deliverContent(Int, Int)   // channel content `index` reaches the phone's pushed card
+    case tap(Int, Ans)              // In, Late, Can't, or a plain reaction (none)
+    case appStep(Int)               // the serial queue runs one step
+    case fastStep(Int)              // a tap's fast path runs one step (needs the effect lock)
+    case fastDeadline(Int)          // the stop's fast path gives up waiting for the lock
+    case nsePush(Int, Int)          // the message push of change `seq` runs the NSE
+    case nseStep(Int)               // the NSE removes, holding the effect lock
+    case nseDeadline(Int)           // the NSE removes at its deadline, without the lock
+    case dispatch(Int, Bool)        // the outbox dispatches its oldest queued action; accepted?
+    case fire(Int)                  // iOS fires the pending reminder
+    case swipe(Int, Int)            // the person (or iOS) removes a card: phone, card id
+    case dropRequest(Int)           // iOS drops the pending request
+    case crash(Int)                 // the app process dies (extensions are separate)
+    case launch(Int)                // the app comes to the foreground (launching if dead)
+    case background(Int)            // the app goes to the background
+    case reboot(Int)
+    case unlock(Int)                // the first unlock after a boot (App Group readable)
+    case sample(Int, Int)           // a server-time sample: the phone's projection error
+    case wallJump(Int, Int)         // the wall clock is set by hand
+    case hide(Int), unhide(Int)
+    case signOut(Int), signIn(Int, Acct)
+    case block(Int), unblock(Int)
+    case mute(Int)
+    /// A trace marker: everything pending ran to the end (`World.completed`).
+    case settled
+
+    var family: Family {
+        switch self {
+        case .settled: .appStep
+        case .tick: .tick
+        case .extend, .cancel, .unsend, .replace, .senderDeleted: .sender
+        case .deliver, .queueRead: .deliver
+        case .deliverStart: .start
+        case .deliverContent: .content
+        case .tap: .tap
+        case .appStep: .appStep
+        case .fastStep, .fastDeadline: .fast
+        case .nsePush, .nseStep, .nseDeadline: .nse
+        case .dispatch(_, let accepted): accepted ? .dispatch : .refuse
+        case .fire: .fire
+        case .swipe: .swipe
+        case .dropRequest: .drop
+        case .crash: .crash
+        case .launch: .launch
+        case .background: .background
+        case .reboot: .reboot
+        case .unlock: .unlock
+        case .sample: .sample
+        case .wallJump: .wallJump
+        case .hide, .unhide: .hide
+        case .signOut, .signIn: .signOut
+        case .block, .unblock: .block
+        case .mute: .mute
+        }
+    }
+
+    /// Only these count against the budget (the follow-up steps of a family do not).
+    var counted: Bool {
+        switch self {
+        case .nseStep, .nseDeadline, .signIn, .unblock, .unhide, .settled: false
+        default: true
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .tick: "tick"
+        case .extend: "sender +5"
+        case .cancel: "sender cancel"
+        case .unsend: "sender unsend"
+        case .replace: "sender replaces"
+        case .senderDeleted: "sender account deleted"
+        case .deliver(let p, let s): "p\(p) stores seq \(s)"
+        case .queueRead(let p): "p\(p) queue read to head"
+        case .deliverStart(let p): "p\(p) push-to-start arrives"
+        case .deliverContent(let p, let i): "p\(p) channel content \(i) arrives"
+        case .tap(let p, let a): "p\(p) taps \(a)"
+        case .appStep(let p): "p\(p) queue step"
+        case .fastStep(let p): "p\(p) fast path step"
+        case .fastDeadline(let p): "p\(p) fast path deadline"
+        case .nsePush(let p, let s): "p\(p) NSE runs for seq \(s)"
+        case .nseStep(let p): "p\(p) NSE removes under lock"
+        case .nseDeadline(let p): "p\(p) NSE deadline removal"
+        case .dispatch(let p, let ok): ok ? "p\(p) outbox dispatch (accepted)" : "p\(p) outbox dispatch (refused)"
+        case .fire(let p): "p\(p) reminder fires"
+        case .swipe(let p, let c): "p\(p) card \(c) removed (swipe/system)"
+        case .dropRequest(let p): "p\(p) iOS drops the request"
+        case .crash(let p): "p\(p) app killed"
+        case .launch(let p): "p\(p) app to foreground"
+        case .background(let p): "p\(p) app to background"
+        case .reboot(let p): "p\(p) reboot"
+        case .unlock(let p): "p\(p) first unlock"
+        case .sample(let p, let k): "p\(p) server-time sample, error \(k)"
+        case .wallJump(let p, let d): "p\(p) wall clock moved \(d)"
+        case .hide(let p): "p\(p) Hide"
+        case .unhide(let p): "p\(p) unhide"
+        case .signOut(let p): "p\(p) sign out"
+        case .signIn(let p, let a): "p\(p) sign in as \(a)"
+        case .block(let p): "p\(p) blocks the sender"
+        case .unblock(let p): "p\(p) unblocks the sender"
+        case .mute(let p): "p\(p) mutes the chat"
+        case .settled: "(everything pending ran)"
+        }
+    }
+}
+
+// MARK: - Server
+
+/// One event of the conversation, as the server stores it: `seq` is its index + 1, `at` its server time.
+struct SEvent: Hashable, Sendable {
+    enum Kind: Hashable, Sendable {
+        case countdown, extend, cancel, unsend, replace
+        case answer(Ans, phone: Int, lc: Int)
+    }
+    var kind: Kind
+    var at: Int
+}
+
+/// The countdown's shared state as one phone (or the server) folds it (§13.1, §13.2).
+enum CState: UInt8, Hashable, Sendable { case running, cancelled, replaced, unsent }
+
+struct Content: Hashable, Sendable {
+    var e: Int
+    var z: Bool
+    var w: Int
+    var end: Bool
+}
+
+/// The server: the conversation's log, the countdown's row (tier B) and its publisher.
+struct Server: Hashable, Sendable {
+    var now = 0
+    var log: [SEvent] = [SEvent(kind: .countdown, at: 0)]
+    /// Published contents in stamp order (§13.5 publisher step 1). Empty without tier B.
+    var contents: [Content] = []
+    var zeroFor: Int?
+    var tornDown = false
+    /// Per phone: the push-to-start is still in flight (never retried, §13.5 step 3).
+    var startInFlight: [Bool] = [false, false]
+    /// Per phone: channel contents not yet delivered (bit i = content i).
+    var contentInFlight: [UInt32] = [0, 0]
+}
+
+/// The fold (§13.1, §13.2): one pure function of the stored events, in `seq` order.
+struct Fold: Hashable, Sendable {
+    var held = false
+    var state = CState.running
+    var end = 0
+    var extensions = 0
+    /// Account R's folded answer and where it came from.
+    var answer = Ans.none
+    var answerSeq: Int?
+    var answerPhone = -1
+    var answerLc = -1
+    var answerAt = 0
+    /// Answer events the fold counted (bit = seq).
+    var counted: UInt64 = 0
+}
+
+func foldEvents(_ log: [SEvent], stored: UInt64, _ cfg: Config) -> Fold {
+    var f = Fold()
+    guard stored & 1 != 0 else { return f }
+    f.held = true
+    f.end = log[0].at + cfg.duration
+    for i in 1..<log.count where stored & (1 << UInt64(i)) != 0 {
+        let e = log[i]
+        switch e.kind {
+        case .countdown: break
+        case .extend:
+            if f.state == .running, e.at < f.end, f.extensions < cfg.maxExtensions {
+                f.end += cfg.extendBy
+                f.extensions += 1
+            }
+        case .cancel:
+            if f.state == .running, e.at < f.end { f.state = .cancelled }
+        case .replace:
+            if f.state == .running, e.at < f.end { f.state = .replaced }
+        case .unsend:
+            f.state = .unsent
+        case .answer(let v, let p, let lc):
+            if f.state == .running, e.at < f.end {
+                f.answer = v
+                f.answerSeq = i
+                f.answerPhone = p
+                f.answerLc = lc
+                f.answerAt = e.at
+                f.counted |= 1 << UInt64(i)
+            }
+        }
+    }
+    return f
+}
+
+// MARK: - Phone
+
+enum AppState: UInt8, Hashable, Sendable { case dead, background, foreground }
+
+/// One answer action in the action log (§13.2). Its outcome is derived (`outcome(_:)`).
+struct Action: Hashable, Sendable {
+    enum Sent: Hashable, Sendable { case queued, sent(Int), refused, dropped, ignored }
+    var lc: Int
+    var value: Ans
+    /// Server-time moment of the tap, when a sample existed.
+    var moment: Int?
+    var sent = Sent.queued
+    /// A plain reaction made while this phone showed the countdown ended: not L while pending.
+    var postEnd = false
+    /// Made from a notification on a countdown this phone did not hold yet.
+    var unread = false
+}
+
+enum Outcome: UInt8, Hashable, Sendable { case pending, landed, refused, late, ignored }
+
+/// One entry of the intake journal (§13.2): taken at intake, drained by the queue in `lc` order.
+struct Entry: Hashable, Sendable {
+    enum Kind: Hashable, Sendable {
+        case tap(Ans, moment: Int?, postEnd: Bool, unread: Bool)
+        case cut
+    }
+    var lc: Int
+    var kind: Kind
+}
+
+/// The reminder's local record (§13.3, G13).
+enum Rem: Hashable, Sendable {
+    case none
+    case arming(fire: Int)
+    case armed
+    case removing(decidedConsumed: Bool)
+    case consumed
+}
+
+/// The pending notification request, as iOS keeps it. `fire` is in true server time.
+struct Request: Hashable, Sendable {
+    var fire: Int
+    var redacted: Bool
+}
+
+enum Words: UInt8, Hashable, Sendable { case generic, full, redacted }
+
+/// What the card's view draws: from the App Group record at the moment of its last applied write.
+struct Drawn: Hashable, Sendable {
+    var rev: Int
+    var words: Words
+    var sel: Ans
+    var buttons: Bool
+    var offset: Int
+    static let generic = Drawn(rev: -1, words: .generic, sel: .none, buttons: false, offset: 0)
+}
+
+/// A live card, as ActivityKit keeps it.
+struct Card: Hashable, Sendable {
+    var id: Int
+    var pushed: Bool
+    var a: Acct
+    var content: Content
+    /// The newest stamp ActivityKit applied (a write with an older stamp is ignored).
+    var stamp: Int
+    var drawn: Drawn
+    /// Ghost: a push-to-start that arrived after the channel had published newer content, with
+    /// C14 (f) failing, so the card never gets that content (stated, §13.5 step 3).
+    var missedContent = false
+}
+
+/// The App Group record a card's view reads (G9): written only by Plain, under the record lock.
+struct Record: Hashable, Sendable {
+    var rev: Int
+    var words: Words
+    var sel: Ans
+    var buttons: Bool
+    var offset: Int
+}
+
+/// An outside call in flight (G13): intent written, then the call, then the result.
+struct Op: Hashable, Sendable {
+    /// A replace: the add that follows the removal, under the same lock.
+    struct Then: Hashable, Sendable {
+        var fire: Int
+        var redacted: Bool
+    }
+    enum Kind: Hashable, Sendable {
+        case remAdd(fire: Int, redacted: Bool)
+        /// `decidedConsumed`: the outcome is consumed whatever the read-back (the late grace).
+        /// `stop`: a local stop's removal. `nse`: an NSE mark's removal. `delivered`: also remove
+        /// the delivered row.
+        case remRemove(decidedConsumed: Bool, stop: Bool, nse: Bool, delivered: Bool, andThen: Then?)
+        case cardEnd(Int, stop: Bool)
+        case cardStart(id: Int, w: Int)
+    }
+    var kind: Kind
+    /// 0: intent written, lock held, call not made. 1: call made, result not recorded.
+    var phase: UInt8 = 0
+    /// The request fired while this op was in flight (its read-back sees the delivered row).
+    var sawFire = false
+}
+
+enum Holder: UInt8, Hashable, Sendable { case queue, fast, nse }
+
+struct Phone: Hashable, Sendable {
+    // Durable store (survives a crash; the App Group parts survive a reboot too).
+    var stored: UInt64 = 0
+    var journal: [Entry] = []
+    var actions: [Action] = []
+    var nextLc = 1
+    var cutLc: Int?
+    var stopLc: Int?
+    var stopMark = false
+    var stopRemoveOpen = false
+    var stopEndOpen: [Int] = []
+    var nseMark = false
+    var rem = Rem.none
+    var remFire = 0
+    var remRedacted = false
+    var verificationEnd: Int?
+    var seen: [Int] = []
+    var seenBoot = 0
+    var goneBoot: Int?
+    var ending: [Int] = []
+    var verified: [Int] = []
+    var startIntent: Int?
+    var record: Record?
+    /// The record's revision counter: never reused, even after the record is deleted.
+    var revCounter = 0
+    var hidden = false
+    var muted = false
+    var blocked = false
+    var account = Acct.r
+    var signOutOpen = false
+    // The clock record (G2), one per phone, shared by every process.
+    var sampled = false
+    var skew = 0
+    var mark = 0
+    var wallOffset = 0
+    var boot = 0
+    var unlocked = true
+    // iOS.
+    var request: Request?
+    var deliveredRow: Words?
+    var cards: [Card] = []
+    var nextCardId = 1
+    // Processes.
+    var app = AppState.foreground
+    var op: Op?
+    /// Cards the first pass after a launch redraws once (§13.4 row 4).
+    var redrawPending: [Int] = []
+    var fastOp: Op?
+    var fastRedraw = false
+    var nseWaiting = false
+    var nseDone: UInt64 = 0
+    var lock: Holder?
+    // Ghost state for the properties (never read by the reducer's decisions).
+    var rings = 0
+    var addedAfterRing = false
+    var badRing: String?
+    var badTap = false
+    var badClock = false
+    var tapRev = -2
+    /// The cards live when the last tap wrote the record: the ones it must redraw at once.
+    var tapCards: [Int] = []
+    /// A stop's or the extension's removal whose process died after its durable intent and before
+    /// its call, with no Plain process running since (the stated residual R1, §13.8).
+    var orphaned = false
+    var orphanRings = 0
+    var everArmed = false
+    var lastNow = 0
+    var lastNowBoot = 0
+}
+
+struct World: Hashable, Sendable {
+    var server = Server()
+    var phones: [Phone] = [Phone(), Phone()]
+    var used: [UInt8] = Array(repeating: 0, count: Family.allCases.count)
+}

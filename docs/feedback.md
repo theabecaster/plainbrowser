@@ -4,6 +4,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Use Another Device and Start Fresh: privacy policy and email (owner, 2026-12-10):** both
+  sentences the lane adds to the privacy policy (docs/privacy.md and
+  server/internal/web/privacy.md) are approved as written: "one short notice when Messages
+  starts fresh on a new device (it has no link)" and "When you let another of your devices into
+  Messages by scanning its code, a sealed copy of your key passes through Plain's server for up
+  to 10 minutes; the server cannot open it." The Start Fresh email is NOT approved: "make it
+  clear to the user what they are supposed to do, with a clear path of action, so they are not
+  wondering what to do"; "securing an account doesn't mean much to anyone". Its wording must not
+  be deployed until he approves a new draft. Built on branch `new-device-journey`, not merged.
 - **Archive after a day by default (owner, 2026-12-09):** "change the default clean up for tabs to one day, I like it better." Built on branch `tab-cleanup-day`, not merged: `FixedChoices.defaultArchiveAfter` is One Day. Owner, asked about testers with One Week saved: "everyone gets one day": a one-time change at first launch turns a saved One Week into One Day and touches no other value. The first pass archives every tab idle for a day at once (up to the archive room of 1,000 tabs, longest idle first; the switcher says "N tabs archived · Show"); they stay in Archived Tabs for 30 days. Decision: "Archive after a day by default, again".
 - **A thread's order differs between the two phones after a request (tester, 2026-12-09):**
   someone wrote first while their request waited; the other side accepted and replied; the

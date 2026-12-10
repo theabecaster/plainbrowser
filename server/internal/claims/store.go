@@ -1019,12 +1019,30 @@ func (s *Service) Sweep(ctx context.Context) error {
 		{`DELETE FROM site_claims WHERE state = 'ended' AND active_at IS NULL AND ended_at < $1`, []any{never}},
 		{`DELETE FROM site_claim_log WHERE claim_id IN (SELECT id FROM site_claims WHERE state = 'ended' AND ended_at < $1)`, []any{held}},
 		{`DELETE FROM site_claims WHERE state = 'ended' AND ended_at < $1`, []any{held}},
-		{`DELETE FROM site_claim_hosts h WHERE NOT EXISTS (SELECT 1 FROM site_claims c WHERE c.host = h.host AND c.state <> 'ended')
-			AND (h.leased_until IS NULL OR h.leased_until <= $1)`, []any{now}},
 	} {
 		if _, err := s.Pool.Exec(ctx, q.sql, q.args...); err != nil {
 			return fmt.Errorf("claims sweep: %w", err)
 		}
+	}
+	// Host rows with no live claim go. The rows are locked first and the
+	// claims checked again in a later statement, so a claim started
+	// meanwhile (which holds its host's row) is always seen.
+	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT host FROM site_claim_hosts h WHERE NOT EXISTS (SELECT 1 FROM site_claims c WHERE c.host = h.host AND c.state <> 'ended')
+			AND (h.leased_until IS NULL OR h.leased_until <= $1) ORDER BY host FOR UPDATE SKIP LOCKED`, now)
+		if err != nil {
+			return err
+		}
+		hosts, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil || len(hosts) == 0 {
+			return err
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM site_claim_hosts h WHERE host = ANY($1)
+			AND NOT EXISTS (SELECT 1 FROM site_claims c WHERE c.host = h.host AND c.state <> 'ended')`, hosts)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("claims sweep: %w", err)
 	}
 	return nil
 }

@@ -685,7 +685,7 @@ func TestLookNow(t *testing.T) {
 	if n := e.count(`SELECT coalesce(sum(n), 0) FROM rate_counters WHERE kind = 'claim_look_host' AND scope = 'ben.com'`); n != 20 {
 		t.Fatalf("L9: %d counted", n)
 	}
-	if n := looks(15, 2*time.Hour); n != 10 {
+	if n := looks(15, time.Hour); n != 10 {
 		t.Fatalf("L8: %d more looks that day, want 10", n)
 	}
 	if n := e.count(`SELECT coalesce(sum(n), 0) FROM rate_counters WHERE kind = 'claim_look' AND scope = $1`, d.id); n != 30 {

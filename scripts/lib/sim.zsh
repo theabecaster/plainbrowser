@@ -142,6 +142,34 @@ sim_create_quiet() {
   print -r -- $udid
 }
 
+# sim_warm_screen_time <udid>: boots the simulator and leaves it booted with Screen Time's agent
+# ready. On a fresh simulator ScreenTimeAgent answers its first clients only after it has loaded
+# the (empty) account state, 30 s to 7 minutes on a hosted runner; WebKit asks it with a
+# synchronous XPC call ("Checking for a restrictions passcode"), and the 3 Swift task threads
+# that waited were the whole cooperative pool of a 3-core runner, so every test froze with them
+# (lane ci-green, 2026-12-10, from the runners' simulator logs). Safari asks it the same way, so
+# its first launch takes that wait here, before any test. Prints how long it took to stderr.
+sim_warm_screen_time() {
+  local udid=$1 start=$EPOCHSECONDS i ready=0
+  xcrun simctl boot $udid 2>/dev/null || true
+  with_timeout 900 xcrun simctl bootstatus $udid -b >/dev/null || { print -u2 "sim: $udid did not boot"; return 1; }
+  xcrun simctl launch $udid com.apple.mobilesafari >/dev/null 2>&1 || true
+  for i in {1..60}; do
+    if xcrun simctl spawn $udid log show --last 20m --style compact \
+        --predicate 'process == "ScreenTimeAgent" AND eventMessage CONTAINS "Reloaded user description"' 2>/dev/null \
+        | grep -q 'Reloaded user description'; then
+      ready=1; break
+    fi
+    sleep 10
+  done
+  xcrun simctl terminate $udid com.apple.mobilesafari >/dev/null 2>&1 || true
+  if (( ready )); then
+    print -u2 "sim: Screen Time ready after $(( EPOCHSECONDS - start )) s"
+  else
+    print -u2 "sim: Screen Time not ready after $(( EPOCHSECONDS - start )) s; going on"
+  fi
+}
+
 # Makes simulator <name> (<device type id> <runtime id>), a clone of its template when it can be,
 # and prints its udid. Never boots it. The name must start with plain-.
 sim_new() {

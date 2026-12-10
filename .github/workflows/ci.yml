@@ -267,6 +267,11 @@ jobs:
           [[ $SLOW == true ]] && args+=(--slow)
           export PLAIN_SIM_PREFIX=plain-ci
           export PLAIN_BUILD_SETTINGS="COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH=$PLAIN_CAS"
+          # Made, quieted and warmed here (Screen Time's first answer, sim.zsh); test.sh takes it
+          # by its name.
+          source scripts/lib/sim.zsh
+          udid=$(sim_new plain-ci-17 com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2)
+          sim_warm_screen_time $udid
           rc=0
           scripts/test.sh $args || rc=$?
           scripts/lib/ci-report.zsh "PlainKit on iOS"
@@ -350,9 +355,10 @@ jobs:
             17   "com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2"
             ipad "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB com.apple.CoreSimulator.SimRuntime.iOS-27-2"
           )
-          # Made (and quieted) here, so the enumeration can use it; scripts/test.sh takes it by
-          # its name.
+          # Made, quieted and warmed here (Screen Time's first answer, sim.zsh), so the
+          # enumeration can use it; scripts/test.sh takes it by its name.
           udid=$(sim_new $PLAIN_SIM_PREFIX-$DEVICE ${=TYPES[$DEVICE]})
+          sim_warm_screen_time $udid
           enumerate() {
             xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan $PLAN -destination "id=$udid" \
               -derivedDataPath build/sim test-without-building -enumerate-tests -test-enumeration-style flat \

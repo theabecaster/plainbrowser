@@ -35,6 +35,9 @@ final class LaunchUIState {
     var cover: LaunchCoverView?
     /// When the picture went up: it stays at most `FixedChoices.launchPictureMaxHold` from here.
     var coverShownAt = ContinuousClock.now
+    /// When the picture itself went into the cover: whether it came within the usual hold
+    /// (`reportLaunchPicture`) counts from here, not from when the report is made.
+    var pictureShownAt: ContinuousClock.Instant?
     /// A fresh search after time away is open over a page (state rules, "Launch and return"): a
     /// submitted search opens a new tab. Only this field does; the pill's loads in its tab.
     var isFreshSearch = false
@@ -181,6 +184,7 @@ extension BrowserViewController {
         if let image = picture.take(waitingUpTo: FixedChoices.launchPictureWait) {
             // Reported once the first frame is committed (`reportLaunchPictureAtFirstFrame`).
             cover.image = image
+            launchUI.pictureShownAt = .now
             return
         }
         Task { [weak self, weak cover] in
@@ -188,6 +192,7 @@ extension BrowserViewController {
             guard let self, let cover, cover === self.launchUI.cover, let image else { return }
             cover.alpha = 0
             cover.image = image
+            self.launchUI.pictureShownAt = .now
             Motion.animate(Motion.quick) { cover.alpha = 1 }
             self.reportLaunchPicture("late", on: cover)
         }
@@ -207,7 +212,8 @@ extension BrowserViewController {
         let above = (cover.superview?.subviews ?? []).drop { $0 !== cover }.dropFirst()
         guard cover.image != nil, cover.window != nil, !cover.isHidden,
               above.allSatisfy({ $0.isHidden || $0.alpha == 0 }) else { return }
-        let isInTime = ContinuousClock.now - launchUI.coverShownAt <= FixedChoices.launchPictureMaxHold
+        let shownAt = launchUI.pictureShownAt ?? .now
+        let isInTime = shownAt - launchUI.coverShownAt <= FixedChoices.launchPictureMaxHold
         onLaunchPictureShown?(isInTime ? how : "expired")
     }
 

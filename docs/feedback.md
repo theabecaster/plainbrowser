@@ -4,6 +4,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **The sign-in stutters while dragged with the keyboard up (owner, 2026-12-09, TestFlight, just
+  signed out of Messages):** "when I scroll the sign-in view when I just logged out, I see a log in
+  view that stutters a bunch as I drag the dialog up and down with the keyboard out; this seems
+  like a huge bug, needs to be addressed." Fixed on branch `signin-sheet-stutter`, for the next
+  TestFlight once merged: the sheet took the keyboard's room from `keyboardLayoutGuide`, which
+  moves every frame of a drag, so the whole sign-in page laid out again each frame. The room is
+  now set when the keyboard moves only; the dragged sheet moves as one picture. The same fix
+  covers the signed-in Passport (Edit Profile, Add Friends' search) and the report sheet.
+  docs/decisions.md, "The keyboard sheet holds still while it is dragged".
+
 - **Tap a person in Site Comments (owner, 2026-12-09, testing as App Review):** "I should be able
   to tap on a person in Site Comments and it opens Messages or Passport appropriately to request
   them as a friend." Built on branch `comment-person`, for the next TestFlight once merged. The

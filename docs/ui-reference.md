@@ -117,7 +117,9 @@ Every text field lays out on every screen Plain supports with the keyboard up
   clear once the keyboard has risen (`PassportSignInForm`, `revealsAboveKeyboard` for List notes),
   and again when a line, a suggestion or a button arrives under the field. A sheet or page with a
   form ends at the keyboard's top (`KeyboardFittingSheet`, the intro's steps view), so SwiftUI
-  never counts the keyboard twice.
+  never counts the keyboard twice. A sheet takes that room when the keyboard moves, never while
+  the sheet does: dragged, its page moves as one picture, its foot behind the keyboard, and lays
+  nothing out (`SheetDragTests`).
 - **The whole form when it fits.** Where the form fits over the keyboard it is all kept in view,
   so its last control (the intro's Not Now) never hides under the keys; where it doesn't (an
   accessibility text size, a phone on its side), the open field and everything under it when they

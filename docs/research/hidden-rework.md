@@ -97,3 +97,6 @@ No new setting. One constant keeps the owner's choice cheap: `FixedChoices.messa
    just that one; Show All is in the header. Switch: `FixedChoices.messagesHiddenTapShowsAll`.
 2. **New hidden messages while the chat is open: arrive covered (recommended), or shown?** Built:
    covered, a tap shows them without asking.
+3. **Say "until you leave" anywhere while the chat is open: no (recommended), or under the header
+   word?** Built: no; the covers coming back on leaving, and Hide Again, are the answer. The design
+   review asked for the words; the house rule says no hints.

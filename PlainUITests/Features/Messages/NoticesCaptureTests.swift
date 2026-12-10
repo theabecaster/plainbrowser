@@ -3,9 +3,10 @@ import XCTest
 
 /// Captures of Notices for design review and the matrix (`-PlainNotices <scenario>`): the list
 /// with every kind of entry, the toast, the appeal's field and its states, the banned Passport,
-/// a report's outcome; and, with `PLAIN_STRIP=1`, frame strips of the toast arriving and an
-/// appeal being sent at a quarter speed (`-PlainAnimationSpeed 0.25`). Skips itself unless
-/// `PLAIN_CAPTURE=1` reaches the runner. Run it through
+/// a report's outcome; and, with `PLAIN_STRIP=1`, frame strips of the toast arriving, an
+/// appeal being sent, and Notices opening from the Passport and closing, at a quarter speed
+/// (`-PlainAnimationSpeed 0.25`). Skips itself unless `PLAIN_CAPTURE=1` reaches the runner.
+/// Run it through
 /// `scripts/matrix.sh --rows se,17,max,duo-outer -only-testing:PlainUITests/NoticesCaptureTests`.
 @MainActor
 final class NoticesCaptureTests: XCTestCase {
@@ -99,8 +100,9 @@ final class NoticesCaptureTests: XCTestCase {
         attachEveryScreen("notices-banned-answered")
     }
 
-    /// Frame strips (`PLAIN_STRIP=1`): the toast arriving, and an appeal sent (field to "Appeal
-    /// sent"), at a quarter speed, a shot as fast as the runner takes them.
+    /// Frame strips (`PLAIN_STRIP=1`): the toast arriving, an appeal sent (field to "Appeal
+    /// sent"), and Notices opening and closing, at a quarter speed, a shot as fast as the runner
+    /// takes them.
     func testCapture9Strips() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_STRIP"] == "1", "strips run on request only")
         let app = XCUIApplication.introSeen()
@@ -117,6 +119,16 @@ final class NoticesCaptureTests: XCTestCase {
         // The keyboard goes first, then the field gives way to "Appeal sent".
         entry.buttons["notice.send"].tap()
         strip("strip-appeal", seconds: 12)
+        appeal.terminate()
+
+        // The Passport's Notices row opening the screen, then Back to the Passport.
+        let home = passport("home", notices: "notices", extra: ["-PlainAnimationSpeed", "0.25"])
+        let row = home.buttons["passportNotices"]
+        _ = row.waitFor(timeout: 15)
+        row.tap()
+        strip("strip-open", seconds: 5)
+        home.buttons["BackButton"].firstMatch.tap()
+        strip("strip-back", seconds: 5)
     }
 
     // MARK: Helpers

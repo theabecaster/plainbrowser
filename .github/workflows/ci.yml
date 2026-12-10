@@ -284,10 +284,12 @@ jobs:
           (cd Packages/PlainKit && xcodebuild build-for-testing -scheme PlainKit-Package -destination "id=$udid" \
             -derivedDataPath ../../build/pkg ${=PLAIN_BUILD_SETTINGS}) > build/pkg-build.log 2>&1 \
             || { grep -E 'error:' build/pkg-build.log | sort -u | head -20; exit 1; }
-          sim_warm_screen_time $udid zsh -c 'cd Packages/PlainKit && xcodebuild test-without-building \
-            -scheme PlainKit-Package -destination "id=$1" -derivedDataPath ../../build/pkg \
-            -only-testing:WebEngineTests/EdgeCaseTests > ../../build/warm.log 2>&1 \
-            && ! grep -qE "Executed 0 tests|run with 0 tests" ../../build/warm.log' warm $udid
+          # The same call as test.sh's, one test by the id its reruns use (they pass on the runner).
+          sim_warm_screen_time $udid zsh -c 'cd Packages/PlainKit && xcodebuild -scheme PlainKit-Package \
+            -destination "id=$1" -derivedDataPath ../../build/pkg ${=PLAIN_BUILD_SETTINGS} test \
+            "-only-testing:WebEngineTests/EdgeCaseTests/restrictedPortSaysSo()" > ../../build/warm.log 2>&1 \
+            && grep -q "restrictedPortSaysSo() passed" ../../build/warm.log' warm $udid \
+            || { grep -E "error:|✘|passed|failed" build/warm.log | grep -v "id=" | tail -15; true; }
           rc=0
           scripts/test.sh $args || rc=$?
           scripts/lib/ci-report.zsh "PlainKit on iOS"
@@ -383,7 +385,11 @@ jobs:
           sim_warm_screen_time $udid zsh -c 'xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan Check \
             -destination "id=$1" -derivedDataPath build/sim test-without-building \
             -only-testing:PlainUITests/ShellTests/testTypeAndGo > build/warm.log 2>&1 \
-            && grep -q "Executed 1 test, with 0 failures" build/warm.log' warm $udid
+            && grep -q "Executed 1 test, with 0 failures" build/warm.log' warm $udid \
+            || { grep -E "error:|failed|Executed" build/warm.log | grep -v "id=" | tail -15; true; }
+          # XCTest leaves the warm-up's app running, and the first test's launch then waits to end
+          # it: 90 s and "does not have a process ID" (run 48548890173). It goes now, by launchd.
+          with_timeout 120 xcrun simctl terminate $udid dev.abrahamgonzalez.plainbrowser >/dev/null 2>&1 || true
           enumerate() {
             xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan $PLAN -destination "id=$udid" \
               -derivedDataPath build/sim test-without-building -enumerate-tests -test-enumeration-style flat \

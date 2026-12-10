@@ -213,20 +213,29 @@ struct AutoFillEngineTests {
         let tab = try await open("/reveal", in: harness, trusted: true)
         let offer = try #require(try await focus("number", in: harness, tab: tab))
         #expect(offer.group == .card)
-        // In the document's coordinates: the visible bottom, the name's and Pay's bottoms.
-        let rects = try #require(try await page("""
-            const r = (id) => document.getElementById(id).getBoundingClientRect().bottom + scrollY;
-            return [scrollY + innerHeight, r('name'), r('pay')]
-            """, in: harness, tab: tab) as? [Double])
-        let (viewBottom, nameBottom, payBottom) = (rects[0], rects[1], rects[2])
-        // The bar (with its gap) from 10 px above the name's bottom down to the keyboard.
-        let barTop = nameBottom - 10
         let scrollView = try #require(harness.pool.scrollView(for: tab))
-        let zoom = scrollView.zoomScale
-        let before = scrollView.contentOffset.y
-        let band = AutoFillRevealBand(bottom: barTop * zoom, keyboard: viewBottom * zoom)
-        let target = try #require(await tab.autoFillRevealOffset(for: offer, band: band))
-        let lift = (target - before) / zoom
+        // A reveal measured while WebKit still zooms or scrolls to the focused field answers nil
+        // ("ask again", as the shell does): measure again until one is answered. On a 3-core
+        // runner the first one came during that settling (CI, 2026-12-10).
+        var band = AutoFillRevealBand(bottom: 0, keyboard: 0)
+        var measured: (lift: CGFloat, pay: Double, bar: Double)?
+        try await waitUntilAsync("a reveal for the settled field") {
+            // In the document's coordinates: the visible bottom, the name's and Pay's bottoms.
+            let rects = try #require(try await page("""
+                const r = (id) => document.getElementById(id).getBoundingClientRect().bottom + scrollY;
+                return [scrollY + innerHeight, r('name'), r('pay')]
+                """, in: harness, tab: tab) as? [Double])
+            let (viewBottom, nameBottom, payBottom) = (rects[0], rects[1], rects[2])
+            // The bar (with its gap) from 10 px above the name's bottom down to the keyboard.
+            let barTop = nameBottom - 10
+            let zoom = scrollView.zoomScale
+            let before = scrollView.contentOffset.y
+            band = AutoFillRevealBand(bottom: barTop * zoom, keyboard: viewBottom * zoom)
+            guard let target = await tab.autoFillRevealOffset(for: offer, band: band) else { return false }
+            measured = ((target - before) / zoom, payBottom, barTop)
+            return true
+        }
+        let (lift, payBottom, barTop) = try #require(measured)
         #expect(abs(lift - (payBottom - barTop)) < 1.5, "moved \(lift), Pay's bottom \(payBottom), bar \(barTop)")
         // A field that lost the focus moves nothing, and neither does an older offer.
         try await page("document.activeElement.blur()", in: harness, tab: tab)

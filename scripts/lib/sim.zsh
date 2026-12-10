@@ -164,8 +164,9 @@ sim_boot_quiet() {
 # test of the process froze (lane ci-green, 2026-12-10, from the runners' simulator logs and a
 # spindump). <command> is one test that loads a page in Plain's own web view: it runs again until
 # it passes, each try at most 5 minutes and all of them at most 25, so the wait ends when a page
-# has loaded, never on a guess. Safari can't stand in: run 48536975700 opened a page in it and the
-# agent never logged an answer in 25 minutes. Leaves the simulator booted; the time goes to stderr.
+# has loaded, never on a guess. Returns 1 when none did (the caller says why and goes on). Safari
+# can't stand in: run 48536975700 opened a page in it and the agent never logged an answer in 25
+# minutes. Leaves the simulator booted; the time goes to stderr.
 sim_warm_screen_time() {
   local udid=$1 start=$EPOCHSECONDS tries=0 began; shift
   xcrun simctl boot $udid 2>/dev/null || true
@@ -179,7 +180,8 @@ sim_warm_screen_time() {
     # A try that failed fast did not wait on Screen Time: the warm-up can't help, the tests say why.
     (( EPOCHSECONDS - began < 60 )) && break
   done
-  print -u2 "sim: no page loaded after $(( EPOCHSECONDS - start )) s ($tries tries); going on"
+  print -u2 "sim: no page loaded after $(( EPOCHSECONDS - start )) s ($tries tries)"
+  return 1
 }
 
 # sim_prepare <udid>: a new simulator's first boot on a hosted runner, quieted (sim_boot_quiet),

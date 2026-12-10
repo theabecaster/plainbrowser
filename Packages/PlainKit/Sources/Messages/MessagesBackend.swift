@@ -55,6 +55,9 @@ protocol MessagesBackend: Sendable {
     func deleteComment(_ id: UUID, host: String, tappedAt: Date) async -> CommentDeleteOutcome
     func removeMyName(fromComment id: UUID) async -> Result<Void, CommentsError>
     func commentMentionTarget(for tap: CommentMentionTap) async -> CommentMentionTarget?
+    /// A fresh catch-up for a mention row's tap: the queue, the block list, the settings and the
+    /// history log, read now. False when the server could not be reached.
+    func commentMentionCatchUp() async -> Bool
     func clearCommentMentions() async
 
     /// The API host of this build's environment, and the `Plain-Client` header value.
@@ -219,6 +222,8 @@ extension MessagesBackend {
     func removeMyName(fromComment id: UUID) async -> Result<Void, CommentsError> { .success(()) }
 
     func commentMentionTarget(for tap: CommentMentionTap) async -> CommentMentionTarget? { nil }
+
+    func commentMentionCatchUp() async -> Bool { true }
 
     func clearCommentMentions() async {}
 }

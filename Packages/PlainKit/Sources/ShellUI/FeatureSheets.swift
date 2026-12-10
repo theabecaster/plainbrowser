@@ -375,6 +375,13 @@ nonisolated struct LiveBrowsingDataClearer: BrowsingDataClearing {
     /// Every profile but Personal, with its history database: they are cleared too.
     var otherProfiles: @MainActor @Sendable () async -> [(ProfileID, AppDatabase)] = { [] }
     var cleared: @Sendable () async -> Void = {}
+    /// Messages' comment mentions on this phone (docs/research/comment-mentions-design.md §2.2):
+    /// the delivery rows, the take-backs and the Remove My Name marks. Messages' own service.
+    var clearCommentMentions: @MainActor @Sendable () async -> Void = {
+        #if canImport(UIKit)
+        await MessagesEntry.service?.clearCommentMentions()
+        #endif
+    }
 
     func clearHistoryAndData() async throws {
         #if os(iOS)
@@ -403,6 +410,8 @@ nonisolated struct LiveBrowsingDataClearer: BrowsingDataClearing {
         #endif
         // The hearts this phone filled in Site Comments.
         await CommentLikes.shared.erase()
+        // The comment mentions Messages keeps for this phone.
+        await clearCommentMentions()
         await cleared()
     }
 

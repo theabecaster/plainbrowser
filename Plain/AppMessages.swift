@@ -25,10 +25,24 @@ extension AppServices {
         MessagesEntry.service = service
         // A sign-in in this process counts for the update intro at once.
         MessagesUpdateEligibility.probe = .live(service: { service })
+        // A mention row's tap (docs/research/comment-mentions-design.md §3): a new tab on the
+        // page with Site Comments at the comment, after a fresh catch-up and the check; else the
+        // chat, as any row.
+        let route = CommentMentionRoute(.live(
+            service: service, window: { [weak self] in self?.frontBrowser },
+            openChat: { [weak self] tap in self?.openFromNotification(tap.conversationID, service: service) }
+        ))
+        // A UI test's made-up route (`-PlainTestCommentMentionTap`) keeps its place.
+        if commentMentionRoute == nil { commentMentionRoute = route }
         MessagesPushWiring.install(
             service: service,
             open: { [weak self] conversation in self?.openFromNotification(conversation, service: service) },
-            openRequests: { [weak self] in self?.openRequestsFromNotification(service: service) }
+            openRequests: { [weak self] in self?.openRequestsFromNotification(service: service) },
+            openCommentMention: { [weak self] tap in
+                // A newer tap wins over one still waiting.
+                self?.notificationOpen?.cancel()
+                route.take(tap)
+            }
         )
         PassportNotifications.onAuthorized = { MessagesPush.registerIfAuthorized() }
         // iOS's notification answer, read now and on each return to Plain: the Turn On card after
@@ -98,6 +112,7 @@ extension AppServices {
     /// runs out opens Messages where it can, never nothing.
     private func openFromNotification(_ conversation: String, service: MessagesService) {
         notificationOpen?.cancel()
+        commentMentionRoute?.cancel()
         notificationOpen = Task { @MainActor [weak self] in
             let deadline = ContinuousClock.now + .seconds(NotificationChoices.openWait)
             @MainActor func waiting() -> Bool {
@@ -124,6 +139,7 @@ extension AppServices {
     /// signed out, Messages' chip takes the person to the Passport.
     private func openRequestsFromNotification(service: MessagesService) {
         notificationOpen?.cancel()
+        commentMentionRoute?.cancel()
         notificationOpen = Task { @MainActor [weak self] in
             let deadline = ContinuousClock.now + .seconds(NotificationChoices.openWait)
             @MainActor func waiting() -> Bool {
@@ -141,6 +157,31 @@ extension AppServices {
             if service.account.isReady { browser.showMessagesRequests() } else { browser.openMessagesFromNotification(conversationID: nil) }
         }
     }
+
+    #if DEBUG
+    /// `-PlainTestCommentMentionTap` (UI tests): a made-up mention row's tap through the route,
+    /// at launch (a cold start, before any window) or, with `-PlainTestCommentMentionTapLater`,
+    /// each time the test posts `CommentMentionRoute.testTapNotification`.
+    func startTestCommentMentionTapIfRequested() {
+        guard let test = CommentMentionRoute.testTap else { return }
+        let route = CommentMentionRoute(CommentMentionRoute.testEnvironment(
+            target: test.target, window: { [weak self] in self?.frontBrowser },
+            openChat: { [weak self] _ in self?.frontBrowser?.openMessagesFromNotification(conversationID: nil) }
+        ))
+        commentMentionRoute = route
+        guard CommentMentionRoute.testTapComesLater else { return route.take(test.tap) }
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(), nil,
+            { _, _, _, _, _ in
+                Task { @MainActor in
+                    guard let test = CommentMentionRoute.testTap else { return }
+                    AppServices.shared.commentMentionRoute?.take(test.tap)
+                }
+            },
+            CommentMentionRoute.testTapNotification as CFString, nil, .deliverImmediately
+        )
+    }
+    #endif
 
     /// The window the user is in: where a notification's conversation and a finished sign-in show.
     private var frontBrowser: BrowserViewController? {

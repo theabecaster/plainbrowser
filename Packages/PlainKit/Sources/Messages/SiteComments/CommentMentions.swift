@@ -108,6 +108,14 @@ extension MessagesService {
         await backend.commentMentionTarget(for: tap)
     }
 
+    /// A mention row's tap (design §3 step 2): a catch-up made after the tap, so the check that
+    /// follows reads what the server has now (an unsend, a hide, a block, the card itself when the
+    /// push came before the stream). False when the server could not be reached; the caller
+    /// bounds the wait (`NotificationChoices.openWait`).
+    public func catchUpForCommentMention() async -> Bool {
+        await backend.commentMentionCatchUp()
+    }
+
     /// Clear History and Data (design §2.2): every row of comment mentions goes.
     public func clearCommentMentions() async {
         await backend.clearCommentMentions()

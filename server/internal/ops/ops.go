@@ -58,9 +58,10 @@ type Env struct {
 	ServerEnv string
 	// Version names the build (capabilities).
 	Version string
-	// kindTag is " --kind <kind>" while a reports command given --kind
-	// runs: its log rows carry it, so two commands on an id two kinds
-	// share stay apart in ops_log.
+	// kindTag is " --kind <kind>" on the copy of Env a reports command
+	// given --kind runs on (never set on the caller's Env): its log rows
+	// carry it, so two commands on an id two kinds share stay apart in
+	// ops_log, and commands that share an Env never see each other's.
 	kindTag string
 	// NoBucket: no bucket is configured where the command runs
 	// (PLAIN_BUCKET_* unset); Bucket is then a memory stand-in, and a
@@ -237,8 +238,10 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 				return err
 			}
 			if flags["kind"] != "" {
-				e.kindTag = " --kind " + kind
-				defer func() { e.kindTag = "" }()
+				// This command's own Env: the caller's is never changed.
+				tagged := *e
+				tagged.kindTag = " --kind " + kind
+				e = &tagged
 			}
 			switch arg(1) {
 			case "show":

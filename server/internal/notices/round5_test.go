@@ -1,11 +1,14 @@
 package notices_test
 
 import (
+	"bytes"
 	"context"
+	"sync"
 	"testing"
 	"time"
 
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/ops"
 )
 
 // The fixes after the fifth code review: each test failed before its fix.
@@ -144,5 +147,63 @@ func TestHoldExpiryWaitsForARemoval(t *testing.T) {
 	}
 	if e.count(`SELECT count(*) FROM comment_reports WHERE id = $1`, r) != 1 {
 		t.Fatal("the report went")
+	}
+}
+
+// lockedBuffer is an Out two commands can write at once.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+// Commands that share one Env (the TUI's) never take each other's
+// --kind: a command given --kind runs on its own copy, so its tag is on
+// its own log rows only. Run with -race, the shared tag this replaced
+// failed here.
+func TestAKindTagStaysWithItsCommand(t *testing.T) {
+	e := newEnv(t)
+	ana, ben, cy := e.user("ana"), e.user("ben"), e.user("cy")
+	c := e.post(ana, "reported twice")
+	x := ids.NewV7(e.clock.Now())
+	e.want(e.call("POST", "/v1/comments/"+c.String()+"/report", ben.token, map[string]any{"report_id": x, "category": 4}), 202, "")
+	y := ids.NewV7(e.clock.Now())
+	e.exec(`INSERT INTO reports (reporter, report_id, reporter_device, conversation_id, category, manifest_hash, request, reported, items, received_at)
+		VALUES ($1, $2, $3, $4, 4, '\x00', '{}', ARRAY[$5]::uuid[], 1, $6)`, cy.id, y, cy.device, ids.NewV4(), ana.id, e.clock.Now())
+	shared := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &lockedBuffer{}, Operator: "owner", Notices: e.mode, ServerEnv: "prod", Version: "test"}
+	const rounds = 20
+	var wg sync.WaitGroup
+	errs := make(chan error, 2*rounds)
+	for range rounds {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			errs <- shared.Run(context.Background(), []string{"reports", "show", x.String(), "--kind", "comment"})
+		}()
+		go func() {
+			defer wg.Done()
+			errs <- shared.Run(context.Background(), []string{"reports", "show", y.String()})
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := e.count(`SELECT count(*) FROM ops_log WHERE report_id = $1 AND command = 'reports show'`, y); n != rounds {
+		t.Fatalf("%d untagged shows of the Messages report, want %d", n, rounds)
+	}
+	if n := e.count(`SELECT count(*) FROM ops_log WHERE report_id = $1 AND command = 'reports show --kind comment'`, x); n != rounds {
+		t.Fatalf("%d tagged shows of the comment report, want %d", n, rounds)
+	}
+	if n := e.count(`SELECT count(*) FROM ops_log WHERE report_id = $1 AND command LIKE '%--kind%'`, y); n != 0 {
+		t.Fatal("a Messages report's show took the other command's --kind")
 	}
 }

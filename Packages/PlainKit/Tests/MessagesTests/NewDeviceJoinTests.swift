@@ -202,6 +202,31 @@ struct NewDeviceJoinTests {
         #expect(await old.engine.joins.pending.values.first?.isPad == true)
     }
 
+    /// A read of the list of codes answered slowly: the code's lifetime counts from when the read
+    /// went out, so the row never outlives the code.
+    @Test func aSlowListOfCodesNeverStretchesACodesLife() async throws {
+        let server = FakeServer()
+        let clock = TestClock()
+        let old = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", now: { clock.now }, cloud: InMemorySecretStore())
+        try await old.signUp(name: "ana", handle: "ana")
+        await old.engine.reportJoinCapable()
+        let new = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore(), keyWait: 0.1)
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("the ask") { await new.probe.setupStep == .keyMissing }
+        await new.engine.startJoinCode(isPad: true)
+        _ = try await shownCode(new)
+        let live = "/v1/account/joins/live"
+        await server.holdAnswers(live)
+        let read = Task { await old.engine.refreshLiveJoins() }
+        try await eventually("the list on its way") { await server.answersWaiting(live) > 0 }
+        clock.advance(590)
+        await server.releaseAnswers(live)
+        await read.value
+        let row = try #require(await old.engine.joins.pending.values.first)
+        let left = row.expiresAt.timeIntervalSince1970 - TimeInterval(clock.now) / 1000
+        #expect(left <= 15, "the row outlives its code by the answer's delay")
+    }
+
     /// A code whose phone went away without cancelling: its row goes when the code expires, though
     /// the server's sweep says nothing.
     @Test func anExpiredCodesRowGoesByItself() async throws {
@@ -209,8 +234,9 @@ struct NewDeviceJoinTests {
         let (old, _) = try await twoPhones(server)
         let event = try Wire.decode(Wire.JoinEvent.self, from: Data(#"{"join_id":"AAECAwQFBgcICQoLDA0ODw","kind":2,"expires_in_s":1}"#.utf8))
         await old.engine.noteJoinEvent(event)
-        try await eventually("the row") { await old.probe.pendingJoins.first?.isPad == true }
-        try await eventually("the row gone at its expiry") { await old.probe.pendingJoins.isEmpty }
+        // The row is there at once (its second may be over before a look sees it on a busy Mac).
+        #expect(await old.engine.joins.pending.values.first?.isPad == true)
+        try await eventually("the row gone at its expiry") { await old.engine.joins.pending.isEmpty }
     }
 
     /// Start Fresh answered after Sign Out: the sign-out's pass reads the list with its token
@@ -564,6 +590,45 @@ struct NewDeviceJoinTests {
         #expect(await server.count(devices) >= reads + 2)
         #expect(await server.exact("POST /v1/devices") == enrollments, "signed a successor to a list whose signature fails")
         #expect(await !new.probe.account.isReady)
+    }
+
+    /// A key a scan brought never enrolled, then Start Fresh: the server takes the new key, but
+    /// the list read right after shows the older list (a replay). The new key is the account's:
+    /// it stays on this phone, and the next look sets the phone up with it and syncs it.
+    @Test func aReplayedListAfterStartFreshKeepsTheNewKey() async throws {
+        let server = FakeServer()
+        let newCloud = InMemorySecretStore()
+        let old = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore())
+        try await old.signUp(name: "ana", handle: "ana")
+        await old.engine.reportJoinCapable()
+        let new = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "s", sleep: Self.shortPause, cloud: newCloud, keyWait: 0.1
+        )
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("the ask") { await new.probe.setupStep == .keyMissing }
+        let account = try #require(ID16(uuidString: await new.accountID))
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        await server.fail("/v1/devices", times: 1000)
+        let allowing = Task { try? await old.engine.allowJoin(try await old.engine.inspectJoin(text: text)) }
+        defer { allowing.cancel() }
+        try await eventually("the joined key kept, unenrolled") {
+            await new.probe.joinCode == .idle && (try? new.secrets.localAccountKey(account))?.provenance == .joined
+        }
+        // From here the server shows the list as it is now, whatever it takes later.
+        await server.rememberList(of: "ana")
+        await server.restoreList(of: "ana", shown: true)
+        let replaces = await server.exact("POST /v1/account/identity/replace")
+        await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
+        #expect(await server.exact("POST /v1/account/identity/replace") == replaces + 1)
+        let head = try #require(await server.headAccountKey(account))
+        #expect(try new.secrets.pendingAccountKey(account)?.key.publicKey == head, "the account's only copy of its key went")
+
+        await server.showRealList(of: "ana")
+        await server.fail("/v1/devices", times: 0)
+        await new.engine.retrySetup()
+        try await eventually("ready with the new key") { await new.probe.account.isReady }
+        #expect(try newCloud.accountKey(account, signing: head) != nil)
     }
 
     /// A returning phone holds a key it made (it signs the list) and starts fresh again; the

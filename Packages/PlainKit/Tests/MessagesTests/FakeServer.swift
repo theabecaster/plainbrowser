@@ -390,6 +390,13 @@ actor FakeServer: MessagesTransport {
         behind[id] = list
         shownBehind.insert(id)
     }
+    /// `GET .../devices` shows the account's real list again (after `showList`, `restoreList`
+    /// with `shown`, or `hideList`).
+    func showRealList(of name: String) {
+        guard let id = accounts[name]?.id else { return }
+        shownBehind.remove(id)
+        hiddenLists.remove(id)
+    }
     /// `GET .../devices` answers with no list at all: a server hiding an account's list.
     func hideList(of name: String) { if let id = accounts[name]?.id { hiddenLists.insert(id) } }
     private var hiddenLists: Set<ID16> = []

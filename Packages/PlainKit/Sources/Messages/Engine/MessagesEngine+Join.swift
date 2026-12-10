@@ -422,13 +422,16 @@ extension MessagesEngine {
             let changes = joins.pendingChanges
             joins.liveReads += 1
             let read = joins.liveReads
+            // Lifetimes count from when the read went out: the server counted them at some
+            // moment after that, so a slow answer never makes a code look longer-lived.
+            let sent = nowMs
             guard let live: Wire.JoinLive = try? await api.call("GET", "/v1/account/joins/live", token: token),
                   sessionEpoch == epoch, self.token == token
             else { return }
             // A newer read is on its way (a reconnect, the screen opening): its answer decides.
             guard joins.liveReads == read else { return }
             guard joins.pendingChanges == changes else { continue }
-            let now = Date(timeIntervalSince1970: TimeInterval(nowMs) / 1000)
+            let now = Date(timeIntervalSince1970: TimeInterval(sent) / 1000)
             joins.pending = Dictionary(live.joins.map {
                 let id = Base64URL.encode($0.joinID.data)
                 return (id, PendingJoin(id: id, isPad: $0.kind == 2, expiresAt: now.addingTimeInterval(TimeInterval($0.expiresInS))))

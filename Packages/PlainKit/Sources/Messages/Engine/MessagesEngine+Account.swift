@@ -567,10 +567,13 @@ extension MessagesEngine {
                 // since: the key reaches iCloud Keychain only once a list read now is signed by
                 // it, as every key that goes there (a lost answer, a sign-out's pass). No answer:
                 // it stays pending, and the next try reads the list first.
+                // A list read now that this key does not sign (another phone's Start Fresh, or a
+                // server showing an older or a broken list) proves nothing about the key the
+                // server just took: it stays pending too, and the next look settles it by the
+                // list then (a key that turns out replaced is kept until the next sign-in).
                 let now: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
                 try stillCurrent(epoch, token)
                 guard let head = try now.list?.parsed(), head.isSignedByOwnKey, head.list.accountKey == newKey.publicKey else {
-                    try? config.secrets.deletePendingAccountKey(account)
                     throw MessagesError.server(code: "replaced_since")
                 }
                 // This device keeps its own copy too, with the key it replaced (§7.3), and a joined

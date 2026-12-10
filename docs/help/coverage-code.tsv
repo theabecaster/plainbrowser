@@ -312,7 +312,7 @@ Passport	Notices row	Notices	Passport › Notices (only when there is one)	mod-n
 Passport	Notice entries	Account Closed | Comment Hidden | Comment Removed | Report Reviewed | Decision Reversed	Passport › Notices › an entry	mod-notices-app	notices	covered	
 Passport	Appeal a notice	Appeal	Passport › Notices › an entry › Appeal	mod-notices-app	appeal	covered	article gives Ask for a Review and email, not Notices › Appeal
 Passport	Notices toast	Show	Toast on open after a decision	mod-notices-app	notices	covered	
-Passport	New rules	Others' work | Explicit content in public	Terms of Use rules list	mod-notices-app	terms	partial	terms article lists the older rules only; article lacks Others' work, Explicit content in public
+Passport	New rules	Others' work | Explicit content in public	Terms of Use rules list	mod-notices-app	terms	covered	
 Passport	New device: Use Another Device	Use Another Device	New device › Messages › Looking for your messages › Use Another Device	new-device-journey	new-phone	covered	article has Start Fresh only
 Passport	Old device: Scan Code for New iPhone	Scan Code for New iPhone	Passport › Scan Code for New iPhone	new-device-journey	new-phone	covered	
 Passport	Old device: allow	Allow	After scanning the new device's code	new-device-journey	new-phone	covered	

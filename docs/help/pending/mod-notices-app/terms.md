@@ -10,8 +10,8 @@ changed: {}
 <!-- ships with mod-notices-app; set since when it lands -->
 You need to be 13 or older, one person to an account. No threats, harassment, private images or information, unwanted sexual content, spam or scams, and no pretending to be someone else.
 
-In Site Comments there are two more: no copying long passages of other people's work, and no sexual content, nudity or graphic violence.
+In Site Comments there are two more: Others' work (no copying long passages of other people's work) and Explicit content in public (no sexual content, nudity or graphic violence).
 
-Plain reads every report and acts within 24 hours, and only a person ends an account. The full text is Settings › About › Terms of Use.
+If your account is closed, the Reason names the rule, like Child safety, Threats and violence, Harassment or Private images and information. Plain reads every report and acts within 24 hours, and only a person ends an account. The full text is Settings › About › Terms of Use.
 <!-- es -->
 Necesitas tener 13 años o más, una cuenta por persona. Nada de amenazas, acoso, spam ni suplantación. En Site Comments tampoco se copian textos largos de otras personas ni se publica contenido sexual, desnudos o violencia gráfica.

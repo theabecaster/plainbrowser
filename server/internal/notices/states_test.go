@@ -554,6 +554,34 @@ func TestTargetChecks(t *testing.T) {
 	}
 }
 
+// waitFor waits until the query counts at least one row.
+func (e *env) waitFor(what, query string, args ...any) {
+	e.t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if e.count(query, args...) > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			e.t.Fatalf("never: %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// within receives one value or fails the test after 30 seconds (a worker that failed never
+// sends).
+func within[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(30 * time.Second):
+		t.Fatalf("no answer: %s", what)
+		var zero T
+		return zero
+	}
+}
+
 // waitBlocked waits until n backends of the test database wait on a lock.
 func (e *env) waitBlocked(n int, what string) {
 	e.t.Helper()
@@ -589,12 +617,15 @@ func TestANoticesCountMadeFirstGoesWithTheAccount(t *testing.T) {
 	e.waitBlocked(1, "the read on its counter")
 	deleted := make(chan error, 1)
 	go func() { deleted <- e.app.Auth.DeleteWithoutSession(context.Background(), ana.id, true, nil, nil) }()
-	e.waitBlocked(2, "the deletion on the account's row")
+	// The deletion waits on the account's rows (lockForDelete), held by the read: not on the
+	// counter.
+	e.waitFor("the deletion waiting on the account's row", `SELECT count(*) FROM pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%invited_by = $1 ORDER BY id FOR UPDATE%'`)
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	e.want(<-read, 200, "")
-	if err := <-deleted; err != nil {
+	e.want(within(t, read, "the read"), 200, "")
+	if err := within(t, deleted, "the deletion"); err != nil {
 		t.Fatal(err)
 	}
 	if n := e.count(`SELECT count(*) FROM rate_limits WHERE key = $1`, ana.id[:]); n != 0 {
@@ -627,10 +658,10 @@ func TestANoticesReadAfterTheDeletionCountsNothing(t *testing.T) {
 	if err := tx.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-deleted; err != nil {
+	if err := within(t, deleted, "the deletion"); err != nil {
 		t.Fatal(err)
 	}
-	e.want(<-read, 401, "session_invalid")
+	e.want(within(t, read, "the read"), 401, "session_invalid")
 	if n := e.count(`SELECT count(*) FROM rate_limits WHERE key = $1`, ana.id[:]); n != 0 {
 		t.Fatalf("a read after the deletion left %d counters", n)
 	}

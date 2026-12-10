@@ -181,6 +181,7 @@ func (s *Service) HandleRead(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	out := map[string]any{"mode": mode, "comments": list}
+	s.markMentions(out)
 	if next != nil {
 		out["next"] = *next
 	}
@@ -343,12 +344,12 @@ func (s *Service) HandleOne(w http.ResponseWriter, r *http.Request) error {
 		if root.State != "visible" {
 			return httpx.ErrNotFound
 		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"comment": root})
+		httpx.WriteJSON(w, http.StatusOK, s.markMentions(map[string]any{"comment": root}))
 		return nil
 	}
 	if len(list) != 2 {
 		return httpx.ErrNotFound
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"comment": list[1], "parent": root})
+	httpx.WriteJSON(w, http.StatusOK, s.markMentions(map[string]any{"comment": list[1], "parent": root}))
 	return nil
 }

@@ -101,8 +101,9 @@ words.
 - **Name rules (the name is dropped, never a fault):** 1 to 64 Unicode scalars; no white space at
   an end; one line (no line feed, U+2028 or U+2029); no forbidden character; no link
   (`ParseLinks`). A name that breaks one is dropped and readers see `@handle`: the name is the
-  friend's choice, and the writer's phone cannot always know what the server reads as a link
-  ("Robin.dev"). The client sends no `name` member when the friend has no profile name, or when
+  friend's choice, and the writer's phone and the server may read links differently by a version
+  (`ParseLinks` reads `http://`, `https://` and `www.`; a dotted name such as "Robin.dev" is no link
+  and is kept). The client sends no `name` member when the friend has no profile name, or when
   its own copy of these rules fails; it never sends the handle as a name.
 - **Eligibility (the mention is dropped, the comment is stored):** the range's words are not `@` +
   the account's **current** handle at a handle boundary (protocol §8's rule: ASCII letters' case is
@@ -125,8 +126,9 @@ words.
   checked before each name, so a post that fills it sends no later name to the filter. An honest writer
   never meets it (a friend's name is rarely filtered, and never ten times a day).
 - The answer's `mentions` is the truth: what the server stored. With the feature on, every comment
-  in every answer carries `mentions` (an empty list when none); with it off, the member is absent,
-  and the field offers no mentions. A read takes the comments, then their mentions, in two
+  in every answer carries `mentions` (an empty list when none), and a thread's answer (`read`,
+  `one`) carries a top-level `"mentions": true`, so even a thread with no comment yet says it; with
+  it off, both are absent and the field offers no mentions. A read takes the comments, then their mentions, in two
   statements; the second checks again that each comment is still shown (visible, its author and
   its root's author not banned, the root not expired), so a name is published only when the
   comment and the mention were readable at one moment.
@@ -358,7 +360,8 @@ comment id includes that person again.
    you, and **in the answer's `mentions`**. An answer without the member (flag off, an older server)
    authorizes **no** card: every row is `cancelled`, since the server stored no mention and readers
    see plain words. (The field offers mentions only while the thread's last answer carried
-   `mentions`, so this happens only when the flag turns off between the read and Post.) A row that
+   `mentions: true` at its top level, so this happens only when the flag turns off between the read
+   and Post.) A row that
    fails is `cancelled`; nobody is added or promoted. Each row that passes becomes
    one outbox card with its row's `client_id` (`queued`). An outbox row already holding that
    `client_id` is never added twice, and the recipient's replay record drops a repeat.
@@ -398,7 +401,8 @@ comment id includes that person again.
      back with "Couldn't delete." (today's line). **After an unknown outcome**, a refusal or a
      request that never left proves nothing (the lost request may have deleted it). The engine
      then asks the server about its own comment, `GET /v1/comments/{id}/mine` (signed in, works
-     while banned, `{"present": bool}`, false for anyone else's comment), no sooner than 10 minutes
+     while banned, `{"present": bool}`: true while the row is this account's, not "deleted" and
+     still has its words, so a Delete of a held comment reads false; false for anyone else's), no sooner than 10 minutes
      after the last `DELETE` left (so none is still in flight): `false` → `confirmed`; `true` → the
      delete did not happen and is refused now: the row ends, the cards stay, an open thread puts
      the comment back with "Couldn't delete."; a failure (offline, a session that cannot be
@@ -739,7 +743,7 @@ Friend's device
 | S2 | Server: not friends (one-way accept, none, blocked either way, self, banned, pending handle, unknown id) | Dropped, comment stored | server |
 | S3 | Server: range not `@` + current handle, inside a link, not at a boundary, `@robin.garcia` for `@robin`, a Unicode look-alike (U+017F, U+0130) | Dropped | server |
 | S4 | Server: >5, duplicate account, overlap, out of bounds (incl. `s` or `l` at the int64 maximum, negative), a range in trimmed space, wrong types | 400 `malformed`, no panic | server |
-| S4b | Server: bad name (empty, end spaces, >64, line feed, U+2028, U+2029, control, link, "Robin.dev") | Name dropped, post stored, counter untouched | server |
+| S4b | Server: bad name (empty, end spaces, >64, line feed, U+2028, U+2029, control, link) | Name dropped, post stored, counter untouched; "Robin.dev" (no link) kept | server |
 | S4a | Server: body with leading spaces and a valid mention | Stored, range moved by the trim | server |
 | S5 | Server: a name the word filter refuses | Mention stored without the name; `blocked_text` untouched; `mention_name_dropped` +1 | server |
 | S5a | Server: `mention_name_dropped` full; a clean name | Dropped without asking the filter; post stored | server |
@@ -756,7 +760,8 @@ Friend's device
 | S13 | Server: flag off | `mentions` ignored on post whatever its type, absent in answers; removal still works | server |
 | S14 | Server: report of a comment with mentions, then Remove My Name | `body_copy` the words; `mentions_copy` keeps account, handle, range, name; `reports show`, the report alert and `comments show` print them | server |
 | S15 | Server: the friend's row held by a second transaction (barrier) that deletes the account; the post waits, then runs | No row survives; no deadlock | server, `-race` |
-| S16 | Server: `GET /v1/comments/{id}/mine`: own, held, deleted (with and without replies), someone else's, unknown, banned, signed out | true / true / false / false / false / works / 401 | server |
+| S16 | Server: `GET /v1/comments/{id}/mine`: own, held, deleted (with and without replies), deleted while held, someone else's, unknown, banned, signed out | true / true / false / false / false / false / works / 401 | server |
+| S18 | Server: thread answers (`read`, `one`), an empty thread included, flag on / off | `"mentions": true` / absent | server |
 | S17 | Server: the comment held, or its author banned, between the comments read and the mentions read | No mentions in that answer | server |
 | 49 | Reader: mention drawn, tappable; signed out → sign-in; own → Passport; other → card with `@handle`, never the comment's name | As listed | unit, model |
 | 50 | Reader: own mention washed in any thread | Wash | unit |
@@ -765,7 +770,7 @@ Friend's device
 | 51b | Card's Remove My Name: `204` / offline or server error | Item leaves the menu (`comment_mention_removed`) / "Couldn't remove your name.", item stays | model, UI test |
 | 51c | Comment card in a group or a request carrying `mention.page` | Ordinary card; the tap opens the host root, `page` ignored | unit |
 | 51d | A token after a pasted address ending in `/` or `=` | A space before the `@`; the mention is stored | unit |
-| 51e | Friend's name "Robin.dev" or over 64 scalars | Sent without `name` (client rule) or dropped by the server; readers see `@robin` | unit, server |
+| 51e | Friend's name with a link ("see www.x.com") or over 64 scalars; "Robin.dev" | Sent without `name` (client rule) or dropped by the server, readers see `@robin`; "Robin.dev" kept | unit, server |
 | 52 | Delete tapped within 2 min of the comment: card delivered; card never uploaded; upload answer lost; self copy arriving later | Unsend / dropped from the outbox / retried for its `seq` then unsent / unsent on arrival | engine |
 | 52a | Delete tapped at 1:59, `204` at 2:01 | Unsends go (decided at the tap) | engine |
 | 52b | App killed after the tap, before or after the `204` | Next run online: DELETE again (`204`), then the unsends | engine |
@@ -890,6 +895,7 @@ finding. Each open finding, decided on what the user should see:
 
 **Owner question (a product choice, not built):** Q1 in section 8.
 
+| 10 | Codex (Neon still out of quota) | Codex 3 | Taken: `/mine` also requires the words (a Delete of a held comment keeps the row "removed" without them); "Robin.dev" is no link for `ParseLinks`, so it is kept and the test says so; a thread-level `"mentions": true` on `read` and `one`, so an empty thread can offer mentions |
 | 9 | Codex (Neon's quota ran out until about 2026-12-16; its run returned nothing) | Codex 5 (+2 minor) | Taken: the mention read checks the comment again in its own snapshot (a held comment could show a name unbanned in between); a Delete's later refusal after a lost answer is settled by `GET /v1/comments/{id}/mine`, never taken as "still there"; an answer without `mentions` sends no card and the field offers none; serialization spaces a token from `.` + handle character; the name-rule test gives each case its own writer; the alert prints account id and range. Rejected with proof: the "literal \u201c" finding (a Go escape; the test now checks the quotes) |
 | 8 | Codex and Neon in parallel, on the doc and the server code (first review of the code) | Codex 9, Neon 5 (+3 minor); 4 found by both | All taken. Server: ranges checked on the numbers as sent (an int64 overflow panicked the handler; both), U+2028 and U+2029 in names, the member kept raw so the flag off ignores any type (both), a retry answered before mention faults, the name counter checked before each name and only for eligible mentions (both), mentions in `plain-server` and the report alert (both), a broken name dropped instead of a 400, ASCII-only case folding, `.` then a handle character continues a handle. Design: a Delete that never left the phone fails as today, an unknown outcome is pending and repeated, never read back (Codex, Neon: a present comment proves nothing); hold retention in §7; Q1 gates the flag; Remove My Name only on incoming cards, with its answer shown; the card tap's page only for a mention card; no handle sent as a name; a space where a link would swallow a token |
 | 7 | Codex (confirming) | 3 still open (Codex 2 and 3, Neon 3, 4, 6 in two groups) + 3 new (+2 minor) | Cap reached. Fixed without review: the asymmetric boundary rule (`.` before `@`, new 2), the server's friend rule stated everywhere (minor 4), §7 retention (minor 5). The rest: the proposed cuts above |

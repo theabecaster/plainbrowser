@@ -281,7 +281,7 @@ func TestMentionStructure(t *testing.T) {
 	// is stored and the handle shows (a friend may pick "Robin.dev").
 	// Each case has its own writer, so no duplicate or posting limit of
 	// an earlier case decides it.
-	for i, bad := range []string{"", " Ana", "Ana ", "a\nb", "Robin\u2028Admin", "Robin\u2029Admin", "a\u202eb", "see www.example.com", "Robin.dev", strings.Repeat("a", 65)} {
+	for i, bad := range []string{"", " Ana", "Ana ", "a\nb", "Robin\u2028Admin", "Robin\u2029Admin", "a\u202eb", "see www.example.com", "https://x.com", strings.Repeat("a", 65)} {
 		w := e.old(fmt.Sprintf("writer%d", i))
 		e.friends(w, people[0])
 		r := e.want(e.postMentions(w, host, "@aa", mention(people[0], "@aa", "@aa", bad)), 201, "")
@@ -291,6 +291,14 @@ func TestMentionStructure(t *testing.T) {
 	}
 	if e.count(`SELECT coalesce(sum(n), 0)::int FROM rate_limits WHERE bucket = 'mention_name_dropped'`) != 0 {
 		t.Fatal("a broken name spent the filter counter")
+	}
+	// A name with a dot is no link (ParseLinks reads only http://, https://
+	// and www.): it is kept.
+	w := e.old("dotwriter")
+	e.friends(w, people[0])
+	r0 := e.want(e.postMentions(w, host, "@aa", mention(people[0], "@aa", "@aa", "Robin.dev")), 201, "")
+	if l, _ := mentionsOf(r0.Body); len(l) != 1 || l[0]["name"] != "Robin.dev" {
+		t.Fatalf("Robin.dev: %s", r0.Raw)
 	}
 	// S4a: leading spaces are trimmed; the range moves with them.
 	r := e.want(e.postMentions(ana, host, "   @aa hi ", map[string]any{"account_id": people[0].id, "s": 3, "l": 3, "name": "A"}), 201, "")
@@ -736,6 +744,14 @@ func TestMine(t *testing.T) {
 	if !mine(ana, lone) {
 		t.Fatal("held reads as gone")
 	}
+	// Deleting it while held keeps the row "removed" with no words: gone.
+	heldRoot := e.post(ana, host, "held root")
+	e.reply(ben, host, heldRoot, "a reply to it", nil)
+	e.mustOps("comments", "hold", heldRoot.String())
+	e.want(e.del(ana, heldRoot), 204, "")
+	if mine(ana, heldRoot) {
+		t.Fatal("a deleted held comment reads as present")
+	}
 	e.mustOps("comments", "restore", lone.String())
 	e.want(e.del(ana, lone), 204, "")
 	e.want(e.del(ana, root), 204, "")
@@ -751,4 +767,28 @@ func TestMine(t *testing.T) {
 		t.Fatal("banned: no answer")
 	}
 	e.want(e.call("GET", "/v1/comments/"+kept.String()+"/mine", "", nil), 401, "session_invalid")
+}
+
+// S18: a thread's answer says whether the server takes mentions, even with
+// no comment yet: "mentions": true on read and one with the feature on,
+// absent with it off.
+func TestMentionsThreadFlag(t *testing.T) {
+	on := newMentionsEnv(t)
+	if on.read("example.org").Body["mentions"] != true {
+		t.Fatal("empty thread: no flag")
+	}
+	ana := on.old("ana")
+	id := on.post(ana, "example.com", "hi")
+	if on.want(on.one("example.com", id), 200, "").Body["mentions"] != true {
+		t.Fatal("one: no flag")
+	}
+	off := newEnv(t)
+	if _, ok := off.read("example.org").Body["mentions"]; ok {
+		t.Fatal("flag off: member present")
+	}
+	bob := off.old("bob")
+	id = off.post(bob, "example.com", "hi")
+	if _, ok := off.want(off.one("example.com", id), 200, "").Body["mentions"]; ok {
+		t.Fatal("flag off: member present on one")
+	}
 }

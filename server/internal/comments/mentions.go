@@ -424,8 +424,10 @@ func (s *Service) HandleRemoveMention(w http.ResponseWriter, r *http.Request) er
 // cannot be settled by a later refusal (a ban, a session error) or by a
 // public read (a held comment reads as absent); this read can, and it works
 // while banned (§2.2 step 5). Present: the row exists, is this account's,
-// and is not "deleted"; anything else, someone else's comment included, is
-// false, so it tells nothing about other people's comments.
+// is not "deleted" and still has its words (a Delete of a held or removed
+// comment keeps the row's state but clears the words); anything else,
+// someone else's comment included, is false, so it tells nothing about
+// other people's comments.
 func (s *Service) HandleMine(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.Need{Banned: true})
@@ -437,10 +439,20 @@ func (s *Service) HandleMine(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var present bool
-	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM comments WHERE id = $1 AND account_id = $2 AND state <> 'deleted')`,
+	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM comments WHERE id = $1 AND account_id = $2 AND state <> 'deleted' AND body IS NOT NULL)`,
 		id, sess.Account).Scan(&present); err != nil {
 		return err
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"present": present})
 	return nil
+}
+
+// markMentions adds "mentions": true to a thread's answer (read, one) with
+// the feature on, so the field can offer mentions on a thread with no
+// comment yet; the comments' own members say nothing there. Off: absent.
+func (s *Service) markMentions(out map[string]any) map[string]any {
+	if s.Mentions {
+		out["mentions"] = true
+	}
+	return out
 }

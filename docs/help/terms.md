@@ -1,7 +1,7 @@
 ---
 title: Plain's rules, in plain words
 title_es: Las reglas de Plain, en palabras simples
-keys: { en: [rules, terms, terms of use, allowed, age, how old, community guidelines], es: [reglas, términos, edad, qué está permitido] }
+keys: { en: [rules, terms, terms of use, age, how old, community guidelines, what's not allowed, minimum age, how old must i be, community rules], es: [reglas, términos, edad, qué está permitido, edad mínima, cuántos años necesito, reglas de la comunidad, qué no está permitido, normas] }
 place: none
 kind: privacy
 since: 2612091530

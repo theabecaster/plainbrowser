@@ -1,7 +1,7 @@
 ---
 title: The first-launch screens
 title_es: Las pantallas de bienvenida
-keys: { en: [intro, onboarding, welcome, first launch, skip, skip intro, set as default browser, not now, show intro again, replay intro, welcome screens, introduction, let's go], es: [introducción, bienvenida, primera vez, saltar, omitir, volver a ver la introducción, pantallas de bienvenida] }
+keys: { en: [intro, onboarding, welcome, first launch, skip intro, set as default browser, show intro again, replay intro, welcome screens, introduction, let's go, see the intro again, first time screens, setup screens, tour, onboarding screens], es: [introducción, bienvenida, primera vez, volver a ver la introducción, pantallas de bienvenida, ver la bienvenida otra vez, tutorial, recorrido, primeras pantallas, pantallas del principio, presentación, saltar la introducción] }
 place: none
 kind: howto
 since: 2612091530

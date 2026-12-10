@@ -1,7 +1,7 @@
 ---
 title: Speak your search
 title_es: Buscar con la voz
-keys: { en: [dictate, dictation, voice search, speak, microphone, mic, talk to search, say my search, voice typing], es: [dictar, dictado, búsqueda por voz, micrófono, hablar, voz] }
+keys: { en: [dictate, dictation, voice search, speak, microphone, mic, talk to search, say my search, voice typing, search by voice, talk instead of typing, voice input, microphone button, say a website, speak to search], es: [dictar, dictado, búsqueda por voz, micrófono, hablar, voz, buscar por voz, hablar en vez de escribir, dictar búsqueda, botón del micrófono, buscar hablando, dicto, escribir con la voz] }
 place: none
 kind: howto
 since: 2612091530

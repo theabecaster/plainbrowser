@@ -1,7 +1,7 @@
 ---
 title: Several photos in one message
 title_es: Varias fotos en un mensaje
-keys: { en: [photo pile, stack of photos, several photos, multiple photos, spread photos, photo grid, see all photos], es: [pila de fotos, varias fotos, muchas fotos, cuadrícula de fotos, ver todas las fotos] }
+keys: { en: [photo pile, stack of photos, several photos, multiple photos, spread photos, photo grid, see all photos, photos stacked, photos in a pile, open all photos, spread out photos, close the grid, pile of pictures], es: [pila de fotos, varias fotos, muchas fotos, cuadrícula de fotos, ver todas las fotos, fotos amontonadas, fotos apiladas, ver fotos del mensaje, abrir todas las fotos, montón de fotos] }
 place: none
 kind: howto
 since: 2612091530

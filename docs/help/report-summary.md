@@ -1,7 +1,7 @@
 ---
 title: Report a wrong summary
 title_es: Reportar un resumen incorrecto
-keys: { en: [report summary, report ai, bad summary, wrong summary, summary is wrong, misleading summary, offensive summary, flag summary, report answer], es: [reportar resumen, resumen incorrecto, resumen malo, resumen engañoso, denunciar resumen] }
+keys: { en: [report summary, report ai, bad summary, wrong summary, summary is wrong, misleading summary, offensive summary, flag summary, report answer, inaccurate summary, summary made a mistake, flag a summary, summary is offensive], es: [reportar resumen, resumen incorrecto, resumen malo, resumen engañoso, denunciar resumen, el resumen está mal, resumen equivocado, reportar el resumen, resumen ofensivo, banderita del resumen] }
 place: none
 kind: howto
 since: 2612091530

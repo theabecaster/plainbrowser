@@ -1,7 +1,7 @@
 ---
 title: Start using Messages
 title_es: Empezar a usar Messages
-keys: { en: [messages, sign up, create account, account, chat, username, sign in, join messages, email code, 6-digit code, code didn't arrive, new code, spam, start chatting, chat with friends, message friends, log in, messages button, unread, get started, messaging, message people, chat feature, messages icon, messages on a new tab], es: [mensajes, crear cuenta, registrarse, iniciar sesión, nombre de usuario, código por correo, código de 6 dígitos, no llega el código, código nuevo, mandar mensajes, chatear, chatear con amigos, entrar a mensajes, mensajes sin leer, botón de mensajes, crear una cuenta para mensajes, empezar a usar mensajes, configurar mensajes] }
+keys: { en: [messages, sign up, create account, username, sign in, join messages, email code, 6-digit code, code didn't arrive, new code, start chatting, chat with friends, message friends, log in, messages button, unread, get started, messaging, message people, chat feature, messages icon, messages on a new tab, verification code, email never came], es: [mensajes, crear cuenta, registrarse, iniciar sesión, nombre de usuario, código por correo, código de 6 dígitos, no llega el código, código nuevo, mandar mensajes, chatear, chatear con amigos, entrar a mensajes, mensajes sin leer, botón de mensajes, crear una cuenta para mensajes, empezar a usar mensajes, configurar mensajes, código de verificación, registrarme, me registro] }
 place: messages
 kind: howto
 since: 2612091530

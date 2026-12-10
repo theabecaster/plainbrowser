@@ -1,7 +1,7 @@
 ---
 title: A friend's key changed
 title_es: La clave de un amigo cambió
-keys: { en: [key changed, identity changed, not delivered, accept key, friend new phone, friend can't see my messages, messages not going through, verify, check code, new key], es: [la clave cambió, no entregado, aceptar clave, mi amigo no ve mis mensajes] }
+keys: { en: [key changed, identity changed, not delivered, accept key, friend new phone, friend can't see my messages, messages not going through, check code, new key, friend's key changed, accept new key, key change, friend reinstalled, check their code, compare codes], es: [la clave cambió, no entregado, aceptar clave, mi amigo no ve mis mensajes, cambió la clave, clave nueva, mi amigo cambió de teléfono, aceptar la clave nueva, comprobar código, comparar códigos] }
 place: none
 kind: howto
 since: 2612091530

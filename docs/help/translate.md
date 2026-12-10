@@ -1,7 +1,7 @@
 ---
 title: Translate a page
 title_es: Traducir una página
-keys: { en: [translate, translation, another language, foreign language, english, translate page, page in another language, translate to english, spanish, french, german, chinese, foreign page, translating, translated], es: [traducir, traducción, otro idioma, traducir página, traduzco una página, página en inglés, inglés, en otro idioma, traducir al español, idioma, francés, alemán, página en otro idioma] }
+keys: { en: [translate, translation, another language, foreign language, english, translate page, page in another language, translate to english, spanish, french, german, chinese, foreign page, translating, translated, can't read this language, translate website, auto translate], es: [traducir, traducción, otro idioma, traducir página, traduzco una página, página en inglés, inglés, en otro idioma, traducir al español, idioma, francés, alemán, página en otro idioma, traducir sitio, traducir esta página, no entiendo el idioma, traducir automáticamente, traduce la página] }
 place: page.translate
 kind: howto
 since: 2612091530

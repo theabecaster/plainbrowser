@@ -1,7 +1,7 @@
 ---
 title: iCloud sync between your devices
 title_es: Sincronizar con iCloud entre tus dispositivos
-keys: { en: [sync, icloud, other devices, ipad, sync tabs, tabs from my ipad, on other devices, sync bookmarks, syncing, synced, other phone, tabs on my other iphone], es: [sincronizar, icloud, otros dispositivos, pestañas del ipad] }
+keys: { en: [sync, icloud, other devices, ipad, sync tabs, tabs from my ipad, on other devices, sync bookmarks, syncing, synced, other phone, tabs on my other iphone, sync with ipad, sync between devices, see tabs from my ipad, turn off sync, stop syncing, same tabs on ipad], es: [sincronizar, icloud, otros dispositivos, pestañas del ipad, sincronizar con el ipad, sincronización, pestañas de otro dispositivo, desactivar sincronización, apagar icloud, mismas pestañas en el ipad, sincronizar favoritos, sincronizo] }
 place: none
 kind: howto
 since: 2612091530

@@ -1,7 +1,7 @@
 ---
 title: Add Plain's search to your Home Screen
 title_es: Poner la búsqueda de Plain en tu pantalla de inicio
-keys: { en: [widget, home screen widget, lock screen widget, search widget, add widget, search from home screen, quick search], es: [widget, widget de búsqueda, pantalla de inicio, pantalla bloqueada, buscar desde inicio] }
+keys: { en: [widget, home screen widget, lock screen widget, search widget, add widget, search from home screen, quick search, put plain on home screen, search bar on home screen, plain widget, widget sizes], es: [widget, widget de búsqueda, pantalla de inicio, pantalla bloqueada, buscar desde inicio, widget de plain, plain en pantalla de inicio, barra de búsqueda en inicio, agregar widget] }
 place: none
 kind: howto
 since: 2612091530

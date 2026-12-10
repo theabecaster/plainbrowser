@@ -1,7 +1,7 @@
 ---
 title: Pop-ups
 title_es: Ventanas emergentes
-keys: { en: [popup, pop-up, popups, new window, blocked window, allow popups, popup blocked, bank popup], es: [ventana emergente, permitir ventanas emergentes, emergentes] }
+keys: { en: [popup, pop-up, popups, new window, blocked window, allow popups, popup blocked, bank popup, pop up blocked, allow pop ups, site opens new window, popup blocker, allow popups for this site], es: [ventana emergente, permitir ventanas emergentes, emergentes, ventanas emergentes bloqueadas, permitir pop ups, bloqueador de ventanas, popup, ventana bloqueada, se abre una ventana] }
 place: page.popups
 kind: howto
 since: 2612091530

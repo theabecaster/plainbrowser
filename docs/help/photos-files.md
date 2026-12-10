@@ -1,7 +1,7 @@
 ---
 title: Send photos, videos and files
 title_es: Enviar fotos, videos y archivos
-keys: { en: [photo, photos, picture, video, file, attach, send picture, camera, tap to load, no longer available, save photo, save to photos, download photo, viewer, share photo], es: [foto, fotos, video, archivo, adjuntar, enviar foto, guardar foto, descargar foto, compartir foto] }
+keys: { en: [photo, photos, picture, video, file, attach, send picture, tap to load, no longer available, save photo, save to photos, download photo, viewer, share photo, send a photo, send video, send a pdf, attach file, share a picture in chat, send pictures, file too big], es: [foto, fotos, video, archivo, adjuntar, enviar foto, guardar foto, descargar foto, compartir foto, mandar foto, mandar una foto, mandar video, enviar archivo, enviar video, mando una foto, adjuntar archivo, archivo muy grande, mandar fotos en el chat] }
 place: none
 kind: howto
 since: 2612091530

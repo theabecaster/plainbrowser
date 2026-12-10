@@ -1,7 +1,7 @@
 ---
 title: Open a new window
 title_es: Abrir una ventana nueva
-keys: { en: [new window, windows, other windows, second window, two windows, multiple windows, ipad window, switch window], es: [ventana nueva, ventanas, otra ventana, dos ventanas, cambiar de ventana] }
+keys: { en: [new window, windows, other windows, second window, two windows, multiple windows, ipad window, switch window, open another window, plain window on ipad, new window ipad, go to other window], es: [ventana nueva, ventanas, otra ventana, dos ventanas, cambiar de ventana, abrir otra ventana, nueva ventana, ventana de plain en ipad] }
 place: none
 kind: howto
 since: 2612091530

@@ -1,7 +1,7 @@
 ---
 title: Messages on a new iPhone
 title_es: Messages en un iPhone nuevo
-keys: { en: [new phone, new iphone, setting up, looking for your messages, messages missing, lost messages, start fresh, restore messages, reinstall, too many devices, try again, device limit, setting up messages, stuck setting up], es: [teléfono nuevo, iphone nuevo, mensajes perdidos, empezar de cero, reinstalar, demasiados dispositivos, setting up messages, no avanza, se queda cargando, configurando mensajes, buscando tus mensajes] }
+keys: { en: [new phone, new iphone, looking for your messages, messages missing, lost messages, start fresh, restore messages, reinstall, too many devices, device limit, setting up messages, stuck setting up, switched phones, changed phones, messages gone after reinstall, transfer messages, move messages to new phone, old messages missing], es: [teléfono nuevo, iphone nuevo, mensajes perdidos, empezar de cero, reinstalar, demasiados dispositivos, setting up messages, no avanza, se queda cargando, configurando mensajes, buscando tus mensajes, cambié de teléfono, cambié de celular, celular nuevo, pasar mensajes al nuevo iphone, perdí mis mensajes, no aparecen mis mensajes, transferir mensajes, reinstalé la app] }
 place: passport
 kind: howto
 since: 2612091530

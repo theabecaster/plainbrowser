@@ -1,7 +1,7 @@
 ---
 title: Report a problem or tell Abe something
 title_es: Reportar un problema o decirle algo a Abe
-keys: { en: [report bug, problem, feedback, suggestion, feature request, contact abe, bug in plain], es: [error, reportar un error, problema, sugerencia, comentarios] }
+keys: { en: [report bug, feedback, suggestion, feature request, contact abe, bug in plain, something is broken, send feedback, tell abe, found a bug, app crashed, plain crashes, contact the developer], es: [reportar un error, sugerencia, reportar un problema, decirle algo a abe, la app se cierra, falla la app, mandar sugerencia, encontré un error] }
 place: none
 kind: howto
 since: 2612091530

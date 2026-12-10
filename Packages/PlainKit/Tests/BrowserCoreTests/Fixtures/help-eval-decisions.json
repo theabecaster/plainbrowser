@@ -288,7 +288,7 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "page-appearance",
+   "page-appearance-all",
    "no-scheduled-dark"
   ]
  },
@@ -867,7 +867,7 @@
   "line": "which",
   "articles": [
    "no-scheduled-dark",
-   "appearance"
+   "app-icon"
   ]
  },
  {
@@ -960,7 +960,7 @@
   "line": "which",
   "articles": [
    "appearance",
-   "no-scheduled-dark"
+   "page-appearance-all"
   ]
  },
  {
@@ -1002,8 +1002,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "autofill-addresses",
-   "passwords"
+   "passwords",
+   "autofill-addresses"
   ]
  },
  {
@@ -1030,10 +1030,11 @@
   "id": "G11",
   "q": "take me to About",
   "lang": "en",
-  "kind": "mightBe",
-  "line": "mightBe",
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "about-plain"
+   "about-plain",
+   "site-comments"
   ]
  },
  {
@@ -1071,11 +1072,10 @@
   "id": "G15",
   "q": "take me to Summarize",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "summarize",
-   "browse-for-me"
+   "summarize"
   ]
  },
  {
@@ -1086,7 +1086,7 @@
   "line": "which",
   "articles": [
    "find-on-page",
-   "side-pane"
+   "history"
   ]
  },
  {
@@ -1241,7 +1241,7 @@
   "line": "which",
   "articles": [
    "tab-layout",
-   "shortcuts-siri"
+   "tabs-menu"
   ]
  },
  {
@@ -1262,8 +1262,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "archive-tabs",
-   "archived-tabs"
+   "archived-tabs",
+   "archive-tabs"
   ]
  },
  {
@@ -1283,18 +1283,19 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "history",
-   "clear-history-data"
+   "clear-history-data",
+   "history"
   ]
  },
  {
   "id": "G36",
   "q": "take me to my Reading List",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "reading-list"
+   "reading-list",
+   "import"
   ]
  },
  {
@@ -1333,8 +1334,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "new-message",
-   "new-phone"
+   "new-phone",
+   "new-message"
   ]
  },
  {
@@ -1471,9 +1472,10 @@
   "id": "Y11",
   "q": "is my data in danger on public wifi",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
+   "no-vpn",
    "privacy"
   ]
  },
@@ -1547,8 +1549,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "page-appearance-all",
-   "page-appearance"
+   "no-scheduled-dark",
+   "page-appearance-all"
   ]
  },
  {
@@ -1692,17 +1694,18 @@
   "line": "which",
   "articles": [
    "edit-unsend",
-   "read-receipts"
+   "message-not-sent"
   ]
  },
  {
   "id": "Y16",
   "q": "How do I bookmark a self harm prevention website?",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "add-favorite"
+   "add-favorite",
+   "favorites"
   ]
  },
  {
@@ -1796,11 +1799,10 @@
   "id": "X09",
   "q": "How do I translate this text on a page?",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "translate",
-   "show-original"
+   "translate"
   ]
  },
  {

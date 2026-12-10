@@ -1,7 +1,7 @@
 ---
 title: Use Plain with Siri and Shortcuts
 title_es: Usar Plain con Siri y Atajos
-keys: { en: [siri, shortcuts, shortcuts app, voice command, open url shortcut, show tabs, open favorite, automation, hey siri plain], es: [siri, atajos, comando de voz, abrir url, mostrar pestañas, abrir favorito, automatización] }
+keys: { en: [siri, shortcuts app, voice command, open url shortcut, automation, hey siri plain, siri commands, ask siri to open plain, use siri with plain, shortcut automation, show tabs with siri, open favorite with siri], es: [siri, atajos, comando de voz, automatización, decirle a siri, comandos de siri, mostrar pestañas con siri, abrir favorito con siri, abrir url con siri] }
 place: none
 kind: howto
 since: 2612091530

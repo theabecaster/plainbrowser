@@ -1,7 +1,7 @@
 ---
 title: Sign in with a different account
 title_es: Entrar con otra cuenta
-keys: { en: [different account, switch account, another account, use a new account, different email, use this account, wrong account, other account, sign in again], es: [otra cuenta, cambiar de cuenta, cuenta diferente, usar una cuenta nueva, otro correo] }
+keys: { en: [different account, switch account, another account, use a new account, different email, use this account, wrong account, other account, sign in again, change account, log in with another account, switch to my other account], es: [otra cuenta, cambiar de cuenta, cuenta diferente, usar una cuenta nueva, otro correo, entrar con otra cuenta, iniciar sesión con otra cuenta, cambio de cuenta, otra cuenta de correo] }
 place: none
 kind: problem
 since: 2612091530

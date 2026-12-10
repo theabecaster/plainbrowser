@@ -870,7 +870,8 @@ import Testing
     /// A page asked again while an old list's page unwinds, and a read that begins meanwhile
     /// and is still on its way when that page ends: no page is asked while that read is on its
     /// way (its cursor would be the old list's); the page waits for the read, then asks, and
-    /// the list ends whole, each entry once.
+    /// the list ends whole, each entry once. The held read is let go either by the page waiting
+    /// for it (right) or by a page asked during it (wrong, and recorded), so no timing decides.
     @Test func aPageAskedDuringAReadUsesThatReadsCursor() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
@@ -879,13 +880,12 @@ import Testing
             guard box.armed else { return }
             if url.query?.contains("before") == true {
                 guard box.hooked else { return }
-                // A page while the second read is held: asked with the old list's cursor.
                 box.log.append(box.release ? "page" : "page during the read")
                 box.release = true
             } else if box.started >= 1 {
-                // The second read waits at the server until the test lets it in.
+                // The second read waits at the server until something lets it in.
                 box.log.append("gated")
-                _ = await Self.until { box.release }
+                if await !Self.until({ box.release }) { box.log.append("gate timed out") }
             }
         }, after: { url in
             guard box.armed, !box.hooked, url.query?.contains("before") == true, let center = box.center else { return }
@@ -899,16 +899,33 @@ import Testing
         })
         let center = NoticesCenter(client: NoticesClient(transport: ordered, now: { Self.now }), now: { Self.now })
         box.center = center
+        // The page about to wait for the held read lets it go.
+        center.waitsForRead = { if box.log.contains("gated") { box.release = true } }
         await center.refresh(force: true)
         box.armed = true
         await center.loadMore()
-        // Time for a page that would not wait for the read to reach the server.
-        for _ in 0..<200 { await Task.yield() }
-        box.release = true
         for waiter in box.waiters { await waiter.value }
-        #expect(box.hooked && box.log.contains("gated"))
+        #expect(box.hooked && box.log.contains("gated") && !box.log.contains("gate timed out"), "\(box.log)")
         #expect(!box.log.contains("page during the read"), "\(box.log)")
         #expect(center.notices.count == 65 && Set(center.notices.map(\.id)).count == 65, "the list whole, each entry once")
+    }
+
+    /// A page that also holds an entry already shown, at a newer revision (an answered appeal
+    /// moved it down the order): the newer word replaces the shown one in its place.
+    @Test func aPageTakesTheNewerWordOfAnEntryAlreadyShown() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        for index in 0..<59 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
+        // Added last, so once answered it sorts last (page two); waiting, it leads page one.
+        var waiting = Self.removed(id: "a")
+        waiting.appeal = .init(state: .waiting, at: Self.now)
+        await server.add(waiting, seen: true)
+        let center = NoticesCenter(client: NoticesClient(transport: server, now: { Self.now }), now: { Self.now })
+        await center.refresh(force: true)
+        #expect(center.notices.first?.id == "a")
+        await server.operatorChanges("a") { $0.appeal?.state = .upheld; $0.appeal?.answeredAt = Self.now; $0.appeal?.answer = .kept }
+        await center.loadMore()
+        #expect(center.notice("a")?.appeal?.state == .upheld, "the answer, not Appeal sent")
+        #expect(center.notices.count == 60 && Set(center.notices.map(\.id)).count == 60)
     }
 
     /// Yields until `condition` holds, at most `limit` times (a broken handshake fails the test
@@ -1623,6 +1640,23 @@ import Testing
         #expect(await center.openFromNotification() == .notices)
         await server.setRoutesOff(true)
         #expect(await center.openFromNotification() == .passport)
+    }
+
+    /// A sign-out while the tapped account's list is read: nothing of that account opens.
+    @Test func aNotificationTapOpensNothingAfterASignOut() async {
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), seen: true)
+        let box = CenterBox()
+        let hooked = Hooked(server: server) { path in
+            guard path.hasSuffix("/notices"), box.hooked, let center = box.center else { return }
+            box.hooked = false
+            center.reset()
+        }
+        let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now })
+        box.center = center
+        box.hooked = true
+        #expect(await center.openFromNotification() == nil)
+        #expect(await center.openFromNotification() == .notices)
     }
 
     // MARK: Review round 44 (Codex, adversarial)

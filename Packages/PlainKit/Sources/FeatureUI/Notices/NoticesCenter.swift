@@ -150,6 +150,8 @@ public final class NoticesCenter {
     /// The page under way: the list it was asked of, and which call it is.
     @ObservationIgnored private var paging: (task: Task<Void, Never>, epoch: Int, id: Int)?
     @ObservationIgnored private var pagingID = 0
+    /// Tests only: a page about to wait for a read under way.
+    @ObservationIgnored var waitsForRead: (() -> Void)?
     /// The account push's tap came before Plain became active, and when: the open about to
     /// begin shows Notices, so it takes no toast. A tap whose activation never came within the
     /// open's wait (`NotificationChoices.openWait`) is forgotten.
@@ -254,8 +256,10 @@ public final class NoticesCenter {
     /// cancelled, say for a conversation's notification): nothing opens over what it showed.
     public func openFromNotification() async -> NotificationOpen? {
         noToastThisOpen()
+        let generation = self.generation
         await refresh(force: true)
-        guard !Task.isCancelled else { return nil }
+        // A sign-out meanwhile: nothing of that account opens.
+        guard !Task.isCancelled, generation == self.generation else { return nil }
         return availability == .unavailable ? .passport : .notices
     }
 
@@ -392,6 +396,7 @@ public final class NoticesCenter {
             var waited = -1
             while let reading, readingID != waited {
                 waited = readingID
+                waitsForRead?()
                 await reading.value
             }
             // A page asked of a list a read has since replaced ends first (its answer is
@@ -434,10 +439,20 @@ public final class NoticesCenter {
             let replaced = outOfPlace.intersection(page.notices.map(\.id))
             let known = Set(notices.map(\.id)).subtracting(replaced)
             let arriving = page.notices.filter { !known.contains($0.id) }.compactMap { merged($0, at: started) }
+            // An entry already shown that this page also holds (it moved down the order, say an
+            // answered appeal): its newer word is taken in its place, not dropped.
+            for incoming in page.notices where known.contains(incoming.id) {
+                if let index = notices.firstIndex(where: { $0.id == incoming.id }), let now = merged(incoming, at: started) {
+                    notices[index] = now
+                }
+            }
             notices.removeAll { replaced.contains($0.id) }
             heldPast.subtract(replaced)
             outOfPlace.subtract(replaced)
             notices += arriving
+            // A page that brought nothing new and points back where it began goes nowhere: Try
+            // Again, rather than asking the same page forever.
+            if arriving.isEmpty, page.next == cursor { pageFailed = true }
             next = page.next
             pruneAppeals()
         } catch {

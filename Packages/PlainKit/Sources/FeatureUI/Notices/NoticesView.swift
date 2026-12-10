@@ -72,7 +72,7 @@ struct NoticesView: View {
                             .frame(maxWidth: .infinity)
                             // Again for each read of the list: a page asked of the list a read
                             // replaced is dropped, and this one asks the new list's.
-                            .task(id: center.pagesOf) { await center.loadMore() }
+                            .task(id: PageAsk(list: center.pagesOf, cursor: center.next)) { await center.loadMore() }
                     }
                 }
                 .listRowBackground(Color.clear)
@@ -634,6 +634,13 @@ struct NoticeAppealField: View {
     /// The search field's 36 pt for one line; the plate fills most of it.
     static let height: CGFloat = 36
     static let plate: CGFloat = 28
+}
+
+/// What the list's end asks for: the next page of this read of the list. A new read, or a page
+/// that moved the cursor without a new row, asks again.
+private struct PageAsk: Equatable {
+    var list: Int
+    var cursor: String?
 }
 
 extension EnvironmentValues {

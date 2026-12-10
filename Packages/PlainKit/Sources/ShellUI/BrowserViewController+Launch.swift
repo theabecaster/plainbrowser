@@ -179,7 +179,7 @@ extension BrowserViewController {
         guard let cover = launchUI.cover, let picture = launchUI.plan.picture else { return }
         if let image = picture.take(waitingUpTo: FixedChoices.launchPictureWait) {
             cover.image = image
-            onLaunchPictureShown?("picture")
+            reportLaunchPicture("picture", on: cover)
             return
         }
         Task { [weak self, weak cover] in
@@ -188,8 +188,16 @@ extension BrowserViewController {
             cover.alpha = 0
             cover.image = image
             Motion.animate(Motion.quick) { cover.alpha = 1 }
-            self.onLaunchPictureShown?("late")
+            self.reportLaunchPicture("late", on: cover)
         }
+    }
+
+    /// `onLaunchPictureShown`, when the cover with its picture is in the window, not hidden, and
+    /// above the page container's other views.
+    private func reportLaunchPicture(_ how: String, on cover: LaunchCoverView) {
+        guard cover.image != nil, cover.window != nil, !cover.isHidden,
+              cover.superview?.subviews.last === cover else { return }
+        onLaunchPictureShown?(how)
     }
 
     /// The restored session is in (`startSession`): the real tab takes over from the placeholder.

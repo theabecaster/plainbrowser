@@ -375,22 +375,28 @@ private final class DebugFrameWatch: NSObject {
 }
 
 /// One of Messages' views, frame by frame as drawn: a pop is a frame where it jumps, or comes into
-/// or goes out of sight in place. Its geometry is what shows: its frame within its mask, within
-/// the window (the divider's card past the window's edge is not seen, and its mask's removal at
-/// rest changes nothing that shows).
+/// or goes out of sight in place.
+///
+/// Its geometry is each edge of its frame within its mask, held inside the window: off screen an
+/// edge rests on the window's edge, so the history runs on through leaving and entering the window
+/// (a view thrown off screen, or one that comes in and jumps, is a frame like any other), and what
+/// lies past the window's edge (the divider's card once its mask comes off) changes nothing.
 ///
 /// The springs that move Messages (`Motion`: 0.32 s at the fastest, ω = 2π / 0.32, no bounce or
-/// 0.1 when flicked) bound each frame, for a travel L (the window's height for the surface, the
-/// pane's slide or the divider's span for the pane) and the frame's real time dt:
-/// - Speed: no edge faster than ω·L (a spring from rest peaks near 0.37·ω·L).
-/// - Acceleration: an edge's speed changes by at most (ω²·L + 2ω·|v|) · 1.25 · dt, plus 4 pt
-///   of rounding over the frame. A teleport of δ points reads as a speed change of δ/dt, so it is
-///   caught above about 1.25·ω²·L·dt² (≈ 40 pt for a 300 pt pane at 60 Hz, a quarter of that at
-///   120 Hz); a smaller one is not told apart from a spring's own start.
-/// - Into sight: unhidden or added, it shows no deeper than a spring from rest can bring it in
-///   dt (½·ω²·L·dt², a quarter more, 2 pt), unless still transparent (a fade starts at 0); coming
-///   into the window from off screen, no deeper than the speed cap allows over dt.
-/// - Out of sight: hidden or removed only where none of it shows.
+/// 0.1 when flicked) bound each pair of frames, for a travel L (the window's height for the
+/// surface; the pane's slide or the divider's span for the pane) and the frames' real time dt.
+/// A spring's acceleration is ω²·x + 2ζω·v for its distance x to the target (at most L) and speed v:
+/// - Speed: no edge faster than ω·L (from rest a spring peaks near 0.37·ω·L).
+/// - Acceleration: an edge's speed changes by at most (ω²·L + 2ω·v') · 1.1 · dt, plus 2 pt of
+///   rounding over the frame, where v' is the speed at the frame's start plus what ω²·L adds in dt. A frame that departs from that by δ points is caught when δ is
+///   above about 1.1·ω²·L·dt² + 2 pt (≈ 37 pt for a 300 pt pane at 60 Hz, a quarter of that
+///   at 120 Hz). Motion that keeps inside the bound every frame is what a spring can do, and is
+///   not told apart from one.
+/// - Unhidden or added: it shows no deeper than a spring from rest reaches in dt
+///   (½·ω²·L·dt² · 1.1 + 2 pt), unless still near transparent (a fade starts at 0); and its
+///   next frame's speed is at most what a spring from rest reaches in that time.
+/// - Hidden or removed: only where none of it shows, or as transparent as a fade at 12 a second
+///   could have left it.
 /// - Opacity: no faster than 12 a second (the fades run 0.2 s).
 /// A change of the window's bounds (rotation, a resize) starts the history again.
 @MainActor
@@ -399,13 +405,20 @@ private final class DebugDrawnMotion {
         var rect: CGRect
         var opacity: CGFloat
         var root: CGRect
-        /// What shows of it: inside the window, wider and taller than 2 pt; nil otherwise.
-        var visible: CGRect? {
+        /// How far into sight it is: the smaller side of what shows inside the window, 0 when
+        /// nothing wider and taller than 2 pt does.
+        var depth: CGFloat {
             let inside = rect.intersection(root)
-            return !inside.isNull && inside.width > 2 && inside.height > 2 ? inside : nil
+            return !inside.isNull && inside.width > 2 && inside.height > 2 ? min(inside.width, inside.height) : 0
         }
-        /// How far into sight it is: the visible part's smaller side, 0 when none shows.
-        var depth: CGFloat { visible.map { min($0.width, $0.height) } ?? 0 }
+        /// minX, maxX, minY, maxY, each held inside the window.
+        var edges: [CGFloat] {
+            func hold(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat { min(max(value, low), high) }
+            return [
+                hold(rect.minX, root.minX, root.maxX), hold(rect.maxX, root.minX, root.maxX),
+                hold(rect.minY, root.minY, root.maxY), hold(rect.maxY, root.minY, root.maxY),
+            ]
+        }
     }
 
     let name: String
@@ -413,9 +426,12 @@ private final class DebugDrawnMotion {
     /// The first pop: what, at which frame, and the numbers.
     private(set) var first = "-"
     private var last: (time: CFTimeInterval, sample: Sample?)?
-    /// The visible edges' speeds (minX, maxX, minY, maxY) between the last two frames, while it showed.
+    /// The edges' speeds between the last two frames; or, the frame after it came into sight, the
+    /// most a spring from rest could have reached.
     private var speed: [CGFloat]?
+    private var speedFromRest: CGFloat?
     private static let omega = 2 * CGFloat.pi / 0.32
+    private static let slack: CGFloat = 1.1
 
     init(name: String) {
         self.name = name
@@ -427,59 +443,55 @@ private final class DebugDrawnMotion {
         guard let previous else { return }
         let dt = CGFloat(time - previous.time)
         guard dt > 0.001 else { return }
-        let omega = Self.omega, cap = omega * travel
-        let fade = 0.05 + 12 * dt
+        let omega = Self.omega, slack = Self.slack, pull = omega * omega * travel
         switch (previous.sample, sample) {
         case (nil, nil):
             speed = nil
+            speedFromRest = nil
         case (nil, let now?):
-            // Unhidden or added: from rest, as far as a spring gets in dt, or still transparent.
             speed = nil
-            let reach = 0.5 * omega * omega * travel * dt * dt * 1.25 + 2
-            if now.depth > reach, now.opacity > fade {
+            speedFromRest = pull * slack * dt
+            let reach = 0.5 * pull * dt * dt * slack + 2
+            if now.depth > reach, now.opacity > 0.05 + 12 * dt {
                 pop("in,f\(frame),d\(Int(now.depth)),max\(Int(reach)),o\(Self.text(now.opacity))")
             }
         case (let before?, nil):
             speed = nil
-            if before.depth > 0, before.opacity > 0.05 {
+            speedFromRest = nil
+            if before.depth > 0, before.opacity > 0.05 + 12 * dt {
                 pop("out,f\(frame),d\(Int(before.depth)),o\(Self.text(before.opacity))")
             }
         case (let before?, let now?):
             guard before.root.size == now.root.size else {
                 speed = nil
+                speedFromRest = nil
                 return
             }
             if abs(now.opacity - before.opacity) / dt > 12 {
                 pop("opacity,f\(frame),\(Self.text(before.opacity))>\(Self.text(now.opacity))")
             }
-            guard let shown = now.visible else {
-                speed = nil
-                return
-            }
-            guard let was = before.visible else {
-                // Into the window from off screen: no deeper than the speed cap allows.
-                speed = nil
-                let reach = cap * dt * 1.25 + 2
-                if now.depth > reach, now.opacity > 0.05 {
-                    pop("enter,f\(frame),d\(Int(now.depth)),max\(Int(reach))")
-                }
-                return
-            }
-            let edges = [shown.minX - was.minX, shown.maxX - was.maxX, shown.minY - was.minY, shown.maxY - was.maxY].map { $0 / dt }
+            let edges = zip(now.edges, before.edges).map { ($0 - $1) / dt }
+            let rounding = 2 / dt
             for index in edges.indices {
-                if abs(edges[index]) > cap + 4 / dt {
-                    pop("fast,f\(frame),e\(index),\(Int(edges[index])),max\(Int(cap + 4 / dt))")
+                let moving = edges[index]
+                if abs(moving) > omega * travel + rounding {
+                    pop("fast,f\(frame),e\(index),\(Int(moving)),max\(Int(omega * travel + rounding))")
                     break
                 }
-                if let speed {
-                    let allowed = (omega * omega * travel + 2 * omega * abs(speed[index])) * 1.25 * dt + 4 / dt
-                    if abs(edges[index] - speed[index]) > allowed {
-                        pop("jump,f\(frame),e\(index),\(Int(speed[index]))>\(Int(edges[index])),max\(Int(allowed))")
-                        break
-                    }
+                let was = speed?[index] ?? 0
+                let known = speed != nil || speedFromRest != nil
+                guard known else { continue }
+                let start = speed != nil ? abs(was) : (speedFromRest ?? 0)
+                // The speed within the frame is at most the start's plus what the pull adds in dt.
+                let within = start + pull * slack * dt
+                let allowed = (pull + 2 * omega * within) * slack * dt + rounding + (speed == nil ? start : 0)
+                if abs(moving - was) > allowed {
+                    pop("jump,f\(frame),e\(index),\(Int(was))>\(Int(moving)),max\(Int(allowed))")
+                    break
                 }
             }
             speed = edges
+            speedFromRest = nil
         }
     }
 

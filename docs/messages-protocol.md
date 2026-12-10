@@ -468,6 +468,15 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    item off it. A new install drops the deleted install's settled copies (a joined key; a made key iCloud
    Keychain holds) and keeps a key only that phone holds. Ending a session never drops an unsettled key (a pending key, or a made
    key iCloud Keychain does not hold), even when the sign-out could not be kept on disk.
+   A copy is "made" only while a marker names its own public key, so a Start Fresh interrupted
+   between its writes leaves a copy that reads as joined. A list read right after the server
+   took a Start Fresh key that the new key does not sign (a replay, a broken signature) keeps
+   the key pending. A sign-out's leftovers keep the public key they were made under and are
+   written under that key alone; settings and the profile go up only while the list is still
+   signed by it. Without a pin, no key is guessed among several in iCloud Keychain.
+   A session's codes end with the session (`join_ended` `cancelled`); a code already answered
+   outlives renewals until it is read or expires; a failed renewal keeps the code on screen and
+   keeps looking for its answer; every code's life counts from when its request went out.
 
 The server can see that a join happened; it cannot open or forge an answer (no `S`, no `En`
 private key), pass off an older list (the checkpoint), or add a device (the list is signed by the

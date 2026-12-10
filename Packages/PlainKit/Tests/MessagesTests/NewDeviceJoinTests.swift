@@ -762,6 +762,32 @@ struct NewDeviceJoinTests {
         try await eventually("ready by the code on screen") { await new.probe.account.isReady }
     }
 
+    /// A new code's answer comes slowly: its life counts from when it went out, so the phone
+    /// renews it before the server ends it.
+    @Test func aSlowRegistrationNeverStretchesTheCodesLife() async throws {
+        let server = FakeServer()
+        let clock = TestClock()
+        let old = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore())
+        try await old.signUp(name: "ana", handle: "ana")
+        await old.engine.reportJoinCapable()
+        let new = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "s", sleep: Self.shortPause, now: { clock.now }, cloud: InMemorySecretStore(),
+            keyWait: 0.1
+        )
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("the ask") { await new.probe.setupStep == .keyMissing }
+        await server.holdAnswers("/v1/account/joins")
+        await new.engine.startJoinCode(isPad: false)
+        try await eventually("the code on its way") { await server.answersWaiting("/v1/account/joins") > 0 }
+        let sent = clock.now
+        clock.advance(40)
+        await server.stopHoldingAnswers("/v1/account/joins")
+        await server.releaseAnswers("/v1/account/joins")
+        _ = try await shownCode(new)
+        let code = try #require(await new.engine.joins.active.first)
+        #expect(code.expiresAtMs <= sent + 600_000 + 2_000, "the code outlives the server's")
+    }
+
     /// Ready by Start Fresh: the phone tells the server at once that it scans codes.
     @Test func startFreshReportsThatThePhoneScans() async throws {
         let server = FakeServer()

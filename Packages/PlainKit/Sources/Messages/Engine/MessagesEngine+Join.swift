@@ -245,6 +245,9 @@ extension MessagesEngine {
             recipient: Bytes32(privateKey.publicKey.rawRepresentation)!, deviceKey: deviceKey.publicKey,
             kind: joins.isPad ? .pad : .phone
         )
+        // The code's life counts from when it went out: the server started it at some moment
+        // after that, so a slow answer never keeps a code on screen past its end.
+        let sent = nowMs
         let started: Wire.JoinStarted = try await api.call(
             "POST", "/v1/account/joins", token: token,
             body: Wire.JoinStart(joinID: code.join.bytes, kind: Int(code.kind.rawValue), commit: code.commit.raw)
@@ -254,11 +257,10 @@ extension MessagesEngine {
             try? await api.run("DELETE", "/v1/account/joins/\(Base64URL.encode(code.join.bytes))?reason=cancelled", token: token)
             return
         }
-        let now = nowMs
         let life = UInt64(max(60, started.expiresInS)) * 1000
         joins.active.append(ActiveJoin(
             code: code, privateKey: privateKey,
-            renewAtMs: now + life - UInt64(FixedChoices.messagesJoinRenewEarly * 1000), expiresAtMs: now + life
+            renewAtMs: sent + life - UInt64(FixedChoices.messagesJoinRenewEarly * 1000), expiresAtMs: sent + life
         ))
         // The code just replaced stays readable; older ones the server dropped.
         if joins.active.count > 2 { joins.active.removeFirst(joins.active.count - 2) }

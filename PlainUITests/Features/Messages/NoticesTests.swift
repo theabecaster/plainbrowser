@@ -10,6 +10,13 @@ import XCTest
 final class NoticesTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
+        // A ceiling, not a wait: on a loaded iPad simulator XCUITest's typing can leave its wait
+        // for the app to idle stuck at 60 s for every action after it ("App animations complete
+        // notification not received"), while the app's main thread is idle. Seen on origin/dev
+        // too (AutoFillTests typing into the search field, 2026-12-10). The appeal tests type,
+        // then make up to four actions: 2 minutes could not hold them (docs/testing.md, "Raise a
+        // deadline only for a wait on something outside Plain").
+        executionTimeAllowance = 330
     }
 
     // MARK: The toast

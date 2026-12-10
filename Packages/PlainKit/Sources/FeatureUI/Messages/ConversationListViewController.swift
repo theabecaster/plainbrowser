@@ -1224,6 +1224,7 @@ final class ListEmptyView: UIView {
     private let title = UILabel()
     private let label = UILabel()
     private var setup: ChatSetup?
+    private var sideInsets: [NSLayoutConstraint] = []
 
     var showsAction = false {
         didSet { layoutButton() }
@@ -1277,12 +1278,35 @@ final class ListEmptyView: UIView {
         stack.setCustomSpacing(Spacing.xl, after: label)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
-        NSLayoutConstraint.activate([
+        // A word of the button's title is never broken: it keeps its width over the side insets
+        // (the iPad's side pane, 2026-12-10: "Star t Fres h").
+        button.setContentCompressionResistancePriority(.required - 1, for: .horizontal)
+        sideInsets = [
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.sideInset(for: bounds.width)),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.sideInset(for: bounds.width)),
+        ]
+        sideInsets.forEach { $0.priority = .defaultHigh + 10 }
+        NSLayoutConstraint.activate(sideInsets + [
             stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -Spacing.xl),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Spacing.xl * 2),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Spacing.xl * 2),
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: Spacing.l),
             stack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: Spacing.l),
         ])
+    }
+
+    /// Wide margins where there is room; a narrow pane (the iPad's or the Duo's side pane) gives
+    /// the words its width instead.
+    private static func sideInset(for width: CGFloat) -> CGFloat {
+        width > 0 && width < FixedChoices.messagesEmptyNarrowWidth ? Spacing.l : Spacing.xl * 2
+    }
+
+    override func layoutSubviews() {
+        let inset = Self.sideInset(for: bounds.width)
+        if sideInsets.first?.constant != inset {
+            sideInsets[0].constant = inset
+            sideInsets[1].constant = -inset
+        }
+        super.layoutSubviews()
     }
 
     @available(*, unavailable)

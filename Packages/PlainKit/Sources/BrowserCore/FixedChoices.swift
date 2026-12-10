@@ -1689,6 +1689,10 @@ public enum FixedChoices {
     /// The locked screen's column at most this wide: the Unlock capsule reads as one wide button
     /// on a phone and stays a button, not a bar, on the Duo's inner screen and an iPad.
     public static let privateLockColumnWidth: CGFloat = 360
+    /// The Messages list's empty or setup view narrower than this (the side pane on an iPad or the
+    /// Duo's inner screen) keeps small side margins: the wide ones left its words about 95 pt and
+    /// broke Start Fresh mid-word (2026-12-10). Every phone's full width is wider.
+    public static let messagesEmptyNarrowWidth: CGFloat = 320
     /// The locked screen's mark sits this far down the window's height (its centre), in the
     /// upper middle where the eye lands, leaving the lower part to the buttons in thumb reach.
     public static let privateLockMarkHeight: CGFloat = 0.36

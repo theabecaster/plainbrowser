@@ -49,6 +49,13 @@ New items go under "Open" or "New".
   run. Next: mark the sheet ready only once that screen change's transition has completed
   (`Transaction.addAnimationCompletion`), and check whether a person's tap that early is
   dropped too.
+- **On the Duo's inner screen the Passport's sheet did not move under a test's header drag
+  with the keyboard up.** There it is a centered form sheet. `SheetDragTests` on the unfolded
+  Duo (Device Hub) saw no drag on any screen, on origin/dev with only the trace added
+  (0f2527cb6) as on the branch. It passes on the closed Duo and the iPhone 17, where the
+  check runs it. Not checked by hand, and the simulator's video of that screen failed to
+  record. Check on the Duo whether a person can drag it, and whether UIKit keeps a form sheet
+  still while the keyboard is up.
 
 ### UI test stalls (2026-12-10, signin-sheet-stutter)
 

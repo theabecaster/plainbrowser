@@ -1131,18 +1131,21 @@ public final class TabStore {
     /// Returns the archived ids; the shell drops their engine tabs but keeps their state files,
     /// so a restored tab comes back where it was. Run it at launch and on each return to the
     /// foreground. The due check runs off the main thread; the store changes on it.
+    /// - Parameter room: how many tabs the archive can still take (`archivedTabLimit` minus what
+    ///   it holds). Past it the archive would drop its oldest tabs, so only the longest idle
+    ///   `room` tabs move now and the rest wait for a pass with room.
     @discardableResult
-    public func archiveIdleTabs(after setting: ArchiveAfter) async -> [TabID] {
+    public func archiveIdleTabs(after setting: ArchiveAfter, room: Int = .max) async -> [TabID] {
         guard setting.interval != nil else { return [] }
         let date = now()
         let visible = visibleTabIDs
         let candidates = windows.flatMap(\.tabIDs).compactMap { id -> IdleCandidate? in
             // An empty tab stays open: archived, it would bring nothing back.
-            guard let entry = tabs[id], entry.url != nil, !entry.isPinned, !visible.contains(id) else { return nil }
+            guard let entry = tabs[id], entry.url != nil, !entry.isPinned, !entry.isPrivate, !visible.contains(id) else { return nil }
             return IdleCandidate(id: id, lastActiveAt: entry.lastActiveAt)
         }
         guard !candidates.isEmpty else { return [] }
-        let due = await Self.dueTabs(candidates, setting: setting, now: date)
+        let due = Array(await Self.dueTabs(candidates, setting: setting, now: date).prefix(max(room, 0)))
         guard !due.isEmpty else { return [] }
 
         // The store may have changed during the hop: check every rule again.
@@ -1246,7 +1249,9 @@ public final class TabStore {
 
     @concurrent
     private nonisolated static func dueTabs(_ candidates: [IdleCandidate], setting: ArchiveAfter, now: Date) async -> [TabID] {
-        candidates.filter { setting.isDue(lastActive: $0.lastActiveAt, now: now) }.map(\.id)
+        // Oldest first, so a pass that has room for only some archives the longest idle.
+        candidates.filter { setting.isDue(lastActive: $0.lastActiveAt, now: now) }
+            .sorted { $0.lastActiveAt < $1.lastActiveAt }.map(\.id)
     }
 
     private func saveSession() {

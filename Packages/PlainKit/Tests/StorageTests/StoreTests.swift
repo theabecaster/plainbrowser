@@ -78,6 +78,79 @@ import Testing
         #expect(try await database.savedCustomSearchEngine() == nil)
     }
 
+    private func storedArchive(_ database: AppDatabase) async throws -> (value: String?, marker: String?) {
+        try await database.writer.read { db in
+            (try String.fetchOne(db, sql: "SELECT value FROM setting WHERE key = 'archiveAfter'"),
+             try String.fetchOne(db, sql: "SELECT value FROM setting WHERE key = 'archiveDayApplied'"))
+        }
+    }
+
+    private func seed(_ database: AppDatabase, _ value: String) async throws {
+        try await database.writer.write { db in
+            try db.execute(sql: "INSERT INTO setting (key, value) VALUES ('archiveAfter', ?)", arguments: [value])
+        }
+    }
+
+    @Test func savedWeekBecomesDayOnce() async throws {
+        let database = try AppDatabase.inMemory()
+        try await seed(database, "oneWeek")
+        #expect(try await database.applyArchiveDayOnce())
+        #expect(try await database.settings().archiveAfter == .oneDay)
+        #expect(try await storedArchive(database).marker == "1")
+        #expect(try await !database.applyArchiveDayOnce(), "a second launch does nothing")
+    }
+
+    @Test func otherSavedValuesAreNotTouched() async throws {
+        for value in ["twelveHours", "oneDay", "never"] {
+            let database = try AppDatabase.inMemory()
+            try await seed(database, value)
+            #expect(try await !database.applyArchiveDayOnce())
+            #expect(try await storedArchive(database).value == value)
+            #expect(try await storedArchive(database).marker == "1")
+        }
+    }
+
+    @Test func unsetStaysUnsetAndReadsAsTheDayDefault() async throws {
+        let database = try AppDatabase.inMemory()
+        #expect(try await !database.applyArchiveDayOnce())
+        #expect(try await storedArchive(database).value == nil, "nothing is written for the setting")
+        #expect(try await database.settings().archiveAfter == .oneDay)
+    }
+
+    @Test func aWeekPickedAfterTheChangeKeepsAcrossLaunches() async throws {
+        let database = try AppDatabase.inMemory()
+        try await seed(database, "oneWeek")
+        try await database.applyArchiveDayOnce()
+        _ = try await database.updateSettings { $0.archiveAfter = .oneWeek }
+        #expect(try await !database.applyArchiveDayOnce())
+        #expect(try await database.settings().archiveAfter == .oneWeek)
+        // A fresh install picks it too, before or after its first launch.
+        let fresh = try AppDatabase.inMemory()
+        try await fresh.applyArchiveDayOnce()
+        _ = try await fresh.updateSettings { $0.archiveAfter = .oneWeek }
+        try await fresh.applyArchiveDayOnce()
+        #expect(try await fresh.settings().archiveAfter == .oneWeek)
+    }
+
+    /// A kill between the value and the marker leaves neither: the value and the marker are one
+    /// transaction, so the next launch starts from the saved week again.
+    @Test func aWriteThatFailsMidwayLeavesNeitherTheValueNorTheMarker() async throws {
+        let database = try AppDatabase.inMemory()
+        try await seed(database, "oneWeek")
+        try await database.writer.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER failMarker BEFORE INSERT ON setting WHEN new.key = 'archiveDayApplied'
+                BEGIN SELECT RAISE(ABORT, 'killed'); END
+                """)
+        }
+        await #expect(throws: (any Error).self) { try await database.applyArchiveDayOnce() }
+        let midway = try await storedArchive(database)
+        #expect(midway.value == "oneWeek" && midway.marker == nil)
+        try await database.writer.write { db in try db.execute(sql: "DROP TRIGGER failMarker") }
+        #expect(try await database.applyArchiveDayOnce())
+        #expect(try await database.settings().archiveAfter == .oneDay)
+    }
+
     @Test func archiveDefaultIsOneDayAndAChosenValueKeeps() async throws {
         #expect(BrowserSettings.defaults.archiveAfter == .oneDay)
         let database = try AppDatabase.inMemory()

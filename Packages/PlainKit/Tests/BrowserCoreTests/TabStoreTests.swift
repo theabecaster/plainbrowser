@@ -458,6 +458,36 @@ import Testing
         #expect(store.takeArchiveNotice(for: Profile.defaultID) == 0)
     }
 
+    /// The first pass after the default moved to a day: many tabs at once, all counted for the
+    /// switcher's "N tabs archived · Show" notice, which says so once.
+    @Test func aBigFirstPassIsCountedForTheNotice() async {
+        let store = makeStore()
+        for n in 0..<40 { store.open(url("old\(n)"), inBackground: true) }
+        store.open(url("shown"))
+        clock.advance(3 * 86_400)
+        #expect(await store.archiveIdleTabs(after: .oneDay).count == 40)
+        #expect(store.takeArchiveNotice(for: Profile.defaultID) == 40)
+        #expect(store.takeArchiveNotice(for: Profile.defaultID) == 0)
+    }
+
+    /// The archive keeps 1,000 tabs and drops its oldest past that: a pass with room for only
+    /// some archives the longest idle first and leaves the rest open for a later pass.
+    @Test func aPassMovesOnlyWhatFitsTheArchiveOldestFirst() async {
+        let store = makeStore()
+        let oldest = store.open(url("oldest"), inBackground: true)
+        clock.advance(3600)
+        let middle = store.open(url("middle"), inBackground: true)
+        clock.advance(3600)
+        let newest = store.open(url("newest"), inBackground: true)
+        store.open(url("shown"))
+        clock.advance(3 * 86_400)
+        #expect(await store.archiveIdleTabs(after: .oneDay, room: 0).isEmpty)
+        #expect(await store.archiveIdleTabs(after: .oneDay, room: 2) == [oldest, middle])
+        #expect(store.tabs[newest] != nil, "left open for the next pass")
+        #expect(store.takeArchiveNotice(for: Profile.defaultID) == 2)
+        #expect(await store.archiveIdleTabs(after: .oneDay, room: 5) == [newest])
+    }
+
     @Test func archiveIntervalsFollowTheSetting() async {
         let store = makeStore()
         let tab = store.open(url("a"), inBackground: true)

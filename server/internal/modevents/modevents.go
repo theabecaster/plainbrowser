@@ -1092,6 +1092,26 @@ func BanIsCurrent(ctx context.Context, tx pgx.Tx, e *Event) (bool, error) {
 	return current, err
 }
 
+// CommentIsCurrent says whether an active comment decision is still the
+// comment's. A previous build knows nothing of decisions: when it restored
+// the comment after this one (its `comments restore` log row is later) and
+// then held or removed it again, this decision stands for a restriction
+// that was lifted, and the one in force now has none yet (BackfillComment
+// gives it one).
+func CommentIsCurrent(ctx context.Context, tx pgx.Tx, e *Event) (bool, error) {
+	if e.Comment == nil {
+		return true, nil
+	}
+	var stale bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ops_log WHERE command = 'comments restore' AND note = $1 AND at > $2)`,
+		e.Comment.String(), e.At).Scan(&stale)
+	return !stale, err
+}
+
+// ErrCommentMoved refuses to act on a comment decision that is not the
+// comment's now (CommentIsCurrent).
+var ErrCommentMoved = errors.New("refused: the comment changed since this decision (a previous build restored it and decided again); run notices backfill, then read it again. Nothing changed")
+
 // ErrBanMoved refuses an answer to a ban decision that is not the account's
 // ban now (BanIsCurrent).
 var ErrBanMoved = errors.New("refused: the account's ban changed since this decision (a previous build lifted it or banned again); run notices backfill, then read it again. Nothing changed")
@@ -1114,6 +1134,9 @@ func FindTargets(ctx context.Context, q db.Querier, now time.Time) (Targets, err
 				ORDER BY x.at DESC, x.id DESC LIMIT 1) l ON true
 			WHERE c.state = 'removed' AND c.body IS NOT NULL AND l.at > $1::timestamptz - interval '90 days'
 			AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment' AND (e.state = 'active' OR e.changed_at >= l.at))
+		UNION SELECT e.comment_id FROM mod_events e JOIN comments c ON c.id = e.comment_id
+			WHERE e.kind = 'comment' AND e.state = 'active' AND c.state IN ('held', 'removed')
+			AND EXISTS (SELECT 1 FROM ops_log x WHERE x.command = 'comments restore' AND x.note = c.id::text AND x.at > e.at)
 		UNION SELECT e.comment_id FROM mod_events e JOIN comments c ON c.id = e.comment_id
 			WHERE e.kind = 'comment' AND e.state = 'active' AND (c.state = 'visible'
 				OR (c.state IN ('removed', 'deleted') AND c.body IS NULL)
@@ -1252,6 +1275,25 @@ func BackfillComment(ctx context.Context, tx pgx.Tx, cm Comment, now time.Time) 
 	if err != nil {
 		return c, err
 	}
+	// A previous build restored the comment after this decision and held or
+	// removed it again: the decision was reversed then (as comments restore
+	// does, with its notices), and the restriction in force now is a new
+	// decision with its own appeal, made below from that build's log.
+	replaced := false
+	if ev != nil && (cm.State == "held" || cm.State == "removed") {
+		current, err := CommentIsCurrent(ctx, tx, ev)
+		if err != nil {
+			return c, err
+		}
+		if !current {
+			c.Reversed++
+			restored := true
+			if _, err := Reverse(ctx, tx, ev, Reversal{Restored: &restored, By: "server", Now: now}); err != nil {
+				return c, err
+			}
+			ev, replaced = nil, true
+		}
+	}
 	if ev != nil {
 		switch {
 		case cm.State == "visible":
@@ -1340,9 +1382,11 @@ func BackfillComment(ctx context.Context, tx pgx.Tx, cm Comment, now time.Time) 
 		if err != nil || at == nil || !at.After(now.Add(-90*24*time.Hour)) {
 			return c, err
 		}
+		// A decision changed since this removal already stands for it, unless
+		// it is the one just reversed as replaced.
 		var later bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM mod_events WHERE comment_id = $1 AND kind = 'comment' AND changed_at >= $2)`,
-			cm.ID, *at).Scan(&later); err != nil || later {
+			cm.ID, *at).Scan(&later); err != nil || (later && !replaced) {
 			return c, err
 		}
 		phase := PhaseRemoved
@@ -1462,7 +1506,10 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 		// A reporter's entry goes with its report's own time: 90 days from
 		// when the report arrived, seen or not.
 		`DELETE FROM mod_events e WHERE e.kind = 'report' AND e.at <= $1::timestamptz - interval '90 days'`,
-		`DELETE FROM mod_events e WHERE (e.silent OR e.state = 'retracted') AND e.changed_at < $1::timestamptz - interval '90 days'
+		// A silent decision goes 90 days after the action, whatever changed
+		// it later (a restore); a retracted one 90 days after it was taken back.
+		`DELETE FROM mod_events e WHERE ((e.silent AND e.at < $1::timestamptz - interval '90 days')
+				OR (e.state = 'retracted' AND e.changed_at < $1::timestamptz - interval '90 days'))
 			AND NOT EXISTS (SELECT 1 FROM mod_appeals p WHERE p.event_id = e.id AND p.state = 'waiting')`,
 		`DELETE FROM mod_events e WHERE NOT e.silent AND e.state <> 'retracted'
 			AND NOT (e.state = 'active' AND (e.kind = 'ban'

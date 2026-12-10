@@ -388,3 +388,68 @@ func TestBackfillKeepsOnlyTheBansOwnReport(t *testing.T) {
 		t.Fatalf("bases: ben %q, cat %q, dan %q", basis(ben), basis(cat), basis(dan))
 	}
 }
+
+// During the overlap a previous build restores a held comment and holds it
+// again. The decision of the first hold no longer stands for anything: an
+// answer to its appeal is refused (it would restore the new hold), and the
+// backfill reverses it, as that restore would have, and gives the hold in
+// force its own decision, with its own appeal, from that build's log.
+func TestAPreviousBuildsRestoreAndHoldIsANewDecision(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	c := e.post(ana, "words")
+	e.mustOps("comments", "hold", c.String(), "--account", "@ana")
+	first := e.commentEvent(c)
+	e.seen(ana, first.ID, 1)
+	e.want(e.appeal(ana, first.ID, "hidden", 1, "This was a fair comment."), 200, "")
+	// The previous build: restore, then hold again, each with its log row.
+	e.clock.Advance(time.Hour)
+	e.exec(`UPDATE comments SET state = 'visible' WHERE id = $1`, c)
+	e.exec(`INSERT INTO ops_log (at, command, note) VALUES ($1, 'comments restore', $2)`, e.clock.Now(), c.String())
+	e.clock.Advance(time.Hour)
+	held := e.clock.Now()
+	e.exec(`UPDATE comments SET state = 'held' WHERE id = $1`, c)
+	e.exec(`INSERT INTO ops_log (at, command, note) VALUES ($1, 'comments hold', $2)`, held, c.String())
+	e.refused("a previous build restored it", "appeals", "reverse", first.ID, "--account", "@ana", "--rev", "1")
+	e.refused("a previous build restored it", "comments", "remove", c.String(), "--account", "@ana", "--rule", "3", "--rev", "1")
+	if e.state(c) != "held" {
+		t.Fatal("a refused command changed the comment")
+	}
+	out := e.mustOps("notices", "backfill")
+	if !strings.Contains(out, "hidden 1") || !strings.Contains(out, "events reversed 1") {
+		t.Fatalf("backfill: %s", out)
+	}
+	if got := e.str(`SELECT state || ':' || restored::text FROM mod_events WHERE id::text = $1`, first.ID); got != "reversed:true" {
+		t.Fatalf("the first hold's decision: %s", got)
+	}
+	var now event
+	if now = e.eventOf(`comment_id = $1 AND kind = 'comment' AND state = 'active'`, c); now.ID == "" || now.ID == first.ID || now.Phase != "hidden" || now.Rev != 1 {
+		t.Fatalf("the hold in force: %+v", now)
+	}
+	if e.count(`SELECT count(*) FROM mod_events WHERE id::text = $1 AND at = $2`, now.ID, held) != 1 {
+		t.Fatal("the new decision is not dated by that build's hold")
+	}
+	// A second run changes nothing.
+	if out := e.mustOps("notices", "backfill"); !strings.HasPrefix(out, "ban events added 0, hidden 0, removed 0; events reversed 0") {
+		t.Fatalf("second run: %s", out)
+	}
+}
+
+// A silent removal restored later still goes 90 days after the removal: its
+// copied text and reason are not kept another 90 days from the restore.
+func TestASilentDecisionGoesNinetyDaysAfterTheAction(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	c := e.post(ana, "silent")
+	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "6", "--silent", "--reason", "bulk")
+	e.clock.Advance(89 * day)
+	e.mustOps("comments", "restore", c.String(), "--account", "@ana", "--rev", "1")
+	if e.count(`SELECT count(*) FROM mod_events WHERE comment_id = $1 AND silent AND state = 'reversed'`, c) != 1 {
+		t.Fatal("the restore did not reverse the silent decision")
+	}
+	e.clock.Advance(2 * day)
+	e.runJob("expire_mod_events")
+	if n := e.count(`SELECT count(*) FROM mod_events WHERE comment_id = $1`, c); n != 0 {
+		t.Fatalf("%d silent decisions kept past 90 days after the removal", n)
+	}
+}

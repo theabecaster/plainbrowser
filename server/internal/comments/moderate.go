@@ -281,7 +281,15 @@ func AutoHold(ctx context.Context, pool db.Beginner, id ids.ID, rule HoldRule, n
 // again after a restore it did not see.
 func checkTarget(ctx context.Context, tx pgx.Tx, comment ids.ID, ev *modevents.Event, rev *int) error {
 	if ev != nil {
-		return modevents.CheckRev(ev, rev)
+		if err := modevents.CheckRev(ev, rev); err != nil {
+			return err
+		}
+		if current, err := modevents.CommentIsCurrent(ctx, tx, ev); err != nil {
+			return err
+		} else if !current {
+			return modevents.ErrCommentMoved
+		}
+		return nil
 	}
 	last, err := modevents.CommentRev(ctx, tx, comment)
 	if err != nil {
@@ -499,6 +507,11 @@ func onEvent(ctx context.Context, pool db.Beginner, eventID ids.ID, t Target, fn
 		}
 		if err := modevents.CheckRev(ev, t.Rev); err != nil {
 			return err
+		}
+		if current, err := modevents.CommentIsCurrent(ctx, tx, ev); err != nil {
+			return err
+		} else if !current {
+			return modevents.ErrCommentMoved
 		}
 		return fn(tx, ev, c, root)
 	}

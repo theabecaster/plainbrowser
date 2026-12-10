@@ -298,6 +298,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
+        // VoiceOver reads the header (back, the chat's name, its word) before the history, the way
+        // it is seen; the header stays last among the subviews so it draws and takes touches over
+        // the history it floats on (hidden-rework, docs/research/hidden-rework.md section 5).
+        view.accessibilityElements = [header, collectionView, jumpButton, composer]
         let composerWidth = composer.widthAnchor.constraint(equalTo: view.widthAnchor)
         composerWidth.priority = .defaultHigh
         NSLayoutConstraint.activate([

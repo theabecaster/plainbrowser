@@ -225,7 +225,7 @@ import UIKit
         #expect(field.tokens.map(\.friend.handle) == ["leo"])
     }
 
-    @Test func row4a_anEditOverPartOfANameTakesTheWholeName() async {
+    @Test func row4a_anEditOverPartOfANameTakesTheWholeName() async throws {
         let (model, field, window) = await sheet()
         defer { window.isHidden = true; model.close() }
         type("hi @ro", in: field)
@@ -242,9 +242,12 @@ import UIKit
         let board = pasteboard()
         board.string = "pasted"
         field.textView.pasteboard = board
+        // The typing goes at the end, after the space: the edit above left the caret before it.
+        field.textView.selectedRange = NSRange(location: (field.text as NSString).length, length: 0)
         type("@ro", in: field)
         field.mentions.pick(robin, how: "test")
         let name = (field.text as NSString).range(of: "Robin García")
+        try #require(name.location != NSNotFound, "the name went in")
         field.textView.selectedRange = NSRange(location: name.location + 2, length: 3)
         field.textView.paste(nil)
         #expect(!field.text.contains("Rob"), "the paste took the whole name")

@@ -509,17 +509,17 @@ func TestAReportThePreviousBuildClosedGetsItsEntry(t *testing.T) {
 	c := e.post(ana, "x")
 	r := e.report(ben, c)
 	e.exec(`UPDATE comment_reports SET state = 'closed', outcome = 'no_action', closed_at = $2 WHERE id = $1`, r, e.clock.Now())
-	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "reporters' entries added 1") || entries(r) != 1 {
+	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "reporters' entries added or corrected 1") || entries(r) != 1 {
 		t.Fatalf("backfill: %s", out)
 	}
-	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "reporters' entries added 0") || entries(r) != 1 {
+	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "reporters' entries added or corrected 0") || entries(r) != 1 {
 		t.Fatalf("second backfill: %s", out)
 	}
 	// Seen, then gone with retention 90 days on, its report still held:
 	// never written again.
 	e.clock.Advance(91 * day)
 	e.exec(`DELETE FROM mod_events WHERE kind = 'report' AND report_id = $1`, r)
-	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "reporters' entries added 0") || entries(r) != 0 {
+	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "reporters' entries added or corrected 0") || entries(r) != 0 {
 		t.Fatalf("backfill after retention: %s", out)
 	}
 	d := e.post(ana, "y")
@@ -549,10 +549,10 @@ func TestABackfillCorrectsAnOutcomeThePreviousBuildChanged(t *testing.T) {
 	}
 	// The previous build closes it again, as removed, and writes no entry.
 	e.exec(`UPDATE comment_reports SET outcome = 'removed', closed_at = $2 WHERE id = $1`, r, e.clock.Now())
-	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "reporters' entries added 1") || outcome(r) != "acted" {
+	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "reporters' entries added or corrected 1") || outcome(r) != "acted" {
 		t.Fatalf("backfill: %s (entry %q)", out, outcome(r))
 	}
-	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "reporters' entries added 0") || outcome(r) != "acted" {
+	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "reporters' entries added or corrected 0") || outcome(r) != "acted" {
 		t.Fatalf("second backfill: %s", out)
 	}
 }
@@ -778,7 +778,7 @@ func TestAReportersEntryGoesWithItsReportsTime(t *testing.T) {
 	e.clock.Advance(91 * day)
 	e.exec(`UPDATE comment_reports SET state = 'closed', outcome = 'no_action', closed_at = $2 WHERE id = $1`, r3, e.clock.Now())
 	e.exec(`UPDATE schema_migrations SET applied_at = $1 WHERE version = 31`, e.clock.Now().Add(-time.Hour))
-	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "reporters' entries added 0") {
+	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "reporters' entries added or corrected 0") {
 		t.Fatalf("backfill wrote an old report's entry: %s", out)
 	}
 	e.runJob("expire_mod_events")

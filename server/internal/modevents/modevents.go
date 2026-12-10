@@ -937,13 +937,13 @@ func ReportOutcome(ctx context.Context, tx pgx.Tx, kind string, reporter, report
 // Counts is what a backfill did.
 type Counts struct {
 	Bans, Hidden, Removed, Reversed, Orphans, Closed, HeldToRemoved int64
-	// ReportEntries: reporters' entries for reports a previous build closed
-	// during the deploy (ReportEntryTargets).
+	// ReportEntries: reporters' entries added or corrected for reports a
+	// previous build closed during the deploy (ReportEntryTargets).
 	ReportEntries int64
 }
 
 func (c Counts) String() string {
-	return fmt.Sprintf("ban events added %d, hidden %d, removed %d; events reversed %d, closed %d; events of deleted accounts removed %d; holds that became removals %d; reporters' entries added %d",
+	return fmt.Sprintf("ban events added %d, hidden %d, removed %d; events reversed %d, closed %d; events of deleted accounts removed %d; holds that became removals %d; reporters' entries added or corrected %d",
 		c.Bans, c.Hidden, c.Removed, c.Reversed, c.Closed, c.Orphans, c.HeldToRemoved, c.ReportEntries)
 }
 

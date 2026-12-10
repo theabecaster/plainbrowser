@@ -15,21 +15,57 @@ esac
 
 open -a /Applications/Xcode.app/Contents/Applications/DeviceHub.app
 sleep 2
+# A loaded Mac starts Device Hub slowly: its process is there before its menu bar and windows
+# are, and an early look failed with "Can't get menu bar 1 of process DeviceHub. Invalid index"
+# (-1719), which sent the Duo's inner rows to the resizable stand-in (2026-12-09, three lanes).
+# The script waits up to 45 s for the menu bar, and the whole press is tried three times.
+press() {
 # perl's alarm, not timeout(1): macOS 26 has no timeout.
-perl -e 'alarm 60; exec @ARGV' osascript - "$name" "$state" <<'OSA'
+perl -e 'alarm 90; exec @ARGV' osascript - "$name" "$state" <<'OSA'
 on run argv
   set simName to item 1 of argv
   set foldState to item 2 of argv
   tell application "System Events" to tell process "DeviceHub"
-    -- A closed or hidden window comes back from the Window menu.
+    set ready to false
+    repeat 45 times
+      try
+        get menu bar 1
+        set ready to true
+        exit repeat
+      end try
+      delay 1
+    end repeat
+    if not ready then error "Device Hub's menu bar never came"
+    -- A closed or hidden window comes back from the Window menu: the simulator's own item, or
+    -- else the devices window ("Devices (No Selection)" once every window was closed, seen on
+    -- this Mac 2026-12-10), whose sidebar then picks the simulator.
     if (count of windows) is 0 then
+      set opened to false
       repeat with m in menu items of menu "Window" of menu bar 1
         try
-          if (name of m) starts with simName then click m
+          if (name of m) starts with simName then
+            click m
+            set opened to true
+            exit repeat
+          end if
         end try
       end repeat
-      delay 1.5
+      if not opened then
+        repeat with m in menu items of menu "Window" of menu bar 1
+          try
+            if (name of m) starts with "Devices" then
+              click m
+              exit repeat
+            end if
+          end try
+        end repeat
+      end if
+      repeat 10 times
+        if (count of windows) > 0 then exit repeat
+        delay 1
+      end repeat
     end if
+    if (count of windows) is 0 then error "Device Hub has no window, and its Window menu brought none back"
     set w to window 1
     set sidebar to outline 1 of scroll area 1 of group 1 of splitter group 1 of group 1 of splitter group 1 of group 1 of w
     repeat with r in rows of sidebar
@@ -50,3 +86,11 @@ on run argv
   end tell
 end run
 OSA
+}
+for try in 1 2 3; do
+  press && exit 0
+  print -u2 "duo-fold: try $try of 3 failed"
+  open -a /Applications/Xcode.app/Contents/Applications/DeviceHub.app
+  sleep 5
+done
+exit 1

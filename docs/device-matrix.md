@@ -111,8 +111,14 @@ scripts/matrix.sh --full                                        # every row, bef
 - One simulator at a time, named `plain-matrix-<row>` (`PLAIN_SIM_PREFIX` must start with
   `plain-matrix`): created for its row, shut down and deleted after it; the exit trap deletes any
   left. Every launch is isolated (`scripts/lib/check-isolation.zsh` runs first).
-- When Device Hub can't be driven (the Mac is locked, or the terminal has no Accessibility
-  access), the Duo's inner rows run in the resizable window at the inner screen's size instead
+- The Duo's inner rows need Device Hub. `scripts/duo-fold.sh` waits up to 45 s for Device Hub's
+  menu bar and tries the press three times (under load its UI was not ready: "Can't get menu bar
+  1 of process DeviceHub", 2026-12-10); with no Device Hub window open it brings the devices
+  window back from the Window menu. A locked screen hides Device Hub from System Events, so run
+  inner rows on a test Mac (`--host mac1`), not this Mac's slot while it is locked. Shots taken
+  with the screen turned (the inner panel, a landscape iPad) carry an orientation tag; the sheets
+  step turns every tagged shot by its tag and drops the tag, so no tile comes out sideways. When Device Hub still can't be
+  driven, the Duo's inner rows run in the resizable window at the inner screen's size instead
   (`devicectl device appResize`, with `-PlainIgnoreOcclusions`), and `summary.txt` says so. That
   window is not the Duo: no fold and no vertical bar. `--resizable` forces it. There the largest
   screen is the whole Resizable display (2560x1440 pt) with the window in its top left corner;

@@ -145,6 +145,16 @@ pick_shots() {
     picked=${best:t}
     rm -f $dir/$base@*.png(N)
   done
+  # A shot taken with the screen turned (the Duo's inner panel, a landscape iPad) keeps its
+  # pixels upright for the panel and an orientation tag (EXIF 6) that turns them: viewers obey
+  # the tag and the sheets did not, so tiles came out sideways. Every tagged shot is turned by
+  # its tag here, and the tag dropped.
+  for f in $dir/*.png(N); do
+    case $(magick identify -format '%[orientation]' $f) in
+      TopLeft|Undefined) ;;
+      *) magick $f -auto-orient $f ;;
+    esac
+  done
   if [[ -n $crop && -n $picked && $picked != *@2560x1440.png ]]; then
     print -r -- "${dir:t}: the resizable window showed nothing; its shots are another screen (see their sizes)" >> $out/summary.txt
   fi

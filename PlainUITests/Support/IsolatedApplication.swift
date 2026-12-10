@@ -117,6 +117,15 @@ extension XCUIApplication {
         ))
     }
 
+    /// `element` is there and inside the window: what `isHittable` means to these tests, without
+    /// its hit point, which the Duo's inner screen never finds (`point(in:at:)`). A view hidden
+    /// or removed leaves the hierarchy, so a closed pane's list fails it.
+    func showsInWindow(_ element: XCUIElement) -> Bool {
+        guard element.exists else { return false }
+        let seen = windowFrame.intersection(element.frame)
+        return !seen.isNull && seen.width >= min(element.frame.width, 44) && seen.height >= min(element.frame.height, 20)
+    }
+
     /// A tap on the middle of `element`, through the window (`point(in:at:)`).
     func tapMiddle(of element: XCUIElement) {
         point(in: element).tap()

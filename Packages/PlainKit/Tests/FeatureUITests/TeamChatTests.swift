@@ -205,6 +205,21 @@ import Testing
         #expect(recorder.kinds() == ["team_consent"])
     }
 
+    @Test func aSecondQuestionWaitsOnTheSameCardAndBothGetTheOneAnswer() async {
+        let recorder = Recorder()
+        recorder.provider = "openai"
+        let chat = await make(recorder)
+        chat.ask("can I save my credit card")
+        await until("the consent card") { chat.entries.last?.consent != nil }
+        chat.ask("can I save my credit card")
+        await until("the second question held") { chat.entries.compactMap(\.consent).first?.later?.count == 1 }
+        #expect(chat.entries.filter { $0.consent != nil }.count == 1)
+        chat.answerConsent(false, entry: chat.entries.first { $0.consent != nil }!.id)
+        await until("both answered from the phone") { chat.entries.filter { $0.text == "Yes, in Settings › AutoFill." }.count == 2 }
+        #expect(chat.entries.allSatisfy { $0.consent == nil || $0.consent?.answer == .no })
+        #expect(recorder.kinds() == ["team_consent"])
+    }
+
     @Test func continueSendsTheQuestionAndTheCloudAnswerShows() async {
         let recorder = Recorder()
         recorder.provider = "openai"
@@ -341,6 +356,22 @@ import Testing
         chat.ask("anything")
         #expect(chat.entries.isEmpty)
         #expect(recorder.sent.isEmpty)
+    }
+
+    @Test func closeWhileACloudAnswerIsAwaitedEndsItsWait() async {
+        let recorder = Recorder()
+        recorder.provider = "openai"
+        let chat = await make(recorder)
+        chat.ask("can I save my credit card")
+        await until("the consent card") { chat.entries.last?.consent != nil }
+        chat.answerConsent(true, entry: chat.entries.last!.id)
+        await until("the question sent") { recorder.sent.count == 2 }
+        #expect(chat.isWriting)
+        chat.close()
+        #expect(chat.closedWaits == 1)
+        // The answer that comes after finds nothing to land in.
+        recorder.onAnswer?(TeamAnswer(inReplyTo: recorder.sent[1]["id"] as! String, kind: "answer", text: "Late"))
+        #expect(chat.entries.isEmpty)
     }
 
     @Test func aQuestionAskedWhileTheLogLoadsKeepsTheLogAndComesAfterIt() async throws {

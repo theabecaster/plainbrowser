@@ -237,11 +237,29 @@ extension BrowserViewController: HelpPlaceOpening {
     private func openSettingsPlace(_ place: HelpPlace, generation: Int) {
         let mark = PlaceMarkRequest(target: place.id)
         mark.onMarked = { [weak self] found in self?.finishPlace(found ? .marked : .missing, generation: generation) }
+        mark.stillWanted = { [weak self] in self?.isSheetMarkWanted(generation) ?? false }
         helpPlacesUI.placeMark = mark
+        endPlaceIfNoMark(generation)
         clearSheetsForPlace(generation) { [weak self] in
-            guard let self, self.helpPlacesUI.generation == generation else { return }
+            guard let self, self.isPlaceOpen(generation) else { return }
             self.showSettings(mark: mark)
-            self.endPlaceIfNoMark(generation)
+        }
+    }
+
+    /// This Open is still the one in progress: same generation, and not ended (by its deadline,
+    /// a missing target, a newer Open).
+    private func isPlaceOpen(_ generation: Int) -> Bool {
+        helpPlacesUI.generation == generation && helpPlacesUI.interval != nil
+    }
+
+    /// A SwiftUI sheet's mark may still play: the Open is in progress and the sheet is up, with
+    /// nothing in the chain of presented screens on its way out.
+    private func isSheetMarkWanted(_ generation: Int) -> Bool {
+        guard isPlaceOpen(generation), var next = presentedViewController else { return false }
+        while true {
+            if next.isBeingDismissed { return false }
+            guard let above = next.presentedViewController else { return true }
+            next = above
         }
     }
 
@@ -260,12 +278,15 @@ extension BrowserViewController: HelpPlaceOpening {
     /// Passport never stacks over an unrelated sheet and its mark never goes under one.
     private func openPassportPlace(_ place: HelpPlace, generation: Int) {
         let host = PassportHost.shared
+        // Every route has the deadline, started now: a sheet that never comes up, a waiter never
+        // called, all end `missing` within it.
+        endPlaceIfNoMark(generation)
         let open = { [weak self] in
-            guard let self, self.helpPlacesUI.generation == generation else { return }
+            guard let self, self.isPlaceOpen(generation) else { return }
             guard let coordinator = host.present() else { return self.finishPlace(.missing, generation: generation) }
             guard place != .passport else {
                 host.whenShown { [weak self] shown in
-                    guard let self, self.helpPlacesUI.generation == generation else { return }
+                    guard let self, self.isPlaceOpen(generation) else { return }
                     guard shown, let top = self.topPresented else { return self.finishPlace(.missing, generation: generation) }
                     PlaceMark.noteShown(in: top.view, place: place.id)
                     UIAccessibility.post(notification: .screenChanged, argument: top.view)
@@ -277,14 +298,14 @@ extension BrowserViewController: HelpPlaceOpening {
             // first, and the words under it come into view with it.
             let mark = PlaceMarkRequest(target: place.id, scrollTo: place == .passportDeleteAccount ? HelpPlace.passportSignOut.id : nil)
             mark.onMarked = { [weak self] found in self?.finishPlace(found ? .marked : .missing, generation: generation) }
+            mark.stillWanted = { [weak self] in self?.isSheetMarkWanted(generation) ?? false }
             self.helpPlacesUI.placeMark = mark
             coordinator.placeMark = mark
             host.whenShown { [weak self] shown in
-                guard let self, self.helpPlacesUI.generation == generation else { return }
+                guard let self, self.isPlaceOpen(generation) else { return }
                 guard shown else { return self.finishPlace(.missing, generation: generation) }
                 mark.fire()
             }
-            self.endPlaceIfNoMark(generation)
         }
         if host.isShownAtHome { return open() }
         clearSheetsForPlace(generation, then: open)
@@ -533,8 +554,9 @@ extension BrowserViewController: HelpPlaceOpening {
         let scales = !PlaceMark.isTooWideToGrow(target, fraction: FixedChoices.helpPlaceMarkScalesBelow)
         PlaceMark.show(target, place: place.id, scales: scales, wanted: { [weak self] in
             // Still this Open's, and the target's screen is not on its way out (a sheet whose
-            // dismissal has begun keeps its window until the end).
-            self?.helpPlacesUI.generation == generation && Self.isOnScreen(target) && !Self.isLeaving(target)
+            // dismissal has begun keeps its window until the end). Whether it is in view is
+            // `PlaceMark.reveal`'s to check, after it scrolls it there.
+            (self?.isPlaceOpen(generation) ?? false) && !Self.isLeaving(target)
         }, marked: { [weak self] shown in
             self?.finishPlace(shown ? .marked : .missing, generation: generation)
         })
@@ -545,7 +567,7 @@ extension BrowserViewController: HelpPlaceOpening {
     /// open, or has no such item, leaves the control itself pulsing.
     private func openMenu(of control: UIControl, marking identifier: String, place: HelpPlace, generation: Int) {
         PlaceMark.reveal(control, wanted: { [weak self] in
-            self?.helpPlacesUI.generation == generation && !Self.isLeaving(control)
+            (self?.isPlaceOpen(generation) ?? false) && !Self.isLeaving(control)
         }) { [weak self] shown in
             guard let self, self.helpPlacesUI.generation == generation else { return }
             guard shown, Self.isOnScreen(control) else { return self.finishPlace(.missing, generation: generation) }

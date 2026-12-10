@@ -1398,9 +1398,14 @@ struct TabSnapshot: Equatable {
     var statusGround: UIColor?
     /// The tab's page is its post frame (`Tab.showsPostFrame`).
     var showsPostFrame: Bool
+    /// The page's zoom and desktop site: Plain Team's cards show both beside the page.
+    var zoomPercent: Int
+    var contentMode: ContentMode
 
     init(_ tab: Tab) {
         showsPostFrame = tab.showsPostFrame
+        zoomPercent = tab.zoomPercent
+        contentMode = tab.contentMode
         url = tab.url
         title = tab.title
         isLoading = tab.isLoading

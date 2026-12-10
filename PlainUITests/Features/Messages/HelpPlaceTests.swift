@@ -52,6 +52,14 @@ final class HelpPlaceTests: XCTestCase {
     /// Dark picked for the site: the pill's own control, its current choice marked.
     func testPageAppearanceInThePill() { driver.expectMarked("page.appearance+pill") }
 
+    /// Reduce Motion: a sheet's row and a menu's control each marked with the tint alone, and
+    /// back at rest after.
+    func testReduceMotionMarksWithTheTintAlone() {
+        driver.reduceMotion = true
+        driver.expectMarked("settings.searchEngine")
+        driver.expectMarked("tabs.switcher")
+    }
+
     func testTabsSwitcher() { driver.expectMarked("tabs.switcher") }
     func testTabsPrivate() { driver.expectMarked("tabs.private") }
     func testTabsArchived() { driver.expectMarked("tabs.archived") }

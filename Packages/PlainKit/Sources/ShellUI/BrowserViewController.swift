@@ -2475,6 +2475,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// A sheet is gone: a toast that waited shows, the tabs tip may show, the archive may have
     /// changed.
     private func sheetDidClose() {
+        // Plain Team's cards beside the page show what the sheet may have changed (a setting's
+        // value, a page's choice).
+        shownMessages?.helpPlacesMayHaveChanged(force: true)
         showPendingToast()
         tabsUI.tip.showIfPossible(in: self)
         session.tabs.refreshArchiveState()

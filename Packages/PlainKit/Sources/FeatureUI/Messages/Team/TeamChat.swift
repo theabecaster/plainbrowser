@@ -95,6 +95,12 @@ nonisolated public struct TeamConsentCard: Codable, Hashable, Sendable {
     public var provider: String
     public var question: String
     public var answer: Answer?
+    /// Questions asked while this card waited for its answer: they wait with it, and go the way
+    /// it decides, in order (one card open per provider, never two that disagree).
+    public var later: [String]?
+
+    /// Every question the card holds, in the order asked.
+    var questions: [String] { ([question] + (later ?? [])).filter { !$0.isEmpty } }
 }
 
 /// The person's answer to the consent card, for one provider (§10.5). A new provider asks again.
@@ -332,8 +338,14 @@ public final class TeamChat {
                         return
                     }
                 } else {
-                    // The one moment the person decides (§10.5): the card holds the question.
-                    append(TeamEntry(role: .assistant, text: TeamWording.consentTitle, consent: TeamConsentCard(provider: provider, question: text)))
+                    // The one moment the person decides (§10.5): the card holds the question. A
+                    // card already waiting takes this one too, so there is never a second card.
+                    if let open = entries.lastIndex(where: { $0.consent?.answer == nil && $0.consent?.provider == provider }) {
+                        entries[open].consent?.later = (entries[open].consent?.later ?? []) + [text]
+                        save()
+                    } else {
+                        append(TeamEntry(role: .assistant, text: TeamWording.consentTitle, consent: TeamConsentCard(provider: provider, question: text)))
+                    }
                     Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "consent")
                     return
                 }
@@ -475,9 +487,14 @@ public final class TeamChat {
 
     /// Continue or No Thanks on the consent card.
     public func answerConsent(_ yes: Bool, entry id: UUID) {
-        guard !isClosed, let index = entries.firstIndex(where: { $0.id == id }), var card = entries[index].consent, card.answer == nil else { return }
-        card.answer = yes ? .yes : .no
-        entries[index].consent = card
+        guard !isClosed, let index = entries.firstIndex(where: { $0.id == id }), let card = entries[index].consent, card.answer == nil else { return }
+        // This answer is the person's word for every card still open (an older one from before a
+        // card held its later questions): none is left offering the other choice.
+        var questions: [String] = []
+        for i in entries.indices where entries[i].consent != nil && entries[i].consent?.answer == nil {
+            questions += entries[i].consent?.questions ?? []
+            entries[i].consent?.answer = yes ? .yes : .no
+        }
         let epoch = nextEpoch()
         consent = TeamConsent(provider: card.provider, yes: yes, cardVersion: FixedChoices.teamConsentCardVersion, epoch: epoch)
         consentGeneration += 1
@@ -487,17 +504,19 @@ public final class TeamChat {
                 provider: card.provider, cardVersion: FixedChoices.teamConsentCardVersion, state: yes ? .yes : .no, epoch: epoch
             ))
             await refresh()
-            // The question the card held: to the cloud now (Continue), or from the phone (No Thanks).
-            // A card shown from Info holds none.
-            guard !card.question.isEmpty else { return }
-            let interval = Signposts.signposter.beginInterval(Signposts.teamAnswer)
-            let decision = await decide(card.question)
-            let lang = HelpText.language(of: card.question)
-            if yes, answersWithAI, let provider {
-                await askCloud(card.question, decision: decision, lang: lang, provider: provider, epoch: epoch, interval: interval)
-            } else {
-                answerLocally(card.question, decision: decision, lang: lang)
-                Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
+            // The questions the cards held, in order: to the cloud now (Continue), or from the
+            // phone (No Thanks). A card shown from Info holds none.
+            for question in questions {
+                guard !isClosed else { return }
+                let interval = Signposts.signposter.beginInterval(Signposts.teamAnswer)
+                let decision = await decide(question)
+                let lang = HelpText.language(of: question)
+                if yes, answersWithAI, let provider {
+                    await askCloud(question, decision: decision, lang: lang, provider: provider, epoch: epoch, interval: interval)
+                } else {
+                    answerLocally(question, decision: decision, lang: lang)
+                    Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
+                }
             }
         }
     }
@@ -525,10 +544,14 @@ public final class TeamChat {
 
     // MARK: Reports (§9)
 
+    /// A report the person sent reached Abe (`true`, as its card says Sent) or did not go
+    /// (`false`, its card ready again): the screen's feedback, played then and not at the tap.
+    @ObservationIgnored public var onReportSettled: ((Bool) -> Void)?
+
     /// Send to Abe on a report card, with the card's subject and words as they are now (an edit
     /// passes the new ones). Everything else the card showed goes as it showed it.
     /// - Returns: whether the report went on its way (false: refused here, and the chat says why
-    ///   when it is the key or the day's five).
+    ///   when it is the key or the day's five). How it ends comes later, in `onReportSettled`.
     @discardableResult
     public func sendReport(entry id: UUID, subject: String, words: String) -> Bool {
         guard !isClosed, let index = entries.firstIndex(where: { $0.id == id }), var draft = entries[index].report,
@@ -571,6 +594,7 @@ public final class TeamChat {
                 if !reportsToday.isEmpty { reportsToday.removeLast() }
                 if !isTrusted { append(TeamEntry(role: .assistant, text: line(.cantReach, lang))) }
                 save()
+                onReportSettled?(false)
                 Signposts.signposter.endInterval(Signposts.teamReportSend, interval, "failed")
                 return
             }
@@ -627,9 +651,11 @@ public final class TeamChat {
                 entries[i].reportState = .sent
                 let lang = entries[i].report?.facts?.lang ?? "en"
                 append(TeamEntry(role: .assistant, text: line(.sent, lang)))
+                onReportSettled?(true)
             case .refused:
                 entries[i].reportState = .ready
                 entries[i].reportClient = nil
+                onReportSettled?(false)
             case .pending:
                 open = true
             }
@@ -688,10 +714,18 @@ public final class TeamChat {
 
     /// Ends the chat for good (it was deleted, or the account left): waits are cancelled, nothing
     /// more is written or sent, and the log on disk is erased (design §7.4, §10.1).
+    /// Cloud answers still awaited when the chat closed, each ended there (tests read it).
+    @ObservationIgnored private(set) var closedWaits = 0
+
     public func close() {
         isClosed = true
         consentGeneration += 1
-        for wait in waiting.values { wait.deadline.cancel() }
+        // A cloud answer still awaited ends here, its interval with it: nothing will answer it.
+        for wait in waiting.values {
+            wait.deadline.cancel()
+            Signposts.signposter.endInterval(Signposts.teamAnswer, wait.interval, "closed")
+            closedWaits += 1
+        }
         waiting = [:]
         isWriting = false
         entries = []

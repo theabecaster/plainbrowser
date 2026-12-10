@@ -52,16 +52,37 @@ public enum PlaceMark {
     }
 
     /// Brings `target` into view in its nearest scroll view (a `content` spring; at once under
-    /// Reduce Motion), then `done(true)`; `done(false)` when it is not in a window before or
-    /// after the scroll, or `wanted` turned false meanwhile. A target in view: `done` at once.
+    /// Reduce Motion), then `done(true)`; `done(false)` when it is not in a window, `wanted`
+    /// turned false, or after the scroll it is still not in view (`isVisible`). A target out of
+    /// view is fine before the scroll: bringing it in is the point. In view already: at once.
     public static func reveal(_ target: UIView, wanted: @escaping () -> Bool = { true }, done: @escaping (Bool) -> Void) {
         guard target.window != nil, wanted() else { return done(false) }
-        guard let scroll = enclosingScroll(of: target), let offset = offset(revealing: target, in: scroll) else { return done(true) }
+        guard let scroll = enclosingScroll(of: target), let offset = offset(revealing: target, in: scroll) else {
+            return done(isVisible(target))
+        }
         Motion.animate(Motion.content, changes: {
             scroll.contentOffset = offset
         }, completion: {
-            done(target.window != nil && wanted())
+            done(target.window != nil && wanted() && isVisible(target))
         })
+    }
+
+    /// In view: in a window, shown by itself and every view it sits in, and at least half of it,
+    /// across and down, inside the window and every clipping view around it (a scroll view's
+    /// viewport, a clipped card).
+    public static func isVisible(_ target: UIView) -> Bool {
+        guard let window = target.window, !target.bounds.isEmpty else { return false }
+        var visible = target.convert(target.bounds, to: window)
+        let whole = visible
+        var next: UIView? = target
+        while let view = next {
+            if view.isHidden || view.alpha < 0.01 { return false }
+            if view !== target, view.clipsToBounds || view is UIScrollView || view === window {
+                visible = visible.intersection(view.convert(view.bounds, to: window))
+            }
+            next = view.superview
+        }
+        return !visible.isNull && visible.width >= whole.width / 2 && visible.height >= whole.height / 2
     }
 
     /// The width a target's mark compares with: its scroll view's (a sheet's list, a popover's
@@ -103,32 +124,42 @@ public enum PlaceMark {
         wash.accessibilityElementsHidden = true
         target.addSubview(wash)
         playing[key] = Playing(rest: rest, wash: wash, token: token)
+        let grows = scales && !Motion.prefersCrossfade
+        let look = grows ? "tint+scale" : "tint"
+        // The probe says the mark came to rest once its wash is gone and its growth is back.
+        var running = grows ? 2 : 1
+        let settled = {
+            running -= 1
+            guard running == 0, isCurrent() || playing[key] == nil else { return }
+            noteRest(beside: target, look: look, rested: target.transform == rest && wash.superview == nil)
+        }
         // Opacity rides its own curves under Reduce Motion too (it moves nothing).
         UIView.animate(Motion.quick, changes: { wash.alpha = 1 }, completion: {
             UIView.animate(Motion.content, changes: { wash.alpha = 0 }, completion: {
                 wash.removeFromSuperview()
                 if isCurrent() { playing[key] = nil }
+                settled()
             })
         })
-        if scales, !Motion.prefersCrossfade {
+        if grows {
             UIView.animate(Motion.quick, changes: {
                 target.transform = rest.scaledBy(x: Motion.pulseScale, y: Motion.pulseScale)
             }, completion: {
                 // A later pulse owns the target now: it returns it to the same rest itself.
                 guard isCurrent() || playing[key] == nil else { return }
-                UIView.animate(Motion.zoomReturn) { target.transform = rest }
+                UIView.animate(Motion.zoomReturn, changes: { target.transform = rest }, completion: { settled() })
             })
         } else if earlier != nil {
             // An earlier pulse's growth stops where it is: back to rest.
             UIView.animate(Motion.zoomReturn) { target.transform = rest }
         }
         UIAccessibility.post(notification: .layoutChanged, argument: target)
-        leaveProbe(beside: target, place: id, target: target.accessibilityIdentifier)
+        leaveProbe(beside: target, place: id, target: target.accessibilityIdentifier, look: look)
     }
 
     /// A place opened with nothing in it to mark (a screen, a list): the debug probe only.
     public static func noteShown(in view: UIView, place id: String) {
-        leaveProbe(beside: view, place: id, target: "screen")
+        leaveProbe(beside: view, place: id, target: "screen", look: "screen", rested: true)
     }
 
     // MARK: Menus
@@ -150,7 +181,7 @@ public enum PlaceMark {
         guard let title = found else { return false }
         // The accent is the mark the eye gets; VoiceOver gets the item's name.
         UIAccessibility.post(notification: .announcement, argument: title)
-        leaveProbe(beside: control, place: id, target: identifier)
+        leaveProbe(beside: control, place: id, target: identifier, look: "accent", rested: true)
         return true
     }
 
@@ -246,7 +277,10 @@ public enum PlaceMark {
         return Radius.large
     }
 
-    private static func leaveProbe(beside view: UIView, place id: String, target: String?) {
+    /// The probe's value: the place's id, then after `#` how the mark looked ("tint+scale",
+    /// "tint", "accent", "screen") and, once it played out, "rested:" before it ("unrested:" if
+    /// it stayed grown or washed). UI tests read values, not hints.
+    private static func leaveProbe(beside view: UIView, place id: String, target: String?, look: String, rested: Bool = false) {
         #if DEBUG
         // On the window itself: a menu or a modal surface hides its siblings from accessibility.
         guard leavesProbe, let parent = view.window ?? view.superview else { return }
@@ -259,8 +293,17 @@ public enum PlaceMark {
             parent.addSubview(made)
             return made
         }()
-        probe.accessibilityValue = id
+        probe.accessibilityValue = id + "#" + (rested ? "rested:" : "") + look
         probe.accessibilityLabel = target ?? ""
+        #endif
+    }
+
+    private static func noteRest(beside view: UIView, look: String, rested: Bool) {
+        #if DEBUG
+        guard leavesProbe, let parent = view.window ?? view.superview,
+              let probe = parent.subviews.first(where: { $0.accessibilityIdentifier == probeIdentifier }) else { return }
+        let id = (probe.accessibilityValue ?? "").split(separator: "#").first.map(String.init) ?? ""
+        probe.accessibilityValue = id + "#" + (rested ? "rested:" : "unrested:") + look
         #endif
     }
 }

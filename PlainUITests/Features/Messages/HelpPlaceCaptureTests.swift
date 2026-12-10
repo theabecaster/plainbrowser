@@ -44,7 +44,7 @@ final class HelpPlaceCaptureTests: XCTestCase {
 
     private func probe(_ app: XCUIApplication, _ id: String) -> Bool {
         let probes = app.descendants(matching: .any).matching(identifier: "helpPlace.mark")
-        return (0..<probes.count).contains { (probes.element(boundBy: $0).value as? String) == id }
+        return (0..<probes.count).contains { HelpPlaceDriver.probedPlace(probes.element(boundBy: $0)) == id }
     }
 
     /// The window at the mark's height: slowed to a quarter, the shot comes as the probe shows.

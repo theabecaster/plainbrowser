@@ -177,8 +177,9 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     /// The window's page or state changed: Plain Team's cards on screen say again whether each
     /// place opens now (§2.4), instead of keeping what they said when they were drawn.
-    public func helpPlacesMayHaveChanged() {
-        conversation?.helpPlacesMayHaveChanged()
+    /// - Parameter force: redraw them even when nothing they read looks changed (a sheet closed).
+    public func helpPlacesMayHaveChanged(force: Bool = false) {
+        conversation?.helpPlacesMayHaveChanged(force: force)
     }
 
     /// A screen is over the list: the swipe toward the trailing edge goes back to it.

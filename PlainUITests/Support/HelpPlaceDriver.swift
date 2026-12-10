@@ -5,7 +5,8 @@ import XCTest
 /// `-PlainOpen` loads, Messages opens (the made-up data, `-PlainMessagesDesign`; a signed-in
 /// Passport, `-PlainPassport installed`), and the place opens through Messages' own
 /// `helpPlaces`, as a card's Open does. The app leaves a probe where it marked
-/// (`helpPlace.mark`: value the place's id, label the target's identifier).
+/// (`helpPlace.mark`: value the place's id, then after `#` the mark's look and whether it came to
+/// rest; label the target's identifier).
 @MainActor
 struct HelpPlaceDriver {
     let server: TestServer
@@ -13,6 +14,20 @@ struct HelpPlaceDriver {
     /// The Wide plan: Messages is the side pane, and a place on the page leaves it there,
     /// narrowed (never full width, never closed).
     var wide = false
+    /// The app's stand-in for Reduce Motion (`-PlainReduceMotion`): every mark is the tint alone.
+    var reduceMotion = false
+
+    /// The place a mark's probe names (its value up to `#`).
+    static func probedPlace(_ probe: XCUIElement) -> String? {
+        (probe.value as? String)?.split(separator: "#").first.map(String.init)
+    }
+
+    /// The mark's state after `#`: its look ("tint+scale", "tint", "accent", "screen"), with
+    /// "rested:" once it played out and came back.
+    static func probedState(_ probe: XCUIElement) -> String {
+        guard let value = probe.value as? String, let hash = value.firstIndex(of: "#") else { return "" }
+        return String(value[value.index(after: hash)...])
+    }
 
     /// A case of a place with its own state first: `page.popups+held` (the page's own pop-up
     /// held, so Site Settings lists Pop-ups), `page.permissions+asked` (the site was answered for
@@ -52,12 +67,13 @@ struct HelpPlaceDriver {
         // Wide: Messages starts at the whole width, so the checks below see the page places
         // narrow it and every other place keep it (the app ends "not full width" if it could not).
         if wide { app.launchArguments.append("-PlainHelpPlaceFullWidth") }
+        if reduceMotion { app.launchArguments.append("-PlainReduceMotion") }
         if !pages.isEmpty { app.launchArguments += ["-PlainOpen", pages.map { "http://" + server.address($0) }.joined(separator: ",")] }
         app.launch()
         let probes = app.descendants(matching: .any).matching(identifier: "helpPlace.mark")
         var found: XCUIElement?
         waitUntil(timeout: timeout) {
-            found = (0..<probes.count).lazy.map { probes.element(boundBy: $0) }.first { ($0.value as? String) == place }
+            found = (0..<probes.count).lazy.map { probes.element(boundBy: $0) }.first { Self.probedPlace($0) == place }
             return found != nil
         }
         return (app, found)
@@ -163,6 +179,15 @@ struct HelpPlaceDriver {
                 XCTAssertEqual(pane, "messages-full", "\(id): Messages kept the whole width", file: file, line: line)
             }
         }
+        // The mark played and came back to rest: its tint gone and its growth undone. Under
+        // Reduce Motion it is the tint alone, never a growth.
+        let rests = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in Self.probedState(probe).hasPrefix("rested:") }, object: nil)
+        let rested = XCTWaiter().wait(for: [rests], timeout: 10) == .completed
+        let state = Self.probedState(probe)
+        XCTAssertTrue(rested, "\(id): the mark came back to rest (\(state))", file: file, line: line)
+        let look = state.replacingOccurrences(of: "rested:", with: "")
+        XCTAssertTrue(["tint+scale", "tint", "accent", "screen"].contains(look), "\(id): the mark's look \(look)", file: file, line: line)
+        if reduceMotion { XCTAssertFalse(look.contains("scale"), "\(id): Reduce Motion marks with the tint alone", file: file, line: line) }
         let target = probe.label
         let expected = Self.expectedTargets(for: id)
         let matches = expected.contains { $0.hasSuffix(".") ? target.hasPrefix($0) : target == $0 }

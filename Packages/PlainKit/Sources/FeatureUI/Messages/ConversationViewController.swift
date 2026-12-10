@@ -184,8 +184,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Counts Plain Team card actions and departures: an Open still checking its key goes only
     /// if nothing came after it (`teamAction`).
     var teamActions = 0
-    /// What the window knew when Plain Team's cards were last checked (`helpPlacesMayHaveChanged`).
-    var teamContext: HelpPlaceContext?
+    /// What Plain Team's cards on screen showed when last checked (`helpPlacesMayHaveChanged`).
+    var teamShown: TeamCardsShown?
     var teamContextCheckPending = false
     /// Plain Team's help chat, when this is the chat with Plain Team (design §2). Asked again until
     /// found: at a cold launch the screen can open before the list knows its conversation.
@@ -375,8 +375,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         super.viewDidAppear(animated)
         // Back from a place (Settings, a sheet): the cards show its value and state as they are
         // now (a value is not part of the context, so they redraw whatever it says).
-        teamContext = nil
-        helpPlacesMayHaveChanged()
+        helpPlacesMayHaveChanged(force: true)
         #if DEBUG
         startMediaWalkIfAsked()
         startHiddenWalkIfAsked()
@@ -407,6 +406,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             guard isSurfaceShown != oldValue else { return }
             updateVisibility()
             if isSurfaceShown { reloadDraft() } else { saveDraftNow() }
+            // Hidden (the surface kept, not removed): an Open still checking Plain Team's key is
+            // outdated, even if the chat shows again before the check ends.
+            if !isSurfaceShown { teamActions += 1 }
         }
     }
 

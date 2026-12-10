@@ -16,10 +16,17 @@ public final class PlaceMarkRequest {
     /// Runs once, as the pulse begins (the mark is on screen), or with `false` when the screen
     /// has no such row (`missing`).
     @ObservationIgnored public var onMarked: ((Bool) -> Void)?
+    /// Whether the mark is still wanted where it would play: still this Open's, and its sheet not
+    /// on its way out. Asked before the scroll and again before the pulse; false ends the request
+    /// as missing, so a departing screen never pulses or takes VoiceOver's focus.
+    @ObservationIgnored public var stillWanted: () -> Bool = { true }
     fileprivate(set) var scrollToken = 0
     fileprivate(set) var pulseToken = 0
     /// The row that pulsed, for the debug probe.
     fileprivate(set) var marked: String?
+    /// How it looked ("tint+scale" or "tint") and whether it came back to rest, for the probe.
+    fileprivate(set) var look = ""
+    fileprivate(set) var rested = false
     @ObservationIgnored fileprivate var hasReported = false
 
     /// The row the list scrolls to: the target, or a row next to it when the target is not a
@@ -101,6 +108,7 @@ private struct PlaceMarkScrolling: ViewModifier {
     /// the row had its chance.
     private static func pulse(_ request: PlaceMarkRequest) {
         guard !request.isEnded else { return }
+        guard request.stillWanted() else { return request.report(false) }
         request.pulseToken += 1
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5 * PlaceMark.debugSlowdown) { request.report(false) }
     }
@@ -117,13 +125,14 @@ private struct PlaceMarkScrolling: ViewModifier {
                 .onChange(of: request?.scrollTrigger, initial: true) { _, trigger in
                     // A request set but not fired yet (token 0) waits for its `fire()`.
                     guard let request, let trigger, trigger.token > 0, request.marked == nil, !request.isEnded else { return }
+                    guard request.stillWanted() else { return request.report(false) }
                     // The least scroll that shows the whole row (nil anchor): a row in view stays
                     // put. A row the list had not made yet (below the fold) is made as it scrolls
                     // in, so the pulse goes out after the scroll, and under Reduce Motion a moment
                     // later, once the list has laid it out.
                     let row = request.scrollTarget ?? request.target
                     let anchor: UnitPoint? = request.scrollTarget == nil ? nil : .top
-                    if reduceMotion {
+                    if reduceMotion || Motion.prefersCrossfade {
                         proxy.scrollTo(row, anchor: anchor)
                         DispatchQueue.main.async { Self.pulse(request) }
                     } else {
@@ -141,7 +150,9 @@ private struct PlaceMarkScrolling: ViewModifier {
                             .accessibilityElement()
                             .accessibilityIdentifier(PlaceMark.probeIdentifier)
                             .accessibilityLabel(marked)
-                            .accessibilityValue(marked)
+                            // The place, then how its mark looked and whether it came to rest
+                            // (`PlaceMark`'s probe says the same for UIKit's marks).
+                            .accessibilityValue(marked + "#" + (request?.rested == true ? "rested:" : "") + (request?.look ?? ""))
                     }
                 }
                 #endif
@@ -198,12 +209,16 @@ private struct PlaceMarkRow: ViewModifier {
     /// Out to `pulseScale` on `quick`, back on `zoomReturn`; the tint in on `quick`, fading on
     /// `content`. Reduce Motion: the tint alone.
     private func pulse(_ request: PlaceMarkRequest) {
+        // The sheet began to leave (or a newer Open came) during the scroll: no pulse, no focus.
+        guard request.stillWanted() else { return request.report(false) }
+        // A full-width row keeps the tint alone, as `PlaceMark.show` does for UIKit's; so does
+        // one not measured yet, or in a list not measured yet: never a growth past the margins.
+        let scales = !(reduceMotion || Motion.prefersCrossfade) && width > 0 && listWidth > 0
+            && width < listWidth * FixedChoices.helpPlaceMarkScalesBelow
+        request.look = scales ? "tint+scale" : "tint"
         request.marked = id
         request.report(true)
         focused = true
-        // A full-width row keeps the tint alone, as `PlaceMark.show` does for UIKit's; so does
-        // one not measured yet, or in a list not measured yet: never a growth past the margins.
-        let scales = !reduceMotion && width > 0 && listWidth > 0 && width < listWidth * FixedChoices.helpPlaceMarkScalesBelow
         pulses += 1
         let this = pulses
         withAnimation(PlaceMark.slowed(Motion.quick)) {
@@ -211,8 +226,14 @@ private struct PlaceMarkRow: ViewModifier {
             scale = scales ? Motion.pulseScale : 1
         } completion: {
             guard pulses == this else { return }
-            withAnimation(PlaceMark.slowed(Motion.zoomReturn)) { scale = 1 }
-            withAnimation(PlaceMark.slowed(Motion.content)) { tint = 0 }
+            var running = 2
+            let settled = {
+                running -= 1
+                guard running == 0, pulses == this else { return }
+                request.rested = scale == 1 && tint == 0
+            }
+            withAnimation(PlaceMark.slowed(Motion.zoomReturn)) { scale = 1 } completion: { settled() }
+            withAnimation(PlaceMark.slowed(Motion.content)) { tint = 0 } completion: { settled() }
         }
     }
 }

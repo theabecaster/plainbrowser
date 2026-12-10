@@ -199,7 +199,14 @@ public enum Motion {
     public static let crossfadeDuration: TimeInterval = 0.2
 
     /// Whether movement should become a crossfade. Read live: the user can change it any time.
-    public static var prefersCrossfade: Bool { UIAccessibility.isReduceMotionEnabled }
+    public static var prefersCrossfade: Bool { UIAccessibility.isReduceMotionEnabled || debugReducesMotion }
+
+    #if DEBUG
+    /// UI tests: `-PlainReduceMotion` stands in for the system setting, which a test can't turn on.
+    private static let debugReducesMotion = ProcessInfo.processInfo.arguments.contains("-PlainReduceMotion")
+    #else
+    private static let debugReducesMotion = false
+    #endif
 
     /// Runs `changes` with `animation`. Under Reduce Motion the changes instead apply at once
     /// inside a 0.2 s crossfade of `view` (the container whose contents move), so nothing slides.

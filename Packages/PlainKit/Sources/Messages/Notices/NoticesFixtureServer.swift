@@ -53,6 +53,16 @@ public actor NoticesFixtureServer: NoticesTransport {
     public private(set) var calls: [String] = []
     /// Requests that arrived, by route, before their delay: one under way shows here first.
     public private(set) var arrived: [String] = []
+    /// With `holdSeen`, each acknowledgment waits here, arrived and unanswered, until released.
+    private var seenHeld = false
+    private var seenWaiting: [CheckedContinuation<Void, Never>] = []
+    public func holdSeen(_ held: Bool) { seenHeld = held }
+    public var seenWaitingCount: Int { seenWaiting.count }
+    public func releaseSeen() {
+        let waiting = seenWaiting
+        seenWaiting = []
+        for continuation in waiting { continuation.resume() }
+    }
     /// Every acknowledgment, as sent.
     public private(set) var acknowledged: [ModerationNotice.Key] = []
 
@@ -131,6 +141,7 @@ public actor NoticesFixtureServer: NoticesTransport {
     public func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let path = request.url?.path ?? ""
         arrived.append(path.hasSuffix("/notices/seen") ? "seen" : path.hasSuffix("/notices") ? "list" : "other")
+        if seenHeld, path.hasSuffix("/notices/seen") { await withCheckedContinuation { seenWaiting.append($0) } }
         if delay > .zero { try? await Task.sleep(for: delay) }
         let route: String
         if path.hasSuffix("/notices") { route = "list" } else if path.hasSuffix("/notices/seen") { route = "seen" } else if path.hasSuffix("/appeal") {

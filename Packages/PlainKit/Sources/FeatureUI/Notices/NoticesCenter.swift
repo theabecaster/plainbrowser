@@ -662,6 +662,8 @@ public final class NoticesCenter {
             }
             pending = newer
         }
+        // A row that left the screen in the last round is not owed.
+        if onScreen { pending.removeAll { !self.onScreen.contains($0.id) } }
         // A server that kept moving past the last round: Try Again asks once more.
         line = pending.isEmpty ? nil : .couldNotLoad
         // Acknowledged entries whose window did not open after all lose their field.

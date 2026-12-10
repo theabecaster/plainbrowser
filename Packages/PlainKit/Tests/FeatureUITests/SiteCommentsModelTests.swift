@@ -29,6 +29,8 @@ import Testing
         /// A like's answer waits for this many milliseconds.
         var likeDelay = 0
         var oneError: SiteCommentsReadError?
+        /// What `one` finds: a comment not on the first page, with its parent for a reply.
+        var oneFound: (comment: SiteComment, parent: SiteComment?)?
         /// A read with this cursor answers that the host is off.
         var offCursor: String?
         var postDelay = 0
@@ -73,7 +75,7 @@ import Testing
 
         func one(_ comment: UUID, host: String) async throws(SiteCommentsReadError) -> (comment: SiteComment, parent: SiteComment?)? {
             if let oneError { throw oneError }
-            return nil
+            return oneFound
         }
     }
 
@@ -326,6 +328,38 @@ import Testing
         await model.load()
         #expect(model.phase == .thread)
         #expect(model.showsGoneNotice)
+        #expect(model.openedAt == nil, "no row to land on")
+        model.close()
+    }
+
+    /// Comment mentions §6 rows 30, 31: the sheet opens at the comment it was given. The list
+    /// brings it to the top, its row is the one VoiceOver lands on, and its ground is tinted.
+    @Test func row30_row31_theCommentTheSheetOpensAtIsBroughtToTheTopAndMarked() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana, sam])]
+        let model = model(client, openAt: sam.id)
+        await model.load()
+        #expect(model.openedAt == sam.id)
+        #expect(model.highlighted == sam.id)
+        #expect(model.scrollTarget?.id == sam.id)
+        #expect(model.scrollTarget?.atTop == true)
+        #expect(model.scrollTarget?.reply == nil)
+        model.close()
+    }
+
+    /// Row 37: a reply the sheet opens at shows under its parent. The parent goes to the top, the
+    /// list then shows all of the reply, and the reply is the comment marked.
+    @Test func row37_aReplyTheSheetOpensAtIsMarkedUnderItsParent() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [sam])]
+        client.oneFound = (leo, ana)
+        let model = model(client, openAt: leo.id)
+        await model.load()
+        #expect(model.threads.first?.id == ana.id)
+        #expect(model.scrollTarget?.id == ana.id)
+        #expect(model.scrollTarget?.reply == leo.id)
+        #expect(model.openedAt == leo.id)
+        #expect(model.highlighted == leo.id)
         model.close()
     }
 

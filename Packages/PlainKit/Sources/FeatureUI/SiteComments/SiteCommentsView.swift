@@ -167,6 +167,7 @@ public struct SiteCommentsView: View {
                 .padding(.bottom, Spacing.s)
             }
             .scrollDismissesKeyboard(.interactively)
+            .accessibilityIdentifier("siteComments.list")
             // Also as the list first shows: a thread opened at a shared comment has its target
             // before it has rows.
             .task(id: model.scrollTarget?.request) {
@@ -175,6 +176,11 @@ public struct SiteCommentsView: View {
                 await Task.yield()
                 let id = typeSize.isAccessibilitySize ? target.reply ?? target.id : target.id
                 withAnimation(SiteCommentsMotion.reflow) { proxy.scrollTo(id, anchor: target.atTop ? .top : .center) }
+                // A shared reply under a long parent: the least more scrolling that shows all of it
+                // (none when it already does). The parent stays as high as it can.
+                guard let reply = target.reply, reply != id else { return }
+                await Task.yield()
+                withAnimation(SiteCommentsMotion.reflow) { proxy.scrollTo(reply, anchor: nil) }
             }
         }
     }

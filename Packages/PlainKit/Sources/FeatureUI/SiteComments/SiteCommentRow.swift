@@ -26,6 +26,10 @@ struct SiteCommentRow: View {
     @Environment(\.colorScheme) private var colorScheme
     /// Bumped by a like: the heart's one pop.
     @State private var likes = 0
+    /// The comment the sheet opened at, out on its pulse.
+    @State private var pulsed = false
+    /// VoiceOver lands on the comment the sheet opened at: its first element, the username.
+    @AccessibilityFocusState private var isFocusTarget: Bool
 
     private var isReply: Bool { thread == nil }
     private var isHighlighted: Bool { model.highlighted == comment.id }
@@ -47,12 +51,27 @@ struct SiteCommentRow: View {
         .opacity(comment.isPending ? FixedChoices.commentPendingOpacity : 1)
         // Opened from a card in Messages: the comment's ground holds the accent, then lets go.
         .background(Style.accent.opacity(isHighlighted ? FixedChoices.commentSharedTintOpacity : 0))
+        .scaleEffect(pulsed ? Motion.pulseScale : 1)
         .contentShape(Rectangle())
         // One piece when the list moves it: the heart and the menu keep their place in the row.
         .geometryGroup()
         .contextMenu { if hasMenu { menuItems } }
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("siteComment")
+        .accessibilityIdentifier(model.openedAt == comment.id ? "siteComment.openedAt" : "siteComment")
+        // As it shows: on screen already, or brought there by the scroll.
+        .task(id: isHighlighted) { arrived() }
+    }
+
+    /// The comment the sheet opened at, as it shows (design lead, 2026-12-10): VoiceOver moves to
+    /// it, so it is the first thing read, and it pulses once (ui-motion.md §3, "a pulse on the
+    /// thing the screen jumped to"). Under Reduce Motion no pulse: the tint alone, fading.
+    private func arrived() {
+        guard isHighlighted else { return }
+        isFocusTarget = true
+        guard !Motion.prefersCrossfade else { return }
+        withAnimation(Motion.quick) { pulsed = true } completion: {
+            withAnimation(Motion.zoomReturn) { pulsed = false }
+        }
     }
 
     // MARK: Who, when and the text
@@ -68,6 +87,7 @@ struct SiteCommentRow: View {
                     .foregroundStyle(Style.inkSecondary)
                     .padding(.top, Spacing.m)
                     .accessibilityLabel(SiteCommentsWording.deleted)
+                    .accessibilityFocused($isFocusTarget)
             } else {
                 meta
                 Text(text)
@@ -147,12 +167,12 @@ struct SiteCommentRow: View {
         Group {
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 0) {
-                    author
+                    author.accessibilityFocused($isFocusTarget)
                     age
                 }
             } else {
                 HStack(alignment: .lastTextBaseline, spacing: Spacing.s) {
-                    author
+                    author.accessibilityFocused($isFocusTarget)
                     age.layoutPriority(1)
                 }
             }

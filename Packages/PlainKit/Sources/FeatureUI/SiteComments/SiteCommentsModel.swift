@@ -233,6 +233,10 @@ public struct SiteCommentPerson: Identifiable {
     public private(set) var toast: String?
     /// The comment the sheet was opened at (a card in Messages): its ground holds the accent.
     public private(set) var highlighted: UUID?
+    /// The comment the sheet opened at, found in the thread (a card, a mention row's tap). Its
+    /// row takes VoiceOver focus as it shows, and keeps a test-only identifier: never spoken, so
+    /// a UI test can tell the row the route opened at from the rest.
+    public private(set) var openedAt: UUID?
     /// The shared comment is gone: one line above the thread says so.
     public private(set) var showsGoneNotice = false
     /// Bumped with the comment the list should scroll to (a new post, the shared comment):
@@ -773,6 +777,7 @@ public struct SiteCommentPerson: Identifiable {
         // A shared reply shows with its parent: the parent at the top, the reply right under it.
         if let (thread, reply) = position(of: id) { scroll(to: reply == nil ? id : threads[thread].id, atTop: true, reply: reply == nil ? nil : id) }
         guard marks else { return }
+        openedAt = id
         highlighted = id
         run { [weak self, tintHold] in
             try? await Task.sleep(for: tintHold)

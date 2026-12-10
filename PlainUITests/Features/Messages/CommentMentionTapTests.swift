@@ -93,6 +93,33 @@ final class CommentMentionTapTests: XCTestCase {
         attachEveryScreen("cold-reply")
     }
 
+    /// Rows 30, 31: the route's own comment, not the thread's. The `loaded` thread has no target
+    /// of its own: the sheet opens at a comment only if the route passed the card's id. The
+    /// list brings that comment fully into view between its top and the composer. Its row is the
+    /// one marked `siteComment.openedAt`, an identifier VoiceOver never speaks. Where focus lands
+    /// is not readable from XCUITest; the model test covers the row VoiceOver moves to.
+    func test30_test31_theSheetOpensAtTheRoutedCommentFullyInView() throws {
+        let app = launch(thread: "loaded")
+        XCTAssertTrue(sheet(app).waitFor(timeout: 60), "the thread opens over the new tab")
+        let opened = app.descendants(matching: .any)["siteComment.openedAt"].firstMatch
+        XCTAssertTrue(opened.waitFor(timeout: 30), "a row is the one the sheet opened at")
+        let words = opened.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Long reads are better in Reader here")).firstMatch
+        XCTAssertTrue(words.exists, "the routed comment: the one the card names")
+        let list = app.scrollViews["siteComments.list"].firstMatch
+        let field = app.descendants(matching: .any)["siteComments.field"].firstMatch
+        XCTAssertTrue(list.exists && field.exists, "the list and the composer")
+        // After the scroll and the pulse: all of the row between the list's top and the composer.
+        XCTAssertTrue(
+            waitUntil(timeout: 10) {
+                let row = opened.frame
+                return row.minY >= list.frame.minY && row.maxY <= min(list.frame.maxY, field.frame.minY)
+            },
+            "the comment is fully in view: \(opened.frame) in \(list.frame), composer at \(field.frame.minY)"
+        )
+        attachEveryScreen("cold-routed")
+    }
+
     /// Row 35: the comment is gone. The thread opens at its top with "This comment is no longer
     /// here."
     func test35_aColdTapOnAGoneCommentShowsTheNotice() throws {

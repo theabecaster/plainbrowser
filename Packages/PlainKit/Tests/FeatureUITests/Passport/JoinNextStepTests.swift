@@ -38,7 +38,7 @@ import Testing
     /// check that failed says so, not "Couldn't send.": nothing was sent.
     @Test func anUnconfirmedJoinPointsToTheNewDevice() {
         #expect(JoinAllowView.nextStep(.unconfirmed(isPad: false)) == .ok)
-        #expect(JoinWording.unconfirmed(isPad: false) == "Your iPhone is still setting up.")
+        #expect(JoinWording.unconfirmed(isPad: false) == "Your iPhone may still be setting up.")
         #expect(JoinWording.unconfirmedLine(isPad: true) == "Check Messages on your iPad.")
         #expect(JoinAllowView.refusalTitle(.failed, retry: .check("code")) == "Couldn't check this code.")
         #expect(JoinAllowView.refusalTitle(.failed, retry: .ask(request)) == "Couldn't send.")

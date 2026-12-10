@@ -57,7 +57,7 @@ nonisolated enum JoinWording {
     /// Where its next code is: the new device shows it.
     /// The wait ran out with no word: the new device may still be setting up.
     static func unconfirmed(isPad: Bool) -> String {
-        isPad ? String(localized: "Your iPad is still setting up.") : String(localized: "Your iPhone is still setting up.")
+        isPad ? String(localized: "Your iPad may still be setting up.") : String(localized: "Your iPhone may still be setting up.")
     }
 
     static func unconfirmedLine(isPad: Bool) -> String {

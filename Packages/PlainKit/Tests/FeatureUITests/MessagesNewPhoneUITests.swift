@@ -13,6 +13,21 @@ import UIKit
     private let leo = MessagesFixtureModel.id(2)
     private let mia = MessagesFixtureModel.id(3)
 
+    // MARK: The setup card
+
+    /// The setup card scrolls when its words and buttons outgrow the space (accessibility sizes
+    /// on a short screen): nothing is squeezed. While it fits, it does not scroll.
+    @Test func theSetupCardScrollsOnlyWhenItDoesNotFit() {
+        let short = ListEmptyView(frame: CGRect(x: 0, y: 0, width: 320, height: 160))
+        short.show(setup: .keyMissing, joinAvailable: true)
+        short.layoutIfNeeded()
+        #expect(short.scroll.contentSize.height > short.scroll.bounds.height, "the card is squeezed into the space")
+        let tall = ListEmptyView(frame: CGRect(x: 0, y: 0, width: 320, height: 900))
+        tall.show(setup: .keyMissing, joinAvailable: true)
+        tall.layoutIfNeeded()
+        #expect(tall.scroll.contentSize.height <= tall.scroll.bounds.height + 0.5, "a card that fits scrolls")
+    }
+
     // MARK: New Message (owner, 2026-12-06)
 
     /// One tap on a person opens the conversation with them: no Start step.

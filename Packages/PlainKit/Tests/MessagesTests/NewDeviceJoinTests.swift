@@ -1165,6 +1165,90 @@ struct NewDeviceJoinTests {
         #expect(below == 0)
     }
 
+    /// Start Fresh's answer lost; the server then shows the list from before and refuses the
+    /// resend. That refusal speaks only for the resend: the first send may have landed, so the
+    /// key stays through an enrollment on the older list that the server says yes to.
+    @Test func aRefusalAfterALostAnswerNeverCostsTheKey() async throws {
+        let server = FakeServer()
+        let (oldCloud, newCloud) = (InMemorySecretStore(), InMemorySecretStore())
+        let (_, new) = try await phoneWithoutTheKey(server, oldCloud: oldCloud, newCloud: newCloud)
+        let account = try #require(ID16(uuidString: await new.accountID))
+        let replace = "/v1/account/identity/replace"
+        await server.rememberList(of: "ana")
+        await server.loseAnswer(replace, times: 1)
+        await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
+        let taken = try #require(try new.secrets.pendingAccountKey(account)).key
+        #expect(await server.headAccountKey(account) == taken.publicKey)
+
+        await server.restoreList(of: "ana", shown: true)
+        await server.takeRetiredLists()
+        await server.refuse(replace, times: 1, status: 409, code: "bad_version")
+        await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
+        try newCloud.write(.accountKey(account), try #require(try oldCloud.read(.accountKey(account))))
+        await new.engine.setActive(true)
+        try await eventually("ready on the older list") { await new.probe.account.isReady }
+        #expect(try new.secrets.pendingAccountKey(account)?.key == taken, "a refused resend cost the pending copy")
+        #expect(try new.secrets.localAccountKey(account)?.key == taken, "a refused resend cost this phone's own copy")
+    }
+
+    /// Two Start Fresh keys of this phone the server may hold (each answer lost), each shown
+    /// retired by another phone's Start Fresh: the first is kept apart when this phone's own
+    /// copy takes the second, never written over, and serves again when a list it signs comes
+    /// back.
+    @Test func aKeyTheServerMayHoldIsKeptApartAndServesAgain() async throws {
+        let server = FakeServer()
+        let (_, first) = try await phoneWithoutTheKey(server, oldCloud: InMemorySecretStore(), newCloud: InMemorySecretStore())
+        let account = try #require(ID16(uuidString: await first.accountID))
+        let replace = "/v1/account/identity/replace"
+        let ended = Data(#"{"error":"session_invalid","message":"","reason":"device_replaced"}"#.utf8)
+        // A: taken, its answer lost.
+        await server.loseAnswer(replace, times: 1)
+        await #expect(throws: (any Error).self) { try await first.engine.replaceAccountKey() }
+        let a = try #require(try first.secrets.pendingAccountKey(account)).key
+        await server.rememberList(of: "ana")
+
+        // Another phone starts fresh (A retired); this phone signs in again.
+        let second = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore(), keyWait: 0.1)
+        try await second.engine.signInForDevelopment(name: "ana")
+        try await eventually("the second ask") { await second.probe.setupStep == .keyMissing }
+        try await second.engine.replaceAccountKey()
+        await first.engine.handleSessionError(APIError.http(status: 401, code: "session_invalid", body: ended, retryAfter: nil))
+        try await eventually("sign in again") { await first.probe.account == .signInAgain }
+        try await first.engine.signInForDevelopment(name: "ana")
+        try await eventually("the ask again") { await first.probe.setupStep == .keyMissing }
+        // A's resend is refused as retired; B, a new key, is taken with its answer lost.
+        await server.loseAnswer(replace, times: 1)
+        await server.refuse(replace, times: 1, status: 400, code: "bad_signature")
+        await #expect(throws: (any Error).self) { try await first.engine.replaceAccountKey() }
+        let b = try #require(try first.secrets.pendingAccountKey(account)).key
+        #expect(b != a)
+        #expect(try first.secrets.localAccountKey(account)?.key == a)
+
+        // The other phone starts fresh again (B retired); B's resend is refused as retired, and
+        // this phone's own copy takes B: A is kept apart first. The next key lands.
+        await second.engine.handleSessionError(APIError.http(status: 401, code: "session_invalid", body: ended, retryAfter: nil))
+        try await eventually("the second signs in again") { await second.probe.account == .signInAgain }
+        try await second.engine.signInForDevelopment(name: "ana")
+        try await eventually("the second ask again") { await second.probe.setupStep == .keyMissing }
+        try await second.engine.replaceAccountKey()
+        await first.engine.handleSessionError(APIError.http(status: 401, code: "session_invalid", body: ended, retryAfter: nil))
+        try await eventually("sign in a third time") { await first.probe.account == .signInAgain }
+        try await first.engine.signInForDevelopment(name: "ana")
+        try await eventually("the third ask") { await first.probe.setupStep == .keyMissing }
+        try await first.engine.replaceAccountKey()
+        try await eventually("ready") { await first.probe.account.isReady }
+        #expect(try first.secrets.keptAccountKey(account, signing: a.publicKey) == a, "A was written over on the server's lists")
+
+        // A server goes back to A's list: A serves again.
+        await first.engine.signOut()
+        await first.engine.leavingTask?.value
+        await server.restoreList(of: "ana", shown: true)
+        await server.takeRetiredLists()
+        try await first.engine.signInForDevelopment(name: "ana")
+        try await eventually("ready with A") { await first.probe.account.isReady }
+        #expect(try first.secrets.localAccountKey(account)?.key == a)
+    }
+
     /// A joined phone signs out offline with history it has not sent up; when it is back, the
     /// server shows no list. That proves nothing: the records wait, and go once the list shows.
     @Test func aHiddenListKeepsAJoinedPhonesLeftovers() async throws {

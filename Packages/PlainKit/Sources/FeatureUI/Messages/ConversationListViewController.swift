@@ -1264,6 +1264,9 @@ final class ListEmptyView: UIView {
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let title = UILabel()
     private let label = UILabel()
+    /// Scrolls the card when its words and buttons outgrow the space (accessibility sizes on a
+    /// short screen); centered while they fit.
+    let scroll = UIScrollView()
     private var setup: ChatSetup?
 
     var showsAction = false {
@@ -1334,22 +1337,41 @@ final class ListEmptyView: UIView {
         stack.setCustomSpacing(Spacing.s, after: title)
         stack.setCustomSpacing(Spacing.xl, after: label)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.alwaysBounceVertical = false
+        scroll.keyboardDismissMode = .interactive
+        addSubview(scroll)
+        scroll.addSubview(stack)
+        let content = scroll.contentLayoutGuide
+        let frame = scroll.frameLayoutGuide
         // The words' column: a phone's width keeps wide margins; a narrow column (the list
         // beside the page) gives up margin before the words go under a readable width, and
         // never comes closer to the edges than the smallest margin. Constraints, not a width
         // read in a layout pass: they hold at whatever width the column settles on.
-        let wide = stack.widthAnchor.constraint(equalTo: widthAnchor, constant: -Spacing.xl * 4)
+        let wide = stack.widthAnchor.constraint(equalTo: frame.widthAnchor, constant: -Spacing.xl * 4)
         wide.priority = .defaultLow
         let readable = stack.widthAnchor.constraint(greaterThanOrEqualToConstant: FixedChoices.messagesSetupMinColumn)
         readable.priority = .defaultHigh
+        // The content is the view's height while the card fits (centered in it, a little above
+        // the middle as before), and grows to the card's height when it does not: it scrolls.
+        let fitsHeight = content.heightAnchor.constraint(equalTo: frame.heightAnchor)
+        fitsHeight.priority = .defaultLow
+        let centered = stack.centerYAnchor.constraint(equalTo: content.centerYAnchor, constant: -Spacing.xl)
+        centered.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
-            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: Spacing.l),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Spacing.l),
-            wide, readable,
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -Spacing.xl),
-            stack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: Spacing.l),
+            scroll.topAnchor.constraint(equalTo: topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            content.widthAnchor.constraint(equalTo: frame.widthAnchor),
+            content.heightAnchor.constraint(greaterThanOrEqualTo: frame.heightAnchor),
+            fitsHeight,
+            stack.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor, constant: Spacing.l),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -Spacing.l),
+            wide, readable, centered,
+            stack.topAnchor.constraint(greaterThanOrEqualTo: content.topAnchor, constant: Spacing.l),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -Spacing.l),
         ])
         // The words and the buttons may use the column's whole width (centered in it).
         for view in [title, label] { view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }

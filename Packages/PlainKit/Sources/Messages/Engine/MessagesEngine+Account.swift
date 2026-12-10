@@ -445,9 +445,19 @@ extension MessagesEngine {
         {
             let held = try? config.secrets.localAccountKey(account)
             if held?.key.publicKey != pendingKey.publicKey {
+                try keepAsideBeforeReplacing(account, with: pendingKey)
                 try config.secrets.storeMade(pendingKey, replacing: pending?.replaces ?? held?.key.publicKey ?? pendingKey.publicKey, account: account)
             }
             accountKey = pendingKey
+            replacing = false
+        } else if let serverHead, serverHead.isSignedByOwnKey, accountKey?.publicKey != serverHead.list.accountKey,
+                  let kept = try? config.secrets.keptAccountKey(account, signing: serverHead.list.accountKey)
+        {
+            // A key kept apart (one the server may hold) signs the list: it serves again, as
+            // this device's own copy.
+            try keepAsideBeforeReplacing(account, with: kept)
+            try config.secrets.storeMade(kept, replacing: kept.publicKey, account: account)
+            accountKey = kept
             replacing = false
         }
         let signed: SignedDeviceList
@@ -547,7 +557,9 @@ extension MessagesEngine {
                 signed = try SignedDeviceList(signing: list, with: newKey)
                 prekeys = try makePrekeys(account: account, device: deviceID, listVersion: list.version, key: key, existing: [])
                 try saveEnrollmentPrekeys(prekeys, epoch: epoch, token: token)
-                // From here the server may take it, whatever this phone hears back.
+                // From here the server may take it, whatever this phone hears back. A note left by
+                // an earlier send stays whatever this one hears: that send may have landed.
+                let notedBefore = isMaybeTaken(newKey.publicKey, account: account)
                 try setMaybeTaken(newKey.publicKey, account: account, true)
                 do {
                     try await sendEnrollment(token: token) { () async throws(APIError) in
@@ -587,6 +599,7 @@ extension MessagesEngine {
                     }
                     try stillCurrent(epoch, token)
                     if (try config.secrets.localAccountKey(account))?.key != newKey {
+                        try keepAsideBeforeReplacing(account, with: newKey)
                         try config.secrets.storeMade(newKey, replacing: pending?.replaces ?? serverHead.list.accountKey, account: account)
                     }
                     try? config.secrets.deletePendingAccountKey(account)
@@ -594,8 +607,9 @@ extension MessagesEngine {
                 } catch let error as APIError where !error.isUnknownOutcome && error.status != 429 && (error.status ?? 0) < 500
                     && error.code != "bad_signature" && error.code != "idempotency_in_progress"
                 {
-                    // Refused for good: the server did not take it.
-                    try? setMaybeTaken(newKey.publicKey, account: account, false)
+                    // Refused for good: the server did not take this send. An earlier one, whose
+                    // answer never came, may have landed: its note stays.
+                    if !notedBefore { try? setMaybeTaken(newKey.publicKey, account: account, false) }
                     throw error
                 }
                 // Signed out while the answer was on its way: this session writes nothing more.
@@ -618,6 +632,7 @@ extension MessagesEngine {
                 // This device keeps its own copy too, with the key it replaced (§7.3), and a joined
                 // key is forgotten. The new key gets its own item in iCloud Keychain, which nothing
                 // writes over; the replaced key, retired by the server's yes, leaves it.
+                try keepAsideBeforeReplacing(account, with: newKey)
                 try config.secrets.storeMade(newKey, replacing: serverHead.list.accountKey, account: account)
                 try promoteAccountKey(newKey, account: account, retiring: serverHead.list.accountKey)
                 try? config.secrets.forgetRetiredAccountKey(serverHead.list.accountKey, account: account)
@@ -899,6 +914,8 @@ extension MessagesEngine {
     func promoteAccountKey(_ key: AccountKey, account: ID16, retiring: Bytes32? = nil) throws {
         try config.secrets.store(key, account: account, retiring: retiring)
         try? setMaybeTaken(key.publicKey, account: account, false)
+        // In iCloud Keychain now: no copy kept apart is needed.
+        try? config.secrets.delete(.keptAccountKey(account, key.publicKey))
         if let retiring, retiring != key.publicKey { try? config.secrets.forgetRetiredAccountKey(retiring, account: account) }
         if (try? config.secrets.pendingAccountKey(account))??.key.publicKey == key.publicKey {
             try? config.secrets.deletePendingAccountKey(account)

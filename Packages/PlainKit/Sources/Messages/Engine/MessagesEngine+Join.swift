@@ -314,6 +314,7 @@ extension MessagesEngine {
             session?.joinCheckpointHash = payload.checkpoint.listHash.hex
             session?.joinCheckpointKey = key.publicKey.hex
             saveSession()
+            try keepAsideBeforeReplacing(account, with: key)
             try config.secrets.storeJoined(key, account: account)
         } catch let error as APIError where error.isUnknownOutcome || error.status == 429 || (error.status ?? 0) >= 500 {
             return nil
@@ -634,6 +635,17 @@ extension MessagesEngine {
         guard keys.contains(entry) != taken else { return }
         if taken { keys.insert(entry) } else { keys.remove(entry) }
         try writeMaybeTaken(keys)
+    }
+
+    /// Before this device's own copy (`localAccountKey`) takes another key: a key made here that
+    /// the server may hold and iCloud Keychain lacks is kept apart by its public key first. The
+    /// server's lists never decide it spent.
+    func keepAsideBeforeReplacing(_ account: ID16, with newKey: AccountKey) throws {
+        guard let held = try config.secrets.localAccountKey(account), held.key != newKey, case .made = held.provenance,
+              isMaybeTaken(held.key.publicKey, account: account),
+              try config.secrets.accountKey(account, signing: held.key.publicKey) == nil
+        else { return }
+        try config.secrets.keepAside(held.key, account: account)
     }
 
     /// Delete Account: its keys are gone, and so are their notes.

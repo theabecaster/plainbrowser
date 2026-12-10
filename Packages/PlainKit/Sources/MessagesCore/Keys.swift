@@ -140,6 +140,11 @@ public enum SecretItem: Hashable, Sendable {
     /// interrupted write leaves a marker that names another key, and the copy reads as one a
     /// scan brought (Sign Out drops it), never the other way round.
     case madeAccountKeyID(ID16)
+    /// A Start Fresh key this device sent that the server may hold, kept apart by its public key
+    /// when `localAccountKey` must hold another: the server's lists can never prove it spent (a
+    /// server can sign one with a key it made), so it is never written over. It serves again if
+    /// a list it signs comes back. Only Delete Account deletes it.
+    case keptAccountKey(ID16, Bytes32)
 
     public enum Group: Sendable { case appOnly, shared }
     public enum Accessibility: Sendable { case whenUnlocked, whenUnlockedThisDeviceOnly, afterFirstUnlockThisDeviceOnly }
@@ -161,6 +166,7 @@ public enum SecretItem: Hashable, Sendable {
         case .localAccountKey(let id): "local-account-key.\(id.hex)"
         case .replacedAccountKey(let id): "replaced-account-key.\(id.hex)"
         case .madeAccountKeyID(let id): "made-account-key-id.\(id.hex)"
+        case .keptAccountKey(let id, let key): "kept-account-key.\(id.hex).\(key.hex)"
         }
     }
 
@@ -168,7 +174,8 @@ public enum SecretItem: Hashable, Sendable {
     /// pending one.
     public var group: Group {
         switch self {
-        case .pendingAccountKey, .pendingReplacedKey, .signOutToken, .endedSession, .localAccountKey, .replacedAccountKey, .madeAccountKeyID:
+        case .pendingAccountKey, .pendingReplacedKey, .signOutToken, .endedSession, .localAccountKey, .replacedAccountKey, .madeAccountKeyID,
+             .keptAccountKey:
             .appOnly
         default: isAccountKey ? .appOnly : .shared
         }
@@ -181,7 +188,8 @@ public enum SecretItem: Hashable, Sendable {
     /// device (rules 2 and 3).
     public var accessibility: Accessibility {
         switch self {
-        case .localAccountKey, .replacedAccountKey, .madeAccountKeyID, .pendingAccountKey, .pendingReplacedKey: .whenUnlockedThisDeviceOnly
+        case .localAccountKey, .replacedAccountKey, .madeAccountKeyID, .pendingAccountKey, .pendingReplacedKey, .keptAccountKey:
+            .whenUnlockedThisDeviceOnly
         default: isAccountKey ? .whenUnlocked : .afterFirstUnlockThisDeviceOnly
         }
     }
@@ -221,6 +229,9 @@ public protocol SecretStore: Sendable {
     /// The accounts this device holds its own copy of a key for (`SecretItem.localAccountKey`),
     /// read from the items' names only. App only.
     func localAccountKeyAccounts() throws -> [ID16]
+    /// The public keys of the account's kept keys (`SecretItem.keptAccountKey`), read from their
+    /// names only. App only.
+    func keptAccountKeyIDs(_ account: ID16) throws -> [Bytes32]
     /// Sign Out (protocol §4 rule 4): deletes every `ThisDeviceOnly` item and never the account
     /// key, because deleting a synchronizable item deletes it on every device of the Apple Account.
     func deleteDeviceItems() throws
@@ -233,7 +244,21 @@ extension SecretStore {
         try deletePendingAccountKey(account)
         try deleteLocalAccountKey(account)
         for key in try syncedAccountKeyIDs(account) { try delete(.syncedAccountKey(account, key)) }
+        for key in try keptAccountKeyIDs(account) { try delete(.keptAccountKey(account, key)) }
         try delete(.accountKey(account))
+    }
+
+    /// Keeps a key apart by its public key (`SecretItem.keptAccountKey`).
+    public func keepAside(_ key: AccountKey, account: ID16) throws {
+        try write(.keptAccountKey(account, key.publicKey), key.signing.seed)
+    }
+
+    /// The kept key whose public key is `publicKey`.
+    public func keptAccountKey(_ account: ID16, signing publicKey: Bytes32) throws -> AccountKey? {
+        guard let seed = try read(.keptAccountKey(account, publicKey)) else { return nil }
+        let key = try AccountKey(seed: seed)
+        // The item's name is derived from the key; an item that disagrees is not that key.
+        return key.publicKey == publicKey ? key : nil
     }
 
     /// Where this device's copy of the account key came from (key-recovery-design §7.3).
@@ -434,6 +459,13 @@ public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
         if process == .appExtension { throw SecretStoreError.appOnly }
         return withItems { items in
             items.keys.compactMap { if case .syncedAccountKey(account, let key) = $0 { key } else { nil } }.sorted { $0.hex < $1.hex }
+        }
+    }
+
+    public func keptAccountKeyIDs(_ account: ID16) throws -> [Bytes32] {
+        if process == .appExtension { throw SecretStoreError.appOnly }
+        return withItems { items in
+            items.keys.compactMap { if case .keptAccountKey(account, let key) = $0 { key } else { nil } }.sorted { $0.hex < $1.hex }
         }
     }
 

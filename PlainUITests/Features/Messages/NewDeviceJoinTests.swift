@@ -162,11 +162,11 @@ final class NewDeviceJoinTests: XCTestCase {
     /// closes it (no code to scan again).
     func testAnUnconfirmedJoinSaysWhereAndOKCloses() throws {
         let app = launchPassport("join-unconfirmed")
-        XCTAssertTrue(app.staticTexts["Your iPhone is still setting up."].firstMatch.waitFor(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Your iPhone may still be setting up."].firstMatch.waitFor(timeout: 10))
         XCTAssertTrue(app.staticTexts["Check Messages on your iPhone."].firstMatch.exists)
         XCTAssertFalse(app.buttons["joinAllowScanAgain"].firstMatch.exists)
         app.buttons["joinAllowOK"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Your iPhone is still setting up."].firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Your iPhone may still be setting up."].firstMatch.waitForNonExistence(timeout: 5))
         app.terminate()
     }
 

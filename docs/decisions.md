@@ -15160,8 +15160,8 @@ never a passkey, recovery code, PIN or server-held key; Read Receipts keep the n
   code, or a new phone that did not finish, offers Scan Again (the new code is on the other
   device); a network failure offers Try Again (the same check, or the question again); Done
   closes either. Where the way on is elsewhere (too many devices; no word from the new phone
-  before the 2-minute wait ends: "Your iPhone is still setting up." / "Check Messages on your
-  iPhone."), the line says where and OK closes it. A failed check says "Couldn't check this
+  before the 2-minute wait ends: "Your iPhone may still be setting up." / "Check Messages on
+  your iPhone."), the line says where and OK closes it. A failed check says "Couldn't check this
   code.", a failed send "Couldn't send.". A new phone that closed its code (the person closed
   the sheet or left the app) has none: "Your iPhone closed its code." / "On your iPhone, tap Use
   Another Device, then scan." with Scan Again (Codex design round 21).

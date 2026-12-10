@@ -467,7 +467,11 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    request goes; the note goes only when the key signs a list read here or the server refuses
    it for good, never on lists showing it retired, which a server can sign with a key it made)
    survives an enrollment under any other key, since a replayed list and a made-up yes cost the
-   server nothing. A joined phone's leftovers, sealed before Sign Out deleted its key, go only
+   server nothing. When this device's own copy must take another key, such a key is kept apart
+   first, in its own item named by its public key (`keptAccountKey`, app-only, this device
+   only); it is never written over, serves again if a list it signs comes back, goes when it is
+   promoted to iCloud Keychain, and otherwise only with Delete Account. A refusal of a resend
+   speaks only for that request: the note left by an earlier send whose answer was lost stays. A joined phone's leftovers, sealed before Sign Out deleted its key, go only
    on the account's own list: no list, a broken one or another account's keeps them for the
    next try; a list signed by another key drops them (no one could read them). Promoting the
    key that signs the list never drops a different pending key. No list, or an account the

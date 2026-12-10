@@ -32,9 +32,6 @@ final class PostViewerShellState {
     var warmExpiry: Task<Void, Never>?
     /// Bumped at every open and close, so a late end of an older one is ignored.
     var generation = 0
-    /// Show Website was tapped while the viewer was still opening: it becomes a tab, and the
-    /// website loads, once the opening ends (`postFrameWillShowWebsite`).
-    var websiteWanted = false
     #if DEBUG
     /// The page's navigations when "Open as Tab" was tapped, and after the tab showed: equal
     /// means the promotion loaded nothing (the UI test reads `postViewer.promoted`'s value).
@@ -153,10 +150,10 @@ extension BrowserViewController {
                 viewerView.alpha = 1
             } completion: { [weak self] _ in
                 signposter.endInterval(Signposts.postViewerOpen, interval)
-                guard let self, self.viewerUI.generation == generation else { return }
+                // Ended already by a tap on the viewer (`postViewerEndOpeningNow`): nothing to do.
+                guard let self, self.viewerUI.generation == generation, self.viewerUI.rules.phase == .opening else { return }
                 self.viewerUI.rules.openEnded(landed: true)
                 UIAccessibility.post(notification: .screenChanged, argument: viewerView)
-                self.postViewerShowWantedWebsite()
             }
         case .overMessages:
             guard state.zoom == nil else {
@@ -204,7 +201,6 @@ extension BrowserViewController {
             viewerView.isHidden = false
             view.bringSubviewToFront(viewerView)
             UIAccessibility.post(notification: .screenChanged, argument: viewerView)
-            postViewerShowWantedWebsite()
         case .gallery:
             // Turned back to the card mid-way: the page that had begun to load goes.
             viewer.rules.openEnded(landed: false)
@@ -320,7 +316,6 @@ extension BrowserViewController {
     /// The viewer holds no page and is off screen.
     private func clearPostViewer() {
         let viewer = viewerUI
-        viewer.websiteWanted = false
         viewer.observation?.cancel()
         viewer.observation = nil
         viewer.readyWatch?.cancel()
@@ -501,36 +496,40 @@ extension BrowserViewController {
 
     // MARK: Open as Tab
 
+    /// Show Website in the viewer over a chat: the page someone asked to see leaves Messages, so
+    /// the viewer's page becomes a tab first (Messages over the page closes with it; beside the
+    /// page it stays), then the website loads there. Post View itself stays inside Messages.
+    ///
+    /// The only opening a finger can reach is the fade beside the pane (over Messages the live
+    /// viewer waits hidden under its zoom): a tap there ends the opening at once, and the page
+    /// becomes a tab in the same turn. Nothing waits for a later moment, so no request can
+    /// outlive its viewer. Where the page cannot become a tab (a zoom or the switcher has the
+    /// screen), nothing loads: the website never opens inside the viewer over a chat.
+    /// - Returns: whether the website loads (in the tab it became).
+    func postFrameWillShowWebsite(_ tab: Tab) -> Bool {
+        let viewer = viewerUI
+        guard tab === viewer.tab else { return true }
+        postViewerEndOpeningNow()
+        if promotePostViewer() { return true }
+        Haptic.nothingThere.play(in: view)
+        return false
+    }
+
+    /// The viewer's fade in beside the pane ends now, where a tap asked for more of it.
+    private func postViewerEndOpeningNow() {
+        let viewer = viewerUI
+        guard viewer.rules.phase == .opening, messagesUI.zoom == nil, let viewerView = viewer.view, !viewerView.isHidden else { return }
+        // The phase first: the fade's own end, called as its animation comes off, then does nothing.
+        viewer.rules.openEnded(landed: true)
+        viewerView.layer.removeAnimation(forKey: "opacity")
+        viewerView.alpha = 1
+        UIAccessibility.post(notification: .screenChanged, argument: viewerView)
+    }
+
     /// "Open as Tab": the viewer's page becomes a tab of the window, with the web view it has
     /// (the pool moves it to the page's place; nothing loads, and what plays goes on playing).
     /// From here it is a tab like any other: in the list, in History, kept across a relaunch.
     /// - Returns: whether the page became a tab.
-    /// Show Website in the viewer over a chat: the page someone asked to see leaves Messages, so
-    /// the viewer's page becomes a tab first (Messages over the page closes with it; beside the
-    /// page it stays), then the website loads there. Post View itself stays inside Messages.
-    /// - Returns: whether the website loads now; false while the viewer is still opening (it
-    ///   loads, as a tab, at the opening's end).
-    func postFrameWillShowWebsite(_ tab: Tab) -> Bool {
-        let viewer = viewerUI
-        guard tab === viewer.tab else { return true }
-        if promotePostViewer() { return true }
-        guard viewer.rules.phase == .opening else { return true }
-        viewer.websiteWanted = true
-        return false
-    }
-
-    /// The viewer's opening ended on its page: a Show Website tapped during it runs now. The tap
-    /// is never lost: when the page cannot become a tab now (a sheet came up meanwhile), the
-    /// website loads where it is, as a tap at rest does when promotion is refused.
-    private func postViewerShowWantedWebsite() {
-        let viewer = viewerUI
-        guard viewer.websiteWanted else { return }
-        viewer.websiteWanted = false
-        guard let tab = viewer.tab else { return }
-        promotePostViewer()
-        tab.showWebsite()
-    }
-
     @discardableResult
     func promotePostViewer() -> Bool {
         let state = messagesUI
@@ -543,7 +542,6 @@ extension BrowserViewController {
         Haptic.tap.play(in: view)
         viewer.generation += 1
         endPostViewerReady("left")
-        let placement = viewer.placement
         #if DEBUG
         let navigationsBefore = tab.navigationCount
         #endif
@@ -560,12 +558,14 @@ extension BrowserViewController {
         // The viewer kept the page out of History; a tab's page belongs in it. A load still
         // running reports itself when it ends (`Tab.onVisit`, set by `show`).
         if !tab.showsPostFrame, !tab.isLoading, tab.loadError == nil, let url = tab.url { tab.onVisit?(url, tab.title) }
-        if placement == .overMessages, let surface = state.surface, isMessagesSurfaceOpen {
+        // Read from the state, not from where the viewer opened: a fold since may have put it
+        // over Messages (`layoutPostViewer`).
+        if let surface = state.surface, isMessagesSurfaceOpen {
             // The tab is the screen; Messages leaves, and the bar comes back.
             setMessagesOpen(false, motion: .placed)
             surface.view.isHidden = true
             setChromeHiddenForGallery(false, animated: true)
-        } else if placement == .pageArea {
+        } else if isMessagesInPane {
             messagesMakeWayForPage()
         }
         if let picture {

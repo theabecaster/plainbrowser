@@ -418,6 +418,8 @@ extension BrowserViewController {
             }
         }
         guard animated else {
+            // An open or close still sliding stops where the state puts it, not after its own end.
+            controller.view.layer.removeAllAnimations()
             changes()
             done()
             return

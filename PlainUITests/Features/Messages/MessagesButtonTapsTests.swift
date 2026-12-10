@@ -95,6 +95,16 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
+    /// A tap while Messages is still on its way out: the divider's close still settling beside
+    /// the page (the pane), Done's leave still running over the window. The tap opens it again,
+    /// from where it is, and the button shows it throughout.
+    func testATapWhileMessagesLeaves() throws {
+        let script = "1@0s1500t60;1@0s1500t250;1@0s1500t60t60"
+        let app = launch(["-PlainMessagesTaps", script])
+        check(finish(app, runs: script))
+        app.terminate()
+    }
+
     /// Real touches, no wait between them: two, three, four and five taps on the button. Where
     /// the button keeps its place and stays in reach while Messages is open (beside the Duo's
     /// vertical bar) every tap must arrive and the last one win. Where it moves or is covered
@@ -340,6 +350,10 @@ final class MessagesButtonTapsTests: XCTestCase {
                 XCTAssertEqual(value("gone"), "1", "\(run): nothing of Messages is left or still moving (\(line))")
             } else if value("form") == "surface" {
                 XCTAssertEqual(value("chrome"), "0", "\(run): the bar is out while Messages fills the window (\(line))")
+                XCTAssertEqual(value("page"), "0", "\(run): the page under Messages takes no touches (\(line))")
+            } else {
+                XCTAssertEqual(value("page"), "1", "\(run): beside the pane the page takes touches (\(line))")
+                XCTAssertEqual(value("chrome"), "1", "\(run): beside the pane the page's bar is there (\(line))")
             }
         }
     }

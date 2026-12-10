@@ -116,8 +116,9 @@ final class MessagesShellState {
     var surfaceInterval: OSSignpostIntervalState?
     /// Over the surface while it arrives: it takes the touches, so a second fast tap meant for
     /// the bar's button (now under the rising surface) never lands on whatever row or button of
-    /// Messages is passing under the finger. Gone once it rests.
-    let surfaceShield = UIView()
+    /// Messages is passing under the finger. Gone once it rests. Done stays in reach through it,
+    /// so the arrival can be turned around from Messages itself (the bar is under the surface).
+    let surfaceShield = MessagesSurfaceShield()
     /// The card-to-tab zoom running now.
     var zoom: TabGalleryTransition?
     var zoomSource: MessagesZoomSource?
@@ -625,6 +626,12 @@ extension BrowserViewController {
             let conversation = sidePaneUI.controller?.messages?.openConversation
             renderMessagesSurface()
             if let conversation { state.surface?.open(conversation, animated: false) }
+            // A post open beside the pane is over Messages now (`layoutPostViewer`), as one
+            // opened here would be: it stays on top, not under the surface that just came up.
+            if isShowingPostViewer, let viewerView = state.viewer.view, !viewerView.isHidden {
+                layoutPostViewer()
+                view.bringSubviewToFront(viewerView)
+            }
             acted = true
         }
         if acted { updateButtons() }
@@ -1340,6 +1347,27 @@ final class SidePaneMessages: UIViewController, SidePaneContent {
 
     func focus() {
         messages?.focusComposer()
+    }
+}
+
+/// The shield over Messages while it arrives (`MessagesShellState.surfaceShield`): it takes
+/// every touch but those on Messages' own Done, which turns the arrival around.
+final class MessagesSurfaceShield: UIView {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard super.point(inside: point, with: event) else { return false }
+        if let done = superview.flatMap({ Self.find("messages.done", in: $0) }), done.window != nil, !done.isHidden,
+           done.convert(done.bounds, to: self).insetBy(dx: -Spacing.s, dy: -Spacing.s).contains(point) {
+            return false
+        }
+        return true
+    }
+
+    private static func find(_ identifier: String, in root: UIView) -> UIView? {
+        if root.accessibilityIdentifier == identifier { return root }
+        for child in root.subviews where !(child is MessagesSurfaceShield) {
+            if let found = find(identifier, in: child) { return found }
+        }
+        return nil
     }
 }
 #endif

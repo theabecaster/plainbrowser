@@ -12,6 +12,7 @@ import WebEngine
 // taps a link in the chat (the address after `-PlainMessagesTapsLink`), as a bubble sends it;
 // `n<ms>` and `b<ms>` open that address from a link's menu, in a new tab or in the background;
 // `s<ms>` swipes Messages away (the pane's divider to the edge; Done over the window).
+// `t<ms>` taps the button once more.
 // XCUITest waits for the app to be idle before every tap, so it cannot tap inside a running
 // transition at a chosen gap; the script can. After each run it waits for the motion to end,
 // writes what it sees, and closes Messages for the next run.
@@ -137,6 +138,12 @@ extension BrowserViewController {
                         let opened = isMessagesOpen
                         self.tab(tab, open: link, placement: step.op == "n" ? .newTab : .backgroundTab)
                         if step.op == "n", opened, !messagesShowsInPane { want = false }
+                    } else if step.op == "t" {
+                        // One more tap on the button, mid-way through what the steps before began
+                        // (a divider's close still settling, Messages still leaving).
+                        // The button asks for the opposite of what the state says now.
+                        want = !isMessagesOpen
+                        debugTapMessagesButton()
                     }
                 }
                 try? await Task.sleep(for: .seconds(2))
@@ -213,16 +220,21 @@ extension BrowserViewController {
     /// Nothing of Messages is left: its views hidden, nothing still moving.
     private var debugMessagesGone: Bool {
         let surface = messagesUI.surface?.view
-        guard surface?.isHidden != false, !messagesUI.surfaceDriver.isRunning, surface?.layer.animation(forKey: "opacity") == nil else {
+        guard surface?.isHidden != false, !messagesUI.surfaceDriver.isRunning, surface?.layer.animation(forKey: "opacity") == nil,
+              messagesUI.surfaceShield.superview == nil else {
             return false
         }
-        guard messagesShowsInPane else { return true }
-        return sidePaneUI.controller?.view.isHidden != false && !sidePaneUI.isAnimating
+        // The pane: hidden in either form (over the window it must not show Messages either).
+        let pane = sidePaneUI.controller
+        guard pane?.section != .messages || pane?.view.isHidden != false else { return false }
+        return !messagesShowsInPane || !sidePaneUI.isAnimating
     }
 
     /// The page's bar is there: on screen, opaque and in its place.
     private var debugChromeShown: Bool {
-        !chromeGlass.isHidden && chromeGlass.alpha > 0.99 && chromeGlass.transform.isIdentity
+        let drawn = chromeGlass.layer.presentation() ?? chromeGlass.layer
+        return !chromeGlass.isHidden && chromeGlass.alpha > 0.99 && drawn.opacity > 0.99
+            && chromeGlass.transform.isIdentity && drawn.affineTransform().isIdentity && chromeGlass.isUserInteractionEnabled
     }
 
     /// Where Messages' view is, for a failed run's line: `hidden`, its opacity and its offset.

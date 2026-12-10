@@ -164,7 +164,7 @@ final class NoticesTests: XCTestCase {
         let pill = app.buttons["addressPill"].firstMatch
         XCTAssertTrue(pill.waitFor(timeout: 10), "a tab shows the page")
         // The pill's label names it ("Address"); its value is the page's address.
-        XCTAssertTrue(waitUntil(timeout: 10) { (pill.value as? String)?.contains("plainbrowser.com") == true },
+        XCTAssertTrue(waitUntil(timeout: 10) { (pill.value as? String)?.contains("plainbrowser.com/support") == true },
                       "the support page, in Plain: \(String(describing: pill.value))")
     }
 

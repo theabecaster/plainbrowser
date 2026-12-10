@@ -241,6 +241,7 @@ public final class NoticesCenter {
         unseenTotal = 0
         heldToast = nil
         toldAt = [:]
+        onTold = nil
         line = nil
         appeals = [:]
         drafts = [:]

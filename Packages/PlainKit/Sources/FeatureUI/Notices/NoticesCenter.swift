@@ -59,6 +59,9 @@ public final class NoticesCenter {
     /// The first page was read in this open, and the last read of it did not fail: the list is
     /// evidence of what stands now. A failed read leaves an older list, which is not.
     @ObservationIgnored private var listFresh = false
+    /// Entries held past the first page through a read again (their appeal field is open) that
+    /// no page or answer has confirmed since: nothing (a toast) trusts what they say.
+    @ObservationIgnored private var heldPast: Set<String> = []
     /// When Notices or the ban notice drew each entry at each revision (`toldAt`), on the
     /// `toldTick` count: a claim under way then is not kept for a later open. By revision: an
     /// older revision drawn never stands for a newer one.
@@ -261,11 +264,16 @@ public final class NoticesCenter {
             availability = .available
             let fresh = page.notices.compactMap { merged($0, at: started) }
             let freshIDs = Set(fresh.map(\.id))
-            // An entry past the first page with its appeal field open stays on screen under it:
-            // the person writes there, and a push while they do never takes the field away. The
-            // server is asked about that entry alone, below.
-            open = notices.filter { !freshIDs.contains($0.id) && appeals[$0.id] != nil }.map(\.id)
+            // An entry past the first page with its appeal field open (being written, or after a
+            // failure) stays on screen under it: a push while the person writes never takes the
+            // field away. The server is asked about that entry alone, below; until it answers,
+            // the entry is not trusted (`heldPast`). One being sent is its send's to settle.
+            open = notices.filter { entry in
+                guard !freshIDs.contains(entry.id), let state = appeals[entry.id] else { return false }
+                return state != .sending
+            }.map(\.id)
             notices = fresh + notices.filter { open.contains($0.id) }
+            heldPast = Set(open)
             next = page.next
             unseenTotal = page.unseen
             // Placeholders on screen that a failed acknowledgment left: asked again, and the
@@ -283,17 +291,24 @@ public final class NoticesCenter {
             listFresh = false
             handle(error, line: true)
         }
-        // Each open field's entry as the server has it now: one that moved on closes its field,
-        // one that went (retracted) goes with it. No answer keeps it as it is.
+        // Each open field's entry as the server has it now: one that moved on closes its field;
+        // one the server no longer lists leaves the screen, its field closed and its words kept
+        // (Notices turned off between the two calls looks the same, and loses nothing). No
+        // answer keeps the row, still untrusted.
         for id in open {
             let asked = nextTick()
             do {
                 let entry = try await client.one(id)
                 guard generation == self.generation else { return }
                 put(entry, at: asked)
+                heldPast.remove(id)
             } catch {
                 guard generation == self.generation else { return }
-                if error == .notFound { remove(id, at: asked) }
+                if error == .notFound, appeals[id] != .sending {
+                    notices.removeAll { $0.id == id }
+                    appeals[id] = nil
+                    heldPast.remove(id)
+                }
             }
             pruneAppeals()
         }
@@ -331,8 +346,14 @@ public final class NoticesCenter {
             let page = try await client.list(before: cursor)
             guard generation == self.generation, epoch == listEpoch else { return }
             pageFailed = false
-            let known = Set(notices.map(\.id))
-            notices += page.notices.filter { !known.contains($0.id) }.compactMap { merged($0, at: started) }
+            // An entry held past the first page that this page holds takes its place in the
+            // page, as the page has it.
+            let replaced = heldPast.intersection(page.notices.map(\.id))
+            let known = Set(notices.map(\.id)).subtracting(replaced)
+            let arriving = page.notices.filter { !known.contains($0.id) }.compactMap { merged($0, at: started) }
+            notices.removeAll { replaced.contains($0.id) }
+            heldPast.subtract(replaced)
+            notices += arriving
             next = page.next
             pruneAppeals()
         } catch {
@@ -354,6 +375,7 @@ public final class NoticesCenter {
         next = nil
         unseenTotal = 0
         setKept([])
+        heldPast = []
         listFresh = false
         toldAt = [:]
         onTold = nil
@@ -702,7 +724,7 @@ public final class NoticesCenter {
         guard held.session == session else { return .ended }
         // The list says nothing of now unless this open read it: a read that failed leaves an
         // older one, where an entry since changed or retracted still looks as it was.
-        guard listFresh, availability == .available else { return .unknown }
+        guard listFresh, availability == .available, !heldPast.contains(held.id) else { return .unknown }
         var pages = 0
         while notice(held.id) == nil, removedAt[held.id] == nil, next != nil, pages < FixedChoices.noticesToastPages {
             let before = notices.count

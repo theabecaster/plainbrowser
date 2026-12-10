@@ -133,9 +133,32 @@ import Testing
         #expect(center.canSend(far))
         #expect(center.appeals[gone] == nil)
         #expect(await server.calls.filter { $0 == "one" }.count == 2)
-        // Its page later: no second copy.
+        // Its page later: one copy, in the page's place for it.
         await center.loadMore()
         #expect(center.notices.filter { $0.id == far }.count == 1)
+        #expect(center.notices.firstIndex { $0.id == far } == 55)
+    }
+
+    /// Notices turned off between the first page and the open field's own read (its 404 looks
+    /// like a retraction): the row leaves with its field closed, and the words are kept.
+    @Test func anOpenFieldsEntryAskedWhileNoticesTurnOffKeepsItsWords() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
+        let box = CenterBox()
+        let ordered = Ordered(server: server) { url in
+            guard box.armed, !url.path.hasSuffix("/notices") else { return }
+            await server.setRoutesOff(true)
+        }
+        let center = NoticesCenter(client: NoticesClient(transport: ordered, now: { Self.now }), now: { Self.now })
+        await center.refresh(force: true)
+        await center.loadMore()
+        let far = center.notices[55].id
+        center.startAppeal(far)
+        center.drafts[far] = "It was my own shop, not spam."
+        box.armed = true
+        await center.refresh(force: true)
+        #expect(center.notice(far) == nil && center.appeals[far] == nil)
+        #expect(center.drafts[far] == "It was my own shop, not spam.")
     }
 
     /// An acknowledgment that failed left placeholders on screen with Try Again; a read again
@@ -602,6 +625,27 @@ import Testing
         await server.operatorChanges("r1", toast: false) { $0.state = .reversed; $0.restored = true }
         await center.becameActive()
         #expect(center.notice("r1") == nil)
+        #expect(await center.claimToast()?.kind != .removed)
+    }
+
+    /// The same, with the entry's appeal field open past the first page and the server failing
+    /// to answer for it alone: the row stays, but what it says is not trusted for the toast.
+    @Test func aHeldToastForAnOpenFieldsEntryTheServerCouldNotConfirmNeverShows() async throws {
+        let (server, center) = Self.make()
+        await server.add(ModerationNotice(id: "r1", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now.addingTimeInterval(-3600), host: "example.com", text: "x"), toast: true)
+        for i in 0..<50 {
+            await server.add(ModerationNotice(id: "h\(i)", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now.addingTimeInterval(Double(i + 1)), text: "x"))
+        }
+        await center.becameActive()
+        let toast = try #require(await center.claimToast())
+        center.hold(toast)
+        await center.loadMore()
+        center.startAppeal("r1")
+        #expect(center.appeals["r1"] != nil)
+        await server.operatorChanges("r1", toast: false) { $0.state = .reversed; $0.restored = true }
+        await server.fail("one", with: .server)
+        await center.becameActive()
+        #expect(center.notice("r1") != nil, "kept under its open field")
         #expect(await center.claimToast()?.kind != .removed)
     }
 

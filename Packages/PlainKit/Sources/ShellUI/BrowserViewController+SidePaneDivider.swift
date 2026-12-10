@@ -807,7 +807,11 @@ extension BrowserViewController {
         let fromChat = (ask == .chat || ask == .post) && isMessagesInPane
         let narrowed = sidePaneGivesPageItsWidth(narrowing: fromChat && FixedChoices.messagesLinkNarrowsPane)
         guard fromChat else { return }
-        Signposts.signposter.emitEvent(Signposts.messagesLinkBeside, narrowed ? "narrowed" : "arrival")
+        if narrowed {
+            Signposts.signposter.emitEvent(Signposts.messagesLinkBeside, "narrowed")
+        } else {
+            Signposts.signposter.emitEvent(Signposts.messagesLinkBeside, "arrival")
+        }
         pageArrivesFromPane()
     }
 

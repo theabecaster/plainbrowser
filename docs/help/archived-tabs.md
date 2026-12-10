@@ -13,4 +13,4 @@ They're also in the tab switcher's More. Archived tabs are deleted after 30 days
 
 On a new tab's start screen, tap Archive. After tabs move, the tab switcher says how many, like 3 tabs archived, with Show. In the archive, type in Search Archive; touch and hold a row for Open, Copy Link or Delete.
 <!-- es -->
-Las pestañas que no abres en una semana pasan al archivo. Mantén pulsado Tabs y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, Search Archive busca; mantén pulsada una fila para Open, Copy Link o Delete.
+Las pestañas que no abres desde hace un tiempo pasan al archivo. Mantén pulsado Tabs y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, Search Archive busca; mantén pulsada una fila para Open, Copy Link o Delete.

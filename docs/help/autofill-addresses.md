@@ -7,7 +7,7 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-Open Settings › AutoFill and tap Add Address. Fill in the fields and save. The first one starts with the name you gave Plain.
+Open Settings › AutoFill and tap Add Address. Fill in the fields and save.
 
 On a page, tap an address field. A bar above the keyboard shows your saved address: tap it to fill the form. You can also tap Save when Plain offers after you fill a form by hand.
 

@@ -343,11 +343,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Tabs you haven't opened in a week move to the archive. Touch and hold Tabs, then Archived Tabs, and tap one to open it again.",
-    "es": "Las pestañas que no abres en una semana pasan al archivo. Mantén pulsado Tabs y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, Search Archive busca; mantén pulsada una fila para Open, Copy Link o Delete."
+    "es": "Las pestañas que no abres desde hace un tiempo pasan al archivo. Mantén pulsado Tabs y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, Search Archive busca; mantén pulsada una fila para Open, Copy Link o Delete."
    },
    "body": {
     "en": "Tabs you haven't opened in a week move to the archive. Touch and hold Tabs, then Archived Tabs, and tap one to open it again.\n\nThey're also in the tab switcher's More. Archived tabs are deleted after 30 days. To change when tabs move, or turn it off: Settings › Archive Tabs.\n\nOn a new tab's start screen, tap Archive. After tabs move, the tab switcher says how many, like 3 tabs archived, with Show. In the archive, type in Search Archive; touch and hold a row for Open, Copy Link or Delete.",
-    "es": "Las pestañas que no abres en una semana pasan al archivo. Mantén pulsado Tabs y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, Search Archive busca; mantén pulsada una fila para Open, Copy Link o Delete."
+    "es": "Las pestañas que no abres desde hace un tiempo pasan al archivo. Mantén pulsado Tabs y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, Search Archive busca; mantén pulsada una fila para Open, Copy Link o Delete."
    },
    "changed": []
   },
@@ -381,11 +381,11 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Open Settings › AutoFill and tap Add Address. Fill in the fields and save. The first one starts with the name you gave Plain.",
+    "en": "Open Settings › AutoFill and tap Add Address. Fill in the fields and save.",
     "es": "Abre Settings › AutoFill y toca Add Address. Llena los campos y guarda. En una página, toca un campo de dirección: una barra sobre el teclado muestra tu dirección guardada; tócala para llenar. Para quitarla, ábrela en Settings › AutoFill y toca Delete Address."
    },
    "body": {
-    "en": "Open Settings › AutoFill and tap Add Address. Fill in the fields and save. The first one starts with the name you gave Plain.\n\nOn a page, tap an address field. A bar above the keyboard shows your saved address: tap it to fill the form. You can also tap Save when Plain offers after you fill a form by hand.\n\nTo remove one, open it in Settings › AutoFill and tap Delete Address. Addresses sync through your iCloud Keychain.",
+    "en": "Open Settings › AutoFill and tap Add Address. Fill in the fields and save.\n\nOn a page, tap an address field. A bar above the keyboard shows your saved address: tap it to fill the form. You can also tap Save when Plain offers after you fill a form by hand.\n\nTo remove one, open it in Settings › AutoFill and tap Delete Address. Addresses sync through your iCloud Keychain.",
     "es": "Abre Settings › AutoFill y toca Add Address. Llena los campos y guarda. En una página, toca un campo de dirección: una barra sobre el teclado muestra tu dirección guardada; tócala para llenar. Para quitarla, ábrela en Settings › AutoFill y toca Delete Address."
    },
    "changed": []
@@ -692,7 +692,7 @@
     "es": "Mantén pulsado Tabs y toca Close All (dice cuántas, como Close All 5 Tabs). Plain pregunta antes y Reopen las recupera. Para cerrar solo la pestaña actual, mantén pulsado Tabs y toca Close Tab. En el selector, mantén pulsada una tarjeta para ver su menú."
    },
    "body": {
-    "en": "Touch and hold Tabs, then Close All (it names the count, like Close All 5 Tabs). Plain asks first, and Reopen brings them back.\n\nThe tab switcher's More has Close All Tabs too. To keep the tab you're on, pick the Close … Other Tabs item in the same menu.\n\nTo close only the tab you're on, touch and hold Tabs, then Close Tab. In the tab switcher, touch and hold a card for Open in Other Pane, Copy Link, Share, Close Tab and the Close … Other Tabs item.",
+    "en": "Touch and hold Tabs, then Close All (it names the count, like Close All 5 Tabs). Plain asks first, and Reopen brings them back.\n\nThe tab switcher's More has Close All Tabs too. To keep the tab you're on, pick Close Other Tabs (it says how many) in the same menu.\n\nTo close only the tab you're on, touch and hold Tabs, then Close Tab. In the tab switcher, touch and hold a card for Open in Other Pane, Copy Link, Share, Close Tab and Close Other Tabs (it says how many).",
     "es": "Mantén pulsado Tabs y toca Close All (dice cuántas, como Close All 5 Tabs). Plain pregunta antes y Reopen las recupera. Para cerrar solo la pestaña actual, mantén pulsado Tabs y toca Close Tab. En el selector, mantén pulsada una tarjeta para ver su menú."
    },
    "changed": []
@@ -4340,12 +4340,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Touch and hold Tabs in the bar. The menu has New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab and Archived Tabs. At the bottom are Close Tab, Close … Other Tabs and Close All.",
-    "es": "Mantén pulsado Tabs en la barra. El menú tiene New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab y Archived Tabs. Abajo están Close Tab, Close … Other Tabs y Close All. Close Tab cierra la pestaña en la que estás."
+    "en": "Touch and hold Tabs in the bar. The menu has New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab and Archived Tabs. At the bottom are Close Tab, Close Other Tabs (it says how many) and Close All.",
+    "es": "Mantén pulsado Tabs en la barra. El menú tiene New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab y Archived Tabs. Abajo están Close Tab, Close Other Tabs y Close All. Close Tab cierra la pestaña en la que estás."
    },
    "body": {
-    "en": "Touch and hold Tabs in the bar. The menu has New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab and Archived Tabs. At the bottom are Close Tab, Close … Other Tabs and Close All.\n\nPrevious Tab and Next Tab do what swiping the address bar right or left does. Show All Tabs is the same as swiping up on the bar. Close Tab closes the tab you're on.\n\nTabs from your other devices are listed under On Other Devices. Each item shows only where it works.",
-    "es": "Mantén pulsado Tabs en la barra. El menú tiene New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab y Archived Tabs. Abajo están Close Tab, Close … Other Tabs y Close All. Close Tab cierra la pestaña en la que estás."
+    "en": "Touch and hold Tabs in the bar. The menu has New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab and Archived Tabs. At the bottom are Close Tab, Close Other Tabs (it says how many) and Close All.\n\nPrevious Tab and Next Tab do what swiping the address bar right or left does. Show All Tabs is the same as swiping up on the bar. Close Tab closes the tab you're on.\n\nTabs from your other devices are listed under On Other Devices. Each item shows only where it works.",
+    "es": "Mantén pulsado Tabs en la barra. El menú tiene New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab y Archived Tabs. Abajo están Close Tab, Close Other Tabs y Close All. Close Tab cierra la pestaña en la que estás."
    },
    "changed": []
   },

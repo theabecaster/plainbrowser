@@ -54,8 +54,8 @@ New items go under "Open" or "New".
   unfolded Duo (Device Hub) traced no drag on any screen, on origin/dev with only the trace
   added (0f2527cb6) as on the branch. It passes on the closed Duo and the iPhone 17, where the
   check runs it. Whether the sheet moved is not known: not checked by hand, and the simulator's
-  recordings of that screen do not capture the drag. Check on the Duo whether a person can drag it, and
-  whether UIKit keeps a form sheet still while the keyboard is up.
+  recordings of that screen do not capture the drag. Check on the Duo whether a person can
+  drag it, and whether UIKit keeps a form sheet still while the keyboard is up.
 
 ### UI test stalls (2026-12-10, signin-sheet-stutter)
 

@@ -89,16 +89,24 @@ private struct KeyboardReveal<ID: Hashable, Growth: Equatable>: ViewModifier {
 /// (owner, 2026-12-09: the sign-in "stutters a bunch as I drag the dialog up and down with the
 /// keyboard out"). Dragged, the content moves with the sheet as one picture, its foot behind the
 /// keyboard; the keyboard going (or the drag ending it) gives the room back once.
+///
+/// SwiftUI's own keyboard room is off for the content (`KeyboardFree`, and `keyboardFittedPage()`
+/// on each screen of a navigation stack in it, which takes its keyboard room on its own): that
+/// room answers the keyboard's overlap with the view, none at rest but more with every frame the
+/// sheet is dragged down behind a still keyboard. The sign-in's scroll view shrank and took a new
+/// inset each frame, its `room` changed, its page and form ran their bodies, the heading stepped
+/// aside and the form scrolled Continue with Apple away mid-drag (`SheetDragTrace`, 2026-12-09:
+/// 58 room changes in a 41-frame drag, up to 250 ms of main-thread work in a frame).
 class KeyboardFittingSheet<Content: View>: UIViewController {
-    private let hosting: UIHostingController<Content>
-    /// The content's foot: the sheet's foot less the keyboard's room (`fitKeyboard`).
+    private let hosting: UIHostingController<KeyboardFree<Content>>
+    /// The content's foot: the sheet's foot less the keyboard's room (`keyboardWillMove`).
     private var foot: NSLayoutConstraint?
     /// The keyboard's frame on the screen as it last came to rest, or is coming to rest; nil
     /// with no keyboard.
     private var keyboard: CGRect?
 
     init(rootView: Content) {
-        hosting = UIHostingController(rootView: rootView)
+        hosting = UIHostingController(rootView: KeyboardFree(content: rootView))
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -116,7 +124,7 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
         hosting.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(hosting.view)
         // With no keyboard the content runs to the sheet's foot (SwiftUI keeps the home
-        // indicator's room); with one, to the keyboard's top (`fitKeyboard`).
+        // indicator's room); with one, to the keyboard's top (`keyboardWillMove`).
         let foot = hosting.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         self.foot = foot
         NSLayoutConstraint.activate([
@@ -256,6 +264,40 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
         // cover the sheet's foot with no field of its own to scroll to: it goes as the sheet
         // comes, and the sheet's own field brings it back where it is needed.
         presentingViewController?.view.window?.endEditing(true)
+    }
+}
+
+/// A `KeyboardFittingSheet`'s content with no keyboard room of SwiftUI's own: the sheet's foot
+/// already ends at the keyboard.
+struct KeyboardFree<Content: View>: View {
+    let content: Content
+
+    var body: some View {
+        content
+            .ignoresSafeArea(.keyboard)
+            .environment(\.inKeyboardFittingSheet, true)
+    }
+}
+
+extension EnvironmentValues {
+    /// The view is in a `KeyboardFittingSheet`, whose foot already ends at the keyboard.
+    @Entry var inKeyboardFittingSheet = false
+}
+
+extension View {
+    /// A screen of a navigation stack takes the keyboard's room on its own: in a
+    /// `KeyboardFittingSheet` it takes none, as the sheet's own content does (`KeyboardFree`).
+    /// Put it on the stack's root content and on each destination.
+    func keyboardFittedPage() -> some View {
+        modifier(KeyboardFittedPage())
+    }
+}
+
+private struct KeyboardFittedPage: ViewModifier {
+    @Environment(\.inKeyboardFittingSheet) private var fitted
+
+    func body(content: Content) -> some View {
+        content.ignoresSafeArea(fitted ? .keyboard : [], edges: .bottom)
     }
 }
 

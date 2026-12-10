@@ -79,11 +79,17 @@ public struct PassportView: View {
             // The paper stays while the screens cross over it: only their ink fades, never the
             // sheet to white.
             .background { SheetGround().ignoresSafeArea() }
+            // The sheet already ends at the keyboard: no screen of the stack makes room for it
+            // again, least of all as the sheet is dragged (`KeyboardFittingSheet`).
+            .keyboardFittedPage()
             .navigationDestination(for: PassportCoordinator.Route.self) { route in
-                switch route {
-                case .addFriends: AddFriendsView(coordinator: coordinator)
-                case .profile: ProfileEditView(coordinator: coordinator)
+                Group {
+                    switch route {
+                    case .addFriends: AddFriendsView(coordinator: coordinator)
+                    case .profile: ProfileEditView(coordinator: coordinator)
+                    }
                 }
+                .keyboardFittedPage()
             }
         }
         .tint(Style.accent)

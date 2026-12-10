@@ -36,6 +36,8 @@ struct ReportView: View {
             }
             // Under Reduce Motion the rows take their places at once inside a crossfade.
             .crossfadesUnderReduceMotion(showsContext)
+            // The sheet already ends at the keyboard (`KeyboardFittingSheet`).
+            .keyboardFittedPage()
             .paperSheet()
             .sheetTitle(String(localized: "Report")) {
                 Button(String(localized: "Cancel")) { onClose() }

@@ -223,9 +223,10 @@ actor FakeServer: MessagesTransport {
     func waitingCount(_ path: String) -> Int { waiting[path]?.count ?? 0 }
     /// Answers to paths containing a held key are worked out, then wait until released: an
     /// older answer arrives after a newer one.
-    private var answersHeld: Set<String> = []
+    private var answersHeld: [String: String?] = [:]
     private var heldAnswers: [String: [CheckedContinuation<Void, Never>]] = [:]
-    func holdAnswers(_ path: String, _ held: Bool) { if held { answersHeld.insert(path) } else { answersHeld.remove(path) } }
+    /// From that account's devices alone, when named.
+    func holdAnswers(_ path: String, of name: String? = nil, _ held: Bool) { answersHeld[path] = held ? .some(name) : nil }
     func releaseAnswers(_ path: String) { for c in heldAnswers.removeValue(forKey: path) ?? [] { c.resume() } }
     func answersWaiting(_ path: String) -> Int { heldAnswers[path]?.count ?? 0 }
     /// Envelope rows still queued for an account's devices: none once its devices acknowledged them.
@@ -555,7 +556,7 @@ actor FakeServer: MessagesTransport {
             return respond(request, r.status, ["error": r.code, "message": r.code])
         }
         let (status, body) = handle(method, path, request)
-        if let key = answersHeld.first(where: { path.contains($0) }) {
+        if let key = answersHeld.first(where: { path.contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
             await withCheckedContinuation { heldAnswers[key, default: []].append($0) }
         }
         for (key, left) in lostAnswers where left > 0 && path.contains(key) {

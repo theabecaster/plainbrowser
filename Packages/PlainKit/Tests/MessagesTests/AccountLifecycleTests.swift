@@ -347,10 +347,11 @@ import Testing
         await pair.server.ban("ana", rule: 3)
         await pair.server.endStreams(with: "revoked")
         try await eventually("banned") { await pair.ana.probe.account == .banned }
-        await pair.server.holdAnswers("/v1/account/status", true)
+        await pair.server.holdAnswers("/v1/account/status", of: "ana", true)
         let older = Task { try await pair.ana.engine.banRule() }
+        // The stream's own status ask may be held too: everything of Ana's held is older.
         try await eventually("older answered, held") { await pair.server.answersWaiting("/v1/account/status") >= 1 }
-        await pair.server.holdAnswers("/v1/account/status", false)
+        await pair.server.holdAnswers("/v1/account/status", of: "ana", false)
         await pair.server.unban("ana")
         #expect(try await pair.ana.engine.banRule() == nil)
         try await eventually("back") { await pair.ana.probe.account.isReady }
@@ -358,6 +359,26 @@ import Testing
         _ = try await older.value
         #expect(await pair.ana.probe.account.isReady, "the older answer banned the account again")
         #expect(await pair.ana.engine.session?.banned != true)
+        await pair.stop()
+    }
+
+    /// The newer ask fails (offline): the older one's answer still applies, so a lifted ban is
+    /// not left standing.
+    @Test func anOlderStatusAnswerAppliesWhenTheNewerAskFails() async throws {
+        let pair = try await Pair.make()
+        await pair.server.ban("ana", rule: 3)
+        await pair.server.endStreams(with: "revoked")
+        try await eventually("banned") { await pair.ana.probe.account == .banned }
+        await pair.server.unban("ana")
+        await pair.server.holdAnswers("/v1/account/status", of: "ana", true)
+        let older = Task { try await pair.ana.engine.banRule() }
+        try await eventually("older answered, held") { await pair.server.answersWaiting("/v1/account/status") >= 1 }
+        await pair.server.holdAnswers("/v1/account/status", of: "ana", false)
+        await pair.server.fail("/v1/account/status", times: 1, of: "ana")
+        _ = try? await pair.ana.engine.banRule()
+        await pair.server.releaseAnswers("/v1/account/status")
+        _ = try await older.value
+        try await eventually("back") { await pair.ana.probe.account.isReady }
         await pair.stop()
     }
 

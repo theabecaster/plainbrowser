@@ -1481,17 +1481,9 @@ extension MessagesEngine {
             // Signed out, or another account, while the answer was on its way: it is not this
             // account's standing (as `streamRevoked`).
             guard self.token == token else { throw MessagesError.notSignedIn }
-            // A later ask is on its way or answered: its answer is the standing, not this older one.
-            guard ask == statusAsks else { return session?.banned == true ? session?.bannedRule : nil }
-            let banned = status.state == "banned"
-            if session?.banned != banned || session?.bannedRule != status.rule {
-                session?.banned = banned
-                session?.bannedRule = banned ? status.rule : nil
-                saveSession()
-                emitAccount()
-                if !banned { await resume() }
-            }
-            return banned ? status.rule : nil
+            // A newer answer already applied: it is the standing, not this older one.
+            guard await applyStatus(status, ask: ask) else { return session?.banned == true ? session?.bannedRule : nil }
+            return status.state == "banned" ? status.rule : nil
         } catch {
             throw surfaced(error, token: token)
         }
@@ -1505,17 +1497,32 @@ extension MessagesEngine {
         let ask = statusAsks
         do {
             let status: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: token)
-            guard self.token == token, ask == statusAsks else { return }
-            if status.state == "banned", session?.banned != true {
-                session?.banned = true
-                session?.bannedRule = status.rule
-                saveSession()
-                stopLoops()
-                emitAccount()
-            }
+            guard self.token == token else { return }
+            await applyStatus(status, ask: ask)
         } catch {
             handleSessionError(error, token: token)
         }
+    }
+}
+
+extension MessagesEngine {
+    /// Applies an account status answer, unless a newer ask's answer (or a newer fact, an
+    /// `account_banned` refusal) already did: a ban or its rule is kept, stopping the loops; a
+    /// lifted ban resumes Messages. Says whether it applied.
+    @discardableResult
+    func applyStatus(_ status: AuthWire.Status, ask: Int) async -> Bool {
+        guard ask > statusApplied else { return false }
+        statusApplied = ask
+        let banned = status.state == "banned"
+        if session?.banned != banned || session?.bannedRule != (banned ? status.rule : nil) {
+            session?.banned = banned
+            session?.bannedRule = banned ? status.rule : nil
+            saveSession()
+            if banned { stopLoops() }
+            emitAccount()
+            if !banned { await resume() }
+        }
+        return true
     }
 }
 

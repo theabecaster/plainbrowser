@@ -247,6 +247,29 @@ import Testing
         #expect(await center.claimToast()?.id == "r1")
     }
 
+    /// The same, when it changes while the candidate's page is read: free when the claim began,
+    /// not when the server would be told, so nothing is told.
+    @Test func noToastIsClaimedWhenASheetComesUpWhileItsPageIsRead() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(ModerationNotice(id: "r1", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now.addingTimeInterval(-3600), host: "example.com", text: "x"), toast: true)
+        for i in 0..<50 {
+            var reversal = ModerationNotice(id: "v\(i)", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now.addingTimeInterval(Double(i)), host: "example.com", text: "x")
+            reversal.state = .reversed
+            reversal.restored = true
+            await server.add(reversal, toast: true)
+        }
+        let box = CenterBox()
+        let ordered = Ordered(server: server, before: { url in
+            // The page past the first, which holds the candidate: a sheet comes up meanwhile.
+            if url.query?.contains("before") == true { box.release = true }
+        })
+        let center = NoticesCenter(client: NoticesClient(transport: ordered, now: { Self.now }), now: { Self.now })
+        await center.becameActive()
+        #expect(center.notice("r1") == nil, "the first page is the reversals")
+        #expect(await center.claimToast(eligible: { !box.release }) == nil)
+        #expect(await server.entry("r1")?.seen == false)
+    }
+
     @Test func aHoldIsListedQuietly() async {
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, text: "x"))

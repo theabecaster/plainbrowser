@@ -73,20 +73,14 @@ extension MessagesEngine: HandoffOutbox {
             return remove()
         }
         let epoch = sessionEpoch
+        statusAsks &+= 1
+        let ask = statusAsks
         do {
             let status: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: token)
             // Another sign-in or a sign-out while this asked: the answer is about a session that
             // is gone, and the mark with it (the next pass removes it).
             guard sessionEpoch == epoch, self.token == token else { return }
-            let banned = status.state == "banned"
-            if self.session?.banned != banned || self.session?.bannedRule != (banned ? status.rule : nil) {
-                self.session?.banned = banned
-                self.session?.bannedRule = banned ? status.rule : nil
-                saveSession()
-                if banned { stopLoops() }
-                emitAccount()
-                if !banned { await resume() }
-            }
+            await applyStatus(status, ask: ask)
             // A write an earlier pass could not make is tried again here.
             updateSessionFileEnded()
             // Gone only once the session file says what the server said (a write that failed

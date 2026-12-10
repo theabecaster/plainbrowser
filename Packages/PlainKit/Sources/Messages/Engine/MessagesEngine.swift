@@ -139,9 +139,12 @@ actor MessagesEngine: MessagesBackend {
 
     var session: StoredSession?
     var token: String?
-    /// The account status asks, numbered: an answer that a later ask overtook says nothing (two
-    /// asks at once, an activation's and a push's, can land in either order).
+    /// The account status asks, numbered, and the newest whose answer applied: an older answer
+    /// arriving after it says nothing (two asks at once, an activation's, a push's or the
+    /// stream's, can land in either order), while an answer is never lost to a newer ask that
+    /// failed.
     var statusAsks = 0
+    var statusApplied = 0
     /// Tests: the session file's writes fail (a full disk), so what must survive one is checked.
     var sessionFileWriteFails = false
     func setSessionFileWriteFails(_ value: Bool) { sessionFileWriteFails = value }
@@ -691,6 +694,9 @@ actor MessagesEngine: MessagesBackend {
             emitAccount()
         case "account_banned":
             guard session?.banned != true else { return }
+            // A fact newer than any status ask under way: their answers say nothing now.
+            statusAsks &+= 1
+            statusApplied = statusAsks
             session?.banned = true
             saveSession()
             stopLoops()

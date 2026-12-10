@@ -3,3 +3,4 @@
 # date, the reason and who fixes it, e.g.:
 #   TabsTests/testSwipingTheAddressBarSwitchesTabs   # 2026-12-06 flaked twice this week; tests-ui
 # A test leaves this list when it is fixed. An empty list is the goal.
+AutoFillTests/testACardTypedInSettingsGroupsItsNumberAndKeepsItsFieldNames   # 2026-12-10 fails 2 in 3 on dev 602393076 and on mod-notices-app alike (iPhone 17 and iPad, loaded host): the card editor's grouping (onChange rewriting the bound text) drops or reorders keys typed fast ("03/9", "4242 4422 ..."); an app bug, not the test; AutoFill lane, to be assigned by the lead

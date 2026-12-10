@@ -210,6 +210,9 @@ public struct BannedNoticeView: View {
 
     /// The question up, one at a time.
     @State private var asking: Leaving?
+    /// The form it came up in (the alert at the largest text sizes), held while it is up.
+    @State private var askingAsAlert: Bool?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// - Parameter supportURL: the build's own server's support page
     ///   (`PassportEnvironment.supportURL`): Plain Dev's never points at production.
@@ -264,8 +267,14 @@ public struct BannedNoticeView: View {
                         .tint(Style.ink)
                         .accessibilityIdentifier("banned.signOut")
                         .disabled(leaving != nil)
-                        .confirmationDialog(questions?.signOut ?? "", isPresented: asks(.signOut), titleVisibility: .visible) {
+                        .confirmationDialog(questions?.signOut ?? "", isPresented: asks(.signOut, asAlert: false), titleVisibility: .visible) {
                             Button(String(localized: "Sign Out"), role: .destructive, action: onSignOut)
+                        }
+                        // At the largest text sizes the question is taller than the room beside
+                        // the button, as on the Passport: there it is an alert.
+                        .alert(questions?.signOut ?? "", isPresented: asks(.signOut, asAlert: true)) {
+                            Button(String(localized: "Sign Out"), role: .destructive, action: onSignOut)
+                            Button(String(localized: "Cancel"), role: .cancel) {}
                         }
                     Button(role: .destructive) { tapped(.delete) } label: {
                         HStack(spacing: Spacing.s) {
@@ -279,8 +288,12 @@ public struct BannedNoticeView: View {
                         .frame(minHeight: Metrics.tapTarget)
                         .accessibilityIdentifier("banned.deleteAccount")
                         .disabled(leaving != nil)
-                        .confirmationDialog(questions?.deleteAccount ?? "", isPresented: asks(.delete), titleVisibility: .visible) {
+                        .confirmationDialog(questions?.deleteAccount ?? "", isPresented: asks(.delete, asAlert: false), titleVisibility: .visible) {
                             Button(String(localized: "Delete Account"), role: .destructive, action: onDeleteAccount)
+                        }
+                        .alert(questions?.deleteAccount ?? "", isPresented: asks(.delete, asAlert: true)) {
+                            Button(String(localized: "Delete Account"), role: .destructive, action: onDeleteAccount)
+                            Button(String(localized: "Cancel"), role: .cancel) {}
                         }
                     if let line {
                         Text(line)
@@ -297,6 +310,7 @@ public struct BannedNoticeView: View {
             .frame(maxWidth: .infinity)
         }
         .paperSheet()
+        .onChange(of: asking, initial: true) { _, asked in askingAsAlert = asked == nil ? nil : typeSize.asksLeavingInAlert }
         .onAppear { Signposts.signposter.emitEvent(Signposts.messagesBanNotice) }
         .accessibilityIdentifier("bannedNotice")
     }
@@ -311,8 +325,12 @@ public struct BannedNoticeView: View {
         }
     }
 
-    private func asks(_ button: Leaving) -> Binding<Bool> {
-        Binding(get: { asking == button }, set: { if !$0, asking == button { asking = nil } })
+    /// The question in one form, the one it came up in (`askingAsAlert`) until it is answered.
+    private func asks(_ button: Leaving, asAlert: Bool) -> Binding<Bool> {
+        Binding(
+            get: { asking == button && (askingAsAlert ?? typeSize.asksLeavingInAlert) == asAlert },
+            set: { if !$0, asking == button, (askingAsAlert ?? typeSize.asksLeavingInAlert) == asAlert { asking = nil } }
+        )
     }
 
     /// The rule by its name, never its number: a number means nothing to the person reading it.

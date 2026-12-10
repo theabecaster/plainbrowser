@@ -166,6 +166,9 @@ struct PassportHomeView: View {
     /// Sign Out's or Delete Account's confirmation, when one is up: one at a time, and never
     /// beside Start Fresh's confirmation or the code alert (`ask(_:)`).
     @State private var confirming: PassportLeaveConfirmation?
+    /// The form that question came up in (the alert at the largest text sizes), held while it is
+    /// up; nil when none is (`confirmationBinding(_:asAlert:)`).
+    @State private var confirmingAsAlert: Bool?
     /// Start Fresh's button is on the screen: its confirmation hangs on it.
     @State private var startFreshShown = false
     /// Start Fresh was asked from outside while its button was off the screen: asked when it
@@ -310,8 +313,14 @@ struct PassportHomeView: View {
                     .onDisappear { if confirming == .signOut { confirming = nil } }
                     // Outside `.disabled`, so the question never takes the row's disabled state; on a
                     // wide screen it points at the row that asked (owner, 2026-12-09).
-                    .confirmationDialog(home.signOutMessage(device: deviceName), isPresented: confirmationBinding(.signOut), titleVisibility: .visible) {
+                    .confirmationDialog(home.signOutMessage(device: deviceName), isPresented: confirmationBinding(.signOut, asAlert: false), titleVisibility: .visible) {
                         Button("Sign Out", role: .destructive) { Task { await home.signOut() } }
+                    }
+                    // At the largest text sizes the question is taller than the room beside the
+                    // row, and the system laid the popover over it: there it is an alert.
+                    .alert(home.signOutMessage(device: deviceName), isPresented: confirmationBinding(.signOut, asAlert: true)) {
+                        Button("Sign Out", role: .destructive) { Task { await home.signOut() } }
+                        Button("Cancel", role: .cancel) {}
                     }
                 } footer: {
                     // Delete Account (owner, 2026-12-09: "more elegant… a text-only button… the text
@@ -336,8 +345,12 @@ struct PassportHomeView: View {
                         .accessibilityIdentifier("passportDelete")
                         .disabled(leavesDisabled)
                         .onDisappear { if confirming == .delete { confirming = nil } }
-                        .confirmationDialog(PassportHomeModel.deleteMessage, isPresented: confirmationBinding(.delete), titleVisibility: .visible) {
+                        .confirmationDialog(PassportHomeModel.deleteMessage, isPresented: confirmationBinding(.delete, asAlert: false), titleVisibility: .visible) {
                             Button("Delete Account", role: .destructive) { Task { await home.deleteAccount() } }
+                        }
+                        .alert(PassportHomeModel.deleteMessage, isPresented: confirmationBinding(.delete, asAlert: true)) {
+                            Button("Delete Account", role: .destructive) { Task { await home.deleteAccount() } }
+                            Button("Cancel", role: .cancel) {}
                         }
                         if let line = home.leaveLine {
                             Text(line)
@@ -360,6 +373,11 @@ struct PassportHomeView: View {
             // points at that view (owner, 2026-12-09: on the screen they came up at its top). One
             // state still asks them: only one is ever up (`ask(_:)`, `canAskStartFresh`). The code
             // alert stays on the screen: the system centers an alert.
+            // Sign Out's or Delete Account's form is fixed when its question comes up and let go
+            // when it goes.
+            .onChange(of: confirming, initial: true) { _, asked in
+                confirmingAsAlert = asked == nil ? nil : typeSize.asksLeavingInAlert
+            }
             .task(id: home.wantsStartFresh) {
                 guard home.wantsStartFresh else { return }
                 // A button already shown may sit under the top bar (a row counts as shown while
@@ -466,8 +484,15 @@ struct PassportHomeView: View {
     /// Out meanwhile, nor while one of them runs.
     private var leavesDisabled: Bool { home.leaving != nil || home.isSettingUpAgain }
 
-    private func confirmationBinding(_ confirmation: PassportLeaveConfirmation) -> Binding<Bool> {
-        Binding(get: { confirming == confirmation }, set: { if !$0, confirming == confirmation { confirming = nil } })
+    /// Sign Out's or Delete Account's question in one form: the popover from its control, or at
+    /// the largest text sizes the alert (`DynamicTypeSize.asksLeavingInAlert`). The form is the
+    /// one the question came up in until it is answered, so a text size changed while it is up
+    /// never swaps it, and only the form that is up can close it.
+    private func confirmationBinding(_ confirmation: PassportLeaveConfirmation, asAlert: Bool) -> Binding<Bool> {
+        Binding(
+            get: { confirming == confirmation && (confirmingAsAlert ?? typeSize.asksLeavingInAlert) == asAlert },
+            set: { if !$0, confirming == confirmation, (confirmingAsAlert ?? typeSize.asksLeavingInAlert) == asAlert { confirming = nil } }
+        )
     }
     private var deviceName: String { isPad ? "iPad" : "iPhone" }
 
@@ -573,6 +598,17 @@ struct PassportHomeView: View {
 
 /// The Passport's leave rows' confirmations (`PassportHomeView.ask(_:)`).
 enum PassportLeaveConfirmation: Equatable { case signOut, delete }
+
+extension DynamicTypeSize {
+    /// Sign Out's and Delete Account's questions are alerts at this size, not popovers from their
+    /// controls (`FixedChoices.passportLeaveAlertFromAccessibilitySize`): the Passport's and the
+    /// banned notice's.
+    var asksLeavingInAlert: Bool {
+        let sizes: [DynamicTypeSize] = [.accessibility1, .accessibility2, .accessibility3, .accessibility4, .accessibility5]
+        let step = min(max(FixedChoices.passportLeaveAlertFromAccessibilitySize, 1), sizes.count)
+        return self >= sizes[step - 1]
+    }
+}
 
 /// An email account's fresh sign-in (docs/messages-auth.md §4A), for Delete Account and Set Up
 /// on This iPhone: the code, then the action. Put it on the screen, outside anything `.disabled`:

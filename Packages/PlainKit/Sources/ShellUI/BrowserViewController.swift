@@ -148,6 +148,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// The pill between the capsules of the phone bar's one row (`usesSingleRow`). Collapsed, its
     /// glass spans the row while its frame stays here (`ChromeGeometry.phoneBarPill`).
     private var pillInSingleRow: [NSLayoutConstraint] = []
+    /// The pill's resting width and centre and the row's, as the last layout pass left them: the
+    /// collapsed phone bar's place follows them (`viewDidLayoutSubviews`).
+    private var phoneBarPillInputs: [CGFloat] = []
     /// Fingers on the phone bar: Forward's place waits for them to lift (`updateButtons`).
     let barTouches = BarTouchTracker()
     /// Forward's place changed under a finger and was kept; the lift applies it.
@@ -720,7 +723,17 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // The open sheet follows every pass: the bounds, the lane, the keyboard's layout.
         layOutSearchSheet()
         startGeometryMayHaveChanged()
-        guard next != geometry || top != duo.topGeometry else { return }
+        // The phone bar's collapsed pill is placed from the pill's resting frame and the row's
+        // (`ChromeGeometry.phoneBarPill`): when either changes under a collapsed bar (Forward's
+        // slot, a new width), the pill is placed again in the same pass, never on the next scroll.
+        let row = chromeRow.layoutFrame
+        let pillInputs = usesSingleRow ? [pill.bounds.width, pill.center.x, row.width, row.midX] : []
+        let pillMoved = pillInputs != phoneBarPillInputs
+        phoneBarPillInputs = pillInputs
+        guard next != geometry || top != duo.topGeometry else {
+            if pillMoved, collapse.progress > 0 { applyCollapse(collapse.progress) }
+            return
+        }
         geometry = next
         duo.topGeometry = top
         if let top { logTopChrome(top) }
@@ -1503,7 +1516,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 restMidX: pill.center.x, rowMidX: row.midX
             )
         }
-        pill.setCollapseOutset(outset)
+        pill.setCollapseOutset(outset, widened: progress >= ChromeRest.pill.progress)
         pill.transform = CGAffineTransform(translationX: centring, y: pillMove.translationY)
             .scaledBy(x: pillMove.scale, y: pillMove.scale)
         pill.alpha = ChromeGeometry.pillAlpha(progress: progress)

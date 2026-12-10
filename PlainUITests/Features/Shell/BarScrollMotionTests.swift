@@ -129,7 +129,10 @@ final class BarScrollMotionTests: XCTestCase {
             // per point of scroll (the widest is the width's ease, under 7 pt a point) and 2 pt;
             // in a spring (snap, hide, reveal) at most a fifth of the 82 pt the bar travels.
             let finger = abs(s.offset - last.offset)
-            let allowed = s.tracking && last.tracking ? finger * 7 + 2 : 18
+            // A late frame (a loaded simulator) carries the frames it missed: a spring's bound
+            // grows with the time since the last sample, counted in 60 Hz frames.
+            let frames60 = max(1, (s.time - last.time) * 60)
+            let allowed = s.tracking && last.tracking ? finger * 7 + 2 : 18 * frames60
             let step = distance(s.drawn, last.drawn)
             if step > allowed {
                 steps.append(String(format: "frame %d: stepped %.1f pt (finger %.1f, allowed %.1f)", index, step, finger, allowed))
@@ -160,8 +163,10 @@ final class BarScrollMotionTests: XCTestCase {
         let rested = waitUntil(timeout: 5) {
             let frames = self.samples(probe)
             guard let last = frames.last else { return false }
+            // Still for half a second by the clock, however few frames a loaded simulator drew.
             let recent = frames.filter { $0.time >= last.time - 0.5 }
-            return recent.count > 10 && recent.allSatisfy {
+            guard let first = recent.first, recent.count >= 3, last.time - first.time >= 0.4 else { return false }
+            return recent.allSatisfy {
                 !$0.tracking && $0.animations == 0 && self.distance($0.drawn, last.drawn) < 0.1 && $0.progress == last.progress
             }
         }

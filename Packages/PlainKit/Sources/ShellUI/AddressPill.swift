@@ -403,6 +403,8 @@ final class AddressPill: UIView {
     private var glassRight: NSLayoutConstraint!
     /// How far the glass reaches past the pill's frame on each side.
     private(set) var collapseOutset: CGFloat = 0
+    /// The host's width while the glass widens: its resting room (`setCollapseOutset`).
+    private lazy var hostCollapseRoom: NSLayoutConstraint = hostLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 0)
 
     /// The pill's frame widened by the collapse's outset: what is drawn, and what takes a tap.
     private var drawnBounds: CGRect { bounds.insetBy(dx: -collapseOutset, dy: 0) }
@@ -412,8 +414,17 @@ final class AddressPill: UIView {
     /// centred in it, and the frame (and the room the host was fitted to) stays as it rests, so
     /// the text never changes on the way. Only a change touches the layout: the pill's own
     /// views, never the chrome around it.
-    func setCollapseOutset(_ outset: CGFloat) {
+    /// `widened`: the collapse has reached the small pill (or is past it), so the glass is as wide
+    /// as it gets. Until then the host keeps the room it was fitted to at rest, so the widening
+    /// never measures or draws its text again; at the small pill it takes the wide glass's room,
+    /// one fit (a long host shows whole there), and gives it back as the bar starts to return.
+    func setCollapseOutset(_ outset: CGFloat, widened: Bool = false) {
         let outset = max(0, outset)
+        let holdsHostRoom = outset > 0 && !widened
+        if holdsHostRoom != hostCollapseRoom.isActive {
+            if holdsHostRoom { hostCollapseRoom.constant = max(0, hostRoom) }
+            hostCollapseRoom.isActive = holdsHostRoom
+        }
         guard abs(outset - collapseOutset) > 0.01 || (outset == 0 && collapseOutset != 0) else { return }
         collapseOutset = outset
         glassLeft.constant = -outset
@@ -740,9 +751,13 @@ final class AddressPill: UIView {
             if button.isUserInteractionEnabled != interactive { button.isUserInteractionEnabled = interactive }
         }
         // Page Appearance fades with them while the bar collapses; at rest `updateLeadingGlyphs`
-        // owns its fade in and out.
-        if showsDarkPages, darkPagesButton.alpha > 0 || reloadFade < 1, darkPagesButton.alpha != reloadFade {
-            darkPagesButton.alpha = reloadFade
+        // owns its fade in and out. A collapse that faded it brings it back too, even in one step
+        // (a Reduce Motion reveal, a bar put back without a snap).
+        if showsDarkPages, darkPagesButton.alpha > 0 || reloadFade < 1 || darkPagesFadedByCollapse {
+            if darkPagesButton.alpha != reloadFade { darkPagesButton.alpha = reloadFade }
+            darkPagesFadedByCollapse = reloadFade < 1
+        } else if !showsDarkPages {
+            darkPagesFadedByCollapse = false
         }
         let darkPagesInteractive = reloadFade == 1
         if darkPagesButton.isUserInteractionEnabled != darkPagesInteractive { darkPagesButton.isUserInteractionEnabled = darkPagesInteractive }
@@ -750,6 +765,10 @@ final class AddressPill: UIView {
 
     /// Page Appearance shows for VoiceOver: placed, and not faded away by the collapse.
     private var darkPagesShown: Bool { showsDarkPages && reloadFade > 0 }
+
+    /// The collapse, not `updateLeadingGlyphs`, last set Page Appearance's alpha below 1: the
+    /// bar's return owns bringing it back.
+    private var darkPagesFadedByCollapse = false
 
     /// Bubbles in the ink (Night: the private glyph's light), as Reload; selected, filled in the
     /// accent (Horizon on Night), as the side pane's chosen segment is the section on screen.

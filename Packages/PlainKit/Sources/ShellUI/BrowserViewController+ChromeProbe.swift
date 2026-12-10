@@ -36,12 +36,20 @@ final class ChromeProbe: UIView {
     private var link: CADisplayLink?
     weak var controller: BrowserViewController?
 
-    func start() {
-        samples.reserveCapacity(Self.capacity)
-        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-        link.add(to: .main, forMode: .common)
-        self.link = link
+    /// Notes frames while the probe is in a window; the link (which retains the probe) goes when
+    /// it leaves one, so a closed window leaves nothing ticking.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            link?.invalidate()
+            link = nil
+        } else if link == nil {
+            samples.reserveCapacity(Self.capacity)
+            let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            link.add(to: .main, forMode: .common)
+            self.link = link
+        }
     }
 
     @objc private func tick(_ link: CADisplayLink) {
@@ -79,7 +87,6 @@ extension BrowserViewController {
         probe.isUserInteractionEnabled = false
         probe.controller = self
         view.addSubview(probe)
-        probe.start()
     }
 
     /// One frame's sample: nil without a page on screen.

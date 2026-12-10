@@ -20,4 +20,4 @@ Sign In to Comment or Finish Setting Up to Comment in the field's place takes yo
 
 If you see Commenting is paused right now, the thread is closed for writing. The owner of the website may have turned it off, or Plain did for a while.
 <!-- es -->
-El mensaje bajo el campo dice el motivo. Cambia el comentario y toca otra vez el botón de la flecha. Las cuentas nuevas no pueden poner enlaces al principio. Si dice Commenting is paused right now, no se puede escribir: el dueño de la web pudo desactivarlos.
+El mensaje bajo el campo dice el motivo. Cambia el comentario y toca otra vez el botón de la flecha. Si dice Commenting is paused right now, no se puede escribir: el dueño de la web pudo desactivarlos.

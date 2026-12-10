@@ -106,8 +106,9 @@ and what replaced them (lane flaky-load):
 - **A deadline is a guard against a hang, never a measurement.** Every wait returns as soon as its
   condition holds, so its deadline costs nothing on a pass: 30 s for our own pipelines (Messages'
   `eventually`, SystemSyncTests), 60 s for a wait on WebKit's processes (WebEngineTests'
-  `webKitWait`: a page's request took over 15 s to reach the test server). A two-second poll
-  was what failed. Raise a deadline only for a wait on something outside Plain, and say why.
+  `webKitWait`: a page's request took over 15 s to reach the test server) or on TipKit's answer
+  (FeatureTipsTests: it came 17.5 s into a 5 s wait while other suites held the main actor). A
+  two-second poll was what failed. Raise a deadline only for a wait on something outside Plain, and say why.
 - **A sleep is fine only for "nothing happens".** A check that something did not happen may wait a
   short while first: a slow Mac makes it pass, never fail. Say so in a comment.
 - **Polls stay bounded and say what they waited for**, so a failure names the step.

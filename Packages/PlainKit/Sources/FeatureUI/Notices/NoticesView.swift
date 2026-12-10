@@ -488,7 +488,10 @@ struct NoticeAppealField: View {
         }
         .buttonStyle(.plain)
         .opacity(can || sending ? 1 : 0.35)
-        .disabled(!can)
+        // While sending the plate keeps its full color with the spinner on it (design review):
+        // it takes no taps, but is not drawn as disabled.
+        .disabled(!can && !sending)
+        .allowsHitTesting(can)
         .animation(Motion.quick, value: sending)
         .accessibilityLabel(sending ? NoticeWording.sending : NoticeWording.send)
         .accessibilityIdentifier("notice.send")

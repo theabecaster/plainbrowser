@@ -15,18 +15,21 @@ import UIKit
 ///
 /// How: each state counts its open starts in a small object tied to it. When the state is freed
 /// with starts still open, that object reports one stop per open start to XCTest's own counter,
-/// `+[XCTAnimationsIdleNotifier animationDidStop]`. A start counts only once XCTest has wrapped
-/// the callbacks (it does when its session starts, after launch), so both count the same starts;
-/// and it never reports more stops than XCTest has open (`isAnimationInProgress`).
+/// `+[XCTAnimationsIdleNotifier animationDidStop]`. A start counts only once XCTest's wrapper is
+/// known to be in the chain, so both count the same starts. XCTest wraps the two callbacks with
+/// its own functions (`class_replaceMethod`), so its wrapper is the implementation that lives in
+/// XCTAutomationSupport: the one ours replaced (XCTest first) or the one that replaced ours
+/// (XCTest later, as in practice: its session starts after launch). Once seen, it stays: XCTest
+/// never unwraps. And it never reports more stops than XCTest has open (`isAnimationInProgress`).
 @MainActor
 enum TestAnimationIdle {
     private static let notifierName = "XCTAnimationsIdleNotifier"
     private static let startSelector = NSSelectorFromString("animationDidStart:")
     private static let stopSelector = NSSelectorFromString("animationDidStop:finished:")
     nonisolated(unsafe) private static var ledgerKey: UInt8 = 0
-    /// Our wrapper of `animationDidStart:`: when the method's implementation is no longer it,
-    /// XCTest has wrapped it.
-    nonisolated(unsafe) private static var ownStart: IMP?
+    /// XCTest's wrapper of `animationDidStart:` is in the chain, around ours or inside it.
+    private static var xctestCounts = false
+    private static var installed = false
 
     /// The open starts of one animation state; freed with it.
     private final class Ledger {
@@ -42,13 +45,15 @@ enum TestAnimationIdle {
         }
     }
 
-    /// Call after `IdleProbe.startIfRequested()`: its wrapper then sits inside this one, so a
-    /// replaced implementation can only be XCTest's.
     static func balanceFreedStatesIfTesting() {
-        guard TestIsolation.isActive, ownStart == nil,
+        guard TestIsolation.isActive, !installed,
               let state = NSClassFromString("UIViewAnimationState"),
               let start = class_getInstanceMethod(state, startSelector),
               let stop = class_getInstanceMethod(state, stopSelector) else { return }
+
+        installed = true
+        // XCTest wrapped the callbacks before launch finished: ours goes around its wrapper.
+        if isXCTest(method_getImplementation(start)) { xctestCounts = true }
 
         typealias Start = @convention(c) (AnyObject, Selector, CAAnimation?) -> Void
         let originalStart = unsafeBitCast(method_getImplementation(start), to: Start.self)
@@ -58,9 +63,7 @@ enum TestAnimationIdle {
             MainActor.assumeIsolated { didStart(stateObject) }
             originalStart(object, startSelector, animation)
         }
-        let startIMP = imp_implementationWithBlock(startBlock)
-        ownStart = startIMP
-        method_setImplementation(start, startIMP)
+        method_setImplementation(start, imp_implementationWithBlock(startBlock))
 
         typealias Stop = @convention(c) (AnyObject, Selector, CAAnimation?, Bool) -> Void
         let originalStop = unsafeBitCast(method_getImplementation(stop), to: Stop.self)
@@ -72,14 +75,19 @@ enum TestAnimationIdle {
         method_setImplementation(stop, imp_implementationWithBlock(stopBlock))
     }
 
-    /// XCTest counts starts: its wrapper is around ours and its counter is loaded.
-    private static var xctestCounts: Bool {
-        guard let state = NSClassFromString("UIViewAnimationState"),
-              let start = class_getInstanceMethod(state, startSelector) else { return false }
-        return method_getImplementation(start) != ownStart && NSClassFromString(notifierName) != nil
+    /// `imp` is XCTest's own function, in XCTAutomationSupport.
+    private static func isXCTest(_ imp: IMP) -> Bool {
+        var info = Dl_info()
+        guard dladdr(UnsafeRawPointer(imp), &info) != 0, let path = info.dli_fname else { return false }
+        return String(cString: path).hasSuffix("/XCTAutomationSupport")
     }
 
     private static func didStart(_ state: AnyObject) {
+        if !xctestCounts, let type = NSClassFromString("UIViewAnimationState"),
+           let start = class_getInstanceMethod(type, startSelector), isXCTest(method_getImplementation(start)) {
+            // XCTest's wrapper replaced ours, so it is around this start, and every one after it.
+            xctestCounts = true
+        }
         guard xctestCounts else { return }
         let ledger = objc_getAssociatedObject(state, &ledgerKey) as? Ledger ?? {
             let made = Ledger()

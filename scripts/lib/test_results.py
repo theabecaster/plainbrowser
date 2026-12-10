@@ -35,7 +35,11 @@ def xcresult_tests(path):
             bundle = node.get("name", bundle)
         if kind == "Test Case":
             ident = node.get("nodeIdentifier") or node.get("name", "")
-            cases.append((f"{bundle}/{ident}", node.get("result", "")))
+            # Run with -test-iterations (test.sh --iterations), a case holds one Repetition per
+            # run: each counts.
+            runs = [c for c in node.get("children", []) if c.get("nodeType") == "Repetition"]
+            for result in [r.get("result", "") for r in runs] or [node.get("result", "")]:
+                cases.append((f"{bundle}/{ident}", result))
             return
         for child in node.get("children", []):
             walk(child, bundle)
@@ -111,9 +115,9 @@ def swift_all(args):
 def main():
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "xcresult-failed":
-        for ident, result in xcresult_tests(args[0]):
-            if result == "Failed":
-                print(only_testing_id(ident))
+        failed = [only_testing_id(ident) for ident, result in xcresult_tests(args[0]) if result == "Failed"]
+        for ident in dict.fromkeys(failed):
+            print(ident)
     elif cmd == "xcresult-count":
         cases = xcresult_tests(args[0])
         summary = json.loads(subprocess.run(

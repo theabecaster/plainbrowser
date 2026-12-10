@@ -97,9 +97,14 @@ final class SplitCardTests: XCTestCase {
     /// Mac). The first page fills the launch's fallback tab; the seed then dropped that tab as
     /// "empty" because its load had not started, and only B and C were left (2026-12-10).
     func testLaunchPagesKeepTheirTabsWhileLoadsWait() throws {
-        let app = try launch(extra: ["-PlainHoldCookieLoads", "6"])
+        // Held well past the seed (a few seconds after launch, more on a loaded Mac), so the seed
+        // ends while no page has started loading: the case that lost the first tab.
+        let app = try launch(extra: ["-PlainHoldCookieLoads", "20"])
         let tabs = stripTabs(app)
-        wait("three tabs in the strip", timeout: 30) { tabs.count == 3 && self.heading(app, "C").exists }
+        wait("three tabs in the strip while the loads wait", timeout: 15) { tabs.count == 3 }
+        XCTAssertFalse(heading(app, "C").exists, "the seed ended before the loads went ahead")
+        wait("page C shows", timeout: 40) { self.heading(app, "C").exists }
+        XCTAssertEqual(tabs.count, 3, "three tabs once the pages load")
         for (index, name) in [(0, "A"), (1, "B")] {
             tabs.element(boundBy: index).tap()
             wait("page \(name) shows", timeout: 20) { self.heading(app, name).exists }

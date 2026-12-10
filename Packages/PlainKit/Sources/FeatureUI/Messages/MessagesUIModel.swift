@@ -427,9 +427,9 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
 
 /// What Plain Team's chat adds to a message (design §2.1, §6, §9.2, §10.5).
 nonisolated public struct ChatTeamMark: Hashable, Sendable {
-    /// The quiet line under a run: "Automatic" under automatic answers, "Abe" under words he
-    /// wrote; nil under the person's own questions.
-    public enum Byline: Hashable, Sendable { case automatic, abe }
+    /// The quiet line under a run: "AI" under answers the AI wrote, "Automatic" under the other
+    /// automatic answers, "Abe" under words he wrote; nil under the person's own questions.
+    public enum Byline: Hashable, Sendable { case automatic, ai, abe }
 
     public var byline: Byline?
     /// The places the answer opens (none, one, or two for the one-question form).

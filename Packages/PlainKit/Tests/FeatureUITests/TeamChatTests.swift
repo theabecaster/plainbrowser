@@ -769,6 +769,7 @@ import Testing
             entries: [
                 TeamEntry(date: Date(timeIntervalSince1970: 20), role: .me, text: "q"),
                 TeamEntry(date: Date(timeIntervalSince1970: 20), role: .assistant, text: "a", places: ["settings.autofill", "nope"]),
+                TeamEntry(date: Date(timeIntervalSince1970: 25), role: .assistant, text: "b", layer: 2, ai: true),
             ],
             helpData: { nil }
         )
@@ -777,9 +778,10 @@ import Testing
         let welcome = ChatMessage(id: UUID(), sender: team, isOwn: false, text: "Hi", date: Date(timeIntervalSince1970: 10))
         let reply = ChatMessage(id: UUID(), sender: team, isOwn: false, text: "Thanks", date: Date(timeIntervalSince1970: 30))
         let merged = chat.merged([welcome, reply], me: me, plainTeam: team)
-        #expect(merged.map(\.text) == ["Hi", "q", "a", "Thanks"])
+        #expect(merged.map(\.text) == ["Hi", "q", "a", "b", "Thanks"])
         #expect(merged[1].isOwn && merged[1].team?.byline == nil && merged[1].team?.isLocal == true)
         #expect(merged[2].team?.byline == .automatic)
+        #expect(merged[3].team?.byline == .ai)
         // An id this build does not know shows no card.
         #expect(merged[2].team?.places == [.settingsAutofill])
     }

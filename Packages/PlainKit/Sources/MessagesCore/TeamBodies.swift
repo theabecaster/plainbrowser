@@ -59,13 +59,16 @@ public struct TeamAnswer: Sendable, Equatable {
     public var text: String
     public var place: String?
     public var offer: String?
+    /// The server's word that the AI wrote it (`"ai": true`); a fixed line from the server is false.
+    public var ai: Bool
 
-    public init(inReplyTo: String, kind: String, text: String, place: String? = nil, offer: String? = nil) {
+    public init(inReplyTo: String, kind: String, text: String, place: String? = nil, offer: String? = nil, ai: Bool = false) {
         self.inReplyTo = inReplyTo
         self.kind = kind
         self.text = text
         self.place = place
         self.offer = offer
+        self.ai = ai
     }
 
     /// A `team_a` body's bytes; nil for anything else or anything out of bounds.
@@ -80,7 +83,7 @@ public struct TeamAnswer: Sendable, Equatable {
         guard (1...1000).contains(text.unicodeScalars.count) else { return nil }
         return TeamAnswer(
             inReplyTo: reply, kind: kind, text: text, place: TeamBodies.shortString(o, "place", max: 64),
-            offer: TeamBodies.shortString(o, "offer", max: 16)
+            offer: TeamBodies.shortString(o, "offer", max: 16), ai: (try? o.bool("ai")) == true
         )
     }
 }

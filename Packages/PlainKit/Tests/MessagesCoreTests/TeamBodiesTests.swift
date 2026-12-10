@@ -30,6 +30,17 @@ import Testing
         #expect(Body.parse2(ok) == .unknown(kind: "team_a"))
     }
 
+    @Test func onlyTheServersTrueMarksAnAnswerAsAI() {
+        func ai(_ member: String) -> Bool? {
+            TeamAnswer.parse(Data(#"{"t":"team_a","v":1,"in_reply_to":"q1","kind":"answer","text":"x"\#(member)}"#.utf8))?.ai
+        }
+        #expect(ai(#","ai":true"#) == true)
+        #expect(ai("") == false)
+        #expect(ai(#","ai":false"#) == false)
+        #expect(ai(#","ai":"true""#) == false)
+        #expect(ai(#","ai":1"#) == false)
+    }
+
     @Test func theReportCarriesExactlyWhatTheCardShows() throws {
         let report = TeamReport(
             id: "r1", subject: "Blank page\u{0007} after rotating", words: String(repeating: "w", count: 2100), version: "1.0", build: 2612091530,

@@ -164,7 +164,7 @@ public enum HelpLine: String, Sendable, CaseIterable {
         case .tooManyAll: "Abe has a lot to read today. Try again tomorrow."
         case .cantReach: "Plain Team can't be reached safely. Update Plain."
         case .welcome:
-            "Hi, I'm Abe, I made Plain. Questions here get an automatic answer. If something's broken, tap Send to Abe and I'll read it myself."
+            "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. If something's broken, tap Send to Abe and I'll read it myself."
         }
     }
 }

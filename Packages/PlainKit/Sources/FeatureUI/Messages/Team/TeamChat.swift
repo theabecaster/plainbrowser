@@ -43,9 +43,11 @@ nonisolated public struct TeamEntry: Codable, Hashable, Sendable, Identifiable {
     /// A question of the person's that has no answer yet (kept in the log: an app ended mid-wait
     /// answers it from the phone at the next open).
     public var owed: Bool?
+    /// The AI wrote it: the server said so (`team_a`'s `ai`), never the text. Shows the "AI" byline.
+    public var ai: Bool?
 
     public init(id: UUID = UUID(), date: Date = Date(), role: Role, text: String, places: [String] = [], report: TeamReportDraft? = nil,
-                consent: TeamConsentCard? = nil, layer: Int = 1) {
+                consent: TeamConsentCard? = nil, layer: Int = 1, ai: Bool = false) {
         self.id = id
         self.date = date
         self.role = role
@@ -55,6 +57,7 @@ nonisolated public struct TeamEntry: Codable, Hashable, Sendable, Identifiable {
         reportState = report == nil ? nil : .ready
         self.consent = consent
         self.layer = layer
+        self.ai = ai ? true : nil
     }
 }
 
@@ -552,7 +555,7 @@ public final class TeamChat {
         let report = answer.offer == "report" || answer.kind == "report"
             ? reportDraft(for: wait.question, lang: HelpText.language(of: wait.question)) : nil
         settle(wait.asker)
-        append(TeamEntry(role: .assistant, text: answer.text, places: place, report: report, layer: 2))
+        append(TeamEntry(role: .assistant, text: answer.text, places: place, report: report, layer: 2, ai: answer.ai))
         Signposts.signposter.endInterval(Signposts.teamAnswer, wait.interval, "2")
     }
 
@@ -897,7 +900,7 @@ public final class TeamChat {
                 id: entry.id, sender: entry.role == .me ? me : team, isOwn: entry.role == .me, text: entry.text, date: entry.date
             )
             message.team = ChatTeamMark(
-                byline: entry.role == .assistant ? .automatic : nil, places: entry.places.compactMap(HelpPlace.init(id:)), report: entry.report,
+                byline: entry.role != .assistant ? nil : entry.ai == true ? .ai : .automatic, places: entry.places.compactMap(HelpPlace.init(id:)), report: entry.report,
                 reportState: entry.reportState, reportLine: entry.report.map { ($0.facts ?? facts).line }, consent: entry.consent, isLocal: true
             )
             return message
@@ -1028,8 +1031,10 @@ public actor TeamLogWriter {
 nonisolated public enum TeamWording {
     public static let automaticAnswers = "Automatic answers"
     public static let answersWithAI = "Answers with AI"
-    /// Under each run of automatic answers.
+    /// Under each run of automatic answers made on the phone.
     public static let automatic = "Automatic"
+    /// Under each run of answers the AI wrote (owner, 2026-12-10).
+    public static let ai = "AI"
     /// Under each run of words Abe wrote.
     public static let abe = "Abe"
     public static let composerPlaceholder = "Ask about Plain…"

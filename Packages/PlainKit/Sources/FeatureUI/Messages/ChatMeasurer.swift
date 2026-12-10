@@ -549,7 +549,7 @@ nonisolated enum ChatMeasurer {
                 // An automatic answer is plain text: nothing in it is tappable, whatever the
                 // server's checks let through (assistant guardrails, point A). Abe's words keep
                 // their links.
-                let automatic = message.team?.byline == .automatic
+                let automatic = message.team?.byline == .automatic || message.team?.byline == .ai
                 layout.links = automatic ? [] : shown?.links ?? links(in: text)
                 for link in layout.links {
                     attributed.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: link.range)
@@ -715,7 +715,11 @@ nonisolated enum ChatMeasurer {
         }
         // Who wrote a run in Plain Team's chat, under its last message, where a footer sits.
         if bubble.endsRun, let byline = message.team?.byline {
-            let text = byline == .abe ? TeamWording.abe : TeamWording.automatic
+            let text = switch byline {
+            case .abe: TeamWording.abe
+            case .ai: TeamWording.ai
+            case .automatic: TeamWording.automatic
+            }
             let size = (text as NSString).size(withAttributes: [.font: fonts.footer])
             var frame = place(CGSize(width: ceil(size.width) + 2, height: ceil(fonts.footer.lineHeight)), at: y + 3)
             if !own { frame.origin.x += insets.left }

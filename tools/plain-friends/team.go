@@ -61,7 +61,7 @@ type TeamConfig struct {
 
 // The fixed lines (§2.2, §9.6). The welcome is the owner's own words.
 const (
-	teamWelcome   = "Hi, I'm Abe, I made Plain. Questions here get an automatic answer. If something's broken, tap Send to Abe and I'll read it myself."
+	teamWelcome   = "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. If something's broken, tap Send to Abe and I'll read it myself."
 	linePerPerson = "You've sent a lot today. Try again tomorrow."
 	lineTotal     = "Abe has a lot to read today. Try again tomorrow."
 	lineFixed     = "That bug is fixed in Plain %s."

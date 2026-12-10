@@ -96,14 +96,14 @@ import UIKit
     /// checks let through. Abe's own words keep their links.
     @Test func anAutomaticAnswerHasNoLinks() {
         let team = ChatPerson(id: UUID(), name: "Plain Team", handle: "plain.team")
-        for byline in [ChatTeamMark.Byline.automatic, .abe] {
+        for byline in [ChatTeamMark.Byline.automatic, .ai, .abe] {
             var message = ChatMessage(id: UUID(), sender: team, isOwn: false,
                                       text: "See https://example.com for more.", date: Date())
             message.team = ChatTeamMark(byline: byline, places: [], isLocal: false)
             let timeline = ChatTimeline(messages: [message], isGroup: false, now: Date())
             let rows = ChatMeasurer.measure(timeline.rows, width: 390, isGroup: false, fonts: ChatFonts(category: .large))
             let links = rows.flatMap(\.links)
-            #expect(links.isEmpty == (byline == .automatic), "\(byline)")
+            #expect(links.isEmpty == (byline != .abe), "\(byline)")
         }
     }
 

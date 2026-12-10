@@ -32,7 +32,7 @@ final class FixtureTeamTransport: TeamChatTransport {
                 try? await Task.sleep(for: .milliseconds(1200))
                 onAnswer?(TeamAnswer(
                     inReplyTo: question, kind: "answer",
-                    text: "That's AutoFill. Your cards stay on this iPhone, and Plain asks for Face ID each time it fills one.",
+                    text: "That's AutoFill. Your cards stay on this iPhone, and Plain asks for Face ID, Touch ID or your passcode each time it fills one.",
                     place: "settings.autofill"
                 ))
             }

@@ -47,8 +47,13 @@ nonisolated enum TeamCardMetrics {
         buttonsFit(quiet: quiet, filled: filled, width: width, fonts: fonts) ? buttonHeight(fonts) : buttonHeight(fonts) * 2 + gap
     }
 
+    /// At the accessibility text sizes Open takes its own line under the place's name, so
+    /// neither is cut.
+    static func placeStacksOpen(_ fonts: ChatFonts) -> Bool { fonts.category.isAccessibilityCategory }
+
     static func placeHeight(width: CGFloat, fonts: ChatFonts) -> CGFloat {
-        let text = ceil(titleFont(fonts).lineHeight) + 2 + ceil(fonts.cardMeta.lineHeight)
+        let meta = ceil(fonts.cardMeta.lineHeight)
+        let text = ceil(titleFont(fonts).lineHeight) + 2 + meta + (placeStacksOpen(fonts) ? 2 + meta : 0)
         return max(glyphSide, text) + rowPad * 2
     }
 
@@ -62,7 +67,9 @@ nonisolated enum TeamCardMetrics {
         var buttons: CGRect
     }
 
-    static func report(_ draft: TeamReportDraft, line: String, width: CGFloat, fonts: ChatFonts) -> Report {
+    /// `sent`: once the server took it, the card folds to its title, subject and "Sent": the
+    /// person reviewed the rest before sending, and the chat says it was sent.
+    static func report(_ draft: TeamReportDraft, line: String, width: CGFloat, fonts: ChatFonts, sent: Bool = false) -> Report {
         let inner = width - pad * 2
         var y = pad
         func block(_ height: CGFloat) -> CGRect {
@@ -71,6 +78,11 @@ nonisolated enum TeamCardMetrics {
         }
         let title = block(ceil(titleFont(fonts).lineHeight))
         let subject = block(min(ceil(fonts.cardAuthor.lineHeight) * 2, ChatMeasurer.height(of: draft.subject, font: fonts.cardAuthor, width: inner)))
+        if sent {
+            let state = CGRect(x: pad, y: y, width: inner, height: ceil(fonts.cardAuthor.lineHeight))
+            let empty = CGRect(x: pad, y: subject.maxY, width: inner, height: 0)
+            return Report(height: state.maxY + pad, title: title, subject: subject, words: empty, device: empty, footer: empty, buttons: state)
+        }
         let words = block(min(ceil(fonts.cardCaption.lineHeight) * 4, ChatMeasurer.height(of: "“\(draft.words)”", font: fonts.cardCaption, width: inner)))
         let device = block(ChatMeasurer.height(of: line, font: fonts.cardMeta, width: inner))
         let footer = block(ChatMeasurer.height(of: TeamWording.reportFooter, font: fonts.cardMeta, width: inner))
@@ -107,7 +119,9 @@ nonisolated enum TeamCardMetrics {
         guard mark.hasCard else { return 0 }
         var h: CGFloat = 0
         for _ in mark.places { h += spacing + placeHeight(width: width, fonts: fonts) }
-        if let draft = mark.report { h += spacing + report(draft, line: mark.reportLine ?? "", width: width, fonts: fonts).height }
+        if let draft = mark.report {
+            h += spacing + report(draft, line: mark.reportLine ?? "", width: width, fonts: fonts, sent: mark.reportState == .sent).height
+        }
         if let card = mark.consent { h += spacing + consent(card, width: width, fonts: fonts).height }
         return h
     }
@@ -159,7 +173,7 @@ final class TeamCardView: UIView {
                 reportCard.onAction = { [weak self] in self?.onAction?($0) }
                 addSubview(reportCard)
             }
-            let metrics = TeamCardMetrics.report(draft, line: mark.reportLine ?? "", width: width, fonts: fonts)
+            let metrics = TeamCardMetrics.report(draft, line: mark.reportLine ?? "", width: width, fonts: fonts, sent: mark.reportState == .sent)
             y += TeamCardMetrics.spacing
             reportCard.frame = CGRect(x: 0, y: y, width: width, height: metrics.height)
             reportCard.isHidden = false
@@ -251,10 +265,19 @@ final class TeamPlaceRow: UIControl {
         let detailHeight = ceil(fonts.cardMeta.lineHeight)
         let top = (bounds.height - titleHeight - 2 - detailHeight) / 2
         glyph.frame = CGRect(x: m.rowPad, y: (bounds.height - m.glyphSide) / 2, width: m.glyphSide, height: m.glyphSide)
-        let openWidth = min(ceil((open.text! as NSString).size(withAttributes: [.font: fonts.cardMeta]).width), bounds.width / 2)
-        title.frame = CGRect(x: x, y: top, width: bounds.width - x - m.rowPad, height: titleHeight)
-        detail.frame = CGRect(x: x, y: top + titleHeight + 2, width: bounds.width - x - m.rowPad - openWidth - 8, height: detailHeight)
-        open.frame = CGRect(x: bounds.width - m.rowPad - openWidth, y: detail.frame.minY, width: openWidth, height: detailHeight)
+        let openWidth = min(ceil((open.text! as NSString).size(withAttributes: [.font: fonts.cardMeta]).width), bounds.width - x - m.rowPad)
+        if TeamCardMetrics.placeStacksOpen(fonts) {
+            let top = (bounds.height - titleHeight - 4 - detailHeight * 2) / 2
+            title.frame = CGRect(x: x, y: top, width: bounds.width - x - m.rowPad, height: titleHeight)
+            detail.frame = CGRect(x: x, y: top + titleHeight + 2, width: bounds.width - x - m.rowPad, height: detailHeight)
+            open.frame = CGRect(x: x, y: detail.frame.maxY + 2, width: openWidth, height: detailHeight)
+            open.textAlignment = .natural
+        } else {
+            title.frame = CGRect(x: x, y: top, width: bounds.width - x - m.rowPad, height: titleHeight)
+            detail.frame = CGRect(x: x, y: top + titleHeight + 2, width: bounds.width - x - m.rowPad - openWidth - 8, height: detailHeight)
+            open.frame = CGRect(x: bounds.width - m.rowPad - openWidth, y: detail.frame.minY, width: openWidth, height: detailHeight)
+            open.textAlignment = .right
+        }
         accessibilityLabel = [place.title, detail.text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         accessibilityHint = line
         accessibilityTraits = line == nil ? .button : [.button, .notEnabled]
@@ -363,11 +386,13 @@ final class TeamReportCard: UIView {
         footer.text = TeamWording.reportFooter
         footer.frame = metrics.footer
         let ready = value == .ready
+        for label in [words, device, footer] { label.isHidden = value == .sent }
         edit.set(TeamWording.edit, font: fonts.cardCaption)
         send.set(TeamWording.sendToAbe, font: fonts.cardAuthor)
         layoutPair(quiet: edit, filled: send, in: metrics.buttons, fonts: fonts)
         state.font = fonts.cardAuthor
         state.frame = metrics.buttons
+        state.textAlignment = value == .sent ? .natural : .right
         state.text = value == .sending ? TeamWording.sending : value == .sent ? TeamWording.sent : nil
         // A state change in the same place (ui-motion §4.2): a crossfade, nothing moves.
         let changes = { [self] in
@@ -382,7 +407,8 @@ final class TeamReportCard: UIView {
         }
         edit.isEnabled = ready
         send.isEnabled = ready
-        accessibilityElements = ready ? [title, subject, words, device, footer, edit, send] : [title, subject, words, device, footer, state]
+        accessibilityElements = ready ? [title, subject, words, device, footer, edit, send]
+            : value == .sent ? [title, subject, state] : [title, subject, words, device, footer, state]
     }
 
     var controls: [UIView] { accessibilityElements?.compactMap { $0 as? UIView } ?? [] }

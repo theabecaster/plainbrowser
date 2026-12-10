@@ -131,7 +131,8 @@ public enum HelpPlace: String, CaseIterable, Sendable, Codable, Hashable {
         case .pagePopups: "Pop-ups"
         case .pageDesktopSite: "Desktop Site"
         case .pagePermissions: "Site Settings"
-        case .pageAppearance: "Appearance"
+        // The page's own Appearance menu; named in full so it never reads as Plain's Appearance.
+        case .pageAppearance: "Page Appearance"
         case .tabsSwitcher: "Tabs"
         case .tabsPrivate: "Private"
         case .tabsArchived: "Archived Tabs"

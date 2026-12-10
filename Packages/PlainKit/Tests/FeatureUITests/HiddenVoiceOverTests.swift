@@ -225,10 +225,19 @@ struct HiddenHeaderWordTests {
         (header.trailingControl as? UIButton)?.configuration?.attributedTitle.map { String($0.characters) }
     }
 
-    /// Returns once nothing animates the word's opacity; the deadline only guards a hang.
-    private func settled(_ header: ChatHeaderView) async throws {
+    /// Returns once the word is `expected` at `alpha` and nothing animates it; the deadline only
+    /// guards a hang, and reaching it fails the test.
+    private func reach(_ header: ChatHeaderView, _ expected: String, alpha: CGFloat) async throws {
         let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
-        while header.trailingControl.layer.animationKeys()?.isEmpty == false, clock.now < end {
+        func done() -> Bool {
+            word(header) == expected && header.trailingControl.alpha == alpha
+                && (header.trailingControl.layer.animationKeys() ?? []).isEmpty
+        }
+        while !done() {
+            guard clock.now < end else {
+                Issue.record("the word never settled on \(expected) at \(alpha): \(word(header) ?? "-") at \(header.trailingControl.alpha)")
+                return
+            }
             // The poll's interval.
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -243,9 +252,7 @@ struct HiddenHeaderWordTests {
         // Shown again while it fades (the header's own update): the fade keeps its course.
         header.setTrailingShown(true, animated: true)
         #expect(header.trailingControl.alpha == 0)
-        try await settled(header)
-        #expect(word(header) == MessagesWording.showAll)
-        #expect(header.trailingControl.alpha == 1)
+        try await reach(header, MessagesWording.showAll, alpha: 1)
     }
 
     @Test func goingAwayMidChangeSetsTheWordUnseen() async throws {
@@ -254,12 +261,20 @@ struct HiddenHeaderWordTests {
         header.retitleTrailing(MessagesWording.showAll, identifier: "chat.showAll", animated: true) {}
         header.setTrailingShown(false, animated: true)
         #expect(word(header) == MessagesWording.showAll, "the new word is set while nothing shows")
-        try await settled(header)
-        #expect(header.trailingControl.alpha == 0, "and it stays gone")
+        #expect(header.trailingControl.alpha == 0)
+        try await reach(header, MessagesWording.showAll, alpha: 0)
         header.setTrailingShown(true, animated: true)
-        try await settled(header)
-        #expect(header.trailingControl.alpha == 1)
-        #expect(word(header) == MessagesWording.showAll)
+        try await reach(header, MessagesWording.showAll, alpha: 1)
+    }
+
+    @Test func goingAndComingBackMidChangeEndsShown() async throws {
+        let (header, window) = header()
+        defer { withExtendedLifetime(window) {} }
+        header.retitleTrailing(MessagesWording.showAll, identifier: "chat.showAll", animated: true) {}
+        header.setTrailingShown(false, animated: true)
+        header.setTrailingShown(true, animated: true)
+        try await reach(header, MessagesWording.showAll, alpha: 1)
+        #expect(header.trailingControl.isAccessibilityElement)
     }
 
     @Test func aNewerWordOvertakesTheFade() async throws {
@@ -267,9 +282,7 @@ struct HiddenHeaderWordTests {
         defer { withExtendedLifetime(window) {} }
         header.retitleTrailing(MessagesWording.showAll, identifier: "chat.showAll", animated: true) {}
         header.retitleTrailing(MessagesWording.hideAgain, identifier: "chat.hideAgain", animated: true) {}
-        try await settled(header)
-        #expect(word(header) == MessagesWording.hideAgain)
-        #expect(header.trailingControl.alpha == 1)
+        try await reach(header, MessagesWording.hideAgain, alpha: 1)
         #expect(header.trailingControl.accessibilityIdentifier == "chat.hideAgain")
     }
 }

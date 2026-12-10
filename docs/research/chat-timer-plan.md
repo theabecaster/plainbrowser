@@ -1059,8 +1059,8 @@ the ops view (#15); `e` is a number of seconds, declared `Double` (#16).
 ### 14.11 Design read (2026-12-09)
 
 Codex (`design-codex.md`, matrix rows se, 17, 17-dark and the two frame strips): 4 blocking, 2
-minor. Fixed: at zero the digits fade out before "Now" fades in, so two words never share pixels
-(#1); the three capsules are equal, none looks picked before a tap (#2); Late's clock is larger and
+minor. Fixed: at zero the digits fade out before "Now" fades in, so two words never share pixels,
+and the re-measure at zero leaves the flip alone (#1, `strip-zero-flip.png` after the fix); the three capsules are equal, none looks picked before a tap (#2); Late's clock is larger and
 Can't's face less faded (#3). Left: the settled record names who was in and the faces repeat them
 (#4, kept: the faces open Answers, the record is the line old builds and VoiceOver read); the fold
 strip shows only its ends, because screenshots are slower than the fold (#5); the accessibility,

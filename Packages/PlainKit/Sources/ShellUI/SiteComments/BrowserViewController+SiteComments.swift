@@ -203,7 +203,7 @@ extension BrowserViewController {
             if self.isShowingGallery { self.dismissGalleryFading() }
             self.endAddressEditing()
             let previous = self.currentTab
-            let tab: Tab
+            let tab: WebEngine.Tab
             if mention != nil, previous?.isPrivate == true {
                 tab = self.session.tabs.newTab(url: url)
             } else {

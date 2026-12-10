@@ -19,6 +19,10 @@ struct BannedAppealSection: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var asked = false
+    /// The Notices link shows: set from the list with an explicit animation, so Sign Out and
+    /// Delete Account below move with it (a strip showed them step 27 pt in one frame under a
+    /// value-scoped `.animation`, 2026-12-10).
+    @State private var listed = false
 
     var body: some View {
         VStack(spacing: Spacing.m) {
@@ -40,7 +44,7 @@ struct BannedAppealSection: View {
                     .opacity(waiting ? 0 : 1)
                     .accessibilityHidden(waiting)
             }
-            if !notices.others.isEmpty, let onOpenNotices {
+            if listed, let onOpenNotices {
                 Button(action: onOpenNotices) {
                     Label { Text(NoticeWording.title) } icon: { Image(glyph: .notices) }
                         .font(.subheadline)
@@ -55,7 +59,12 @@ struct BannedAppealSection: View {
             }
         }
         .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: notices.ban)
-        .animation(Motion.quick, value: notices.others.isEmpty)
+        .onChange(of: notices.others.isEmpty, initial: true) { old, empty in
+            guard listed == empty else { return }
+            // The first look sets it as it is; a change after it moves on the curve.
+            if old == empty { listed = !empty; return }
+            withAnimation(reduceMotion ? Motion.crossfadeAnimation : Motion.quick) { listed = !empty }
+        }
         .task {
             // The ban's entry is what this screen is for: read now unless it is already here.
             await notices.refresh(force: notices.ban == nil)

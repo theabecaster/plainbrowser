@@ -143,7 +143,12 @@ import Testing
         await pair.ana.engine.setActive(false)
         _ = await pair.ana.send("offline", in: pair.conversation)
         _ = await pair.ben.send("meanwhile", in: pair.conversation)
-        try await eventually("ben's is on the server") { await pair.ben.texts(in: pair.conversation).count == 2 }
+        // Ben's message has its place before Ana's goes (an inactive phone may still finish a send).
+        try await eventually("ben's is on the server") {
+            let has = await pair.ben.texts(in: pair.conversation).contains("meanwhile")
+            let placed = await placed(pair.conversation, on: pair.ben)
+            return has && placed
+        }
         await pair.ana.engine.setActive(true)
         try await eventually("both have all three", seconds: 30) {
             let (a, b) = await same(pair)

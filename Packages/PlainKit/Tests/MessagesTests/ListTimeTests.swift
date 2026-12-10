@@ -378,9 +378,13 @@ import Testing
         clock.advance(60)
         _ = await ben.send("new key?", in: withBen)
         try await eventually("it arrives") { await phone.texts(in: withBen).contains("new key?") }
+        // Both chats start empty, either may lead; the list's time follows the message's.
+        try await eventually("ben's chat dated by his message") {
+            let last = (try? await lastMessageTimes(phone)) ?? [:]
+            let listed = await times(phone)
+            return last[withBen] != nil && listed[withBen] == last[withBen]
+        }
         try await eventually("ben leads") { await order(phone).first == withBen }
-        let last = try await lastMessageTimes(phone)
-        #expect(await times(phone)[withBen] == last[withBen])
         await stop(ana, phone, ben, cat)
     }
 

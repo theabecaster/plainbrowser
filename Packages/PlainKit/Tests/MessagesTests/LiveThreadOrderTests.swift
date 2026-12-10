@@ -4,15 +4,16 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
-/// A thread's order against the real server (`server/scripts/with-local-server.sh`, or the dev
-/// server: `PLAIN_MESSAGES_TEST_URL`, `PLAIN_DEV_AUTH_SECRET`; skipped without them): the
-/// requests the scripted server only imitates. Each case ends with both phones' rows (words, the
-/// server's `seq`, whether the row still waits for one) in its failure message.
+/// A thread's order against the real server (`server/scripts/with-local-server.sh` with
+/// `PLAIN_MESSAGES_TEST_ORDER=1`; skipped without it): the requests the scripted server only
+/// imitates. Each case ends with both phones' rows (words, the server's `seq`, whether the row
+/// still waits for one) in its failure message. On request only: its 14 sign-ups would use up
+/// the server's sign-up allowance the other live suites need in the same run.
 @Suite(.serialized)
 struct LiveThreadOrderTests {
     static let url = LiveRoundTripTests.url
     static let secret = LiveRoundTripTests.secret
-    static let enabled = url != nil && secret != nil
+    static let enabled = url != nil && secret != nil && ProcessInfo.processInfo.environment["PLAIN_MESSAGES_TEST_ORDER"] == "1"
 
     struct People {
         let ana: TestDevice, ben: TestDevice, run: String

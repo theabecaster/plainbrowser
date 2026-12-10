@@ -603,8 +603,8 @@ Rules: docs/state-rules.md, "Messages: mentions"; docs/decisions.md, "Messages: 
   changing size follow on the same spring; under Reduce Motion it fades. Nothing else moves: a
   pick, a mention arriving and a tap have no animation of their own.
 - **In a bubble:** the person's name, semibold, in the accent on others' bubbles; on the user's
-  own bubble the text's own color. A mention of the user carries a soft wash. A tap opens the
-  person; VoiceOver: "Open Ana".
+  own bubble the text's own color. A mention of the user looks the same, with no wash behind it
+  (owner, 2026-12-10). A tap opens the person; VoiceOver: "Open Ana".
 - **The list:** `@` before the count of a group that mentions the user, until read.
 
 ## Hidden messages (2026-12-08, hidden-media lane)

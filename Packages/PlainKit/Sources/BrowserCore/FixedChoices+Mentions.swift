@@ -14,10 +14,6 @@ extension FixedChoices {
     public static let messagesMentionQueryMax = 32
     /// A suggestion's avatar, in points (a sender's avatar in a group is 28 too).
     public static let messagesMentionAvatar = 28.0
-    /// The wash behind a mention of the user in someone else's bubble: the accent at this
-    /// opacity in light and in dark, enough to find it while scrolling, never a highlighter.
-    public static let messagesMentionWashLight = 0.16
-    public static let messagesMentionWashDark = 0.26
     /// No switch for mentions in muted chats (owner decision D1 open; recommended none): a
     /// muted group still alerts for a mention of you, as WhatsApp and Telegram do, within the
     /// server's per-sender caps (3 a minute, 10 an hour).

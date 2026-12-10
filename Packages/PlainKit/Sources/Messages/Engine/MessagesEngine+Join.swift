@@ -595,12 +595,21 @@ extension MessagesEngine {
     /// A Start Fresh whose answer never came, or came after Sign Out, left a key only this phone
     /// holds, and the server's list may be signed by it. Before a sign-out ends the session that
     /// can ask, the list is read: a key that signs it goes to iCloud Keychain (no one else holds
-    /// it, and a key made here stays there), one that does not is dropped. False when the list
-    /// could not be read: the sign-out waits for its next try.
+    /// it, and a key made here stays there), one that does not is dropped; the account gone, it
+    /// is dropped too. False when the list could not be read, or the key not written: the
+    /// sign-out waits for its next try. A session that can no longer ask proves nothing: the keys
+    /// stay on this phone, off the sign-out's list, for the account's next sign-in here (its
+    /// enrollment uses a key that signs the list and drops one that does not).
     func settleUnresolvedKeys(token: String) async -> Bool {
         for account in accountsWaitingForSignOut() where session?.accountID != account.uuidString {
-            let pending = (try? config.secrets.read(.pendingAccountKey(account))).flatMap { $0 }.flatMap { try? AccountKey(seed: $0) }
-            let local = (try? config.secrets.localAccountKey(account)).flatMap { $0 }
+            let pending: AccountKey?
+            let local: LocalAccountKey?
+            do {
+                pending = try config.secrets.read(.pendingAccountKey(account)).map { try AccountKey(seed: $0) }
+                local = try config.secrets.localAccountKey(account)
+            } catch {
+                return false
+            }
             let made = local.flatMap { if case .made = $0.provenance { $0.key } else { nil } }
             let candidates = [pending, made].compactMap { $0 }
             guard !candidates.isEmpty else { continue }
@@ -610,16 +619,33 @@ extension MessagesEngine {
                 head = try answer.list?.parsed()
             } catch let error as APIError where error.isUnknownOutcome || error.status == 429 {
                 return false
+            } catch let error as APIError where error.status == 404 {
+                head = nil // the account is gone: its keys serve nothing
             } catch {
-                // The session or the account is gone: nothing can say the key still serves.
-                head = nil
+                keepUntilSignedInAgain(account)
+                continue
             }
-            if let head, head.isSignedByOwnKey, let serving = candidates.first(where: { $0.publicKey == head.list.accountKey }) {
-                try? config.secrets.store(serving, account: account)
+            if let head, !head.isSignedByOwnKey {
+                keepUntilSignedInAgain(account)
+                continue
+            }
+            if let head, let serving = candidates.first(where: { $0.publicKey == head.list.accountKey }) {
+                do { try config.secrets.store(serving, account: account) } catch { return false }
             }
             try? config.secrets.delete(.pendingAccountKey(account))
         }
         return true
+    }
+
+    /// Takes an account off the sign-out's list: its keys stay here until it signs in again.
+    private func keepUntilSignedInAgain(_ account: ID16) {
+        guard let url = forgetLocalKeyURL else { return }
+        let rest = accountsWaitingForSignOut().filter { $0 != account }.map(\.hex)
+        if rest.isEmpty {
+            try? FileManager.default.removeItem(at: url)
+        } else {
+            try? Data(rest.sorted().joined(separator: "\n").utf8).write(to: url, options: .atomic)
+        }
     }
 
     /// True when this device holds the key a scan brought (Sign Out asks first: it forgets it).
@@ -630,21 +656,26 @@ extension MessagesEngine {
     }
 
     /// The key a Start Fresh on this device replaced came back through iCloud Keychain (a late
-    /// copy, J12): this device writes its own key back there, only if it still signs the head.
+    /// copy, J12), or iCloud Keychain has no key at all (one a sign-out kept here unsettled): this
+    /// device writes its own key there, only if it still signs the head.
     func repairSyncedAccountKey() async {
         guard let token, let session, session.enrolled, let account = ID16(uuidString: session.accountID),
-              let local = try? config.secrets.localAccountKey(account), case .made(let replaced) = local.provenance,
-              let synced = try? config.secrets.accountKey(account), synced.publicKey == replaced
+              let local = try? config.secrets.localAccountKey(account), case .made(let replaced) = local.provenance
         else { return }
+        // iCloud Keychain holds exactly the replaced key (a late copy), or none (a key this phone
+        // kept from a sign-out that could not settle it).
+        let synced = (try? config.secrets.accountKey(account)) ?? nil
+        guard synced == nil || synced?.publicKey == replaced else { return }
         let epoch = sessionEpoch
         guard let current: Wire.DevicesResponse = try? await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token),
               let head = try? current.list?.parsed(), head.isSignedByOwnKey, head.list.accountKey == local.key.publicKey
         else { return }
         // Checked again after the request: the same sign-in, the same made key, and still exactly
-        // the replaced key in iCloud Keychain (a newer key that came meanwhile is never written over).
+        // the replaced key in iCloud Keychain, or none (a newer key that came meanwhile is never
+        // written over).
         guard sessionEpoch == epoch, self.token == token,
               let again = try? config.secrets.localAccountKey(account), again.key == local.key, again.provenance == local.provenance,
-              let still = try? config.secrets.accountKey(account), still.publicKey == replaced
+              ((try? config.secrets.accountKey(account)) ?? nil).map({ $0.publicKey == replaced }) ?? true
         else { return }
         try? config.secrets.store(local.key, account: account)
     }

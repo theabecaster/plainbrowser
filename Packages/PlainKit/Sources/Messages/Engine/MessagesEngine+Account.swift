@@ -695,7 +695,12 @@ extension MessagesEngine {
         // A Start Fresh that never became the account's key (refused, or the key came another way
         // meanwhile) leaves no copy of its key here; nor does a copy of a key the list left.
         let signer = signed.list.accountKey
-        if let pendingKey, pendingKey.publicKey != signer { try? config.secrets.delete(.pendingAccountKey(account)) }
+        if let pendingKey {
+            // The key this enrollment signed with is a Start Fresh's that never settled (kept
+            // from an earlier sign-in): it signs the list now, so it syncs.
+            if pendingKey.publicKey == signer { try? promoteAccountKey(pendingKey, account: account) }
+            else { try? config.secrets.delete(.pendingAccountKey(account)) }
+        }
         if let held = try? config.secrets.localAccountKey(account), held.key.publicKey != signer {
             try? config.secrets.deleteLocalAccountKey(account)
         }

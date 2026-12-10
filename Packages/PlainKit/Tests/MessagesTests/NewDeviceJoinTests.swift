@@ -254,6 +254,33 @@ struct NewDeviceJoinTests {
         #expect(try new.secrets.read(.pendingAccountKey(account)) == nil)
     }
 
+    /// Start Fresh's answer lost, Sign Out offline, and the kept session ended before the phone
+    /// was back: nothing can say whether the key serves, so it stays on this phone; the next
+    /// sign-in to the account sets up with it and syncs it.
+    @Test func anUnsettledKeySurvivesAnEndedSessionUntilTheNextSignIn() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "join-unsettled-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let (oldCloud, newCloud) = (InMemorySecretStore(), InMemorySecretStore())
+        let (_, new) = try await phoneWithoutTheKey(server, oldCloud: oldCloud, newCloud: newCloud, directory: directory)
+        let account = try #require(ID16(uuidString: await new.accountID))
+        await server.loseAnswer("/v1/account/identity/replace", times: 1)
+        await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
+        await server.fail("/v1/", times: 1000)
+        await new.engine.signOut()
+        await new.engine.leavingTask?.value
+        await server.expireSessions(of: "ana")
+        await server.fail("/v1/", times: 0)
+        await new.engine.retryPendingSignOut()
+        let kept = try #require(try new.secrets.localAccountKey(account), "the account's only key was dropped")
+        #expect(try newCloud.read(.accountKey(account)) == nil)
+
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("ready with the kept key") { await new.probe.account.isReady }
+        #expect(try newCloud.read(.accountKey(account)) == kept.key.signing.seed)
+        #expect(try new.secrets.read(.pendingAccountKey(account)) == nil)
+    }
+
     /// A Start Fresh whose yes arrives late, after another phone on the same iCloud Keychain
     /// started fresh again: the late key never writes over the newer one.
     @Test func aLateStartFreshAnswerNeverOverwritesANewerKey() async throws {

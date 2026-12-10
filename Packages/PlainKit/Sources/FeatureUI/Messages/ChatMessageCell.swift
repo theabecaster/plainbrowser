@@ -323,6 +323,9 @@ final class ChatMessageCell: UICollectionViewCell {
         if hasSeenView { seenView.clear() }
         countdown = nil
         countdownSaidNow = false
+        // A flip cut short by reuse never leaves the time invisible.
+        countdownTime.layer.removeAllAnimations()
+        countdownTime.alpha = 1
         capsulesShownFor = nil
         // A row reused as a separator or a notice never shows the last bubble's spinner.
         footerSpinner.stopAnimating()
@@ -964,8 +967,6 @@ final class ChatMessageCell: UICollectionViewCell {
             countdownTime.textColor = ink
             countdownTime.textAlignment = effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
             countdownSaidNow = c.isNow(at: now)
-            countdownTime.layer.removeAllAnimations()
-            countdownTime.alpha = 1
             countdownTime.text = countdownSaidNow ? CountdownWording.now : CountdownWording.clock(c.end.timeIntervalSince(now))
         } else {
             countdownRing.isHidden = true

@@ -251,7 +251,7 @@ public struct BannedNoticeView: View {
                         .accessibilityIdentifier("banned.reason")
                 }
                 .accessibilityElement(children: .combine)
-                .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: basis)
+                .animation(reduceMotion ? nil : Motion.content, value: basis)
                 if let notices {
                     BannedAppealSection(
                         notices: notices, environment: environment, supportURL: supportURL, onOpenNotices: onOpenNotices
@@ -297,9 +297,10 @@ public struct BannedNoticeView: View {
                 .padding(.top, Spacing.s)
             }
             // The ban's entry arriving grows what is above the buttons: they move with it, on the
-            // same curve, never in a jump. Under Reduce Motion they take their place at once
-            // (docs/ui-motion.md §4.4); what arrives fades in (`BannedAppealSection`).
+            // same curve, never in a jump. Under Reduce Motion they take their place at once and
+            // the Passport crossfades from how it was (docs/ui-motion.md §4.4).
             .animation(reduceMotion ? nil : Motion.content, value: notices?.ban)
+            .crossfadesUnderReduceMotion("\(String(describing: notices?.ban?.key))|\(String(describing: basis))")
             // The Notices link's own arrival moves them by an explicit animation in
             // `BannedAppealSection`.
             .multilineTextAlignment(.center)

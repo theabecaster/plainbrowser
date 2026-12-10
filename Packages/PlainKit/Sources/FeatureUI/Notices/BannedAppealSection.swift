@@ -31,7 +31,6 @@ struct BannedAppealSection: View {
                 Text(NoticeWording.banStops)
                     .font(.subheadline)
                     .foregroundStyle(Style.ink)
-                    .modifier(FadesInOnArrival(when: reduceMotion))
                     .transition(.opacity)
                     // Drawn, at each revision it shows: no toast says it again (another entry's
                     // toast waits).
@@ -43,6 +42,8 @@ struct BannedAppealSection: View {
                     // Held invisible while the server is asked, so the review line never swaps
                     // under the person's eyes; shown as before when Notices can't help.
                     .opacity(waiting ? 0 : 1)
+                    // Only its opacity changes (its place is held), so it fades in either way.
+                    .animation(Motion.crossfadeAnimation, value: waiting)
                     .accessibilityHidden(waiting)
             }
             if listed, let onOpenNotices {
@@ -56,20 +57,22 @@ struct BannedAppealSection: View {
                 .foregroundStyle(Style.accent)
                 .frame(minHeight: Metrics.tapTarget)
                 .accessibilityIdentifier("banned.notices")
-                .modifier(FadesInOnArrival(when: reduceMotion))
                 .transition(.opacity)
             }
         }
         // The ban's entry and each step of its appeal move what is below on the curve. Under
-        // Reduce Motion places take their end at once and what arrives fades in where it stands
-        // (`FadesInOnArrival`, docs/ui-motion.md §4.4): a crossfade curve here still slid Sign Out
-        // (a strip, 2026-12-10).
+        // Reduce Motion places take their end at once and the Passport crossfades from how it was
+        // (docs/ui-motion.md §4.4): a crossfade curve here still slid Sign Out (a strip,
+        // 2026-12-10).
         .animation(reduceMotion ? nil : Motion.content, value: notices.ban)
+        .crossfadesUnderReduceMotion(
+            "\(String(describing: notices.ban?.key))|\(String(describing: notices.ban.map { notices.appeals[$0.id] }))|\(listed)"
+        )
         .onChange(of: notices.others.isEmpty, initial: true) { old, empty in
             guard listed == empty else { return }
             // The first look sets it as it is; a change after it moves on the curve. Under
-            // Reduce Motion places take their end at once and the link alone fades in
-            // (`FadesInOnArrival`, docs/ui-motion.md §4.4).
+            // Reduce Motion places take their end at once and the Passport crossfades
+            // (`crossfadesUnderReduceMotion` above, docs/ui-motion.md §4.4).
             if old == empty || reduceMotion { listed = !empty; return }
             withAnimation(Motion.quick) { listed = !empty }
         }
@@ -102,10 +105,8 @@ struct BannedAppealSection: View {
         case .canAppeal(let until):
             NoticeAppealArea(notice: ban, center: notices, until: until, opener: NoticeWording.askForReview, centered: true)
                 .frame(maxWidth: 420)
-                .modifier(FadesInOnArrival(when: reduceMotion))
         case .waiting(let since):
             WaitingLine(since: since, justSent: notices.justSent.contains(ban.id)) { notices.settledSent(ban.id) }
-                .modifier(FadesInOnArrival(when: reduceMotion))
         case .answered(let appeal):
             VStack(spacing: Spacing.xs) {
                 Text(NoticeWording.kept).foregroundStyle(Style.ink).accessibilityIdentifier("notice.answered")
@@ -116,10 +117,8 @@ struct BannedAppealSection: View {
                 SupportLink(url: supportURL)
             }
             .font(.subheadline)
-            .modifier(FadesInOnArrival(when: reduceMotion))
         default:
             link
-                .modifier(FadesInOnArrival(when: reduceMotion))
         }
     }
 
@@ -136,19 +135,4 @@ struct BannedAppealSection: View {
     }
 }
 
-/// Under Reduce Motion, a view that arrives fades in where it stands while what is around it
-/// takes its place at once (docs/ui-motion.md §4.4); otherwise nothing.
-private struct FadesInOnArrival: ViewModifier {
-    let when: Bool
-    @State private var shown = false
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(!when || shown ? 1 : 0)
-            .onAppear {
-                guard when else { return }
-                withAnimation(Motion.crossfadeAnimation) { shown = true }
-            }
-    }
-}
 #endif

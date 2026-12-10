@@ -81,17 +81,23 @@ struct NoticesView: View {
                 ProgressView().transition(.opacity)
             }
         }
-        .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: center.shown.map(\.key))
-        .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: center.notices.map(\.key))
+        // Under Reduce Motion nothing here animates: rows take their places at once and the list
+        // crossfades from how it was (`crossfadesUnderReduceMotion` below, docs/ui-motion.md
+        // §4.4). A crossfade curve on these still slid the rows.
+        .animation(reduceMotion ? nil : Motion.content, value: center.shown.map(\.key))
+        .animation(reduceMotion ? nil : Motion.content, value: center.notices.map(\.key))
         // A row that changes height in place (the field opening, "Appeal sent" taking its place,
         // an answer arriving) moves the rows under it with it, never in a jump.
-        .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.reveal, value: layout)
+        .animation(reduceMotion ? nil : Motion.reveal, value: layout)
         // The server turned Notices off while the screen was up: back to the Passport.
         .onChange(of: center.availability) { _, now in if now != .available { onEmpty() } }
         // Every entry went (retracted while the screen was up): nothing to stay for.
         .onChange(of: center.notices.isEmpty) { _, empty in if empty, center.line == nil, !center.isWorking { onEmpty() } }
         .onDisappear { center.screenClosed() }
-        .animation(Motion.quick, value: center.line)
+        .animation(reduceMotion ? nil : Motion.quick, value: center.line)
+        .crossfadesUnderReduceMotion(
+            "\(center.shown.map(\.key))|\(center.notices.map(\.key))|\(layout)|\(String(describing: center.line))"
+        )
         // On the list itself: put after the header, it would name the header's Back too.
         .accessibilityIdentifier("notices")
         .paperSheet()
@@ -304,7 +310,9 @@ struct NoticeStandingView: View {
                 }
             }
         }
-        .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.reveal, value: NoticeRules.standing(notice))
+        // Under Reduce Motion the screen it sits in crossfades instead (Notices' list, the banned
+        // Passport), so nothing here moves.
+        .animation(reduceMotion ? nil : Motion.reveal, value: NoticeRules.standing(notice))
     }
 }
 
@@ -404,7 +412,8 @@ struct NoticeAppealArea: View {
                 Text(NoticeWording.appealBy(until)).font(.footnote).foregroundStyle(Style.inkSecondary)
             }
         }
-        .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.reveal, value: isOpen)
+        // Under Reduce Motion the screen crossfades instead (see `NoticeStandingView`).
+        .animation(reduceMotion ? nil : Motion.reveal, value: isOpen)
     }
 
     /// The field opens in place: height and opacity (`Motion.reveal`); a fade under Reduce Motion.
@@ -469,7 +478,7 @@ struct NoticeAppealField: View {
                         .accessibilityIdentifier("notice.counter")
                 }
             }
-            .animation(Motion.quick, value: line)
+            .animation(reduceMotion ? nil : Motion.quick, value: line)
         }
         .onChange(of: line) { _, new in
             if let new {

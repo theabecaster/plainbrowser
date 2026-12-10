@@ -167,7 +167,7 @@ extension BrowserViewController {
         // from another app (second round 9), once the tab has its pane (a split's covered half
         // closes the side pane; second round 11).
         guard store.selectedTabID(in: session.tabs.windowID) == id else { return false }
-        givePageItsRoom(for: .outside)
+        givePageItsRoom(for: .requestedTab)
         return true
     }
 }

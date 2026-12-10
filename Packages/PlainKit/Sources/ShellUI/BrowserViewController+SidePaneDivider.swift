@@ -742,6 +742,10 @@ enum PageAsk: Equatable {
     case pane
     /// A page in a split's other pane.
     case otherPane
+    /// One of this window's tabs another window asked to show (Switch to Window), already in its
+    /// pane: as `.outside`, and a split's covered half closes the side pane. (Other doors make
+    /// room before their tab has a pane, so they cannot tell.)
+    case requestedTab
 }
 
 // MARK: - The browser's side
@@ -796,7 +800,7 @@ extension BrowserViewController {
         }
         // A page that lands in a split's second pane, which the pane covers there (Switch to
         // Window to that half): the pane closes for it, as for `.otherPane` (second round 11).
-        if ask == .outside, session.tabs.shownSplit != nil, session.tabs.focusedPane == 1,
+        if ask == .requestedTab, session.tabs.shownSplit != nil, session.tabs.focusedPane == 1,
            duo.layout?.sidePaneCoversSecondPane == true {
             return closeSidePane(animated: animated)
         }

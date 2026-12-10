@@ -1258,10 +1258,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     @objc private func openLocationPressed() {
-        guard canOpenLocation else { return }
+        // The browser's keys' one gate and path (`allowsShortcut`, `perform`): Messages over the
+        // window gives way to it first (Codex round 41: this key went round it).
+        guard canOpenLocation, allowsShortcut(.openLocation) else { return }
         // A collapsed bar comes back at once: the key asked for the field, not for the bar.
         if collapse.progress > 0 || snap.isRunning { settleCollapse(at: 0, animated: false) }
-        pillTapped()
+        perform(.openLocation)
     }
 
     /// Closes the search sheet: it shrinks back into the pill while the keyboard leaves.

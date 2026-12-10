@@ -362,7 +362,14 @@ struct PassportHomeView: View {
             // alert stays on the screen: the system centers an alert.
             .task(id: home.wantsStartFresh) {
                 guard home.wantsStartFresh else { return }
-                // The sheet's own arrival first.
+                // A button already shown may sit under the top bar (a row counts as shown while
+                // it is in the list's bounds: an open Passport scrolled a little, then asked
+                // again; review, 2026-12-10): the least scroll brings it wholly in sight (none
+                // when it is), done during the wait below, so the question comes after it.
+                if startFreshShown, home.setup == .keyMissing, confirming == nil {
+                    withAnimation(reduceMotion ? IntroMotion.crossfade : Motion.reflow) { proxy.scrollTo(Self.startFreshID) }
+                }
+                // The sheet's own arrival first (and that scroll, 0.3 s).
                 try? await Task.sleep(for: .seconds(FixedChoices.passportStartFreshAskDelay))
                 guard !Task.isCancelled else { return }
                 // Sign Out's or Delete Account's question is up: never scrolled away from under
@@ -379,12 +386,6 @@ struct PassportHomeView: View {
                     startFreshPending = true
                     withAnimation(reduceMotion ? IntroMotion.crossfade : Motion.reflow) { proxy.scrollTo(Self.startFreshID, anchor: .top) }
                     return
-                }
-                // A row counts as shown while it is in the list's bounds, under the top bar too
-                // (an open Passport scrolled a little, then asked again: review, 2026-12-10). The
-                // least scroll that brings the button wholly in sight; none when it is.
-                if home.setup == .keyMissing {
-                    withAnimation(reduceMotion ? IntroMotion.crossfade : Motion.reflow) { proxy.scrollTo(Self.startFreshID) }
                 }
                 home.showStartFreshIfWanted(othersAsk: confirming != nil)
             }

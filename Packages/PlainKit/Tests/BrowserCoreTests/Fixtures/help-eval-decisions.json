@@ -33,11 +33,10 @@
   "id": "S04",
   "q": "how do I delete my account",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "delete-account",
-   "switch-account"
+   "delete-account"
   ]
  },
  {
@@ -94,11 +93,10 @@
   "id": "S10",
   "q": "how do I add my friend Ana",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "add-friends",
-   "new-message"
+   "add-friends"
   ]
  },
  {
@@ -196,11 +194,10 @@
   "id": "P10",
   "q": "how do I make a group chat",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "groups",
-   "group-mentions"
+   "groups"
   ]
  },
  {
@@ -1339,11 +1336,10 @@
   "id": "G41",
   "q": "take me to Add Friends",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "add-friends",
-   "new-message"
+   "add-friends"
   ]
  },
  {
@@ -1392,11 +1388,10 @@
   "id": "G46",
   "q": "take me to Delete Account",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "delete-account",
-   "switch-account"
+   "delete-account"
   ]
  },
  {
@@ -1565,11 +1560,10 @@
   "id": "R08",
   "q": "Can you add my friend?",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "add-friends",
-   "new-message"
+   "add-friends"
   ]
  },
  {

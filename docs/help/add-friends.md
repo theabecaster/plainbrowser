@@ -1,7 +1,7 @@
 ---
 title: Add friends
 title_es: Añadir amigos
-keys: { en: [add friend, add my friend, add a friend, find friends, username, qr code, my code, nearby, friend request, local network], es: [agregar amigos, añadir amigo, código qr, solicitud de amistad] }
+keys: { en: [add friend, add my friend, add a friend, find friends, username, qr code, my code, nearby, friend request, local network, add friends by username], es: [agregar amigos, añadir amigo, código qr, solicitud de amistad] }
 place: messages.addFriends
 kind: howto
 since: 2612091530

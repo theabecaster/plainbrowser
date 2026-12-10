@@ -346,7 +346,7 @@ func TestStartRefusals(t *testing.T) {
 	}
 	e.want(e.call("POST", "/v1/sites/claims", u, map[string]any{"host": "bad.com"}), 403, "not_claimable")
 	e.want(e.call("POST", "/v1/sites/claims", u, map[string]any{"host": "shop.bad.com"}), 403, "not_claimable")
-	e.want(e.call("POST", "/v1/sites/claims", nil, map[string]any{"host": host}), 401, "")
+	e.want(e.call("POST", "/v1/sites/claims", nil, map[string]any{"host": host}), 401, "session_invalid")
 }
 
 // S4: the switch.

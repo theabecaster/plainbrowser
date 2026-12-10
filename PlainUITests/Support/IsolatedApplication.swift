@@ -66,11 +66,12 @@ extension XCUIApplication {
     func closeSearchSheet() {
         let close = buttons["search.close"]
         let cancel = buttons["search.cancel"]
+        let field = textFields["searchField"].firstMatch
         if close.exists, close.isHittable {
             close.tap()
         } else if cancel.exists, cancel.isHittable {
             cancel.tap()
-        } else if textFields["searchField"].firstMatch.hasKeyboardFocus {
+        } else if field.exists, field.hasKeyboardFocus {
             // Only with the field focused: elsewhere Command-period is Stop, and would stop a
             // page still loading (codex review, 2026-12-10).
             typeKey(".", modifierFlags: .command)

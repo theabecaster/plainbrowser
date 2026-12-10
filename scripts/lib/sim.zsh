@@ -12,7 +12,8 @@
 # are made or rebuilt under /tmp/plain-sim-template.lock, so two jobs never make the same one.
 # A template whose runtime is gone (an Xcode update) is deleted and made again. With under 25 GB
 # free on the disk no new template is made (about 2 GB each). PLAIN_SIM_TEMPLATES=0
-# skips templates and creates every simulator from scratch, as before.
+# skips templates and creates every simulator from scratch, as before; PLAIN_SIM_QUIET=1 then
+# quiets each new one as a template is (sim_create_quiet: the hosted CI runners).
 #
 # v2 and v3 (2026-12-06; v3 adds the wallpaper extensions, so a v2 made before them is never
 # reused): before it is shut down, the template disables the background daemons below in
@@ -68,7 +69,7 @@ sim_template_of() {
   name=plain-template-$version-${type##*.}-${runtime##*.}
   /usr/bin/lockf -k -t 900 /tmp/plain-sim-template.lock zsh -c '
     set -u
-    name=$1 type=$2 runtime=$3 make=$4; shift 4; quiet=($@)
+    name=$1 type=$2 runtime=$3 make=$4 quietfn=$5; shift 5; quiet=($@)
     devices=~/Library/Developer/CoreSimulator/Devices
     # Every simulator with this name: "<udid> <usable>", usable = available, shut down, marked ready.
     good="" bad=()
@@ -92,15 +93,9 @@ sim_template_of() {
     fi
     # The first boot keeps setting up for a while after bootstatus returns.
     sleep 60
-    # Background daemons no job needs (SIM_QUIET_LABELS): off in the template and so in every clone.
-    for l in $quiet; do xcrun simctl spawn $udid launchctl disable system/$l >/dev/null 2>&1; done
-    # The wallpaper ("poster") extensions: in the 27.2 runtime PosterBoard keeps relaunching them
-    # (MercuryPoster, GradientPoster, CollectionsPoster, AegirPoster...), about 3 cores in all on
-    # a booted simulator. pluginkit -e ignore turns them off; the choice survives reboots and
-    # clones. PosterBoard itself, SpringBoard and the Home Screen stay.
-    for id in ${(f)"$(xcrun simctl spawn $udid pluginkit -m -A 2>/dev/null | grep -i poster | sed -E "s/^[^A-Za-z]*//; s/\(.*//")"}; do
-      xcrun simctl spawn $udid pluginkit -e ignore -i $id >/dev/null 2>&1
-    done
+    # Off in the template and so in every clone (sim_quiet).
+    eval "$quietfn"
+    sim_quiet $udid $quiet
     # What took, kept beside the template for a reader (a label a later runtime renamed is skipped).
     xcrun simctl spawn $udid launchctl print-disabled system 2>/dev/null | grep -F "=> disabled" \
       >$devices/$udid/plain-template-disabled.txt
@@ -110,7 +105,41 @@ sim_template_of() {
     find $devices/$udid/data -name "*.sb-????????-??????" -delete 2>/dev/null
     touch ~/Library/Developer/CoreSimulator/Devices/$udid/plain-template-ready
     print -r -- $udid
-  ' sim-template $name $type $runtime $make $SIM_QUIET_LABELS 2>/dev/null
+  ' sim-template $name $type $runtime $make "$(functions sim_quiet)" $SIM_QUIET_LABELS 2>/dev/null
+}
+
+# sim_quiet <booted udid> <launchd label>...: turns off what no job needs, for good (kept across
+# boots and copied into clones). The labels (SIM_QUIET_LABELS) are background daemons, disabled in
+# the simulator's launchd. The wallpaper ("poster") extensions: in the 27.2 runtime PosterBoard
+# keeps relaunching them (MercuryPoster, GradientPoster, CollectionsPoster, AegirPoster...), about
+# 3 cores in all on a booted simulator; pluginkit -e ignore turns them off. PosterBoard itself,
+# SpringBoard and the Home Screen stay. Prints nothing; the effect is checked by the caller.
+sim_quiet() {
+  local udid=$1 l id; shift
+  for l in $@; do xcrun simctl spawn $udid launchctl disable system/$l >/dev/null 2>&1; done
+  for id in ${(f)"$(xcrun simctl spawn $udid pluginkit -m -A 2>/dev/null | grep -i poster | sed -E "s/^[^A-Za-z]*//; s/\(.*//")"}; do
+    xcrun simctl spawn $udid pluginkit -e ignore -i $id >/dev/null 2>&1
+  done
+}
+
+# A new simulator made from scratch (no template: PLAIN_SIM_TEMPLATES=0, or none could be made),
+# quieted as a template is when PLAIN_SIM_QUIET=1: booted once, sim_quiet, shut down. For a
+# throwaway machine that keeps no template, such as a hosted CI runner (3 cores, where the
+# wallpaper extensions alone took about 3). Its counts go to stderr, for the log.
+sim_create_quiet() {
+  local name=$1 type=$2 runtime=$3 udid
+  udid=$(xcrun simctl create $name $type $runtime) || return 1
+  if [[ ${PLAIN_SIM_QUIET:-0} == 1 ]]; then
+    xcrun simctl boot $udid 2>/dev/null || true
+    if with_timeout 900 xcrun simctl bootstatus $udid -b >/dev/null; then
+      sim_quiet $udid $SIM_QUIET_LABELS
+      print -u2 "sim: $name quieted: $(xcrun simctl spawn $udid launchctl print-disabled system 2>/dev/null | grep -c '=> disabled') launchd labels off, $(xcrun simctl spawn $udid pluginkit -m -A 2>/dev/null | grep -i poster | grep -c '^-') of $(xcrun simctl spawn $udid pluginkit -m -A 2>/dev/null | grep -ci poster) poster extensions ignored"
+    else
+      print -u2 "sim: $name did not finish booting; left as created"
+    fi
+    xcrun simctl shutdown $udid 2>/dev/null || true
+  fi
+  print -r -- $udid
 }
 
 # Makes simulator <name> (<device type id> <runtime id>), a clone of its template when it can be,
@@ -125,7 +154,7 @@ sim_new() {
       return 0
     fi
   fi
-  xcrun simctl create $name $type $runtime
+  sim_create_quiet $name $type $runtime
 }
 
 # Boots <udid> and waits until it has finished booting (at most 10 minutes).

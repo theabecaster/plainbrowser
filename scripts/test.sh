@@ -4,7 +4,7 @@
 #
 #   scripts/test.sh [--swift all|none|<Target,...>] [--package-ios all|none|<Target,...>]
 #                   [--plan <name>] [--only <id>]... [--skip <id>]... [--devices duo,17,ipad]
-#                   [--no-ui] [--no-retry] [--slow]
+#                   [--no-ui] [--no-retry] [--slow] [--built] [--allowance <s>]
 #
 #   --swift         `swift test` for PlainKit on macOS: every test target (default), none, or these
 #                   targets only (--filter '^(A|B)\.').
@@ -19,6 +19,12 @@
 #   --no-ui         package tests only.
 #   --no-retry      no second try for failed tests.
 #   --slow          PLAIN_SLOW_TESTS=1: the long sweeps that run nightly (docs/testing.md).
+#   --built         the app is already built for testing in build/sim (scripts/build.sh): the
+#                   UI run does not build it again (the CI workflow builds in a step of its own).
+#   --allowance     XCTest's execution time allowance per test, in seconds (default 120; the
+#                   maximum is 2.5 times it). The hosted CI runners (3 cores) use 300.
+#   PLAIN_BUILD_SETTINGS (environment): extra build settings for the package build, as for
+#                   scripts/build.sh.
 #
 # With no options it does what it always did: all of `swift test`, then the Smoke plan on the
 # iPhone Duo and iPhone 17 simulators.
@@ -33,7 +39,7 @@ set -euo pipefail
 source "${0:A:h}/lib/common.zsh"
 source "${0:A:h}/lib/sim.zsh"
 
-swift=all pkg_ios=none plan=Smoke ui=1 retry=1 slow=0
+swift=all pkg_ios=none plan=Smoke ui=1 retry=1 slow=0 built=0 allowance=120
 only=() skip=() devices=(duo 17)
 while (( $# )); do
   case $1 in
@@ -46,11 +52,14 @@ while (( $# )); do
     --no-ui) ui=0 ;;
     --no-retry) retry=0 ;;
     --slow) slow=1 ;;
-    -h|--help) sed -n '2,30p' $0; exit 0 ;;
+    --built) built=1 ;;
+    --allowance) allowance=$2; shift ;;
+    -h|--help) sed -n '2,37p' $0; exit 0 ;;
     *) print -u2 "test.sh: unknown argument $1 (see --help)"; exit 2 ;;
   esac
   shift
 done
+[[ $allowance == <1-> ]] || { print -u2 "test.sh: --allowance is whole seconds"; exit 2; }
 [[ -f PlainUITests/$plan.xctestplan ]] || { print -u2 "test.sh: no plan PlainUITests/$plan.xctestplan"; exit 2; }
 (( slow )) && export PLAIN_SLOW_TESTS=1 TEST_RUNNER_PLAIN_SLOW_TESTS=1
 # Swift Testing starts every test of a target at once by default (no width limit). On the
@@ -238,7 +247,7 @@ run_tests() {
   fi
 }
 
-timeouts=(-test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 300)
+timeouts=(-test-timeouts-enabled YES -default-test-execution-time-allowance $allowance -maximum-test-execution-time-allowance $(( allowance * 5 / 2 )))
 
 # --- PlainKit on an iOS simulator ---
 if [[ $pkg_ios != none ]]; then
@@ -249,12 +258,12 @@ if [[ $pkg_ios != none ]]; then
   run_tests "package tests on $PREFIX-${devices[1]}${targets:+ ($pkg_ios)}" \
     $ROOT/build/test/package-ios.xcresult $ROOT/build/test/package-ios.log \
     zsh -c 'cd Packages/PlainKit && exec xcodebuild "$@"' xcodebuild \
-    -scheme PlainKit-Package -destination "id=$udid" -derivedDataPath $ROOT/build/pkg $timeouts test $targets
+    -scheme PlainKit-Package -destination "id=$udid" -derivedDataPath $ROOT/build/pkg $timeouts ${=PLAIN_BUILD_SETTINGS:-} test $targets
 fi
 
 # --- UI tests ---
 if (( ui )); then
-  scripts/build.sh
+  (( built )) || scripts/build.sh
   for d in $devices; do
     sim_for $d
     run_tests "UI $plan on $PREFIX-$d${only:+ (${#only} ids)}" \

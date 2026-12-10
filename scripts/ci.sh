@@ -8,7 +8,12 @@
 #   scripts/ci.sh [--tests '<PlainUITests/Class[/test]> ...'] [--shards 1-4] [--devices duo,17]
 #                 [--matrix none|quick|full] [--rows <id,id>] [--matrix-tests '<test> ...']
 #                 [--no-unit] [--no-smoke] [--package-ios] [--out <dir>] [--keep]
+#   scripts/ci.sh --tier2 [--keep]
 #
+#   --tier2         exactly what a push to dev runs (tier 2 on the runners: swift test, the package
+#                   tests on an iPhone 17 simulator, the Check plan on the iPhone 17, the server):
+#                   the overflow for a test Mac's queue (docs/testing.md, "CI"). Other options
+#                   are ignored.
 #   --tests         only these tests (on each device) instead of the whole Smoke plan
 #   --shards        Smoke runners per device (default 3; ignored with --tests)
 #   --matrix        scripts/matrix.sh rows on hosted runners: the Duo's inner rows use the
@@ -25,7 +30,7 @@
 set -euo pipefail
 source "${0:A:h}/lib/common.zsh"
 
-tests="" shards=3 devices="duo,17" matrix=none rows="" matrix_tests="" unit=true smoke=1 package_ios=false out=build/ci-matrix keep=0
+tier2=0 tests="" shards=3 devices="duo,17" matrix=none rows="" matrix_tests="" unit=true smoke=1 package_ios=false out=build/ci-matrix keep=0
 while (( $# )); do
   case $1 in
     --tests) tests=$2; shift ;;
@@ -39,7 +44,8 @@ while (( $# )); do
     --package-ios) package_ios=true ;;
     --out) out=$2; shift ;;
     --keep) keep=1 ;;
-    -h|--help) sed -n '2,25p' $0; exit 0 ;;
+    --tier2) tier2=1 ;;
+    -h|--help) sed -n '2,30p' $0; exit 0 ;;
     *) print -u2 "unknown argument: $1 (see --help)"; exit 1 ;;
   esac
   shift
@@ -57,6 +63,7 @@ request=$(jq -n --arg tests "$tests" --argjson shards $shards --argjson devices 
   --arg matrix $matrix --arg rows "$rows" --arg mt "$matrix_tests" --argjson unit $unit --argjson pkg $package_ios '
   {tests: ($tests | split(" ") | map(select(length > 0))), shards: $shards, devices: $devices,
    matrix: $matrix, rows: $rows, matrixTests: ($mt | split(" ") | map(select(length > 0))), unit: $unit, packageIOS: $pkg}')
+(( tier2 )) && request='{"tier": 2}'
 
 # A parentless commit of HEAD's tree plus the request, in a throwaway index (the checkout, its
 # index and its branches are untouched).
@@ -124,12 +131,13 @@ rc=0
 gh run watch $run -R $repo --interval 30 --exit-status >/dev/null 2>&1 || rc=$?
 gh run view $run -R $repo --json jobs -q '.jobs[] | "\(.conclusion // .status)\t\(.name)\t\((((.completedAt | fromdateiso8601) - (.startedAt | fromdateiso8601)) / 60 | floor)) min"' 2>/dev/null \
   | column -t -s $'\t' || true
-# Each Smoke job's summary and slowest tests.
+# Each test job's scripts/test.sh summary lines (PASS, FLAKY, FAIL and their test ids), and the
+# Smoke jobs' failed tests.
 gh run view $run -R $repo --log 2>/dev/null \
-  | grep -E $'^smoke [^\t]*\t[^\t]*\t.*(Passed: |Failed: |[0-9]+s Failed )' \
-  | sed -E $'s/\t[^\t]*\t[0-9TZ:.-]+ /: /' | head -80 || true
-# What did not pass there (failed, timed out, or never ran): the hosted runners are slow (3 cores)
-# and nothing is retried, so confirm these on a test Mac before treating them as failures.
+  | grep -E $'^[^\t]*\t[^\t]*\t[0-9TZ:.-]+ ((PASS|FLAKY|FAIL) |  [A-Za-z]+Tests/|[0-9]+s Failed )' \
+  | sed -E $'s/\t[^\t]*\t[0-9TZ:.-]+ /: /' | awk '!seen[$0]++' | head -80 || true
+# What did not pass there (failed twice, timed out, or never ran): the hosted runners are slow
+# (3 cores), so confirm these on a test Mac before treating them as failures.
 reruns=$(gh run view $run -R $repo --log 2>/dev/null \
   | awk -F'\t' '$1 ~ /^smoke / && match($3, /^[0-9TZ:.-]+ rerun: -only-testing:[A-Za-z0-9_\/]+$/) { sub(/^[0-9TZ:.-]+ rerun: /, "", $3); print $1 "\t" $3 }' \
   | sort -u) || reruns=""

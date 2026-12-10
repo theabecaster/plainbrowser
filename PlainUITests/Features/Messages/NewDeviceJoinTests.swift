@@ -170,7 +170,9 @@ final class NewDeviceJoinCaptureTests: XCTestCase {
         app.buttons["joinAllow"].firstMatch.tap()
         pause(0.5)
         shot("jn-join-sending")
-        pause(1.5)
+        // Done shows for a moment, then the sheet closes: shoot it as soon as it appears.
+        _ = app.staticTexts["Your iPhone is set up."].firstMatch.waitForExistence(timeout: 10)
+        pause(0.3)
         shot("jn-join-done")
         app.terminate()
     }

@@ -251,7 +251,11 @@ let package = Package(
         // data seam run on macOS; the UIKit pieces (address pill, toasts, popovers, per-site
         // settings clear) run on an iOS simulator (xcodebuild).
         // Messages: the Messages adapter (`MessagesServiceModel`) on the engine's in-memory preview.
-        .testTarget(name: "ShellUITests", dependencies: ["ShellUI", "FeatureUI", "BrowserCore", "DesignSystem", "Storage", "TabGalleryUI", "Messages"]),
+        .testTarget(
+            name: "ShellUITests",
+            // PlainSQLite: AppTabsLoadTests puts a row the session read can't decode.
+            dependencies: ["ShellUI", "FeatureUI", "BrowserCore", "DesignSystem", "Storage", "TabGalleryUI", "Messages", "PlainSQLite"]
+        ),
         // The gallery's geometry and flick rules run on macOS; its UIKit behavior and the 100-tab
         // scroll perf test run on an iOS simulator (xcodebuild), like the WebKit tests.
         .testTarget(name: "TabGalleryUITests", dependencies: ["TabGalleryUI", "WebEngine", "DesignSystem", "PerfSignposts", "PlainTestSupport"]),

@@ -230,8 +230,9 @@ public final class AppTabs {
         }
         if let first = claimedWindows.first { adoptOrphans(into: first) }
         // Tabs opened before the load are in the store now; written at once, since no change may
-        // follow (the app left, or ended, right after them).
-        if !openedBeforeLoad.isEmpty { store.save() }
+        // follow (the app left, or ended, right after them). Never after a read that failed: the
+        // write replaces the saved session, which the store then does not hold.
+        if !openedBeforeLoad.isEmpty, read != nil { store.save() }
         // Off the session's critical path: nothing on screen waits for the private tabs.
         if FixedChoices.privateTabsSurviveRelaunch { privateTabs.load() }
     }

@@ -47,6 +47,9 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
     private var meter: SidePaneDividerMeter?
     #endif
 
+    /// A settle is on its way to the whole width (Full Width, a fling) and has not ended yet.
+    var isSettlingToTakeOver: Bool { driver.isRunning && pending?.outcome == .takeOver }
+
     private struct Pending {
         var outcome: SidePaneDividerOutcome
         var commitsPage: Bool
@@ -714,7 +717,9 @@ extension BrowserViewController {
         let mayAct = arriving
             ? sidePaneUI.isRequested && duo.layout?.sidePaneDivider != nil && !sidePaneUI.isAnimating && !duo.isResizing
             : sidePaneDividerMayAct
-        guard sidePaneUI.isRequested, sidePaneUI.takesOver, mayAct else { return }
+        // Full Width still on its way counts: the page asked for now must not end covered.
+        let takesOver = sidePaneUI.takesOver || (arriving && sidePaneUI.divider?.isSettlingToTakeOver == true)
+        guard sidePaneUI.isRequested, takesOver, mayAct else { return }
         sidePaneUI.divider?.move(to: .rest(sidePaneUI.restWidth))
     }
 

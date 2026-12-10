@@ -177,7 +177,7 @@ LOCALIZED_BEFORE = re.compile(
     r'\bPicker\(|\bMenu\(|\bLink\(|\bTextField\(|\bSecureField\(|\.accessibilityLabel\(|\.accessibilityHint\(|'
     r'\.accessibilityValue\(|\.help\(|\bLabeledContent\(|\bContentUnavailableView\(|\bProgressView\(|\bStepper\(|'
     r'\.accessibilityAction\(\s*named:|\.badge\(|\bShareLink\(|\bControlGroup\(|\bGroupBox\(|\bDisclosureGroup\(|'
-    r'\.searchable\([^()]*prompt:|\.navigationSubtitle\(|\.accessibilityInputLabels\(\[|\bdefaultValue:)\s*$')
+    r'\.searchable\([^()]*prompt:|\.navigationSubtitle\(|\.accessibilityInputLabels\(\[)\s*$')
 # A localized call whose literal comes after other words: `Text(flag ? "A" : "B")`, `String(localized: x ? "A" : "B")`.
 LOCALIZED_TERNARY = re.compile(r'(?:\bText\(|String\(\s*localized:|Button\(|Label\()[^()"]*(?<!\?)\?\s*(?:"[^"]*"\s*:\s*)?$')
 # App Intents text: a LocalizedStringResource the framework takes, its interpolations ${name} tokens.
@@ -189,7 +189,7 @@ SHORTCUT_PHRASES = re.compile(r'\bphrases:\s*\[[^\]]*$')
 VERBATIM_BEFORE = re.compile(r'(?:Text\(\s*verbatim:|verbatim:)\s*$')
 # Code, not words for a person: the literal is a key, name, id, format, query or log.
 NOT_SHOWN_BEFORE = re.compile(
-    r'(?:\bcomment:|accessibilityIdentifier|\bidentifier:|\bid:|forKey:|forKeyPath:|systemName:|systemImage:|\bnamed:|'
+    r'(?:\bcomment:|\bdefaultValue:|accessibilityIdentifier|\bidentifier:|\bid:|forKey:|forKeyPath:|systemName:|systemImage:|\bnamed:|'
     r'UserDefaults|URL\(string:|URLComponents\(string:|evaluateJavaScript\(|callAsyncJavaScript\(|NSPredicate\(format:|'
     r'Notification\.Name\(|forResource:|ofType:|withExtension:|subsystem:|category:|\bLogger\(|\blogger\.|\blog\.|'
     r'os_log\(|signpost|Signpost|print\(|debugPrint\(|NSLog\(|fatalError\(|precondition\(|preconditionFailure\(|'
@@ -616,7 +616,8 @@ def cmd_sync(args):
         entry = {}
         en = v.get("localizations", {}).get("en")
         if en:
-            en = json.loads(fill_args(json.dumps(en), key))
+            # The source language is final as the code writes it: "translated", so it always compiles.
+            en = json.loads(fill_args(json.dumps(en), key).replace('"state": "new"', '"state": "translated"'))
             entry["localizations"] = {"en": en}
         if v.get("comment"):
             entry["comment"] = v["comment"]

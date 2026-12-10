@@ -112,7 +112,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "%1$@ added %2$@."
           }
         },
@@ -128,7 +128,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "%1$@ added you and %2$@."
           }
         },
@@ -234,7 +234,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "%1$@ and %2$@ are typing…"
           }
         },
@@ -450,7 +450,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "%1$@ invited you to %2$@"
           }
         },
@@ -536,7 +536,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "%1$@ named the group “%2$@”."
           }
         },
@@ -582,7 +582,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "%1$@ removed %2$@."
           }
         },
@@ -618,7 +618,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "%1$@ removed you and %2$@."
           }
         },
@@ -695,7 +695,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "%1$@ to %2$@"
           }
         },
@@ -781,7 +781,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "%1$@ · %2$@"
           }
         }
@@ -804,7 +804,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "%1$@%2$@"
           }
         }
@@ -814,7 +814,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "%1$@%2$@%3$@"
           }
         }
@@ -854,7 +854,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "%1$@, %2$@ percent"
           }
         },
@@ -1654,7 +1654,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "%1$lld of %2$lld"
           }
         },
@@ -2793,16 +2793,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Permitir ventanas emergentes"
-          }
-        }
-      }
-    },
-    "Allowed" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Permitidas"
           }
         }
       }
@@ -5140,7 +5130,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Fill %1$@ ending in %2$lld"
           }
         },
@@ -5156,7 +5146,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Fill %1$@ ending in %2$lld, on %3$@"
           }
         },
@@ -5182,7 +5172,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Fill Card ending in %1$lld, on %2$@"
           }
         },
@@ -5218,7 +5208,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Fill address, %1$@, %2$@"
           }
         },
@@ -7093,16 +7083,6 @@
         }
       }
     },
-    "New message" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nuevo mensaje"
-          }
-        }
-      }
-    },
     "New private tab, closed tabs and archived tabs are a long press on Tabs away." : {
       "localizations" : {
         "es" : {
@@ -7449,7 +7429,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Not delivered to %1$@ and %2$@"
           }
         },
@@ -7465,7 +7445,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Not delivered to %1$@ and %2$@ others"
           }
         },
@@ -8623,7 +8603,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Plain gets these %1$@ messages and %2$@ messages near them, so it can see what happened. Tap a nearby message to report it too."
           }
         },
@@ -9139,7 +9119,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Reacted %1$@ to “%2$@”"
           }
         },
@@ -9152,6 +9132,7 @@
       }
     },
     "Read" : {
+      "comment" : "A sent message's state under its bubble: the person read it",
       "localizations" : {
         "es" : {
           "stringUnit" : {
@@ -11017,7 +10998,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Site Comments, %1$@, @%2$@, %3$@"
           }
         },
@@ -11173,7 +11154,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Split, %1$@ and %2$@"
           }
         },
@@ -11351,7 +11332,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Step %1$@ of %2$lld"
           }
         },
@@ -11597,7 +11578,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Tab %1$@ of %2$lld"
           }
         },
@@ -11683,7 +11664,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Tabs in %1$@ show up here, with %2$@'s own logins and history."
           }
         },
@@ -13330,7 +13311,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Version %1$@ (%2$@)"
           }
         },
@@ -14180,7 +14161,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Message"
           }
         },
@@ -14197,7 +14178,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Requested"
           }
         },
@@ -14285,7 +14266,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Private"
           }
         },
@@ -14352,7 +14333,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Private"
           }
         },
@@ -14369,7 +14350,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Allowed"
           }
         },
@@ -14386,7 +14367,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Blocked"
           }
         },
@@ -14414,7 +14395,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Read"
           }
         },
@@ -14431,7 +14412,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Unread"
           }
         },
@@ -14448,7 +14429,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Read"
           }
         },
@@ -14465,7 +14446,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Allowed"
           }
         },
@@ -14482,7 +14463,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Read"
           }
         },

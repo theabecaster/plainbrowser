@@ -672,8 +672,12 @@ final class ChatMessageCell: UICollectionViewCell {
         var waiting: [UIView] = [reactions]
         for (bubble, label) in editBubbles { waiting += [bubble, label] }
         holdContent(waiting)
+        // The outline as drawn now: the cover at a reveal's first move; mid-way through it, when
+        // the row moves again, wherever the opening has reached (the cover's frame is already
+        // the end of it then), as that move restarts from what is on screen.
+        let opening = liftClipped ? (revealMask.layer.presentation()?.frame ?? revealMask.frame) : coverView.frame
         clipLift(to: coverView.frame, radius: coverView.layer.cornerRadius)
-        if captionView != nil, let target = layout?.contentFrame { holdCaptionWords(opening: coverView.frame, to: placed(target)) }
+        if captionView != nil, let target = layout?.contentFrame { holdCaptionWords(opening: opening, to: placed(target)) }
         // It comes in where it stands once the outline has reached it (the spring's perceptual
         // duration), not at the end of the spring's long settling tail. A Hide meanwhile stops
         // this fade (`holdContent`).
@@ -701,6 +705,9 @@ final class ChatMessageCell: UICollectionViewCell {
         // Two points of room: the outline's rounded corners.
         let words = textLabel.frame.insetBy(dx: -2, dy: -2)
         let needed = Self.shareToHold(words, opening: from, to: to)
+        // A second move of the same reveal: words the drawn outline already holds keep the fade
+        // they are in.
+        if needed <= 0, textLabel.layer.animation(forKey: "opacity") != nil { return }
         let alpha = textLabel.alpha
         textLabel.layer.removeAnimation(forKey: "opacity")
         textLabel.alpha = 0
@@ -806,6 +813,15 @@ final class ChatMessageCell: UICollectionViewCell {
     }
 
     #if DEBUG
+    /// A photo's caption as drawn now: its words, their opacity, and the opening outline it shows
+    /// through (nil once the outline is gone), all in `liftView`'s space (`HiddenRevealCaptionTests`).
+    func debugCaptionClip() -> (words: CGRect, opacity: Float, outline: CGRect?)? {
+        guard captionView != nil, !textLabel.isHidden else { return nil }
+        let words = textLabel.layer.presentation() ?? textLabel.layer
+        let outline = liftClipped ? (revealMask.layer.presentation() ?? revealMask.layer).frame : nil
+        return (words.frame, words.opacity, outline)
+    }
+
     /// The cover and the message's parts as drawn now, in the row (`HiddenTrace`).
     func debugCoverParts() -> (cover: CGRect?, coverAlpha: CGFloat?, glyphAlpha: CGFloat?, contentAlpha: CGFloat?, footerY: CGFloat?) {
         func shown(_ view: UIView) -> CALayer { view.layer.presentation() ?? view.layer }

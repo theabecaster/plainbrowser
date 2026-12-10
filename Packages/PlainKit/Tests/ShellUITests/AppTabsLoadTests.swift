@@ -210,16 +210,21 @@ import WebKit
         })
         keeper.load()
         await gate.waitForArrival()
-        let ended = Flag()
-        let save = Task {
-            await keeper.saveNow()
-            ended.isSet = true
+        // Leaving three times while the read never ends: each save stops when its time runs out,
+        // and none is left waiting.
+        for _ in 0..<3 {
+            let ended = Flag()
+            let save = Task {
+                await keeper.saveNow()
+                ended.isSet = true
+            }
+            for _ in 0..<10_000 where !keeper.isSaveWaitingForRead { await Task.yield() }
+            #expect(keeper.isSaveWaitingForRead)
+            save.cancel()
+            for _ in 0..<10_000 where !ended.isSet { await Task.yield() }
+            #expect(ended.isSet)
+            #expect(!keeper.isSaveWaitingForRead)
         }
-        for _ in 0..<10_000 where !keeper.isSaveWaitingForRead { await Task.yield() }
-        save.cancel()
-        for _ in 0..<10_000 where !ended.isSet { await Task.yield() }
-        #expect(ended.isSet)
-        #expect(!keeper.isSaveWaitingForRead)
         await gate.open()
         await keeper.reading?.value
     }

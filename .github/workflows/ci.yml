@@ -225,6 +225,8 @@ jobs:
             build/test/swift*.xml
             build/test/swift-rerun
           retention-days: 3
+          # Nothing to upload fails the job, so scripts/ci.sh keeps its run.
+          if-no-files-found: error
 
   server:
     needs: plan
@@ -331,6 +333,8 @@ jobs:
             build/pkg-build.log
             build/warm-*.log
           retention-days: 3
+          # Nothing to upload fails the job, so scripts/ci.sh keeps its run.
+          if-no-files-found: error
 
       - name: Save the compilation cache
         timeout-minutes: 5
@@ -512,6 +516,8 @@ jobs:
             build/build.log
             build/enumerate.log
           retention-days: 3
+          # Nothing to upload fails the job, so scripts/ci.sh keeps its run.
+          if-no-files-found: error
 
   matrix:
     needs: plan
@@ -558,3 +564,5 @@ jobs:
             !build/matrix-out/**/*.xcresult
           include-hidden-files: true
           retention-days: 3
+          # Nothing to upload fails the job, so scripts/ci.sh keeps its run.
+          if-no-files-found: error

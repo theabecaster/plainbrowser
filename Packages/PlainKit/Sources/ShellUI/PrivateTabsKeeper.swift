@@ -47,6 +47,7 @@ final class PrivateTabsKeeper {
         guard readState == .unread else { return }
         readState = .reading
         reading = Task { [weak self, database] in
+            defer { self?.readEnded() }
             guard let store = await database()?.privateTabs else { return }
             let result = await store.read()
             self?.didRead(result)
@@ -112,8 +113,16 @@ final class PrivateTabsKeeper {
         }
     }
 
+    /// The saves waiting for the read `load` started (`saveNow`), resumed when it ends.
+    private var readWaiters: [WaitOnce] = []
     /// A save is waiting for the file's first read (`saveNow`; AppTabsLoadTests).
-    private(set) var isSaveWaitingForRead = false
+    var isSaveWaitingForRead: Bool { !readWaiters.isEmpty }
+
+    private func readEnded() {
+        let waiting = readWaiters
+        readWaiters = []
+        for waiter in waiting { waiter.resume() }
+    }
 
     /// Writes now (the app is going to the background, or the delay passed). While the file's
     /// first read is still going (the app left during launch), waits for it, then writes, so a
@@ -121,19 +130,15 @@ final class PrivateTabsKeeper {
     /// task is cancelled (its background time ran out) stops waiting; the read then schedules
     /// the write itself.
     func saveNow() async {
-        if readState == .reading, let reading {
+        if readState == .reading {
             let waiter = WaitOnce()
-            Task {
-                await reading.value
-                waiter.resume()
-            }
-            isSaveWaitingForRead = true
+            readWaiters.append(waiter)
             await withTaskCancellationHandler {
                 await withCheckedContinuation { waiter.set($0) }
             } onCancel: {
                 waiter.resume()
             }
-            isSaveWaitingForRead = false
+            readWaiters.removeAll { $0 === waiter }
         }
         guard readState == .read, !Task.isCancelled else { return }
         pendingSave?.cancel()

@@ -269,17 +269,16 @@ public final class NoticesCenter {
             availability = .available
             let fresh = page.notices.compactMap { merged($0, at: started) }
             let freshIDs = Set(fresh.map(\.id))
-            // An entry past the first page with its appeal field open (being written, or after a
-            // failure) stays on screen under it: a push while the person writes never takes the
-            // field away. The server is asked about that entry alone, below; until it answers,
-            // the entry is not trusted (`heldPast`). One being sent is its send's to settle.
-            open = notices.filter { entry in
-                guard !freshIDs.contains(entry.id), let state = appeals[entry.id] else { return false }
-                return state != .sending
-            }.map(\.id)
-            notices = fresh + notices.filter { open.contains($0.id) }
-            heldPast = Set(open)
-            outOfPlace = Set(open)
+            // An entry past the first page with its appeal field open (being written, being
+            // sent, or after a failure) stays on screen under it: a push while the person writes
+            // or sends never takes the field away. Until the server answers for it, the entry is
+            // not trusted (`heldPast`). The server is asked about it alone, below, unless it is
+            // being sent: its send's answer settles it.
+            let held = notices.filter { !freshIDs.contains($0.id) && appeals[$0.id] != nil }.map(\.id)
+            open = held.filter { appeals[$0] != .sending }
+            notices = fresh + notices.filter { held.contains($0.id) }
+            heldPast = Set(held)
+            outOfPlace = Set(held)
             next = page.next
             unseenTotal = page.unseen
             // Placeholders on screen that a failed acknowledgment left: asked again, and the
@@ -1058,6 +1057,8 @@ public final class NoticesCenter {
             notices.insert(notice, at: 0)
         }
         written[notice.id] = max(started, written[notice.id] ?? 0)
+        // The server's word on the entry, as new as the row or newer: it is trusted again.
+        heldPast.remove(notice.id)
     }
 
     private func remove(_ id: String, at started: Int) {
@@ -1072,6 +1073,8 @@ public final class NoticesCenter {
         justSent.remove(id)
         removedAt[id] = started
         written[id] = nil
+        heldPast.remove(id)
+        outOfPlace.remove(id)
     }
 
     private func handle(_ error: NoticesError, line shows: Bool) {

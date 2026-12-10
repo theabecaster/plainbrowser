@@ -660,6 +660,38 @@ import Testing
         #expect(center.drafts[far] == "It was my own shop, not spam.")
     }
 
+    /// A read again while an appeal past the first page is on its way: the row stays under the
+    /// first page with its field, so a send that fails leaves the words and Try Again in place;
+    /// the row is not trusted for a toast until the server's word on it.
+    @Test func aReadAgainWhileAnAppealIsSentKeepsItsRow() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
+        let box = CenterBox()
+        let ordered = Ordered(server: server) { url in
+            guard box.armed, !box.hooked, url.path.hasSuffix("/appeal"), let center = box.center else { return }
+            box.hooked = true
+            await center.refresh(force: true)
+            box.log.append("read")
+            await server.fail("appeal", with: .server)
+        }
+        let center = NoticesCenter(client: NoticesClient(transport: ordered, now: { Self.now }), now: { Self.now })
+        box.center = center
+        await center.refresh(force: true)
+        await center.loadMore()
+        let far = center.notices[55].id
+        center.startAppeal(far)
+        center.drafts[far] = "It was my own shop, not spam."
+        box.armed = true
+        await center.sendAppeal(far)
+        #expect(box.log == ["read"])
+        #expect(center.notice(far) != nil)
+        #expect(center.appeals[far] == .failed(.couldNotSend))
+        #expect(center.drafts[far] == "It was my own shop, not spam.")
+        // Its page later puts it back in its place.
+        await center.loadMore()
+        #expect(center.notices.firstIndex { $0.id == far } == 55)
+    }
+
     /// The same, with the entry's appeal field open past the first page and the server failing
     /// to answer for it alone: the row stays, but what it says is not trusted for the toast.
     @Test func aHeldToastForAnOpenFieldsEntryTheServerCouldNotConfirmNeverShows() async throws {

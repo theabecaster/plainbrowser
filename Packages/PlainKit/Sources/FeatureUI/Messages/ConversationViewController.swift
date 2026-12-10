@@ -581,16 +581,17 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if let id = hiddenAnchor, hasShownFirstRows, newIDs == oldIDs,
            let index = old.indices.first(where: { old[$0].id.message == id && old[$0].id.part == .message }),
            let frame = layout.frame(at: index) {
-            let top = collectionView.contentOffset.y
-            if frame.maxY > top, frame.minY < top + collectionView.bounds.height {
-                // Where the eye sees it: mid-way through another row's move the drawn place is
-                // not the model's yet.
-                var offset = top - frame.minY
-                if let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)),
-                   let drawn = cell.layer.presentation(), let view = collectionView.layer.presentation() {
-                    offset = view.bounds.minY - drawn.frame.minY
-                }
-                pinned = (old[index].id, offset)
+            // Where the eye sees it: mid-way through another row's move the drawn place is not
+            // the model's yet.
+            var top = collectionView.contentOffset.y, rowTop = frame.minY, rowHeight = frame.height
+            if let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)),
+               let drawn = cell.layer.presentation(), let view = collectionView.layer.presentation() {
+                top = view.bounds.minY
+                rowTop = drawn.frame.minY
+                rowHeight = drawn.frame.height
+            }
+            if rowTop + rowHeight > top, rowTop < top + collectionView.bounds.height {
+                pinned = (old[index].id, top - rowTop)
             }
         }
         hiddenAnchor = nil
@@ -650,8 +651,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 ($0.keyChange?.isPending == true && $1.keyChange?.isPending == false) || ($0.footerWaits && !$1.footerWaits)
             } || animateNextLayout || seenMoved
             animateNextLayout = false
-            if settles, Motion.prefersCrossfade, !moves.isEmpty, moves.values.allSatisfy({ $0 }) {
-                // Reduce Motion: Hide covers in one frame, nothing fades.
+            if settles, Motion.prefersCrossfade, moves.values.contains(true) {
+                // Reduce Motion: Hide covers in one frame, nothing fades (with a show in the
+                // same change too: no crossfade ever draws a covered message).
                 collectionView.layoutIfNeeded()
                 if wasAtEnd, pinned == nil { scrollToEnd(animated: false) } else { restoreAnchor() }
                 reconfigureVisible()

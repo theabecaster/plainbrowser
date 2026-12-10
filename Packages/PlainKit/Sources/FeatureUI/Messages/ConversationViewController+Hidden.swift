@@ -247,11 +247,20 @@ extension ConversationViewController {
                 self.hiddenVisit.confirm()
                 granted()
             case .cancelled:
-                break
+                self.closeIfNothingShows()
             case .failed:
+                self.closeIfNothingShows()
                 Haptic.failed.play(in: self.view)
             }
         }
+    }
+
+    /// An ask that ended without a yes: what the model did meanwhile (the last shown message
+    /// went) closes the chat now, so the next show asks.
+    private func closeIfNothingShows() {
+        let raw = model.messages(in: conversationID)
+        hiddenVisit.closeIfNothingShows(raw, hidesMedia: hidesMedia)
+        updateHiddenHeader(raw)
     }
 
     #if DEBUG
@@ -329,8 +338,10 @@ extension ConversationViewController {
         let cover = UIView(frame: window.bounds)
         cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         Paper.apply(to: cover)
-        // The window's only element while it is up: VoiceOver reads nothing under it either.
-        cover.isAccessibilityElement = false
+        // The window's only element while it is up, a silent one: VoiceOver reads nothing under it.
+        cover.isAccessibilityElement = true
+        cover.accessibilityLabel = ""
+        cover.accessibilityTraits = .none
         cover.accessibilityViewIsModal = true
         window.addSubview(cover)
         switcherCover = cover

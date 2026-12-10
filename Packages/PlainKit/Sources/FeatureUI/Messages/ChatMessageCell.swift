@@ -325,6 +325,10 @@ final class ChatMessageCell: UICollectionViewCell {
 
         guard case .bubble(_, let bubble) = layout.row else {
             coverHeld = false
+            moveID = nil
+            endRevealClip()
+            heldChrome = []
+            chromeBefore = []
             for view in body.subviews where view !== lineLabel { view.isHidden = true }
             lineLabel.isHidden = false
             lineLabel.frame = layout.line
@@ -720,7 +724,8 @@ final class ChatMessageCell: UICollectionViewCell {
     private func holdChrome() {
         var views: [UIView] = [nameLabel, avatar, footerLabel, footerGlyph, footerSpinner, timeLabel, replyGlyph]
         if hasSeenView { views.append(seenView) }
-        chromeBefore = views.map { ($0, $0.center) }
+        // Only what is drawn now: a part that comes in with the new shape appears where it goes.
+        chromeBefore = views.filter { !$0.isHidden && !$0.bounds.isEmpty }.map { ($0, $0.center) }
     }
 
     /// The message's outline as it shows at rest: its bubble's corner, which its photos and its
@@ -772,6 +777,8 @@ final class ChatMessageCell: UICollectionViewCell {
         if hasMediaView { parts.append(mediaView) }
         for (bubble, label) in editBubbles { parts += [bubble, label] }
         if let only { parts = only }
+        // A fade-in still running (`endCoverTransition`) stops here, not after the cover is up.
+        for part in parts { part.layer.removeAnimation(forKey: "opacity") }
         // A part this configure set again (a failed send's dimming) keeps the new value.
         heldAlphas = parts.map { part in (part, part.alpha > 0 ? part.alpha : heldAlphas.first { $0.view === part }?.alpha ?? 1) }
         for part in parts { part.alpha = 0 }

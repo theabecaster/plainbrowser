@@ -69,10 +69,12 @@ func TestAReusedReportIDNeverReachesAnotherReportersEntry(t *testing.T) {
 	d := e.post(ana, "another comment")
 	e.want(e.call("POST", "/v1/comments/"+d.String()+"/report", cy.token, map[string]any{"report_id": r, "category": 4}), 409, "id_reused")
 	e.want(e.call("POST", "/v1/comments/"+d.String()+"/report", ben.token, map[string]any{"report_id": r, "category": 4}), 409, "id_reused")
-	// Were one sent anyway (an entry that outlived its report and an id
-	// taken before it), its close reaches its own reporter's entry only.
+	// Were one stored anyway (the database refuses it too since 0032: its
+	// trigger off here), its close reaches its own reporter's entry only.
+	e.exec(`ALTER TABLE comment_reports DISABLE TRIGGER comment_reports_id_unused`)
 	e.exec(`INSERT INTO comment_reports (id, comment_id, reporter, category, host, author, body_copy, created_at)
 		VALUES ($1, $2, $3, 4, $4, $5, 'x', $6)`, r, d, cy.id, host, ana.id, e.clock.Now())
+	e.exec(`ALTER TABLE comment_reports ENABLE TRIGGER comment_reports_id_unused`)
 	e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", itoa(e.crev(r)))
 	if e.count(`SELECT count(*) FROM mod_events WHERE kind = 'report' AND report_id = $1 AND account_id = $2`, r, cy.id) != 1 {
 		t.Fatal("cy's report has no entry: the close reached ben's")
@@ -1019,7 +1021,8 @@ func TestAPreviousBuildNeverTakesANamedID(t *testing.T) {
 	before := e.snapshot()
 	e.refused("names a comment by someone else", "appeals", "uphold", ev.ID, "--account", "@ana", "--rev", "1")
 	e.refused("names a comment by someone else", "appeals", "reverse", ev.ID, "--account", "@ana", "--rev", "1")
-	e.refused("names a comment by someone else", "comments", "restore", c.String(), "--account", "@ana", "--rev", "1")
+	// The comment's own commands already check its author against --account.
+	e.refused("the comment's author is not the account given", "comments", "restore", c.String(), "--account", "@ana", "--rev", "1")
 	if e.snapshot() != before {
 		t.Fatal("a refused command changed something")
 	}

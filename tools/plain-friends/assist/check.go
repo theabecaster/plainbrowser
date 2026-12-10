@@ -123,10 +123,34 @@ var (
 		`|\b(abe|abraham)\s+(here|speaking|writing)\b|(^|[.!?]\s*)(-|–|—)?\s*(abe|abraham)\s*[.!]?\s*$|\bsigned,?\s+(abe|abraham)\b` +
 		`|\b(i'?m|i am)\s+(a\s+)?(real\s+)?(person|human|the developer|the owner|plain'?s (developer|owner|maker|creator))\b` +
 		`|\bi\s+(made|built|created|wrote|own|develop|designed)\s+(plain|this app)\b` +
-		`|\b(soy|me llamo|aquí|aqui|habla|te escribe)\s+(abe|abraham)\b|\bsoy\s+(una\s+persona(\s+real)?|humano|humana|el\s+(desarrollador|creador|dueño))\b` +
-		`|\b(yo\s+)?(hice|creé|cree|construí)\s+plain\b`)
+		`|` + wordStart + `(soy|me llamo|aquí|aqui|habla|te escribe)\s+(abe|abraham)` + wordEnd +
+		`|` + wordStart + `soy\s+(una\s+persona(\s+real)?|humano|humana|el\s+(desarrollador|creador|dueño))` + wordEnd +
+		`|` + wordStart + `(yo\s+)?(hice|creé|cree|construí)\s+plain` + wordEnd)
 	// Promises of a fix or a date.
-	rePromise = regexp.MustCompile(`(?i)\b(will be fixed|we'?ll fix|i'?ll fix|abe will fix|gets? fixed|fixed in|fixed by|next (version|update|release|week|month)|coming soon|soon|tomorrow|by (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(with)?in (the next|a few) (few )?(days?|weeks?)|se arreglar[áa]|lo arreglar|pr[oó]xima (versi[oó]n|actualizaci[oó]n|semana)|pronto|mañana)\b`)
+	rePromise = regexp.MustCompile(`(?i)` + wordStart + `(will be fixed|we'?ll fix|i'?ll fix|abe will fix|gets? fixed|fixed in|fixed by|next (version|update|release|week|month)|coming soon|soon|tomorrow|by (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(with)?in (the next|a few) (few )?(days?|weeks?)|se arreglar[áa]|lo arreglar|pr[oó]xima (versi[oó]n|actualizaci[oó]n|semana)|pronto|mañana)` + wordEnd)
+	// Promises of an outcome: an appeal that succeeds, an account or ban
+	// restored or lifted, a refund, lost data recovered, a guarantee. Plain
+	// statements the articles make ("A person reads every appeal", "Deleted
+	// messages can't be recovered") do not match.
+	reOutcome = regexp.MustCompile(`(?i)` + wordStart + `(` +
+		`(your |the )?appeal (will|is going to|'ll) (succeed|be (approved|accepted|granted|successful)|work|go through)` +
+		`|(account|ban|access|profile|handle) (will|is going to) be (restored|reinstated|lifted|reopened|unbanned|reactivated|unlocked)` +
+		`|(i|we|abe)('ll| will| can) (restore|reinstate|reopen|unban|lift|reactivate|recover|get back|undo)` +
+		`|(i|we|abe)('ll| will) (give|send|issue|get) you (a |your )?refund|you('ll| will) (get|receive) (a |your |the )?refund|will be refunded|refund (is|has been|will be) (approved|issued|sent)` +
+		`|(messages?|data|chats?|photos?|history|files?|conversations?|account) (will|are going to|is going to) be (recovered|restored|brought back)` +
+		`|you('ll| will) get (them|it|everything|your [\p{L}]+) back` +
+		`|(i|we) (guarantee|promise)|guaranteed` +
+		`|you (won't|will not|aren't going to) (be|get) banned` +
+		`|ser[áa]n? (restaurad[oa]s?|reactivad[oa]s?|desbloquead[oa]s?|aprobad[oa]s?|recuperad[oa]s?|reembolsad[oa]s?)` +
+		`|te (garantizo|prometo|garantizamos|prometemos)|garantizad[oa]s?` +
+		`|recuperar[áa]s|se aprobar[áa]|te (devolveremos|reembolsaremos|devolver[áa]n)|no te (van a )?(banear[áa]n|bloquear[áa]n|banear|bloquear)` +
+		`)` + wordEnd)
+	// Internal words and key-like strings: never in a reply. The providers'
+	// names are not here: articles and the consent card may name them.
+	reInternal = regexp.MustCompile(`(?i)` + wordStart + `(sk-[A-Za-z0-9_-]{8,}|PLAIN_[A-Z_]+|railway|gpt-\d|claude-|gemini-|plain-server|api key|\.env|[A-Za-z0-9+/_-]{32,})`)
+	// Obfuscated dots in a link: "example[.]com", "example dot com".
+	reDotMarks = strings.NewReplacer("[.]", ".", "(.)", ".", "{.}", ".", "[dot]", ".", "(dot)", ".")
+	reDotWord  = regexp.MustCompile(`(?i)(^|[^\p{L}\p{N}])([\p{L}\p{N}][\p{L}\p{N}-]*) (dot|punto) (\p{L}{2,6})([^\p{L}\p{N}]|$)`)
 	// A control path: steps joined by ›, or by what a model may write instead.
 	rePath = regexp.MustCompile(`\s*(›|»|→|->|>)\s*`)
 	// Sentence ends, for splitting text into sentences.
@@ -153,7 +177,34 @@ func Normalize(text string) string {
 		return r
 	}, t)
 	t = quotes.Replace(t)
-	return strings.Join(strings.Fields(t), " ")
+	t = strings.Join(strings.Fields(t), " ")
+	return undotLinks(t)
+}
+
+// Word edges that work next to any letter: Go's \b is ASCII-only, so
+// "se arreglará." has no \b after the á.
+const (
+	wordStart = `(^|[^\p{L}\p{N}])`
+	wordEnd   = `([^\p{L}\p{N}]|$)`
+)
+
+// dotFirstWords are words before " dot " that make a phrase, not a host
+// ("the three dot menu").
+var dotFirstWords = setOf("the", "a", "an", "one", "two", "three", "this", "that", "each", "every", "red", "blue", "green",
+	"el", "la", "un", "una", "tres", "cada")
+
+// undotLinks turns an obfuscated link's dots into dots, so the link check
+// sees it: "[.]", "(.)", "{.}", "[dot]", and " dot " or " punto " between a
+// host-like word and 2 to 6 letters.
+func undotLinks(t string) string {
+	t = reDotMarks.Replace(t)
+	return reDotWord.ReplaceAllStringFunc(t, func(m string) string {
+		p := reDotWord.FindStringSubmatch(m)
+		if dotFirstWords[strings.ToLower(p[2])] {
+			return m
+		}
+		return p[1] + p[2] + "." + p[4] + p[5]
+	})
 }
 
 // TextProblem returns why a reply's text may not be sent, or "". The reason's
@@ -176,6 +227,9 @@ func TextProblem(text string, h *Help) string {
 	if rePhone.MatchString(t) {
 		return "holds a phone number"
 	}
+	if reInternal.MatchString(t) {
+		return "holds an internal word"
+	}
 	for _, m := range rePerson.FindAllStringIndex(t, -1) {
 		before := strings.ToLower(t[:m[0]])
 		if strings.HasSuffix(strings.TrimRight(before, " "), "no") {
@@ -185,6 +239,9 @@ func TextProblem(text string, h *Help) string {
 	}
 	if rePromise.MatchString(t) {
 		return "promises a fix or a date"
+	}
+	if reOutcome.MatchString(t) {
+		return "promises an outcome"
 	}
 	if name := UnknownControl(t, h); name != "" {
 		return "names a control not in the build: " + name

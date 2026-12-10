@@ -579,7 +579,9 @@ func TestCounts(t *testing.T) {
 	s.Handle(ctx, question(c, "acct", "where are my favorites"))
 	s.Handle(ctx, question(c, "acct", "thanks!"))
 	s.Handle(ctx, question(c, "nobody", "where are my favorites"))
-	f.reply = func(Request) (Reply, error) { return Reply{Kind: KindAnswer, Text: "Visit example.com", Usage: Usage{In: 10}}, nil }
+	f.reply = func(Request) (Reply, error) {
+		return Reply{Kind: KindAnswer, Text: "Visit example.com", Usage: Usage{In: 10}}, nil
+	}
 	s.Handle(ctx, question(c, "acct", "where are my favorites"))
 	st, err := s.Status(ctx)
 	if err != nil {
@@ -622,7 +624,9 @@ func TestOutcomeAI(t *testing.T) {
 	if out, _ := s.Handle(ctx, question(c, "acct", "thanks!")); !out.Send || out.AI {
 		t.Fatalf("local answer: %+v", out)
 	}
-	f.reply = func(Request) (Reply, error) { return Reply{Kind: KindOffTopic, Text: "Here is a poem.", Usage: Usage{In: 10}}, nil }
+	f.reply = func(Request) (Reply, error) {
+		return Reply{Kind: KindOffTopic, Text: "Here is a poem.", Usage: Usage{In: 10}}, nil
+	}
 	if out, _ := s.Handle(ctx, question(c, "acct", "write me a poem about tabs")); !out.Send || out.AI || out.Kind != KindOffTopic {
 		t.Fatalf("off-topic line: %+v", out)
 	}

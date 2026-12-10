@@ -194,15 +194,18 @@ public final class PassportHost {
     ///   goes back to the caller; `onSignedUp` and `onSignedIn` are not called.
     /// - Parameter route: a screen to open on the signed-in Passport (Add a Friend, Requests).
     @discardableResult
+    /// - Parameter over: the window's screen to show it over (a Plain Team card's Open: the window
+    ///   that was tapped); nil: the front window. Up in another window, it is not shown (nil).
     public func present(
-        link: PassportLink? = nil, route: PassportRoute? = nil, onClosed: (@MainActor () -> Void)? = nil
+        link: PassportLink? = nil, route: PassportRoute? = nil, over: UIViewController? = nil, onClosed: (@MainActor () -> Void)? = nil
     ) -> PassportCoordinator? {
-        if let coordinator, presented?.presentingViewController != nil {
+        if let coordinator, let presented, presented.presentingViewController != nil {
+            if let over, presented.view.window !== over.view.window { return nil }
             if let link { coordinator.receive(link) }
             if let route { coordinator.open(route) }
             return coordinator
         }
-        guard let service, let authorizer, var top = presenter?() else { return nil }
+        guard let service, let authorizer, var top = over ?? presenter?() else { return nil }
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         (authorizer as? PassportAuthorizer)?.anchor = top.view.window
         // No music: it plays only in the intros, and in a sign-up an intro leads to (owner,

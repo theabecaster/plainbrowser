@@ -29,9 +29,14 @@ extension ConversationViewController {
     }
 
     /// The shell's places, read when a card shows.
+    /// Each screen keeps its own (its cells hold it weakly), so a second window's chat never
+    /// takes it from this one.
     var teamCardPlaces: (any TeamCardPlaces)? {
         guard let opener = helpPlaces else { return nil }
-        return TeamPlacesBridge.shared(opener)
+        if let teamPlacesBridge, teamPlacesBridge.isFor(opener) { return teamPlacesBridge }
+        let bridge = TeamPlacesBridge(opener: opener)
+        teamPlacesBridge = bridge
+        return bridge
     }
 
     /// Redraws the visible cards when what they show changed since they were drawn: whether each
@@ -166,15 +171,12 @@ extension ConversationViewController {
 @MainActor
 final class TeamPlacesBridge: TeamCardPlaces {
     private weak var opener: (any HelpPlaceOpening)?
-    private static var current: TeamPlacesBridge?
 
-    static func shared(_ opener: any HelpPlaceOpening) -> TeamPlacesBridge {
-        if let current, current.opener === opener { return current }
-        let bridge = TeamPlacesBridge()
-        bridge.opener = opener
-        current = bridge
-        return bridge
+    init(opener: any HelpPlaceOpening) {
+        self.opener = opener
     }
+
+    func isFor(_ other: any HelpPlaceOpening) -> Bool { opener === other }
 
     func availability(of place: HelpPlace) -> HelpPlaceAvailability {
         guard let opener else { return .available }

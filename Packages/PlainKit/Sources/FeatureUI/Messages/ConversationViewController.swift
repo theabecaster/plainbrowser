@@ -187,6 +187,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// What Plain Team's cards on screen showed when last checked (`helpPlacesMayHaveChanged`).
     var teamShown: TeamCardsShown?
     var teamContextCheckPending = false
+    /// What this screen's Plain Team cards read their places from (`teamCardPlaces`).
+    var teamPlacesBridge: TeamPlacesBridge?
     /// Plain Team's help chat, when this is the chat with Plain Team (design §2). Asked again until
     /// found: at a cold launch the screen can open before the list knows its conversation.
     var team: TeamChat? {

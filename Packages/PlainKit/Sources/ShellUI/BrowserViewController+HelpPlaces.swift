@@ -315,13 +315,19 @@ extension BrowserViewController: HelpPlaceOpening {
         endPlaceIfNoMark(generation)
         let open = { [weak self] in
             guard let self, self.isPlaceOpen(generation) else { return }
-            guard let coordinator = host.present() else { return self.finishPlace(.missing, generation: generation) }
+            // Over this window, whichever window is in front by now.
+            guard let coordinator = host.present(over: self.navigationController ?? self) else {
+                return self.finishPlace(.missing, generation: generation)
+            }
             guard place != .passport else {
                 self.helpPlacesUI.passportWaiter = host.whenShown { [weak self] shown in
                     guard let self, self.isPlaceOpen(generation) else { return }
-                    guard shown, let top = self.topPresented else { return self.finishPlace(.missing, generation: generation) }
-                    PlaceMark.noteShown(in: top.view, place: place.id)
-                    UIAccessibility.post(notification: .screenChanged, argument: top.view)
+                    // The Passport's own sheet, up in this window and on top.
+                    guard shown, let sheet = host.shownSheet, sheet.view.window === self.view.window, self.topPresented === sheet else {
+                        return self.finishPlace(.missing, generation: generation)
+                    }
+                    PlaceMark.noteShown(in: sheet.view, place: place.id)
+                    UIAccessibility.post(notification: .screenChanged, argument: sheet.view)
                     self.finishPlace(.shown, generation: generation)
                 }
                 return
@@ -485,7 +491,8 @@ extension BrowserViewController: HelpPlaceOpening {
         switch place {
         case .tabsArchived:
             showArchive()
-            afterPlaceSettles(generation) { [weak self] in self?.noteShownOnTop(place, generation: generation) }
+            let destination = presentedViewController
+            afterPlaceSettles(generation) { [weak self] in self?.noteShown(place, on: destination, generation: generation) }
         case .tabsMenu:
             guard let tabs = Self.findView("tabs", in: view) as? UIButton, Self.isOnScreen(tabs) else {
                 Haptic.nothingThere.play(in: view)
@@ -536,7 +543,9 @@ extension BrowserViewController: HelpPlaceOpening {
         case .downloads: showDownloads()
         default: return
         }
-        afterPlaceSettles(generation) { [weak self] in self?.noteShownOnTop(place, generation: generation) }
+        // The sheet this Open put up (nothing was up: the sheets were cleared first).
+        let destination = presentedViewController
+        afterPlaceSettles(generation) { [weak self] in self?.noteShown(place, on: destination, generation: generation) }
     }
 
     // MARK: Pieces
@@ -627,11 +636,21 @@ extension BrowserViewController: HelpPlaceOpening {
         }
     }
 
-    /// The sheet on top opened with nothing to mark: VoiceOver goes to it.
-    private func noteShownOnTop(_ place: HelpPlace, generation: Int) {
-        guard let top = topPresented else { return finishPlace(.missing, generation: generation) }
-        PlaceMark.noteShown(in: top.view, place: place.id)
-        UIAccessibility.post(notification: .screenChanged, argument: top.view)
+    /// The sheet this Open put up, with nothing to mark: VoiceOver goes to it, once it is up
+    /// (looked at again a moment later while it still arrives), on top and staying. Gone, covered
+    /// or leaving: missing.
+    private func noteShown(_ place: HelpPlace, on destination: UIViewController?, generation: Int, again: Bool = true) {
+        guard isPlaceOpen(generation) else { return }
+        guard let destination, destination.presentingViewController != nil, !destination.isBeingDismissed,
+              topPresented === destination else { return finishPlace(.missing, generation: generation) }
+        if destination.isBeingPresented {
+            guard again else { return finishPlace(.missing, generation: generation) }
+            return afterPlaceSettles(generation) { [weak self, weak destination] in
+                self?.noteShown(place, on: destination, generation: generation, again: false)
+            }
+        }
+        PlaceMark.noteShown(in: destination.view, place: place.id)
+        UIAccessibility.post(notification: .screenChanged, argument: destination.view)
         finishPlace(.shown, generation: generation)
     }
 

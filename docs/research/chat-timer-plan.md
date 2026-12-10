@@ -208,7 +208,7 @@ In tier B the activity's start takes the message's place as the first alert.
 | A poke from the sender | **Possible, by hand** | **Nudge** fills the composer with mentions of who is Late or silent; the existing mention rules and caps (3 a minute per sender per chat; 10 an hour with the group-mentions lane) decide who is alerted. A person chose to be annoying, in words everyone in the chat sees |
 | Breaking through Silent mode like an alarm | **Not from a friend** | Time Sensitive does not pass the Ring/Silent switch. Only AlarmKit does, for alarms the person sets themselves (tier C) |
 | Haptics and motion | **Possible, small** | One pulse at zero; nothing ticks or loops for decoration (ui-motion) |
-| One tap for the recipient to make it stop | **Possible** | **Can't** (notification, bubble, activity) stops both the reminder and the card. Swiping the card away removes only the card (it stays gone, §13.4 row 11); the reminder the person asked for still rings, since iOS gives no reliable sign of a swipe while Plain sleeps. Mute silences the chat's notifications but keeps a reminder the person asked for (§14.8 R5) |
+| One tap for the recipient to make it stop | **Possible** | **Can't** (notification, bubble, activity) stops both the reminder and the card on this phone at once, at any time, even after zero or offline (§13.7); while the countdown runs it also answers Can't. Swiping the card away removes only the card (it stays gone, §13.4 row 11); the reminder the person asked for still rings, since iOS gives no reliable sign of a swipe while Plain sleeps. Mute silences the chat's notifications but keeps a reminder the person asked for (§14.8 R5) |
 
 ### 4.4 Rules for the edge cases
 
@@ -280,9 +280,10 @@ spamming member costs others at most those cards and ordinary message notificati
   copy, `seq` order, one reaction per person per message: storage D3). The `reaction` body gains
   optional `answer`: `in`, `late` or `out`, valid only with its fixed emoji (`in` 👍, `late` ⏳,
   `out` 👎) and only on a message that carries a valid countdown; anything else is a plain reaction.
-  A person's answer is their current reaction on that message: a newer plain reaction (❤️, from
-  an old build or after the countdown settled) or a removal (`remove: true`) means no answer, which
-  removes their reminder. Old builds show the emoji; an old build's plain 👍 is not an answer.
+  A person's answer is their current reaction on that message **while the countdown runs**: a
+  newer plain reaction (❤️, from an old build) or a removal (`remove: true`) accepted before the end
+  means no answer, which removes their reminder. After the end answers are frozen (§13.2): a later
+  reaction is an ordinary reaction and changes nothing. Old builds show the emoji; an old build's plain 👍 is not an answer.
 - **Unsend** stays as it is. A phone that holds a reminder removes it when the app processes the
   unsend; without the filtering entitlement the unsend reaches no NSE (wire §13), so a phone whose
   Plain does not run before zero still rings, with the unsent label. Accepted and stated here;
@@ -473,7 +474,7 @@ launch.
 
 | Build | Sees | Gets |
 |---|---|---|
-| Before countdowns | "I'm on" as text; answers as 👍 ⏳ 👎 reactions; "+5 min" and "Cancelled the countdown" as text, with a normal notification; a nudge as a mention | The ordinary notifications. No reminder, no Live Activity (no token registered, so tier B sends it nothing) |
+| Before countdowns | "I'm on" as text; answers as 👍 ⏳ 👎 reactions; "+5 min" and "Cancelled the countdown" as text, with a normal notification; a nudge as a mention | The ordinary notifications. No new reminder and no new Live Activity (no `countdown1` feature registered, so tier B sends it nothing). A phone downgraded from a build with countdowns may keep a reminder or card it already had (§5.3, S19) |
 | With countdowns | Everything | Everything |
 
 ### 5.5 Pushes and money
@@ -596,7 +597,7 @@ Lock Screen and Dynamic Island were read from screenshots and the accessibility 
 | P2b | What shows when the message arrives late | "Countdown" and the time, until Plain writes the label (`1-…`) | Fill switched off |
 | P2c | Redraw at the stale date | **REFUTED**: no redraw; 15 s after the end the card still read "live", timer 0:00 (`5-…`) | Screenshot past the end |
 | P3 | Channels | **Not tested**: the Broadcast capability is not on for Plain Dev's App ID, and the App Store Connect API cannot switch it on. Lead step | — |
-| C14 | ActivityKit orders the app's own `update` against a push by `timestamp` (older dropped), both arrival orders (§13.4's write stamps rest on it) | **Open (2026-12-10)**. Needs from the owner: (1) the dev environment's APNs key for sandbox pushes (the prototype read it from the dev Railway service, which this lane may not touch), and (2) a way to update a live pushed card: the Broadcast capability on Plain Dev's App ID (developer.apple.com, Identifiers, Plain Dev, Push Notifications, Broadcast; no cost; the App Store App ID needs it for tier B anyway; it also unblocks P3 and C12), or Allow tapped under a Plain Dev card on the test phone (a setting that cannot go back to undecided). Without them, the app-only half (equal stamp applied, older ignored, unchanged content redrawn at an equal stamp, a local card's fixed stamp, an end far ahead, and whether Plain's read shows a write ActivityKit ignored) is prepared (throwaway branch `chat-timer-c14`, local only, never pushed) and not yet run: this Mac's job slot stayed busy for over an hour. Documented by Apple for `update(_:alertConfiguration:timestamp:)` and `end(_:dismissalPolicy:timestamp:)`: "If this is older than a previous update or push payload, the system ignores this update". The tier B design depends on it | — |
+| C14 | ActivityKit orders the app's own `update` against a push by `timestamp` (older dropped), both arrival orders (§13.4's write stamps rest on it) | **App-only half passed (2026-12-10, test phone, Plain Dev, iOS 27; throwaway branch `chat-timer-c14`, local only).** A local card requested with `w` = wall + 60: an update at the **same** stamp is applied (new content and the new App Group label drawn); an update 30 s **older** is ignored: the card keeps its content and is **not** redrawn (the newer App Group label does not show), Plain's read of `content` still shows the applied content, and `contentUpdates` yields nothing, so an ignored write misleads neither the read nor the observation; an **unchanged** content re-sent at the same stamp redraws the card with the new label; 20 such redraws in 70 ms all apply, the last label drawn; an `end` with a stamp **30 s older** than the card's still ends it (so Plain's end does not rest on its stamp being above the card's). A card requested with no stamp margin: updates at the request's wall second (rounded down) and older are ignored, so the request's own stamp is the request moment, between t1 and t2 (§13.4 Stamps). **Channel half open:** the push-versus-app orders ((a) to (e) in §15) and (f) a push-to-start landing after the channel's stored end. It needs the Broadcast capability on Plain Dev's App ID, which the owner turns on (2026-12-10); the sandbox key is read from the dev service by name only (owner, 2026-12-10). Prepared as one command (`build/chat-timer-plan-proof/c14/c14all.zsh channel`, through the queue's `local` host): it creates one sandbox channel, runs both orders and deletes the channel and the key copy at exit | — |
 | P1e | Start alert sound, after a reboot | Not tested (a screenshot cannot hear; no reboot of the phone) | Device checklist |
 
 What changes in the design (each carried into §13 and §14):
@@ -770,11 +771,27 @@ one; both still send, in tap order). The overlay ends when that tap's own `clien
 fold, or its send fails, expires or would arrive after the end (dropped, never a late answer). While
 it lasts it wins over everything the fold holds, another device's answer of this account included;
 once it ends, the fold decides by `seq` alone, so another device's answer with a later `seq` wins
-then (T24). At the countdown's end each phone records, per account, its **effects answer**: this device's
-answer at that moment (the overlay included). After the end, `Asked` (§13.6) reads the effects
-answer, not the overlay, so a send dropped at the end changes no effect on this phone (an In keeps
-its reminder and card, a Can't keeps them off). An extension that makes the countdown run again
-clears the effects answer, and a cancel, replace or unsend ends everything anyway.
+then (T24).
+
+**This phone's effects follow facts, never a snapshot (G14).** Every answer tap on this phone is
+recorded in its **tap log** (account, countdown, answer, `client_id`, the tap's server-time moment
+when a sample exists, and its outcome: pending, landed, refused, or **dropped late**, the outbox's
+drop at the end), in the same transaction that queues its send; the outbox changes a tap's outcome
+in the transaction that drops or settles the send and never deletes a tap. Only a tap made while
+this phone showed the countdown running (G3) is logged as an answer. The **effective answer** of an
+account on this phone is computed at every pass from durable facts only:
+- **Running:** this device's answer (the overlay above).
+- **Ended** (`now ≥ end`): the later of (a) this phone's last logged tap that was not refused and
+  (b) the fold's answer, where the fold's answer wins only when it was accepted from another device
+  of this account with a server `at` later than the tap's server-time moment (a tap without a
+  moment wins, it is what the person did last on this phone). Without a tap, the fold's answer.
+So a send dropped at the end, or Plain suspended or killed through zero, changes no effect: the tap
+and its outcome are in the log before and after, and nothing is lost between them. A pre-end
+answer from another device that arrives late enters the fold and may change the result, which is
+right: it is a later answer of the same person. An extension that makes the countdown run again
+makes it "running" again; a cancel, replace or unsend ends everything anyway. **A local stop**
+(§13.7) overrides both: after a Can't tapped on this phone, at any time, this phone's effects for
+that account and countdown stay off until a newer In or Late is tapped here while it runs.
 
 ### 13.3 This phone's reminder (local; identifier `countdown.<accountTag>.<countdownKey>`)
 
@@ -850,8 +867,11 @@ and settle while Plain is open. Its steps, in this order:
    "Countdown"; the sender's "Ana, Leo in"). The new interval is `end` − server now, never less than 2 s. A due request is left exactly
    as it is; only step 2 touches it. A replace that fails is cleaned up as in step 3.
 
-**Sign-out** runs step 1 for the account, then removes every pending request of the account, each
-read back like any removal (consumed stays, G12); the next sign-in starts from that.
+**Sign-out** records a sign-out intent for the account (G13), runs step 1 for it, then removes every
+pending request **and every delivered row** under `countdown.<accountTag>.`, each read back like any
+removal (consumed stays, G12), ends every card of the account and deletes its App Group records,
+then closes the intent. An open sign-out intent is finished first at the next launch, before any
+pass; the next sign-in starts from that.
 
 | # | From | Event | To |
 |---|---|---|---|
@@ -887,16 +907,19 @@ content it writes, so the stamp and the content always travel together:
   strictly above its previous one, and never reuses a stamp for another content (§13.5). So two
   writes with the same stamp carry the same `e`, `z` and `w`, whoever sends them.
 - **Local card**: Plain is its only writer. Just before the request Plain reads the wall clock
-  (t1) and sets `w` = t1 in whole seconds, rounded up, + 60 s; just after the request returns it
-  reads it again (t2), and the continuous clock at both moments (c1, c2). The system stamps the
-  start at a moment between t1 and t2, so `w` is above it when t2 − t1 < 60 s and differs from
-  c2 − c1 by less than 1 s (no clock change during the request); then Plain records the card
-  **verified** (G12). Otherwise (a suspension
-  or a clock change during the request) and for a local card found live (by its `o`) whose intent was never closed as verified (Plain
-  stopped between the request and the record), Plain ends it (its own end, below; none) and
-  the pass may start a new one. A verified card keeps its `w` for life: every later write to it uses the same stamp, and Plain serializes its own writes
-  to a card (each awaited before the next), so the last call wins. No later write to a local card
-  reads a clock, so a clock set back or forward never makes one older.
+  and sets `w` = that time in whole seconds, rounded up, + 60 s. It requests the card with content
+  carrying `w` − 1 (data only: the view never reads `w`), then at once writes the same content with
+  `w` at timestamp `w` and reads the card back. **The read-back is the proof**, not a clock
+  comparison: a write ActivityKit ignores is not reflected in the card's `content` (C14,
+  2026-12-10), so a read showing `w` means the card's start stamp is at or below `w` and every later
+  write at `w` applies; Plain records the card **verified** (G12). A read still showing `w` − 1 (a
+  clock moved forward past `w` during the request, however briefly), a failed write, and a local
+  card found live (by its `o`) whose intent was never closed as verified (Plain stopped between the
+  request and the record) are ended by Plain (its own end, below; none), and the pass may start a
+  new one. A verified card keeps its `w` for life: every later write to it uses the same stamp, and
+  Plain serializes its own writes to a card (each awaited before the next), so the last call wins.
+  No later write to a local card reads a clock, so a clock set back or forward never makes one
+  older.
 
 **Writers (one per field).**
 - **Pushed card**: `e`, `z` and `w` only by the server (start, +5, zero, end; §13.5). **Plain
@@ -911,8 +934,11 @@ content it writes, so the stamp and the content always travel together:
 - **The App Group record** (words, answer, buttons, clock offset): only Plain.
 - **Plain's end of any card** uses timestamp `w` + 10 years, from the card's content: a server row's
   stamps never pass its start + 8 h and a minute (§13.5), and an unverified local card's start is
-  above its `w` only by a clock change during the request, so the end is above every write the card
-  can get, and it reads no clock. Plain records `ending` (G13) before the call; the card is Plain's
+  above its `w` only by a clock change during the request (a jump of years is not covered by the
+  bound, but by the device result below), so the end is above every write the card can normally
+  get, and it reads no clock. On the device an `end` stamped 30 s below the card's stamp still
+  ended it (C14, 2026-12-10), so the end does not rest on this bound; the bound is kept so the end
+  is also never "older" by the documented rule. Plain records `ending` (G13) before the call; the card is Plain's
   own end once it is no longer live; one still live at the next pass is ended again.
 
 **The redraw rule.** Plain starts observing a card's `contentUpdates` when it first sees the card
@@ -960,7 +986,7 @@ written; (7) re-time local cards (row 5) and redraw by the redraw rule (row 4).
 | 10 | live (push) | the server's end (cancel, replace, unsend, settle, the sender's ban or deletion) | the server | gone (row 11) |
 | 11 | live | a card Plain saw live in this boot session is no longer live and Plain did not end it: the server's end, a swipe, Live Activities off, Don't Allow, the system | — | **gone**: no card for this countdown and account in this boot session; a newer card for it (a late push-to-start) is ended by Plain (§13.6) |
 | 12 | gone | a reboot | — | a card seen in an earlier boot session is forgotten, not gone: a local card may start again while `CardStartable` (S8) |
-| 13 | live | zero, with no one to redraw it | — | 0:00, a closed ring and the buttons as last drawn (§9.1 P2c), until a write: a write with `z` = 1 draws no buttons; a tap before it answers nothing (§13.7: not running) and the pass that follows redraws |
+| 13 | live | zero, with no one to redraw it | — | 0:00, a closed ring and the buttons as last drawn (§9.1 P2c), until a write: a write with `z` = 1 draws no buttons; a tap before it answers nothing (§13.7: not running; a Can't still ends the card, the local stop) and the pass that follows redraws |
 | 14 | live (push) | a second pushed card for the same countdown (a start the server retried after APNs had taken it) | Plain | Plain keeps the one it saw first (ties: the smaller activity id) and ends the others (its own end, none, never gone) |
 
 A card Plain never saw live (a pushed card swiped before Plain ran) is not recorded: Plain may start
@@ -985,14 +1011,14 @@ equals the fold at every `seq`.
 | 6 | running | `ends_at` passes (the publisher's due time) | — | running; the publisher sends `z` = 1 |
 | 7 | running, past zero | settle passes (the publisher's due time) | — | **settled**; the publisher sends the end, `{"e", "z": 1, "w"}`, dismissal now |
 | 8 | running, before or past zero | the sender is banned | — | **cancelled**; the publisher woken (it sends the end) |
-| 9 | any | the sender's account is deleted | — | **teardown**, in the deletion's own transaction, which first takes the countdown's publish lock as a transaction lock (waiting for a run in progress to finish its send, bounded by that send's own HTTP timeout), so no send prepared before the deletion goes after it: the sender, conversation and targets are deleted at once (V6); the **teardown record** keeps only the key, `expires_at` (the start + 8 h), per environment the channel lease and what APNs accepted, the published content and whether anything was ever published, and the stored end. The publisher, woken in the same transaction, sends the end (the stored one, else a new one) unless nothing was ever published (then it sends nothing), and keeps the record and its leases until `expires_at` |
+| 9 | any | the sender's account is deleted | — | **teardown**, in the deletion's own transaction, which first takes the countdown's publish lock as a transaction lock (waiting at most for the one outside call in progress, since a run holds the lock for one call at a time, each with a 10 s timeout), so no send prepared before the deletion goes after it: the sender, conversation and targets are deleted at once (V6); the **teardown record** keeps only the key, `expires_at` (the start + 8 h), per environment the channel lease and what APNs accepted, the published content and whether anything was ever published, and the stored end. The publisher, woken in the same transaction, sends the end (the stored one, else a new one) unless nothing was ever published (then it sends nothing), and keeps the record and its leases until `expires_at` |
 | 10 | any | `expires_at` (the start + 8 h) | — | under the publish lock (as row 9), the row or teardown record is deleted and its channel leases released (the end's storage has expired); the pool deletes the channels |
 
 - **The flag** (`PLAIN_COUNTDOWNS`) gates only row 1's new row. Every other row, and row 1's
   replacement, run whatever the flag (S18). An old server ignores the members (S20).
 - **Quotas** (they skip the card, never the countdown; counted from the rows themselves, which live
   8 h, so no separate log): at most 4 started countdowns per sender per chat in the rolling hour
-  before `at`; at most 2 running per sender; no new channel above 8,000 live ones. **Admission is atomic across chats:** row 1 reads and counts these inside the bundle's transaction after taking, last and in this order, a transaction advisory lock on the sender and one on each candidate device in ascending id (locks nothing else takes), so two starts in different chats that share a sender or a device are counted one after the other and never both pass on the same free place. The channel limit is counted under one more such lock, per push environment, taken after those: it counts the pool's channels that are not yet deleted (free, leased, released, deleting, and a creation not yet resolved).
+  before `at`; at most 2 running per sender; no new channel above 8,000 live ones. **Admission is atomic across chats:** row 1 reads and counts these inside the bundle's transaction after taking, last and in this order, a transaction advisory lock on the sender and one on each candidate device in ascending id (locks nothing else takes), so two starts in different chats that share a sender or a device are counted one after the other and never both pass on the same free place. The channel limit is counted under one more such lock, per push environment, taken after those: it counts the pool's channels that are not yet deleted (free, leased, released, deleting, a creation in flight) plus every unpaid create debt.
 - **Qualifying devices**: every device the bundle itself was addressed to (never one it excluded or
   that joined later), whose account would get a push for a `normal` message now (accepted, not
   muted, not blocked either way, not banned), never a device of the sender's account, whose latest registration lists `features` `countdown1`, with an activity token in the device's push environment, and with fewer than 2 countdowns started
@@ -1010,9 +1036,12 @@ equals the fold at every `seq`.
   is an update or the end, and whether APNs accepted it). No change to a row takes a stamp; a change
   sets, in its own transaction, the publisher's job row (one per countdown, durable) due now and
   increments the row's generation, so no wake lives only in memory; the job is also due at
-  `ends_at` and at settle, and the publisher picks up every due job at start-up. A run holds the
-  countdown's publish lock (a session advisory lock on the key that nothing else takes, held across
-  the send, so a countdown's channel gets one publish at a time) and does, in order:
+  `ends_at` and at settle, and the publisher picks up every due job at start-up. A run takes the
+  countdown's publish lock (an advisory lock on the key that nothing else takes) for **one outside
+  call at a time**: it takes the lock, re-reads the row and the published content, makes one call
+  (one channel send or one start, with a 10 s timeout), records its result, and releases the lock
+  before the next call; so a countdown's channel gets one publish at a time, and a waiter (a
+  deletion, the expiry) waits for at most one call. Each run does, in order:
   1. In one transaction, lock the row and compute the **target** from the row as it is now:
      nothing once an end was accepted; the stored end itself while one is stored and not yet
      accepted (**an end, once stored, is final**: retried with its own content and stamp whatever
@@ -1031,9 +1060,27 @@ equals the fold at every `seq`.
      still reach APNs later and become the channel's stored message. So each one records a
      durable **repair** on its channel: the publisher re-sends the channel's current published
      content, with its own stamp, 1 min, 5 min and 30 min after the unknown send (the job stays due
-     for them, an accepted end included); a repair is done when sent.
+     for them, an accepted end included). A repair is done only when APNs accepts it; a repair
+     that fails is retried with backoff, and a repair whose own outcome is unknown records its own
+     repairs at 1, 5 and 30 min, all until the channel's `apns-expiration` (the start + 8 h), after
+     which nothing on the channel can be delivered.
   3. While the row is running, send a start, with the published content (step 1 takes its first
-     stamp), to each target device whose start APNs has not accepted, retried until `ends_at`; before each send, under the row lock, the target is checked again (still a member, not blocked either way, not muted, signed in with the same activity token, `features` still listed) and dropped for good when it fails.
+     stamp), to each target device whose start APNs has not accepted, retried until `ends_at`. A
+     target is a **device**, not a token. **The start's fence:** for each start, in one transaction
+     that locks the row (every change to the row, rows 2 to 10, and every membership, block, mute,
+     sign-out or token change of a target device takes the same row lock first, through the device's
+     targets), the server checks the row is still running, the target still qualifies (a member,
+     not blocked either way, not muted, signed in, `features` still listed, Live Activities token
+     present) and reads the device's **current** activity token, then records the start's intent
+     with that token and commits; the call follows, under the publish lock. So every change is
+     either before the fence (no start is sent) or after it (the change's own end is published after
+     the start, on the channel the start subscribes to). APNs may still deliver an offline phone's
+     start after the channel's end; whether a card started then receives the channel's stored end is
+     device check C14 (§9.1). Until C14 shows it, such a card keeps its start content until Plain
+     runs there (`CardKept` fails, so Plain ends it) or the system's limit, the best effort of P3. A target that no longer qualifies is dropped
+     for good; a rotated token is not a reason to drop: the next attempt uses the current token. A
+     start sent on an older token whose outcome is unknown may also land; a second card for the same
+     countdown is ended by Plain (§13.4 row 14).
   4. Under the row lock, compare the row's **generation** (a counter every change to the row
      increments, read in step 1) with the one now: if it moved, run again from step 1; else set the
      next due time: `ends_at` while `z` is 0, settle after it; none once an end was accepted and
@@ -1050,8 +1097,13 @@ equals the fold at every `seq`.
 
 - **Rollback and drain.** A server without this code is never deployed while countdown rows,
   teardown records or pool channels live: the rollback first turns the flag off, waits until every
-  row and record has passed `expires_at` (8 h) and the pool has deleted every channel, then
-  deploys. S20's old server is the one before this code was ever deployed, when no rows exist.
+  row and record has passed `expires_at` (8 h) and the pool has deleted every channel it knows,
+  then deploys. Create debt (a lost create Apple may still complete) can outlive the drain: such a
+  channel is harmless while no countdown code runs (no publish uses it, and nothing else creates
+  channels for the app, so it cannot exhaust Apple's limit), and it is adopted as free, then
+  reclaimed, at the first listing after this code is deployed again; the debt records stay in the
+  database across the rollback for that. S20's old server is the one before this code was ever
+  deployed, when no rows exist.
 - **The channel pool** (one owner of every channel's life, per app and push environment). Apple's
   channel API (Apple's "Sending channel management requests to APNs", read 2026-12-10): a create
   (`POST /1/apps/<bundleId>/channels`, body `message-storage-policy` and `push-type`
@@ -1063,14 +1115,18 @@ equals the fold at every `seq`.
   - **One creator.** Only the pool creates or deletes channels of its app and environment, one call
     at a time, under one advisory lock (no other server may own them; a second deployment on the
     same app and environment is refused at start-up by a marker row). Before a create it records
-    `creating` with the moment of the call; after, the id, **free**. A `creating` whose answer was
-    lost is closed at the next listing; an id Apple lists that the pool does not know can only come
-    from one of its own creates whose answer was lost (whenever it completed), so it is recorded
-    **free** at whichever listing first shows it, never guessed. The pool lists every 10 minutes.
-    No bound on when Apple completes a create is assumed: the pool's limit of 8,000 is 2,000 below
-    Apple's 10,000, which absorbs creates that complete unseen between listings. Free channels
-    beyond 20 spares, and every free channel older than a day, are deleted by the same pattern; a
-    drain deletes them all.
+    `creating` with the moment of the call; after, the id, **free**. A create whose answer was lost
+    (a timeout, a crash during the call) becomes **create debt**: absence from a listing never closes
+    it, since no bound on when Apple completes a create is assumed. An id Apple lists that the pool
+    does not know can only come from one of its own lost creates (whenever it completed), so it is
+    recorded **free** at whichever listing first shows it, never guessed, and pays off the oldest
+    debt. The pool lists every 10 minutes. **Capacity counts debt as channels:** the limit of 8,000
+    counts every channel not yet deleted plus every unpaid debt, so even if every debt completes the
+    channels stay at or below 8,000, 2,000 below Apple's 10,000. Debt is capped at 100 (a
+    `FixedChoices` value: a lost create is rare, so 100 means something is wrong): at the cap the
+    pool stops creating and alerts the operator, and new countdowns get no card (the quota path:
+    the message and its push as today, §13.5 quotas) until debt is paid; reserved and leased
+    channels keep working. Debt is never cleared by time.
   - **Reservations and leases.** Row 1's admission reserves one channel place per push
     environment among its targets in the pool's count, in its own transaction under the channel
     lock (so the limit counts reservations too); the publisher turns a reservation into a lease of
@@ -1079,9 +1135,12 @@ equals the fold at every `seq`.
     environment's targets get no start. A lease is released only at `expires_at` (row 10). A channel is never leased twice:
     a released channel's stored message belongs to another countdown, so it is deleted, never
     reused.
-  - **Deletion.** Under its lock the pool records **deleting**, calls Apple's delete, then
-    **deleted**; a reconcile re-deletes a `deleting` id Apple still lists and records deleted one
-    it no longer lists. Only released channels are deleted, so a delete never races a publish.
+  - **Deletion.** Under its lock, in one transaction, the pool moves a channel that is **released**
+    (row 10), or **free** and reclaimed (beyond 20 spares, or free for more than a day, or a drain),
+    to **deleting**; leasing takes only a free channel under the same lock, so a channel being
+    deleted can never be leased and a leased one is never deleted. Then it calls Apple's delete and
+    records **deleted**; a reconcile re-deletes a `deleting` id Apple still lists and records deleted
+    one it no longer lists. So a delete never races a publish.
     A leased channel Apple no longer lists is recorded lost; its cards end when Plain next runs on
     each phone after their settle (`CardKept`), or at the system's limit.
 
@@ -1089,7 +1148,11 @@ equals the fold at every `seq`.
 
 One account, one countdown, on this phone.
 
-- **`Asked`**: this account's answer (§13.2, with this device's overlay) is In or Late, or this
+Every predicate reads one answer, the account's **effective answer** (§13.2: the overlay while
+running, the log-and-fold answer after the end), and a **local stop** (§13.7) makes every predicate
+below that keeps an effect fail.
+
+- **`Asked`**: this account's effective answer is In or Late, and no local stop holds, or this
   account sent it (accepted by the server; for a card, also while its own send is pending: the
   provisional card).
 - **`Eligible`**: signed in as this account; a member of the chat; the sender not blocked by this
@@ -1103,7 +1166,8 @@ One account, one countdown, on this phone.
 - **`Wants`** (keeps a reminder): `Eligible` and `Asked` (the sender only once accepted).
 - **`Armable`** (a new reminder): `Wants`; notifications authorized; running; not consumed; at least
   5 s left; a budget place (§13.3 step 3).
-- **`CardKept`** (keeps a card, any origin): `Eligible`; the answer is not Can't; `Asked`, or the
+- **`CardKept`** (keeps a card, any origin): `Eligible`; the effective answer is not Can't and no
+  local stop holds; `Asked`, or the
   card is pushed and the chat is not muted; before settle; no earlier card of this countdown went
   **gone** in this boot session (§13.4 row 11); and, for a provisional card, its send still pending
   and before its provisional end.
@@ -1115,7 +1179,16 @@ One account, one countdown, on this phone.
 
 ### 13.7 Buttons (notification, card, bubble)
 
-In, Late and Can't act on the countdown **as it is now**. A button in the background first reads
+**Can't stops this phone first.** A Can't from a notification, a card or a bubble, whenever it is
+tapped (running, after zero, offline, without a sample), is first a job at the head of the serial
+queue (§13.3) that records a **local stop** for that account and countdown key, removes the
+reminder `countdown.<accountTag>.<key>` (pending and delivered, read back) and ends every card of
+that key (Plain's own end); the notification and the card carry the key, so this needs no queue
+read, no fold and no clock (G2: removals need no time). A local stop lasts until a newer In or Late
+is tapped on this phone while the countdown runs, and is kept as G12 keeps lifts. Only then does
+the tap go on as an answer, below.
+
+In, Late and Can't answer the countdown **as it is now**. A button in the background first reads
 the queue to its end, bounded by `replyWait` as Reply does (§5.2), so a late extension already
 accepted is in the fold. Then:
 
@@ -1124,8 +1197,9 @@ accepted is in the fold. Then:
   the overlay counts at once, §13.2) and a pass follows. A consumed reminder or a gone card never
   changes this: after a late extension a card still showing answers again (T9).
 - **It holds it and it is not running or not `Answerable`**: nothing is sent; a notification's row
-  goes; a card is left to the pass that follows (§13.4 row 7 ends it when `CardKept` fails;
-  otherwise it is redrawn without buttons).
+  goes; after a Can't the card is already ended (the local stop, above); after an In or Late it is
+  left to the pass that follows (§13.4 row 7 ends it when `CardKept` fails; otherwise it is redrawn
+  without buttons).
 - **It does not hold it yet.** A notification button (the extension read the message, but the
   read did not reach it in time, offline): the answer is queued as §5.2 says, counted once the row
   is read, and dropped by the outbox if the countdown ended before it left (T24); no reminder is
@@ -1135,7 +1209,7 @@ accepted is in the fold. Then:
 ## 14. Edge cases
 
 Owner, 2026-12-09: "this feature adds a lot of edge cases; I need to ensure it is implemented
-properly and correctly." Each row is decided by one of thirteen general rules where it can be, and names
+properly and correctly." Each row is decided by one of fourteen general rules where it can be, and names
 the test that proves it. **Tests:** `CB` = `MessagesCoreTests/CountdownBodyTests`, `CT` =
 `MessagesCoreTests/CountdownTimelineTests` (the fold), `CC` = `MessagesCoreTests/CountdownClockTests`,
 `CE` = `MessagesTests/CountdownEngineTests`, `CR` = `MessagesTests/CountdownReminderTests` (the three
@@ -1168,9 +1242,11 @@ passed (§9.1); a Neon round runs when its quota is back, before the countdown s
   reboot, before the first good response) Plain makes no new timing decision: it arms, replaces,
   starts and re-times nothing, and keeps what is pending and live (interval requests keep their
   intervals across a reboot); the bubble shows the time against the wall clock until a sample
-  arrives. Without a sample: an answer tap is queued and counts in the overlay, and whether it is
-  sent or dropped is decided when the outbox dispatches it, which happens only online, so after a
-  sample; a block or leave records its cut at the latest `at` of that sender's or chat's countdowns
+  arrives. Without a sample: an answer tap is logged (§13.2), queued and counts in the overlay; the
+  outbox **dispatches a countdown answer only after a sample from this boot session**, whatever the
+  network (being online is not enough: every response may be too slow to sample), and decides then
+  whether it is sent or dropped late; while no response qualifies, the answer stays queued and shows
+  as pending; a block or leave records its cut at the latest `at` of that sender's or chat's countdowns
   this phone holds, marked provisional and raised to the server now of the first sample (G11);
   settle and other time-based clean-ups wait for the sample; removals that need no time (Can't,
   Hide, block, leave, sign-out, unsend) act at once. A reminder is a time
@@ -1183,7 +1259,7 @@ passed (§9.1); a Neon round runs when its quota is back, before the countdown s
 - **G3 Act only while running.** A phone arms, starts or draws answer buttons only while server now
   < end; after that it shows the record. One exception it cannot avoid: a card nobody redrew since
   zero keeps the buttons it was last drawn with (the system does not redraw at the stale date, §9.1
-  P2c, §13.4 row 13); a tap on one answers nothing. A countdown this phone first holds after its end shows
+  P2c, §13.4 row 13); a tap on one answers nothing (a Can't still stops this phone's card and reminder, §13.7). A countdown this phone first holds after its end shows
   "Ended" and gets no local effects unless an extension makes it run again.
 - **G4 Only the sender changes it, only while it runs**, validated in `seq` order against the end
   the fold holds at that point (§13.1); anything else is text.
@@ -1221,13 +1297,16 @@ passed (§9.1); a Neon round runs when its quota is back, before the countdown s
   at that moment and the latest `at` of that sender's countdowns this phone holds (a sender cut). A
   countdown is **suppressed** when its `at` ≤ the later of its chat's cut and its sender's cut,
   whether held then or arriving later. A **lift** is an In or Late tapped on this phone on that
-  countdown after that cut; it counts while its send is pending and for good once its `client_id`
-  lands in the fold; a failed or dropped send, a later Can't, or a newer cut undoes it. On a
+  countdown after that cut. A lift is a property of its tap in the tap log (§13.2), so it follows
+  the same facts as the answer: it holds while that tap is the account's effective answer on this
+  phone (running: its send pending or landed; after the end: as §13.2 computes, a send dropped late
+  included), and a refused send, a later Can't (and its local stop), or a newer cut (one whose
+  moment is after the tap's) undoes it. So at the end the answer and its lift stand or fall together. On a
   suppressed running countdown this phone shows as selected only an answer tapped here after the
   cut (so a tap on In sends In even when the fold already holds In); after the end the frozen answer
   shows as it is (P5). The sender never answers their own countdown, so a sender who left has no
   lift: the effects stay off on the sender's devices (P16).
-- **G12 Local records are per account.** Reminder records (arming, armed, removing, consumed, `redacted`), the NSE's removal marks, lifts, cards seen and verified, kept by account and
+- **G12 Local records are per account.** Reminder records (arming, armed, removing, consumed, `redacted`), the NSE's removal marks, the tap log and its lifts, local stops, cards seen and verified, kept by account and
   countdown key; cuts by account and chat or sender. All but armed survive a sign-out (sign-out
   clears armed after its own step 1, §13.3); a countdown's until a
   day after its end, a cut until a day plus 4 h 30 min after it (the longest any countdown it covers
@@ -1244,6 +1323,13 @@ passed (§9.1); a Neon round runs when its quota is back, before the countdown s
   stored. A record is changed only by the serial queue (§13.3) on the phone and under the row lock
   on the server. Every rule below that says "add", "remove", "end", "start", "create", "delete" or
   "send" means this pattern.
+- **G14 This phone's effects are computed from durable facts, never captured at a moment.** No
+  decision depends on Plain running at a given instant (zero, settle, a send's drop): every input
+  (the fold, the tap log with each tap's outcome, cuts, local stops, the records of G12) is stored
+  before it is acted on, and every pass recomputes the effective answer (§13.2), its lift (G11) and
+  the predicates (§13.6) from them. One answer feeds every predicate. **The person's own stop acts
+  first:** a Can't tapped on this phone removes this phone's reminder and card at once, at any time,
+  before any queue read, sample or fold (§13.7); only a newer In or Late tapped here undoes it.
 
 ### 14.1 Time and order
 
@@ -1272,7 +1358,7 @@ passed (§9.1); a Neon round runs when its quota is back, before the countdown s
 | T21 | A reply quoting a countdown | The quote shows the words (G10), no ring | `CV.quoteHasNoLine` |
 | T22 | Copy, Share; Plain has no Forward | The words only (G10) | `CV.copyDropsLine` |
 | T23 | Edit, unsend or delete of a **change** message (+5, Cancelled) | No effect on the countdown: an accepted change is an event | `CT.changeBubbleRemovalKeepsEffect` |
-| T24 | An answer tapped offline or before the server accepts it | Counts on this phone at once (reminder, activity); the outbox sends it; if the countdown ended before it leaves, the outbox drops it (never a post-end answer); the latest pending tap here wins over everything until its own lands; then the fold decides by `seq`, so another device's answer with a later `seq` wins (§13.2) | `CE.pendingAnswerCountsLocally`, `CE.outboxDropsLateAnswer`, `CE.overlayThenSeq`, `CE.laterTapSupersedes`, `CR.droppedAtEndKeepsEffects`, `CR.effectsAnswerAtEnd` |
+| T24 | An answer tapped offline or before the server accepts it | Counts on this phone at once (reminder, activity); the outbox sends it; if the countdown ended before it leaves, the outbox drops it (never a post-end answer); the latest pending tap here wins over everything until its own lands; then the fold decides by `seq`, so another device's answer with a later `seq` wins (§13.2) | `CE.pendingAnswerCountsLocally`, `CE.outboxDropsLateAnswer`, `CE.overlayThenSeq`, `CE.laterTapSupersedes`, `CR.droppedAtEndKeepsEffects`, `CR.effectiveAnswerFromLog`, `CE.dispatchNeedsSample` |
 | T25 | The ⏱ compatibility line | The countdown member carries `line` (the UTF-16 length of the suffix the sender added, newline included); new builds strip the last `line` units only if they start with "\n⏱"; else the text shows whole (an old device's edit, a user's own ⏱ line). The composer reserves the suffix's length inside the text limit | `CB.lineStrippedOnlyWhenMarked`, `CB.textLimitReservesLine`, `CB.voidKeepsLine` |
 
 ### 14.2 People
@@ -1289,7 +1375,7 @@ passed (§9.1); a Neon round runs when its quota is back, before the countdown s
 | P8 | Muted chat | The countdown's notification is silent as any message's (a mention of you in a muted group still alerts). Mute never removes a reminder or card the person asked for (G5): they say Can't to stop it. A pushed card nobody asked for ends (§13.6 `CardKept`); the server starts none in a muted chat | `CR.muteKeepsAskedReminder`, `CR.muteEndsUnaskedPushedCard` |
 | P9 | "Hidden chat" (Face ID until you leave) | Plain has hidden messages and Hide Media: T19 | `CR.hiddenRedacts` |
 | P10 | The sender's account deleted or banned | Phones keep the messages and what people asked for (reminders). Tier B: the server cancels (ban) or deletes (deletion) its row and ends the channel at once; the card is gone (G8): no local card for it this boot | `GO.accountDeleteEndsChannels`, `GO.accountDeleteAnonymizesAtOnce`, `GO.teardownSendsStoredEnd`, `GO.banEndsCards`, `CR.serverEndIsGone` (C) |
-| P11 | Signed out | Every reminder, card and App Group record of the account removed (its local records stay, G12); every card ends at once, an unmatched pushed one too (§13.4 row 8); a pushed start that lands while no account is signed in is ended at the next run | `CR.signOutRemovesAll`, `CR.pushedWithoutAccountEnded` (C) |
+| P11 | Signed out | Every reminder, card and App Group record of the account removed (its local records stay, G12); every card ends at once, an unmatched pushed one too (§13.4 row 8); a pushed start that lands while no account is signed in is ended at the next run | `CR.signOutRemovesAll`, `CR.signOutRemovesDelivered`, `CR.signOutIntentResumed`, `CR.pushedWithoutAccountEnded` (C) |
 | P12 | Start Fresh, new device | History log records fold normally; snapshot copies are void (T15); the new device follows G3 and G5 | `CE.restoredHistoryFollowsRules` |
 | P13 | DM | One face, the friend's; the sender has none | `UI.dmCountdown` |
 | P14 | Group of 2 to 32 | Faces: up to 4, then "+N" (seen faces' pattern); the Answers menu lists all | `CV.answersRowCaps`, `UI.groupCountdown` |
@@ -1306,7 +1392,7 @@ passed (§9.1); a Neon round runs when its quota is back, before the countdown s
 | L4 | Extend spam | 3 at most (G7 a) | `CT.atMostThreeExtensions` |
 | L5 | Nudge spam | Nudge is offered on the sender's devices from zero until settle, only for a countdown that ended by time (never one cancelled, replaced, unsent or void), only while the sender is still a member, and while at least one current member other than the sender (not left, removed, blocked or deleted) answered Late or nothing; it only fills the composer, and the same predicate is read again when it is tapped (a stale menu fills nothing); the server's mention caps bound what is sent. No "once" promise | `CE.nudgeTargets`, `CE.nudgeOnlyAfterTimeEnd`, `CE.nudgeExcludesSender`, `UI.nudgeFillsComposer` |
 | L6 | Answer flip-flopping | The latest by `seq` wins; the sender's quiet row is replaced in place; the server's message rate limit bounds it | `CT.latestAnswerWins` |
-| L7 | Modified client: a countdown without the server part | Tier A for everyone | `CE.countdownFlowsThroughTheEngine` |
+| L7 | Modified client: a countdown without the server part | Tier A for everyone. Every countdown message from this build carries the server part, whatever the flag, so only a modified client omits it. When such a countdown replaces the sender's earlier tier B countdown, the server never sees the replacement and its older card keeps running on phones until Plain runs there (the fold says replaced, so `CardKept` fails and Plain ends it) or the row's settle; stated, and as L8, only the sender's own countdown is affected | `CE.countdownFlowsThroughTheEngine` |
 | L8 | Modified client: server end ≠ encrypted end (C) | The card shows the server's time, the bubble and the reminder the message's (G1); the fold still ends the card when it stops (cancel, replace, unsend, Can't) and at its own settle. Only the sender's own countdown can be affected: the server binds the key to the bundle's sender | `CR.pushedTimeNeverRewritten` (C) |
 | L9 | A pushed card whose key this phone cannot match (C) | Kept as "Countdown" until a queue read that started after Plain first saw it has reached the queue's head (the server commits the message before it sends the start, so that read holds it; a read that fails, times out or stops early does not count); then ended if nothing matches | `CR.unresolvedKeyKeptUntilCaughtUp`, `CR.unresolvedKeyKeptOnFailedRead`, `CR.unmatchedOnlyByRow8` (C) |
 | L10 | Old builds' reactions | Never `answer`: a 👍 from an old build is a plain reaction (clears nothing once frozen) | `CT.plainThumbIsNotAnAnswer` |
@@ -1338,15 +1424,18 @@ passed (§9.1); a Neon round runs when its quota is back, before the countdown s
 | S20 | New build, old server (C) | The old server ignores unknown members: the bundle goes as any message, nothing is retried, no card starts; phones fall back to tier A | `GO.unknownMembersIgnored` (C) |
 | S21 | Many pending reminders | At most 20 pending countdown reminders per phone (`messagesCountdownReminderBudget`), the soonest ends; iOS keeps 64 in all | `CR.reminderBudget` |
 | S22 | Live Activity buttons on a locked phone | `LiveActivityIntent`: the app answers in the background | `DEV C10` |
-| S23 | Push-to-start after a reboot, before Plain runs (C) | The card shows "Countdown" until Plain runs | `DEV C11` |
+| S23 | Push-to-start after a reboot, before Plain runs (C) | Before the first unlock the App Group record cannot be read (its file protection lasts until the first unlock), so the card shows "Countdown" and the time. After an unlock, before Plain runs, it shows the record Plain last wrote for that key if one is kept (written under G9 at its last write, rewritten at a Hide), else "Countdown" | `DEV C11` |
 | S24 | Plain redraws a pushed card while the server writes it (C) | Plain re-sends the card's own content at its own stamp; a server write it has not seen has a higher stamp and wins in either arrival order; Plain redraws again when the card's `w` changes under it or after a write it had not read (§13.4, the redraw rule). Rests on device check C14 | `CR.redrawAtCardStamp`, `CR.redrawFollowsNewServerStamp`, `CR.redrawConfirmedAfterUpdate`, `CR.observeBeforeFirstRead` (C), `DEV C14` |
 | S25 | Plain relaunched or killed with cards live | Nothing about redraws is kept or needed: the stamp is in the card; the first pass after a launch redraws every live card once | `CR.redrawAfterRelaunch` |
 | S26 | Many redraws (answers flipped, edits, Hide and unhide, clock samples) | No limit on redraws; a clock offset that moved 2 s or less alone redraws nothing; a redaction always draws (T19) | `CR.unlimitedRedraws`, `CR.offsetRedrawThreshold` |
-| S27 | A local card's writes | One stamp for the card's life (the wall clock + 60 s at its start), its record written before the start, its writes serialized; its end at the stamp + 10 years (§13.4) | `CR.localCardFixedStamp`, `CR.unverifiedLocalCardEnded`, `CR.clockChangeDuringRequestUnverified`, `CR.appGroupWrittenBeforeLocalStart`, `CR.endStampAboveEveryWrite` |
-| S28 | The server's publishes: retries, a crash before a send, an unsend after the end, a change during a send (C) | The publisher sends the row's current state; a stamp is taken once per new content and stored before the send, so a retry re-sends the same content and stamp; an unsend after an end changes no stamp and publishes nothing more; publishes on a channel are one at a time; nothing follows the end (§13.5) | `GO.stampTakenOncePerContent`, `GO.retryResendsSameStamp`, `GO.unsendAfterEndPublishesNothing`, `GO.publishesOneAtATime`, `GO.nothingAfterEnd`, `GO.endStoredIsFinal`, `GO.changeDuringRunNotLost`, `GO.jobSetInChangeTransaction`, `GO.poolAdoptsUnknownChannel`, `GO.poolSingleCreator`, `GO.channelPerEnvironment`, `GO.leaseNeverReused`, `GO.deleteOnlyReleased`, `GO.unknownIdAdoptedAtListing`, `GO.freeChannelsReclaimed`, `GO.repairsAfterUnknownSend`, `GO.deletionWaitsForSend`, `GO.targetRecheckedAtSend`, `GO.oldUnsendEndsCard`, `GO.featuresGateTargets` (C) |
+| S27 | A local card's writes | One stamp for the card's life (the wall clock + 60 s at its start), verified by a write at it read back right after the request (an ignored write is not in the read, C14), its record written before the start, its writes serialized; its end at the stamp + 10 years (§13.4) | `CR.localCardFixedStamp`, `CR.unverifiedLocalCardEnded`, `CR.readBackVerifiesStamp`, `CR.clockChangeDuringRequestUnverified`, `CR.appGroupWrittenBeforeLocalStart`, `CR.endStampAboveEveryWrite` |
+| S28 | The server's publishes: retries, a crash before a send, an unsend after the end, a change during a send (C) | The publisher sends the row's current state; a stamp is taken once per new content and stored before the send, so a retry re-sends the same content and stamp; an unsend after an end changes no stamp and publishes nothing more; publishes on a channel are one at a time; nothing follows the end (§13.5) | `GO.stampTakenOncePerContent`, `GO.retryResendsSameStamp`, `GO.unsendAfterEndPublishesNothing`, `GO.publishesOneAtATime`, `GO.nothingAfterEnd`, `GO.endStoredIsFinal`, `GO.changeDuringRunNotLost`, `GO.jobSetInChangeTransaction`, `GO.poolAdoptsUnknownChannel`, `GO.poolSingleCreator`, `GO.channelPerEnvironment`, `GO.leaseNeverReused`, `GO.deleteOnlyReleased`, `GO.unknownIdAdoptedAtListing`, `GO.freeChannelsReclaimed`, `GO.repairsAfterUnknownSend`, `GO.repairDoneOnlyWhenAccepted`, `GO.unknownRepairRepairs`, `GO.deletionWaitsForSend`, `GO.lockHeldPerCall`, `GO.targetRecheckedAtSend`, `GO.oldUnsendEndsCard`, `GO.featuresGateTargets` (C) |
 | S29 | Two starts at once in different chats sharing a sender or a device (C) | Admission is atomic: the second is counted after the first commits, so no quota is passed twice (§13.5) | `GO.concurrentStartsShareQuota`, `GO.channelCapAtomic`, `GO.reservationCounted` (C) |
 | S30 | Plain killed mid-pass; a Hide, Can't or sign-out during a pass; an NSE removal during a replace | One serial queue runs every countdown effect to its end; reminder records go arming, armed, removing and are reconciled with the system's lists at every pass; the NSE's removal mark makes Plain remove its own add (§13.3) | `CR.serialEffectsQueue`, `CR.pendingRemovedWhateverRecord`, `CN.verifiesAgainstAppGroupRecord`, `CN.accountMustMatch`, `CR.armingReconciled`, `CR.missingArmedIsConsumed`, `CR.failedAddReadBack`, `CR.adoptsUnrecordedPending`, `CR.nseMarkBeatsReplace`, `CR.nseMarkCheckedEveryPass`, `CR.slowAddRemoved`, `CN.markBeforeLock`, `CR.endingIntentNotGone` |
 | S31 | Two pushed cards for one countdown (C); a local card ended under a pushed one | Plain keeps the first pushed card seen and ends the others (§13.4 row 14); the shared App Group record stays while any card of the countdown is live | `CR.duplicatePushedCardsKeepOne`, `CR.originFromAttributes`, `CR.missingOriginIsPushed`, `CR.sharedRecordKept` (C) |
+| S32 | Plain suspended or killed through zero with an answer pending; the fold holds another answer; a lift pending at zero; Can't tapped after zero, offline or without a sample | The tap log keeps every tap and its outcome (dropped late included), so every pass computes the same effective answer and lift after the end (§13.2, G11, G14); a Can't stops this phone's reminder and card at once, before any queue read, and a local stop holds until a newer In or Late here (§13.7) | `CR.suspendedThroughZeroKeepsEffects`, `CR.effectiveAnswerOneForAll`, `CR.liftFollowsTap`, `CR.cantStopsLocallyFirst`, `CR.cantAfterZeroStops`, `CR.localStopUntilNewTap` |
+| S33 | A cancel, leave, block or mute during a start; the target's token rotates while the publisher waits (C) | Each start passes a fence under the row lock that every such change also takes, so a change is before it (no start) or after it (its end follows on the channel); a target is a device, so a rotated token is used on the next attempt, never a reason to drop it; a duplicate card from an older token is ended by Plain (§13.5 step 3, §13.4 row 14) | `GO.startFence`, `GO.cancelDuringStart`, `GO.memberChangeDuringStart`, `GO.rotatedTokenRetargeted` (C) |
+| S34 | A channel create whose answer is lost, many times; a rollback with lost creates outstanding (C) | Each lost create is debt counted as a channel until Apple lists an unknown id; at 100 debts the pool stops creating and alerts; free and released channels move to deleting under the pool lock, exclusive with leasing; debt survives a rollback and is adopted at the next deploy (§13.5) | `GO.createDebtCounted`, `GO.createDebtCap`, `GO.debtPaidByAdoption`, `GO.freeToDeletingExclusive`, `GO.debtSurvivesRollback` (C) |
 
 ### 14.5 Accessibility and motion
 
@@ -1372,7 +1461,7 @@ passed (§9.1); a Neon round runs when its quota is back, before the countdown s
 | V6 | Retention (C) | `countdowns` rows and their targets deleted 8 h after the start; with the sender's account, everything naming the account at once, the anonymous teardown record at the start + 8 h (§13.5 row 9); channels deleted by the pool once released; tokens with the device's push token | `GO.sweepDeletesExpired`, `GO.accountDeleteAnonymizesAtOnce`, `GO.releasedChannelsDeleted` (C) |
 | V7 | Lock Screen text | G9 | `CR.lockScreenRedaction` |
 
-Rows: 25 time, 16 people, 11 limits, 31 system, 7 accessibility, 7 privacy: **97**. Every row has an
+Rows: 25 time, 16 people, 11 limits, 34 system, 7 accessibility, 7 privacy: **100**. Every row has an
 automated test except the `DEV` rows (S3, S4, S5, S6, S11, S12, S22, S23: 8), the `—` rows (T20 not
 applicable, V3 a statement of Apple's view: 2) and A7 (a review item: 1); S7 is device-only too (§9.1 P1c, P4a, C9: 9 device rows in all); S13 and S24 have both.
 
@@ -1767,6 +1856,32 @@ moves back; the provisional cut and queued taps without a sample; the account-qu
 everywhere; the NSE's verification record carries the fire moment; a downgrade's leftovers stated
 and its gap marked "history incomplete"; swiping a card stops only the card.
 
+**Gate round 16** (`edge-r16a-codex.md` 5 blocking and 3 minor, `edge-r16b-codex.md` 10 blocking
+and 3 minor, overlapping). Root causes and the one rule each now follows:
+- **Effects were captured at a moment** (the effects answer "recorded at zero", a lift undone by
+  a dropped send, a Can't that waited on a queue read). G14: this phone's effects are computed at
+  every pass from durable facts (the fold and a tap log that keeps every tap and its outcome), one
+  effective answer feeds every predicate and the lift, and a Can't stops this phone's reminder and
+  card first, at any time, with a local stop until a newer In or Late. Sign-out removes delivered
+  rows too, as a resumable intent. Answers dispatch only after a sample, not merely online.
+- **Absence was read as completion** (a lost channel create closed at the next listing). A lost
+  create is debt, counted as a channel until Apple lists an unknown id, capped at 100 with creation
+  stopping at the cap; free and released channels move to deleting under the pool lock, exclusive
+  with leasing; debt survives a rollback and is adopted at the next deploy. A repair is done only
+  when APNs accepts it, and an unknown repair schedules its own.
+- **No linearization point for starts.** Each start passes a fence under the row lock that every
+  row change and every target change also take; a target is a device, so a rotated token is used,
+  never dropped; the publish lock is held for one outside call at a time, which bounds a deletion's
+  wait. A start delivered after the channel's end is device check C14 (f), with Plain's run as the
+  stated fallback.
+- **Stated cases**: a modified client's replacement without the server part (L7); answers frozen
+  after the end in §5.1; §5.4 qualified for a downgrade; the reboot placeholder depends on the
+  first unlock (S23); Can't's one tap works after zero.
+- **C14's app-only half ran** (§9.1): equal stamps apply, older ones are ignored and not drawn, an
+  ignored write is not in the read, an unchanged redraw draws the new record, and an older `end`
+  still ends a card. So a local card's start stamp is now proved by a write read back (no clock
+  comparison), which closes the "excursion during the request" item.
+
 ## 15. Device checklist (the lead runs it; test phone only, never the Duo)
 
 Start state for every row: Plain Dev from the lane's branch, signed in on the test phone and on a
@@ -1789,4 +1904,4 @@ Sensitive on for Plain Dev, Show Previews Always, the phone unlocked unless a ro
 | C11 | Tier B: restart the phone, do not unlock or open Plain; the other account sends a countdown | The card shows "Countdown" and the time; after unlocking and opening Plain, "I'm on" |
 | C12 | Tier B, channels (P3), with the Broadcast capability on: (a) +5 while locked, (b) zero, (c) Airplane Mode from before zero until 20 min after it, then off, (d) cancel | Pass: (a) the time moves, (b) "Now" shows, (c) the card ends after reconnecting, (d) the card ends. Observed: seconds for each |
 | C13 | Tap Don't Allow under a card (after C7, on a fresh install of Plain Dev) | Later countdowns show no card; Plain sends `activity_token: null` at its next run (server log has no token, the device row's column is empty) |
-| C14 | Tier B, with a way to update a live pushed card (the Broadcast capability, or the update token once Allow is answered): (a) a pushed card at stamp `w`; Plain writes a new record and redraws at `w`; (b) a +5 at `w` + 1 lands; Plain then redraws with the content it read before the +5, at `w`; (c) Plain redraws at `w` + 1; (d) Plain redraws at `w` + 1 and a zero update at `w` + 2 lands after it; (e) Plain ends the card at `w` + 2 + 10 years | (a) the new record shows; (b) the +5's time stays (the redraw is older, ignored); (c) the record shows with the +5's time; (d) "Now" shows; (e) the card ends. Also, with no push update: a pushed card redrawn at a stamp below its start's is ignored and at the same stamp applied; a local card's writes at its one stamp all apply, a write below it is ignored |
+| C14 | Tier B, with a way to update a live pushed card (the Broadcast capability, or the update token once Allow is answered): (a) a pushed card at stamp `w`; Plain writes a new record and redraws at `w`; (b) a +5 at `w` + 1 lands; Plain then redraws with the content it read before the +5, at `w`; (c) Plain redraws at `w` + 1; (d) Plain redraws at `w` + 1 and a zero update at `w` + 2 lands after it; (e) Plain ends the card at `w` + 2 + 10 years; (f) a push-to-start for the countdown lands after the channel's end was published | (a) the new record shows; (b) the +5's time stays (the redraw is older, ignored); (c) the record shows with the +5's time; (d) "Now" shows; (e) the card ends; (f) the card receives the stored end, or else the result is recorded and §13.5 step 3's stated fallback (Plain ends it when it runs) stands. The app-only half (local card: equal applied, older ignored and not drawn, unchanged redraw drawn, an older end still ends) passed 2026-12-10 |

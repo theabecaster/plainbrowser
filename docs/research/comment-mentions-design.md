@@ -352,8 +352,11 @@ comment id includes that person again.
 1. **At Post, the recipients freeze.** Before the post is sent, the model hands the engine the
    comment id (the post's retry key, reused by Try Again), the host, the kept page and the
    recipients the field showed (1.6). The engine **upserts** one row per recipient: an existing row
-   keeps its `client_id`; unless `queued` or `unsent` it takes this Post's `page` and
-   `last_attempt_at` and goes `waiting`; a new one gets a fresh UUIDv7 `client_id`, `waiting`. A
+   is the reservation, keyed by `(comment_id, recipient_account)`; unless `queued` or `unsent` it
+   takes this Post's `page` and `last_attempt_at` and goes `waiting`; a new one is `waiting` with
+   no `client_id` yet. The reservation is not the message: a card's `client_id` (a UUIDv7, which
+   the server refuses after 30 days and the NSE after 7) is minted only when the card first enters
+   the outbox (step 2), so a card that leaves days after Post is as fresh as any message. A
    recipient no longer in the field's set at a retry is `cancelled`. Try Again reuses the id only
    with the same draft (today's rule); an edited draft posts under a new id. The draft's words are
    never written down.
@@ -365,8 +368,14 @@ comment id includes that person again.
    `mentions: true` at its top level, so this happens only when the flag turns off between the read
    and Post.) A row that
    fails is `cancelled`; nobody is added or promoted. Each row that passes becomes
-   one outbox card with its row's `client_id` (`queued`). An outbox row already holding that
-   `client_id` is never added twice, and the recipient's replay record drops a repeat.
+   one outbox card (`queued`). The recheck (the reservation still `waiting`, still eligible, no
+   retraction of the comment, not cleared), the fresh `client_id`, the outbox row and `queued`
+   commit in **one** transaction, so a Clear History and Data or a confirmed Delete in between
+   sends nothing. From then on the row keeps that `client_id`: an outbox row already holding it is
+   never added twice, and the recipient's replay record drops a repeat. The card goes in without
+   touching the DM's saved draft. The reservations are written before the post is sent: if that
+   write fails, the post is not sent and fails with today's line (a name is never published
+   without its notification work).
 3. **A refusal** (any `4xx` the post's failure lines name) of a post whose id never had an unknown
    outcome: the rows go `idle`. After an unknown outcome, a refusal of the retry leaves them
    `waiting` and step 4 decides.
@@ -441,9 +450,10 @@ comment id includes that person again.
 
 ### 2.3 The 24-hour limit is a local throttle
 
-The count of mention cards to one friend in the last 24 hours is the union, **by `client_id`**, of
-this device's own rows (`waiting`, `queued`, `unsent`; other comments' only; never `idle` or
-`cancelled`) and the mention cards from this account it holds in that DM, so a card counts once.
+The count of mention cards to one friend in the last 24 hours is this device's `waiting` rows
+(other comments' only; each counts once, as it has no card yet) plus the union, **by
+`client_id`**, of its `queued` and `unsent` rows and the mention cards from this account it holds
+in that DM, so a card counts once. Never `idle` or `cancelled`.
 A comment's own rows are its reservations. The count is read off the main thread when the field
 takes focus, refreshed after each post and each change to the DM, and read once more, awaited, at
 Post before the rows freeze; a friend over the limit then becomes plain `@handle` (the field
@@ -686,7 +696,11 @@ Friend's device
 | 10 | Same friend twice | The strip leaves out a friend already in the field; a second token by any path becomes `@handle` | unit |
 | 10a | Fifth card to a friend today | Its own row does not count against it; the card goes | engine |
 | 10b | First friend blocked before the answer | Four cards; nobody promoted | engine |
-| 10c | Try Again after a refusal, same draft | Same rows and `client_id`s | engine |
+| 10c | Try Again after a refusal, same draft | Same rows (reservations); no `client_id` until a card is queued | engine |
+| 10d | A reservation reconciled 8 days after Post | The card gets a fresh `client_id` at enqueue; the server and the NSE accept it | engine |
+| 10e | Clear History and Data or a confirmed Delete between the answer and the enqueue | Nothing sent | engine |
+| 10f | The recipient's DM has a saved draft when the card goes in | The draft stays | engine |
+| 10g | The reservation write fails at Post | The post is not sent; today's failure line | engine, model |
 | 11 | Friend's handle renamed between pick and Post | Serialized with the current handle; if the server's differs, mention dropped, words stay, no card | unit, server, engine |
 | 12 | Post refused | Rows `idle`, no card | engine |
 | 13 | Post offline, Try Again succeeds | Cards once | engine |
@@ -898,6 +912,7 @@ finding. Each open finding, decided on what the user should see:
 
 **Owner question (a product choice, not built):** Q1 in section 8.
 
+| C1 | Codex, code (MessagesCore, Messages, ShellUI) | 10 blocking, 1 minor | Being fixed on `comment-mentions-fix`. Spec changes from it: the reservation is not the message (a card's `client_id` minted at enqueue, step 1); one transaction for recheck, id, outbox and `queued`; the draft kept; no post without its reservations (rows 10d to 10g) |
 | 11 | Codex (Neon still out of quota) | Clear | Then the build's three spec questions, settled: row 18a now says what 2.2 says (no card without stored mentions: D1's public mention and D2's card both rest on the stored mention); the card's sender member is `handle`, as the existing comment card and the code spell it; the Remove My Name mark lives with its card (row 51f) |
 | 10 | Codex (Neon still out of quota) | Codex 3 | Taken: `/mine` also requires the words (a Delete of a held comment keeps the row "removed" without them); "Robin.dev" is no link for `ParseLinks`, so it is kept and the test says so; a thread-level `"mentions": true` on `read` and `one`, so an empty thread can offer mentions |
 | 9 | Codex (Neon's quota ran out until about 2026-12-16; its run returned nothing) | Codex 5 (+2 minor) | Taken: the mention read checks the comment again in its own snapshot (a held comment could show a name unbanned in between); a Delete's later refusal after a lost answer is settled by `GET /v1/comments/{id}/mine`, never taken as "still there"; an answer without `mentions` sends no card and the field offers none; serialization spaces a token from `.` + handle character; the name-rule test gives each case its own writer; the alert prints account id and range. Rejected with proof: the "literal \u201c" finding (a Go escape; the test now checks the quotes) |

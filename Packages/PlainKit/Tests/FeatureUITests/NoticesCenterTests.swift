@@ -719,8 +719,38 @@ import Testing
         #expect(await claim.value?.id == "a", "the toast owed was lost")
     }
 
+    /// As above, and a second first page leaves the entry out again while the server is asked
+    /// about it: still not known, so not agreed; the toast stays owed and the next open tells it.
+    @Test func aToastWhoseEntryTwoPagesLeftOutStaysOwed() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(id: "a"), toast: true)
+        await center.becameActive()
+        await server.holdSeenAnswers(true)
+        let claim = Task { await center.claimToast() }
+        do {
+            #expect(try await Self.held(server, 1), "the claim's acknowledgment was answered, the answer held")
+            for i in 0..<50 { await server.add(Self.removed(id: "n\(i)")) }
+            await center.refresh(force: true)
+            await server.holdSeenAnswers(false)
+            await server.holdOneAnswers(true)
+            await server.releaseSeen()
+            #expect(try await Self.held(server, 1), "the entry's own read was answered, the answer held")
+            await center.refresh(force: true)
+        } catch {
+            await server.holdSeenAnswers(false)
+            await server.holdOneAnswers(false)
+            await server.releaseSeen()
+            throw error
+        }
+        await server.holdOneAnswers(false)
+        await server.releaseSeen()
+        #expect(await claim.value == nil, "not agreed: nothing told now")
+        await center.becameActive()
+        #expect(await center.claimToast()?.id == "a", "the toast owed was lost")
+    }
+
     /// A row the person reads past the first page stays in its place through a refresh (a push
-    /// while they read), asked about alone; one the server no longer has leaves.
+    /// while they read): the pages down to it are read again; one the server no longer has leaves.
     @Test func aRowBeingReadPastTheFirstPageStaysThroughARefresh() async throws {
         let (server, center) = Self.make()
         // Newest first by change: n0 to n49 on the first page, n50 on the second.

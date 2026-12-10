@@ -311,6 +311,7 @@ public final class NoticesCenter {
         let epoch = listEpoch
         answeredDuringRead = []
         var open: [String] = []
+        var reading: [String] = []
         do {
             let page = try await client.list()
             guard generation == self.generation, epoch == listEpoch else { return }
@@ -331,13 +332,14 @@ public final class NoticesCenter {
             let newer = notices.filter { !freshIDs.contains($0.id) && appeals[$0.id] == nil && answeredDuringRead.contains($0.id) }
                 .map(\.id)
             // An entry past the first page that the person is reading (in view) stays in its
-            // place while more pages follow, untrusted, and is asked about alone like an open
-            // field's: a push while they read far down the list never takes the row away.
-            let reading = page.next == nil ? [] : notices.filter {
+            // place while more pages follow, untrusted: a push while they read far down the list
+            // never takes the row away. The pages down to it are read again below (one read a
+            // page, not one a row), which puts it back in its place or shows it is gone.
+            reading = page.next == nil ? [] : notices.filter {
                 !freshIDs.contains($0.id) && appeals[$0.id] == nil && !newer.contains($0.id) && rowsShown[$0.id] != nil
             }.map(\.id)
             let kept = held + reading
-            open = kept.filter { appeals[$0] != .sending }
+            open = held.filter { appeals[$0] != .sending }
             notices = fresh + notices.filter { kept.contains($0.id) || newer.contains($0.id) }
             listedAt = started
             heldPast = Set(kept)
@@ -387,6 +389,22 @@ public final class NoticesCenter {
                 }
             }
             pruneAppeals()
+        }
+        // The rows being read past the first page: the pages down to them, again. Each page that
+        // holds one puts it back in its place; one no page holds once the list ends is gone.
+        var unresolved = Set(reading)
+        while !unresolved.isEmpty, let cursor = next, generation == self.generation, epoch == listEpoch, !pageFailed {
+            await page(before: cursor, epoch: epoch)
+            unresolved.formIntersection(outOfPlace)
+        }
+        if next == nil, generation == self.generation, epoch == listEpoch {
+            for id in unresolved where appeals[id] == nil && (written[id] ?? 0) <= started {
+                notices.removeAll { $0.id == id }
+                heldPast.remove(id)
+                outOfPlace.remove(id)
+                removedAt[id] = started
+                written[id] = nil
+            }
         }
     }
 
@@ -650,6 +668,7 @@ public final class NoticesCenter {
         let generation = self.generation
         var pending = entries.map(\.key)
         var owed: [Toast] = []
+        var inconclusive = false
         for _ in 0..<FixedChoices.noticesSeenRounds {
             if let stillShown { pending.removeAll { !stillShown($0.id) } }
             if pending.isEmpty { break }
@@ -688,6 +707,9 @@ public final class NoticesCenter {
                             let entry = try await client.one(key.id)
                             guard generation == self.generation else { return false }
                             put(entry, at: probed)
+                            // Yet another first page left it out meanwhile: still not known
+                            // whether it went. Not agreed, so a toast owed stays owed.
+                            if notice(key.id) == nil { inconclusive = true }
                         } catch {
                             guard generation == self.generation, !Task.isCancelled else { return false }
                             guard error == .notFound else {
@@ -719,7 +741,7 @@ public final class NoticesCenter {
         line = pending.isEmpty ? nil : .couldNotLoad
         // Acknowledged entries whose window did not open after all lose their field.
         pruneAppeals()
-        return pending.isEmpty
+        return pending.isEmpty && !inconclusive
     }
 
     // MARK: The toast

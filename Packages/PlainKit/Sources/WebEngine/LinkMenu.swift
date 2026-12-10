@@ -118,7 +118,7 @@ extension WebViewPool {
         let framePress = slot?.lastSubframePress ?? 0
         if let pressed, pressed.time > framePress {
             if let image = pressed.image, pressed.link == linkURL { element.imageURL = image }
-        } else if let frame = slot?.lastSubframeImage, Self.isRecentPress(framePress),
+        } else if let frame = slot?.lastSubframeImage, Self.isRecentPress(framePress, within: pressRecencyMilliseconds),
                   let image = LinkMenuRules.fetchableImageURL(frame.source),
                   frame.link.flatMap(URL.init(string:)) == linkURL {
             element.imageURL = image
@@ -173,20 +173,29 @@ extension WebViewPool {
     }
     #endif
 
-    /// An iframe's press from the last two seconds, as the main document's query counts its own
+    /// An iframe's press from the last `within` ms, as the main document's query counts its own
     /// (`UserScripts.pressedImageQuery`): an older one is not this menu's.
-    static func isRecentPress(_ time: Double, now: Double = Date().timeIntervalSince1970 * 1_000) -> Bool {
-        time > 0 && now - time <= 2_000
+    static func isRecentPress(
+        _ time: Double, now: Double = Date().timeIntervalSince1970 * 1_000, within: Double
+    ) -> Bool {
+        time > 0 && now - time <= within
+    }
+
+    /// `pressRecency` in milliseconds, the page clock's unit.
+    var pressRecencyMilliseconds: Double {
+        let (seconds, attoseconds) = pressRecency.components
+        return Double(seconds) * 1_000 + Double(attoseconds) / 1e15
     }
 
     /// The main document's last press (ms since 1970, the page's clock), with the pressed image and
-    /// its enclosing link when it was on one. Nil without a press in the last two seconds.
+    /// its enclosing link when it was on one. Nil without a press within `pressRecency`.
     private func pressedImage(in webView: WKWebView) async -> (image: URL?, link: URL?, time: Double)? {
+        let within = pressRecencyMilliseconds
         let reply: PressedImageReply? = await withWebKitTimeout(
             fallback: nil, timeout: pressedElementTimeout
         ) { done in
             webView.callAsyncJavaScript(
-                UserScripts.pressedImageQuery, arguments: [:], in: nil, in: UserScripts.world
+                UserScripts.pressedImageQuery, arguments: ["within": within], in: nil, in: UserScripts.world
             ) { result in
                 let info = (try? result.get()) as? [String: Any]
                 done(info.map {

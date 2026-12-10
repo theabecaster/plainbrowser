@@ -182,6 +182,9 @@ public final class WebViewPool {
     /// Tests on a loaded simulator raise it: a cap that runs out leaves the menu without image
     /// items, which is what the product wants on a busy page but not what those tests check.
     var pressedElementTimeout = EngineChoices.pressedElementTimeout
+    /// How old a press may be and still be the menu's (`EngineChoices.pressRecency`). Tests on a
+    /// loaded simulator raise it, as `pressedElementTimeout`; one checks the window with a short one.
+    var pressRecency = EngineChoices.pressRecency
     /// The time popups are counted at (`EngineChoices.popupWindow`). A test holds it still, so a
     /// burst is one burst however slowly a loaded simulator delivers its asks.
     var popupClock: () -> ContinuousClock.Instant = { .now }

@@ -73,6 +73,9 @@ nonisolated public enum EngineChoices {
     /// after the long-press delay anyway; past this it opens without the image items rather than
     /// hold the finger on a busy page.
     public static let pressedElementTimeout: Duration = .milliseconds(120)
+    /// A link menu is for a press from the last this long, in the main document or an iframe: an
+    /// older one is not the finger that opened it (a long press takes about half a second).
+    public static let pressRecency: Duration = .seconds(2)
 
     // MARK: Thumbnails (docs/plan.md, "Engine rules" 3)
 

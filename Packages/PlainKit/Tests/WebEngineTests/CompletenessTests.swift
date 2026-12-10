@@ -118,6 +118,30 @@ struct CompletenessTests {
         #expect(await harness.pool.linkMenu(for: nil, in: tab) == nil)
     }
 
+    @Test func pressesOlderThanTheWindowDoNotCount() async throws {
+        let harness = try await Harness(route: M4Pages.route)
+        defer { harness.cleanUp() }
+        harness.pool.pressRecency = .milliseconds(300)
+        let tab = try await harness.loadedTab("/framed-linked")
+        try await waitUntil("frame loaded") { harness.server.requests.contains { $0.path == "/linked" } }
+        let slot = try #require(harness.pool.slot(for: tab))
+        let now = { Date().timeIntervalSince1970 * 1_000 }
+
+        // An iframe's press, once older than the window: not this menu's.
+        _ = try await harness.evaluate(M4Pages.pressInFrame("#lone"), in: tab)
+        try await waitUntil("iframe press reported") { slot.lastSubframeImage != nil }
+        try await waitUntil("the press is old") { now() - slot.lastSubframePress > 300 }
+        #expect(await harness.pool.linkMenu(for: nil, in: tab) == nil)
+
+        // The main document's linked image, the same: its link's menu, without the image items
+        // (the page's query reads the window).
+        _ = try await harness.evaluate(M4Pages.press("#pic"), in: tab)
+        let pressed = now()
+        try await waitUntil("the press is old") { now() - pressed > 300 }
+        let menu = try #require(await harness.pool.linkMenu(for: harness.server.url("/b"), in: tab))
+        #expect(menu.element.imageURL == nil)
+    }
+
     @Test func pressesAPageDispatchesDoNotCount() async throws {
         let harness = try await Harness(syntheticPresses: false, route: M4Pages.route)
         defer { harness.cleanUp() }
@@ -144,9 +168,9 @@ struct CompletenessTests {
     @Test func pressesAreRealByDefaultAndCountWhileRecent() {
         // Outside a UI test that asks for it, presses must be real.
         #expect(!UserScripts.allowsSyntheticPresses)
-        #expect(WebViewPool.isRecentPress(1_000, now: 2_500))
-        #expect(!WebViewPool.isRecentPress(1_000, now: 3_500))
-        #expect(!WebViewPool.isRecentPress(0, now: 1_000))
+        #expect(WebViewPool.isRecentPress(1_000, now: 2_500, within: 2_000))
+        #expect(!WebViewPool.isRecentPress(1_000, now: 3_500, within: 2_000))
+        #expect(!WebViewPool.isRecentPress(0, now: 1_000, within: 2_000))
     }
 
     @Test func playersOutsideTheDocumentCountAfterARefresh() async throws {

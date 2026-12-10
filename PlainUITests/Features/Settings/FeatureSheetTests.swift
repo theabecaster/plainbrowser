@@ -67,7 +67,7 @@ final class FeatureSheetTests: XCTestCase {
             list.swipeUp(velocity: .slow)
         }
         XCTAssertEqual(seen, Set(headers), "a section is missing")
-        let footer = sheet.staticTexts["Tabs you haven't opened in a week move here and are deleted after 30 days."]
+        let footer = sheet.staticTexts["Tabs you haven't opened in a day move here and are deleted after 30 days."]
         if !footer.exists { list.swipeUp(velocity: .slow) }
         XCTAssertTrue(footer.waitFor(timeout: 2), "the footer says when tabs come and go")
 

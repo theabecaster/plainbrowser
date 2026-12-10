@@ -7,7 +7,7 @@ import XCTest
 @MainActor
 final class CardsArchiveTests: XCTestCase {
     private var server: TestServer!
-    /// Eight days: past the default archive interval (a week). The tabs' clock runs this far ahead.
+    /// Eight days: past every archive interval up to a week (the default is a day). The tabs' clock runs this far ahead.
     private static let weekAway = ["-PlainAwayOffset", "691200"]
 
     private func launch(_ arguments: [String]) throws -> XCUIApplication {

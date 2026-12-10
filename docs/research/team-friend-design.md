@@ -1512,3 +1512,52 @@ Abe)."
 are reached by tapping the person's name at the top of the chat (Info) or holding the chat in the
 list, so it now says "tap their name at the top of the chat to Report or Block them" (lines.json,
 the app's fallback and the bot's copy).
+
+## 20. Build status and what is still open (2026-12-09, lane team-friend-design)
+
+Built on branch `team-friend-design` (not merged): parts A to E of the owner's build order, by
+this lane and five helper lanes (`team-friend-help`, `-places`, `-server`, `-bot`, `-assist`,
+all merged here). Reviews: three adversarial Codex rounds per code part (the lane rules' limit)
+and one Gemini 4 Neon read where its quota allowed (server, chat, legal); transcripts in
+`build/team-friend-design-proof/reviews/`. What the third rounds still call blocking is listed
+here, not fixed: the lane rules stop at three rounds.
+
+**Not live until the lead acts:** `FixedChoices.plainTeam(for:)` is nil on both servers, so no
+account is Plain Team in any build; the server's sign-up friendship is off (`PLAIN_TEAM_SIGNUP`);
+the bot has no host; the policy's `{PROVIDER}` and `{N}` are unfilled. Cloud answers need a key and
+an eval pass on real replies (§4.6, §12.2).
+
+**Open after round 3, by part (what to do or cut):**
+
+- **Help (A1):** layer 1's phrase lists still miss some danger wordings ("someone threatened me",
+  "my son is being groomed") and fire on a few Spanish complaints ("no me pega el texto"); some
+  answers still name the opposite action (block vs unblock in one article); a website subject can
+  still make a browser request off-topic ("bookmark a recipe"); the coverage lint skips "Sheet"
+  tables. Phrase lists are a net, never a classifier: keep cloud answers' own safety kind as the
+  second net, grow the lists from real questions in TestFlight, and treat these as the first rows
+  of the next eval.
+- **Chat (B):** consent is per device (time-ordered epochs; the bot keeps the newest yes and every
+  withdrawal), not the account's sealed settings record of §10.5; a question already in the outbox
+  when AI Answers is turned off can still leave (the bot drops it only by epoch and 5 s expiry); a
+  Plain Team send guard at a cold launch runs before the engine boots; Plain Team can be picked
+  into a new group (the server refuses the add); a chat deleted on another device keeps this
+  phone's help log; a "fixed" line for a newer build can show as the list's preview; the report
+  card shows 4 lines of the words (Edit shows all); the card's buttons do not wrap at the largest
+  text sizes.
+- **Server (C):** the migration gap (0031 to 0035 belong to other lanes; the server will not start
+  on this branch alone, by design); an `expired` greeting is not cancelled by a later block; a
+  watchdog mail retried on a later day can pass the day's budget; the policy placeholders.
+- **Bot (D):** the replica gate can confirm across a generation change; outbox commit order is
+  read from wall-clock milliseconds; a report deleted while its mail waits for the replica can
+  still be mailed from memory; one slow welcome can delay answers past their expiry (one outbox
+  worker); report retention misses digest copies; ordinary prose can still slip a claimed identity
+  or an invented place past the filters ("I'm actually Abe."); the 4.5 s clock starts at the
+  worker; with a provider set and no key the bot refuses to start even when AI is off.
+- **Places (A2):** reported by its lane (`team-friend-places`).
+
+**Lead actions, in order:** land 0031 to 0035, then this branch's 0036; create `plain.team` on dev
+and fill `FixedChoices.plainTeam(for: .dev)` with its account id and key; deploy the server with
+`PLAIN_TEAM_ACCOUNT` and `PLAIN_TEAM_SECRET`; create the `plain-team` Railway service
+(`docs/messages-prod-deploy.md`, "Plain Team") with its variables; ask the owner for the OpenAI key
+(then Anthropic) with a $10 monthly limit (§4.6) and run `plain-team-eval` on real replies; fill
+the policy; staff-only test on TestFlight (§13.2, §13.3).

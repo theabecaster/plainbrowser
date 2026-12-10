@@ -167,9 +167,13 @@ extension XCTestCase {
             let pointsAcross = anchor.midX >= dialog.minX - 32 && anchor.midX <= dialog.maxX + 32
             let pointsAlong = anchor.midY >= dialog.minY - 32 && anchor.midY <= dialog.maxY + 32
             XCTAssertTrue(pointsAcross || pointsAlong, "the popover does not point at its control: \(report)", file: file, line: line)
-            // The control stays in sight: its middle (its words; a footer button's frame runs
-            // the footer's width and height) is not under the popover.
-            XCTAssertFalse(dialog.contains(CGPoint(x: anchor.midX, y: anchor.midY)), "the popover covers its control: \(report)", file: file, line: line)
+            // The control stays in sight: the popover sits wholly on one side of the control's
+            // middle line (above or below a row, whose words run along that line wherever they
+            // are aligned; a footer button's frame is the footer's size, its words on that line
+            // too), or wholly beside the control.
+            let clear = dialog.maxY <= anchor.midY || dialog.minY >= anchor.midY
+                || dialog.maxX <= anchor.minX + 4 || dialog.minX >= anchor.maxX - 4
+            XCTAssertTrue(clear, "the popover covers its control: \(report)", file: file, line: line)
         }
         if answer {
             button.tap()
@@ -200,29 +204,20 @@ extension XCTestCase {
     @MainActor
     func scrollUntilHittable(_ app: XCUIApplication, _ element: XCUIElement) {
         let rows = ["passportProfile", "passportAddFriends", "passportSignOut", "passportDelete"]
-        for direction in 0..<3 {
-            for _ in 0..<5 {
-                if element.exists && element.isHittable {
-                    // Settled: a tap on a list still coasting only stops it.
-                    var last = CGRect.null
-                    for _ in 0..<20 {
-                        let now = element.frame
-                        if now == last { break }
-                        last = now
-                        pause(0.2)
-                    }
-                    return
-                }
-                let from = rows.lazy.map { app.descendants(matching: .any)[$0].firstMatch }.first { $0.exists && $0.isHittable }
-                let surface: XCUIElement = from ?? app
-                switch direction {
-                case 0: surface.swipeUp()
-                case 1: surface.swipeLeft()
-                default: surface.swipeRight()
-                }
-            }
+        let swipes: [(XCUIElement) -> Void] = [{ $0.swipeUp() }, { $0.swipeLeft() }, { $0.swipeRight() }]
+        var tries = swipes.flatMap { Array(repeating: $0, count: 5) }[...]
+        while !(element.exists && element.isHittable), let swipe = tries.popFirst() {
+            let from = rows.lazy.map { app.descendants(matching: .any)[$0].firstMatch }.first { $0.exists && $0.isHittable }
+            swipe(from ?? app)
         }
-        _ = element.waitFor(timeout: 2)
+        // Settled: a tap on a list still coasting only stops it.
+        var last = CGRect.null
+        for _ in 0..<20 {
+            let now = element.frame
+            if now == last { break }
+            last = now
+            pause(0.2)
+        }
     }
 
     /// Every screen's shot, kept (the Duo has two).

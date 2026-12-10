@@ -702,17 +702,23 @@ final class ChatMessageCell: UICollectionViewCell {
     /// The outline goes from `from` to `to` on `Motion.contentSpring`; the caption's bubble opens
     /// with it. A Hide meanwhile stops this fade (`holdContent`).
     private func holdCaptionWords(opening from: CGRect, to: CGRect) {
-        // Two points of room: the outline's rounded corners.
-        let words = textLabel.frame.insetBy(dx: -2, dy: -2)
+        // The lines as drawn (the label centers them in its frame, whose spare height reaches the
+        // outline's last points), with two points of room at the sides for the outline's rounded
+        // corners; never more than the outline at rest holds.
+        let frame = textLabel.frame
+        let lines = min(frame.height, textLabel.textRect(forBounds: textLabel.bounds, limitedToNumberOfLines: textLabel.numberOfLines).height)
+        let drawn = CGRect(x: frame.minX - 2, y: frame.midY - lines / 2, width: frame.width + 4, height: lines)
+        let words = drawn.intersection(to).isNull ? drawn : drawn.intersection(to)
         let needed = Self.shareToHold(words, opening: from, to: to)
         // A second move of the same reveal: words the drawn outline already holds keep the fade
         // they are in.
-        if needed <= 0, textLabel.layer.animation(forKey: "opacity") != nil { return }
-        let alpha = textLabel.alpha
+        let keeps = needed <= 0 && textLabel.layer.animation(forKey: "opacity") != nil
         let delay = Motion.time(of: Motion.contentSpring, toReach: needed)
         #if DEBUG
-        debugCaptionHolds.append("from \(from) to \(to) words \(words) share \(needed) delay \(delay) at \(CACurrentMediaTime())")
+        debugCaptionHolds.append("from \(from) to \(to) words \(words) share \(needed) delay \(delay) keeps \(keeps) at \(CACurrentMediaTime())")
         #endif
+        if keeps { return }
+        let alpha = textLabel.alpha
         textLabel.layer.removeAnimation(forKey: "opacity")
         textLabel.alpha = 0
         UIView.animate(

@@ -29,7 +29,7 @@ struct HiddenRevealCaptionTests {
         window.layer.speed = 0.1
         controller.showHidden(photo.id)
 
-        var outlines: Set<String> = [], cut: [String] = []
+        var outlines: Set<String> = [], cut: [String] = [], seenWhileOpening = 0
         let clock = ContinuousClock(), start = clock.now, end = start.advanced(by: .seconds(30))
         while true {
             guard clock.now < end else { Issue.record("the reveal never ended"); break }
@@ -39,6 +39,8 @@ struct HiddenRevealCaptionTests {
                     // One point of room: the outline's anti-aliased edge.
                     if drawn.opacity > 0.02, !outline.insetBy(dx: -1, dy: -1).contains(drawn.words) {
                         cut.append("at \(clock.now - start): words \(drawn.words) opacity \(drawn.opacity) outline \(outline)")
+                    } else if drawn.opacity > 0.5 {
+                        seenWhileOpening += 1
                     }
                 } else if !outlines.isEmpty, drawn.opacity >= 0.999 {
                     break
@@ -50,6 +52,8 @@ struct HiddenRevealCaptionTests {
         // Distinct drawn outlines, not polls: the opening was seen moving.
         #expect(outlines.count > 5, "the opening was sampled: \(outlines.count) drawn outlines")
         let holds = cell(photo.id, controller)?.debugCaptionHolds ?? []
+        // The words come in during the opening, whole, not only once it has ended.
+        #expect(seenWhileOpening > 0, "the words were seen while the outline opened\nholds:\n\(holds.joined(separator: "\n"))")
         #expect(cut.isEmpty, "words shown cut by the outline:\n\(cut.prefix(6).joined(separator: "\n"))\nholds:\n\(holds.joined(separator: "\n"))")
         print("caption holds:", holds)
     }

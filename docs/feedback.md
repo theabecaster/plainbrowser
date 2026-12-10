@@ -23,9 +23,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   matches the email: "Messages were reset on another device." (design lead approved).
   Reset limit: "Owner always gets one more": after 3 resets in 24 hours, one more is still
   allowed from a phone that was signed in to the account before that day's first reset, and an
-  intruder must not qualify. Open: today's data cannot prove "signed in before" (signing in
-  again deletes the phone's only ended-session token), so the lane proposed the smallest sound
-  design to the lead before building it. Built on branch `new-device-journey`, not merged.
+  intruder must not qualify. Today's data could not prove "signed in before" (signing in
+  again deleted the phone's only ended-session token); the lead approved the smallest sound
+  design (docs/messages-auth.md §7.8 on branch `reset-extra`, with three limits for the owner to
+  see). Built on branches `new-device-journey` (email, line) and `reset-extra` (the one more),
+  not merged.
 - **Archive after a day by default (owner, 2026-12-09):** "change the default clean up for tabs to one day, I like it better." Built on branch `tab-cleanup-day`, not merged: `FixedChoices.defaultArchiveAfter` is One Day. Owner, asked about testers with One Week saved: "everyone gets one day": a one-time change at first launch turns a saved One Week into One Day and touches no other value. The first pass archives every tab idle for a day at once (up to the archive room of 1,000 tabs, longest idle first; the switcher says "N tabs archived · Show"); they stay in Archived Tabs for 30 days. Decision: "Archive after a day by default, again".
 - **A thread's order differs between the two phones after a request (tester, 2026-12-09):**
   someone wrote first while their request waited; the other side accepted and replied; the

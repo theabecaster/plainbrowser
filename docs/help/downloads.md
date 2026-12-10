@@ -1,7 +1,7 @@
 ---
 title: Downloads
 title_es: Descargas
-keys: { en: [download, downloads, downloaded file, where is my file, files app, saved file, my downloads, downloaded files, find download, cancel download, download failed, downloading], es: [descargas, archivo descargado, dónde está mi archivo, lo que descargué, descargué, mis descargas, dónde encuentro mis descargas, archivos descargados, descargar archivo, cancelar descarga] }
+keys: { en: [download, downloads, downloaded file, where is my file, files app, saved file, my downloads, downloaded files, find download, cancel download, download failed, downloading, where did my download go, delete download, retry download, download stuck, find my pdf], es: [descargas, archivo descargado, dónde está mi archivo, lo que descargué, descargué, mis descargas, dónde encuentro mis descargas, archivos descargados, descargar archivo, cancelar descarga, dónde quedó mi descarga, borrar descarga, reintentar descarga, descarga atascada, no se descarga, mi pdf, descargo un archivo, lo que bajé] }
 place: downloads
 kind: howto
 since: 2612091530

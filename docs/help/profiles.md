@@ -1,7 +1,7 @@
 ---
 title: Profiles: work and personal
 title_es: Perfiles: trabajo y personal
-keys: { en: [profile, profiles, work tabs, personal, separate tabs, separate accounts, two accounts], es: [perfiles, perfil, trabajo, pestañas separadas] }
+keys: { en: [profile, profiles, work tabs, personal, separate tabs, separate accounts, two accounts, work profile, personal profile, separate work and personal, new profile, rename profile, switch profile], es: [perfiles, perfil, trabajo, pestañas separadas, perfil de trabajo, perfil personal, separar trabajo y personal, nuevo perfil, cambiar de perfil, dos perfiles] }
 place: tabs.switcher
 kind: howto
 since: 2612091530

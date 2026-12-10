@@ -1,7 +1,7 @@
 ---
 title: See the earlier pages of a tab
 title_es: Ver las páginas anteriores de una pestaña
-keys: { en: [history of this tab, earlier pages, previous pages, go back several pages, back list, jump back, back button menu, forward list, pages I came from], es: [páginas anteriores, volver varias páginas, historial de la pestaña, lista de atrás, saltar atrás] }
+keys: { en: [history of this tab, earlier pages, previous pages, go back several pages, back list, jump back, back button menu, forward list, pages I came from, go back two pages, go back to earlier page, hold the back button, back arrow list, see the pages before, skip back, forward button hidden], es: [páginas anteriores, volver varias páginas, historial de la pestaña, lista de atrás, saltar atrás, regresar varias páginas, regresar a una página anterior, mantener atrás, flecha de atrás, páginas de antes, volver a páginas de antes] }
 place: none
 kind: howto
 since: 2612091530

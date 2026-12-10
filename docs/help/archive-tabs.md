@@ -1,7 +1,7 @@
 ---
 title: When tabs move to the archive
 title_es: Cuándo pasan las pestañas al archivo
-keys: { en: [archive tabs, auto archive, stop archiving, tabs disappear, keep tabs open, archive setting, close old tabs, how long before archive, archive after, archived after, archive timer, keep tabs longer, never archive, tabs archived, archiving], es: [archivar pestañas, dejar de archivar, pestañas se cierran solas, cuánto tiempo antes de archivar, archivar después de, nunca archivar, pestañas archivadas automáticamente, que no se archiven las pestañas, evitar que se archiven] }
+keys: { en: [archive tabs, auto archive, stop archiving, tabs disappear, keep tabs open, archive setting, close old tabs, how long before archive, archive after, archived after, archive timer, keep tabs longer, never archive, tabs archived, archiving, tabs keep closing, tabs close on their own, stop tabs from closing, turn off archive, change archive time, my tabs keep disappearing], es: [archivar pestañas, dejar de archivar, pestañas se cierran solas, cuánto tiempo antes de archivar, archivar después de, nunca archivar, pestañas archivadas automáticamente, que no se archiven las pestañas, evitar que se archiven, se me cierran las pestañas, mis pestañas se cierran, que no se cierren, apagar el archivo, desactivar archivo, cambiar tiempo de archivo, quito el archivo] }
 place: settings.archiveTabs
 kind: howto
 since: 2612091530

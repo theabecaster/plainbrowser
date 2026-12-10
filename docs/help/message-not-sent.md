@@ -1,7 +1,7 @@
 ---
 title: A message didn't send
 title_es: Un mensaje no se envió
-keys: { en: [not sent, message failed, won't send, retry, stuck sending, offline, sends when, hasn't accepted, delete failed message, cellular data is off, can't be reached, no connection, no internet, hasn't gone through, didn't go through, not going through, friend hasn't accepted, waiting to send, hasnt accepted, message error, error sending, remove failed message], es: [no se envió, mensaje fallido, no se manda, reintentar, borrar mensaje fallido, sin datos móviles, sin conexión, cuando acepte, no ha aceptado, esperando que acepte, no salió, no le llega, amigo nuevo] }
+keys: { en: [not sent, message failed, won't send, retry, stuck sending, offline, sends when, hasn't accepted, delete failed message, cellular data is off, can't be reached, no connection, no internet, hasn't gone through, didn't go through, not going through, friend hasn't accepted, waiting to send, hasnt accepted, message error, error sending, remove failed message, message stuck, message not sending, can't send message], es: [no se envió, mensaje fallido, no se manda, reintentar, borrar mensaje fallido, sin datos móviles, sin conexión, cuando acepte, no ha aceptado, esperando que acepte, no salió, no le llega, amigo nuevo, no se envía, no puedo enviar mensaje, mensaje atascado, no se mandó, falló el mensaje, no envía] }
 place: none
 kind: problem
 since: 2612091530

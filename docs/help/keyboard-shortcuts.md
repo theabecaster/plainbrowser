@@ -1,7 +1,7 @@
 ---
 title: Keyboard shortcuts
 title_es: Atajos de teclado
-keys: { en: [keyboard shortcuts, shortcuts, hardware keyboard, keys, command key, hotkeys, cmd, ipad keyboard, magic keyboard], es: [atajos de teclado, atajos, teclado, tecla command, teclas rápidas] }
+keys: { en: [keyboard shortcuts, shortcuts, hardware keyboard, command key, hotkeys, cmd, ipad keyboard, magic keyboard, bluetooth keyboard, keyboard commands, command t, shortcut list, external keyboard], es: [atajos de teclado, atajos, teclado, tecla command, teclas rápidas, teclado externo, teclado bluetooth, comandos de teclado, lista de atajos] }
 place: none
 kind: howto
 since: 2612091530

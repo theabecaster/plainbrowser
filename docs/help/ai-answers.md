@@ -1,7 +1,7 @@
 ---
 title: AI Answers in this chat
 title_es: AI Answers: respuestas con IA en este chat
-keys: { en: [ai answers, turn off ai, ai, artificial intelligence, chatgpt answers, answers with ai, stop sending to ai, consent, no thanks, continue], es: [respuestas con ia, apagar ia, inteligencia artificial, desactivar ia] }
+keys: { en: [ai answers, turn off ai, ai, artificial intelligence, chatgpt answers, answers with ai, stop sending to ai, stop using ai, disable ai, ai provider, does this use ai, no ai, where do my questions go, keep answers on my iphone, ai off], es: [respuestas con ia, apagar ia, inteligencia artificial, desactivar ia, quitar la ia, no quiero ia, apagar respuestas con ia, desactivo la ia, proveedor de ia, usa ia, a dónde van mis preguntas, sin ia] }
 place: none
 kind: privacy
 since: 2612091530

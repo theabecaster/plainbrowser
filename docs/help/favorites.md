@@ -1,7 +1,7 @@
 ---
 title: Favorites, and bookmarks you imported
 title_es: Favorites y marcadores importados
-keys: { en: [favorites, bookmarks, imported bookmarks, find bookmarks, saved sites, where are my bookmarks, safari bookmarks, rename favorite, delete favorite, remove favorite, reorder favorites, change order of favorites, rearrange favorites, edit favorites, move a favorite, favorites in address bar, favourites, favourite], es: [favoritos, marcadores, marcadores importados, dónde están mis marcadores, renombrar favorito, cambiar el nombre de un favorito, editar favoritos, borrar favorito, eliminar favorito, ordenar favoritos, cambiar el orden de favoritos, mover favoritos, sitios guardados, quitar un favorito, marcador] }
+keys: { en: [favorites, bookmarks, imported bookmarks, find bookmarks, saved sites, where are my bookmarks, safari bookmarks, rename favorite, delete favorite, remove favorite, reorder favorites, change order of favorites, rearrange favorites, edit favorites, move a favorite, favorites in address bar, favourites, favourite, saved websites, my saved sites, favorite list, bookmark list, manage bookmarks, delete bookmark], es: [favoritos, marcadores, marcadores importados, dónde están mis marcadores, renombrar favorito, cambiar el nombre de un favorito, editar favoritos, borrar favorito, eliminar favorito, ordenar favoritos, cambiar el orden de favoritos, mover favoritos, sitios guardados, quitar un favorito, marcador, mis favoritos, lista de favoritos, sitios favoritos, borrar marcador, renombro un favorito, mis marcadores, ver favoritos] }
 place: favorites
 kind: howto
 since: 2612091530

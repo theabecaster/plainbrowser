@@ -1,7 +1,7 @@
 ---
 title: VPN
 title_es: VPN
-keys: { en: [vpn, built-in vpn, hide ip, proxy, change country, location spoof, public wifi], es: [vpn, ocultar ip, proxy, cambiar país, wifi público] }
+keys: { en: [vpn, built-in vpn, hide ip, proxy, change country, location spoof, public wifi, vpn in plain, private network, fake location, ip address, hide my ip], es: [vpn, ocultar ip, proxy, cambiar país, wifi público, ocultar mi ip, dirección ip, tiene vpn] }
 place: none
 kind: absent
 since: 2612091530

@@ -1,7 +1,7 @@
 ---
 title: What's new in Plain
 title_es: Novedades de Plain
-keys: { en: [whats new, new features, latest version, update, release notes, new in this version, what changed], es: [novedades, qué hay de nuevo, nueva versión, actualización] }
+keys: { en: [whats new, new features, latest version, release notes, new in this version, what changed, what's new in this update, changelog, recent changes, update plain], es: [novedades, qué hay de nuevo, nueva versión, actualización, cambios recientes, qué cambió] }
 place: none
 kind: about
 since: 2612091530

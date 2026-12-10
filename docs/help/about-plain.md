@@ -1,7 +1,7 @@
 ---
 title: About Plain: version, support, privacy policy
 title_es: Acerca de Plain: versión, soporte, política de privacidad
-keys: { en: [about, version, which version, support, contact, privacy policy, terms of use, source code, share plain, open source, license, recommend plain, invite a friend to plain, tell a friend about plain, share plain button, share the app], es: [versión, acerca de, soporte, contacto, código fuente, compartir plain, recomendar plain, invitar a un amigo a plain, licencia, versión de plain, política de privacidad] }
+keys: { en: [which version, privacy policy, terms of use, source code, share plain, open source, license, recommend plain, invite a friend to plain, tell a friend about plain, share plain button, share the app, about plain, what version do i have, app version, plain version, contact support, customer support, terms and conditions, is plain free, free software, who made plain], es: [acerca de, código fuente, compartir plain, recomendar plain, invitar a un amigo a plain, licencia, versión de plain, política de privacidad, qué versión tengo, versión de la app, contactar soporte, términos de uso, términos y condiciones, plain es gratis, software libre, quién hizo plain, compartir la app, recomendar la app] }
 place: settings.about
 kind: about
 since: 2612091530

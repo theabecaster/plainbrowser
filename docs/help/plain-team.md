@@ -1,7 +1,7 @@
 ---
 title: About this chat
 title_es: Sobre este chat
-keys: { en: [plain team, this chat, help chat, how does this work, automatic answers, who answers, who is answering, is this a bot, real person, talking to a person], es: [este chat, plain team, ayuda, cómo funciona, quién me contesta, es un bot, persona real] }
+keys: { en: [plain team, this chat, help chat, automatic answers, who answers, who is answering, is this a bot, real person, talking to a person, who are you, are you a bot, talking to a robot, are you human, is this abe], es: [este chat, plain team, quién me contesta, es un bot, persona real, quién eres, eres un bot, eres humano, hablo con una persona, eres un robot, eres abe, quién responde] }
 place: none
 kind: about
 since: 2612091530

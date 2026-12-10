@@ -14,6 +14,18 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   accept and go when it reaches the writer's phone, so a reply sent before that comes first on
   both phones. Open for the owner: whether such words should keep their place before the reply
   (the server would have to take and number them while the request waits).
+  Second pass (branch `ship-gaps-msgs`, 2026-12-10), still against the real server, comparing
+  what each phone shows (`LiveThreadOrderCoverageTests`): a writer offline then back; clocks
+  nine minutes apart; a phone rebuilt from the history log and a reinstall; a group of three with
+  one offline and a rename between; what each phone shows while the request waits; the report's
+  steps watched moment by moment with the writer on, in the background and offline; edits,
+  reactions, an unsend and a key change row; a thread of 126 messages read at every page size.
+  Every case ends with one order on every phone, the same lines in the same places, and pages
+  with no gap or repeat. The thread screen keeps the engine's order (it adds day lines and runs
+  only). Still not reproduced. Found on the way, not an order: a phone whose clock is more than
+  ten minutes ahead cannot send (its message stays "sending", and later ones wait behind it), and
+  one a few minutes behind gets
+  Not Delivered when writing to a phone made minutes ago.
   docs/decisions.md, "Messages: the list's order and time".
 
 - **Messages list: newest on top like iMessage; every row showed the same time after a
@@ -23,7 +35,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   migration dates every existing row once, so phones heal without another reinstall. Reactions,
   receipts, typing, drafts and group changes do not move a row; pins stay put; the list holds
   still while you scroll or swipe. The search field is a capsule by its own shape now; it had
-  read its height before layout. docs/decisions.md, "Messages: the list's order and time".
+  read its height before layout. Two holes found after it shipped (review, 2026-12-10), fixed on
+  branch `ship-gaps-msgs`: a chat whose only message was deleted kept that message's time, and a
+  restored "Message unsent" dated its chat by the unsend; a second migration heals both. The
+  repair is now proven on a store the previous TestFlight build wrote, not only on fresh data.
+  docs/decisions.md, "Messages: the list's order and time".
 
 - **Mention people in group chats (owner, 2026-12-09):** "in group chats I should be able to tag
   group members; see how iMessage does this and replicate, but fitted to our own style and

@@ -4,6 +4,13 @@
 extension World {
     static func initial(_ cfg: Config) -> World {
         var w = World()
+        if cfg.senderPhone {
+            // S tapped send at server time 0: a provisional card, the send not yet answered.
+            w.server.accepted = false
+            w.sender.card = SenderCard(e: cfg.duration, provisional: true)
+            return w
+        }
+        w.sender = SenderPhone(app: .dead, card: nil)
         if cfg.tierB {
             w.server.contents = [Content(e: cfg.duration, z: false, w: 0, end: false)]
             w.server.startInFlight = [true, true]
@@ -124,9 +131,12 @@ extension World {
 
     func signedInR(_ p: Int) -> Bool { phones[p].account == .r && !phones[p].signOutOpen }
 
+    /// Answerable (§13.6): signed in, a member, the sender not blocked, the countdown not void,
+    /// cancelled, replaced or unsent, above any Delete Conversation, history complete.
     func answerable(_ p: Int, _ cfg: Config) -> Bool {
         let f = fold(p, cfg)
         return signedInR(p) && f.held && f.state == .running && !phones[p].blocked
+            && f.member && !f.deleted && !f.void && !phones[p].historyIncomplete
     }
 
     func eligible(_ p: Int, _ cfg: Config) -> Bool {
@@ -140,7 +150,7 @@ extension World {
     func wants(_ p: Int, _ cfg: Config) -> Bool { eligible(p, cfg) && asked(p, cfg) }
 
     func armable(_ p: Int, _ cfg: Config) -> Bool {
-        guard wants(p, cfg), let n = now(p), phones[p].rem != .consumed else { return false }
+        guard wants(p, cfg), phones[p].notifAuth, let n = now(p), phones[p].rem != .consumed else { return false }
         let f = fold(p, cfg)
         return n < f.end && f.end - n >= cfg.minLeadReminder
     }
@@ -163,7 +173,7 @@ extension World {
     func cardStartable(_ p: Int, _ cfg: Config) -> Bool {
         guard cardKept(p, pushed: false, cfg), let n = now(p) else { return false }
         let f = fold(p, cfg)
-        return n < f.end && f.end - n >= cfg.minLeadCard && phones[p].app == .foreground
+        return n < f.end && f.end - n >= cfg.minLeadCard && phones[p].app == .foreground && phones[p].laAuth
             && cardsOfR(p).isEmpty && phones[p].cards.count < 2
     }
 
@@ -172,7 +182,24 @@ extension World {
     func computeRecord(_ p: Int, _ cfg: Config, rev: Int) -> Record {
         let ph = phones[p]
         return Record(rev: rev, words: ph.hidden ? .redacted : .full, sel: selection(p, cfg).0,
-                      buttons: running(p, cfg) && answerable(p, cfg), offset: ph.skew)
+                      buttons: running(p, cfg) && answerable(p, cfg), offset: serverMinusWall(p) ?? 0)
+    }
+
+    /// Plain's server-to-wall offset (G2): server now as Plain uses it, minus the wall clock.
+    func serverMinusWall(_ p: Int) -> Int? {
+        guard let n = now(p) else { return nil }
+        return n - (server.now + phones[p].wallOffset)
+    }
+
+    /// The `staleDate` Plain writes for an end: the end on this phone's wall clock.
+    func staleWallFor(_ p: Int, _ e: Int) -> Int? {
+        serverMinusWall(p).map { e - $0 }
+    }
+
+    /// What the Lock Screen shows with no process running: answer buttons only while the content
+    /// is not at zero and the system has not marked the card stale (wall clock < `staleDate`).
+    func showsButtons(_ p: Int, _ c: Card) -> Bool {
+        c.drawn.buttons && !c.content.z && server.now + phones[p].wallOffset < c.staleWall
     }
 
     /// The record's content without its revision, to tell whether a write changes it.

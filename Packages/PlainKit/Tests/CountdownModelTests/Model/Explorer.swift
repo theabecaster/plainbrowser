@@ -58,6 +58,7 @@ enum Explorer {
             r.quiescentChecks += 1
             for f in w.quiescentFailures(p, cfg) { add(f) }
         }
+        for f in w.senderQuiescentFailures(cfg) { add(f) }
         for f in w.wallClockFailures(cfg) { add(f) }
         if eventual {
             r.eventualChecks += 1
@@ -74,7 +75,8 @@ enum Explorer {
         var all = cfg
         all.families = Set(Family.allCases)
         all.budget = Budget(taps: 9, senderChanges: 9, crashes: 9, reboots: 9, samples: 9, wallJumps: 9, hides: 9,
-                            signOuts: 9, blocks: 9, mutes: 9, swipes: 9, drops: 9, refusals: 9, nse: 9)
+                            signOuts: 9, blocks: 9, mutes: 9, swipes: 9, drops: 9, refusals: 9, nse: 9,
+                            failures: 9, membership: 9, suspends: 9, auth: 9)
         var w = World.initial(cfg)
         var trace: [Ev] = []
         func run(_ e: Ev) { w.apply(e, all, &cov); trace.append(e) }
@@ -85,6 +87,7 @@ enum Explorer {
         }
         func reset(_ x: World) -> World { var y = x; y.used = Array(repeating: 0, count: Family.allCases.count); return y }
         out.append(("start", reset(w), trace))
+        if cfg.senderPhone { run(.sendAccepted); run(.sRead) }
         run(.sample(0, 0)); run(.sample(1, 0)); run(.queueRead(0)); run(.queueRead(1))
         out.append(("held", reset(w), trace))
         run(.tap(0, .inn)); settle()

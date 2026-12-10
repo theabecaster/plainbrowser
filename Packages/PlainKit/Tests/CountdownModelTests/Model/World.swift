@@ -6,8 +6,15 @@
 // (Properties.swift) over every interleaving of events to a bounded depth, and over long random
 // walks. The plan's §13 and §14 follow this model; where they disagree, the model is the source.
 //
-// Time is whole ticks of server time. One countdown, key `c`, sent by account S at server time 0 to
-// a chat with account R, who has two phones. Phone 0 and phone 1 are the same code.
+// Time is whole ticks of server time. One countdown, key `c`, sent by account S to a chat with
+// account R, who has two phones. Phone 0 and phone 1 are the same code. With `senderPhone`, S's
+// sending phone is modelled too (SenderPhone): its provisional card, the send's acceptance or
+// failure, its own reminder naming who is in, and its view of R's answer (an observer).
+//
+// Processes: Plain's own computation takes no time; only a system call can stall. So while a
+// process runs (Plain in the foreground or holding a background assertion, the NSE) and has work
+// that is not a stalled call, time does not move. A process may be killed at any point, and
+// Plain may be suspended when its assertion runs out (only while no step is half done).
 
 /// An answer value. `none` is a plain reaction or a reaction removal: it clears the answer.
 enum Ans: UInt8, Hashable, Sendable, CustomStringConvertible {
@@ -45,7 +52,15 @@ struct Config: Hashable, Sendable {
     var tapValues: [Ans] = [.inn, .cant, .none]
     /// Each stored event may reach a phone on its own, in any order; else only queue reads.
     var individualDelivery = true
+    /// S's sending phone takes part: the send is accepted or fails, after its provisional card.
+    var senderPhone = false
+    /// The countdown message fails its shape check (void, §13.1): no effects anywhere.
+    var voidCountdown = false
+    /// Account-level membership events (leave, rejoin, Delete Conversation) the search may use.
+    var memberEvents: Set<MemberEvent> = Set(MemberEvent.allCases)
 }
+
+enum MemberEvent: Int, CaseIterable, Hashable, Sendable { case leave, rejoin, deleteConversation, historyGap }
 
 enum SenderEvent: Int, CaseIterable, Hashable, Sendable { case extend, cancel, unsend, replace, deleted }
 
@@ -65,6 +80,10 @@ struct Budget: Hashable, Sendable {
     var drops = 1
     var refusals = 1
     var nse = 2
+    var failures = 1
+    var membership = 1
+    var suspends = 1
+    var auth = 1
 
     func limit(_ f: Family) -> Int {
         switch f {
@@ -82,6 +101,10 @@ struct Budget: Hashable, Sendable {
         case .drop: drops
         case .refuse: refusals
         case .nse: nse
+        case .fail: failures
+        case .member: membership
+        case .suspend: suspends
+        case .auth: auth
         default: Int.max
         }
     }
@@ -91,7 +114,7 @@ struct Budget: Hashable, Sendable {
 enum Family: Int, CaseIterable, Hashable, Sendable {
     case tick, sender, deliver, start, content, tap, appStep, fast, nse, dispatch, refuse, fire,
          swipe, drop, crash, launch, background, reboot, unlock, sample, wallJump, hide, signOut,
-         block, mute
+         block, mute, send, member, fail, suspend, auth, sphone
 }
 
 /// Every event the world can take. Phone events carry the phone's index.
@@ -124,6 +147,19 @@ enum Ev: Hashable, Sendable, CustomStringConvertible {
     case signOut(Int), signIn(Int, Acct)
     case block(Int), unblock(Int)
     case mute(Int)
+    case sendAccepted               // the server accepts S's countdown (S's phone: provisional until then)
+    case sendFailed                 // S's send fails for good
+    case member(MemberEvent, Int)   // R leaves, rejoins, deletes the conversation (from phone p), or
+                                    // phone p's history of the chat becomes incomplete
+    case callFails(Int)             // the system call phone p's process has in flight fails
+    case crashAfterFirstRemoval(Int) // a Can't tap's process dies right after its first removal call
+    case suspend(Int)               // Plain's background assertion runs out: suspended
+    case notifications(Int, Bool)   // the person turns notifications for Plain off or on
+    case liveActivities(Int, Bool)  // the person turns Live Activities for Plain off or on
+    case sStep                      // S's phone: one step of its queue
+    case sFire                      // S's phone: its reminder fires
+    case sCrash, sLaunch            // S's phone: Plain killed, Plain opened
+    case sRead                      // S's phone: a queue read to the head
     /// A trace marker: everything pending ran to the end (`World.completed`).
     case settled
 
@@ -154,13 +190,21 @@ enum Ev: Hashable, Sendable, CustomStringConvertible {
         case .signOut, .signIn: .signOut
         case .block, .unblock: .block
         case .mute: .mute
+        case .sendAccepted, .sendFailed: .send
+        case .member: .member
+        case .callFails: .fail
+        case .crashAfterFirstRemoval: .crash
+        case .suspend: .suspend
+        case .notifications, .liveActivities: .auth
+        case .sStep, .sFire, .sCrash, .sLaunch, .sRead: .sphone
         }
     }
 
     /// Only these count against the budget (the follow-up steps of a family do not).
     var counted: Bool {
         switch self {
-        case .nseStep, .nseDeadline, .signIn, .unblock, .unhide, .settled: false
+        case .nseStep, .nseDeadline, .signIn, .unblock, .unhide, .settled, .sendAccepted, .sendFailed,
+             .sStep, .sFire, .sLaunch, .sRead: false
         default: true
         }
     }
@@ -203,6 +247,19 @@ enum Ev: Hashable, Sendable, CustomStringConvertible {
         case .unblock(let p): "p\(p) unblocks the sender"
         case .mute(let p): "p\(p) mutes the chat"
         case .settled: "(everything pending ran)"
+        case .sendAccepted: "server accepts the send"
+        case .sendFailed: "the send fails"
+        case .member(let m, let p): ["p\(p): R leaves the chat", "p\(p): R rejoins", "p\(p): R deletes the conversation", "p\(p): history incomplete"][m.rawValue]
+        case .callFails(let p): "p\(p) system call fails"
+        case .crashAfterFirstRemoval(let p): "p\(p) taps cant, killed after the first removal"
+        case .suspend(let p): "p\(p) suspended"
+        case .notifications(let p, let on): "p\(p) notifications \(on ? "on" : "off")"
+        case .liveActivities(let p, let on): "p\(p) Live Activities \(on ? "on" : "off")"
+        case .sStep: "S queue step"
+        case .sFire: "S reminder fires"
+        case .sCrash: "S app killed"
+        case .sLaunch: "S app opened"
+        case .sRead: "S queue read to head"
         }
     }
 }
@@ -214,6 +271,9 @@ struct SEvent: Hashable, Sendable {
     enum Kind: Hashable, Sendable {
         case countdown, extend, cancel, unsend, replace
         case answer(Ans, phone: Int, lc: Int)
+        /// R's membership (account-level, synced through the log): leave, rejoin, and a Delete
+        /// Conversation whose `through_seq` covers the countdown.
+        case leave, rejoin, deleteThrough
     }
     var kind: Kind
     var at: Int
@@ -241,6 +301,9 @@ struct Server: Hashable, Sendable {
     var startInFlight: [Bool] = [false, false]
     /// Per phone: channel contents not yet delivered (bit i = content i).
     var contentInFlight: [UInt32] = [0, 0]
+    /// The countdown is accepted (readable by the recipients); `failed`: the send failed for good.
+    var accepted = true
+    var failed = false
 }
 
 /// The fold (§13.1, §13.2): one pure function of the stored events, in `seq` order.
@@ -257,12 +320,19 @@ struct Fold: Hashable, Sendable {
     var answerAt = 0
     /// Answer events the fold counted (bit = seq).
     var counted: UInt64 = 0
+    /// R is a member of the chat; `deleted`: a Delete Conversation covers the countdown;
+    /// `leaves`: leaves stored (each one is a chat cut, G11); `void`: the message failed its check.
+    var member = true
+    var deleted = false
+    var leaves = 0
+    var void = false
 }
 
 func foldEvents(_ log: [SEvent], stored: UInt64, _ cfg: Config) -> Fold {
     var f = Fold()
     guard stored & 1 != 0 else { return f }
     f.held = true
+    f.void = cfg.voidCountdown
     f.end = log[0].at + cfg.duration
     for i in 1..<log.count where stored & (1 << UInt64(i)) != 0 {
         let e = log[i]
@@ -279,8 +349,11 @@ func foldEvents(_ log: [SEvent], stored: UInt64, _ cfg: Config) -> Fold {
             if f.state == .running, e.at < f.end { f.state = .replaced }
         case .unsend:
             f.state = .unsent
+        case .leave: f.member = false; f.leaves += 1
+        case .rejoin: f.member = true
+        case .deleteThrough: f.deleted = true
         case .answer(let v, let p, let lc):
-            if f.state == .running, e.at < f.end {
+            if f.state == .running, e.at < f.end, f.member, !f.deleted {
                 f.answer = v
                 f.answerSeq = i
                 f.answerPhone = p
@@ -295,7 +368,9 @@ func foldEvents(_ log: [SEvent], stored: UInt64, _ cfg: Config) -> Fold {
 
 // MARK: - Phone
 
-enum AppState: UInt8, Hashable, Sendable { case dead, background, foreground }
+/// `suspended`: in memory, runs nothing. `running`: in the background with an assertion (a tap's
+/// intent, a push-to-start wake, a pass finishing after the person left). Both of the last two run.
+enum AppState: UInt8, Hashable, Sendable { case dead, suspended, running, foreground }
 
 /// One answer action in the action log (§13.2). Its outcome is derived (`outcome(_:)`).
 struct Action: Hashable, Sendable {
@@ -359,6 +434,12 @@ struct Card: Hashable, Sendable {
     /// The newest stamp ActivityKit applied (a write with an older stamp is ignored).
     var stamp: Int
     var drawn: Drawn
+    /// The wall-clock moment the system marks the card stale (`staleDate`): the view then hides
+    /// the answer buttons with no process running. The server sets the end itself; Plain sets the
+    /// end converted with its server-to-wall offset.
+    var staleWall: Int
+    /// Ghost: the wall offset when `staleWall` was last written (what a later hand-set clock moves).
+    var wallAtWrite = 0
     /// Ghost: a push-to-start that arrived after the channel had published newer content, with
     /// C14 (f) failing, so the card never gets that content (stated, §13.5 step 3).
     var missedContent = false
@@ -388,12 +469,19 @@ struct Op: Hashable, Sendable {
         case remRemove(decidedConsumed: Bool, stop: Bool, nse: Bool, delivered: Bool, andThen: Then?)
         case cardEnd(Int, stop: Bool)
         case cardStart(id: Int, w: Int)
+        /// A redraw (§13.4): the content and stamp read at the start, sent by the call; the view
+        /// reads the App Group record when the call lands (C14 a, c).
+        case redraw(id: Int, content: Content, stamp: Int, staleWall: Int, wall: Int)
+        /// Removal of the delivered reminder row only (§13.3 "Delivered rows").
+        case rowRemove
     }
     var kind: Kind
     /// 0: intent written, lock held, call not made. 1: call made, result not recorded.
     var phase: UInt8 = 0
     /// The request fired while this op was in flight (its read-back sees the delivered row).
     var sawFire = false
+    /// The call failed (an error, or authorization off).
+    var failed = false
 }
 
 enum Holder: UInt8, Hashable, Sendable { case queue, fast, nse }
@@ -426,6 +514,14 @@ struct Phone: Hashable, Sendable {
     var hidden = false
     var muted = false
     var blocked = false
+    /// The cuts this phone recorded for the account's leaves (G11): one per stored leave.
+    var leavesCut = 0
+    /// This phone's history of the chat is incomplete (§5.3): no effects for the countdown.
+    var historyIncomplete = false
+    var notifAuth = true
+    var laAuth = true
+    /// The fold's end when the delivered row fired (a later extension makes its "Now" wrong).
+    var deliveredEnd = 0
     var account = Acct.r
     var signOutOpen = false
     // The clock record (G2), one per phone, shared by every process.
@@ -463,13 +559,59 @@ struct Phone: Hashable, Sendable {
     /// its call, with no Plain process running since (the stated residual R1, §13.8).
     var orphaned = false
     var orphanRings = 0
+    /// Ghost: rings for a change this phone could not know (not stored, no NSE mark): offline,
+    /// before the first unlock, or the NSE did not run. Counted, stated (§13.8 R2).
+    var unknownChangeRings = 0
+    /// Ghost: every answer tap, with the moment this phone recorded, for the answer oracle.
+    var tapLog: [TapRecord] = []
     var everArmed = false
     var lastNow = 0
     var lastNowBoot = 0
 }
 
+struct TapRecord: Hashable, Sendable {
+    var lc: Int
+    var value: Ans
+    var moment: Int?
+}
+
+/// S's sending phone (`Config.senderPhone`): skew 0, always sampled, no Hide or sign-out (those
+/// are R's phones' rules, the same code). It runs Plain's queue for the sender's side.
+struct SenderPhone: Hashable, Sendable {
+    var app = AppState.foreground
+    var stored: UInt64 = 0
+    /// The provisional card started at the tap (end = tap estimate + duration), then the card.
+    var card: SenderCard? = SenderCard(e: 3, provisional: true)
+    var request: SenderRequest?
+    var rem = Rem.none
+    var deliveredNames: Ans?
+    var op: SenderOp?
+    // Ghost.
+    var rings = 0
+    var badRing: String?
+}
+
+struct SenderCard: Hashable, Sendable {
+    var e: Int
+    var provisional: Bool
+    /// R's answer as the faces count shows it.
+    var faces = Ans.none
+}
+
+/// S's reminder: "Ana, Leo in" names who is in; here, whether R is.
+struct SenderRequest: Hashable, Sendable {
+    var fire: Int
+    var names: Ans
+}
+
+enum SenderOp: Hashable, Sendable {
+    case add(fire: Int, names: Ans)
+    case remove(replaceWith: SenderRequest?)
+}
+
 struct World: Hashable, Sendable {
     var server = Server()
     var phones: [Phone] = [Phone(), Phone()]
+    var sender = SenderPhone()
     var used: [UInt8] = Array(repeating: 0, count: Family.allCases.count)
 }

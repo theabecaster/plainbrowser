@@ -49,7 +49,28 @@ struct ExplorerTests {
             people.phoneOneFull = false
             people.budget = Budget(taps: 2, senderChanges: 1, signOuts: 1, blocks: 1, mutes: 1)
             out.append(("people", people))
+
+            var members = Config()
+            members.lateStartGetsStoredEnd = lateStart
+            members.families = [.tick, .member, .deliver, .start, .content, .tap, .appStep, .fast, .fire, .crash, .launch,
+                                .background, .suspend, .fail, .auth]
+            members.senderEvents = []
+            members.tapValues = [.inn, .cant]
+            members.individualDelivery = false
+            members.phoneOneFull = false
+            members.budget = Budget(taps: 2, crashes: 1, failures: 1, membership: 2, suspends: 1, auth: 1)
+            out.append(("members, failures, suspension", members))
         }
+        var sender = Config()
+        sender.tierB = false
+        sender.senderPhone = true
+        sender.families = [.tick, .send, .sphone, .sender, .deliver, .tap, .appStep, .fast, .dispatch, .fire, .crash, .launch]
+        sender.senderEvents = [.extend, .cancel]
+        sender.tapValues = [.inn, .late, .cant]
+        sender.individualDelivery = false
+        sender.phoneOneFull = false
+        sender.budget = Budget(taps: 2, senderChanges: 1, crashes: 1)
+        out.append(("sender", sender))
         // The two tier A scenarios do not depend on C14 (f): keep one copy of each.
         var seen = Set<String>()
         return out.filter { seen.insert("\($0.0)\($0.1.tierB ? "\($0.1.lateStartGetsStoredEnd)" : "")").inserted }
@@ -61,7 +82,7 @@ struct ExplorerTests {
     /// Every seed of every scenario is searched completely at least this deep.
     static let minDepth = SlowTests.enabled ? 9 : 7
 
-    @Test("bounded exhaustive search: every property holds", arguments: 0..<6)
+    @Test("bounded exhaustive search: every property holds", arguments: 0..<9)
     func exhaustive(_ index: Int) {
         let (name, cfg) = Self.scenarios()[index]
         for (seedName, seed, prefix) in Explorer.seeds(cfg) {
@@ -73,15 +94,23 @@ struct ExplorerTests {
         }
     }
 
-    @Test("random walks over every event family: every property holds", arguments: [true, false])
-    func randomWalks(_ lateStart: Bool) {
+    static let walkBudget = Budget(taps: 4, senderChanges: 3, crashes: 2, reboots: 1, samples: 3, wallJumps: 2, hides: 2,
+                                   signOuts: 1, blocks: 1, mutes: 1, swipes: 2, drops: 1, refusals: 1, nse: 3,
+                                   failures: 2, membership: 2, suspends: 2, auth: 2)
+
+    /// 0: C14 (f) holds; 1: it fails; 2: with S's sending phone.
+    @Test("random walks over every event family: every property holds", arguments: 0..<3)
+    func randomWalks(_ variant: Int) {
         do {
+            let lateStart = variant != 1
             var cfg = Config()
             cfg.lateStartGetsStoredEnd = lateStart
-            cfg.budget = Budget(taps: 4, senderChanges: 3, crashes: 2, reboots: 1, samples: 3, wallJumps: 2, hides: 2,
-                                signOuts: 1, blocks: 1, mutes: 1, swipes: 2, drops: 1, refusals: 1, nse: 3)
+            cfg.senderPhone = variant == 2
+            cfg.tapValues = [.inn, .late, .cant, .none]
+            cfg.budget = Self.walkBudget
             for (seedName, seed, prefix) in Explorer.seeds(cfg) {
-                let r = Explorer.walks("random from \(seedName)\(lateStart ? "" : " (C14 f fails)")", cfg, from: seed,
+                let label = variant == 2 ? " (with S's phone)" : lateStart ? "" : " (C14 f fails)"
+                let r = Explorer.walks("random from \(seedName)\(label)", cfg, from: seed,
                                        prefix: prefix, walks: SlowTests.enabled ? 200_000 : 20_000, length: 60,
                                        seed: 0xC0FFEE &+ UInt64(seedName.count))
                 print(r)
@@ -97,11 +126,11 @@ struct ExplorerTests {
             var all = cfg
             all.families = Set(Family.allCases)
             all.senderEvents = Set(SenderEvent.allCases)
-            all.tapValues = [.inn, .cant, .none]
+            all.tapValues = [.inn, .late, .cant, .none]
+            all.memberEvents = Set(MemberEvent.allCases)
             all.individualDelivery = true
             all.phoneOneFull = true
-            all.budget = Budget(taps: 4, senderChanges: 3, crashes: 2, reboots: 1, samples: 3, wallJumps: 2, hides: 2,
-                                signOuts: 1, blocks: 1, mutes: 1, swipes: 2, drops: 1, refusals: 1, nse: 3)
+            all.budget = Self.walkBudget
             for (seedName, seed, prefix) in Explorer.seeds(all) {
                 let r = Explorer.walks("coverage", all, from: seed, prefix: prefix, walks: 3_000, length: 60,
                                        seed: 7 &+ UInt64(seedName.count))

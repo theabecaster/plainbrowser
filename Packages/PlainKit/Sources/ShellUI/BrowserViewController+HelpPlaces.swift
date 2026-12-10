@@ -217,7 +217,18 @@ extension BrowserViewController: HelpPlaceOpening {
         let ended = probe("helpPlace.outcome")
         ended.accessibilityValue = outcome
         ended.accessibilityLabel = isMessagesInPane ? (sidePaneUI.takesOver ? "messages-full" : "messages") : "none"
-        probe("helpPlace.outcomeDetail").accessibilityValue = detail ?? "-"
+        // The hook's steps and when each ended (`waitForTests`), after the reason.
+        let trace = Self.helpPlaceTrace.isEmpty ? "" : " | " + Self.helpPlaceTrace.joined(separator: ", ")
+        probe("helpPlace.outcomeDetail").accessibilityValue = (detail ?? "-") + trace
+    }
+
+    /// The hook's steps for a failing test's message: each wait, met or given up, in seconds
+    /// since the hook started.
+    static var helpPlaceTrace: [String] = []
+    static var helpPlaceTraceStart = ContinuousClock.now
+    static func traceHelpPlace(_ step: String) {
+        let elapsed = ContinuousClock.now - helpPlaceTraceStart
+        helpPlaceTrace.append("\(step) \(String(format: "%.1f", elapsed / .seconds(1)))s")
     }
     #endif
 
@@ -802,10 +813,11 @@ extension BrowserViewController: HelpPlaceOpening {
         if let hold = DesignPrototypes.value(after: "-PlainHelpPlaceHold").flatMap(Double.init) { PlaceMark.debugHold = hold }
         let arguments = ProcessInfo.processInfo.arguments
         Task { [weak self] in
+            Self.helpPlaceTraceStart = ContinuousClock.now
             guard let place = HelpPlace(id: id) else { self?.noteOutcomeForTests("unknown id"); return }
             // The page asked for, loaded (at most 30 s: a loaded test Mac's first load can take 20).
             if arguments.contains("-PlainOpen") {
-                await self?.waitForTests(seconds: 30) { $0.currentTab?.isLoading == false && $0.pageAddress != nil }
+                await self?.waitForTests(seconds: 30, step: "page") { $0.currentTab?.isLoading == false && $0.pageAddress != nil }
             }
             // `-PlainSeedSitePermissions`: the seeded answers reach the page's site from the
             // database after launch; Site Settings lists the permission only once they have.
@@ -844,11 +856,11 @@ extension BrowserViewController: HelpPlaceOpening {
             }
             // The page read: the place applies (at most 20 s, for a loaded test Mac: the page's
             // appearance and site reads land after the load; one that never applies goes on as it is).
-            await self?.waitForTests(seconds: 20) { place.availability(in: $0.helpPlaceContext()) == .available }
+            await self?.waitForTests(seconds: 20, step: "applies") { place.availability(in: $0.helpPlaceContext()) == .available }
             guard let self else { return }
             self.showMessages()
             // Messages up and still: its arrival played out.
-            await self.waitForTests(seconds: 10) { controller in
+            await self.waitForTests(seconds: 10, step: "messages") { controller in
                 guard let messages = controller.shownMessages, messages.helpPlaces != nil, let window = messages.view.window else { return false }
                 return Self.isStill(messages.view, in: window)
             }
@@ -864,16 +876,18 @@ extension BrowserViewController: HelpPlaceOpening {
                 guard self.sidePaneUI.takesOver else { return self.noteOutcomeForTests("not full width") }
             }
             guard let opener = messages.helpPlaces else { return self.noteOutcomeForTests("no opener") }
+            Self.traceHelpPlace("open")
             opener.openHelpPlace(place)
         }
     }
 
     /// Polls `ready` every 50 ms until it holds or `seconds` (slowed with the window) pass.
-    private func waitForTests(seconds: Double, _ ready: (BrowserViewController) -> Bool) async {
+    private func waitForTests(seconds: Double, step: String? = nil, _ ready: (BrowserViewController) -> Bool) async {
         let deadline = ContinuousClock.now + .seconds(seconds * PlaceMark.debugSlowdown)
         while ContinuousClock.now < deadline, !ready(self) {
             try? await Task.sleep(for: .milliseconds(50))
         }
+        if let step { Self.traceHelpPlace(ready(self) ? step : step + " gave up") }
     }
 
     /// No animation running on `view` or any view it sits in, up to the window.

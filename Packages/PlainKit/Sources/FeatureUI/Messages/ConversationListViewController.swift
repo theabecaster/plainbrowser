@@ -447,7 +447,20 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
             self.openInterval = nil
         }
         hasDrawn = true
+        #if DEBUG
+        // Frame strips (`-PlainAnimationSpeed`, `MessagesListOrderTests`): the window's animations
+        // run at that share of their speed, so screenshots sample a row's move.
+        if let speed = Self.debugAnimationSpeed, speed > 0 { view.window?.layer.speed = speed }
+        #endif
     }
+
+    #if DEBUG
+    private static let debugAnimationSpeed: Float? = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-PlainAnimationSpeed"), index + 1 < arguments.count else { return nil }
+        return Float(arguments[index + 1])
+    }()
+    #endif
 
     // MARK: Rows
 

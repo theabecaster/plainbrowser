@@ -169,6 +169,16 @@ func (s *Service) sendStep(ctx context.Context, o outRow, mark bool) error {
 				AND (at > $3 OR (at = $3 AND id > $2)))`, ev.Account, ev.ID, ev.At).Scan(&later); err != nil {
 				return err
 			}
+			if !later && ev.State == modevents.StateReversed {
+				// A reopening of an account that is closed again (a previous
+				// build's ban makes no decision): never "open again" while it
+				// is not. Read under the account's row lock taken above.
+				var banned bool
+				if err := tx.QueryRow(ctx, `SELECT banned_at IS NOT NULL FROM accounts WHERE id = $1`, ev.Account).Scan(&banned); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				later = banned
+			}
 			if !later && ev.State == modevents.StateActive {
 				// An active ban that is not the account's ban now (a
 				// previous build's unban and ban): the backfill repairs it.

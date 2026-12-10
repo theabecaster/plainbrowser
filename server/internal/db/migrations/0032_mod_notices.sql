@@ -196,12 +196,15 @@ SELECT 1 FROM comments WHERE state IN ('held', 'removed') ORDER BY id FOR UPDATE
 -- comment's last hold in the log is found in one pass over the log (a
 -- note is the comment's id, or its id and a colon), not one per comment.
 WITH h AS (
-    SELECT DISTINCT ON (split_part(l.note, ':', 1)) split_part(l.note, ':', 1) AS comment, l.command, l.at
+    SELECT DISTINCT ON (split_part(l.note, ':', 1)) split_part(l.note, ':', 1) AS comment, l.command, l.at, l.note
     FROM ops_log l
     WHERE l.command IN ('comments hold', 'comments auto-hold') AND l.note IS NOT NULL
     ORDER BY split_part(l.note, ':', 1), l.at DESC, l.id DESC)
 INSERT INTO mod_events (id, account_id, kind, phase, auto, at, source, comment_id, host, body, state, rev, toast_rev, changed_at, backfilled)
-SELECT gen_random_uuid(), c.account_id, 'comment', 'hidden', coalesce(h.command = 'comments auto-hold', false),
+SELECT gen_random_uuid(), c.account_id, 'comment', 'hidden',
+    -- Automatic only with three reporters or more (modevents.AutoReporters):
+    -- the count is in the hold's log note, "<id>: <n> reporters (...)".
+    coalesce(h.command = 'comments auto-hold' AND coalesce(substring(h.note from ': ([0-9]+) reporters')::int, 0) >= 3, false),
     coalesce(h.at, now()),
     CASE WHEN EXISTS (SELECT 1 FROM comment_reports r WHERE r.comment_id = c.id) THEN 'report' ELSE 'own' END,
     c.id, c.host, c.body, 'active', 1, 0, now(), true

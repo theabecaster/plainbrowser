@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"plainbrowser.com/server/internal/config"
 	"plainbrowser.com/server/internal/ids"
 )
 
@@ -732,5 +733,36 @@ func TestAnAppealThatWaitedPastItsWindowIsClosed(t *testing.T) {
 	e.want(within(t, done, "the appeal"), 409, "appeal_closed")
 	if e.count(`SELECT count(*) FROM mod_appeals WHERE event_id = $1`, ev.ID) != 0 {
 		t.Fatal("an appeal past its window was stored")
+	}
+}
+
+// With PLAIN_AUTO_HOLD_REPORTERS at 2, a hold two people's reports made is
+// not said to be after reports: the notice says a person will decide
+// (review 56). Three reporters still say it, and a backfilled hold reads
+// the count from its log note the same way.
+func TestAnAutoHoldByTwoIsNotSaidToBeAfterReports(t *testing.T) {
+	e := newEnvMode(t, "all", func(c *config.Config) { c.ReportAlerts.HoldReporters = 2 })
+	ana := e.user("ana")
+	c := e.post(ana, "reported by two")
+	e.report(e.user("r1"), c)
+	e.report(e.user("r2"), c)
+	if e.state(c) != "held" {
+		t.Fatal("not held automatically")
+	}
+	if n := e.notices(ana).list("notices")[0]; n["auto"] != false {
+		t.Fatalf("two reporters said as after reports: %v", n)
+	}
+	d := e.post(ana, "reported by three")
+	for _, h := range []string{"r3", "r4", "r5"} {
+		e.report(e.user(h), d)
+	}
+	if ev := e.commentEvent(d); e.str(`SELECT auto::text FROM mod_events WHERE id::text = $1`, ev.ID) != "true" {
+		t.Fatal("three reporters not said as after reports")
+	}
+	// The backfill: decisions gone, the holds and their log rows stay.
+	e.exec(`DELETE FROM mod_events`)
+	e.mustOps("notices", "backfill")
+	if e.str(`SELECT auto::text FROM mod_events WHERE comment_id = $1`, d) != "true" || e.str(`SELECT auto::text FROM mod_events WHERE comment_id = $1`, c) != "false" {
+		t.Fatal("the backfill read the reporters wrong")
 	}
 }

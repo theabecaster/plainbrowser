@@ -574,7 +574,12 @@ func (s *Service) HandleAppeal(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		// Again after the decision's lock, which a send may have held: the
+		// session and every check below at the moment the appeal acts.
 		now = s.now()
+		if err := auth.SessionStillLive(ctx, tx, sess, now); err != nil {
+			return err
+		}
 		if ev == nil || ev.Kind == modevents.KindReport {
 			return httpx.ErrNotFound
 		}

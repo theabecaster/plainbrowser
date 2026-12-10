@@ -37,6 +37,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -1109,6 +1110,31 @@ func BanIsCurrent(ctx context.Context, tx pgx.Tx, e *Event) (bool, error) {
 	return current, err
 }
 
+// AutoReporters is how many people's reports an automatic hold needs
+// before its notice says "after reports" (`auto`): with fewer, the people
+// behind it are too few to stay unnamed (design §2), and the notice says a
+// person will decide, which is true as well. PLAIN_AUTO_HOLD_REPORTERS may
+// be 2; its holds then show as not automatic.
+const AutoReporters = 3
+
+// autoHoldReporters reads the number of reporters from an automatic
+// hold's log note ("<comment id>: <n> reporters (...)"); 0 if it has none.
+func autoHoldReporters(note string) int {
+	_, rest, ok := strings.Cut(note, ": ")
+	if !ok {
+		return 0
+	}
+	n, _, ok := strings.Cut(rest, " reporters")
+	if !ok {
+		return 0
+	}
+	v, err := strconv.Atoi(n)
+	if err != nil {
+		return 0
+	}
+	return v
+}
+
 // CommentIsCurrent says whether an active comment decision is still the
 // comment's. A previous build knows nothing of decisions: when it lifted
 // the restriction after this decision was made (the comment's count in
@@ -1385,15 +1411,15 @@ func BackfillComment(ctx context.Context, tx pgx.Tx, cm Comment, now time.Time) 
 	e := &Event{Account: *cm.Account, Kind: KindComment, Source: &source, Comment: &cm.ID, Host: &host, Body: &body, State: StateActive, ChangedAt: now}
 	switch cm.State {
 	case "held":
-		var cmd *string
+		var cmd, note *string
 		var at *time.Time
-		err := tx.QueryRow(ctx, `SELECT l.command, l.at FROM ops_log l WHERE l.command IN ('comments hold', 'comments auto-hold')
-			AND (l.note = $1 OR l.note LIKE $1 || ':%') ORDER BY l.at DESC, l.id DESC LIMIT 1`, cm.ID.String()).Scan(&cmd, &at)
+		err := tx.QueryRow(ctx, `SELECT l.command, l.at, l.note FROM ops_log l WHERE l.command IN ('comments hold', 'comments auto-hold')
+			AND (l.note = $1 OR l.note LIKE $1 || ':%') ORDER BY l.at DESC, l.id DESC LIMIT 1`, cm.ID.String()).Scan(&cmd, &at, &note)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return c, err
 		}
 		phase := PhaseHidden
-		e.Phase, e.At, e.Auto = &phase, now, cmd != nil && *cmd == "comments auto-hold"
+		e.Phase, e.At, e.Auto = &phase, now, cmd != nil && *cmd == "comments auto-hold" && note != nil && autoHoldReporters(*note) >= AutoReporters
 		if at != nil {
 			e.At = *at
 		}

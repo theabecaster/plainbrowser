@@ -230,3 +230,28 @@ func TestAnAppealMadeWhileItsAlertIsSentIsAlertedNext(t *testing.T) {
 		t.Fatal("the removal's appeal was not alerted")
 	}
 }
+
+// A reopening still waiting when the previous build closes the account
+// again (it makes no decision) never says the account is open (review 56).
+func TestAReopeningAfterAPreviousBuildsBanIsCancelled(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	e.withEmail(ana)
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "harassment in Messages")
+	e.clock.Advance(10 * time.Minute)
+	e.runJob("mod_notices")
+	ev := e.banEvent(ana)
+	e.mustOps("unban", "@ana", "--rev", "1")
+	// The previous build's ban: the account's row, no decision.
+	e.exec(`UPDATE accounts SET banned_at = $2, ban_rule = 3 WHERE id = $1`, ana.id, e.clock.Now())
+	e.clock.Advance(10 * time.Minute)
+	e.runJob("mod_notices")
+	if got := e.outbox(ev.ID); !strings.HasSuffix(got, "push2cancelled,email2cancelled") {
+		t.Fatalf("outbox: %s", got)
+	}
+	for _, m := range e.mail.Sent() {
+		if m.Subject == "Your Plain account is open again" {
+			t.Fatal("told the account is open while it is closed")
+		}
+	}
+}

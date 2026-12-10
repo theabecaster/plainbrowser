@@ -252,7 +252,7 @@ func AutoHold(ctx context.Context, pool db.Beginner, id ids.ID, rule HoldRule, n
 			return err
 		}
 		if _, err := modevents.RecordComment(ctx, tx, modevents.NewComment{Account: *c.Account, Comment: c.ID, Host: c.Host,
-			Body: c.Body, Phase: modevents.PhaseHidden, Auto: true, By: "auto", Reports: reports, Now: now}); err != nil {
+			Body: c.Body, Phase: modevents.PhaseHidden, Auto: len(reports) >= modevents.AutoReporters, By: "auto", Reports: reports, Now: now}); err != nil {
 			return err
 		}
 		why := fmt.Sprintf("%s: %d reporters (accounts %d+ days old, active, not banned, not blocked by the author)",

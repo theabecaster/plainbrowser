@@ -100,18 +100,19 @@ final class NoticesCaptureTests: XCTestCase {
     func testCapture9Strips() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_STRIP"] == "1", "strips run on request only")
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesFixtures", "-PlainNotices", "removed", "-PlainAnimationSpeed", "0.25"]
+        app.launchArguments += ["-PlainMessagesFixtures", "-PlainNotices", "removed-slow", "-PlainAnimationSpeed", "0.25"]
         app.launch()
         strip("strip-toast", seconds: 9)
         app.terminate()
 
-        let appeal = passport("home", notices: "removed", extra: ["-PlainAnimationSpeed", "0.25"])
+        // A slow server (3 s): the sending state, then the field giving way to "Appeal sent".
+        let appeal = passport("home", notices: "slow", extra: ["-PlainAnimationSpeed", "0.25"])
         open(appeal)
         let entry = noticeEntry("0193a000-0000-7000-8000-000000000001", in: appeal)
         typeAppeal("It was my own shop's link, not spam.", entry: entry, app: appeal)
         // The keyboard goes first, then the field gives way to "Appeal sent".
         entry.buttons["notice.send"].tap()
-        strip("strip-appeal", seconds: 8)
+        strip("strip-appeal", seconds: 12)
     }
 
     // MARK: Helpers

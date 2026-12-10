@@ -102,6 +102,10 @@ public enum NoticesFixtures {
         case "offline":
             await server.add(removed, seen: true)
             await server.fail("appeal", with: .offline)
+        case "removed-slow":
+            // The toast's frame strip: the answer comes after the capture has begun.
+            await server.add(removed, toast: true)
+            await server.setDelay(.seconds(2))
         case "slow":
             await server.add(removed, seen: true)
             await server.setDelay(.seconds(3))

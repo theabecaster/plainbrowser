@@ -82,10 +82,11 @@ extension XCUIElement {
     /// slide lands where the button was and does nothing (seen in the Notices appeal and the
     /// banned Passport, 2026-12-10). Waits for the button to hold still and taps. It taps once
     /// more only when the first tap changed nothing: `landed` stayed false, the button never
-    /// read anything but `label` (no send started) and `failure` stayed as it was: absent, or,
-    /// when an earlier send's failure was showing, still there (a send that starts clears it).
-    /// A send that started and failed is never sent again here. Returns whether `landed` came
-    /// true.
+    /// read anything but `label` and no `failure` showed (a send that fails leaves its line).
+    /// When an earlier send's failure is already showing it never taps again: a quick second
+    /// failure would look the same as a miss, and by then the keyboard is up and still, so the
+    /// late rise this works around is over. A send that started is never sent again here.
+    /// Returns whether `landed` came true.
     @discardableResult
     func tapWhenSettled(label: String, failure: XCUIElement, within timeout: TimeInterval = 3,
                         landed: () -> Bool) -> Bool {
@@ -99,11 +100,11 @@ extension XCUIElement {
             return landed()
         }
         if outcome { return true }
-        guard !reacted else { return landed() }
+        guard !reacted, !failedBefore else { return landed() }
         waitForStableFrame(timeout: 3, interval: 0.3)
         // Looked at again just before the second tap: anything that changed since means the
         // first one took after all.
-        guard exists, isEnabled, self.label == label, failure.exists == failedBefore, !landed() else { return landed() }
+        guard exists, isEnabled, self.label == label, !failure.exists, !landed() else { return landed() }
         tap()
         return waitUntil(timeout: timeout, landed)
     }

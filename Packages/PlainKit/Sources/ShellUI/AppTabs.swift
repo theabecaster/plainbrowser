@@ -151,6 +151,14 @@ public final class AppTabs {
 
     // MARK: Loading
 
+    /// Writes what is waiting, once the saved session is in: until then the store has no writer,
+    /// and tabs opened before it are written by the load. Call when the app moves to the
+    /// background.
+    func flush() async {
+        await loading?.value
+        await store.flush()
+    }
+
     /// Reads the saved session once, off the main thread, and puts it in the store with every tab
     /// opened meanwhile. Later calls wait for the first.
     func load() async {
@@ -221,6 +229,9 @@ public final class AppTabs {
             closeDiscarded(discarded)
         }
         if let first = claimedWindows.first { adoptOrphans(into: first) }
+        // Tabs opened before the load are in the store now; written at once, since no change may
+        // follow (the app left, or ended, right after them).
+        if !openedBeforeLoad.isEmpty { store.save() }
         // Off the session's critical path: nothing on screen waits for the private tabs.
         if FixedChoices.privateTabsSurviveRelaunch { privateTabs.load() }
     }

@@ -675,7 +675,7 @@ final class EngineTabs {
 
     /// Writes what is waiting. Call when the app moves to the background.
     func flush() async {
-        await store.flush()
+        await app.flush()
     }
 
     /// Archived tabs past their 30 days leave the archive (written off the main thread).

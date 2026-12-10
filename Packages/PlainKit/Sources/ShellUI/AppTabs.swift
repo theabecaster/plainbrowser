@@ -187,8 +187,11 @@ public final class AppTabs {
         // A read that failed leaves the saved session alone: a write would replace it with what
         // the store holds, losing every saved tab it never got. The store then keeps this
         // launch's tabs in memory only, as when the database can't open, and the next launch
-        // reads the session again.
-        guard let saved = try? await database.loadTabSession() else { return }
+        // reads the session again. Private tabs are kept apart and still come back.
+        guard let saved = try? await database.loadTabSession() else {
+            if FixedChoices.privateTabsSurviveRelaunch { privateTabs.load() }
+            return
+        }
         areProfilesKnown = true
         let current = store
         var session = saved

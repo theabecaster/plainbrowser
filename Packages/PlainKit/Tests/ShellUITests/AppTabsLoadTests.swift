@@ -9,7 +9,8 @@ import Testing
 /// Tabs opened before the saved session is read (a link from another app at launch, or a slow
 /// first database open) are written once the session is in, with no further change needed, and a
 /// save on leaving waits for that read: ending the app right after leaving never loses them. After
-/// a read that failed nothing is written: a write would replace a saved session the store never got.
+/// a read that failed nothing is written: a write would replace a saved session the store never got;
+/// private tabs, kept apart, still come back.
 @MainActor @Suite struct AppTabsLoadTests {
     @Test func tabsOpenedBeforeTheLoadAreWrittenWhenItEnds() async throws {
         let database = try AppDatabase.inMemory()
@@ -60,11 +61,19 @@ import Testing
         // turns of the main actor): it is still waiting for the load.
         for _ in 0..<200 { await Task.yield() }
         #expect(!saved.isSet)
-        // Leaving again meanwhile adds no second wait: the first save writes it all.
-        await app.flush()
+        // Leaving again meanwhile adds no second wait: the first save writes it all. In a task of
+        // its own, so a second wait fails here instead of holding the test.
+        let again = Flag()
+        let second = Task {
+            await app.flush()
+            again.isSet = true
+        }
+        for _ in 0..<200 { await Task.yield() }
+        #expect(again.isSet)
         #expect(!saved.isSet)
         await gate.open()
         await save.value
+        await second.value
         #expect(saved.isSet)
         await load.value
         let session = try await database.loadTabSession()
@@ -74,11 +83,7 @@ import Testing
     @Test func aFailedReadWritesNothing() async throws {
         let database = try AppDatabase.inMemory()
         let kept = try await savedTab(in: database)
-        // A row the session read can't decode: the read fails, the saved tab is still there.
-        try await database.writer.write { db in
-            try db.execute(sql: #"INSERT INTO "\#(Schema.profile)" (id, name, position) VALUES ('unreadable', 'X', 99)"#)
-        }
-        await #expect(throws: (any Error).self) { try await database.loadTabSession() }
+        try await makeSessionUnreadable(database)
         let app = AppTabs(database: { database })
         let window = app.claim(saved: nil)
         _ = app.store.open(URL(string: "https://example.com/launch"), in: window)
@@ -92,6 +97,34 @@ import Testing
         }
         let session = try await database.loadTabSession()
         #expect(session.tabs.map(\.id) == [kept], "the saved session was not replaced")
+    }
+
+    @Test func privateTabsComeBackAfterAFailedRead() async throws {
+        let database = try AppDatabase.inMemory()
+        _ = try await savedTab(in: database)
+        let kept = SavedPrivateTab(
+            id: UUID(), url: URL(string: "https://example.com/private")!, title: "Private",
+            createdAt: Date(timeIntervalSince1970: 1), lastActiveAt: Date(timeIntervalSince1970: 2), interactionState: nil
+        )
+        #expect(await database.privateTabs.write([SavedPrivateWindow(id: UUID(), tabs: [kept])]))
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        let window = app.claim(saved: nil)
+        await app.load()
+        // The private tabs are read on their own, after the load.
+        let deadline = ContinuousClock.now + .seconds(30)
+        while app.store.tabs(in: window, private: true).isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(app.store.tabs(in: window, private: true).map(\.id) == [kept.id])
+    }
+
+    /// A row the session read can't decode: the read fails, the saved session is still there.
+    private func makeSessionUnreadable(_ database: AppDatabase) async throws {
+        try await database.writer.write { db in
+            try db.execute(sql: #"INSERT INTO "\#(Schema.profile)" (id, name, position) VALUES ('unreadable', 'X', 99)"#)
+        }
+        await #expect(throws: (any Error).self) { try await database.loadTabSession() }
     }
 
     /// A session saved by an earlier launch, with one tab.

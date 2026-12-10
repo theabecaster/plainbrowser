@@ -837,7 +837,7 @@ extension MessagesEngine {
                     Int64(u.at), StoredMessageKind.text.rawValue, StoredMessageState.unsent.rawValue,
                 ]
             )
-            try Self.bumpConversation(conversationID, seq: u.seq, at: u.at, unread: false, in: db)
+            try Self.bumpConversation(conversationID, seq: u.seq, unread: false, in: db)
             // What waited for the message runs now: its edits, reactions and unsend find it unsent
             // and change nothing; a receipt from a build before group positions still moves its
             // reader to this place (group-seen, review round 2).
@@ -1019,7 +1019,7 @@ extension MessagesEngine {
             let messageID = db.lastInsertedRowID
             _ = try Self.mergeReactions(value.reactions, into: messageID, nowMs: now, in: db)
             if fromMe { try Self.markCoveredRead(messageID, conversation: conversationID, author: author, seq: s.seq, in: db) }
-            try Self.bumpConversation(conversationID, seq: s.seq, at: s.at, unread: false, in: db)
+            try Self.bumpConversation(conversationID, seq: s.seq, unread: false, in: db)
             try db.execute(
                 sql: "UPDATE message SET reply_to_id = ? WHERE conversation_id = ? AND reply_to_author_id = ? AND reply_to_client_id = ? AND reply_to_id IS NULL",
                 arguments: [messageID, conversationID, author, s.client.bytes]

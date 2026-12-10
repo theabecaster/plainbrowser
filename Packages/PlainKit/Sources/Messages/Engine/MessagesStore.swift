@@ -270,6 +270,15 @@ final class MessagesStore: Sendable {
                 ALTER TABLE conversation ADD COLUMN photo_fresh_until INTEGER NOT NULL DEFAULT 0;
                 """)
         }
+        m.registerMigration("m14.list-time") { db in
+            // The list's time was the later of the time this phone wrote a conversation and its
+            // newest message, so every chat restored from the history log after a reinstall
+            // showed the time of the restore, in the order they were restored (owner,
+            // 2026-12-09). Every conversation with messages takes its latest one's time again
+            // (`MessagesEngine.listTime`); one with none keeps its own. Once, in the migration's
+            // transaction, before the list reads anything.
+            try MessagesEngine.repairListTimes(in: db)
+        }
         return m
     }
 

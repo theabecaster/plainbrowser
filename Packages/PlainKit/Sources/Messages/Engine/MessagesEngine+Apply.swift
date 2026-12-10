@@ -1,5 +1,6 @@
 import Foundation
 import MessagesCore
+import PerfSignposts
 import PlainSQLite
 
 // What an accepted envelope does to the store (docs/messages-storage.md §6 "Receiving"; the
@@ -250,7 +251,7 @@ extension MessagesEngine {
                         )
                         try db.execute(sql: "DELETE FROM outbox WHERE message_id = ? AND kind = 0", arguments: [id])
                         try Self.keepSentAttachments(message: id, in: db)
-                        try Self.bumpConversation(conversationID, seq: fields.seq, at: fields.at, unread: false, in: db)
+                        try Self.bumpConversation(conversationID, seq: fields.seq, unread: false, in: db)
                         // Unsent while it was on its way: the unsend follows it now.
                         if fromThisDevice, (existing["state"] as Int64) == StoredMessageState.unsent.rawValue,
                            try db.int("SELECT 1 FROM outbox WHERE message_id = ? AND kind = 2", [id]) == nil {
@@ -340,7 +341,7 @@ extension MessagesEngine {
                 // transaction, so a quit in between leaves it unread, never read without a receipt
                 // (review N2). One from the log counts by the account's read position: the history
                 // pass reads it, then recounts (`recountRestored`).
-                try Self.bumpConversation(conversationID, seq: fields.seq, at: fields.at, unread: counts && history == nil, in: db)
+                try Self.bumpConversation(conversationID, seq: fields.seq, unread: counts && history == nil, in: db)
                 if !fromMe, visible, history == nil { result.readNow = true }
                 // Replies that arrived before their target now point at it.
                 try db.execute(
@@ -494,7 +495,7 @@ extension MessagesEngine {
                                 StoredMessageKind.text.rawValue, StoredMessageState.unsent.rawValue,
                             ]
                         )
-                        try Self.bumpConversation(conversationID, seq: targetSeq, at: fields.at, unread: false, in: db)
+                        try Self.bumpConversation(conversationID, seq: targetSeq, unread: false, in: db)
                         result.changed = true
                         return result
                     }
@@ -927,15 +928,48 @@ extension MessagesEngine {
         var acceptedBy: ID16?
     }
 
+    /// A conversation's time in the list, and its order there (docs/state-rules.md, "Messages:
+    /// list order"): the time of its latest message, as SQL over `conversation` (`column` names
+    /// its id). Its latest by the server's order (`sort_key`) at the time the server took it
+    /// (`server_at`, which a sender's clock cannot move), or, newer still, the user's own message
+    /// on its way at the time it was sent here. Lines about the group (a rename, a new photo) are
+    /// not messages and do not count; reactions, receipts, typing and drafts are not rows here.
+    /// An unsent message keeps its place, as its "Message unsent" bubble does. With no message
+    /// yet (a new friend, an accepted request, a group just made) the row keeps the time it has:
+    /// when it was made here.
+    nonisolated static func listTime(_ column: String) -> String {
+        let pending = Int64(1) << 62
+        let system = StoredMessageKind.system.rawValue
+        return """
+            coalesce(nullif(max(
+              coalesce((SELECT coalesce(m.server_at, m.sent_at) FROM message m WHERE m.conversation_id = \(column)
+                AND m.sort_key < \(pending) AND m.kind != \(system) ORDER BY m.sort_key DESC LIMIT 1), 0),
+              coalesce((SELECT max(m.sent_at) FROM message m WHERE m.conversation_id = \(column)
+                AND m.sort_key >= \(pending) AND m.kind != \(system)), 0)
+            ), 0), last_activity_at)
+            """
+    }
+
+    /// Every conversation's list time from its messages again (`listTime`): the repair of rows
+    /// dated by their restore (storage migration `m14.list-time`). Idempotent: a second run
+    /// changes nothing.
+    nonisolated static func repairListTimes(in db: Database) throws {
+        let state = Signposts.signposter.beginInterval(Signposts.messagesListTimeRepair)
+        defer { Signposts.signposter.endInterval(Signposts.messagesListTimeRepair, state) }
+        try db.execute(sql: "UPDATE conversation SET last_activity_at = \(listTime("conversation.id"))")
+    }
+
     /// A new message's effect on its conversation row: order, time, preview, unread. A message at
     /// or below the read position (the account read past it on another device first) is not unread.
-    nonisolated static func bumpConversation(_ id: Int64, seq: UInt64, at: UInt64, unread: Bool, in db: Database) throws {
+    /// The list's time is read again from the stored messages (`listTime`), never the time this
+    /// phone wrote the row: one restored from the history log keeps its own time.
+    nonisolated static func bumpConversation(_ id: Int64, seq: UInt64, unread: Bool, in db: Database) throws {
         try db.execute(
             sql: """
                 UPDATE conversation SET unread_count = unread_count + CASE WHEN ? AND ? > read_seq THEN 1 ELSE 0 END,
-                  last_seq = max(last_seq, ?), last_activity_at = max(last_activity_at, ?) WHERE id = ?
+                  last_seq = max(last_seq, ?), last_activity_at = \(listTime("conversation.id")) WHERE id = ?
                 """,
-            arguments: [unread, Int64(seq), Int64(seq), Int64(at), id]
+            arguments: [unread, Int64(seq), Int64(seq), id]
         )
     }
 

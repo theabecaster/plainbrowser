@@ -5,6 +5,12 @@ import os
 extension Signposts {
     /// Interval: the Messages chip tapped (or the pane's section picked), until the list has drawn.
     public static let messagesOpen: StaticString = "messages.open"
+    /// Interval: the one-time repair of every conversation's list time from its messages
+    /// (storage migration `m14.list-time`; docs/state-rules.md, "Messages: list order").
+    public static let messagesListTimeRepair: StaticString = "messages.listTimeRepair"
+    /// Event: the list's order changed under the person: a conversation moved up with new
+    /// activity (message: how many rows moved), or the move waited for a scroll or swipe to end.
+    public static let messagesListReorder: StaticString = "messages.listReorder"
     /// Event: Messages closed (Done, or the pane left its section).
     public static let messagesClose: StaticString = "messages.close"
     /// Event: an entry point to Messages tapped ("pill", "start"); the open's own interval follows.

@@ -91,7 +91,7 @@ final class BarScrollMotionTests: XCTestCase {
         let probe = app.descendants(matching: .any)["chrome.probe"]
         XCTAssertTrue(probe.waitFor(timeout: 5))
         for place in places {
-            let held = waitUntil(timeout: 30) {
+            let held = waitUntil(timeout: 12) {
                 let frames = self.samples(probe)
                 guard let last = frames.last, abs(last.progress - place) < 0.001 else { return false }
                 let recent = frames.filter { $0.time >= last.time - 0.3 }

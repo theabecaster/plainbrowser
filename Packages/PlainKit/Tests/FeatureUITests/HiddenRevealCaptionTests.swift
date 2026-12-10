@@ -1,5 +1,6 @@
 #if os(iOS)
 import BrowserCore
+import DesignSystem
 import Foundation
 import Testing
 import UIKit
@@ -13,7 +14,7 @@ import UIKit
 @Suite(.serialized)
 struct HiddenRevealCaptionTests {
     @Test func aCaptionsWordsShowOnlyInsideTheOpeningOutline() async throws {
-        try #require(UIView.areAnimationsEnabled, "the reveal runs as it does in the app")
+        try #require(UIView.areAnimationsEnabled && !Motion.prefersCrossfade, "the reveal runs as it does in the app, Reduce Motion off")
         let model = MessagesFixtureModel(.hidden)
         let conversation = MessagesFixtureModel.MediaConversation.ivy
         let controller = ConversationViewController(conversation: conversation, model: model, host: CaptionHost())
@@ -64,7 +65,8 @@ struct HiddenRevealCaptionTests {
     /// its old place, where that row was off screen, so its cell left and a second one slid in.
     @Test(arguments: [CGSize(width: 323, height: 620), CGSize(width: 402, height: 874)])
     func hideAgainDrawsEachMovingRowOnce(_ size: CGSize) async throws {
-        try #require(UIView.areAnimationsEnabled, "the move runs as it does in the app")
+        // Reduce Motion covers in one frame: the 17-motion matrix row captures that path.
+        try #require(UIView.areAnimationsEnabled && !Motion.prefersCrossfade, "the move runs as it does in the app, Reduce Motion off")
         let model = MessagesFixtureModel(.hidden)
         let conversation = MessagesFixtureModel.MediaConversation.ivy
         let controller = ConversationViewController(conversation: conversation, model: model, host: CaptionHost())
@@ -86,7 +88,7 @@ struct HiddenRevealCaptionTests {
         window.layer.speed = 0.1
         controller.endHiddenVisit("hideAgain")
 
-        var twice: [String] = [], places: Set<Int> = [], started = false
+        var twice: [String] = [], places: [UUID: Set<Int>] = [:], started = false
         let clock = ContinuousClock(), start = clock.now, end = start.advanced(by: .seconds(30))
         while true {
             guard clock.now < end else { Issue.record("the move never ended"); break }
@@ -98,7 +100,7 @@ struct HiddenRevealCaptionTests {
                     guard let id = cell.message?.id, let layer = cell.layer.presentation(), layer.opacity > 0.02,
                           layer.frame.intersects(shown) else { continue }
                     drawn[id, default: []].append(layer.frame)
-                    places.insert(Int(layer.frame.minY - shown.minY))
+                    if running { places[id, default: []].insert(Int(layer.frame.minY - shown.minY)) }
                 }
                 for (id, frames) in drawn where frames.count > 1 {
                     // Two cells in one place draw as one; apart, the message shows twice.
@@ -113,7 +115,9 @@ struct HiddenRevealCaptionTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(started, "the move was seen running")
-        #expect(places.count > 5, "the rows were sampled moving: \(places.count) drawn places")
+        // One row seen in many places on its way: the move was sampled, not only its ends.
+        let mostPlaces = places.values.map(\.count).max() ?? 0
+        #expect(mostPlaces > 5, "a row was sampled moving: \(mostPlaces) drawn places")
         #expect(twice.isEmpty, "a message drawn twice:\n\(twice.prefix(6).joined(separator: "\n"))")
     }
 

@@ -96,11 +96,17 @@ import UIKit
     @Test func aPlaceRowMirrorsRightToLeft() {
         let fonts = ChatFonts(category: .large)
         for rtl in [false, true] {
+            // In a window, as on screen: the reading direction reaches the row through the hierarchy.
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+            window.traitOverrides.layoutDirection = rtl ? .rightToLeft : .leftToRight
             let card = TeamCardView()
-            card.traitOverrides.layoutDirection = rtl ? .rightToLeft : .leftToRight
+            window.addSubview(card)
             card.configure(
                 ChatTeamMark(byline: .automatic, places: [.settingsSearchEngine], isLocal: true), width: 360, fonts: fonts, places: nil
             )
+            window.layoutIfNeeded()
+            card.layoutIfNeeded()
+            Self.all(card).forEach { $0.layoutIfNeeded() }
             guard let row = Self.all(card).compactMap({ $0 as? TeamPlaceRow }).first,
                   let glyph = row.subviews.compactMap({ $0 as? UIImageView }).first,
                   let title = row.subviews.compactMap({ $0 as? UILabel }).first(where: { $0.text == HelpPlace.settingsSearchEngine.title }),

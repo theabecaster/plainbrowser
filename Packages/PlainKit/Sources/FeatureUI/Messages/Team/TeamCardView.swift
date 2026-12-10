@@ -345,6 +345,8 @@ final class TeamPlaceRow: UIControl {
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (row: TeamPlaceRow, _) in
             row.layer.borderColor = Palette.paperHairline.resolvedColor(with: row.traitCollection).cgColor
         }
+        // The row's sides follow the reading direction: laid out again when it changes.
+        registerForTraitChanges([UITraitLayoutDirection.self]) { (row: TeamPlaceRow, _) in row.setNeedsLayout() }
     }
 
     @available(*, unavailable)

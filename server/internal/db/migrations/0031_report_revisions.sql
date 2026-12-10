@@ -8,15 +8,19 @@
 -- takes a revision an operator read of the old one (rows from before this
 -- migration keep 1; the sequence starts at 2).
 --
--- Its own migration, so its ACCESS EXCLUSIVE locks on the three report
--- tables are held only for these few statements: a NOT NULL column with a
--- constant default (no table rewrite) and a trigger each. Nothing else in
--- this transaction. Past 3 seconds of waiting for a lock it rolls back and
--- db.Migrate tries again, as 0018 does; accounts are never locked.
--- sanctions (small, written only by ban and unban) gets a column the same
--- way, and comments a trigger (SHARE ROW EXCLUSIVE for that one statement:
--- reads go on) that counts each lifted hold or removal (comment_lifts,
--- 0031).
+-- Its own migration, before mod_notices (0032), so its locks are held only
+-- for these few statements, until it commits: ACCESS EXCLUSIVE on the three
+-- report tables (a NOT NULL column with a constant default, no table
+-- rewrite, and a trigger each) and on sanctions (small, written only by
+-- ban and unban; a column), and SHARE ROW EXCLUSIVE on comments (a trigger:
+-- reads go on, writes wait). Nothing else in this transaction. Past 3
+-- seconds of waiting for any one lock it rolls back and db.Migrate tries
+-- again, as 0018 does; accounts are never locked.
+--
+-- The comments trigger counts each lifted hold or removal (held or removed
+-- to visible, by any build) in comment_lifts, in the restoring transaction,
+-- under the comment's row lock. It is here, before any decision exists, so
+-- every lift after a decision is counted (modevents.CommentIsCurrent).
 SET LOCAL lock_timeout = '3s';
 
 ALTER TABLE reports ADD COLUMN rev integer NOT NULL DEFAULT 1;
@@ -43,6 +47,10 @@ CREATE TRIGGER comment_reports_rev BEFORE UPDATE ON comment_reports FOR EACH ROW
     WHEN (OLD.state IS DISTINCT FROM NEW.state OR OLD.outcome IS DISTINCT FROM NEW.outcome) EXECUTE FUNCTION report_rev();
 CREATE TRIGGER ai_reports_rev BEFORE UPDATE ON ai_reports FOR EACH ROW
     WHEN (OLD.state IS DISTINCT FROM NEW.state OR OLD.outcome IS DISTINCT FROM NEW.outcome) EXECUTE FUNCTION report_rev();
+CREATE TABLE comment_lifts (
+    comment_id uuid PRIMARY KEY,
+    n          bigint NOT NULL
+);
 CREATE FUNCTION comment_lifted() RETURNS trigger AS $$
 BEGIN
     INSERT INTO comment_lifts (comment_id, n) VALUES (NEW.id, 1)

@@ -972,7 +972,7 @@ type ReportEntryTarget struct {
 const ReportEntryKeep = 90 * 24 * time.Hour
 
 // ReportEntryTargets reads, without locks, the reports closed since this
-// feature's migration (0031) whose reporter has no entry, or one that says
+// feature's migration (0032) whose reporter has no entry, or one that says
 // another outcome: a previous build closed them (or closed one again with
 // another outcome) during the deploy, and only this build writes entries. Only
 // closes of the last 30 days: an entry retention removed (90 days after its

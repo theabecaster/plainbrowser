@@ -7,7 +7,7 @@ appeal".
 
 Related lanes, not repeated here: `report-alerts` (operator email alerts, auto-hold, rule 11,
 `--json`, `docs/moderation-cli.md`, migration `0030`) and `mod-tui` (`tools/plain-mod`). This
-lane adds the affected person's side and the operator commands it needs. Its migration is `0031` (renumbered from `0032` on 2026-12-10: the loader refuses a gap, so the branch numbers after dev's `0030`; whichever of this and `new-device-journey` lands second renumbers).
+lane adds the affected person's side and the operator commands it needs. Its migrations are `0031_report_revisions` and `0032_mod_notices` (2026-12-10: the loader refuses a gap, so the branch numbers after dev's `0030`; whichever of this and `new-device-journey` lands second renumbers; the revisions and the comments trigger come first, so every lifted restriction after a decision is counted).
 
 ## 1. What exists (origin/dev ec890a58)
 
@@ -266,7 +266,7 @@ the `comments` commands: `report-alerts`' contract and `mod-tui` must follow.
 
 ## 6. Server
 
-**Tables (migration `0031_mod_notices.sql`, additive; `report-alerts` holds `0030`).**
+**Tables (migration `0032_mod_notices.sql`, additive; `report-alerts` holds `0030`).**
 
 ```
 mod_events
@@ -624,7 +624,7 @@ suspend or end accounts that break these terms or the law." with:
 
 Not started: the lead reads this design first (owner, 2026-12-09).
 
-1. **Server; the app routes behind the flag.** Migration `0031` and the backfill; events from
+1. **Server; the app routes behind the flag.** Migrations `0031` and `0032` and the backfill; events from
    hold, automatic hold, remove, ban; reversals; `--silent`, `unsilence`, `--mistake`;
    `--account` and `--rev`; the no-op `ban` on a banned account and the refused second removal;
    the four routes; `report_holds`; deletion; retention; `status` and `notices backfill`
@@ -894,7 +894,7 @@ Where the build differs from the text above, and why:
   build" step. A report a decision rests on is kept from the previous build's retention through
   the column that build already honours (`hold_released_at`, moved to 7 days before the 180-day
   cap and put back after; `report_keeps`), never through the safety-or-legal `hold` flag, which
-  stays the operator's. Reports carry a revision (`rev`, migration `0032`, moved by a trigger on any build's
+  stays the operator's. Reports carry a revision (`rev`, migration `0031`, moved by a trigger on any build's
   change of state or outcome); `reports close --rev` refuses a stale close. `appeals reverse`
   needs the bucket only for a ban.
 

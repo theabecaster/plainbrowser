@@ -216,16 +216,18 @@ and with the app that shows Notices; an earlier deploy first takes those sentenc
 text (§10, §12).
 
 **0031 and 0032 (moderation decisions) during the overlap.** No step waits for the old build to
-stop. 0031 alters no existing table; its backfill takes row locks only. 0032 alone adds a `rev`
-column (constant default, no rewrite) and a trigger to the three report tables, in a transaction
-of its own, so their exclusive locks last only those few statements (capped at 3 seconds of
-waiting and retried, like 0018; accounts and comments are never locked). The old
-build knows nothing of decisions: a ban, unban, hold or removal it makes in the overlap has none.
-A comment the old build restores and then holds or removes again
-gets a decision of its own: the one before is reversed (0032's trigger counts every lifted hold
-or removal in the restoring transaction; a decision notes the count when it is made), and an
-answer to it is refused until then. 0032's trigger on comments waits at most 3 seconds for the
-table, like its report columns, and is tried again. The daily `expire_mod_events` job runs the backfill, which gives each its decision or repairs it
+stop. 0031 (`report_revisions`) runs first, in a transaction of its own: a `rev` column
+(constant default, no rewrite) and a trigger on the three report tables, a column on
+`sanctions` (exclusive locks), and a trigger on `comments` (a share lock: reads go on, comment
+writes wait). Its locks last until it commits, a few statements; each wait is capped at 3
+seconds, then it rolls back and is tried again, like 0018, so a comment write never waits more
+than those seconds behind it. Accounts are never locked. 0032 (`mod_notices`) alters no
+existing table; its backfill takes row locks only (the held and removed comments' rows, then
+the reports'). The old build knows nothing of decisions: a ban, unban, hold or removal it makes
+in the overlap has none. A comment the old build restores and then holds or removes again gets a
+decision of its own: the one before is reversed (0031's trigger counts every lifted hold or
+removal in the restoring transaction, before any decision exists; a decision notes the count
+when it is made), and an answer to it is refused until then. The daily `expire_mod_events` job runs the backfill, which gives each its decision or repairs it
 (and tells the person as the live command would) within a day; `plain-server notices backfill`
 does the same at once and is safe to run at any time, beside every live command (each target
 under the locks the live paths take). The old build's `expire_reports` cannot delete a report a

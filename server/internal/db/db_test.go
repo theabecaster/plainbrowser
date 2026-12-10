@@ -412,7 +412,7 @@ func TestUpgradeFromProduction(t *testing.T) {
 	}
 
 	pool := open()
-	// 0031 (moderation decisions): what stands in production gets its
+	// 0032 (moderation decisions): what stands in production gets its
 	// decision in the migration's backfill. A banned account, a held
 	// comment and a comment removed yesterday, as the old build left them.
 	banned, author := [16]byte{0xAC, 3}, [16]byte{0xAC, 4}
@@ -443,7 +443,7 @@ func TestUpgradeFromProduction(t *testing.T) {
 		(SELECT count(*) FROM mod_events WHERE comment_id = $2 AND phase = 'hidden' AND state = 'active'),
 		(SELECT count(*) FROM mod_events WHERE comment_id = $3 AND phase = 'removed' AND rule = 6)`, banned, held, removed).Scan(&bans, &holds, &removals); err != nil ||
 		bans != 1 || holds != 1 || removals != 1 {
-		t.Fatalf("0031's backfill: bans %d holds %d removals %d: %v", bans, holds, removals, err)
+		t.Fatalf("0032's backfill: bans %d holds %d removals %d: %v", bans, holds, removals, err)
 	}
 	// During the overlap the old build's Delete Account deletes an account
 	// that has decisions (no foreign key holds it); the decisions it leaves
@@ -549,8 +549,8 @@ func TestProductionMigrationsUnchanged(t *testing.T) {
 	}
 }
 
-// 0031 takes no table lock an old build's write holds: with a write open on
-// accounts and on comments, the migration goes through at once.
+// 0032 takes no table lock an old build's write holds: with a write open on
+// accounts, the migration goes through at once.
 func TestModNoticesMigrationTakesNoTableLock(t *testing.T) {
 	ctx := context.Background()
 	ms, err := db.Migrations()
@@ -580,10 +580,10 @@ func TestModNoticesMigrationTakesNoTableLock(t *testing.T) {
 	}
 	start := time.Now()
 	if err := db.Migrate(ctx, pool, ms); err != nil {
-		t.Fatalf("0031 behind an account write: %v", err)
+		t.Fatalf("0032 behind an account write: %v", err)
 	}
 	if took := time.Since(start); took > 2*time.Second {
-		t.Fatalf("0031 waited %v behind a row write", took)
+		t.Fatalf("0032 waited %v behind a row write", took)
 	}
 }
 
@@ -631,7 +631,7 @@ func TestMigrationWaitsOutAnAccountWrite(t *testing.T) {
 	}
 }
 
-// 0031 beside the previous build's expire_reports: a report that build is
+// 0032 beside the previous build's expire_reports: a report that build is
 // deleting (its DELETE not yet committed) when the migration reads the
 // reports gets no hold, so no decision rests on a report that is gone; a
 // report it did not delete keeps its hold.
@@ -683,7 +683,7 @@ func TestModNoticesMigrationHoldsOnlyReportsThatStay(t *testing.T) {
 		t.Fatal(err)
 	}
 	// One try: a try that timed out would be retried after the delete
-	// committed and pass whatever 0031 does, so a timeout fails the test
+	// committed and pass whatever 0032 does, so a timeout fails the test
 	// instead.
 	defer db.SetLockRetries(1)()
 	done := make(chan error, 1)
@@ -721,7 +721,7 @@ func TestModNoticesMigrationHoldsOnlyReportsThatStay(t *testing.T) {
 	}
 }
 
-// 0031 and a ban the previous build made on a report id that both report
+// 0032 and a ban the previous build made on a report id that both report
 // tables hold (a client picks report ids): the sanction does not say
 // which, so both reports are held.
 func TestModNoticesMigrationHoldsBothReportsOfAnAmbiguousBan(t *testing.T) {
@@ -772,7 +772,7 @@ func TestModNoticesMigrationHoldsBothReportsOfAnAmbiguousBan(t *testing.T) {
 	}
 }
 
-// 0031 and bans the previous build made on report ids alone (a client picks
+// 0032 and bans the previous build made on report ids alone (a client picks
 // report ids): a report about someone else, or one received after the ban,
 // is not held as its evidence; the ban's own report is.
 func TestModNoticesMigrationHoldsOnlyTheBansOwnReport(t *testing.T) {
@@ -832,57 +832,80 @@ func TestModNoticesMigrationHoldsOnlyTheBansOwnReport(t *testing.T) {
 	}
 }
 
-// 0032's trigger on comments waits at most 3 seconds for the table: while
-// the old build holds a write on a comment (here 4 seconds), the migration
-// times out, rolls back and is tried again, and the deploy goes on. Once
-// in, a lifted hold is counted for that comment.
+// 0031's trigger on comments waits at most 3 seconds for the table: while
+// the old build holds a write on a comment (here 8 seconds), the migration's
+// queued lock would hold every other comment write behind it; it times out
+// instead, rolls back and is tried again, so another comment write goes
+// through within those seconds, and the deploy goes on. Once in, a lifted
+// hold is counted for that comment.
 func TestReportRevisionsMigrationWaitsOutACommentWrite(t *testing.T) {
 	ctx := context.Background()
 	ms, err := db.Migrations()
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 6)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	at := modNoticesAt(t, ms)
-	if err := db.Migrate(ctx, pool, ms[:at+1]); err != nil {
+	at := -1
+	for i, m := range ms {
+		if m.Name == "report_revisions" {
+			at = i
+		}
+	}
+	if at < 0 {
+		t.Fatal("no report_revisions migration")
+	}
+	if err := db.Migrate(ctx, pool, ms[:at]); err != nil {
 		t.Fatal(err)
 	}
-	author, comment := [16]byte{0xAE, 1}, [16]byte{0xC0, 9}
+	author := [16]byte{0xAE, 1}
 	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`,
 		author, author[:]); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO comments (id, host, account_id, body, body_hash, state, author_tag, created_at, last_reply_at, expires_at)
-		VALUES ($1, 'example.org', $2, 'x', '\x00', 'held', '\x00000000', now(), now(), now() + interval '300 days')`, comment, author); err != nil {
-		t.Fatal(err)
+	held, other := [16]byte{0xC0, 9}, [16]byte{0xC0, 10}
+	for _, c := range [][16]byte{held, other} {
+		if _, err := pool.Exec(ctx, `INSERT INTO comments (id, host, account_id, body, body_hash, state, author_tag, created_at, last_reply_at, expires_at)
+			VALUES ($1, 'example.org', $2, 'x', '\x00', 'held', '\x00000000', now(), now(), now() + interval '300 days')`, c, author); err != nil {
+			t.Fatal(err)
+		}
 	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE comments SET like_count = like_count + 1 WHERE id = $1`, comment); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE comments SET like_count = like_count + 1 WHERE id = $1`, held); err != nil {
 		t.Fatal(err)
 	}
+	start := time.Now()
 	go func() {
-		time.Sleep(4 * time.Second)
+		time.Sleep(8 * time.Second)
 		_ = tx.Commit(ctx)
 	}()
-	start := time.Now()
-	if err := db.Migrate(ctx, pool, ms); err != nil {
+	migrated := make(chan error, 1)
+	go func() { migrated <- db.Migrate(ctx, pool, ms) }()
+	// Another comment write, once the migration waits for the table.
+	time.Sleep(time.Second)
+	if _, err := pool.Exec(ctx, `UPDATE comments SET like_count = like_count + 1 WHERE id = $1`, other); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > 6*time.Second {
+		t.Fatalf("another comment write waited %v behind the migration's lock", took)
+	}
+	if err := <-migrated; err != nil {
 		t.Fatalf("migrate behind a comment write: %v", err)
 	}
-	if took := time.Since(start); took < 3*time.Second {
+	if took := time.Since(start); took < 8*time.Second {
 		t.Fatalf("took %v: the lock was never waited for", took)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE comments SET state = 'visible' WHERE id = $1`, comment); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE comments SET state = 'visible' WHERE id = $1`, held); err != nil {
 		t.Fatal(err)
 	}
 	var n int
-	if err := pool.QueryRow(ctx, `SELECT n FROM comment_lifts WHERE comment_id = $1`, comment).Scan(&n); err != nil || n != 1 {
+	if err := pool.QueryRow(ctx, `SELECT n FROM comment_lifts WHERE comment_id = $1`, held).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("lifts %d: %v", n, err)
 	}
 }

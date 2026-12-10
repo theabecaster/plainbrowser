@@ -11,8 +11,9 @@
 
 -- Nothing here alters an existing table, so no ACCESS EXCLUSIVE lock is
 -- taken on one; the backfill writes only report rows' hold_released_at
--- (row locks). The reports' revision is 0032, in its own short
--- transaction. The cap is kept as in 0030: past 3 seconds of waiting this
+-- (row locks) and locks the held and removed comments' rows while it
+-- reads them. The reports' revision and the count of lifted comment
+-- restrictions are 0031, before it, in their own short transaction. The cap is kept as in 0030: past 3 seconds of waiting this
 -- migration rolls back and db.Migrate tries again.
 SET LOCAL lock_timeout = '3s';
 
@@ -78,16 +79,11 @@ BEGIN
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER mod_events_keep_rev BEFORE DELETE ON mod_events FOR EACH ROW EXECUTE FUNCTION mod_events_keep_rev();
 
--- How many times each comment's hold or removal was lifted (held or
--- removed to visible), by any build: 0032's trigger on comments counts it
--- in the restoring transaction, under the comment's row lock. A comment
--- decision notes the count when it is made; a higher count later means the
+-- A comment decision notes its comment's count of lifted restrictions
+-- (comment_lifts, kept since 0031 by a trigger on comments in the
+-- restoring transaction) when it is made; a higher count later means the
 -- restriction it stood for was lifted (a previous build knows nothing of
 -- decisions), whatever any clock or log says (modevents.CommentIsCurrent).
-CREATE TABLE comment_lifts (
-    comment_id uuid PRIMARY KEY,
-    n          bigint NOT NULL
-);
 CREATE FUNCTION mod_events_lifts_seen() RETURNS trigger AS $$
 BEGIN
     IF NEW.kind = 'comment' THEN
@@ -187,6 +183,12 @@ SELECT gen_random_uuid(), a.id, 'ban', a.ban_rule,
 FROM accounts a
 WHERE a.banned_at IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.account_id = a.id AND e.kind = 'ban' AND e.state = 'active');
+
+-- The held and removed comments are locked first, in id order: a restore
+-- by the previous build either committed before (it is in comment_lifts,
+-- which each decision below notes, and in the state read here) or waits
+-- for this migration and is counted after it.
+SELECT 1 FROM comments WHERE state IN ('held', 'removed') ORDER BY id FOR UPDATE;
 
 -- A hidden event for every held comment whose author exists.
 INSERT INTO mod_events (id, account_id, kind, phase, auto, at, source, comment_id, host, body, state, rev, toast_rev, changed_at, backfilled)

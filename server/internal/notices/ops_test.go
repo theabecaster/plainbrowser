@@ -1,6 +1,7 @@
 package notices_test
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"strings"
@@ -467,6 +468,11 @@ func TestAPreviousBuildsRestoreAndHoldIsANewDecision(t *testing.T) {
 	e.exec(`UPDATE comments SET state = 'visible' WHERE id = $1`, f)
 	e.exec(`UPDATE comments SET state = 'held' WHERE id = $1`, f)
 	e.exec(`DELETE FROM comments WHERE id = $1`, f)
+	// The retention job drops the count of a comment that is gone.
+	e.runJob("expire_mod_events")
+	if e.count(`SELECT count(*) FROM comment_lifts WHERE comment_id = $1`, f) != 0 {
+		t.Fatal("the count of a comment that is gone is kept")
+	}
 	e.mustOps("appeals", "reverse", fev.ID, "--account", "@ana", "--rev", "1")
 	if e.str(`SELECT state FROM mod_events WHERE id::text = $1`, fev.ID) != "reversed" {
 		t.Fatal("the answer to a decision whose comment is gone did not apply")
@@ -489,5 +495,42 @@ func TestASilentDecisionGoesNinetyDaysAfterTheAction(t *testing.T) {
 	e.runJob("expire_mod_events")
 	if n := e.count(`SELECT count(*) FROM mod_events WHERE comment_id = $1`, c); n != 0 {
 		t.Fatalf("%d silent decisions kept past 90 days after the removal", n)
+	}
+}
+
+// This build's command waits behind a previous build's transaction that
+// restored a held comment and held it again (its row lock), then sees the
+// lift it counted: the first hold's decision is not taken as current.
+func TestADecisionWaitingBehindARestoreSeesItsLift(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	c := e.post(ana, "words")
+	e.mustOps("comments", "hold", c.String(), "--account", "@ana")
+	ctx := context.Background()
+	tx, err := e.app.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE comments SET state = 'visible' WHERE id = $1`, c); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.ops("comments", "remove", c.String(), "--account", "@ana", "--rule", "3", "--rev", "1")
+		done <- err
+	}()
+	time.Sleep(500 * time.Millisecond) // the command waits on the comment's row
+	if _, err := tx.Exec(ctx, `UPDATE comments SET state = 'held' WHERE id = $1`, c); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "a previous build restored it") {
+		t.Fatalf("remove after the restore: %v", err)
+	}
+	if e.state(c) != "held" {
+		t.Fatal("the refused removal changed the comment")
 	}
 }

@@ -476,7 +476,7 @@ Appeals go by email to the support address. The owner answers within 14 days and
 report once if it still exists (section 9); otherwise decides on `ops_log` and says so.
 
 **In the app (branch `mod-notices`, 2026-12-09; docs/research/mod-notices-design.md).** Every
-hold, automatic hold, removal and ban records a **decision** (`mod_events`, migration `0031`) in
+hold, automatic hold, removal and ban records a **decision** (`mod_events`, migration `0032`) in
 the same transaction as the action, whatever `PLAIN_MOD_NOTICES` says; so does every restore and
 unban (the decision is reversed). The person sees their decisions in the Passport under Notices
 (wire §12b) once the flag is `routes` or `all`, and appeals each decision once, within 90 days

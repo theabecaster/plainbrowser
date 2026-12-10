@@ -149,7 +149,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, migrations []Migration) er
 		}
 		// A migration that caps its lock wait (SET LOCAL lock_timeout) and hits it is tried
 		// again, so a busy live table delays the deploy instead of failing it half-way. A
-		// deadlock with the previous build (0031 locks report rows its retention deletes) is
+		// deadlock with the previous build (0032 locks report rows its retention deletes) is
 		// tried again too: the migration's transaction rolled back whole.
 		for try := 1; ; try++ {
 			err := apply(ctx, conn, m)

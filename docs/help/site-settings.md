@@ -1,7 +1,7 @@
 ---
 title: Site Settings: what Plain remembers for a site
 title_es: Site Settings: lo que Plain recuerda de un sitio
-keys: { en: [site settings, this site, per site, website settings, site preferences, remember for site], es: [ajustes del sitio, configuración del sitio] }
+keys: { en: [site settings, this site, per site, website settings, site preferences, remember for site, just for this site, only this site, settings for this site], es: [ajustes del sitio, configuración del sitio, solo para este sitio, ajustes de este sitio, para un sitio] }
 place: page.siteSettings
 kind: howto
 since: 2612091530

@@ -1,7 +1,7 @@
 ---
 title: Close all tabs
 title_es: Cerrar todas las pestañas
-keys: { en: [close all tabs, close tabs, too many tabs, clear tabs, close other tabs], es: [cerrar todas las pestañas, demasiadas pestañas] }
+keys: { en: [close all tabs, close tabs, too many tabs, clear tabs, close other tabs, close this tab, close one tab, close current tab, close every tab, undo closing all tabs, reopen all tabs, tabs button, closing tabs], es: [cerrar todas las pestañas, demasiadas pestañas, cerrar esta pestaña, cerrar la pestaña actual, cerrar todas, cierro todas las pestañas, deshacer cerrar todas, recuperar pestañas cerradas, cerrar otras pestañas] }
 place: tabs.switcher
 kind: howto
 since: 2612091530

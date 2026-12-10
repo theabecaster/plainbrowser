@@ -1,7 +1,7 @@
 ---
 title: Reload a page fresh
 title_es: Recargar una página desde cero
-keys: { en: [hard refresh, hard reload, reload without cache, force reload, page is stuck, page looks old, old version of page, fresh from the site, clear cache for page, refresh not working], es: [recarga forzada, recargar sin caché, página vieja, la página no se actualiza, refrescar] }
+keys: { en: [hard refresh, hard reload, reload without cache, force reload, page is stuck, page looks old, old version of page, fresh from the site, clear cache for page, refresh not working, reloading, refreshing], es: [recarga forzada, recargar sin caché, página vieja, la página no se actualiza, refrescar] }
 place: none
 kind: howto
 since: 2612091530

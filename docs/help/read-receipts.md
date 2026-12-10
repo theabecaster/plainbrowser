@@ -1,7 +1,7 @@
 ---
 title: Read receipts
 title_es: Confirmaciones de lectura
-keys: { en: [read receipts, seen, read, turn off read, hide read, message read, sending, sent, delivered, seen by, who read my message, checkmarks], es: [confirmación de lectura, visto, leído, enviado, entregado, quién lo leyó, visto por] }
+keys: { en: [read receipts, seen, read, turn off read, hide read, message read, sending, sent, delivered, seen by, who read my message, checkmarks, know if they read, did they read it, read my message, hide that i read, stop showing read], es: [confirmación de lectura, visto, leído, enviado, entregado, quién lo leyó, visto por, leyeron mi mensaje, ya lo leyó, palomitas, vistos, saber si leyeron, quitar el visto, desactivar el visto, desactivar confirmación de lectura, si vio mi mensaje, lo vio, confirmaciones de lectura, ocultar que leí] }
 place: passport.readReceipts
 kind: howto
 since: 2612091530

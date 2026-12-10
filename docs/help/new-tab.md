@@ -1,7 +1,7 @@
 ---
 title: Open a new tab
 title_es: Abrir una pestaña nueva
-keys: { en: [new tab, open tab, another tab, add tab, plus button], es: [nueva pestaña, abrir pestaña] }
+keys: { en: [new tab, open tab, another tab, add tab, plus button, blank page, blank tab, empty tab, new search, start a new search, type a new address, change the address, go to another site, new tab on ipad, make a new tab, fresh tab], es: [nueva pestaña, abrir pestaña, pestaña nueva, abrir otra pestaña, página en blanco, pestaña vacía, nueva búsqueda, cambiar la dirección, escribir una dirección] }
 place: page.menu
 kind: howto
 since: 2612091530

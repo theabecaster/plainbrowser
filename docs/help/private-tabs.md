@@ -1,7 +1,7 @@
 ---
 title: Private tabs
 title_es: Pestañas privadas
-keys: { en: [private, private tab, incognito, private browsing, no history, secret tab, lock private tabs, face id private], es: [privado, pestaña privada, incógnito, navegación privada] }
+keys: { en: [private, private tab, incognito, private browsing, no history, secret tab, lock private tabs, face id private, browse privately, private mode, without a trace, leave no trace, don't save history, switch to private, go to private tabs, private tabs], es: [privado, pestaña privada, incógnito, navegación privada, modo privado, modo incógnito, navegar en privado, sin dejar rastro, sin historial, ir a pestañas privadas, cambiar a privado, abrir una pestaña privada] }
 place: tabs.private
 kind: howto
 since: 2612091530

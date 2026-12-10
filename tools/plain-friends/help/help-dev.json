@@ -20,14 +20,25 @@
      "source code",
      "share plain",
      "open source",
-     "license"
+     "license",
+     "recommend plain",
+     "invite a friend to plain",
+     "tell a friend about plain",
+     "share plain button",
+     "share the app"
     ],
     "es": [
      "versión",
      "acerca de",
      "soporte",
      "contacto",
-     "código fuente"
+     "código fuente",
+     "compartir plain",
+     "recomendar plain",
+     "invitar a un amigo a plain",
+     "licencia",
+     "versión de plain",
+     "política de privacidad"
     ]
    },
    "place": "settings.about",
@@ -59,13 +70,16 @@
      "star",
      "favorite this page",
      "add bookmark",
-     "bookmark a website"
+     "bookmark a website",
+     "favourite",
+     "bookmarking"
     ],
     "es": [
      "añadir a favoritos",
      "guardar sitio",
      "marcador",
-     "marcar página"
+     "marcar página",
+     "añadir a marcadores"
     ]
    },
    "place": "page.favorite",
@@ -106,7 +120,15 @@
      "agregar amigos",
      "añadir amigo",
      "código qr",
-     "solicitud de amistad"
+     "solicitud de amistad",
+     "agrego a alguien",
+     "agregar a alguien",
+     "buscar amigos",
+     "añadir por usuario",
+     "mi código",
+     "escanear código",
+     "compartir mi enlace",
+     "amigos cerca"
     ]
    },
    "place": "messages.addFriends",
@@ -221,7 +243,10 @@
      "apelar",
      "cuenta cerrada",
      "comentario borrado",
-     "quién me denunció"
+     "quién me denunció",
+     "me cerraron la cuenta",
+     "revisar mi cuenta",
+     "pedir revisión"
     ]
    },
    "place": null,
@@ -254,13 +279,16 @@
      "theme",
      "colors",
      "dark app",
-     "night mode app"
+     "night mode app",
+     "colour",
+     "colours"
     ],
     "es": [
      "apariencia",
      "modo oscuro de la app",
      "tema",
-     "colores"
+     "colores",
+     "color de la app"
     ]
    },
    "place": "settings.appearance",
@@ -291,12 +319,26 @@
      "tabs disappear",
      "keep tabs open",
      "archive setting",
-     "close old tabs"
+     "close old tabs",
+     "how long before archive",
+     "archive after",
+     "archived after",
+     "archive timer",
+     "keep tabs longer",
+     "never archive",
+     "tabs archived",
+     "archiving"
     ],
     "es": [
      "archivar pestañas",
      "dejar de archivar",
-     "pestañas se cierran solas"
+     "pestañas se cierran solas",
+     "cuánto tiempo antes de archivar",
+     "archivar después de",
+     "nunca archivar",
+     "pestañas archivadas automáticamente",
+     "que no se archiven las pestañas",
+     "evitar que se archiven"
     ]
    },
    "place": "settings.archiveTabs",
@@ -328,13 +370,24 @@
      "archived tabs",
      "missing tabs",
      "where did my tabs go",
-     "archive"
+     "archive",
+     "tabs moved",
+     "tabs closed by themselves",
+     "automatically closed tabs",
+     "see archive",
+     "tabs disappear",
+     "put away"
     ],
     "es": [
      "pestañas desaparecieron",
      "pestañas perdidas",
      "pestañas archivadas",
-     "dónde están mis pestañas"
+     "dónde están mis pestañas",
+     "pestañas guardadas",
+     "ver el archivo",
+     "archivo de pestañas",
+     "recuperar pestañas archivadas",
+     "pestañas que desaparecieron"
     ]
    },
    "place": "tabs.archived",
@@ -366,14 +419,23 @@
      "fill my address",
      "shipping address",
      "home address",
-     "address form"
+     "address form",
+     "remove address",
+     "old address",
+     "edit saved address",
+     "delete saved address",
+     "saved addresses"
     ],
     "es": [
      "añadir dirección",
      "guardar dirección",
      "borrar dirección",
      "autocompletar dirección",
-     "dirección de envío"
+     "dirección de envío",
+     "quitar dirección",
+     "eliminar dirección",
+     "dirección vieja",
+     "editar dirección"
     ]
    },
    "place": "settings.autofill",
@@ -413,7 +475,16 @@
      "tarjeta",
      "guardar tarjeta",
      "dirección",
-     "rellenar formularios"
+     "rellenar formularios",
+     "llenar tarjeta",
+     "llenar formularios",
+     "página de pago",
+     "pagar",
+     "tarjeta de crédito",
+     "tarjeta de débito",
+     "escanear tarjeta",
+     "datos de la tarjeta",
+     "rellenar tarjeta"
     ]
    },
    "place": "settings.autofill",
@@ -492,7 +563,15 @@
      "report a comment",
      "nearby messages",
      "scam",
-     "child safety"
+     "child safety",
+     "will they know i blocked",
+     "block someone",
+     "report a message",
+     "harassing",
+     "bullying",
+     "bothering me",
+     "blocked",
+     "blocking"
     ],
     "es": [
      "bloquear",
@@ -503,7 +582,17 @@
      "que deje de escribirme",
      "motivo de la denuncia",
      "denunciar comentario",
-     "estafa"
+     "estafa",
+     "denuncio un mensaje",
+     "denunciar un mensaje",
+     "reportar mensaje",
+     "denunciar a alguien",
+     "bloqueo a alguien",
+     "bloquear a una persona",
+     "me molesta",
+     "me acosa",
+     "se entera",
+     "me está acosando"
     ]
    },
    "place": null,
@@ -609,7 +698,15 @@
      "chat info",
      "unmute",
      "long press chat",
-     "touch and hold chat"
+     "touch and hold chat",
+     "remove chat",
+     "get rid of chat",
+     "remove from chat list",
+     "hide chat",
+     "clear conversation",
+     "pinned",
+     "muted",
+     "deleting a chat"
     ],
     "es": [
      "fijar chat",
@@ -618,7 +715,16 @@
      "marcar como no leído",
      "mantener pulsado",
      "info del chat",
-     "quitar silencio"
+     "quitar silencio",
+     "anclar chat",
+     "borrar conversación",
+     "eliminar chat",
+     "silenciar chat",
+     "archivar chat",
+     "eliminar conversación",
+     "conversaciones",
+     "quitar un chat de la lista",
+     "fijar arriba"
     ]
    },
    "place": "messages",
@@ -685,11 +791,26 @@
      "close tabs",
      "too many tabs",
      "clear tabs",
-     "close other tabs"
+     "close other tabs",
+     "close this tab",
+     "close one tab",
+     "close current tab",
+     "close every tab",
+     "undo closing all tabs",
+     "reopen all tabs",
+     "tabs button",
+     "closing tabs"
     ],
     "es": [
      "cerrar todas las pestañas",
-     "demasiadas pestañas"
+     "demasiadas pestañas",
+     "cerrar esta pestaña",
+     "cerrar la pestaña actual",
+     "cerrar todas",
+     "cierro todas las pestañas",
+     "deshacer cerrar todas",
+     "recuperar pestañas cerradas",
+     "cerrar otras pestañas"
     ]
    },
    "place": "tabs.switcher",
@@ -710,7 +831,7 @@
    "title": "This connection isn't private",
    "titles": {
     "en": "This connection isn't private",
-    "es": "This connection isn't private"
+    "es": "Qué significa This connection isn't private"
    },
    "keys": {
     "en": [
@@ -876,7 +997,8 @@
      "delete my data",
      "delete passport",
      "erase account",
-     "delete everything"
+     "delete everything",
+     "deleting"
     ],
     "es": [
      "borrar cuenta",
@@ -993,7 +1115,11 @@
      "corrected address",
      "can't find site",
      "why did it search",
-     "why did it go to a different site"
+     "why did it go to a different site",
+     "mistyped",
+     "mistyped address",
+     "typed wrong",
+     "suggested sites"
     ],
     "es": [
      "quisiste decir",
@@ -1001,7 +1127,11 @@
      "buscó en su lugar",
      "error al escribir",
      "dirección mal escrita",
-     "por qué buscó"
+     "por qué buscó",
+     "escribí mal",
+     "me equivoqué al escribir",
+     "sitios sugeridos",
+     "página con opciones"
     ]
    },
    "place": null,
@@ -1031,12 +1161,25 @@
      "downloaded file",
      "where is my file",
      "files app",
-     "saved file"
+     "saved file",
+     "my downloads",
+     "downloaded files",
+     "find download",
+     "cancel download",
+     "download failed",
+     "downloading"
     ],
     "es": [
      "descargas",
      "archivo descargado",
-     "dónde está mi archivo"
+     "dónde está mi archivo",
+     "lo que descargué",
+     "descargué",
+     "mis descargas",
+     "dónde encuentro mis descargas",
+     "archivos descargados",
+     "descargar archivo",
+     "cancelar descarga"
     ]
    },
    "place": "downloads",
@@ -1071,7 +1214,14 @@
      "edited",
      "earlier versions",
      "edit history",
-     "see what it said before"
+     "see what it said before",
+     "change a message",
+     "change sent message",
+     "edit time limit",
+     "how long to edit",
+     "after sending",
+     "editing",
+     "unsent"
     ],
     "es": [
      "editar mensaje",
@@ -1080,7 +1230,11 @@
      "error al escribir",
      "editado",
      "versiones anteriores",
-     "historial de ediciones"
+     "historial de ediciones",
+     "cambiar un mensaje",
+     "cuánto tiempo para editar",
+     "límite para editar",
+     "corregir mensaje"
     ]
    },
    "place": null,
@@ -1111,13 +1265,35 @@
      "find bookmarks",
      "saved sites",
      "where are my bookmarks",
-     "safari bookmarks"
+     "safari bookmarks",
+     "rename favorite",
+     "delete favorite",
+     "remove favorite",
+     "reorder favorites",
+     "change order of favorites",
+     "rearrange favorites",
+     "edit favorites",
+     "move a favorite",
+     "favorites in address bar",
+     "favourites",
+     "favourite"
     ],
     "es": [
      "favoritos",
      "marcadores",
      "marcadores importados",
-     "dónde están mis marcadores"
+     "dónde están mis marcadores",
+     "renombrar favorito",
+     "cambiar el nombre de un favorito",
+     "editar favoritos",
+     "borrar favorito",
+     "eliminar favorito",
+     "ordenar favoritos",
+     "cambiar el orden de favoritos",
+     "mover favoritos",
+     "sitios guardados",
+     "quitar un favorito",
+     "marcador"
     ]
    },
    "place": "favorites",
@@ -1148,7 +1324,9 @@
      "search this page",
      "find text",
      "ctrl f",
-     "find word"
+     "find word",
+     "searching the page",
+     "finding"
     ],
     "es": [
      "buscar en la página",
@@ -1230,13 +1408,18 @@
      "remove someone from group",
      "leave group",
      "exit group",
-     "group admin"
+     "group admin",
+     "get out of group"
     ],
     "es": [
      "quitar del grupo",
      "sacar del grupo",
      "salir del grupo",
-     "eliminar miembro"
+     "eliminar miembro",
+     "salirme del grupo",
+     "dejar el grupo",
+     "abandonar grupo",
+     "salir de un grupo"
     ]
    },
    "place": "messages",
@@ -1310,7 +1493,12 @@
      "group picture",
      "group icon",
      "make a group chat",
-     "create a group"
+     "create a group",
+     "group settings",
+     "group info",
+     "group conversation",
+     "group chat settings",
+     "chat with a group"
     ],
     "es": [
      "grupo",
@@ -1318,7 +1506,12 @@
      "nuevo grupo",
      "foto del grupo",
      "cambiar foto",
-     "quitar foto"
+     "quitar foto",
+     "ajustes del grupo",
+     "info del grupo",
+     "configuración del grupo",
+     "nombre del grupo",
+     "crear un grupo"
     ]
    },
    "place": "messages.new",
@@ -1348,11 +1541,29 @@
      "remove element",
      "hide banner",
      "annoying box",
-     "sticky header"
+     "sticky header",
+     "unhide",
+     "show hidden items",
+     "hidden items",
+     "bring back hidden",
+     "undo hide",
+     "hide ads",
+     "hide parts of a page",
+     "hide part of a site",
+     "things i hid"
     ],
     "es": [
      "ocultar elementos",
-     "quitar elementos molestos"
+     "quitar elementos molestos",
+     "volver a mostrar",
+     "mostrar elementos ocultos",
+     "elementos ocultos",
+     "deshacer ocultar",
+     "ocultar anuncios",
+     "quitar banner",
+     "ocultar partes de una página",
+     "quitar cosas de una página",
+     "cosas ocultas"
     ]
    },
    "place": "page.siteSettings",
@@ -1386,7 +1597,9 @@
      "private photos",
      "show all",
      "hide again",
-     "uncover"
+     "uncover",
+     "hiding",
+     "hidden"
     ],
     "es": [
      "ocultar mensaje",
@@ -1424,11 +1637,24 @@
      "previous sites",
      "browsing history",
      "delete history entry",
-     "yesterday page"
+     "yesterday page",
+     "find a page i visited",
+     "search history",
+     "recently visited",
+     "sites i visited",
+     "see history",
+     "my history"
     ],
     "es": [
      "historial",
-     "páginas visitadas"
+     "páginas visitadas",
+     "página que vi",
+     "páginas que visité",
+     "ayer",
+     "buscar en el historial",
+     "sitios visitados",
+     "ver el historial",
+     "mi historial"
     ]
    },
    "place": "history",
@@ -1499,7 +1725,11 @@
      "sync tabs",
      "tabs from my ipad",
      "on other devices",
-     "sync bookmarks"
+     "sync bookmarks",
+     "syncing",
+     "synced",
+     "other phone",
+     "tabs on my other iphone"
     ],
     "es": [
      "sincronizar",
@@ -1538,7 +1768,10 @@
      "history from",
      "import button",
      "bookmarks file",
-     "import not working"
+     "import not working",
+     "after importing",
+     "imported file",
+     "what next after import"
     ],
     "es": [
      "pasos para importar",
@@ -1546,7 +1779,11 @@
      "exportar de safari",
      "elegir archivo",
      "elegir navegador",
-     "importar historial"
+     "importar historial",
+     "después de importar",
+     "archivo exportado",
+     "importar archivo",
+     "no funciona importar"
     ]
    },
    "place": "settings.import",
@@ -1579,13 +1816,22 @@
      "switch from safari",
      "move from chrome",
      "transfer bookmarks",
-     "bring history"
+     "bring history",
+     "importing",
+     "imported"
     ],
     "es": [
      "importar",
      "importar marcadores",
      "pasar marcadores de safari",
-     "traer historial"
+     "traer historial",
+     "traer marcadores",
+     "traigo mis marcadores",
+     "favoritos vacíos",
+     "marcadores de chrome",
+     "marcadores de safari",
+     "pasar de chrome",
+     "cambiar de navegador"
     ]
    },
    "place": "settings.import",
@@ -1777,7 +2023,10 @@
      "copy link",
      "share link",
      "download file",
-     "open link without leaving"
+     "open link without leaving",
+     "open link beside page",
+     "open link next to page",
+     "link side by side"
     ],
     "es": [
      "menú de enlace",
@@ -1786,7 +2035,10 @@
      "abrir en segundo plano",
      "copiar enlace",
      "abrir en otra ventana",
-     "descargar archivo"
+     "descargar archivo",
+     "abrir enlace sin salir",
+     "abrir enlace al lado",
+     "compartir enlace"
     ]
    },
    "place": null,
@@ -1856,12 +2108,33 @@
      "text to speech",
      "audio",
      "listen to page",
-     "voice"
+     "voice",
+     "pause reading",
+     "read the article to me",
+     "read this to me",
+     "headphones",
+     "next paragraph",
+     "previous paragraph",
+     "skip paragraph",
+     "reading speed",
+     "listen to article",
+     "listening"
     ],
     "es": [
      "escuchar",
      "leer en voz alta",
-     "voz"
+     "voz",
+     "audífonos",
+     "auriculares",
+     "pausar la lectura",
+     "siguiente párrafo",
+     "párrafo anterior",
+     "saltar al siguiente párrafo",
+     "velocidad de lectura",
+     "que me lea la página",
+     "leer el artículo en voz alta",
+     "escuchar artículo",
+     "pauso la lectura"
     ]
    },
    "place": "page.listen",
@@ -1898,7 +2171,16 @@
      "cellular data is off",
      "can't be reached",
      "no connection",
-     "no internet"
+     "no internet",
+     "hasn't gone through",
+     "didn't go through",
+     "not going through",
+     "friend hasn't accepted",
+     "waiting to send",
+     "hasnt accepted",
+     "message error",
+     "error sending",
+     "remove failed message"
     ],
     "es": [
      "no se envió",
@@ -1907,7 +2189,13 @@
      "reintentar",
      "borrar mensaje fallido",
      "sin datos móviles",
-     "sin conexión"
+     "sin conexión",
+     "cuando acepte",
+     "no ha aceptado",
+     "esperando que acepte",
+     "no salió",
+     "no le llega",
+     "amigo nuevo"
     ]
    },
    "place": null,
@@ -1981,7 +2269,19 @@
      "6-digit code",
      "code didn't arrive",
      "new code",
-     "spam"
+     "spam",
+     "start chatting",
+     "chat with friends",
+     "message friends",
+     "log in",
+     "messages button",
+     "unread",
+     "get started",
+     "messaging",
+     "message people",
+     "chat feature",
+     "messages icon",
+     "messages on a new tab"
     ],
     "es": [
      "mensajes",
@@ -1992,7 +2292,16 @@
      "código por correo",
      "código de 6 dígitos",
      "no llega el código",
-     "código nuevo"
+     "código nuevo",
+     "mandar mensajes",
+     "chatear",
+     "chatear con amigos",
+     "entrar a mensajes",
+     "mensajes sin leer",
+     "botón de mensajes",
+     "crear una cuenta para mensajes",
+     "empezar a usar mensajes",
+     "configurar mensajes"
     ]
    },
    "place": "messages",
@@ -2003,8 +2312,8 @@
     "es": "Toca Messages en la barra. Continue with Apple o Continue with Email, y elige un username. Con Continue with Email te llega un código de 6 dígitos. Si no llega, mira en spam o pide un código nuevo con el botón bajo el campo."
    },
    "body": {
-    "en": "Tap Messages in the bar. Continue with Apple or Continue with Email, then pick a username: 3 to 20 letters, numbers, periods or underscores.\n\nYour name is optional: type it in the Name (optional) field. Messages are end-to-end encrypted: only the phones in the conversation can read them, except what you send Plain Team, which Plain reads. Browsing never needs an account, and Not Now on the intro's Messages step skips it.\n\nWith Continue with Email, Plain emails you a 6-digit code. Type it in. Not there? Look in your spam folder, tap Open Email App, or ask for a new code with the button under the field. Typed the wrong address? Tap Change.",
-    "es": "Toca Messages en la barra. Continue with Apple o Continue with Email, y elige un username. Con Continue with Email te llega un código de 6 dígitos. Si no llega, mira en spam o pide un código nuevo con el botón bajo el campo."
+    "en": "Tap Messages in the bar. Continue with Apple or Continue with Email, then pick a username: 3 to 20 letters, numbers, periods or underscores.\n\nYour name is optional: type it in the Name (optional) field. Messages are end-to-end encrypted: only the phones in the conversation can read them, except what you send Plain Team, which Plain reads. Browsing never needs an account, and Not Now on the intro's Messages step skips it.\n\nWith Continue with Email, Plain emails you a 6-digit code. Type it in. Not there? Look in your spam folder, tap Open Email App, or ask for a new code with the button under the field. Typed the wrong address? Tap Change.\n\nMessages is in the bar on every page, a new tab too. A dot on it means you have unread messages; muted chats don't count.",
+    "es": "Toca Messages en la barra. Continue with Apple o Continue with Email, y elige un username. Con Continue with Email te llega un código de 6 dígitos. Si no llega, mira en spam o pide un código nuevo con el botón bajo el campo.\n\nMessages está en la barra en cada página, también en una pestaña nueva; un punto en él indica mensajes sin leer."
    },
    "changed": []
   },
@@ -2023,12 +2332,21 @@
      "page menu",
      "options",
      "where is",
-     "toolbar"
+     "toolbar",
+     "settings",
+     "plain settings",
+     "where are settings"
     ],
     "es": [
      "menú",
      "tres puntos",
-     "opciones"
+     "opciones",
+     "ajustes",
+     "ajustes de plain",
+     "configuración de plain",
+     "opciones de la página",
+     "más opciones",
+     "menú de tres puntos"
     ]
    },
    "place": "page.menu",
@@ -2058,12 +2376,16 @@
      "message someone",
      "write to friend",
      "new conversation",
-     "send message"
+     "send message",
+     "text someone",
+     "text a friend"
     ],
     "es": [
      "nuevo mensaje",
      "empezar chat",
-     "escribir a un amigo"
+     "escribir a un amigo",
+     "mandar un mensaje",
+     "escribirle a alguien"
     ]
    },
    "place": "messages.new",
@@ -2099,7 +2421,9 @@
      "reinstall",
      "too many devices",
      "try again",
-     "device limit"
+     "device limit",
+     "setting up messages",
+     "stuck setting up"
     ],
     "es": [
      "teléfono nuevo",
@@ -2107,7 +2431,12 @@
      "mensajes perdidos",
      "empezar de cero",
      "reinstalar",
-     "demasiados dispositivos"
+     "demasiados dispositivos",
+     "setting up messages",
+     "no avanza",
+     "se queda cargando",
+     "configurando mensajes",
+     "buscando tus mensajes"
     ]
    },
    "place": "passport",
@@ -2136,11 +2465,29 @@
      "open tab",
      "another tab",
      "add tab",
-     "plus button"
+     "plus button",
+     "blank page",
+     "blank tab",
+     "empty tab",
+     "new search",
+     "start a new search",
+     "type a new address",
+     "change the address",
+     "go to another site",
+     "new tab on ipad",
+     "make a new tab",
+     "fresh tab"
     ],
     "es": [
      "nueva pestaña",
-     "abrir pestaña"
+     "abrir pestaña",
+     "pestaña nueva",
+     "abrir otra pestaña",
+     "página en blanco",
+     "pestaña vacía",
+     "nueva búsqueda",
+     "cambiar la dirección",
+     "escribir una dirección"
     ]
    },
    "place": "page.menu",
@@ -2169,8 +2516,7 @@
      "bookmark folders",
      "favorites folders",
      "organize bookmarks",
-     "new folder",
-     "sort favorites"
+     "new folder"
     ],
     "es": [
      "carpetas",
@@ -2430,7 +2776,8 @@
      "responder desde la notificación",
      "respuesta rápida",
      "responder sin abrir",
-     "pantalla de bloqueo"
+     "pantalla de bloqueo",
+     "responder desde las notificaciones"
     ]
    },
    "place": null,
@@ -2464,14 +2811,34 @@
      "badge",
      "turn on notifications",
      "not now",
-     "know when replies"
+     "know when replies",
+     "buzzing",
+     "vibrate",
+     "stop notifications from one chat",
+     "mute a chat",
+     "mute conversation",
+     "too many notifications",
+     "silence notifications",
+     "know when they reply",
+     "notified",
+     "notification",
+     "alerting",
+     "message alerts"
     ],
     "es": [
      "notificaciones",
      "avisos",
      "no me llegan notificaciones",
      "activar notificaciones",
-     "ahora no"
+     "ahora no",
+     "silenciar un chat",
+     "vibra",
+     "dejar de recibir notificaciones",
+     "notificaciones de un chat",
+     "silenciar conversación",
+     "saber cuando responda",
+     "notificación",
+     "vibrar"
     ]
    },
    "place": "passport.notifications",
@@ -2579,7 +2946,9 @@
      "light mode site",
      "moon",
      "sun",
-     "turn off dark"
+     "turn off dark",
+     "darker",
+     "lighter"
     ],
     "es": [
      "este sitio oscuro",
@@ -2704,7 +3073,8 @@
      "add contact",
      "3d model",
      "ar",
-     "ar quick look"
+     "ar quick look",
+     "boarding passes"
     ],
     "es": [
      "añadir a wallet",
@@ -2753,7 +3123,11 @@
      "member number",
      "member since",
      "card",
-     "username"
+     "username",
+     "account page",
+     "open my account",
+     "account settings",
+     "my profile"
     ],
     "es": [
      "pasaporte",
@@ -2766,7 +3140,10 @@
      "mi código",
      "tarjeta",
      "número de miembro",
-     "nombre de usuario"
+     "nombre de usuario",
+     "página de mi cuenta",
+     "ajustes de cuenta",
+     "mi perfil"
     ]
    },
    "place": "passport",
@@ -2806,7 +3183,8 @@
      "autofill password",
      "password won't fill",
      "login won't fill",
-     "fill password"
+     "fill password",
+     "saving passwords"
     ],
     "es": [
      "contraseñas",
@@ -2843,9 +3221,10 @@
      "camera",
      "microphone",
      "allow location",
-     "said no by accident",
      "site asked",
-     "motion"
+     "motion",
+     "said no to location",
+     "denied permission"
     ],
     "es": [
      "permisos",
@@ -3006,13 +3385,20 @@
      "help chat",
      "how does this work",
      "automatic answers",
-     "who answers"
+     "who answers",
+     "who is answering",
+     "is this a bot",
+     "real person",
+     "talking to a person"
     ],
     "es": [
      "este chat",
      "plain team",
      "ayuda",
-     "cómo funciona"
+     "cómo funciona",
+     "quién me contesta",
+     "es un bot",
+     "persona real"
     ]
    },
    "place": null,
@@ -3122,12 +3508,24 @@
      "how many trackers",
      "blocked trackers",
      "what was blocked",
-     "tracking"
+     "tracking",
+     "sites that track me",
+     "who tracked me",
+     "tried to track",
+     "track me",
+     "trackers on this site"
     ],
     "es": [
      "informe de privacidad",
      "rastreadores bloqueados",
-     "cuántos rastreadores"
+     "cuántos rastreadores",
+     "qué sitios me rastrean",
+     "rastreadores",
+     "me rastrearon",
+     "rastreo",
+     "informe de rastreadores",
+     "rastreador",
+     "rastrearme"
     ]
    },
    "place": "settings.privacyReport",
@@ -3201,13 +3599,29 @@
      "no history",
      "secret tab",
      "lock private tabs",
-     "face id private"
+     "face id private",
+     "browse privately",
+     "private mode",
+     "without a trace",
+     "leave no trace",
+     "don't save history",
+     "switch to private",
+     "go to private tabs",
+     "private tabs"
     ],
     "es": [
      "privado",
      "pestaña privada",
      "incógnito",
-     "navegación privada"
+     "navegación privada",
+     "modo privado",
+     "modo incógnito",
+     "navegar en privado",
+     "sin dejar rastro",
+     "sin historial",
+     "ir a pestañas privadas",
+     "cambiar a privado",
+     "abrir una pestaña privada"
     ]
    },
    "place": "tabs.private",
@@ -3278,7 +3692,8 @@
      "like a message",
      "tapback",
      "double tap",
-     "remove reaction"
+     "remove reaction",
+     "reacting"
     ],
     "es": [
      "reaccionar",
@@ -3287,7 +3702,8 @@
      "emoji",
      "corazón",
      "me gusta",
-     "doble toque"
+     "doble toque",
+     "reacciono a un mensaje"
     ]
    },
    "place": null,
@@ -3316,12 +3732,20 @@
      "save for later",
      "read offline",
      "offline",
-     "save article"
+     "save article",
+     "saved copy",
+     "showing your saved copy",
+     "offline copy",
+     "keep a copy"
     ],
     "es": [
      "leer después",
      "guardar para luego",
-     "leer sin conexión"
+     "leer sin conexión",
+     "copia guardada",
+     "copia sin conexión",
+     "guardar artículo",
+     "leer más tarde"
     ]
    },
    "place": "page.readLater",
@@ -3329,11 +3753,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Open More and tap Read Later. On an article Plain keeps a copy, so you can read it offline.",
-    "es": "Abre More y toca Read Later. En un artículo Plain guarda una copia para leerla sin conexión. Está en More › Reading List."
+    "es": "Abre More y toca Read Later. En un artículo Plain guarda una copia para leerla sin conexión. Está en More › Reading List. Si una página guardada no carga, Plain abre tu copia y dice Showing your saved copy; Try Again la vuelve a pedir al sitio."
    },
    "body": {
-    "en": "Open More and tap Read Later. On an article Plain keeps a copy, so you can read it offline.\n\nFind it in More › Reading List. Tap Saved in More to take it out. From another app, pick Plain in its share sheet, then Read Later.",
-    "es": "Abre More y toca Read Later. En un artículo Plain guarda una copia para leerla sin conexión. Está en More › Reading List."
+    "en": "Open More and tap Read Later. On an article Plain keeps a copy, so you can read it offline.\n\nFind it in More › Reading List. Tap Saved in More to take it out. From another app, pick Plain in its share sheet, then Read Later.\n\nIf a saved page can't load, Plain opens your copy and says Showing your saved copy. Try Again asks the site for it once more.",
+    "es": "Abre More y toca Read Later. En un artículo Plain guarda una copia para leerla sin conexión. Está en More › Reading List. Si una página guardada no carga, Plain abre tu copia y dice Showing your saved copy; Try Again la vuelve a pedir al sitio."
    },
    "changed": []
   },
@@ -3357,7 +3781,12 @@
      "delivered",
      "seen by",
      "who read my message",
-     "checkmarks"
+     "checkmarks",
+     "know if they read",
+     "did they read it",
+     "read my message",
+     "hide that i read",
+     "stop showing read"
     ],
     "es": [
      "confirmación de lectura",
@@ -3366,7 +3795,19 @@
      "enviado",
      "entregado",
      "quién lo leyó",
-     "visto por"
+     "visto por",
+     "leyeron mi mensaje",
+     "ya lo leyó",
+     "palomitas",
+     "vistos",
+     "saber si leyeron",
+     "quitar el visto",
+     "desactivar el visto",
+     "desactivar confirmación de lectura",
+     "si vio mi mensaje",
+     "lo vio",
+     "confirmaciones de lectura",
+     "ocultar que leí"
     ]
    },
    "place": "passport.readReceipts",
@@ -3397,12 +3838,24 @@
      "clean page",
      "no clutter",
      "article view",
-     "read article"
+     "read article",
+     "without ads",
+     "just the text",
+     "no ads",
+     "distraction free",
+     "reader mode"
     ],
     "es": [
      "lector",
      "modo lectura",
-     "vista de lectura"
+     "vista de lectura",
+     "leer sin anuncios",
+     "solo el texto",
+     "artículo limpio",
+     "sin distracciones",
+     "modo lector",
+     "leer el artículo",
+     "leo un artículo"
     ]
    },
    "place": "page.reader",
@@ -3469,7 +3922,9 @@
      "old version of page",
      "fresh from the site",
      "clear cache for page",
-     "refresh not working"
+     "refresh not working",
+     "reloading",
+     "refreshing"
     ],
     "es": [
      "recarga forzada",
@@ -3507,7 +3962,9 @@
      "undo close",
      "recover tab",
      "bring back tab",
-     "recently closed"
+     "recently closed",
+     "reopening",
+     "closed tabs"
     ],
     "es": [
      "reabrir pestaña",
@@ -3543,14 +4000,18 @@
      "quote",
      "respond to one message",
      "swipe to reply",
-     "reply to a specific message"
+     "reply to a specific message",
+     "replying",
+     "replies"
     ],
     "es": [
      "responder",
      "responder a un mensaje",
      "citar",
      "contestar un mensaje",
-     "deslizar para responder"
+     "deslizar para responder",
+     "responder a un mensaje específico",
+     "contestar a un mensaje"
     ]
    },
    "place": null,
@@ -3580,8 +4041,8 @@
      "feedback",
      "suggestion",
      "feature request",
-     "something broken",
-     "contact abe"
+     "contact abe",
+     "bug in plain"
     ],
     "es": [
      "error",
@@ -3660,14 +4121,25 @@
      "long press image",
      "touch and hold image",
      "save picture to photos",
-     "image menu"
+     "image menu",
+     "save to camera roll",
+     "gallery",
+     "save photo"
     ],
     "es": [
      "guardar imagen",
      "copiar imagen",
      "descargar foto",
      "guardar foto de la web",
-     "mantener pulsada imagen"
+     "mantener pulsada imagen",
+     "guardar foto",
+     "galería",
+     "guardar en la galería",
+     "guardo una foto",
+     "guardar imagen en fotos",
+     "carrete",
+     "descargar imagen",
+     "imágenes"
     ]
    },
    "place": null,
@@ -3698,14 +4170,16 @@
      "find a conversation",
      "look for a person",
      "search messages",
-     "search friends"
+     "search friends",
+     "searching"
     ],
     "es": [
      "buscar",
      "buscar chats",
      "encontrar un chat",
      "buscar conversación",
-     "buscar personas"
+     "buscar personas",
+     "buscar en mis conversaciones"
     ]
    },
    "place": null,
@@ -3814,12 +4288,16 @@
      "share with friend",
      "send link to friend",
      "send in plain",
-     "message a link"
+     "message a link",
+     "share page with someone",
+     "share with someone in plain",
+     "send this page"
     ],
     "es": [
      "enviar página",
      "mandar a un amigo",
-     "enviar enlace"
+     "enviar enlace",
+     "mandar esta página"
     ]
    },
    "place": "page.send",
@@ -3850,12 +4328,20 @@
      "share to plain",
      "share sheet shows nobody",
      "nobody in share sheet",
-     "send from instagram"
+     "send from instagram",
+     "from other apps",
+     "send later",
+     "friend didn't get it",
+     "save from another app"
     ],
     "es": [
      "compartir desde otra app",
      "hoja de compartir",
-     "no aparece nadie"
+     "no aparece nadie",
+     "guardar desde otra app",
+     "desde otra app",
+     "compartir a plain",
+     "enviar más tarde"
     ]
    },
    "place": null,
@@ -3887,14 +4373,34 @@
      "pdf",
      "add to home screen",
      "copy link",
-     "send link"
+     "send link",
+     "copy address",
+     "copy url",
+     "copy web address",
+     "copy page link",
+     "share to another app",
+     "send via whatsapp",
+     "text a link",
+     "send by text",
+     "sharing",
+     "printing"
     ],
     "es": [
      "compartir",
      "imprimir",
      "guardar como pdf",
      "pantalla de inicio",
-     "copiar enlace"
+     "copiar enlace",
+     "copiar la dirección",
+     "copiar url",
+     "copiar el enlace de la página",
+     "copio el enlace",
+     "copio la dirección",
+     "compartir por otra app",
+     "compartir por whatsapp",
+     "compartir página",
+     "comparto una página",
+     "imprimo una página"
     ]
    },
    "place": "page.share",
@@ -4018,7 +4524,8 @@
      "más estrecho",
      "divisor",
      "historial al lado",
-     "mensajes al lado"
+     "mensajes al lado",
+     "al lado de la página"
     ]
    },
    "place": null,
@@ -4047,7 +4554,9 @@
      "log out",
      "logout",
      "signout",
-     "leave messages"
+     "leave messages",
+     "signing out",
+     "logged out"
     ],
     "es": [
      "cerrar sesión",
@@ -4117,12 +4626,24 @@
      "talk about this site",
      "comment bubble",
      "public comments",
-     "write a comment"
+     "write a comment",
+     "send a comment to a friend",
+     "share a comment",
+     "send in messages",
+     "like a comment",
+     "unlike"
     ],
     "es": [
      "comentarios",
      "comentar",
-     "comentarios del sitio"
+     "comentarios del sitio",
+     "enviar comentario a un amigo",
+     "compartir un comentario",
+     "comentario por mensaje",
+     "escribir un comentario",
+     "comentarios públicos",
+     "comento",
+     "comentar en una página"
     ]
    },
    "place": "page.comments",
@@ -4152,11 +4673,17 @@
      "per site",
      "website settings",
      "site preferences",
-     "remember for site"
+     "remember for site",
+     "just for this site",
+     "only this site",
+     "settings for this site"
     ],
     "es": [
      "ajustes del sitio",
-     "configuración del sitio"
+     "configuración del sitio",
+     "solo para este sitio",
+     "ajustes de este sitio",
+     "para un sitio"
     ]
    },
    "place": "page.siteSettings",
@@ -4192,7 +4719,8 @@
      "swap sides",
      "close split",
      "ipad split",
-     "duo split"
+     "duo split",
+     "splitting"
     ],
     "es": [
      "dividir",
@@ -4231,12 +4759,24 @@
      "stop the voice",
      "turn off listen",
      "pause listen",
-     "stop audio"
+     "stop audio",
+     "pause reading",
+     "pause the article",
+     "stop reading to me",
+     "headphones",
+     "pause audio"
     ],
     "es": [
      "dejar de escuchar",
      "parar la lectura",
-     "detener voz"
+     "detener voz",
+     "pausar la lectura",
+     "parar de leer",
+     "audífonos",
+     "auriculares",
+     "detener la lectura",
+     "que deje de leer",
+     "pauso la lectura"
     ]
    },
    "place": "page.listen",
@@ -4270,14 +4810,17 @@
      "pinch",
      "turn on apple intelligence",
      "summarize missing",
-     "no summarize"
+     "no summarize",
+     "summarise",
+     "summarizing"
     ],
     "es": [
      "resumir",
      "resumen",
      "resumen de la página",
      "activar apple intelligence",
-     "no aparece resumir"
+     "no aparece resumir",
+     "resumo una página"
     ]
    },
    "place": "page.summarize",
@@ -4433,15 +4976,41 @@
      "switch tabs",
      "close tab",
      "other tabs",
-     "tab overview",
      "show all tabs",
-     "show my tabs"
+     "switch between tabs",
+     "swipe between tabs",
+     "swipe the address bar",
+     "swipe up on the bar",
+     "swiping up",
+     "tabs button",
+     "tab view",
+     "search tabs",
+     "closed tabs",
+     "every tab",
+     "open pages",
+     "go to another tab",
+     "next tab",
+     "previous tab",
+     "press and hold tabs button",
+     "search tabs by title"
     ],
     "es": [
      "pestañas",
      "ver pestañas",
      "cerrar pestaña",
-     "cambiar de pestaña"
+     "cambiar de pestaña",
+     "ver todas las pestañas",
+     "pestañas abiertas",
+     "deslizar entre pestañas",
+     "cambiar deslizando",
+     "botón de pestañas",
+     "vista de pestañas",
+     "buscar entre pestañas",
+     "recuperar una pestaña cerrada",
+     "ir a otra pestaña",
+     "mis pestañas",
+     "pasar de una pestaña a otra",
+     "mantener apretado pestañas"
     ]
    },
    "place": "tabs.switcher",
@@ -4476,7 +5045,17 @@
      "close this tab",
      "switch tabs",
      "tab shortcuts",
-     "close current tab"
+     "close current tab",
+     "last tab",
+     "go to previous tab",
+     "tab grid",
+     "tabs button",
+     "go to next tab",
+     "jump to next tab",
+     "long press tabs icon",
+     "press and hold tabs",
+     "tab before",
+     "go back a tab"
     ],
     "es": [
      "menú de pestañas",
@@ -4484,7 +5063,14 @@
      "pestaña anterior",
      "pestaña siguiente",
      "cerrar pestaña",
-     "mostrar todas las pestañas"
+     "mostrar todas las pestañas",
+     "pestaña de antes",
+     "volver a la pestaña anterior",
+     "última pestaña",
+     "botón de pestañas",
+     "ir a la pestaña anterior",
+     "cuadrícula de pestañas",
+     "mantener presionado pestañas"
     ]
    },
    "place": null,
@@ -4550,13 +5136,32 @@
      "translation",
      "another language",
      "foreign language",
-     "english"
+     "english",
+     "translate page",
+     "page in another language",
+     "translate to english",
+     "spanish",
+     "french",
+     "german",
+     "chinese",
+     "foreign page",
+     "translating",
+     "translated"
     ],
     "es": [
      "traducir",
      "traducción",
      "otro idioma",
-     "traducir página"
+     "traducir página",
+     "traduzco una página",
+     "página en inglés",
+     "inglés",
+     "en otro idioma",
+     "traducir al español",
+     "idioma",
+     "francés",
+     "alemán",
+     "página en otro idioma"
     ]
    },
    "place": "page.translate",
@@ -4586,12 +5191,18 @@
      "undo block",
      "blocked by mistake",
      "blocked list",
-     "remove block"
+     "remove block",
+     "unblocking"
     ],
     "es": [
      "desbloquear",
      "quitar bloqueo",
-     "bloqueé por error"
+     "bloqueé por error",
+     "desbloqueo a alguien",
+     "desbloquear a una persona",
+     "lista de bloqueados",
+     "bloqueados",
+     "quitar de bloqueados"
     ]
    },
    "place": "passport",
@@ -4620,9 +5231,9 @@
      "new features",
      "latest version",
      "update",
-     "changes",
      "release notes",
-     "new in this version"
+     "new in this version",
+     "what changed"
     ],
     "es": [
      "novedades",
@@ -4699,7 +5310,8 @@
      "font size",
      "make text bigger",
      "zoom in",
-     "text too small"
+     "text too small",
+     "zooming"
     ],
     "es": [
      "tamaño de texto",

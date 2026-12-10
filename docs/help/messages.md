@@ -1,7 +1,7 @@
 ---
 title: Start using Messages
 title_es: Empezar a usar Messages
-keys: { en: [messages, sign up, create account, account, chat, username, sign in, join messages, email code, 6-digit code, code didn't arrive, new code, spam], es: [mensajes, crear cuenta, registrarse, iniciar sesión, nombre de usuario, código por correo, código de 6 dígitos, no llega el código, código nuevo] }
+keys: { en: [messages, sign up, create account, account, chat, username, sign in, join messages, email code, 6-digit code, code didn't arrive, new code, spam, start chatting, chat with friends, message friends, log in, messages button, unread, get started, messaging, message people, chat feature, messages icon, messages on a new tab], es: [mensajes, crear cuenta, registrarse, iniciar sesión, nombre de usuario, código por correo, código de 6 dígitos, no llega el código, código nuevo, mandar mensajes, chatear, chatear con amigos, entrar a mensajes, mensajes sin leer, botón de mensajes, crear una cuenta para mensajes, empezar a usar mensajes, configurar mensajes] }
 place: messages
 kind: howto
 since: 2612091530
@@ -12,5 +12,9 @@ Tap Messages in the bar. Continue with Apple or Continue with Email, then pick a
 Your name is optional: type it in the Name (optional) field. Messages are end-to-end encrypted: only the phones in the conversation can read them, except what you send Plain Team, which Plain reads. Browsing never needs an account, and Not Now on the intro's Messages step skips it.
 
 With Continue with Email, Plain emails you a 6-digit code. Type it in. Not there? Look in your spam folder, tap Open Email App, or ask for a new code with the button under the field. Typed the wrong address? Tap Change.
+
+Messages is in the bar on every page, a new tab too. A dot on it means you have unread messages; muted chats don't count.
 <!-- es -->
 Toca Messages en la barra. Continue with Apple o Continue with Email, y elige un username. Con Continue with Email te llega un código de 6 dígitos. Si no llega, mira en spam o pide un código nuevo con el botón bajo el campo.
+
+Messages está en la barra en cada página, también en una pestaña nueva; un punto en él indica mensajes sin leer.

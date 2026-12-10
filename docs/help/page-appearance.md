@@ -1,7 +1,7 @@
 ---
 title: Dark or light, for one site
 title_es: Oscuro o claro, para un sitio
-keys: { en: [this site dark, stop dark mode, site too dark, dark mode for this site, light mode site, moon, sun, turn off dark], es: [este sitio oscuro, quitar modo oscuro, sitio muy oscuro, luna] }
+keys: { en: [this site dark, stop dark mode, site too dark, dark mode for this site, light mode site, moon, sun, turn off dark, darker, lighter], es: [este sitio oscuro, quitar modo oscuro, sitio muy oscuro, luna] }
 place: page.appearance
 kind: howto
 since: 2612091530

@@ -1,7 +1,7 @@
 ---
 title: Site Comments
 title_es: Site Comments
-keys: { en: [site comments, comments, discuss, talk about this site, comment bubble, public comments, write a comment], es: [comentarios, comentar, comentarios del sitio] }
+keys: { en: [site comments, comments, discuss, talk about this site, comment bubble, public comments, write a comment, send a comment to a friend, share a comment, send in messages, like a comment, unlike], es: [comentarios, comentar, comentarios del sitio, enviar comentario a un amigo, compartir un comentario, comentario por mensaje, escribir un comentario, comentarios públicos, comento, comentar en una página] }
 place: page.comments
 kind: howto
 since: 2612091530

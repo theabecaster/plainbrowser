@@ -1,7 +1,7 @@
 ---
 title: Bookmark folders
 title_es: Carpetas de marcadores
-keys: { en: [folders, bookmark folders, favorites folders, organize bookmarks, new folder, sort favorites], es: [carpetas, carpetas de favoritos, organizar marcadores] }
+keys: { en: [folders, bookmark folders, favorites folders, organize bookmarks, new folder], es: [carpetas, carpetas de favoritos, organizar marcadores] }
 place: favorites
 kind: absent
 since: 2612091530

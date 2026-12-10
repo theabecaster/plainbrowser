@@ -1,7 +1,7 @@
 ---
 title: Save an address for AutoFill
 title_es: Guardar una dirección para AutoFill
-keys: { en: [add address, save address, delete address, autofill address, fill my address, shipping address, home address, address form], es: [añadir dirección, guardar dirección, borrar dirección, autocompletar dirección, dirección de envío] }
+keys: { en: [add address, save address, delete address, autofill address, fill my address, shipping address, home address, address form, remove address, old address, edit saved address, delete saved address, saved addresses], es: [añadir dirección, guardar dirección, borrar dirección, autocompletar dirección, dirección de envío, quitar dirección, eliminar dirección, dirección vieja, editar dirección] }
 place: settings.autofill
 kind: howto
 since: 2612091530

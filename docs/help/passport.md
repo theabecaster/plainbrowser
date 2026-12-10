@@ -1,7 +1,7 @@
 ---
 title: Your Passport: name, photo and account
 title_es: Tu Passport: nombre, foto y cuenta
-keys: { en: [passport, profile, my account, name, photo, profile picture, change name, my picture, change photo, remove photo, my code, member number, member since, card, username], es: [pasaporte, perfil, mi cuenta, foto, cambiar nombre, cambiar foto, quitar foto, mi código, tarjeta, número de miembro, nombre de usuario] }
+keys: { en: [passport, profile, my account, name, photo, profile picture, change name, my picture, change photo, remove photo, my code, member number, member since, card, username, account page, open my account, account settings, my profile], es: [pasaporte, perfil, mi cuenta, foto, cambiar nombre, cambiar foto, quitar foto, mi código, tarjeta, número de miembro, nombre de usuario, página de mi cuenta, ajustes de cuenta, mi perfil] }
 place: passport
 kind: howto
 since: 2612091530

@@ -1,7 +1,7 @@
 ---
 title: Import step by step
 title_es: Importar paso a paso
-keys: { en: [import steps, how to import, export from safari, choose file, choose browser, history from, import button, bookmarks file, import not working], es: [pasos para importar, cómo importar, exportar de safari, elegir archivo, elegir navegador, importar historial] }
+keys: { en: [import steps, how to import, export from safari, choose file, choose browser, history from, import button, bookmarks file, import not working, after importing, imported file, what next after import], es: [pasos para importar, cómo importar, exportar de safari, elegir archivo, elegir navegador, importar historial, después de importar, archivo exportado, importar archivo, no funciona importar] }
 place: settings.import
 kind: howto
 since: 2612091530

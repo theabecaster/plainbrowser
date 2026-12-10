@@ -1,7 +1,7 @@
 ---
 title: Where your old tabs went
 title_es: Dónde están tus pestañas viejas
-keys: { en: [old tabs, tabs disappeared, tabs gone, lost tabs, archived tabs, missing tabs, where did my tabs go, archive], es: [pestañas desaparecieron, pestañas perdidas, pestañas archivadas, dónde están mis pestañas] }
+keys: { en: [old tabs, tabs disappeared, tabs gone, lost tabs, archived tabs, missing tabs, where did my tabs go, archive, tabs moved, tabs closed by themselves, automatically closed tabs, see archive, tabs disappear, put away], es: [pestañas desaparecieron, pestañas perdidas, pestañas archivadas, dónde están mis pestañas, pestañas guardadas, ver el archivo, archivo de pestañas, recuperar pestañas archivadas, pestañas que desaparecieron] }
 place: tabs.archived
 kind: howto
 since: 2612091530

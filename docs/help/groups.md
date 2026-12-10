@@ -1,7 +1,7 @@
 ---
 title: Group chats
 title_es: Chats de grupo
-keys: { en: [group, group chat, new group, add people, group name, group photo, add photo, change photo, remove photo, group picture, group icon, make a group chat, create a group], es: [grupo, chat de grupo, nuevo grupo, foto del grupo, cambiar foto, quitar foto] }
+keys: { en: [group, group chat, new group, add people, group name, group photo, add photo, change photo, remove photo, group picture, group icon, make a group chat, create a group, group settings, group info, group conversation, group chat settings, chat with a group], es: [grupo, chat de grupo, nuevo grupo, foto del grupo, cambiar foto, quitar foto, ajustes del grupo, info del grupo, configuración del grupo, nombre del grupo, crear un grupo] }
 place: messages.new
 kind: howto
 since: 2612091530

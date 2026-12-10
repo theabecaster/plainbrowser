@@ -1,7 +1,7 @@
 ---
 title: Pin, mute or delete a chat
 title_es: Fijar, silenciar o borrar un chat
-keys: { en: [pin chat, mute, silence chat, delete chat, delete conversation, mark unread, archive chat, chat info, unmute, long press chat, touch and hold chat], es: [fijar chat, silenciar, borrar chat, marcar como no leído, mantener pulsado, info del chat, quitar silencio] }
+keys: { en: [pin chat, mute, silence chat, delete chat, delete conversation, mark unread, archive chat, chat info, unmute, long press chat, touch and hold chat, remove chat, get rid of chat, remove from chat list, hide chat, clear conversation, pinned, muted, deleting a chat], es: [fijar chat, silenciar, borrar chat, marcar como no leído, mantener pulsado, info del chat, quitar silencio, anclar chat, borrar conversación, eliminar chat, silenciar chat, archivar chat, eliminar conversación, conversaciones, quitar un chat de la lista, fijar arriba] }
 place: messages
 kind: howto
 since: 2612091530

@@ -1,7 +1,7 @@
 ---
 title: Search your chats
 title_es: Buscar en tus chats
-keys: { en: [search, search chats, find a chat, find a conversation, look for a person, search messages, search friends], es: [buscar, buscar chats, encontrar un chat, buscar conversación, buscar personas] }
+keys: { en: [search, search chats, find a chat, find a conversation, look for a person, search messages, search friends, searching], es: [buscar, buscar chats, encontrar un chat, buscar conversación, buscar personas, buscar en mis conversaciones] }
 place: none
 kind: howto
 since: 2612091530

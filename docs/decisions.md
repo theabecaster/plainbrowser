@@ -15202,8 +15202,12 @@ and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a f
   for the host whole while reading).
 - **Proof:** `BarScrollMotionTests` (the app's own per-frame probe, `-PlainChromeProbe`): no
   animation on the bar's views, drawn as set every frame, no step past the finger's, the width one
-  way. `ChromeGeometryTests` for the geometry. `PerfTests.testBarCollapseHitches`
-  and the device budget `collapseHitchMsPerS`.
+  way, a held finger holds the bar still, a turn inside the widening, the one-step reveal back at
+  the resting width. `AddressPillCollapseTests` for the crossfade and a rest that narrows under the
+  small pill. `ChromeGeometryTests` for the geometry. `PerfTests.testBarCollapseHitches` and the
+  device budget `collapseHitchMsPerS`. Strips of the final code on the iPhone 17, the Duo's outer
+  screen and the iPhone 17 with Reduce Motion (the same finger-driven widening; only snaps,
+  hides and reveals crossfade): `build/bar-scroll-stutter-proof/strips/final-*`.
 
 ## Messages: the list's order and time (owner, 2026-12-09, messages-list-polish)
 

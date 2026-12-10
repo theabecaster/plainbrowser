@@ -11,9 +11,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   pill to the row and held the pill's place on screen while it ran, so the pill froze for about
   ten frames and then jumped (down and away as it hid, or up to full size as the bar came back,
   after the buttons were already out). Now the pill follows the scroll on every frame, in one
-  motion: it keeps its place while the buttons drop away, then widens to the row, and back the
-  same way; nothing runs after the finger. docs/decisions.md, "The bar's collapse follows the
-  finger".
+  motion: it keeps its place while the buttons drop away (by a third of the collapse), then widens
+  to the row with the finger, and back the same way; nothing runs after the finger, and the host
+  ends whole in the small pill. A spring for the widening was built and recorded beside it and
+  rejected (it moved the pill on its own, up to 54 pt a frame). docs/decisions.md, "The bar's
+  collapse follows the finger".
 
 - **Archive after a day by default (owner, 2026-12-09):** "change the default clean up for tabs to one day, I like it better." Built on branch `tab-cleanup-day`, not merged: `FixedChoices.defaultArchiveAfter` is One Day. Owner, asked about testers with One Week saved: "everyone gets one day": a one-time change at first launch turns a saved One Week into One Day and touches no other value. The first pass archives every tab idle for a day at once (up to the archive room of 1,000 tabs, longest idle first; the switcher says "N tabs archived · Show"); they stay in Archived Tabs for 30 days. Decision: "Archive after a day by default, again".
 - **A thread's order differs between the two phones after a request (tester, 2026-12-09):**

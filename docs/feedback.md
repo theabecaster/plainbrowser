@@ -17,6 +17,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     with the exact window in the plan, §13.9: one "Now" for a countdown that was changed, only
     when the removal could not reach iOS before the fire moment and no Plain process ran again
     before it.
+- **Countdown reminder from the server once Apple grants the filtering entitlement (owner,
+  2026-12-10):** "we can set up the server once we get the entitlement, write a note in the
+  appropriate doc so we remember to fix it". Open until Apple grants
+  `com.apple.developer.usernotifications.filtering` (requested, pending). Then build option B of
+  the countdown plan (§13.9, "Follow-up: option B"): the server sends the zero reminder as a push,
+  the notification extension drops it unless this account still answered In or Late, and residual
+  R1 closes.
 - **Open Copied Link has a cut piece of a circle at its right end (owner, 2026-12-09, Duo outer
   screen, "still"):** built on branch `copied-link-row`, for the next TestFlight once merged. It
   was the system Paste button, shown when another app copied the link: the row sized its slot

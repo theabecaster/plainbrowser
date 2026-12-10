@@ -1706,6 +1706,23 @@ NSE runs only for remote pushes). So Plain makes the window as small as it can b
   that rings offline at the exact moment matters more than a wrong ring in a window of
   milliseconds.
 
+**Follow-up: option B, once Apple grants the filtering entitlement (owner, 2026-12-10).** Option A
+ships now. When Apple grants `com.apple.developer.usernotifications.filtering` (requested, pending;
+docs/feedback.md has the open item), the zero reminder moves to the server:
+- **Server:** a job sends one alert push per recipient device at zero (moved by each +5, dropped at
+  cancel, replacement, unsend, account deletion and settle), `mutable-content`, Time Sensitive,
+  `apns-expiration` at the late grace, carrying the countdown key and its end. It cannot read
+  answers (V2), so it sends to every recipient.
+- **Notification extension:** it reads this account's answer and stop for the key from the App
+  Group (class C, §13.9) and drops the push (the entitlement's empty content) unless the answer is
+  In or Late, no stop holds and the end it carries matches; before the first unlock it cannot read
+  them and drops it.
+- **Phone:** Plain no longer adds a local request for the countdown; existing removals stay for
+  requests added before the change.
+- **What it changes:** residual R1 closes, because no process has to remove anything for a ring to
+  stay silent; the cost is no ring without network at zero. The model gets the server ring and the
+  extension's decision as events, and `noRingAfterStopOrCancel` loses its R1 exemptions.
+
 **Before the first unlock (decided).** The App Group files the NSE and the card view read (the
 verification record, the clock record, the App Group record) use file protection
 `completeUntilFirstUserAuthentication` (class C), like the message store; keychain items use

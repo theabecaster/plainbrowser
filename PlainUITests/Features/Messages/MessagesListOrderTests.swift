@@ -92,7 +92,8 @@ final class MessagesListOrderTests: XCTestCase {
         var still = 0, moved = false
         while Date().timeIntervalSince(start) < 30, after.count < 24 {
             let shot = XCUIScreen.main.screenshot()
-            let data = shot.pngRepresentation
+            // The list below the status bar: its clock changes on its own.
+            let data = Self.belowStatusBar(shot)
             let changed = last.map { $0 != data } ?? false
             // Still once the opening was seen to move (or had time to end before the first shot).
             let settled = still >= 2 && (moved || Date().timeIntervalSince(start) > 1.5)
@@ -120,6 +121,24 @@ final class MessagesListOrderTests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    /// A shot's pixels below the status bar (the top tenth), to compare shots by.
+    private static func belowStatusBar(_ shot: XCUIScreenshot) -> Data {
+        guard let image = shot.image.cgImage else { return shot.pngRepresentation }
+        // Drawn small: a quarter of the width is enough to see a row move, and quick.
+        let width = image.width / 4, height = image.height / 4, top = height / 10
+        var bytes = [UInt8](repeating: 0, count: width * (height - top) * 4)
+        let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: width, height: height - top, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            // The context's origin is its bottom left: the image's top tenth falls above it.
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        return drawn ? Data(bytes) : shot.pngRepresentation
+    }
 
     /// Opens the top conversation and comes back: the fixture plays Noor's message after that,
     /// so the test has seen the order before it whatever the launch took.

@@ -140,24 +140,29 @@ import Testing
         let pair = try await Pair.make()
         _ = await pair.ana.send("hello", in: pair.conversation)
         try await eventually("ben has it") { await pair.ben.texts(in: pair.conversation) == ["hello"] }
+        // Ana's sends fail as with no network until she is back.
+        await pair.server.holdBundles(of: "ana", true)
         await pair.ana.engine.setActive(false)
         _ = await pair.ana.send("offline", in: pair.conversation)
         _ = await pair.ben.send("meanwhile", in: pair.conversation)
-        // Ben's message has its place before Ana's goes (an inactive phone may still finish a send).
-        try await eventually("ben's is on the server") {
-            let has = await pair.ben.texts(in: pair.conversation).contains("meanwhile")
+        try await eventually("ben's is on the server, Ana's is not") {
+            let texts = await pair.ben.texts(in: pair.conversation)
             let placed = await placed(pair.conversation, on: pair.ben)
-            return has && placed
+            return texts == ["hello", "meanwhile"] && placed
         }
+        await pair.server.holdBundles(of: "ana", false)
         await pair.ana.engine.setActive(true)
         try await eventually("both have all three", seconds: 30) {
             let (a, b) = await same(pair)
             return a.count == 3 && b.count == 3
         }
-        try await eventually("the same order") {
+        try await eventually("the same order, placed") {
             let (a, b) = await same(pair)
-            return a == b
+            let placed = await placed(pair.conversation, on: pair.ana, pair.ben)
+            return a == b && placed
         }
+        // The server took Ben's first: Ana's goes after it on both phones.
+        #expect(await same(pair).0 == ["hello", "meanwhile", "offline"])
         await stop(pair)
     }
 }

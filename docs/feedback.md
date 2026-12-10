@@ -9,7 +9,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   writer's phone showed the reply above their own first message, the other phone the reverse.
   Investigated on branch `messages-list-polish` against the real server with two phones
   (`LiveThreadOrderTests`): both phones always show one order, the server's, and the writer's
-  messages all have their place. Words written after the request's one message wait for the
+  messages all have their place; two different orders are not reproduced. Words written after the request's one message wait for the
   accept and go when it reaches the writer's phone, so a reply sent before that comes first on
   both phones. Open for the owner: whether such words should keep their place before the reply
   (the server would have to take and number them while the request waits).

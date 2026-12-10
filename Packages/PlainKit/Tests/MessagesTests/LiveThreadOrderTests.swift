@@ -97,7 +97,11 @@ struct LiveThreadOrderTests {
                 let a = await p.ana.said(in: conversation), b = await p.ben.said(in: conversation)
                 return a.count == count && b.count == count
             }
-            try await eventually("ana's outbox is empty", seconds: 30) { await Self.outbox(p.ana).allSatisfy { !$0.hasPrefix("0/") } }
+            // Each phone can have the other's message before its own answer: every row placed.
+            try await eventually("every message placed on both phones", seconds: 30) {
+                let a = await Self.rows(p.ana, conversation), b = await Self.rows(p.ben, conversation)
+                return !(a + b).contains { $0.contains(" held") }
+            }
         } catch {
             Issue.record("\(error): \(await Self.dump(p, conversation))")
             throw error

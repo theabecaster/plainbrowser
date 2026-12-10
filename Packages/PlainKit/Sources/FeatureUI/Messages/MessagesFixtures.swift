@@ -63,9 +63,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// Opening Run club plays people reading on (`playSeen`), for the frame strips. Leo's
         /// key change waits, so nothing reaches him and he reads nothing.
         case seen
-        /// A message arriving (the list's order): the standard world; eight seconds after the list
-        /// opens, Noor's conversation, the list's last row, gets "Home safe" and moves to the top
-        /// (`playArrival`), for the order's UI test and its frame strip.
+        /// A message arriving (the list's order): the standard world; once a conversation has
+        /// been opened and left, Noor's conversation, the list's last row, gets "Home safe" and
+        /// moves to the top (`playArrival`), for the order's UI test and its frame strip. The test
+        /// opens a chat after it has seen the order before, so no launch time can race it.
         case arrival
         /// Group mentions (group-mentions): the standard world with Run club muted and unread,
         /// Ivy mentioning the user (the wash, the list's `@`) and Sam mentioning Noor; a mention
@@ -128,21 +129,22 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if scenario == .pending { buildPending() }
         if scenario == .typing { buildTyping() }
         if scenario == .seen { buildSeen() }
-        if scenario == .arrival { playArrival() }
+        if scenario == .arrival { arrivalPlays = true }
         if scenario == .mentions { buildMentions() }
         loadPictures()
     }
 
     // MARK: Arrival (the `arrival` scenario)
 
+    @ObservationIgnored private var arrivalPlays = false
     @ObservationIgnored private var arrivalPlay: Task<Void, Never>?
 
-    /// Noor's "Home safe", a minute after the made-up now, eight seconds from the start (a cold
-    /// launch under load can take four before the list shows).
+    /// Noor's "Home safe", a minute after the made-up now, three seconds after the first
+    /// conversation opened is left (the list is back on screen by then).
     private func playArrival() {
         guard let noor = friends.first(where: { $0.handle == "noor" }) else { return }
         arrivalPlay = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(8))
+            try? await Task.sleep(for: .seconds(3))
             guard let self, !Task.isCancelled else { return }
             let message = ChatMessage(id: UUID(), sender: noor, isOwn: false, text: "Home safe", date: self.now.addingTimeInterval(60))
             self.history[Conversation.studio, default: []].append(message)
@@ -166,6 +168,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if visible, typingPlays, typingPlay[conversation] == nil { playTyping(in: conversation) }
         if visible, seenPlays, conversation == Conversation.runClub, seenPlay == nil { playSeen() }
         if visible, mentionPlays, conversation == Conversation.runClub, mentionPlay == nil { playMention() }
+        if !visible, arrivalPlays, arrivalPlay == nil { playArrival() }
     }
 
     // MARK: Mentions (the `mentions` scenario)

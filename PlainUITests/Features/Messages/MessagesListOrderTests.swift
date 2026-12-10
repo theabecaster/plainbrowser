@@ -14,13 +14,14 @@ final class MessagesListOrderTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    /// Noor's conversation is the last row; eight seconds in, her "Home safe" arrives and the row
-    /// moves to the top, saying it.
+    /// Noor's conversation is the last row; after a chat is opened and left, her "Home safe"
+    /// arrives and the row moves to the top, saying it.
     func testAnIncomingMessageMovesItsConversationToTheTop() throws {
         let app = launch()
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30), "Messages opens on its list")
         let firstBefore = topRow(in: app)
         XCTAssertFalse(firstBefore?.label.hasPrefix("Noor Haddad") ?? true, "Noor is not on top before: \(firstBefore?.label ?? "-")")
+        try startArrival(app)
         let deadline = Date().addingTimeInterval(20)
         while Date() < deadline, !(topRow(in: app)?.label.hasPrefix("Noor Haddad") ?? false) { pause(0.25) }
         let top = try XCTUnwrap(topRow(in: app), "a row")
@@ -63,6 +64,7 @@ final class MessagesListOrderTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30), "Messages opens on its list")
         pause(1.5)
         shot("order-before")
+        try startArrival(app)
         let deadline = Date().addingTimeInterval(20)
         while Date() < deadline, !(topRow(in: app)?.label.hasPrefix("Noor Haddad") ?? false) { pause(0.25) }
         pause(1)
@@ -79,6 +81,10 @@ final class MessagesListOrderTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = launch(["-PlainAnimationSpeed", "0.25"])
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30), "Messages opens on its list")
+        try startArrival(app)
+        // The back move has settled, even at a quarter speed (the arrival comes three seconds after
+        // the chat is left).
+        pause(2)
         // Shot after shot with no query between them (a query takes longer than the move): the
         // two before the first change, then 24 more.
         let start = Date()
@@ -103,9 +109,21 @@ final class MessagesListOrderTests: XCTestCase {
             add(attachment)
         }
         XCTAssertFalse(after.isEmpty, "the list changed")
+        XCTAssertTrue(topRow(in: app)?.label.hasPrefix("Noor Haddad") ?? false, "the change was Noor's row moving up")
     }
 
     // MARK: Helpers
+
+    /// Opens the top conversation and comes back: the fixture plays Noor's message after that,
+    /// so the test has seen the order before it whatever the launch took.
+    private func startArrival(_ app: XCUIApplication) throws {
+        let row = try XCTUnwrap(topRow(in: app), "a row to open")
+        row.tap()
+        let back = app.buttons["chat.back"].firstMatch
+        XCTAssertTrue(back.waitFor(timeout: 15), "the conversation opens")
+        back.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 15), "back on the list")
+    }
 
     private func launch(_ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication.introSeen()

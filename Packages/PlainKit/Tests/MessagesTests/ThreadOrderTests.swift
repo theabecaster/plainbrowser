@@ -23,6 +23,22 @@ import Testing
         }
     }
 
+    /// Every message of the conversation on these phones has the server's place: none still
+    /// sorts as one on its way (a phone can have the other's message before its own answer).
+    private func placed(_ conversation: String, on devices: TestDevice...) async -> Bool {
+        for d in devices {
+            let store = await d.engine.store
+            let waiting = (try? await store?.read { db -> Int64? in
+                try db.int(
+                    "SELECT count(*) FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE lower(c.server_id) = lower(?) AND m.sort_key >= ?",
+                    [conversation, Int64(1) << 62]
+                )
+            }) ?? nil
+            guard waiting == 0 else { return false }
+        }
+        return true
+    }
+
     /// The order both phones show, by words.
     private func same(_ pair: Pair) async -> ([String], [String]) {
         (await pair.ana.texts(in: pair.conversation), await pair.ben.texts(in: pair.conversation))
@@ -36,9 +52,10 @@ import Testing
         try await eventually("the request arrives") { await pair.ben.texts(in: pair.conversation) == ["first"] }
         try await pair.ben.acceptRequest(pair.conversation)
         _ = await pair.ben.send("reply", in: pair.conversation)
-        try await eventually("both have both") {
+        try await eventually("both have both, placed") {
             let (a, b) = await same(pair)
-            return a.count == 2 && b.count == 2
+            let placed = await placed(pair.conversation, on: pair.ana, pair.ben)
+            return a.count == 2 && b.count == 2 && placed
         }
         let (a, b) = await same(pair)
         #expect(b == ["first", "reply"])
@@ -62,9 +79,10 @@ import Testing
         try await held(pair.ana, count: 1)
         try await cat.acceptRequest(chat)
         _ = await cat.send("reply", in: chat)
-        try await eventually("both have both", seconds: 30) {
+        try await eventually("both have both, placed", seconds: 30) {
             let a = await pair.ana.said(in: chat), c = await cat.said(in: chat)
-            return a.count == 2 && c.count == 2
+            let placed = await placed(chat, on: pair.ana, cat)
+            return a.count == 2 && c.count == 2 && placed
         }
         let a = await pair.ana.said(in: chat), c = await cat.said(in: chat)
         #expect(a == c, "requester \(a), accepter \(c)")
@@ -84,7 +102,11 @@ import Testing
         _ = await pair.ben.send("reply", in: pair.conversation)
         try await eventually("ben has both") { await pair.ben.texts(in: pair.conversation).count == 2 }
         await pair.ana.engine.setActive(true)
-        try await eventually("ana has both") { await pair.ana.texts(in: pair.conversation).count == 2 }
+        try await eventually("ana has both, placed") {
+            let count = await pair.ana.texts(in: pair.conversation).count
+            let placed = await placed(pair.conversation, on: pair.ana, pair.ben)
+            return count == 2 && placed
+        }
         let (a, b) = await same(pair)
         #expect(b == ["first", "reply"])
         #expect(a == b, "the requester's phone: \(a)")
@@ -102,9 +124,10 @@ import Testing
         try await held(pair.ana, count: 1)
         try await pair.ben.acceptRequest(pair.conversation)
         _ = await pair.ben.send("reply", in: pair.conversation)
-        try await eventually("both have all four", seconds: 30) {
+        try await eventually("both have all four, placed", seconds: 30) {
             let (a, b) = await same(pair)
-            return a.count == 4 && b.count == 4
+            let placed = await placed(pair.conversation, on: pair.ana, pair.ben)
+            return a.count == 4 && b.count == 4 && placed
         }
         let (a, b) = await same(pair)
         #expect(a == b, "ana \(a), ben \(b)")

@@ -15179,9 +15179,11 @@ itself, its re-authentication and the trust policy are unchanged.
   held for the accept; an Add's request; an accept by a reply; each with the writer's phone on
   and away. Every case ends in one order on both phones, and every message of the writer's has
   the server's place (`seq`, `sort_key` = `seq`): the guess that the held message never got its
-  place locally is wrong. What the report saw is the rule: a request allows one message; words
-  written after it wait on the writer's phone (marked as waiting, at the end) and go when the
-  accept arrives there, so a reply sent before they go comes first, on both phones. With the
+  place locally is wrong. Two phones showing different orders is not reproduced (open: the
+  server's `seq` for the two messages would settle it). The writer's own view matches the rule:
+  a request allows one message; words written after it wait on the writer's phone (marked as
+  waiting, at the end) and go when the accept arrives there, so a reply sent before they go
+  comes first, on both phones. With the
   writer's phone away the reply always wins. Ordering them before the reply on every phone would
   need the server to take and number them while the request waits (owner decision, open).
   Repair: the same migration first puts any message whose place is known but still sorts as one

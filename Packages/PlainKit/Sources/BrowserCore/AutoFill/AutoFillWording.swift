@@ -51,8 +51,8 @@ public enum AutoFillRules {
     /// The toast's question. Sentence case, as messages are; the button is `saveButton`.
     public static func saveQuestion(_ capture: AutoFillCapture) -> String {
         switch capture {
-        case .card(let card): "Save \(card.summary.title)?"
-        case .address: "Save this address?"
+        case .card(let card): String(localized: "Save \(card.summary.title)?")
+        case .address: String(localized: "Save this address?")
         }
     }
 
@@ -63,55 +63,62 @@ public enum AutoFillRules {
             if case .card(let card) = capture { return card } else { return nil }
         }.first
         let hasAddress = captures.contains { if case .address = $0 { return true } else { return false } }
-        if let card, hasAddress { return "Save \(card.summary.title) and this address?" }
+        if let card, hasAddress { return String(localized: "Save \(card.summary.title) and this address?") }
         return captures.first.map { saveQuestion($0) } ?? ""
     }
 
-    public static let saveButton = "Save"
+    public static let saveButton = String(localized: "Save")
     /// After Save: where it went, since nothing else on screen shows it.
-    public static let savedMessage = "Saved to AutoFill"
-    public static let saveFailedMessage = "Couldn’t save. Try again in Settings."
+    public static let savedMessage = String(localized: "Saved to AutoFill")
+    public static let saveFailedMessage = String(localized: "Couldn’t save. Try again in Settings.")
 
     // MARK: The suggestion bar
 
     /// What the system's Face ID or passcode sheet says for a card ("Fill Visa •••• 4242").
-    public static func fillReason(_ card: PaymentCardSummary) -> String { "Fill \(card.title)" }
+    public static func fillReason(_ card: PaymentCardSummary) -> String { String(localized: "Fill \(card.title)") }
     /// And for opening a card in Settings.
-    public static func showReason(_ card: PaymentCardSummary) -> String { "Show \(card.title)" }
+    public static func showReason(_ card: PaymentCardSummary) -> String { String(localized: "Show \(card.title)") }
 
     /// VoiceOver's words for a card's suggestion.
     public static func cardLabel(_ card: PaymentCardSummary, site: String?) -> String {
-        let name = card.brand == .unknown ? "Card" : card.brand.name
         let digits = card.lastFour.map(String.init).joined(separator: " ")
-        let base = "Fill \(name) ending in \(digits)"
-        return site.map { "\(base), on \($0)" } ?? base
+        // Whole sentences per case: Spanish words "card" and a brand's name differently.
+        switch (card.brand == .unknown, site) {
+        case (true, nil): return String(localized: "Fill Card ending in \(digits)")
+        case (true, let site?): return String(localized: "Fill Card ending in \(digits), on \(site)")
+        case (false, nil): return String(localized: "Fill \(card.brand.name) ending in \(digits)")
+        case (false, let site?): return String(localized: "Fill \(card.brand.name) ending in \(digits), on \(site)")
+        }
     }
 
     /// `detail` is the street that tells two addresses under one name apart.
     public static func addressLabel(_ address: AutoFillAddress, detail: String? = nil) -> String {
-        ["Fill address", address.title, detail].compactMap { $0 }.joined(separator: ", ")
+        if let detail { return String(localized: "Fill address, \(address.title), \(detail)") }
+        return String(localized: "Fill address, \(address.title)")
     }
 
-    public static let scanCardTitle = "Scan Card"
-    public static let addCardTitle = "Add Card"
+    public static let scanCardTitle = String(localized: "Scan Card")
+    public static let addCardTitle = String(localized: "Add Card")
 
     /// The Keychain refused: Face ID, Touch ID and the passcode all failed.
-    public static let notConfirmedMessage = "Couldn’t confirm it’s you. Card not filled."
+    public static let notConfirmedMessage = String(localized: "Couldn’t confirm it’s you. Card not filled.")
     /// The card is gone from the Keychain (the passcode was turned off and on again).
-    public static let cardGoneMessage = "This card is no longer saved."
+    public static let cardGoneMessage = String(localized: "This card is no longer saved.")
     /// The page changed under the suggestion.
-    public static let nothingFilledMessage = "Nothing to fill here."
+    public static let nothingFilledMessage = String(localized: "Nothing to fill here.")
 
     // MARK: Settings
 
-    public static let settingsTitle = "AutoFill"
+    public static let settingsTitle = String(localized: "AutoFill")
 
     /// The Settings row's value: what is saved, or nothing to say.
     public static func settingsValue(addresses: Int, cards: Int) -> String {
-        func count(_ number: Int, _ one: String, _ many: String) -> String? {
-            number == 0 ? nil : number == 1 ? "1 \(one)" : "\(number) \(many)"
+        switch (addresses > 0, cards > 0) {
+        case (true, true): String(localized: "\(addresses) addresses, \(cards) cards")
+        case (true, false): String(localized: "\(addresses) addresses")
+        case (false, true): String(localized: "\(cards) cards")
+        case (false, false): ""
         }
-        return [count(addresses, "address", "addresses"), count(cards, "card", "cards")].compactMap { $0 }.joined(separator: ", ")
     }
 
     // No footers explain AutoFill (owner, 2026-12-09: "just provide the feature"): how it works,
@@ -119,5 +126,5 @@ public enum AutoFillRules {
     /// The one line Settings > AutoFill shows, and only on a device with no passcode: the state
     /// where cards can't be saved and the user can change that. Never names Face ID or the
     /// iPhone: the same words are right with Touch ID and on an iPad.
-    public static let noPasscodeLine = "Set a passcode to save cards."
+    public static let noPasscodeLine = String(localized: "Set a passcode to save cards.")
 }

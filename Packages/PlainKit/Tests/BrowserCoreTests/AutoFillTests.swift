@@ -515,7 +515,11 @@ struct AutoFillRulesTests {
         #expect(AutoFillRules.fillReason(card.summary) == "Fill Visa •••• 4242")
         #expect(AutoFillRules.cardLabel(card.summary, site: "js.stripe.com") == "Fill Visa ending in 4 2 4 2, on js.stripe.com")
         #expect(AutoFillRules.settingsValue(addresses: 0, cards: 0) == "")
-        #expect(AutoFillRules.settingsValue(addresses: 1, cards: 2) == "1 address, 2 cards")
+        // Plural keys: without the catalog (package tests) a count of one reads "1 addresses",
+        // so the counts here are two or more; the catalog words the one forms.
+        #expect(AutoFillRules.settingsValue(addresses: 2, cards: 3) == "2 addresses, 3 cards")
+        #expect(AutoFillRules.settingsValue(addresses: 2, cards: 0) == "2 addresses")
+        #expect(AutoFillRules.settingsValue(addresses: 0, cards: 2) == "2 cards")
     }
 }
 

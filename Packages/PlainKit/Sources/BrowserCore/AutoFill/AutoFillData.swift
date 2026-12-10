@@ -189,7 +189,7 @@ public struct PaymentCardSummary: Sendable, Equatable, Codable, Identifiable {
 
     /// "Visa •••• 4242", as Wallet and Safari write a card.
     public var title: String {
-        brand == .unknown ? "Card •••• \(lastFour)" : "\(brand.name) •••• \(lastFour)"
+        brand == .unknown ? String(localized: "Card •••• \(lastFour)") : "\(brand.name) •••• \(lastFour)"
     }
 
     /// The bar's shorter form: "•••• 4242".
@@ -198,7 +198,7 @@ public struct PaymentCardSummary: Sendable, Equatable, Codable, Identifiable {
     /// "Expires 03/29", or "Expired 03/24".
     public func expiryLine(now: Date = Date(), calendar: Calendar = Calendar(identifier: .gregorian)) -> String {
         let text = String(format: "%02d/%02d", expiryMonth, expiryYear % 100)
-        return isExpired(now: now, calendar: calendar) ? "Expired \(text)" : "Expires \(text)"
+        return isExpired(now: now, calendar: calendar) ? String(localized: "Expired \(text)") : String(localized: "Expires \(text)")
     }
 
     /// A card is good through the last day of its month.
@@ -249,7 +249,7 @@ public enum CardBrand: String, Sendable, Codable, CaseIterable {
         case .jcb: "JCB"
         case .unionPay: "UnionPay"
         case .maestro: "Maestro"
-        case .unknown: "Card"
+        case .unknown: String(localized: "Card")
         }
     }
 

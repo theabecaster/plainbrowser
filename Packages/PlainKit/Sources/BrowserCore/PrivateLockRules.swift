@@ -10,16 +10,16 @@ public enum PrivateLockBiometry: String, Sendable, CaseIterable {
 /// when you leave"): Safari's behavior since iOS 17, on by default, with no setting.
 public enum PrivateLockRules {
     /// Safari's title for the locked private tabs.
-    public static let lockedTitle = "Private Browsing is Locked"
+    public static let lockedTitle = String(localized: "Private Browsing is Locked")
 
     /// The unlock button: Safari's "Unlock", named after what will ask, so the user knows what
     /// comes next. With nothing enrolled the passcode asks and the button is just "Unlock".
     public static func unlockTitle(_ biometry: PrivateLockBiometry) -> String {
         switch biometry {
-        case .faceID: "Unlock with Face ID"
-        case .touchID: "Unlock with Touch ID"
-        case .opticID: "Unlock with Optic ID"
-        case .none: "Unlock"
+        case .faceID: String(localized: "Unlock with Face ID")
+        case .touchID: String(localized: "Unlock with Touch ID")
+        case .opticID: String(localized: "Unlock with Optic ID")
+        case .none: String(localized: "Unlock")
         }
     }
 
@@ -36,12 +36,12 @@ public enum PrivateLockRules {
     /// The locked screen's line under its title: how many private tabs the unlock shows, so the
     /// screen says what it keeps (sentence case, as messages are).
     public static func hiddenTabs(_ count: Int) -> String {
-        count == 1 ? "1 tab hidden" : "\(count) tabs hidden"
+        String(localized: "\(count) tabs hidden")
     }
 
     /// What Touch ID's and the passcode's sheet say under the app's name (Face ID shows the
     /// Info.plist's `NSFaceIDUsageDescription` once, then nothing).
-    public static let unlockReason = "Unlock your private tabs."
+    public static let unlockReason = String(localized: "Unlock your private tabs.")
 
     /// Whether leaving locks the private tabs now: only with a private page to hide (Safari leaves
     /// a private window that never loaded a page unlocked) and a passcode that can open it again.

@@ -1544,7 +1544,7 @@ public enum FixedChoices {
     /// (`SystemAccessNoticeMemory`): a site that asks on every page gets one line, and Plain keeps
     /// no record of which sites asked. Its button reads "Settings", short enough for the
     /// narrowest toast; the error page, which has room, says "Open Settings".
-    public static let switchedOffToastButton = "Settings"
+    public static let switchedOffToastButton = String(localized: "Settings")
     /// Browse for Me reads this many results, as Arc Search does: enough points of view to
     /// cross-check, few enough to read in a few seconds and to fit the model's context.
     public static let browseSources = 5

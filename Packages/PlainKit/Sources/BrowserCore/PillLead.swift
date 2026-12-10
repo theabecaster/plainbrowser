@@ -33,11 +33,11 @@ public enum PillLead: Equatable, Sendable {
     /// The word, sentence case as the pill shows it.
     public var word: String {
         switch self {
-        case .private: "Private"
-        case .reader: "Reader"
-        case .postView: "Post View"
-        case .translated: "Translated"
-        case .notSecure: "Not Secure"
+        case .private: String(localized: "pill.private", defaultValue: "Private", comment: "The pill's word before the host: this tab is private")
+        case .reader: String(localized: "Reader")
+        case .postView: String(localized: "Post View")
+        case .translated: String(localized: "Translated")
+        case .notSecure: String(localized: "Not Secure")
         }
     }
 }

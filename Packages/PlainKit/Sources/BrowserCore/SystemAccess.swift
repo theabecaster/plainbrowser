@@ -72,10 +72,10 @@ public nonisolated enum SitePermissionValue: Sendable, Equatable {
     /// lines in the menu on the SE and the Duo's outer screen (2026-11-28 captures).
     public var label: String {
         switch self {
-        case .allowed: "Allowed"
-        case .notAllowed: "Not Allowed Here"
-        case .offInSettings: "Off in Settings"
-        case .notAllowedOnPhone: "Restricted"
+        case .allowed: String(localized: "sitePermission.allowed", defaultValue: "Allowed", comment: "A site permission's value: this site may use it")
+        case .notAllowed: String(localized: "Not Allowed Here")
+        case .offInSettings: String(localized: "Off in Settings")
+        case .notAllowedOnPhone: String(localized: "Restricted", comment: "A site permission's value: Screen Time doesn't allow it")
         }
     }
 }
@@ -92,21 +92,19 @@ public nonisolated enum SystemAccessRules {
         // Screen Time wins: Plain's page in Settings can't change it, so no button.
         if blocked.contains(where: { access($0) == .restricted }) {
             let restricted = blocked.filter { access($0) == .restricted }
-            let verb = restricted.count > 1 ? "are" : "is"
-            return SystemAccessNotice(message: "\(names(restricted)) \(verb) restricted", opensSettings: false)
+            return SystemAccessNotice(message: restrictedLine(restricted), opensSettings: false)
         }
         if blocked == [.location], access(.location) == .servicesOff {
-            return SystemAccessNotice(message: "Location Services are off", opensSettings: true)
+            return SystemAccessNotice(message: String(localized: "Location Services are off"), opensSettings: true)
         }
-        let verb = blocked.count > 1 ? "are" : "is"
-        return SystemAccessNotice(message: "\(names(blocked)) \(verb) off for Plain", opensSettings: true)
+        return SystemAccessNotice(message: offLine(blocked), opensSettings: true)
     }
 
     /// Save Image when Plain may not add to Photos.
     public static func photosNotice(_ access: SystemAccess) -> SystemAccessNotice? {
         switch access {
-        case .denied: SystemAccessNotice(message: "Saving to Photos is off for Plain", opensSettings: true)
-        case .restricted: SystemAccessNotice(message: "Saving to Photos is restricted", opensSettings: false)
+        case .denied: SystemAccessNotice(message: String(localized: "Saving to Photos is off for Plain"), opensSettings: true)
+        case .restricted: SystemAccessNotice(message: String(localized: "Saving to Photos is restricted"), opensSettings: false)
         case .notDetermined, .allowed, .servicesOff: nil
         }
     }
@@ -131,23 +129,33 @@ public nonisolated enum SystemAccessRules {
         }
     }
 
-    /// "Camera", "Camera and mic": short enough for one line on the narrowest toast (the Duo's
-    /// outer screen), so a pair says "mic".
-    static func names(_ features: [SystemFeature]) -> String {
-        let words = features.enumerated().map { index, feature in
-            let word = features.count > 1 && feature == .microphone ? "Mic" : name(feature)
-            return index == 0 ? word : word.lowercased()
+    // One whole sentence per feature, and per pair a site asks for together (camera and mic), so
+    // each language can word and agree it (docs/localization.md). "Camera and mic": short enough
+    // for one line on the narrowest toast (the Duo's outer screen), so the pair says "mic". A
+    // request asks for the camera, the mic, both, or the location; any other mix (none today)
+    // names its first feature.
+
+    /// "Camera is off for Plain", "Camera and mic are off for Plain".
+    static func offLine(_ features: [SystemFeature]) -> String {
+        if Set(features) == [.camera, .microphone] { return String(localized: "Camera and mic are off for Plain") }
+        switch features.first ?? .camera {
+        case .camera: return String(localized: "Camera is off for Plain")
+        case .microphone: return String(localized: "Microphone is off for Plain")
+        case .location: return String(localized: "Location is off for Plain")
+        case .photos: return String(localized: "Photos is off for Plain")
+        case .cellular: return String(localized: "Cellular data is off for Plain")
         }
-        return ListFormatter.localizedString(byJoining: words)
     }
 
-    static func name(_ feature: SystemFeature) -> String {
-        switch feature {
-        case .camera: "Camera"
-        case .microphone: "Microphone"
-        case .location: "Location"
-        case .photos: "Photos"
-        case .cellular: "Cellular data"
+    /// "Camera is restricted", "Camera and mic are restricted" (Screen Time's word).
+    static func restrictedLine(_ features: [SystemFeature]) -> String {
+        if Set(features) == [.camera, .microphone] { return String(localized: "Camera and mic are restricted") }
+        switch features.first ?? .camera {
+        case .camera: return String(localized: "Camera is restricted")
+        case .microphone: return String(localized: "Microphone is restricted")
+        case .location: return String(localized: "Location is restricted")
+        case .photos: return String(localized: "Photos is restricted")
+        case .cellular: return String(localized: "Cellular data is restricted")
         }
     }
 }
@@ -189,8 +197,8 @@ public nonisolated enum NetworkBlock: Sendable, Equatable {
 
     public var notice: SystemAccessNotice {
         switch self {
-        case .cellularOffForPlain: SystemAccessNotice(message: "Cellular data is off for Plain.", opensSettings: true)
-        case .wifiOffForPlain: SystemAccessNotice(message: "Wi-Fi is off for Plain.", opensSettings: true)
+        case .cellularOffForPlain: SystemAccessNotice(message: String(localized: "Cellular data is off for Plain."), opensSettings: true)
+        case .wifiOffForPlain: SystemAccessNotice(message: String(localized: "Wi-Fi is off for Plain."), opensSettings: true)
         }
     }
 

@@ -113,17 +113,22 @@ public struct PostCard: Hashable, Sendable, Codable {
 
     /// The card's fallback line: "Instagram reel", "YouTube Short", "Reddit", or the host.
     public var fallbackTitle: String {
-        guard let link = SocialLink(url), let platform else { return site?.name ?? hostName ?? "Link" }
+        guard let link = SocialLink(url), let platform else { return site?.name ?? hostName ?? String(localized: "Link") }
         switch link.shape {
-        case .reel: return "\(platform.displayName) reel"
-        case .short: return "\(platform.displayName) Short"
+        case .reel: return String(localized: "\(platform.displayName) reel")
+        case .short: return String(localized: "\(platform.displayName) Short", comment: "YouTube's short video, by its own name")
         case .post:
             switch platform {
-            case .youtube, .tiktok, .facebook: return "\(platform.displayName) video"
+            case .youtube, .tiktok, .facebook: return String(localized: "\(platform.displayName) video")
             case .spotify:
-                let kind = ["track": "song", "album": "album", "playlist": "playlist", "episode": "episode"][link.scope ?? ""]
-                return kind.map { "Spotify \($0)" } ?? "Spotify"
-            default: return "\(platform.displayName) post"
+                switch link.scope ?? "" {
+                case "track": return String(localized: "Spotify song")
+                case "album": return String(localized: "Spotify album")
+                case "playlist": return String(localized: "Spotify playlist")
+                case "episode": return String(localized: "Spotify episode")
+                default: return "Spotify"
+                }
+            default: return String(localized: "\(platform.displayName) post")
             }
         }
     }

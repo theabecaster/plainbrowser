@@ -90,33 +90,33 @@ public enum KeyShortcut: Sendable, Hashable {
     /// The name in the ⌘ overlay: the same words as the menu item it stands for.
     public var title: String {
         switch self {
-        case .newTab: "New Tab"
-        case .newPrivateTab: "New Private Tab"
-        case .closeTab: "Close Tab"
-        case .closeOtherTabs: "Close Other Tabs"
-        case .reopenClosedTab: "Reopen Closed Tab"
-        case .undoCloseTab: "Undo Close Tab"
-        case .openLocation: "Open Location"
-        case .reload: "Reload Page"
-        case .reloadFromOrigin: "Reload Without Cache"
-        case .stop: "Stop Loading"
-        case .back: "Back"
-        case .forward: "Forward"
-        case .find: "Find on Page"
-        case .findNext: "Find Next"
-        case .findPrevious: "Find Previous"
-        case .addFavorite: "Add to Favorites"
-        case .readLater: "Read Later"
-        case .nextTab: "Next Tab"
-        case .previousTab: "Previous Tab"
-        case .selectTab(let number): number == 9 ? "Last Tab" : "Tab \(number)"
-        case .showAllTabs: "Show All Tabs"
-        case .reader: "Reader"
-        case .zoomIn: "Zoom In"
-        case .zoomOut: "Zoom Out"
-        case .actualSize: "Actual Size"
-        case .history: "History"
-        case .dismiss: "Close"
+        case .newTab: String(localized: "New Tab")
+        case .newPrivateTab: String(localized: "New Private Tab")
+        case .closeTab: String(localized: "Close Tab")
+        case .closeOtherTabs: String(localized: "Close Other Tabs")
+        case .reopenClosedTab: String(localized: "Reopen Closed Tab")
+        case .undoCloseTab: String(localized: "Undo Close Tab")
+        case .openLocation: String(localized: "Open Location")
+        case .reload: String(localized: "Reload Page")
+        case .reloadFromOrigin: String(localized: "Reload Without Cache")
+        case .stop: String(localized: "Stop Loading")
+        case .back: String(localized: "Back")
+        case .forward: String(localized: "Forward")
+        case .find: String(localized: "Find on Page")
+        case .findNext: String(localized: "Find Next")
+        case .findPrevious: String(localized: "Find Previous")
+        case .addFavorite: String(localized: "Add to Favorites")
+        case .readLater: String(localized: "Read Later")
+        case .nextTab: String(localized: "Next Tab")
+        case .previousTab: String(localized: "Previous Tab")
+        case .selectTab(let number): number == 9 ? String(localized: "Last Tab") : String(localized: "Tab \(number)")
+        case .showAllTabs: String(localized: "Show All Tabs")
+        case .reader: String(localized: "Reader")
+        case .zoomIn: String(localized: "Zoom In")
+        case .zoomOut: String(localized: "Zoom Out")
+        case .actualSize: String(localized: "Actual Size")
+        case .history: String(localized: "History")
+        case .dismiss: String(localized: "Close")
         }
     }
 
@@ -124,7 +124,7 @@ public enum KeyShortcut: Sendable, Hashable {
     /// tabs, so the ⌘ overlay and the menu bar say "Search Tabs" there (docs/decisions.md, "Find
     /// an open tab"); everywhere else `title`.
     public func title(overSwitcher: Bool) -> String {
-        overSwitcher && self == .find ? "Search Tabs" : title
+        overSwitcher && self == .find ? String(localized: "Search Tabs") : title
     }
 
     /// The key that names it, for `UIKeyCommand.propertyList`. Written out, not `"\(self)"`:

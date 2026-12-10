@@ -38,7 +38,7 @@ public struct FramedPost: Hashable, Sendable, Codable {
         let platform = link.platform.displayName
         if let authorName { return "\(authorName) · \(platform)" }
         if let handle { return "@\(handle) · \(platform)" }
-        return "\(platform) post"
+        return String(localized: "\(platform) post")
     }
 
     /// Video by its address (a reel, a TikTok): the frame's ground is black, as a player's is.

@@ -155,7 +155,9 @@ final class HiddenMessagesTests: XCTestCase {
             let shown = visibleCovers(app)
             XCTAssertFalse(shown.isEmpty, "\(state): covers on screen")
             for cover in shown {
-                XCTAssertEqual(cover.elementType, .button, "\(state): a cover is a button")
+                // XCUITest types a collection view row as a cell whatever its traits; VoiceOver
+                // reads the button trait, which HiddenVoiceOverTests checks on the cell itself.
+                XCTAssertTrue([.cell, .button].contains(cover.elementType), "\(state): a cover is a row VoiceOver lands on")
                 XCTAssertTrue(cover.label.hasPrefix("Hidden message, "), "\(state): \(cover.label)")
                 XCTAssertGreaterThan(cover.label.count, "Hidden message, ".count, "\(state): who and when follow")
                 for secret in secrets { XCTAssertFalse(cover.label.contains(secret), "\(state): a cover never says what it holds") }

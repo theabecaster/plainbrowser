@@ -51,7 +51,7 @@ final class PostViewerCaptureTests: XCTestCase {
         shot("strip-close-5-closed")
 
         // Within the minute: the page was kept, so the post is there as the zoom lands.
-        card(in: app).tap()
+        app.tapMiddle(of: card(in: app))
         XCTAssertTrue(viewer.waitFor(timeout: 10))
         pause(0.8)
         logReady("instagram-post-warm", in: app)
@@ -158,7 +158,7 @@ final class PostViewerCaptureTests: XCTestCase {
         pause(2)
         closeSearchField(app)
         guard card(in: app).waitFor(timeout: 5) else { return false }
-        card(in: app).tap()
+        app.tapMiddle(of: card(in: app))
         pause(3)
         guard app.state != .runningForeground else {
             // Still in Plain: back to the chat, for `openCard`.

@@ -122,12 +122,13 @@ extension XCUIApplication {
         point(in: element).tap()
     }
 
-    /// A quick swipe across a list row, inside the row and away from its edges (`point(in:at:)`):
-    /// toward the trailing edge shows its leading actions.
+    /// A swipe across a list row, inside the row and away from its edges (`point(in:at:)`):
+    /// toward the trailing edge shows its leading actions. Two fifths of the row at a moderate
+    /// speed: far enough to show them, short of a full swipe that would run the first one.
     func swipeRow(_ row: XCUIElement, towardTrailing: Bool) {
-        let start = point(in: row, at: CGVector(dx: towardTrailing ? 0.25 : 0.75, dy: 0.5))
-        let end = point(in: row, at: CGVector(dx: towardTrailing ? 0.85 : 0.15, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+        let start = point(in: row, at: CGVector(dx: towardTrailing ? 0.3 : 0.7, dy: 0.5))
+        let end = point(in: row, at: CGVector(dx: towardTrailing ? 0.7 : 0.3, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: XCUIGestureVelocity(500), thenHoldForDuration: 0)
     }
 }
 

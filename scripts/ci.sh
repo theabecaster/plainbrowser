@@ -111,9 +111,12 @@ save_run() {
     || return 1
   # The failing and flaky tests and where: Swift Testing's and XCTest's failure lines, the
   # compiler's errors, test.sh's summary lines and the rerun ids.
-  grep -E $'\t[0-9TZ:.-]+ .*(error:|✘|(PASS|FLAKY|FAIL) |  [A-Za-z]+Tests/|[0-9]+s Failed |rerun: |##\\[error\\])' \
-    $part/failed.log | grep -vF '[36;1m' | sed -E $'s/^([^\t]*)\t[^\t]*\t[0-9TZ:.-]+ /\\1: /' \
-    | awk '!seen[$0]++' > $part/failures.txt || true
+  # grep's 1 is "no such line", which is fine; 2 is an error, and then nothing is saved.
+  { grep -E $'\t[0-9TZ:.-]+ .*(error:|✘|(PASS|FLAKY|FAIL) |  [A-Za-z]+Tests/|[0-9]+s Failed |rerun: |##\\[error\\])' \
+      $part/failed.log; (( $? <= 1 )); } > $part/failures.raw || return 1
+  { grep -vF '[36;1m' $part/failures.raw; (( $? <= 1 )); } | sed -E $'s/^([^\t]*)\t[^\t]*\t[0-9TZ:.-]+ /\\1: /' \
+    | awk '!seen[$0]++' > $part/failures.txt || return 1
+  rm -f $part/failures.raw
   # Every artifact the run lists, each by its name: an empty list is fine, a failed download is not.
   local names
   names=$(gh api "repos/$repo/actions/runs/$run/artifacts?per_page=100" --paginate \
@@ -126,20 +129,22 @@ save_run() {
 }
 # The run's flaky tests (ci-report.zsh's "flaky-id:" lines), added to build/flaky.log as check.sh
 # does: time, lane, the local commit, plan and test. Prints how many; fails when the log could
-# not be read.
+# not be read or parsed, or flaky.log not written (the run is then kept).
 note_flaky() {
   local log ids
   log=$(gh run view $run -R $repo --log 2>/dev/null) || return 1
   [[ -n $log ]] || return 1
   ids=$(print -r -- $log | awk -F'\t' 'match($3, /^[0-9TZ:.-]+ flaky-id: /) { sub(/^[0-9TZ:.-]+ flaky-id: /, "", $3); print $3 }' \
-    | sort -u) || ids=""
+    | sort -u) || return 1
   if [[ -n $ids ]]; then
-    mkdir -p $ROOT/build
-    print -r -- $ids | sed "s/^/$(date +%Y-%m-%dT%H:%M) $lane $(git rev-parse --short HEAD) /" >> $ROOT/build/flaky.log
+    mkdir -p $ROOT/build || return 1
+    print -r -- $ids | sed "s/^/$(date +%Y-%m-%dT%H:%M) $lane $(git rev-parse --short HEAD) /" >> $ROOT/build/flaky.log \
+      || return 1
     print -u2 "ci: flaky on the hosted runners (added to build/flaky.log):"
     print -r -- $ids | sed 's/^/  /' >&2
   fi
-  print -r -- ${#${(f)ids}}
+  local -a list=(${(f)ids})
+  print -r -- ${#list}
 }
 cleanup_remote() {
   (( keep || ! pushed )) && return 0
@@ -193,16 +198,17 @@ print "ci: run https://github.com/$repo/actions/runs/$run"
 # Watched until GitHub says it is completed: `gh run watch` also ends on a passing API error (a 503
 # ended run 48577243189's watch mid-run, and the cleanup would then have cancelled the run). The
 # verdict is the run's conclusion, not the watch's exit status.
-status="" tries=0
+# (`run_status`: zsh's own `status` is read-only.)
+run_status="" tries=0
 while (( ++tries <= 20 )); do
   gh run watch $run -R $repo --interval 30 >/dev/null 2>&1 || true
-  status=$(gh run view $run -R $repo --json status -q .status 2>/dev/null) || status=""
-  [[ $status == completed ]] && break
+  run_status=$(gh run view $run -R $repo --json status -q .status 2>/dev/null) || run_status=""
+  [[ $run_status == completed ]] && break
   sleep 30
 done
-[[ $status == completed ]] || print -u2 "ci: could not follow run $run to its end"
+[[ $run_status == completed ]] || print -u2 "ci: could not follow run $run to its end"
 conclusion=""
-if [[ $status == completed ]]; then
+if [[ $run_status == completed ]]; then
   for i in {1..5}; do
     conclusion=$(gh run view $run -R $repo --json conclusion -q .conclusion 2>/dev/null) && [[ -n $conclusion ]] && break
     sleep 10

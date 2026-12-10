@@ -686,7 +686,8 @@ def cmd_export(args):
 
 def cmd_apply(args):
     """Translations from a JSON file into the catalog: {key: {"es": "…"} or {"es": {"one": "…", "other": "…"}},
-    and optionally "en": {"one": "…", "other": "…"} for a plural key's English}."""
+    and optionally "en": {"one": "…", "other": "…"} for a plural key's English}. A value already in the
+    catalog's shape ({"stringUnit": …, "substitutions": …}) is written as is."""
     cat = load(CATALOG)
     strings = cat["strings"]
     data = json.load(open(args.file, encoding="utf-8"))
@@ -701,7 +702,10 @@ def cmd_apply(args):
             if lang == "comment":
                 entry["comment"] = value
                 continue
-            if isinstance(value, dict):
+            if isinstance(value, dict) and ({"stringUnit", "variations", "substitutions"} & value.keys()):
+                # Already in the catalog's own shape: a key with two plural numbers (substitutions).
+                locs[lang] = value
+            elif isinstance(value, dict):
                 locs[lang] = {"variations": {"plural": {n: {"stringUnit": {"state": "translated", "value": v}}
                                                          for n, v in value.items()}}}
             else:

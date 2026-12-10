@@ -27,6 +27,7 @@ import (
 	"plainbrowser.com/server/internal/mail"
 	"plainbrowser.com/server/internal/ops"
 	"plainbrowser.com/server/internal/testpg"
+	"plainbrowser.com/server/internal/wordlist"
 )
 
 var (
@@ -75,7 +76,7 @@ func newEnvMode(t *testing.T, mode string, change ...func(*config.Config)) *env 
 	cfg := config.Config{Env: "prod", Addr: "127.0.0.1:0", DatabaseURL: testpg.URL(t), DBMaxConns: 32,
 		RateKey: bytes.Repeat([]byte{1}, 32), TombstoneKey: bytes.Repeat([]byte{2}, 32),
 		TrustProxyHeader: true, LogLevel: "info", ShutdownGrace: 5 * time.Second,
-		WebHost: "plainbrowser.com", APIHost: "api.plainbrowser.com", ModNotices: mode}
+		WebHost: "plainbrowser.com", APIHost: "api.plainbrowser.com", ModNotices: mode, BlockedWords: wordlist.Default()}
 	cfg.APNs.Topic = "com.plainbrowser.app"
 	for _, c := range change {
 		c(&cfg)

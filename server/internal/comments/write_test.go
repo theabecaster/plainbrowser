@@ -1005,7 +1005,13 @@ func TestRepliesReadWithTheirRoot(t *testing.T) {
 	root := e.post(ana, host, "root")
 	rep := e.reply(ben, host, root, "reply", nil)
 	hold := func(id ids.ID, by *user) error {
-		_, err := comments.Hold(ctx, e.app.Pool, id, comments.Target{Account: &by.id, Now: e.clock.Now()})
+		// A hold after an earlier decision names that decision's last
+		// revision, as the operator's command does.
+		var rev *int
+		if last := e.count(`SELECT coalesce(max(rev), 0) FROM mod_events WHERE comment_id = $1`, id); last > 0 {
+			rev = &last
+		}
+		_, err := comments.Hold(ctx, e.app.Pool, id, comments.Target{Account: &by.id, Rev: rev, Now: e.clock.Now()})
 		return err
 	}
 	restore := func(id ids.ID, by *user) error {

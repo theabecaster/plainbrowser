@@ -179,7 +179,7 @@ LOCALIZED_BEFORE = re.compile(
     r'\.accessibilityAction\(\s*named:|\.badge\(|\bShareLink\(|\bControlGroup\(|\bGroupBox\(|\bDisclosureGroup\(|'
     r'\.searchable\([^()]*prompt:|\.navigationSubtitle\(|\.accessibilityInputLabels\(\[|\bdefaultValue:)\s*$')
 # A localized call whose literal comes after other words: `Text(flag ? "A" : "B")`, `String(localized: x ? "A" : "B")`.
-LOCALIZED_TERNARY = re.compile(r'(?:\bText\(|String\(\s*localized:|Button\(|Label\()[^()"]*\?\s*(?:"[^"]*"\s*:\s*)?$')
+LOCALIZED_TERNARY = re.compile(r'(?:\bText\(|String\(\s*localized:|Button\(|Label\()[^()"]*(?<!\?)\?\s*(?:"[^"]*"\s*:\s*)?$')
 # App Intents text: a LocalizedStringResource the framework takes, its interpolations ${name} tokens.
 INTENT_BEFORE = re.compile(
     r'(?:\bIntentDescription\(|\bSummary\(|:\s*TypeDisplayRepresentation\s*=|@Parameter\(\s*title:|\bshortTitle:|'
@@ -229,8 +229,9 @@ def prose(text):
 
 
 def enclosing_call(src, pos):
-    """The name of the call this position is an argument of, and the argument label before it."""
-    depth, i = 0, pos - 1
+    """The name of the call this position is an argument of, the argument label before it, and the
+    argument's position (0 for the first)."""
+    depth, i, commas = 0, pos - 1, 0
     label = None
     m = re.search(r'(\w+)\s*:\s*$', src[max(0, pos - 80):pos])
     if m:
@@ -242,12 +243,20 @@ def enclosing_call(src, pos):
         elif ch in "([{":
             if depth == 0:
                 if ch != "(":
-                    return None, label
+                    return None, label, commas
                 m = re.search(r'([A-Za-z_][\w.]*)\s*$', src[max(0, i - 120):i])
-                return (m.group(1).split(".")[-1] if m else None), label
+                return (m.group(1).split(".")[-1] if m else None), label, commas
             depth -= 1
+        elif ch == "," and depth == 0:
+            commas += 1
+        elif ch == '"' and depth == 0:
+            # Skip back over a string literal so its commas don't count.
+            j = i - 1
+            while j >= 0 and not (src[j] == '"' and src[j - 1] != "\\"):
+                j -= 1
+            i = j
         i -= 1
-    return None, label
+    return None, label, commas
 
 
 def localized_params():
@@ -266,12 +275,18 @@ def localized_params():
                 name = tm.group(1) if tm else None
             if not name:
                 continue
-            for p in re.split(r',(?![^<(\[]*[>)\]])', m.group(3)):
+            for index, p in enumerate(re.split(r',(?![^<(\[]*[>)\]])', m.group(3))):
                 pm = re.match(r'\s*(?:(\w+)\s+)?(\w+)\s*:\s*(?:@\w+\s+)*(LocalizedStringKey|LocalizedStringResource)\??\s*(?:=|$)', p)
                 if pm:
                     outer = pm.group(1) or pm.group(2)
-                    found.setdefault(name, set()).add("_" if outer == "_" else outer)
+                    found.setdefault(name, set()).add(f"_{index}" if outer == "_" else outer)
     return found
+
+
+def local_plain_func(src, name):
+    """This file defines `name` itself, taking no localized text: a same-named function elsewhere does not count."""
+    defs = re.findall(r'func\s+' + re.escape(name) + r'\s*(?:<[^>]*>)?\s*\(([^)]*)\)', src)
+    return bool(defs) and not any(re.search(r'LocalizedString(?:Key|Resource)', d) for d in defs)
 
 
 def classify(src, lit, lparams):
@@ -287,9 +302,9 @@ def classify(src, lit, lparams):
         return "key"
     if VERBATIM_BEFORE.search(line_before):
         return "verbatim"
-    call, label = enclosing_call(src, lit.start)
-    if call in lparams:
-        if (label and label in lparams[call]) or (not label and "_" in lparams[call]):
+    call, label, index = enclosing_call(src, lit.start)
+    if call in lparams and not local_plain_func(src, call):
+        if (label and label in lparams[call]) or (not label and f"_{index}" in lparams[call]):
             return "key"
     if NOT_SHOWN_BEFORE.search(line_before):
         return "code"
@@ -467,6 +482,18 @@ def intent_text(lit):
     return re.sub("\x00", token, unescape(lit.text))
 
 
+def fill_args(text, key):
+    """The extractor's `%arg` / `%1$arg` in an English value, as the key's own specifiers."""
+    kinds = [m.group(0) for m in SPEC_RE.finditer(key) if m.group(0) != "%%"]
+    def one(m):
+        n = int(m.group(1)) if m.group(1) else None
+        if n is None:
+            return "%@"
+        spec = kinds[n - 1] if n - 1 < len(kinds) else "%@"
+        return f"%{n}$" + re.sub(r"^%(?:\d+\$)?", "", spec)
+    return re.sub(r"%(?:(\d+)\$)?arg", one, text)
+
+
 def concrete_key(extracted, exprs):
     i = iter(exprs)
     return re.sub(r"%arg", lambda m: guess_spec(next(i, "")), extracted)
@@ -565,7 +592,7 @@ def cmd_sync(args):
         entry = {}
         en = v.get("localizations", {}).get("en")
         if en:
-            en = json.loads(json.dumps(en).replace("%arg", "%@"))
+            en = json.loads(fill_args(json.dumps(en), key))
             entry["localizations"] = {"en": en}
         if v.get("comment"):
             entry["comment"] = v["comment"]
@@ -574,7 +601,7 @@ def cmd_sync(args):
     used |= {key for key, _ in added}
     for k in list(strings):
         e = strings[k]
-        if k in used or e.get("extractionState") == "manual" or k in scan.all_literals:
+        if k in used or e.get("extractionState") == "manual" or k in scan.literal_keys:
             continue
         removed.append(k)
         del strings[k]
@@ -673,7 +700,7 @@ def cmd_lint(args):
             problems.append(f"(a) key not in the catalog: {k!r}{' (' + where + ')' if where else ''}: run scripts/l10n.py sync")
     # (c) stale keys.
     for k, e in sorted(strings.items()):
-        if k in used or e.get("extractionState") == "manual" or k in scan.all_literals:
+        if k in used or e.get("extractionState") == "manual" or k in scan.literal_keys:
             continue
         problems.append(f"(c) no code uses this key: {k!r} (scripts/l10n.py sync removes it)")
     for k, e in sorted(strings.items()):

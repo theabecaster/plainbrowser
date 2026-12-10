@@ -753,17 +753,18 @@ import Testing
         await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, text: "x"), seen: true)
         await center.becameActive()
         center.startAppeal("h1")
-        center.typingIn = "h1"
+        let typing = NoticesCenter.TypingIn(screen: UUID(), id: "h1")
+        center.typingIn = typing
         await server.operatorChanges("h1") { $0.phase = .removed; $0.rule = 6 }
         await center.refresh(force: true)
         // Scrolled away while still a placeholder: ended.
         center.entryDisappeared("h1")
         #expect(center.typingIn == nil)
         // Shown, then its placeholder goes as the row replaces it: kept for the row.
-        center.typingIn = "h1"
+        center.typingIn = typing
         await center.acknowledge([try #require(center.notice("h1"))])
         center.entryDisappeared("h1")
-        #expect(center.typingIn == "h1")
+        #expect(center.typingIn == typing)
         center.screenClosed()
         #expect(center.typingIn == nil)
     }

@@ -86,10 +86,19 @@ public final class NoticesCenter {
     /// What the person has written, by entry id: kept through a failure, a change of decision and
     /// a closed field, until it is sent.
     public var drafts: [String: String] = [:]
-    /// The entry whose appeal field has the keyboard. A row that turns into a placeholder (a push
-    /// changed its decision while the person typed) takes the keyboard back when it returns, on
-    /// the same screen only: a placeholder scrolled away, the screen closing or a sign-out end it.
-    @ObservationIgnored public var typingIn: String?
+    /// The appeal field that has the keyboard on a Notices screen: which screen, which entry. A row
+    /// that turns into a placeholder (a push changed its decision while the person typed) takes
+    /// the keyboard back when it returns, on that screen only: a placeholder scrolled away, the
+    /// screen closing or a sign-out end it. The banned Passport's field is no screen's.
+    public struct TypingIn: Equatable, Sendable {
+        public var screen: UUID
+        public var id: String
+        public init(screen: UUID, id: String) {
+            self.screen = screen
+            self.id = id
+        }
+    }
+    @ObservationIgnored public var typingIn: TypingIn?
     /// The words of an appeal just sent, shown by its field while the field closes.
     public private(set) var sentWords: [String: String] = [:]
     /// Entries whose appeal this screen just sent: "Appeal sent" lands on them.
@@ -485,7 +494,7 @@ public final class NoticesCenter {
         asked.remove(id)
         // A placeholder scrolled away before it was shown: its row no longer takes the keyboard
         // back (one shown already is the row replacing it, which does).
-        if typingIn == id, let entry = notice(id), !isDrawable(entry) { typingIn = nil }
+        if typingIn?.id == id, let entry = notice(id), !isDrawable(entry) { typingIn = nil }
     }
 
     /// The screen closed: nothing it asked for and did not draw is acknowledged.

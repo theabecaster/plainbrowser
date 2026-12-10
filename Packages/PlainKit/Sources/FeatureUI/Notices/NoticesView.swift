@@ -21,6 +21,8 @@ struct NoticesView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsWait = false
+    /// This screen, for the appeal field that takes the keyboard back (`NoticesCenter.typingIn`).
+    @State private var screen = UUID()
 
     var body: some View {
         List {
@@ -94,6 +96,7 @@ struct NoticesView: View {
         // Every entry went (retracted while the screen was up): nothing to stay for.
         .onChange(of: center.notices.isEmpty) { _, empty in if empty, center.line == nil, !center.isWorking { onEmpty() } }
         .onDisappear { center.screenClosed() }
+        .environment(\.noticesScreen, screen)
         .animation(reduceMotion ? nil : Motion.quick, value: center.line)
         // The wait, and the end of the list's next page (its wait or Try Again).
         .animation(reduceMotion ? nil : Motion.quick, value: tail)
@@ -414,6 +417,7 @@ struct NoticeAppealArea: View {
     var centered = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.noticesScreen) private var screen
     @FocusState private var focused: Bool
 
     private var state: NoticesCenter.AppealState? { center.appeals[notice.id] }
@@ -424,9 +428,11 @@ struct NoticeAppealArea: View {
             if isOpen {
                 NoticeAppealField(notice: notice, center: center, focused: $focused)
                     .transition(reveal)
-                    // Back from a placeholder (its decision changed while the person typed): the
-                    // keyboard comes back to the words.
-                    .onAppear { if center.typingIn == notice.id { focused = true } }
+                    // Back from a placeholder on this screen (its decision changed while the person
+                    // typed): the keyboard comes back to the words.
+                    .onAppear {
+                        if let screen, center.typingIn == .init(screen: screen, id: notice.id) { focused = true }
+                    }
             }
             HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
                 if !centered, let until, !isOpen {
@@ -465,9 +471,12 @@ struct NoticeAppealArea: View {
         // Under Reduce Motion the screen crossfades instead (see `NoticeStandingView`).
         .animation(reduceMotion ? nil : Motion.reveal, value: isOpen)
         .onChange(of: focused) { _, now in
+            // Only a Notices screen's fields keep the keyboard's place; each only its own.
+            guard let screen else { return }
+            let mine = NoticesCenter.TypingIn(screen: screen, id: notice.id)
             if now {
-                center.typingIn = notice.id
-            } else if center.typingIn == notice.id, let current = center.notice(notice.id), center.isDrawable(current) {
+                center.typingIn = mine
+            } else if center.typingIn == mine, let current = center.notice(notice.id), center.isDrawable(current) {
                 // Let go by the person (a tap elsewhere, Cancel, Send), not by the row turning into
                 // a placeholder under them.
                 center.typingIn = nil
@@ -614,4 +623,10 @@ struct NoticeAppealField: View {
     static let height: CGFloat = 36
     static let plate: CGFloat = 28
 }
+
+extension EnvironmentValues {
+    /// The Notices screen a view is on; nil elsewhere (the banned Passport).
+    @Entry var noticesScreen: UUID?
+}
+
 #endif

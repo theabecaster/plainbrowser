@@ -26,7 +26,9 @@ final class NoticesCaptureTests: XCTestCase {
         // Swipe the list itself and check it moved: a swipe on the window left the Duo inner
         // screen's list where it was, and the capture passed with the top shown twice.
         let list = app.descendants(matching: .any)["notices"].firstMatch
-        let first = app.descendants(matching: .any)["notice.title"].firstMatch
+        // The top entry, the waiting appeal on blog.example, by its own id: a bare
+        // "notice.title" would find the next row once this one scrolls away.
+        let first = noticeEntry("0193a000-0000-7000-8000-000000000003", in: app)
         let top = first.frame.minY
         list.swipeUp()
         pause(1)

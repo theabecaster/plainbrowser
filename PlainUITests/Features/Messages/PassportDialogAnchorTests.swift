@@ -24,8 +24,7 @@ final class PassportDialogAnchorTests: XCTestCase {
 
     /// To the list's end, where Sign Out and Delete Account are.
     private func scrollToEnd(_ app: XCUIApplication) {
-        for _ in 0..<4 { app.swipeUp() }
-        _ = app.buttons["passportDelete"].waitFor(timeout: 2)
+        scrollUntilHittable(app, app.buttons["passportDelete"])
     }
 
     private static let signOutTitle = "Messages on this"
@@ -96,9 +95,9 @@ final class PassportDialogAnchorTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = launch("home", ready: "passportCard", extra: ["-PlainAnimationSpeed", "0.1"])
         pause(6)
-        for _ in 0..<4 { app.swipeUp() }
-        pause(8)
         let delete = app.buttons["passportDelete"]
+        scrollUntilHittable(app, delete)
+        pause(8)
         XCTAssertTrue(delete.isHittable, "Delete Account can't be reached")
         delete.tap()
         let start = Date()
@@ -177,9 +176,14 @@ extension XCTestCase {
             XCTAssertTrue(titleText.waitForNonExistence(timeout: 5), "the confirmation stayed after its answer", file: file, line: line)
             return
         }
-        // A way out: Cancel, or a tap away from the popover and its control.
+        // A way out: Cancel, or a tap away from the popover and its control (the popover's own
+        // dismiss region when the system lists it: a point tap misses on the Duo's inner screen,
+        // where XCUITest's coordinates follow the device's portrait orientation).
+        let dismissRegion = app.otherElements["PopoverDismissRegion"].firstMatch
         if let cancel {
             cancel.tap()
+        } else if dismissRegion.exists {
+            dismissRegion.tap()
         } else {
             let away = dialog.midY > screen.midY ? CGPoint(x: screen.minX + 24, y: screen.minY + screen.height * 0.3)
                                                   : CGPoint(x: screen.minX + 24, y: screen.maxY - screen.height * 0.2)
@@ -187,6 +191,28 @@ extension XCTestCase {
         }
         XCTAssertTrue(titleText.waitForNonExistence(timeout: 5), "the confirmation stayed after its dismissal", file: file, line: line)
         XCTAssertTrue(source.exists && source.isEnabled, "the control did not come back usable", file: file, line: line)
+    }
+
+    /// Swipes the Passport's list until `element` can be tapped, from a row (never the card, which
+    /// takes drags). On the Duo's inner screen XCUITest's swipe directions follow the device's
+    /// portrait orientation while the app is landscape, so up may move the list sideways: left
+    /// and right are tried after it, and the first that brings `element` in wins.
+    @MainActor
+    func scrollUntilHittable(_ app: XCUIApplication, _ element: XCUIElement) {
+        let rows = ["passportProfile", "passportAddFriends", "passportSignOut", "passportDelete"]
+        for direction in 0..<3 {
+            for _ in 0..<5 {
+                if element.exists && element.isHittable { return }
+                let from = rows.lazy.map { app.descendants(matching: .any)[$0].firstMatch }.first { $0.exists && $0.isHittable }
+                let surface: XCUIElement = from ?? app
+                switch direction {
+                case 0: surface.swipeUp()
+                case 1: surface.swipeLeft()
+                default: surface.swipeRight()
+                }
+            }
+        }
+        _ = element.waitFor(timeout: 2)
     }
 
     /// Every screen's shot, kept (the Duo has two).

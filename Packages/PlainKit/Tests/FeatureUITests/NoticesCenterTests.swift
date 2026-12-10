@@ -506,6 +506,36 @@ import Testing
         #expect(again.id == "r1")
     }
 
+    /// A held removal past the first page, reversed meanwhile: the server's word on the entry
+    /// keeps the old toast from showing.
+    @Test func aHeldToastForADecisionReversedMeanwhileNeverShows() async throws {
+        let (server, center) = Self.make()
+        await server.add(ModerationNotice(id: "r1", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now.addingTimeInterval(-3600), host: "example.com", text: "x"), toast: true)
+        for i in 0..<50 {
+            await server.add(ModerationNotice(id: "h\(i)", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now.addingTimeInterval(Double(i)), text: "x"))
+        }
+        await center.becameActive()
+        let toast = try #require(await center.claimToast())
+        center.hold(toast)
+        await server.operatorChanges("r1", toast: false) { $0.state = .reversed; $0.restored = true }
+        await center.becameActive()
+        #expect(center.notice("r1") == nil)
+        #expect(await center.claimToast()?.kind != .removed)
+    }
+
+    /// Notices opened while the server was still answering the claim: the toast is not held for
+    /// a later open.
+    @Test func aClaimToldWhileUnderWayIsNotHeld() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        let toast = try #require(await center.claimToast())
+        center.told()
+        center.hold(toast)
+        center.beginOpen()
+        #expect(await center.claimToast() == nil)
+    }
+
     /// The ban notice tells the ban only: a held toast for a removal still shows.
     @Test func theBanNoticeKeepsAnotherEntrysHeldToast() async throws {
         let (server, center) = Self.make()

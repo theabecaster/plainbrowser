@@ -10,8 +10,9 @@ import UIKit
 /// agrees. Show opens Notices on the Passport.
 extension BrowserViewController {
     /// Offers the open's toast. Nothing is acknowledged unless the toast can show now, in front:
-    /// with anything over the page (a sheet, the gallery, Messages, a post, the private lock) or
-    /// Plain not in front, the entry stays unseen for the next open, and nothing is spent.
+    /// with anything over the page (a sheet, the gallery, Messages, a post, the private lock, the
+    /// AutoFill bar) or Plain not in front, the entry stays unseen for the next open, and nothing
+    /// is spent.
     public func offerNoticeToast(_ center: NoticesCenter) {
         guard isFreeForNoticeToast else { return }
         Task { @MainActor [weak self] in
@@ -36,6 +37,8 @@ extension BrowserViewController {
         view.window?.windowScene?.activationState == .foregroundActive && presentedViewController == nil
             && view.window?.rootViewController?.presentedViewController == nil && !isShowingGallery
             && !messagesUI.isSurfaceShown && !isShowingPostViewer && !isPrivateLocked
+            // The AutoFill bar holds the toast's place over the keyboard: the notice waits.
+            && autoFillUI.shown == nil
     }
 }
 #endif

@@ -171,6 +171,10 @@ actor MessagesEngine: MessagesBackend {
     /// The queue was read to its end at least once since launch: before that, a pushed card's
     /// message may still be on its way (§14 L9).
     var queueCaughtUpOnce = false
+    /// Queue reads that reached the end, counted: a pushed card waits for one after it was seen.
+    var queueDrainsCompleted = 0
+    var pushRegistering = false
+    var pushRegisterAgain = false
     /// What the last snapshot written for the extensions was made from (its trust generation,
     /// the conversations' order, the blocks); nil writes the next one whatever it holds.
     var snapshotInputs: SnapshotInputs?

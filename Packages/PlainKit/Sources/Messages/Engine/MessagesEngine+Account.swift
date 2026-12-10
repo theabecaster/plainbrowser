@@ -886,6 +886,20 @@ extension MessagesEngine {
         guard session?.enrolled == true, let token else { return }
         // The push secret keys the conversation references in push payloads (protocol §4).
         guard let secret = try? PushSecret.ensure(in: config.secrets) else { return }
+        // One registration at a time; one asked for meanwhile follows with the newest values,
+        // so an older answer never lands after a newer one (Neon review C #2).
+        if pushRegistering {
+            pushRegisterAgain = true
+            return
+        }
+        pushRegistering = true
+        defer {
+            pushRegistering = false
+            if pushRegisterAgain, let latest = self.pushToken {
+                pushRegisterAgain = false
+                Task { await self.registerPushToken(latest.token, sandbox: latest.sandbox) }
+            }
+        }
         let key = pushKey(pushToken, sandbox: sandbox)
         do {
             try await api.run(
@@ -1336,6 +1350,8 @@ extension MessagesEngine {
     /// `eraseLocal` without a suspension point, for callers that must erase exactly the account
     /// they just checked (an `account_deleted` answer).
     func eraseLocalNow(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) {
+        // The next account registers its push token afresh (Neon review C #2).
+        pushSentKey = nil
         stopLoops()
         // Work begun under the session (an enrollment waiting for a key) stops before it writes.
         sessionEpoch += 1

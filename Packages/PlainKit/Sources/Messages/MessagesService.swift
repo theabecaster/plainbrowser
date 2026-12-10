@@ -457,6 +457,8 @@ public final class MessagesService {
 
     /// Whether the engine is reading the queue now: reminders wait for it (§14.8 R2).
     public func countdownCatchingUp() async -> Bool { await backend.countdownCatchingUp() }
+    public func countdownDrainsCompleted() async -> Int { await backend.countdownDrainsCompleted() }
+    public func countdownCatchUp() async { await backend.countdownCatchUp() }
 
     /// The Live Activities push-to-start token, nil while they are off (countdowns tier B).
     public func registerActivityToken(_ token: Data?) {

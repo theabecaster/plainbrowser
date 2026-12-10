@@ -30,6 +30,19 @@ enum CountdownActivities {
         didSet { TestIsolation.defaults.set(Array(localIDs), forKey: localIDsKey) }
     }
     private static let localIDsKey = "messages.countdownLocalActivities"
+    /// Pushed cards whose message this phone has not seen: the count of finished queue reads when
+    /// each was first seen. One goes only after a later read finished without its message (L9).
+    private static var unresolved: [String: Int] = [:]
+
+    /// Live Activities on or off as the system says now, sent with the push token (S2, C13): a
+    /// choice made while Plain was not running reaches the server at the next launch.
+    private static func sendActivityToken(_ service: MessagesService) {
+        if !ActivityAuthorizationInfo().areActivitiesEnabled {
+            service.registerActivityToken(nil)
+        } else if let token = Activity<CountdownActivityAttributes>.pushToStartToken {
+            service.registerActivityToken(token)
+        }
+    }
 
     static func install(service: MessagesService) {
         guard !TestIsolation.isActive else { return }
@@ -55,8 +68,12 @@ enum CountdownActivities {
                 schedule()
             }
         }
+        sendActivityToken(service)
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-            Task { @MainActor in schedule() }
+            Task { @MainActor in
+                if let service = Self.service { sendActivityToken(service) }
+                schedule()
+            }
         }
         schedule()
     }
@@ -164,9 +181,26 @@ enum CountdownActivities {
         let enabled = ActivityAuthorizationInfo().areActivitiesEnabled
         let pushed = Set(activities.filter { !localIDs.contains($0.id) }.map(\.attributes.c))
         let plan = CountdownActivityPlanner.plan(inputs, serverNowMs: serverNow, live: live, canStart: foreground && enabled, pushed: pushed)
-        // A pushed card whose countdown this phone cannot open yet stays while the queue is still
-        // being read; after that it goes (L9, code review C1 #4).
+        // A pushed card whose countdown this phone cannot open yet stays until a queue read that
+        // started after it was seen has finished without its message; that read starts now, in
+        // the background too (L9, code review C1 #4, Neon review C #1).
         let known = Set(inputs.map(\.key))
+        let drains = await service.countdownDrainsCompleted()
+        var settledUnknown = Set<String>()
+        for key in pushed where !known.contains(key) {
+            if let seenAt = unresolved[key] {
+                if drains > seenAt { settledUnknown.insert(key) }
+            } else {
+                unresolved[key] = drains
+                Task { @MainActor in
+                    let background = UIApplication.shared.beginBackgroundTask(withName: "countdown.catchUp")
+                    await service.countdownCatchUp()
+                    schedule()
+                    if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
+                }
+            }
+        }
+        unresolved = unresolved.filter { pushed.contains($0.key) && !known.contains($0.key) }
         // Words only where the Lock Screen may show them (§14.8 R17).
         let previewsAlways = await UNUserNotificationCenter.current().notificationSettings().showPreviewsSetting == .always
         var records: [String: CountdownActivityRecord] = [:]
@@ -184,7 +218,7 @@ enum CountdownActivities {
         // they changed (code review 15).
         await write(records)
         var shown: [String: CountdownActivityRecord] = [:]
-        for key in plan.end where known.contains(key) || !catchingUp {
+        for key in plan.end where known.contains(key) || settledUnknown.contains(key) || !pushed.contains(key) {
             for activity in activities where activity.attributes.c == key { await end(activity, "plan") }
         }
         for card in plan.show {

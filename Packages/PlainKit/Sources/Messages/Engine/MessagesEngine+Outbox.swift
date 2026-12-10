@@ -843,6 +843,9 @@ extension MessagesEngine {
                 copy.audience = .account
                 copy.toAccount = account.uuidString
                 copy.pingAccounts = copy.pingAccounts.filter { $0 == account.uuidString }
+                // A copy under a new id is no countdown the server knows (Neon review C #10).
+                copy.countdownStart = nil
+                copy.countdownChange = nil
                 // An edit made meanwhile: the copy carries the text as it is now.
                 if Self.editableKinds.contains(r["kind"] as Int64), (r["edit_count"] as Int64) > 0, let body = r["body"] as String? {
                     copy.body = BodyEncoder.replacingText(in: copy.body, with: body, mentions: copy.pingAccounts.compactMap(ID16.init(uuidString:)))

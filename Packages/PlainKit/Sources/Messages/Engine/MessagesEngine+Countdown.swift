@@ -423,6 +423,20 @@ extension MessagesEngine {
 
     func countdownCatchingUp() -> Bool { queueDrains > 0 || !queueCaughtUpOnce }
 
+    /// How many queue reads reached the end so far (a pushed card's message is judged after one).
+    func countdownDrainsCompleted() -> Int { queueDrainsCompleted }
+
+    /// Reads the queue now (a pushed card whose message this phone has not seen, Plain in the
+    /// background): bounded by the queue read itself.
+    func countdownCatchUp() async {
+        await boot()
+        guard store != nil, token != nil, session?.enrolled == true, queueDrains == 0 else { return }
+        if await drainQueue() {
+            queueCaughtUpOnce = true
+            queueDrainsCompleted += 1
+        }
+    }
+
     func countdownReminderInputs() async -> [CountdownReminderInput] {
         await boot()
         guard let store, let own else { return [] }

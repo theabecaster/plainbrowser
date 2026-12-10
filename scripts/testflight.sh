@@ -210,6 +210,15 @@ if (( ! SKIP_UPLOAD )); then
     die "the help changed and is not approved: scripts/help-build.sh --diff, then --approve"
   fi
 fi
+# Plain Team's prompt, model and help ship only as a passing smoke eval on dev saw them
+# (tools/plain-friends/eval/last-smoke.json, written by the eval's -record-smoke; docs/testing.md).
+if (( ! SKIP_UPLOAD )); then
+  now_hashes=$(go -C "${0:A:h:h}/tools/plain-friends" run ./cmd/plain-team-eval hashes -json) \
+    || die "could not compute Plain Team's eval hashes (go run ./cmd/plain-team-eval hashes)"
+  last_smoke="${0:A:h:h}/tools/plain-friends/eval/last-smoke.json"
+  [[ -f $last_smoke && $(jq -c '{prompt_hash, model, help_hash}' <<<$now_hashes) == $(jq -c '{prompt_hash, model, help_hash}' $last_smoke) ]] \
+    || die "Plain Team's prompt, model or help changed since the last passing smoke eval: run it on dev (go -C tools/plain-friends run ./cmd/plain-team-eval -suite smoke -record-smoke) and commit last-smoke.json"
+fi
 if [[ $WHERE == cloud ]]; then say "Xcode Cloud build of $BRANCH $(git rev-parse --short HEAD) for $APP, group ${GROUP% *}"
 else say "build $BUILD of $BRANCH $(git rev-parse --short HEAD) for $APP, group ${GROUP% *}"; fi
 

@@ -174,8 +174,11 @@ Plain Team's AI answers are tested through the dev bot, never with a key on a Ma
   release run records the hashes with `-record`.
 - `-dry` runs the runner against an in-process fake bot, offline, at no cost; `go test` covers it.
 
-`check.sh --merge` (not tier 1, not `--lint`) checks it: when the change touches
-`tools/plain-friends/assist/`, `tools/plain-friends/help/` or `docs/help/`, it computes the
-hashes (`plain-team-eval hashes`) and fails with "Plain Team's prompt, model or help changed: run
-the smoke eval on dev (go run ./cmd/plain-team-eval -suite smoke -record-smoke) before merging"
-until `last-smoke.json` matches. Commit the new `last-smoke.json` with the change.
+The dev bot serves only what is deployed on dev, so the live eval runs after the merge:
+- `check.sh --lint` (every tier) runs the offline gates on every change: the retrieval gate and
+  help-eval.
+- `check.sh --merge` says when the change touches `tools/plain-friends/assist/`,
+  `tools/plain-friends/help/` or `docs/help/`.
+- Once dev is deployed, run the smoke eval with `-record-smoke` and commit `last-smoke.json`.
+- `scripts/testflight.sh` refuses a build until the hashes (`plain-team-eval hashes`) match
+  `last-smoke.json`: "Plain Team's prompt, model or help changed since the last passing smoke eval".

@@ -1474,11 +1474,15 @@ extension MessagesEngine {
 
     func banRule() async throws -> Int? {
         guard let token else { throw MessagesError.notSignedIn }
+        statusAsks &+= 1
+        let ask = statusAsks
         do {
             let status: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: token)
             // Signed out, or another account, while the answer was on its way: it is not this
             // account's standing (as `streamRevoked`).
             guard self.token == token else { throw MessagesError.notSignedIn }
+            // A later ask is on its way or answered: its answer is the standing, not this older one.
+            guard ask == statusAsks else { return session?.banned == true ? session?.bannedRule : nil }
             let banned = status.state == "banned"
             if session?.banned != banned || session?.bannedRule != status.rule {
                 session?.banned = banned
@@ -1497,9 +1501,11 @@ extension MessagesEngine {
     /// list. The status call tells which; no answer changes nothing (account minors: a ban is
     /// not shown as "Sign in again").
     func streamRevoked(token: String) async {
+        statusAsks &+= 1
+        let ask = statusAsks
         do {
             let status: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: token)
-            guard self.token == token else { return }
+            guard self.token == token, ask == statusAsks else { return }
             if status.state == "banned", session?.banned != true {
                 session?.banned = true
                 session?.bannedRule = status.rule

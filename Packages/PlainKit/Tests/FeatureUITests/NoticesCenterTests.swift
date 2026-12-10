@@ -235,6 +235,18 @@ import Testing
         #expect(await server.entry("r1")?.seen == true)
     }
 
+    /// Nothing free for the toast when the server would be told (a sheet came up, Plain left the
+    /// front, while the candidate was found): nothing is acknowledged, no window starts, and the
+    /// entry's toast waits for the next free moment of the open.
+    @Test func noToastIsClaimedWhenNothingWouldSeeIt() async {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        #expect(await center.claimToast(eligible: { false }) == nil)
+        #expect(await server.acknowledged.isEmpty && server.entry("r1")?.seen == false)
+        #expect(await center.claimToast()?.id == "r1")
+    }
+
     @Test func aHoldIsListedQuietly() async {
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, text: "x"))
@@ -960,6 +972,22 @@ import Testing
         await center.loadMore()
         // The server's page after "55": the last five.
         #expect(center.notices.count == 55 && center.next == nil && !center.pageFailed)
+    }
+
+    /// Pages that point at each other (A to B to A) with nothing new: Try Again, not a loop.
+    @Test func pagesThatPointAtEachOtherOfferTryAgain() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
+        let stuck = Stuck(server: server)
+        let center = NoticesCenter(client: NoticesClient(transport: stuck, now: { Self.now }), now: { Self.now })
+        await center.refresh(force: true)
+        let first = try #require(center.next)
+        await stuck.answer(next: "elsewhere")
+        await center.loadMore()
+        #expect(!center.pageFailed && center.next == "elsewhere")
+        await stuck.answer(next: first)
+        await center.loadMore()
+        #expect(center.pageFailed, "back to a page already asked, with nothing new")
     }
 
     /// Yields until `condition` holds, at most `limit` times (a broken handshake fails the test

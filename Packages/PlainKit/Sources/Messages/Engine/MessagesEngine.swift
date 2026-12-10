@@ -139,6 +139,9 @@ actor MessagesEngine: MessagesBackend {
 
     var session: StoredSession?
     var token: String?
+    /// The account status asks, numbered: an answer that a later ask overtook says nothing (two
+    /// asks at once, an activation's and a push's, can land in either order).
+    var statusAsks = 0
     /// Tests: the session file's writes fail (a full disk), so what must survive one is checked.
     var sessionFileWriteFails = false
     func setSessionFileWriteFails(_ value: Bool) { sessionFileWriteFails = value }

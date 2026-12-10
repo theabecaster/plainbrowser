@@ -339,6 +339,28 @@ import Testing
         await pair.stop()
     }
 
+    /// Two status asks at once (the account update in front and an activation): the older one's
+    /// answer ("banned") arrives after the newer one's ("active") and says nothing, so a lifted
+    /// ban stays lifted.
+    @Test func anOvertakenBanStatusNeverBansAgain() async throws {
+        let pair = try await Pair.make()
+        await pair.server.ban("ana", rule: 3)
+        await pair.server.endStreams(with: "revoked")
+        try await eventually("banned") { await pair.ana.probe.account == .banned }
+        await pair.server.holdAnswers("/v1/account/status", true)
+        let older = Task { try await pair.ana.engine.banRule() }
+        try await eventually("older answered, held") { await pair.server.answersWaiting("/v1/account/status") >= 1 }
+        await pair.server.holdAnswers("/v1/account/status", false)
+        await pair.server.unban("ana")
+        #expect(try await pair.ana.engine.banRule() == nil)
+        try await eventually("back") { await pair.ana.probe.account.isReady }
+        await pair.server.releaseAnswers("/v1/account/status")
+        _ = try await older.value
+        #expect(await pair.ana.probe.account.isReady, "the older answer banned the account again")
+        #expect(await pair.ana.engine.session?.banned != true)
+        await pair.stop()
+    }
+
     /// A late error for a session this device no longer holds never ends the current one.
     @Test func aLateErrorForAnOldTokenIsIgnored() async throws {
         let pair = try await Pair.make(activate: false)

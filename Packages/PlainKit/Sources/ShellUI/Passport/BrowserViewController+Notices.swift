@@ -17,7 +17,8 @@ extension BrowserViewController {
     public func offerNoticeToast(_ center: NoticesCenter) {
         guard isFreeForNoticeToast else { return }
         Task { @MainActor [weak self] in
-            guard let toast = await center.claimToast() else { return }
+            // Looked at again just before the server is told: the candidate may take pages to find.
+            guard let toast = await center.claimToast(eligible: { [weak self] in self?.isFreeForNoticeToast ?? false }) else { return }
             // The server's answer took a moment: still in front, still this account's decision.
             // Something came up meanwhile (a sheet, Plain left the front): the server already
             // counts it as shown, so it waits for the next free moment rather than being lost.

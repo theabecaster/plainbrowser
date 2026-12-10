@@ -221,6 +221,13 @@ actor FakeServer: MessagesTransport {
         for c in waiting.removeValue(forKey: path) ?? [] { c.resume() }
     }
     func waitingCount(_ path: String) -> Int { waiting[path]?.count ?? 0 }
+    /// Answers to paths containing a held key are worked out, then wait until released: an
+    /// older answer arrives after a newer one.
+    private var answersHeld: Set<String> = []
+    private var heldAnswers: [String: [CheckedContinuation<Void, Never>]] = [:]
+    func holdAnswers(_ path: String, _ held: Bool) { if held { answersHeld.insert(path) } else { answersHeld.remove(path) } }
+    func releaseAnswers(_ path: String) { for c in heldAnswers.removeValue(forKey: path) ?? [] { c.resume() } }
+    func answersWaiting(_ path: String) -> Int { heldAnswers[path]?.count ?? 0 }
     /// Envelope rows still queued for an account's devices: none once its devices acknowledged them.
     func queuedEnvelopes(_ account: String) -> Int {
         (accounts[account]?.devices.keys).map { $0.reduce(0) { n, d in n + (queues[d] ?? []).filter { $0["kind"] as? String == "envelope" }.count } } ?? 0
@@ -548,6 +555,9 @@ actor FakeServer: MessagesTransport {
             return respond(request, r.status, ["error": r.code, "message": r.code])
         }
         let (status, body) = handle(method, path, request)
+        if let key = answersHeld.first(where: { path.contains($0) }) {
+            await withCheckedContinuation { heldAnswers[key, default: []].append($0) }
+        }
         for (key, left) in lostAnswers where left > 0 && path.contains(key) {
             lostAnswers[key] = left - 1
             throw URLError(.timedOut)

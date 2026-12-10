@@ -150,6 +150,8 @@ public final class NoticesCenter {
     /// The page under way: the list it was asked of, and which call it is.
     @ObservationIgnored private var paging: (task: Task<Void, Never>, epoch: Int, id: Int)?
     @ObservationIgnored private var pagingID = 0
+    /// The cursors this list's pages were asked with (a new first page starts it again).
+    @ObservationIgnored private var pagesAsked: Set<String> = []
     /// Tests only: a page about to wait for a read under way.
     @ObservationIgnored var waitsForRead: (() -> Void)?
     /// The account push's tap came before Plain became active, and when: the open about to
@@ -328,6 +330,7 @@ public final class NoticesCenter {
             heldPast = Set(held)
             outOfPlace = Set(held).union(newer)
             next = page.next
+            pagesAsked = []
             // A new first page: an earlier page's failure is not this list's.
             pageFailed = false
             unseenTotal = page.unseen
@@ -451,9 +454,10 @@ public final class NoticesCenter {
             heldPast.subtract(replaced)
             outOfPlace.subtract(replaced)
             notices += arriving
-            // A page that brought nothing new and points back where it began goes nowhere: Try
-            // Again, rather than asking the same page forever.
-            if arriving.isEmpty, page.next == cursor { pageFailed = true }
+            // A page that brought nothing new and points back to a page this list already asked
+            // (itself, or A to B to A) goes nowhere: Try Again, rather than asking forever.
+            pagesAsked.insert(cursor)
+            if arriving.isEmpty, let after = page.next, pagesAsked.contains(after) { pageFailed = true }
             next = page.next
             pruneAppeals()
         } catch {
@@ -473,6 +477,7 @@ public final class NoticesCenter {
         availability = .unknown
         notices = []
         next = nil
+        pagesAsked = []
         unseenTotal = 0
         setKept([])
         heldPast = []
@@ -690,7 +695,7 @@ public final class NoticesCenter {
     /// The one toast of this open, if an entry deserves one (the gravest: a closed account, a
     /// removal, then answers): acknowledged first, so it is never shown for an entry the server
     /// retracted, and never again once seen. Nil when there is none or the server did not agree.
-    public func claimToast() async -> Toast? {
+    public func claimToast(eligible: @MainActor () -> Bool = { true }) async -> Toast? {
         guard availability == .available, !toldThisOpen, !claiming else { return nil }
         // Bound to this session and this claim: a claim that outlives a sign-out never joins the
         // next account's, nor ends its lock.
@@ -736,6 +741,10 @@ public final class NoticesCenter {
         // Kept before each round goes to the server, at the revision that round may spend: an
         // answer lost to a quit or a dropped connection may still have counted it seen. The next
         // open asks whether it did (`stillStands`). Notices showing the entry meanwhile drops it.
+        // The candidate may have taken pages to find: a sheet or Plain leaving the front meanwhile
+        // means nobody would see the toast, so nothing is acknowledged (no window starts) and
+        // the entry waits for the next free moment.
+        guard eligible() else { return nil }
         var spending: Toast?
         let agreed = await acknowledge([candidate]) { [self] keys in
             guard generation == self.generation else { return }

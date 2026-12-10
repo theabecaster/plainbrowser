@@ -664,7 +664,9 @@ Design: `docs/research/mod-notices-design.md` §3, §4 (on `mod-notices`); contr
   top bar (an iPad, the Duo open) it sits over the keyboard when one is up, never under it.
 - **The banned Passport, top to bottom:** what happened and why ("Your account was closed", the
   reason line with what was acted on, what the ban stops), the appeal and its date, Notices, then
-  Sign Out and Delete Account as quiet red words apart from it (as on the signed-in Passport).
+  Sign Out, its button as before (an everyday destructive action keeps its button, "Quiet
+  destructive actions" above), and Delete Account as quiet red words apart from it (as on the
+  signed-in Passport).
   At the accessibility sizes the crossed-out person is left out, so the appeal stays above the
   fold.
 - **Links open in Plain:** the support line and Rules open the page in a tab of the window in

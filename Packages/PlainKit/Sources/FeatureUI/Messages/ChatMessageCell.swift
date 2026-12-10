@@ -668,6 +668,7 @@ final class ChatMessageCell: UICollectionViewCell {
         for (bubble, label) in editBubbles { waiting += [bubble, label] }
         holdContent(waiting)
         clipLift(to: coverView.frame, radius: coverView.layer.cornerRadius)
+        if captionView != nil, let target = layout?.contentFrame { holdCaptionWords(opening: coverView.frame, to: placed(target)) }
         // It comes in where it stands once the outline has reached it (the spring's perceptual
         // duration), not at the end of the spring's long settling tail. A Hide meanwhile stops
         // this fade (`holdContent`).
@@ -685,6 +686,30 @@ final class ChatMessageCell: UICollectionViewCell {
         coverView.frame = placed(target)
         coverView.setGlyphShown(layout.cover != nil)
         if revealing, liftClipped { clipLift(to: placed(target), radius: contentRadius) }
+    }
+
+    /// A photo's caption under an opening cover: its words come in once the outline holds their
+    /// whole line, never as letters cut by the outline's moving edge (Codex design rounds 1 and 2).
+    /// The outline goes from `from` to `to` on `Motion.contentSpring`; the caption's bubble opens
+    /// with it. A Hide meanwhile stops this fade (`holdContent`).
+    private func holdCaptionWords(opening from: CGRect, to: CGRect) {
+        // Two points of room: the outline's rounded corners.
+        let words = textLabel.frame.insetBy(dx: -2, dy: -2)
+        // How far along its way each edge of the outline must be to have passed the words.
+        func share(_ start: CGFloat, _ end: CGFloat, _ edge: CGFloat) -> Double {
+            abs(end - start) < 0.5 ? 0 : Double((edge - start) / (end - start))
+        }
+        let needed = max(
+            share(from.minX, to.minX, words.minX), share(from.maxX, to.maxX, words.maxX),
+            share(from.minY, to.minY, words.minY), share(from.maxY, to.maxY, words.maxY)
+        )
+        let alpha = textLabel.alpha
+        textLabel.layer.removeAnimation(forKey: "opacity")
+        textLabel.alpha = 0
+        UIView.animate(
+            withDuration: Motion.suggestionFade, delay: Motion.time(of: Motion.contentSpring, toReach: needed),
+            options: [.curveLinear, .allowUserInteraction]
+        ) { self.textLabel.alpha = alpha }
     }
 
     /// After the row's animation: a covered row keeps its cover; a shown one is the message.

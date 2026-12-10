@@ -329,63 +329,88 @@ func TestASilentReasonIsNotLogged(t *testing.T) {
 }
 
 // A report purged and sent again under the same id while the operator's
-// close waits for its row: the close refuses, never closing the new
-// report with the old one's revision and reporter.
+// close waits: the close refuses, never closing the new report with the old
+// one's revision. The close waits at the reporter's account (its first
+// lock), so it reads the new row and compares: another reporter, or the
+// same reporter at another time. And at the report's own row lock, where
+// the old row is gone.
 func TestACloseRefusesAReportReplacedUnderIt(t *testing.T) {
-	e := newEnv(t)
-	ctx := context.Background()
-	ana, ben, cy := e.user("ana"), e.user("ben"), e.user("cy")
-	x := ids.NewV7(e.clock.Now())
-	insert := func(q interface {
-		Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
-	}, reporter *user) {
-		if _, err := q.Exec(ctx, `INSERT INTO reports (reporter, report_id, reporter_device, conversation_id, category, manifest_hash, request, reported, items, received_at)
-			VALUES ($1, $2, $3, $4, 4, '\x00', '{}', ARRAY[$5]::uuid[], 1, $6)`, reporter.id, x, reporter.device, ids.NewV4(), ana.id, e.clock.Now()); err != nil {
-			t.Fatal(err)
-		}
+	cases := []struct {
+		name   string
+		lockAt string // what the replacing transaction holds while the close waits
+		again  string // who sends the report again
+	}{
+		{"another reporter", "account", "cy"},
+		{"the same reporter later", "account", "ben"},
+		{"gone at its row", "report", "cy"},
 	}
-	insert(e.app.Pool, ben)
-	tx, err := e.app.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback(ctx)
-	var pid int
-	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM reports WHERE report_id = $1 FOR UPDATE`, x); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() {
-		_, err := e.ops("reports", "close", x.String(), "--outcome", "no_action", "--rev", "1")
-		done <- err
-	}()
-	waited := false
-	for i := 0; i < 500 && !waited; i++ {
-		select {
-		case err := <-done:
-			t.Fatalf("the close went past the locked report (err %v)", err)
-		case <-time.After(10 * time.Millisecond):
-		}
-		waited = e.blockers(pid) > 0
-	}
-	if !waited {
-		t.Fatal("the close never waited")
-	}
-	// Purged and sent again by cy while the close waits.
-	if _, err := tx.Exec(ctx, `DELETE FROM reports WHERE report_id = $1`, x); err != nil {
-		t.Fatal(err)
-	}
-	insert(tx, cy)
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-done; err == nil || !strings.Contains(err.Error(), "refused") {
-		t.Fatalf("the close: %v", err)
-	}
-	if e.str(`SELECT state FROM reports WHERE report_id = $1`, x) != "open" {
-		t.Fatal("the new report was closed with the old one's revision")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			ctx := context.Background()
+			ana, ben, cy := e.user("ana"), e.user("ben"), e.user("cy")
+			x := ids.NewV7(e.clock.Now())
+			insert := func(q interface {
+				Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+			}, reporter *user, at time.Time) {
+				if _, err := q.Exec(ctx, `INSERT INTO reports (reporter, report_id, reporter_device, conversation_id, category, manifest_hash, request, reported, items, received_at)
+					VALUES ($1, $2, $3, $4, 4, '\x00', '{}', ARRAY[$5]::uuid[], 1, $6)`, reporter.id, x, reporter.device, ids.NewV4(), ana.id, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			first := e.clock.Now()
+			insert(e.app.Pool, ben, first)
+			tx, err := e.app.Pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(ctx)
+			var pid int
+			if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+				t.Fatal(err)
+			}
+			lock := `SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE`
+			arg := any(ben.id)
+			if tc.lockAt == "report" {
+				lock, arg = `SELECT 1 FROM reports WHERE report_id = $1 FOR UPDATE`, x
+			}
+			if _, err := tx.Exec(ctx, lock, arg); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := e.ops("reports", "close", x.String(), "--outcome", "no_action", "--rev", "1")
+				done <- err
+			}()
+			waited := false
+			for i := 0; i < 500 && !waited; i++ {
+				select {
+				case err := <-done:
+					t.Fatalf("the close went past the lock (err %v)", err)
+				case <-time.After(10 * time.Millisecond):
+				}
+				waited = e.blockers(pid) > 0
+			}
+			if !waited {
+				t.Fatal("the close never waited")
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM reports WHERE report_id = $1`, x); err != nil {
+				t.Fatal(err)
+			}
+			again := cy
+			if tc.again == "ben" {
+				again = ben
+			}
+			insert(tx, again, first.Add(time.Minute))
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err == nil || !strings.Contains(err.Error(), "refused") {
+				t.Fatalf("the close: %v", err)
+			}
+			if e.str(`SELECT state FROM reports WHERE report_id = $1`, x) != "open" {
+				t.Fatal("the new report was closed with the old one's revision")
+			}
+		})
 	}
 }

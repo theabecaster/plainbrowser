@@ -42,6 +42,11 @@ struct BannedAppealSection: View {
                     .transition(.opacity)
                     .onAppear { notices.rowAppeared(ban.id) }
                     .onDisappear { notices.rowDisappeared(ban.id) }
+                    // Another ban in the same place keeps the view: the count follows the entry.
+                    .onChange(of: ban.id) { old, new in
+                        notices.rowDisappeared(old)
+                        notices.rowAppeared(new)
+                    }
             } else {
                 link
                     // Held invisible while the server is asked, so the review line never swaps

@@ -507,6 +507,8 @@ public final class NoticesCenter {
         listEpoch += 1
         asked = []
         onScreen = []
+        // Rows of the account that left: a late callback from one finds nothing to undo.
+        rowsShown = [:]
         asking?.cancel()
         asking = nil
         askingID &+= 1
@@ -1045,8 +1047,10 @@ public final class NoticesCenter {
                 put(moved, at: started)
                 // Only while the entry is in view: an answer that comes after the person left
                 // starts no window unseen (the next look at it acknowledges it).
-                let shown = await acknowledge([moved], stillShown: { [weak self] in self?.isShown($0) ?? false })
+                let asked = await acknowledge([moved], stillShown: { [weak self] in self?.isShown($0) ?? false })
                 guard generation == self.generation else { return }
+                // Not asked for (the person had left) is not acknowledged: drawn is the proof.
+                let shown = asked && (notice(id).map { isDrawable($0) } ?? true)
                 if let now = notice(id), now.canAppeal, let phase = now.appealPhase {
                     targets[id] = (phase, now.rev)
                     appeals[id] = .editing

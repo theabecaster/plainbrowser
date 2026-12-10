@@ -519,12 +519,15 @@ extension BrowserViewController {
         return false
     }
 
-    /// The viewer's opening ended on its page: a Show Website tapped during it runs now.
+    /// The viewer's opening ended on its page: a Show Website tapped during it runs now. The tap
+    /// is never lost: when the page cannot become a tab now (a sheet came up meanwhile), the
+    /// website loads where it is, as a tap at rest does when promotion is refused.
     private func postViewerShowWantedWebsite() {
         let viewer = viewerUI
         guard viewer.websiteWanted else { return }
         viewer.websiteWanted = false
-        guard let tab = viewer.tab, promotePostViewer() else { return }
+        guard let tab = viewer.tab else { return }
+        promotePostViewer()
         tab.showWebsite()
     }
 

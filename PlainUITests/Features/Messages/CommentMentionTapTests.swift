@@ -24,7 +24,8 @@ final class CommentMentionTapTests: XCTestCase {
         let app = XCUIApplication.introSeen()
         app.launchArguments += [
             "-PlainTestComments", thread, "-PlainTestCommentsHost", "nytimes.com", "-PlainTestCommentsTintHold", "30",
-            "-PlainTestCommentMentionTap", "nytimes.com/\(Self.comment)", server.address("/long"),
+            // The card's page: a full address, as a stored card's `page` is.
+            "-PlainTestCommentMentionTap", "nytimes.com/\(Self.comment)", "http://" + server.address("/long"),
         ]
         if later { app.launchArguments.append("-PlainTestCommentMentionTapLater") }
         app.launch()
@@ -47,6 +48,15 @@ final class CommentMentionTapTests: XCTestCase {
         )
     }
 
+    /// Done on the sheet.
+    private func closeSheet(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        // The sheet's navigation bar may sit outside its identified view: the only Done on screen.
+        let done = app.buttons["Done"].firstMatch
+        XCTAssertTrue(done.waitFor(timeout: 10), "the sheet's Done", file: file, line: line)
+        done.tap()
+        XCTAssertTrue(sheet(app).waitForAbsence(timeout: 10), "the sheet closes", file: file, line: line)
+    }
+
     /// The new tab loaded the card's page under the sheet.
     private func expectPage(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(app.webViews.staticTexts["Long Read"].firstMatch.waitFor(timeout: 30), "the card's page loads", file: file, line: line)
@@ -64,8 +74,7 @@ final class CommentMentionTapTests: XCTestCase {
         attachEveryScreen("cold-found")
         // Under the sheet: the card's page, in a regular tab.
         XCTAssertNotEqual(app.buttons["addressPill"].label, "Private Address")
-        sheet(app).swipeDown()
-        XCTAssertTrue(sheet(app).waitForAbsence(timeout: 10))
+        closeSheet(app)
         expectPage(app)
         attachEveryScreen("cold-page")
         app.buttons["tabs"].tap()
@@ -107,8 +116,7 @@ final class CommentMentionTapTests: XCTestCase {
         XCTAssertTrue(sharedComment(app).waitFor(timeout: 30), "at the comment")
         XCTAssertFalse(app.scrollViews["tabGallery"].exists, "the switcher gave way")
         attachEveryScreen("warm-found")
-        sheet(app).swipeDown()
-        XCTAssertTrue(sheet(app).waitForAbsence(timeout: 10))
+        closeSheet(app)
         expectPage(app)
         // A new tab: Page A's is still there behind it.
         app.buttons["tabs"].tap()
@@ -126,8 +134,7 @@ final class CommentMentionTapTests: XCTestCase {
         tapRow()
         XCTAssertTrue(sheet(app).waitFor(timeout: 30), "the thread opens")
         attachEveryScreen("private-found")
-        sheet(app).swipeDown()
-        XCTAssertTrue(sheet(app).waitForAbsence(timeout: 10))
+        closeSheet(app)
         expectPage(app)
         XCTAssertNotEqual(app.buttons["addressPill"].label, "Private Address", "the regular side")
         attachEveryScreen("private-page")

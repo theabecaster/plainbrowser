@@ -858,9 +858,11 @@ moderation. A report keeps its copy, names
 included, for 90 days; longer while Plain holds the report for a safety or legal reason, and at
 least 7 days after such a hold is released (moderation §9). Database history keeps about 4 weeks more (moderation §9).
 
-**The policy changes in two places.** Both are proposals, **NOT approved until the owner says so**:
+**The policy changes in two places.**
 
-1. Site Comments item, new sentences (replacing the 2026-12-09 draft's):
+1. Site Comments item, new sentences (replacing the 2026-12-09 draft's). **Approved by the owner
+   as written (2026-12-10).** They go into `docs/privacy.md` when the flag is turned on for
+   everyone, not before (the policy describes what ships):
 
 > When you mention a friend in a comment, everyone who reads it, Plain's server included, sees your
 > friend's name and can tell that you two are friends. Only friends can be mentioned, and anyone you
@@ -869,7 +871,8 @@ least 7 days after such a hold is released (moderation §9). Database history ke
 > posting. If you delete the comment within 2 minutes, that message is taken back; after that, they
 > keep it.
 
-2. Messages item, the sentence on names ("the name and photo you show friends … end-to-end
+2. Messages item (**still a proposal**: the owner's answer named the mentions sentence only), the
+   sentence on names ("the name and photo you show friends … end-to-end
    encrypted … Plain's server cannot [read]") gains: "A friend who mentions you in a Site Comment
    publishes your name with it, and Plain's server can read it there."
 
@@ -889,7 +892,8 @@ clear") gains the same exception.
 - **D4.** Not asked; the recommendation stands: no switch to refuse mentions; mute or block.
 - **D5. After the writer deletes the comment:** the card is taken back if within 2 minutes; later
   the friend keeps the copy.
-- **Open:** the two privacy sentences in section 7.
+- **Privacy:** the Site Comments sentences in section 7 approved as written (owner, 2026-12-10);
+  the Messages item's added line is still open.
 - **Q1 (open; the flag stays off until it is answered), "Your name in comments":** D1 publishes a friend's name, and a modified client could
   mention someone without sending the card, so the person would never know. Should the Passport
   list every comment that shows your name (site, who wrote it, when) with Remove My Name on each,

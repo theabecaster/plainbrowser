@@ -13,8 +13,9 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   unless removed; D5 deleting the comment within 2 minutes takes the card back, later the friend
   keeps it; D4 (not asked) no switch, mute or block. Consequences: the server stores the public
   mention (account, range, name) behind a flag that is off; only friends can be mentioned
-  (server-checked); anyone mentioned can Remove My Name. The privacy sentences (design §7) are
-  not approved yet. Decision: "Site Comments: mentions of friends".
+  (server-checked); anyone mentioned can Remove My Name. The privacy sentence for mentions
+  (design §7, item 1) is **approved as written** (owner, 2026-12-10); it goes into the policy when
+  the flag turns on. The Messages item's added line (§7, item 2) is still open. Decision: "Site Comments: mentions of friends".
 - **Mention people in group chats (owner, 2026-12-09):** "in group chats I should be able to tag
   group members; see how iMessage does this and replicate, but fitted to our own style and
   feel." Built on branch `group-mentions`, not merged: `@` in a group's composer offers its

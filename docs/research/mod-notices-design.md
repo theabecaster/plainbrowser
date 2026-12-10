@@ -837,7 +837,7 @@ Where the build differs from the text above, and why:
   closes of the last 30 days (retention never brings one back); a push counts toward the day's two
   from its first delivery (`first_pushed_at`), and a row some device took ends `sent` (`partial`)
   whatever stops it later.
-- Reviews 16 to 23: a retraction moves the revision (a command read before it is refused); Delete
+- Reviews 16 to 27: a retraction moves the revision (a command read before it is refused); Delete
   Account clears the account from the log's comment and appeal rows as its last step, under an
   advisory lock per account that every such row takes last too (whichever commits first, the
   other sees it: a row written first is cleared, one written after names nobody), and the daily
@@ -846,14 +846,16 @@ Where the build differs from the text above, and why:
   revision (`claimed`), so of two phones only one shows the toast; the purge job repairs the
   decisions before it purges, so a ban a previous build made holds its report first; every appeal
   call counts as a read (`notices_read`); `ban` and `unban` write their log row in their own
-  transaction.
+  transaction; the backfill also corrects a reporter's entry whose outcome a previous build's
+  second close changed.
 - `--mistake` retracts only while no app ever acknowledged any revision of the decision
   (`seen_rev = 0`), not only the current one: a person who saw "Comment Hidden" is told of the
   reversal.
 - The comment commands now write the author's account id into `ops_log` (ids only), so
   `account history`'s 12-month counts and `Repeat` count holds and removals. Delete Account
-  clears that id from the comment and appeal rows (review 19): the privacy policy keeps only
-  the log of bans with the account.
+  clears that id from the comment and appeal rows (review 19). The privacy policy says that log
+  keeps the account for 12 months (review 27; a sentence the owner must approve,
+  `policy-wording.md` item 4).
 - Appeals reach the operator by email only (owner, 2026-12-09: no push to his phone): the report
   alert mail and the daily digest, by decision id, kind, age and handle.
 - A hidden decision whose comment row is gone (its thread expired) no longer counts as a

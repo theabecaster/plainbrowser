@@ -959,7 +959,8 @@ func (c *Counts) Add(o Counts) {
 	c.ReportEntries += o.ReportEntries
 }
 
-// ReportEntryTarget is a closed report whose reporter has no entry.
+// ReportEntryTarget is a closed report whose reporter has no entry, or an
+// entry whose outcome is not the report's.
 type ReportEntryTarget struct {
 	Kind string
 	ID   ids.ID
@@ -971,8 +972,9 @@ type ReportEntryTarget struct {
 const ReportEntryKeep = 90 * 24 * time.Hour
 
 // ReportEntryTargets reads, without locks, the reports closed since this
-// feature's migration (0031) whose reporter has no entry: a previous build
-// closed them during the deploy, and only this build writes entries. Only
+// feature's migration (0031) whose reporter has no entry, or one that says
+// another outcome: a previous build closed them (or closed one again with
+// another outcome) during the deploy, and only this build writes entries. Only
 // closes of the last 30 days: an entry retention removed (90 days after its
 // close at the soonest) is never written again. Only reports that arrived
 // in the last 90 days: an older one's entry would already be gone.
@@ -980,10 +982,12 @@ func ReportEntryTargets(ctx context.Context, q db.Querier, now time.Time) ([]Rep
 	rows, err := q.Query(ctx, `WITH since AS (SELECT greatest(applied_at, $1::timestamptz - interval '30 days') AS t FROM schema_migrations WHERE version = 31)
 		SELECT 'message', r.report_id FROM reports r, since WHERE r.state = 'closed' AND r.closed_at >= since.t
 			AND r.received_at > $1::timestamptz - interval '90 days'
-			AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'report' AND e.report_kind = 'message' AND e.report_id = r.report_id AND e.account_id = r.reporter)
+			AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'report' AND e.report_kind = 'message' AND e.report_id = r.report_id AND e.account_id = r.reporter
+				AND e.outcome IS NOT DISTINCT FROM CASE WHEN r.outcome = 'no_action' THEN 'no_action' ELSE 'acted' END)
 		UNION ALL SELECT 'comment', r.id FROM comment_reports r, since WHERE r.state = 'closed' AND r.closed_at >= since.t
 			AND r.created_at > $1::timestamptz - interval '90 days'
-			AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'report' AND e.report_kind = 'comment' AND e.report_id = r.id AND e.account_id = r.reporter)
+			AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'report' AND e.report_kind = 'comment' AND e.report_id = r.id AND e.account_id = r.reporter
+				AND e.outcome IS NOT DISTINCT FROM CASE WHEN r.outcome = 'no_action' THEN 'no_action' ELSE 'acted' END)
 		ORDER BY 1, 2`, now)
 	if err != nil {
 		return nil, err
@@ -994,9 +998,10 @@ func ReportEntryTargets(ctx context.Context, q db.Querier, now time.Time) ([]Rep
 	})
 }
 
-// BackfillReportEntry gives one closed report's reporter its entry, in
-// reports close's lock order: the reporter's account, the report, then the
-// entry. A report gone, reopened or given its entry since is left alone.
+// BackfillReportEntry gives one closed report's reporter its entry, or
+// corrects an entry that says another outcome, in reports close's lock
+// order: the reporter's account, the report, then the entry. A report gone,
+// reopened or given its right entry since is left alone.
 func BackfillReportEntry(ctx context.Context, tx pgx.Tx, t ReportEntryTarget, now time.Time) (Counts, error) {
 	var c Counts
 	table, col, received, host := "reports", "report_id", "received_at", "NULL::text"
@@ -1030,12 +1035,17 @@ func BackfillReportEntry(ctx context.Context, tx pgx.Tx, t ReportEntryTarget, no
 	if state != "closed" || outcome == nil || by != reporter || !at.After(now.Add(-ReportEntryKeep)) {
 		return c, nil
 	}
-	var has bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM mod_events WHERE kind = 'report' AND report_kind = $1 AND report_id = $2 AND account_id = $3)`,
-		t.Kind, t.ID, reporter).Scan(&has); err != nil || has {
+	acted := *outcome != "no_action"
+	want := "no_action"
+	if acted {
+		want = "acted"
+	}
+	var right bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM mod_events WHERE kind = 'report' AND report_kind = $1 AND report_id = $2 AND account_id = $3 AND outcome = $4)`,
+		t.Kind, t.ID, reporter, want).Scan(&right); err != nil || right {
 		return c, err
 	}
-	if err := ReportOutcome(ctx, tx, t.Kind, reporter, t.ID, at, where, *outcome != "no_action", now); err != nil {
+	if err := ReportOutcome(ctx, tx, t.Kind, reporter, t.ID, at, where, acted, now); err != nil {
 		return c, err
 	}
 	c.ReportEntries++

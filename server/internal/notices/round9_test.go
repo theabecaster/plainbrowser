@@ -530,6 +530,33 @@ func TestAReportThePreviousBuildClosedGetsItsEntry(t *testing.T) {
 	}
 }
 
+// A report this build closed (the reporter's entry says no action) that a
+// previous build then closed again as removed: the backfill corrects the
+// entry, once.
+func TestABackfillCorrectsAnOutcomeThePreviousBuildChanged(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	e.exec(`UPDATE schema_migrations SET applied_at = $1 WHERE version = 31`, e.clock.Now())
+	e.clock.Advance(time.Minute)
+	outcome := func(r ids.ID) string {
+		return e.str(`SELECT coalesce(outcome, '') FROM mod_events WHERE kind = 'report' AND report_id = $1 AND account_id = $2`, r, ben.id)
+	}
+	c := e.post(ana, "x")
+	r := e.report(ben, c)
+	e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", itoa(e.crev(r)))
+	if got := outcome(r); got != "no_action" {
+		t.Fatalf("entry after the close: %q", got)
+	}
+	// The previous build closes it again, as removed, and writes no entry.
+	e.exec(`UPDATE comment_reports SET outcome = 'removed', closed_at = $2 WHERE id = $1`, r, e.clock.Now())
+	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "reporters' entries added 1") || outcome(r) != "acted" {
+		t.Fatalf("backfill: %s (entry %q)", out, outcome(r))
+	}
+	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "reporters' entries added 0") || outcome(r) != "acted" {
+		t.Fatalf("second backfill: %s", out)
+	}
+}
+
 // A push one device took and another could not: the retry goes to the
 // one that could not, never again to the one that took it.
 func TestAPushRetriesOnlyTheDeviceThatMissedIt(t *testing.T) {

@@ -174,8 +174,9 @@ never use a larger runner label (`-large`, `-xlarge`), which is billed. Why and 
   answer in the agent's log in 25 minutes. The test Macs never saw it: their templates
   finished that work long ago, and their pools are wider.
 - The app and package builds use Xcode's compilation cache (`PLAIN_BUILD_SETTINGS`, folder
-  `PLAIN_CAS`), kept between runs with `actions/cache`: one entry per job kind and commit, read
-  back by the next run on the same branch, or from `main`'s nightly run.
+  `PLAIN_CAS`), kept between runs with `actions/cache`: one entry per job kind and commit, saved
+  by `dev`'s pushes and the nightly run (on `main`, whose caches every branch can read). A lane's
+  `ci/**` runs read them and never save their own.
 - Logs and artifacts are public while the run exists. Print and upload only what the repository
   already shows. Failure results are kept 3 days at most.
 - What stays on the test Macs and this Mac: anything that needs Device Hub (the Duo's real inner

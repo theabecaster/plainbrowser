@@ -181,15 +181,18 @@ sim_create_quiet() {
 # in a template) and shuts it down; the choices hold from its next boot. On a 3-core hosted runner
 # the wallpaper extensions alone took about 3 cores. Its counts go to stderr, for the log.
 sim_boot_quiet() {
-  local udid=$1
+  local udid=$1 rc=0
   xcrun simctl boot $udid 2>/dev/null || true
-  if with_timeout 900 xcrun simctl bootstatus $udid -b >/dev/null; then
+  if with_timeout 900 xcrun simctl bootstatus $udid -b >/dev/null || { rc=$?; false; }; then
     sim_quiet $udid $SIM_QUIET_LABELS
     print -u2 "sim: quieted: $(xcrun simctl spawn $udid launchctl print-disabled system 2>/dev/null | grep -c '=> disabled') launchd labels off, $(xcrun simctl spawn $udid pluginkit -m -A 2>/dev/null | grep -i poster | grep -c '^-') of $(xcrun simctl spawn $udid pluginkit -m -A 2>/dev/null | grep -ci poster) poster extensions ignored"
   else
     print -u2 "sim: did not finish its first boot; left as created"
   fi
-  xcrun simctl shutdown $udid 2>/dev/null || true
+  with_timeout 300 xcrun simctl shutdown $udid 2>/dev/null || true
+  # Interrupted (the step was cancelled): its status, for the caller to stop on.
+  (( rc == 130 || rc == 143 )) && return $rc
+  return 0
 }
 
 # sim_warm_screen_time <udid> <command...>: Screen Time's first answer on a new simulator, before
@@ -304,11 +307,16 @@ sim_stop_apps() {
 }
 
 # sim_prepare <udid>: a new simulator's first boot on a hosted runner, quieted (sim_boot_quiet),
-# then booted again with the quiet choices in force. sim_warm_screen_time comes after the build.
+# then booted again with the quiet choices in force. Fails only when interrupted (130, 143).
+# sim_warm_screen_time comes after the build.
 sim_prepare() {
-  sim_boot_quiet $1
+  local rc=0
+  sim_boot_quiet $1 || return $?
   xcrun simctl boot $1 2>/dev/null || true
-  with_timeout 900 xcrun simctl bootstatus $1 -b >/dev/null || print -u2 "sim: the simulator did not boot"
+  with_timeout 900 xcrun simctl bootstatus $1 -b >/dev/null || rc=$?
+  (( rc == 130 || rc == 143 )) && return $rc
+  (( rc == 0 )) || print -u2 "sim: the simulator did not boot"
+  return 0
 }
 
 # Makes simulator <name> (<device type id> <runtime id>), a clone of its template when it can be,

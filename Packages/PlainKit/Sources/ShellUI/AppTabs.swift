@@ -2,6 +2,7 @@
 import BrowserCore
 import Foundation
 import Storage
+import Synchronization
 
 /// The app's tabs across all its windows (per-window browser state, docs/plan.md, section 6): one
 /// `TabStore` for every scene, so two windows never save over each other's tabs. Each scene's
@@ -28,8 +29,10 @@ public final class AppTabs {
     /// The write that follows `loading`, which every save on leaving before it ends waits for
     /// (`flush`).
     private(set) var flushAfterLoad: Task<Void, Never>?
-    /// The saves waiting for `flushAfterLoad` (AppTabsLoadTests).
-    private(set) var flushWaiters = 0
+    /// The saves waiting for `flushAfterLoad`, resumed when it ends (`flush`).
+    private var writeWaiters: [WaitOnce] = []
+    /// How many saves are waiting for `flushAfterLoad` (AppTabsLoadTests).
+    var flushWaiters: Int { writeWaiters.count }
     /// The saved session is in the store.
     private(set) var isLoaded = false
     /// The saved profile list was read (not a failed read standing in as empty), so data of
@@ -162,18 +165,29 @@ public final class AppTabs {
     /// and tabs opened before it are written by the load. Call when the app moves to the
     /// background. The read starts here when nothing has started it yet (the app left before the
     /// session's start). Before it is in, every call waits for one shared write that follows it
-    /// (each caller in its own background task), so leaving again adds no second write.
+    /// (each caller in its own background task), so leaving again adds no second write. A caller
+    /// whose task is cancelled (its background time ran out: `BrowserSession.saveTabs`) stops
+    /// waiting at once; the write still goes once the read is in.
     func flush() async {
         guard isLoadDone else {
-            let write = flushAfterLoad ?? Task {
-                await load()
-                await store.flush()
-                flushAfterLoad = nil
+            if flushAfterLoad == nil {
+                flushAfterLoad = Task {
+                    await load()
+                    await store.flush()
+                    flushAfterLoad = nil
+                    let waiting = writeWaiters
+                    writeWaiters = []
+                    for waiter in waiting { waiter.resume() }
+                }
             }
-            flushAfterLoad = write
-            flushWaiters += 1
-            await write.value
-            flushWaiters -= 1
+            let waiter = WaitOnce()
+            writeWaiters.append(waiter)
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { waiter.set($0) }
+            } onCancel: {
+                waiter.resume()
+            }
+            writeWaiters.removeAll { $0 === waiter }
             return
         }
         await store.flush()
@@ -400,6 +414,27 @@ public final class AppTabs {
 
     private struct WeakEngine {
         weak var engine: EngineTabs?
+    }
+}
+/// Resumes a wait once: the first of the write ending and the waiter's cancellation (`flush`).
+nonisolated final class WaitOnce: Sendable {
+    private let state = Mutex<(continuation: CheckedContinuation<Void, Never>?, isDone: Bool)>((nil, false))
+
+    /// The waiter's continuation; resumed at once when `resume` came first.
+    func set(_ continuation: CheckedContinuation<Void, Never>) {
+        let isDone = state.withLock { state -> Bool in
+            if !state.isDone { state.continuation = continuation }
+            return state.isDone
+        }
+        if isDone { continuation.resume() }
+    }
+
+    func resume() {
+        let continuation = state.withLock { state -> CheckedContinuation<Void, Never>? in
+            defer { state = (nil, true) }
+            return state.continuation
+        }
+        continuation?.resume()
     }
 }
 #endif

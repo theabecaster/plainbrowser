@@ -85,6 +85,40 @@ import Testing
         #expect(Set(session.tabs.map(\.id)) == [kept, tab])
     }
 
+    @Test func aSaveWhoseTimeRanOutStopsWaitingAndTheWriteStillGoes() async throws {
+        let database = try AppDatabase.inMemory()
+        let kept = try await savedTab(in: database)
+        let gate = Gate()
+        let app = AppTabs(database: {
+            await gate.hold()
+            return database
+        })
+        let window = app.claim(saved: nil)
+        let tab = app.store.open(URL(string: "https://example.com/launch"), in: window)
+        let load = Task { await app.load() }
+        await gate.waitForArrival()
+        let ended = Flag()
+        let save = Task {
+            await app.flush()
+            ended.isSet = true
+        }
+        for _ in 0..<10_000 where app.flushWaiters < 1 { await Task.yield() }
+        #expect(app.flushWaiters == 1)
+        let write = app.flushAfterLoad
+        // The system's background time ran out (`BrowserSession.saveTabs` cancels its save): the
+        // save stops waiting while the read is still held.
+        save.cancel()
+        for _ in 0..<10_000 where !ended.isSet { await Task.yield() }
+        #expect(ended.isSet)
+        #expect(app.flushWaiters == 0)
+        // The write after the read still goes once it is in.
+        await gate.open()
+        await load.value
+        await write?.value
+        let session = try await database.loadTabSession()
+        #expect(Set(session.tabs.map(\.id)) == [kept, tab])
+    }
+
     @Test func aFailedReadWritesNothing() async throws {
         let database = try AppDatabase.inMemory()
         let kept = try await savedTab(in: database)

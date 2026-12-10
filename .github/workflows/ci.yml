@@ -168,9 +168,10 @@ jobs:
           {
             echo "ref=$ref"
             echo "skip=$skip"
-            # The compilation caches are saved by dev's runs, a tier-2 run and the nightly (on main,
-            # whose caches every branch can read); a lane's other ci/** runs only read them.
-            if (( tier == 2 )) || [[ $EVENT != push ]]; then echo "save_cache=true"; else echo "save_cache=false"; fi
+            # The compilation caches are saved by dev's pushes and the nightly only; a lane's ci/**
+            # runs (--tier2 too) only read them: a ci/** branch's own caches serve no other branch
+            # and would push useful ones out of the repository's cache space.
+            if [[ $REF == refs/heads/dev ]] || [[ $EVENT != push ]]; then echo "save_cache=true"; else echo "save_cache=false"; fi
             echo "slow=$slow"
             echo "package_ios=$package_ios"
             echo "unit=$(jq -r 'if .unit == false then "false" else "true" end' "$req")"
@@ -284,7 +285,8 @@ jobs:
           udid=$(PLAIN_SIM_QUIET=0 sim_new plain-ci-17 com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2)
           # test.sh only deletes the simulators it made: this one is the step's.
           trap 'xcrun simctl shutdown $udid >/dev/null 2>&1; xcrun simctl delete $udid >/dev/null 2>&1' EXIT
-          sim_prepare $udid
+          # Fails only when the step was cancelled.
+          sim_prepare $udid || exit $?
           (cd Packages/PlainKit && xcodebuild build-for-testing -scheme PlainKit-Package -destination "id=$udid" \
             -derivedDataPath ../../build/pkg ${=PLAIN_BUILD_SETTINGS}) > build/pkg-build.log 2>&1 \
             || { grep -E 'error:' build/pkg-build.log | sort -u | head -20; exit 1; }
@@ -395,7 +397,8 @@ jobs:
           udid=$(PLAIN_SIM_QUIET=0 sim_new $PLAIN_SIM_PREFIX-$DEVICE ${=TYPES[$DEVICE]})
           # test.sh only deletes the simulators it made: this one is the step's.
           trap 'xcrun simctl shutdown $udid >/dev/null 2>&1; xcrun simctl delete $udid >/dev/null 2>&1' EXIT
-          sim_prepare $udid
+          # Fails only when the step was cancelled.
+          sim_prepare $udid || exit $?
           # Exit 0: it passed; 1: it ran and did not; 2: it never started (sim_warm_screen_time).
           # A try that did not pass leaves the app and the test runner running: ended before the
           # next (3 when they can't be, and the job stops).

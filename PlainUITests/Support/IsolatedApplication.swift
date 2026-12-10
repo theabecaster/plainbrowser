@@ -103,6 +103,32 @@ extension XCUIApplication {
     func tapInWindow(_ offset: CGVector) {
         windowPoint(offset).tap()
     }
+
+    /// The point at `offset` of `element`'s frame (normalized), placed through the window. On the
+    /// Duo's inner screen XCUITest computes an element's own hit point in the screen's portrait
+    /// axes and finds none (`{-1, -1}`): its `tap()` then lands nowhere, and its swipes start
+    /// from the frame's edge, on the side pane's seam.
+    func point(in element: XCUIElement, at offset: CGVector = CGVector(dx: 0.5, dy: 0.5)) -> XCUICoordinate {
+        let window = windowFrame
+        let frame = element.frame
+        return windowPoint(.zero).withOffset(CGVector(
+            dx: frame.minX + frame.width * offset.dx - window.minX,
+            dy: frame.minY + frame.height * offset.dy - window.minY
+        ))
+    }
+
+    /// A tap on the middle of `element`, through the window (`point(in:at:)`).
+    func tapMiddle(of element: XCUIElement) {
+        point(in: element).tap()
+    }
+
+    /// A quick swipe across a list row, inside the row and away from its edges (`point(in:at:)`):
+    /// toward the trailing edge shows its leading actions.
+    func swipeRow(_ row: XCUIElement, towardTrailing: Bool) {
+        let start = point(in: row, at: CGVector(dx: towardTrailing ? 0.25 : 0.75, dy: 0.5))
+        let end = point(in: row, at: CGVector(dx: towardTrailing ? 0.85 : 0.15, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+    }
 }
 
 /// Plain, launched only in isolation. Before launching it checks that the launch arguments ask for

@@ -193,7 +193,8 @@ final class PostViewerCaptureTests: XCTestCase {
         let card = card(in: app)
         XCTAssertTrue(card.waitFor(timeout: 5), "the card is on screen")
         if let strip { shot("\(strip)-1-card") }
-        card.tap()
+        // Through the window: on the Duo's inner screen the card's own hit point is not found.
+        app.tapMiddle(of: card)
         if let strip {
             pause(0.15)
             shot("\(strip)-2-zoom")

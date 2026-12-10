@@ -199,7 +199,7 @@ final class SidePaneTests: XCTestCase {
         }
         let row = app.descendants(matching: .any).matching(identifier: "messages.row").element(boundBy: 0)
         XCTAssertTrue(row.waitForExistence(timeout: 10))
-        row.swipeRight()
+        app.swipeRow(row, towardTrailing: true)
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         XCTAssertTrue(list.exists && list.isHittable, "the pane stays open")
         // Its leading actions: Pin or Unpin, Mark Read or Mark Unread.
@@ -208,13 +208,13 @@ final class SidePaneTests: XCTestCase {
         // The capture's order: the other way, a tap that puts the actions away, then this way again.
         app.putRowActionsAway(row, in: list, leading: true)
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-        row.swipeLeft()
+        app.swipeRow(row, towardTrailing: false)
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         XCTAssertTrue(list.exists && list.isHittable, "the pane stays open after the trailing swipe")
         app.putRowActionsAway(row, in: list, leading: false)
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         XCTAssertTrue(list.exists && list.isHittable, "the pane stays open after the tap")
-        row.swipeRight()
+        app.swipeRow(row, towardTrailing: true)
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         XCTAssertTrue(list.exists && list.isHittable, "the pane stays open after the second leading swipe")
         XCTAssertTrue(leading.waitForExistence(timeout: 3) && leading.isHittable, "the row's leading actions show again")

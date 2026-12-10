@@ -112,6 +112,24 @@ and what replaced them (lane flaky-load):
   short while first: a slow Mac makes it pass, never fail. Say so in a comment.
 - **Polls stay bounded and say what they waited for**, so a failure names the step.
 
+## Points and gestures on the Duo's inner screen
+
+On the Duo open (Device Hub), the app element's frame is the panel upright (669x951) while the
+window, and every element frame, is the landscape UI space (951x669). A point taken from the app
+element is turned a quarter: `app.coordinate(...)`, offsets from it and `app.swipeUp()` land
+somewhere else, and a drag that starts from an element's own coordinate dismissed the Passport
+sheet there (ship-gaps, 2026-12-10). `element.tap()` and points taken from the window are mapped
+right. `isHittable` is not a test of "on the screen": it said yes for a row whose frame was below
+the window (iPhone 17) and for rows below the fold on the inner screen. So, in every UI test
+(`PlainUITests/Support/UITestSupport.swift`):
+
+- Points: `app.coordinate(atWindowPoint:)`, `app.tap(atWindowPoint:)`, `app.drag(fromWindowPoint:to:)`,
+  in the window's space (`app.frameWindow.frame`). Never `app.coordinate` or `app.swipe*`.
+- Scrolling: `scroll(app, until: element, isWhollyVisibleIn: region)`, slow drags inside the
+  list's own region (a swipe's flick can dismiss a sheet). The region is the list's frame in the
+  window, below any bar over it.
+- On the screen: `element.isWhollyVisible(in: region)`, after `settledFrame()` when it moves.
+
 `scripts/check.sh --lint` counts the sleeps in each test file against
 `scripts/lib/test-sleeps.txt` and fails when a file has more: wait for the event instead. A sleep
 that must stay (a poll's interval, a "nothing happens" pause) goes into that file on purpose, with

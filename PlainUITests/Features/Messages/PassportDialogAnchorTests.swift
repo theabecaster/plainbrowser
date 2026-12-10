@@ -3,9 +3,11 @@ import XCTest
 /// Every Passport confirmation comes from the control that asked (owner, 2026-12-09, on the Duo:
 /// "the dialogs for Sign Out and Delete Account show way off, like in the top of the screen;
 /// they should come from the button it came from"). iOS 27 draws a confirmation dialog as a
-/// popover pointing at the view it hangs on, on the phones too: these check that it sits beside
-/// its control, on the screen. A wide screen must show the popover; a phone may show the bottom
-/// sheet instead (the system's choice), which is checked at the bottom.
+/// popover pointing at the view it hangs on, on the phones too: these check, from the system's
+/// own popover, that its arrow's tip is at its control and that it stays off it, on the screen.
+/// A wide screen must show the popover; a phone may show the bottom sheet instead (the system's
+/// choice), which is checked at the bottom. Every point and drag is in the window's space
+/// (`XCUIApplication.coordinate(atWindowPoint:)`), so the Duo's inner screen runs them too.
 /// Each dialog still answers: a tap outside (or Cancel) closes it and the control works again.
 /// Scenes: `-PlainPassport home|setup-missing|banned` (`PassportHost.startDebug`).
 @MainActor
@@ -19,12 +21,22 @@ final class PassportDialogAnchorTests: XCTestCase {
         app.launchArguments += ["-PlainPassport", scene] + extra
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)[ready].firstMatch.waitFor(timeout: 15), "no \(ready) in the \(scene) scene")
+        // Read once, while the list's first rows (the card) are made: the sheet holds still
+        // after, and a lazy list may drop the card's row once scrolled.
+        XCTAssertNotNil(app.descendants(matching: .any)[ready].firstMatch.settledFrame(), "\(ready) did not settle in the \(scene) scene")
+        listRegion = passportVisibleRegion(app)
         return app
     }
 
-    /// To the list's end, where Sign Out and Delete Account are.
-    private func scrollToEnd(_ app: XCUIApplication) {
-        scrollUntilHittable(app, app.buttons["passportDelete"])
+    /// The Passport list's part on the screen, from the launch.
+    private var listRegion = CGRect.null
+
+    /// Brings `element` wholly into the Passport list's part on the screen (window space, so the
+    /// Duo's inner screen too) and fails plainly when it can't.
+    private func reach(_ element: XCUIElement, in app: XCUIApplication, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        let region = listRegion.isNull ? passportVisibleRegion(app) : listRegion
+        XCTAssertTrue(scroll(app, until: element, isWhollyVisibleIn: region), "\(what) can't be brought on the screen: \(element.exists ? "\(element.frame)" : "not made") in \(region)",
+                      file: file, line: line)
     }
 
     private static let signOutTitle = "Messages on this"
@@ -33,13 +45,10 @@ final class PassportDialogAnchorTests: XCTestCase {
     /// Asked, cancelled, asked again (nothing left stuck), then answered: the account signs out.
     func testSignOutAsksFromItsRow() {
         let app = launch("home", ready: "passportCard")
-        scrollToEnd(app)
         let signOut = app.buttons["passportSignOut"]
-        XCTAssertTrue(signOut.waitFor(timeout: 3) && signOut.isHittable, "Sign Out can't be reached")
-        signOut.tap()
-        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, shot: "passport-signout-confirm")
-        signOut.tap()
-        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, answer: true)
+        reach(signOut, in: app, "Sign Out")
+        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, asked: ask(signOut), shot: "passport-signout-confirm")
+        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, asked: ask(signOut), answer: true)
         XCTAssertTrue(app.descendants(matching: .any)["passportContinueWithApple"].firstMatch.waitFor(timeout: 10), "the answer did not sign out")
     }
 
@@ -47,16 +56,14 @@ final class PassportDialogAnchorTests: XCTestCase {
     /// other), then answered: an Apple account is deleted.
     func testDeleteAccountAsksFromItsWords() {
         let app = launch("delete-apple", ready: "passportCard")
-        scrollToEnd(app)
         let delete = app.buttons["passportDelete"]
         let signOut = app.buttons["passportSignOut"]
-        XCTAssertTrue(delete.isHittable, "Delete Account can't be reached")
-        delete.tap()
-        assertDialog(in: app, title: Self.deleteTitle, confirm: "Delete Account", comesFrom: delete, shot: "passport-delete-confirm")
-        signOut.tap()
-        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut)
-        delete.tap()
-        assertDialog(in: app, title: Self.deleteTitle, confirm: "Delete Account", comesFrom: delete, answer: true)
+        reach(delete, in: app, "Delete Account")
+        assertDialog(in: app, title: Self.deleteTitle, confirm: "Delete Account", comesFrom: delete, asked: ask(delete), shot: "passport-delete-confirm")
+        reach(signOut, in: app, "Sign Out")
+        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, asked: ask(signOut))
+        reach(delete, in: app, "Delete Account")
+        assertDialog(in: app, title: Self.deleteTitle, confirm: "Delete Account", comesFrom: delete, asked: ask(delete), answer: true)
         XCTAssertTrue(app.descendants(matching: .any)["passportContinueWithApple"].firstMatch.waitFor(timeout: 10), "the answer did not delete")
     }
 
@@ -64,27 +71,25 @@ final class PassportDialogAnchorTests: XCTestCase {
     func testStartFreshAsksFromItsButton() {
         let app = launch("setup-missing", ready: "passportStartFresh")
         let button = app.buttons["passportStartFresh"]
-        XCTAssertTrue(button.isHittable, "Start Fresh can't be reached")
+        reach(button, in: app, "Start Fresh")
         for round in 0..<2 {
-            button.tap()
-            assertDialog(in: app, title: "Start fresh on this", confirm: "Start Fresh", comesFrom: button,
+            assertDialog(in: app, title: "Start fresh on this", confirm: "Start Fresh", comesFrom: button, asked: ask(button),
                          shot: round == 0 ? "passport-startfresh-confirm" : nil, alertAtLargeText: true)
         }
-        XCTAssertTrue(button.isHittable, "Start Fresh went away after Cancel")
+        XCTAssertTrue(button.isWhollyVisible(in: app.frameWindow.frame), "Start Fresh went away after Cancel")
     }
 
     /// The banned Passport's two buttons, each with its own question; Sign Out's answer works.
     func testBannedSignOutAndDeleteAskFromTheirButtons() {
         let app = launch("banned", ready: "banned.signOut")
         let signOut = app.buttons["banned.signOut"]
-        signOut.tap()
-        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, shot: "passport-banned-signout-confirm")
+        let window = app.frameWindow.frame
+        XCTAssertTrue(signOut.isWhollyVisible(in: window), "the banned Sign Out is off the screen: \(signOut.frame) in \(window)")
+        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, asked: ask(signOut), shot: "passport-banned-signout-confirm")
         let delete = app.buttons["banned.deleteAccount"]
-        XCTAssertTrue(delete.isHittable, "the banned Delete Account can't be reached")
-        delete.tap()
-        assertDialog(in: app, title: Self.deleteTitle, confirm: "Delete Account", comesFrom: delete, shot: "passport-banned-delete-confirm")
-        signOut.tap()
-        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, answer: true)
+        XCTAssertTrue(delete.isWhollyVisible(in: window), "the banned Delete Account is off the screen: \(delete.frame) in \(window)")
+        assertDialog(in: app, title: Self.deleteTitle, confirm: "Delete Account", comesFrom: delete, asked: ask(delete), shot: "passport-banned-delete-confirm")
+        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, asked: ask(signOut), answer: true)
         XCTAssertTrue(app.descendants(matching: .any)["bannedNotice"].firstMatch.waitForNonExistence(timeout: 10),
                       "the banned Passport's Sign Out did not sign out")
     }
@@ -96,9 +101,8 @@ final class PassportDialogAnchorTests: XCTestCase {
         let app = launch("home", ready: "passportCard", extra: ["-PlainAnimationSpeed", "0.1"])
         pause(6)
         let delete = app.buttons["passportDelete"]
-        scrollUntilHittable(app, delete)
+        reach(delete, in: app, "Delete Account")
         pause(8)
-        XCTAssertTrue(delete.isHittable, "Delete Account can't be reached")
         delete.tap()
         let start = Date()
         var index = 0
@@ -110,134 +114,186 @@ final class PassportDialogAnchorTests: XCTestCase {
 }
 
 extension XCTestCase {
-    /// The confirmation titled `title` (its start) is up with `confirm`, and comes from `source`:
-    /// a popover beside it, on the screen, its arrow toward it (a phone may show the bottom sheet
-    /// instead). Its answer is enabled and can be tapped. Then `answer` taps it, or
-    /// a dismissal (Cancel, or a tap outside a popover) closes it and leaves `source` usable.
+    /// The confirmation titled `title` (its start) is up with `confirm`, and comes from `source`.
+    /// Read from the system's own container, never from the text inside it: a `Popover` (iOS 27
+    /// draws a confirmation dialog as one from the view it hangs on, on phones too) whose frame
+    /// takes in its edge and arrow, or a `Sheet` at the bottom (a phone may still show the action
+    /// sheet; never a screen 600 pt or wider, where the owner's bug was), or, where the caller
+    /// allows it and the text is an accessibility size, a centered `Alert`.
+    /// A popover must be on the screen, its arrow on the side facing the control, the arrow's tip
+    /// at the control's near edge (not at a neighbour's), and nothing of it past the control's
+    /// middle line: the control stays in sight. Its answer is enabled. Then `answer` taps it, or a
+    /// dismissal (Cancel, or a tap outside the popover) closes it and leaves `source` usable.
+    /// A control the popover hides from accessibility (a popover is modal: on an iPad the question
+    /// asked from the Messages list is up before the Passport's button is read) is measured right
+    /// after the dismissal, where the sheet has not moved.
     @MainActor
-    func assertDialog(in app: XCUIApplication, title: String, confirm: String, comesFrom source: XCUIElement, shot name: String? = nil,
+    func assertDialog(in app: XCUIApplication, title: String, confirm: String, comesFrom source: XCUIElement, asked before: CGRect? = nil, shot name: String? = nil,
                       answer: Bool = false, alertAtLargeText: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
-        let titleText = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        let titled = NSPredicate(format: "label BEGINSWITH %@", title)
+        let titleText = app.staticTexts.matching(titled).firstMatch
         XCTAssertTrue(titleText.waitFor(timeout: 5), "no confirmation \"\(title)…\"", file: file, line: line)
-        // A question too tall to sit beside its control at the accessibility text sizes (Start
-        // Fresh's) is a centered alert there; anywhere else an alert is the bug.
-        let alert = app.alerts.firstMatch
-        if alert.exists, alert.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch.exists {
+        let window = app.frameWindow.frame
+
+        // The alert: only where the caller allows it, at an accessibility text size.
+        let anyAlert = app.alerts.firstMatch
+        if anyAlert.exists, anyAlert.staticTexts.matching(titled).firstMatch.exists || anyAlert.label.hasPrefix(title) {
             XCTAssertTrue(alertAtLargeText, "an alert, not a question from its control", file: file, line: line)
-            XCTAssertGreaterThanOrEqual(titleText.frame.height, 80, "an alert where the text is small enough for the popover", file: file, line: line)
+            XCTAssertTrue(deviceUsesAccessibilityTextSize, "an alert where the text is not an accessibility size", file: file, line: line)
             if let name { attachScreens(name) }
-            let answerButton = alert.buttons[confirm].firstMatch
-            XCTAssertTrue(answerButton.exists && answerButton.isEnabled && answerButton.isHittable, "the alert's \(confirm) is dead", file: file, line: line)
-            alert.buttons[answer ? confirm : "Cancel"].firstMatch.tap()
+            let answerButton = anyAlert.buttons[confirm].firstMatch
+            XCTAssertTrue(answerButton.exists && answerButton.isEnabled, "the alert's \(confirm) is dead", file: file, line: line)
+            anyAlert.buttons[answer ? confirm : "Cancel"].firstMatch.tap()
             XCTAssertTrue(titleText.waitForNonExistence(timeout: 5), "the alert stayed after its answer", file: file, line: line)
-            if !answer { XCTAssertTrue(source.exists && source.isEnabled, "the control did not come back usable", file: file, line: line) }
+            if !answer { XCTAssertTrue(source.waitFor(timeout: 3) && source.isEnabled, "the control did not come back usable", file: file, line: line) }
             return
         }
-        // The dialog's own answer: the one that can be tapped. Another screen's button with the
-        // same words (the Messages list's Start Fresh, under the Passport) is not it.
-        let answers = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", confirm, source.identifier))
-        var found: XCUIElement?
-        for _ in 0..<20 {
-            found = answers.allElementsBoundByIndex.first { $0.isHittable }
-            if found != nil { break }
-            pause(0.15)
+
+        // The container: the popover holding the title, else the sheet holding it.
+        let popover = app.popovers.containing(titled).firstMatch
+        let sheet = app.sheets.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        let sheetWithTitle = app.sheets.containing(titled).firstMatch
+        var container: XCUIElement?
+        var isPopover = false
+        _ = waitUntil(timeout: 3) {
+            if popover.exists {
+                container = popover
+                isPopover = true
+                return true
+            }
+            if sheet.exists || sheetWithTitle.exists {
+                container = sheet.exists ? sheet : sheetWithTitle
+                return true
+            }
+            return false
         }
-        XCTAssertNotNil(found, "the confirmation has no \(confirm) to tap", file: file, line: line)
-        guard let button = found else { return }
-        // Settled: the frames are read once the dialog has stopped moving.
-        var last = CGRect.null
-        for _ in 0..<20 {
-            let now = titleText.frame.union(button.frame)
-            if now == last { break }
-            last = now
-            pause(0.15)
+        guard let box = container else {
+            XCTFail("the confirmation is in no popover, sheet or alert", file: file, line: line)
+            return
         }
+        guard let frame = box.settledFrame() else {
+            XCTFail("the confirmation's \(isPopover ? "popover" : "sheet") did not settle", file: file, line: line)
+            return
+        }
+        // Its own answer: the button with those words inside it.
+        let answerButton = box.buttons.matching(NSPredicate(format: "label == %@", confirm)).firstMatch
+        XCTAssertTrue(answerButton.waitFor(timeout: 3) && answerButton.isEnabled, "the confirmation's \(confirm) is dead", file: file, line: line)
+        XCTAssertTrue(answerButton.isWhollyVisible(in: frame.insetBy(dx: -1, dy: -1)) && answerButton.isWhollyVisible(in: window), "the confirmation's \(confirm) is off its dialog or the screen", file: file, line: line)
         if let name { attachScreens(name) }
-        let dialog = titleText.frame.union(button.frame)
-        let anchor = source.frame
-        let screen = app.windows.firstMatch.frame
-        // A sheet runs across the screen; the popover is narrow.
-        let isSheet = dialog.width >= screen.width * 0.75
-        // 600 pt or wider (the Duo's inner screen, an iPad) must show the popover: the owner's
-        // bug was a dialog there that came from nowhere. A narrower screen is checked as
-        // whichever form it shows, with the same rules.
-        let expected: Bool? = screen.width >= 600 ? false : nil
-        // The dialog's own Cancel (the compact sheet always has one), not another screen's.
-        let cancel = app.buttons.matching(NSPredicate(format: "label == %@", "Cancel")).allElementsBoundByIndex.first {
-            $0.isHittable && $0.frame.midX >= dialog.minX && $0.frame.midX <= dialog.maxX && $0.frame.minY >= titleText.frame.minY
+        XCTAssertTrue(window.insetBy(dx: -1, dy: -1).contains(frame), "the dialog is off the screen: dialog \(frame), window \(window)", file: file, line: line)
+        if !isPopover {
+            XCTAssertLessThan(window.width, 600, "a sheet, not a popover from its control, on a screen 600 pt or wider: \(frame) in \(window)", file: file, line: line)
+            XCTAssertGreaterThanOrEqual(frame.maxY, window.maxY - 60, "the compact dialog is not at the bottom: \(frame) in \(window)", file: file, line: line)
         }
-        let report = "dialog \(dialog), control \(anchor), window \(screen), sheet \(isSheet)"
-        if let expected { XCTAssertEqual(isSheet, expected, "the wrong form for this width: \(report)", file: file, line: line) }
-        XCTAssertTrue(button.isEnabled && button.isHittable, "the confirmation's \(confirm) is dead: \(report)", file: file, line: line)
-        XCTAssertTrue(screen.contains(dialog.insetBy(dx: 1, dy: 1)), "the dialog is off the screen: \(report)", file: file, line: line)
-        if isSheet {
-            // The phone's form, unchanged: the sheet at the bottom of the screen.
-            XCTAssertGreaterThan(dialog.maxY, screen.maxY - screen.height * 0.4, "the compact dialog is not at the bottom: \(report)", file: file, line: line)
-        } else {
-            // Beside the control: the popover's edge (content inset plus its arrow) is close to it,
-            // and the arrow's axis runs through it.
-            let gap = max(dialog.minX - anchor.maxX, anchor.minX - dialog.maxX, dialog.minY - anchor.maxY, anchor.minY - dialog.maxY, 0)
-            XCTAssertLessThanOrEqual(gap, 64, "the popover is not beside its control: \(report)", file: file, line: line)
-            let pointsAcross = anchor.midX >= dialog.minX - 32 && anchor.midX <= dialog.maxX + 32
-            let pointsAlong = anchor.midY >= dialog.minY - 32 && anchor.midY <= dialog.maxY + 32
-            XCTAssertTrue(pointsAcross || pointsAlong, "the popover does not point at its control: \(report)", file: file, line: line)
-            // The control stays in sight: the popover sits wholly on one side of the control's
-            // middle line (above or below a row, whose words run along that line wherever they
-            // are aligned; a footer button's frame is the footer's size, its words on that line
-            // too), or wholly beside the control.
-            let clear = dialog.maxY <= anchor.midY || dialog.minY >= anchor.midY
-                || dialog.maxX <= anchor.minX + 4 || dialog.minX >= anchor.maxX - 4
-            XCTAssertTrue(clear, "the popover covers its control: \(report)", file: file, line: line)
+        // The popover's arrow: the side where the popover's frame passes its content's.
+        var arrow: (edge: CGRectEdge, tip: CGFloat)?
+        if isPopover {
+            // The dialog inside it (a `Sheet` on iOS 27), else the first smaller frame inside.
+            let inner = box.sheets.firstMatch
+            let content = inner.exists ? inner.frame : box.descendants(matching: .other).allElementsBoundByIndex.prefix(12)
+                .map(\.frame).first { $0 != frame && !$0.isEmpty && frame.contains($0) } ?? frame
+            let sides: [(CGRectEdge, CGFloat, CGFloat)] = [
+                (.minYEdge, content.minY - frame.minY, frame.minY), (.maxYEdge, frame.maxY - content.maxY, frame.maxY),
+                (.minXEdge, content.minX - frame.minX, frame.minX), (.maxXEdge, frame.maxX - content.maxX, frame.maxX),
+            ]
+            if let side = sides.max(by: { $0.1 < $1.1 }), side.1 >= 4 { arrow = (side.0, side.2) }
+            XCTAssertNotNil(arrow, "the popover has no arrow: popover \(frame), content \(content)", file: file, line: line)
         }
+
+        // Answered, or dismissed: Cancel inside it, else a tap outside the popover (its dismiss
+        // region takes a tap anywhere else).
+        // Measured before the tap (`ask`): the popover is modal, and the control under it can
+        // leave the accessibility tree while it is up.
+        let anchorNow: CGRect? = before ?? (source.exists && !source.frame.isEmpty ? source.frame : nil)
         if answer {
-            button.tap()
+            guard let anchor = anchorNow else {
+                XCTFail("the control that asked is not on the screen to answer from", file: file, line: line)
+                return
+            }
+            if let arrow { assertArrow(arrow, of: frame, pointsAt: anchor, in: window, file: file, line: line) }
+            answerButton.tap()
             XCTAssertTrue(titleText.waitForNonExistence(timeout: 5), "the confirmation stayed after its answer", file: file, line: line)
             return
         }
-        // A way out: Cancel, or a tap away from the popover and its control: mid-width (the Duo's
-        // inner screen keeps its system bar along an edge, where a tap reaches no app), at the
-        // first height clear of both.
-        if let cancel {
+        let cancel = box.buttons.matching(NSPredicate(format: "label == %@", "Cancel")).firstMatch
+        if cancel.exists, cancel.isWhollyVisible(in: window) {
             cancel.tap()
         } else {
-            let heights = stride(from: 0.15, through: 0.9, by: 0.05).map { screen.minY + screen.height * $0 }
-            let clear = heights.first { y in
-                let point = CGPoint(x: screen.midX, y: y)
-                return !dialog.insetBy(dx: -16, dy: -16).contains(point) && !anchor.insetBy(dx: -16, dy: -16).contains(point)
+            let keepOff = [frame.insetBy(dx: -24, dy: -24)] + (anchorNow.map { [$0.insetBy(dx: -16, dy: -16)] } ?? [])
+            // Clear of the screen's edges (the Duo's inner screen keeps its system bar along one).
+            let points = stride(from: 0.15, through: 0.85, by: 0.05).flatMap { y in
+                stride(from: 0.2, through: 0.8, by: 0.15).map { x in CGPoint(x: window.minX + window.width * x, y: window.minY + window.height * y) }
             }
-            guard let y = clear else {
-                XCTFail("no point to tap away from the popover: \(report)", file: file, line: line)
+            guard let away = points.first(where: { p in !keepOff.contains { $0.contains(p) } }) else {
+                XCTFail("no point to tap away from the popover: popover \(frame), window \(window)", file: file, line: line)
                 return
             }
-            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: screen.midX, dy: y)).tap()
+            app.tap(atWindowPoint: away)
         }
         XCTAssertTrue(titleText.waitForNonExistence(timeout: 5), "the confirmation stayed after its dismissal", file: file, line: line)
-        XCTAssertTrue(source.exists && source.isEnabled, "the control did not come back usable", file: file, line: line)
+        XCTAssertTrue(source.waitFor(timeout: 3) && source.isEnabled, "the control did not come back usable", file: file, line: line)
+        let anchor = anchorNow ?? source.frame
+        if let arrow { assertArrow(arrow, of: frame, pointsAt: anchor, in: window, file: file, line: line) }
     }
 
-    /// Swipes the Passport's list until `element` can be tapped (across the screen: a swipe within
-    /// one row barely moves the list at the large text sizes). On the Duo's inner screen
-    /// XCUITest's swipe directions follow the device's orientation, not the app's (sideways in landscape, upside down held upright), so up may
-    /// move the list sideways or back: left, right and down are tried after it, and the first
-    /// that brings `element` in wins.
+    /// The popover `frame` points at `anchor`: its arrow on the side that faces it, the arrow's
+    /// tip from 12 pt before the control's near edge to its middle line (a footer button's frame
+    /// is its footer's, its words below that edge; a neighbour's edge is a row away), and on the
+    /// other axis the popover centred on the control. Accessibility gives the arrow's band, not
+    /// where along the edge its tip is; the system centres a popover on the view it hangs on and
+    /// moves it only against the window's edge, so a popover from a neighbour at the same height
+    /// is off centre. Pushed against an edge, the control's middle must still be within the
+    /// popover's edge, short of its corners, where the arrow can reach.
     @MainActor
-    func scrollUntilHittable(_ app: XCUIApplication, _ element: XCUIElement) {
-        let swipes: [(XCUIElement) -> Void] = [{ $0.swipeUp() }, { $0.swipeLeft() }, { $0.swipeRight() }, { $0.swipeDown() }]
-        var tries = swipes.flatMap { Array(repeating: $0, count: 6) }[...]
-        // Wholly on the screen, not just its middle at the bottom edge, where a tap asked nothing.
-        let window = app.windows.firstMatch
-        func inView() -> Bool { element.exists && element.isHittable && window.frame.contains(element.frame) }
-        while !inView(), let swipe = tries.popFirst() {
-            swipe(app)
+    private func assertArrow(_ arrow: (edge: CGRectEdge, tip: CGFloat), of frame: CGRect, pointsAt anchor: CGRect, in window: CGRect,
+                             file: StaticString, line: UInt) {
+        let side = arrow.edge == .minYEdge ? "top" : arrow.edge == .maxYEdge ? "bottom" : arrow.edge == .minXEdge ? "left" : "right"
+        let report = "popover \(frame), arrow at its \(side) tip \(arrow.tip), control \(anchor), window \(window)"
+        let tipOK: Bool
+        let vertical = arrow.edge == .maxYEdge || arrow.edge == .minYEdge
+        switch arrow.edge {
+        case .maxYEdge:  // Above the control, pointing down.
+            tipOK = arrow.tip >= anchor.minY - 12 && arrow.tip <= anchor.midY
+        case .minYEdge:  // Below it, pointing up.
+            tipOK = arrow.tip <= anchor.maxY + 12 && arrow.tip >= anchor.midY
+        case .maxXEdge:  // Before it, pointing toward its leading edge.
+            tipOK = arrow.tip >= anchor.minX - 12 && arrow.tip <= anchor.midX
+        default:  // .minXEdge: after it.
+            tipOK = arrow.tip <= anchor.maxX + 12 && arrow.tip >= anchor.midX
         }
-        // Settled: a tap on a list still coasting only stops it.
-        var last = CGRect.null
-        for _ in 0..<20 {
-            let now = element.frame
-            if now == last { break }
-            last = now
-            pause(0.2)
+        // The other axis: centred on the control, or pushed against the window's edge with the
+        // control's middle short of the popover's corners.
+        let (popMin, popMax, popMid, controlMid, winMin, winMax) = vertical
+            ? (frame.minX, frame.maxX, frame.midX, anchor.midX, window.minX, window.maxX)
+            : (frame.minY, frame.maxY, frame.midY, anchor.midY, window.minY, window.maxY)
+        let centred = abs(popMid - controlMid) <= 4
+        let pushed = (popMin <= winMin + 24 || popMax >= winMax - 24) && controlMid >= popMin + 16 && controlMid <= popMax - 16
+        XCTAssertTrue(tipOK, "the popover's arrow is not at its control's edge (another control's, or over it): \(report)", file: file, line: line)
+        XCTAssertTrue(centred || pushed, "the popover is not centred on its control (it hangs on something beside it): \(report)", file: file, line: line)
+    }
+
+    /// Taps `source` to ask its question, and gives its frame from just before, once still: the
+    /// popover that comes is modal, and what it points at can leave the accessibility tree.
+    @MainActor
+    func ask(_ source: XCUIElement, file: StaticString = #filePath, line: UInt = #line) -> CGRect? {
+        let frame = source.settledFrame()
+        XCTAssertNotNil(frame, "the control that asks did not settle before its tap", file: file, line: line)
+        source.tap()
+        return frame
+    }
+
+    /// The Passport list's part on the screen: the list's frame in the window, below the sheet's
+    /// own top bar (its Done), where a row under the bar is not in sight.
+    @MainActor
+    func passportVisibleRegion(_ app: XCUIApplication) -> CGRect {
+        let window = app.frameWindow.frame
+        let list = app.collectionViews.containing(.any, identifier: "passportCard").firstMatch
+        var region = list.exists ? list.frame.intersection(window) : window
+        let done = app.buttons["Done"].firstMatch
+        if done.exists, region.contains(CGPoint(x: done.frame.midX, y: done.frame.midY)) {
+            region = CGRect(x: region.minX, y: done.frame.maxY, width: region.width, height: region.maxY - done.frame.maxY)
         }
+        return region
     }
 
     /// Every screen's shot, kept (the Duo has two).

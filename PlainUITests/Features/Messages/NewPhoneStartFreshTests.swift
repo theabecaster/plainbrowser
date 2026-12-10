@@ -6,7 +6,11 @@ import XCTest
 /// is scripted and not shown until the list opens it (`-PlainPassport setup-list`).
 @MainActor
 final class NewPhoneStartFreshTests: XCTestCase {
-    private static let title = "Start fresh on this iPhone?"
+    /// The question names the device it is asked on (`MessagesWording.startFreshTitle`): an iPad
+    /// is asked about itself.
+    private static var title: String {
+        UIDevice.current.userInterfaceIdiom == .pad ? "Start fresh on this iPad?" : "Start fresh on this iPhone?"
+    }
 
     override func setUp() {
         continueAfterFailure = false
@@ -21,10 +25,15 @@ final class NewPhoneStartFreshTests: XCTestCase {
         // Not shown at launch: the list opens it.
         XCTAssertFalse(app.buttons["passportStartFresh"].firstMatch.exists, "the Passport was up before the tap")
 
-        tapHittable(app.buttons.matching(identifier: "messages.setup.startFresh"))
+        attachScreens("newphone-list")
+        tapHittable(app.buttons.matching(identifier: "messages.setup.startFresh"), in: app)
 
-        XCTAssertTrue(app.buttons["passportStartFresh"].firstMatch.waitFor(timeout: 10), "the Passport did not open on its ask")
+        // The question can be up before the Passport's button is read: a popover is modal, and
+        // what is under it (the button too) leaves the accessibility tree while it is up.
         let title = app.staticTexts[Self.title].firstMatch
+        let opened = waitUntil(timeout: 15) { title.exists || app.buttons["passportStartFresh"].firstMatch.exists }
+        if !opened { attachScreens("newphone-not-opened") }
+        XCTAssertTrue(opened, "the Passport did not open on its ask")
         XCTAssertTrue(title.waitFor(timeout: 5), "the Passport opened without the confirmation")
         let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Start Fresh", "passportStartFresh")).firstMatch
         XCTAssertTrue(confirm.exists, "the confirmation has no Start Fresh")
@@ -36,20 +45,30 @@ final class NewPhoneStartFreshTests: XCTestCase {
         // Asked from the list, it still comes from the Passport's Start Fresh button (on a wide
         // screen a popover pointing at it), and Cancel leaves the choice where it was.
         assertDialog(in: app, title: Self.title, confirm: "Start Fresh", comesFrom: app.buttons["passportStartFresh"].firstMatch, alertAtLargeText: true)
-        XCTAssertTrue(app.buttons["passportStartFresh"].firstMatch.isHittable, "Start Fresh went away after Cancel")
+        XCTAssertTrue(app.buttons["passportStartFresh"].firstMatch.isWhollyVisible(in: app.frameWindow.frame), "Start Fresh went away after Cancel")
         app.terminate()
     }
 
     // MARK: Pieces
 
-    /// The first of `query`'s elements that is on screen (a hidden copy of Messages may hold the same names).
-    private func tapHittable(_ query: XCUIElementQuery) {
-        XCTAssertTrue(query.firstMatch.waitFor(timeout: 10), "no Start Fresh on the list")
+    /// The first of `query`'s elements that is wholly on the screen (a hidden copy of Messages may
+    /// hold the same names; `isHittable` said yes for one off the screen).
+    private func tapHittable(_ query: XCUIElementQuery, in app: XCUIApplication) {
+        if !query.firstMatch.waitFor(timeout: 10) {
+            attachScreens("newphone-no-button")
+            print("No Start Fresh on the list; the tree: \(app.debugDescription)")
+            XCTFail("no Start Fresh on the list")
+            return
+        }
         var element: XCUIElement?
         for _ in 0..<20 {
-            element = query.allElementsBoundByIndex.first { $0.isHittable }
+            element = query.allElementsBoundByIndex.first { $0.isWhollyVisible(in: app.frameWindow.frame) && $0.isHittable }
             if element != nil { break }
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+        if element == nil {
+            // Said in the log, for the failure that follows: where each copy was.
+            print("Start Fresh on the list: none wholly in the window \(app.frameWindow.frame): \(query.allElementsBoundByIndex.map { "\($0.frame) hittable=\($0.isHittable)" })")
         }
         (element ?? query.firstMatch).tap()
     }
@@ -57,10 +76,12 @@ final class NewPhoneStartFreshTests: XCTestCase {
     /// Beside the page (a wide window: the side pane) launch opens the address field's search,
     /// and the first tap anywhere else only ends it: Cancel first, so the pane takes the taps.
     private func endLaunchSearch(_ app: XCUIApplication) {
+        // Frames, not `isHittable`: on the iPad mini the search stayed up with its Cancel in
+        // sight while `isHittable` said no, and the list's Start Fresh tap only ended the search.
         let cancel = app.buttons["search.cancel"].firstMatch
-        if cancel.waitFor(timeout: 3), cancel.isHittable {
-            cancel.tap()
-            RunLoop.current.run(until: Date().addingTimeInterval(1))
-        }
+        guard cancel.waitFor(timeout: 5), cancel.isWhollyVisible(in: app.frameWindow.frame) else { return }
+        cancel.tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { !cancel.exists || !cancel.isWhollyVisible(in: app.frameWindow.frame) },
+                      "the launch search did not end")
     }
 }

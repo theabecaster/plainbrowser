@@ -85,6 +85,98 @@ extension XCUIElement {
     }
 }
 
+// MARK: - Points, gestures and "on the screen", in the window's space
+
+/// Every element frame XCUITest reports is in the app window's space. On the Duo's inner screen
+/// (Device Hub, open) that is not the app element's: the device stays in portrait while the inner
+/// panel shows the app sideways, so `app.frame` is the panel's upright 669 x 951 and the window and
+/// everything in it are 951 x 669. XCUITest maps an element's or the window's own coordinates onto
+/// the panel (an element's hit point comes out turned: the card's middle (475.5, 313) is panel
+/// point (313, 475.5)), but `app.coordinate(...)` offsets and `app.swipeUp()` are taken on the
+/// panel: a point taken in window space lands elsewhere, and a swipe "up" moves the list sideways
+/// or pulls the sheet down (ship-gaps, 2026-12-10). So every point and drag is taken from the
+/// window, never from the app element. On every other screen window and app are the same and
+/// nothing changes.
+@MainActor
+extension XCUIApplication {
+    /// The window whose space element frames are in.
+    var frameWindow: XCUIElement { windows.firstMatch }
+
+    /// `point`, in element-frame (window) space, as a coordinate to tap, press or drag.
+    func coordinate(atWindowPoint point: CGPoint) -> XCUICoordinate {
+        let window = frameWindow
+        let origin = window.frame.origin
+        return window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x - origin.x, dy: point.y - origin.y))
+    }
+
+    func tap(atWindowPoint point: CGPoint) {
+        coordinate(atWindowPoint: point).tap()
+    }
+
+    /// A finger drag between two window points that ends at rest: slow, held at its end, so the
+    /// list it moves does not coast past where the drag left it.
+    func drag(fromWindowPoint start: CGPoint, to end: CGPoint) {
+        coordinate(atWindowPoint: start).press(forDuration: 0.05, thenDragTo: coordinate(atWindowPoint: end), withVelocity: .slow, thenHoldForDuration: 0.15)
+    }
+}
+
+@MainActor
+extension XCUIElement {
+    /// There and wholly inside `region` (window space): on the screen, to tap or to measure.
+    /// `isHittable` does not say this: it said yes for the Passport's Delete Account below the
+    /// iPhone 17's bottom edge (its hit point at y 933 of 874) and below the fold on the Duo's
+    /// inner screen.
+    func isWhollyVisible(in region: CGRect) -> Bool {
+        guard exists else { return false }
+        let frame = self.frame
+        return !frame.isEmpty && region.insetBy(dx: -0.5, dy: -0.5).contains(frame)
+    }
+
+    /// The frame once it has stopped moving (two looks 0.15 s apart agree); nil when it is not
+    /// there or still moved at `timeout`, so nothing is measured or tapped on the way.
+    func settledFrame(timeout: TimeInterval = 3) -> CGRect? {
+        guard waitForStableFrame(timeout: timeout), exists else { return nil }
+        let frame = self.frame
+        return frame.isEmpty ? nil : frame
+    }
+}
+
+extension XCTestCase {
+    /// Scrolls the list whose visible part is `region` (window space) with drags inside it until
+    /// `element` is wholly in that part and still, and says whether it got there. Drags up (the
+    /// list moves up) while the element is not there yet (a lazy list makes it as it comes) or is
+    /// below, down while it is above. Each drag ends at rest, so the next look is not of a list
+    /// still coasting. Never `app.swipeUp()` (wrong axis on the Duo's inner screen) and never a
+    /// drag down from a list at its top (it would pull the sheet down).
+    @MainActor
+    @discardableResult
+    func scroll(_ app: XCUIApplication, until element: XCUIElement, isWhollyVisibleIn region: CGRect, maxDrags: Int = 24) -> Bool {
+        let x = region.midX
+        let low = CGPoint(x: x, y: region.minY + region.height * 0.78)
+        let high = CGPoint(x: x, y: region.minY + region.height * 0.32)
+        for _ in 0..<maxDrags {
+            if element.isWhollyVisible(in: region) {
+                if element.settledFrame() != nil, element.isWhollyVisible(in: region) { return true }
+                continue
+            }
+            if element.exists, element.frame.midY < region.midY, element.frame.minY < region.minY {
+                app.drag(fromWindowPoint: high, to: low)
+            } else {
+                app.drag(fromWindowPoint: low, to: high)
+            }
+            if element.exists { _ = element.settledFrame(timeout: 2) }
+        }
+        return element.settledFrame() != nil && element.isWhollyVisible(in: region)
+    }
+
+    /// The text size the device is set to is one of the accessibility sizes (the runner reads the
+    /// same system setting as the app: `simctl ui content_size`, Settings).
+    @MainActor
+    var deviceUsesAccessibilityTextSize: Bool {
+        UIApplication.shared.preferredContentSizeCategory.isAccessibilityCategory
+    }
+}
+
 /// A fixed wait, for where no state shows the thing waited for (proving that something does NOT
 /// happen, a hold a gesture needs, a capture's pacing). Each call says why; anywhere a state can
 /// be read, wait for that state instead (`waitFor`, `waitUntil`, `waitForStableFrame`).

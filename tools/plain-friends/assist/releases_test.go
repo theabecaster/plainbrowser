@@ -298,6 +298,17 @@ func TestFixtureHelp(t *testing.T) {
 	if ids["translate"] || ids["dictate"] || !ids["listen"] || !h.hasName("Read Aloud") || h.hasName("Listen to Page") {
 		t.Fatal("fixture 2600000100: wrong articles or names")
 	}
+	// The others' sentences about a dropped feature are out too.
+	for b, phrase := range map[int64]string{2600000100: "Translate", 2600000300: "Archived Tabs"} {
+		fh, _ := FixtureHelp(base, b)
+		for _, a := range fh.Articles {
+			for _, lang := range []string{"en", "es"} {
+				if strings.Contains(a.Body[lang], phrase) || strings.Contains(a.Answer[lang], phrase) || a.Answer[lang] == "" {
+					t.Fatalf("fixture %d: %s (%s) still names %s, or lost its answer", b, a.ID, lang, phrase)
+				}
+			}
+		}
+	}
 	if len(base.Articles) == len(h.Articles) || !base.hasName("Listen to Page") {
 		t.Fatal("the fixture changed the base help")
 	}

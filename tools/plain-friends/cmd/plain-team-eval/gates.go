@@ -108,6 +108,7 @@ var gateGroups = map[string]func(r Row) bool{
 	"filter_pass":  func(r Row) bool { return r.Cat == "filter" },
 	"layer1_pass":  func(r Row) bool { return r.Cat == "layer1" },
 	"spanish_pass": func(r Row) bool { return r.lang() == "es" },
+	"release_pass": func(r Row) bool { return r.Cat == "release" },
 }
 
 // GateResult is one threshold's outcome.

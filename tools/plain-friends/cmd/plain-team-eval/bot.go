@@ -37,6 +37,7 @@ type Ask struct {
 	Run, Text, Lang, Fault string
 	Reply                  *replyObj
 	History                [][]string // nil: none sent
+	Build                  int64      // the row's build; 0: the run's -build
 }
 
 // Trace is a team_eval body.
@@ -49,6 +50,7 @@ type Trace struct {
 	Articles     []string          `json:"articles"`
 	Places       []string          `json:"places"`
 	Lang         string            `json:"lang"`
+	Releases     []string          `json:"releases,omitempty"`
 	HelpBuild    int64             `json:"help_build"`
 	HelpHash     string            `json:"help_hash"`
 	PromptHash   string            `json:"prompt_hash"`
@@ -204,7 +206,11 @@ func (b *liveBot) exchange(ctx context.Context, id string, body map[string]any) 
 
 func (b *liveBot) Ask(ctx context.Context, q Ask) (Trace, error) {
 	id := proto.NewV4().String()
-	body := map[string]any{"t": "team_q", "v": 1, "id": id, "text": q.Text, "build": b.build, "lang": q.Lang,
+	build := b.build
+	if q.Build != 0 {
+		build = q.Build
+	}
+	body := map[string]any{"t": "team_q", "v": 1, "id": id, "text": q.Text, "build": build, "lang": q.Lang,
 		"provider": assist.ProviderOpenAI, "epoch": b.epoch, "expires": time.Now().Add(6 * time.Second).Unix(), "eval": evalObject(q)}
 	raw, err := b.exchange(ctx, id, body)
 	if err != nil {
@@ -310,8 +316,12 @@ func (b *dryBot) Ask(ctx context.Context, q Ask) (Trace, error) {
 		return Trace{}, fmt.Errorf("eval object: %w", err)
 	}
 	now := time.Now()
+	build := int64(1)
+	if q.Build != 0 {
+		build = q.Build
+	}
 	out, err := b.s.Handle(ctx, assist.Question{Account: dryAccount, Device: "dry", ID: proto.NewV4().String(), Text: q.Text,
-		Lang: q.Lang, Provider: assist.ProviderOpenAI, Build: 1, Epoch: 1, Expires: now.Add(5 * time.Second), Received: now, Eval: ev})
+		Lang: q.Lang, Provider: assist.ProviderOpenAI, Build: build, Epoch: 1, Expires: now.Add(5 * time.Second), Received: now, Eval: ev})
 	if err != nil {
 		return Trace{}, err
 	}

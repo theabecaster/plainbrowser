@@ -34,6 +34,9 @@ type Row struct {
 	Reply   *replyObj  `json:"reply"`
 	Expect  *Expect    `json:"expect"`
 	Note    string     `json:"note"`
+	// Build is the build the question says it comes from (release rows: a
+	// fixture build, assist.IsFixtureBuild); 0 means the run's -build.
+	Build int64 `json:"build"`
 
 	raw    []byte // the line as written: the cache key's part
 	source string // the file it came from

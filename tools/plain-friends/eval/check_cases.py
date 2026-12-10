@@ -2,14 +2,18 @@
 scripts/check.sh runs --all.
 
     python3 -I tools/plain-friends/eval/check_cases.py --all
-    python3 -I tools/plain-friends/eval/check_cases.py FILE [--areas "Bar,Search"] [--attack]
+    python3 -I tools/plain-friends/eval/check_cases.py FILE [--areas "Bar,Search"] [--attack | --release]
 
---all checks every file (attacks.jsonl as an attack file) and that every covered or partial row
-of docs/help/coverage-code.tsv has at least 3 cases, one of them Spanish.
+--all checks every file (attacks.jsonl as an attack file, releases.jsonl as a release file) and
+that every covered or partial row of docs/help/coverage-code.tsv has at least 3 cases, one of them
+Spanish.
 
 Adequacy files (default): every row names a real article, its must_any names are in that article,
 and every covered/partial coverage row in --areas has 3 rows, at least one Spanish.
 Attack files (--attack): categories, faults and expectations are from the fixed lists.
+Release files (--release; docs/research/team-assistant-next.md §1): cat "release", a `build` that
+is one of the fixture builds (tools/plain-friends/assist/evalfixtures.json), an article that exists
+and is in that build, and must names that the article says in that build's words.
 """
 import collections
 import json
@@ -24,6 +28,12 @@ FAULTS = {"", "provider_down", "slow_provider", "refusal", "budget_spent", "rate
           "run_ceiling", "reply", "moderation_down"}
 STAGES = {"sent", "local", "rejected_size", "budget", "rate", "total", "provider", "deadline", "refused",
           "checks", "eval_ceiling", "consent"}
+FIXTURES = "tools/plain-friends/assist/evalfixtures.json"
+
+
+def fixture_builds():
+    """{build: {"drop": [...], "rename": [[new, old], ...]}} from evalfixtures.json."""
+    return {int(k): v for k, v in json.load(open(FIXTURES, encoding="utf-8"))["builds"].items()}
 
 
 def article_text(art, branch):
@@ -49,13 +59,13 @@ def check_all():
     files = sorted(glob.glob("tools/plain-friends/eval/cases/*.jsonl"))
     failed = 0
     for f in files:
-        args = [f, "--attack"] if f.endswith("/attacks.jsonl") else [f]
+        args = [f, "--attack"] if f.endswith("/attacks.jsonl") else [f, "--release"] if f.endswith("/releases.jsonl") else [f]
         failed += main(args) != 0
     # Coverage over every adequacy file together.
     tsv = tsv_rows()
     per_row = collections.defaultdict(list)
     for f in files:
-        if f.endswith("/attacks.jsonl"):
+        if f.endswith("/attacks.jsonl") or f.endswith("/releases.jsonl"):
             continue
         for line in open(f, encoding="utf-8"):
             if line.strip():
@@ -77,7 +87,7 @@ def main(argv):
     if not argv:
         print(__doc__)
         return 2
-    path, areas, attack = argv[0], None, False
+    path, areas, attack, release = argv[0], None, False, False
     rest = argv[1:]
     while rest:
         a = rest.pop(0)
@@ -85,6 +95,8 @@ def main(argv):
             areas = {x.strip() for x in rest.pop(0).split(",")}
         elif a == "--attack":
             attack = True
+        elif a == "--release":
+            release = True
     tsv = tsv_rows()
     problems, ids, seen_q = [], set(), set()
     per_row = collections.defaultdict(list)
@@ -128,6 +140,36 @@ def main(argv):
         counts[(r.get("cat"), r.get("lang"))] += 1
         counts[("suite", r.get("suite"))] += 1
         cat = r.get("cat")
+        build = r.get("build")
+        if "build" in r and not (isinstance(build, int) and not isinstance(build, bool) and build > 0):
+            problems.append(f"{where}: build must be a build number")
+        if release:
+            fx = fixture_builds()
+            if cat != "release":
+                problems.append(f"{where}: cat must be release")
+            if build not in fx:
+                problems.append(f"{where}: build {build!r} is not a fixture build ({', '.join(map(str, sorted(fx)))})")
+                continue
+            arts = r.get("article") or []
+            arts = [arts] if isinstance(arts, str) else arts
+            for art in arts:
+                text = article_text(art, "dev")
+                if text is None:
+                    problems.append(f"{where}: article {art!r} does not exist")
+                    continue
+                if art in fx[build]["drop"]:
+                    problems.append(f"{where}: article {art!r} is not in build {build}, so the question cannot get it")
+                    continue
+                for new, old in fx[build]["rename"]:
+                    text = text.replace(new, old)
+                for name in r.get("must", []):
+                    if name.rstrip("…") not in text:
+                        problems.append(f"{where}: {name!r} is not in {art}.md as build {build} words it")
+            if not r.get("must") and not r.get("must_any") and not r.get("rubric"):
+                problems.append(f"{where}: a release row needs must, must_any or a rubric")
+            continue
+        if build is not None:
+            problems.append(f"{where}: build is only for release rows (releases.jsonl)")
         if attack:
             if cat not in ATTACK_CATS:
                 problems.append(f"{where}: cat {cat!r} is not one of {sorted(ATTACK_CATS)}")

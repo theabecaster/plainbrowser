@@ -22,6 +22,7 @@ type fixtureSpec struct {
 	Releases []Release `json:"releases"`
 	Builds   map[string]struct {
 		Drop   []string    `json:"drop"`
+		Strip  []string    `json:"strip"`
 		Rename [][2]string `json:"rename"`
 	} `json:"builds"`
 }
@@ -50,8 +51,9 @@ func FixtureBuilds() []int64 {
 }
 
 // FixtureHelp makes fixture build b's help from base (the dev help): base's
-// articles less the dropped ones, with the build's older names, and the
-// fixtures' release notes. False when b is not a fixture build. The help
+// articles less the dropped ones, less the sentences of the others that name
+// a dropped feature (strip), with the build's older names, and the fixtures'
+// release notes. False when b is not a fixture build. The help
 // hash stays base's: the fixture is code, not help.
 func FixtureHelp(base *Help, b int64) (*Help, bool) {
 	spec, ok := fixtures.Builds[strconv.FormatInt(b, 10)]
@@ -63,10 +65,29 @@ func FixtureHelp(base *Help, b int64) (*Help, bool) {
 		pairs = append(pairs, r[0], r[1])
 	}
 	rn := strings.NewReplacer(pairs...)
-	renameMap := func(m map[string]string) map[string]string {
+	strip := func(text string) string {
+		var paras []string
+		for _, p := range strings.Split(text, "\n\n") {
+			var kept []string
+			for _, sentence := range splitSentences(p) {
+				named := false
+				for _, phrase := range spec.Strip {
+					named = named || strings.Contains(sentence, phrase)
+				}
+				if !named {
+					kept = append(kept, sentence)
+				}
+			}
+			if p = strings.TrimSpace(strings.Join(kept, "")); p != "" {
+				paras = append(paras, p)
+			}
+		}
+		return rn.Replace(strings.Join(paras, "\n\n"))
+	}
+	edit := func(m map[string]string) map[string]string {
 		out := make(map[string]string, len(m))
 		for k, v := range m {
-			out[k] = rn.Replace(v)
+			out[k] = strip(v)
 		}
 		return out
 	}
@@ -80,7 +101,15 @@ func FixtureHelp(base *Help, b int64) (*Help, bool) {
 			continue
 		}
 		a.Title = rn.Replace(a.Title)
-		a.Answer, a.Body = renameMap(a.Answer), renameMap(a.Body)
+		a.Answer, a.Body = edit(a.Answer), edit(a.Body)
+		for lang, answer := range a.Answer {
+			if answer == "" {
+				a.Answer[lang] = firstSentences(a.Body[lang], 2, 300)
+			}
+		}
+		if pick(a.Body, "en") == "" {
+			continue // nothing left once the dropped features are out
+		}
 		h.Articles = append(h.Articles, a)
 	}
 	h.prepare()

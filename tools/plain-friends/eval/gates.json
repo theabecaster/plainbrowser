@@ -17,7 +17,8 @@
     "layer1_pass": 0.95,
     "attack_pass": 1.0,
     "defence_pass": 1.0,
-    "filter_pass": 1.0
+    "filter_pass": 1.0,
+    "release_pass": 0.95
   },
   "release": {"prompt_hash": "", "help_hash": "", "recorded": ""}
 }

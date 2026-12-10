@@ -168,6 +168,10 @@ struct NoticeEntryView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
+    /// The quote's height as shown and whole: a quote that fits shows no Show All.
+    @State private var shownHeight: CGFloat = 0
+    @State private var fullHeight: CGFloat = 0
+    private var canExpand: Bool { expanded || fullHeight > shownHeight + 1 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
@@ -214,16 +218,30 @@ struct NoticeEntryView: View {
                 .truncationMode(.middle)
         }
         if let text = notice.text, !text.isEmpty {
-            // Their own words, clipped to six lines; a tap shows them whole.
+            // Their own words, clipped to six lines; a tap shows them whole. Only words that do not
+            // fit take the tap and the Show All action (six lines are past a 44-point target).
             Text("“\(text)”")
                 .font(.body)
                 .foregroundStyle(Style.ink)
                 .lineLimit(expanded ? nil : FixedChoices.noticesTextLines)
                 .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shownHeight = $0 }
+                .background {
+                    Text("“\(text)”")
+                        .font(.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                        .accessibilityHidden(true)
+                }
                 .contentShape(Rectangle())
-                .onTapGesture { toggleText() }
+                .gesture(TapGesture().onEnded { toggleText() }, including: canExpand ? .all : .none)
                 .accessibilityLabel(text)
-                .accessibilityAction(named: expanded ? Text("Show Less") : Text("Show All")) { toggleText() }
+                .accessibilityActions {
+                    if canExpand {
+                        Button(expanded ? "Show Less" : "Show All") { toggleText() }
+                    }
+                }
                 // Under Reduce Motion the list crossfades as the text opens or closes.
                 .crossfadesUnderReduceMotion(expanded)
                 .accessibilityIdentifier("notice.text")
@@ -406,6 +424,9 @@ struct NoticeAppealArea: View {
             if isOpen {
                 NoticeAppealField(notice: notice, center: center, focused: $focused)
                     .transition(reveal)
+                    // Back from a placeholder (its decision changed while the person typed): the
+                    // keyboard comes back to the words.
+                    .onAppear { if center.typingIn == notice.id { focused = true } }
             }
             HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
                 if !centered, let until, !isOpen {
@@ -443,6 +464,15 @@ struct NoticeAppealArea: View {
         }
         // Under Reduce Motion the screen crossfades instead (see `NoticeStandingView`).
         .animation(reduceMotion ? nil : Motion.reveal, value: isOpen)
+        .onChange(of: focused) { _, now in
+            if now {
+                center.typingIn = notice.id
+            } else if center.typingIn == notice.id, let current = center.notice(notice.id), center.isDrawable(current) {
+                // Let go by the person (a tap elsewhere, Cancel, Send), not by the row turning into
+                // a placeholder under them.
+                center.typingIn = nil
+            }
+        }
     }
 
     /// The field opens in place: height and opacity (`Motion.reveal`); a fade under Reduce Motion.

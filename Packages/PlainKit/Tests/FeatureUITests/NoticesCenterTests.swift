@@ -746,6 +746,27 @@ import Testing
         #expect(center.notices.filter { $0.id == far }.count == 1)
     }
 
+    /// An acknowledgment answered with an older revision than it asked: the entry is asked again,
+    /// never left a placeholder with no Try Again.
+    @Test func anOlderAcknowledgmentIsAskedAgain() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), seen: true)
+        let box = CenterBox()
+        let stale = Data(#"{"notices":[{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false}]}"#.utf8)
+        let transport = Stale(server: server, seen: stale, box: box)
+        let center = NoticesCenter(client: NoticesClient(transport: transport, now: { Self.now }), now: { Self.now })
+        await center.refresh(force: true)
+        await server.operatorChanges("r1") { $0.state = .reversed; $0.restored = true }
+        await center.refresh(force: true)
+        let reversal = try #require(center.notice("r1"))
+        #expect(reversal.rev == 2 && !center.isDrawable(reversal))
+        box.armed = true
+        #expect(await center.acknowledge([reversal]))
+        #expect(box.hooked, "the older answer came first")
+        let now = try #require(center.notice("r1"))
+        #expect(now.rev == 2 && center.isDrawable(now) && center.line == nil)
+    }
+
     /// Two answers about one revision in either order: a window the server closed on a seen entry
     /// never opens again.
     @Test func aClosedWindowStaysClosedWhateverOrderTheAnswersCome() {
@@ -1566,6 +1587,33 @@ private actor Ordered: NoticesTransport {
         // The server has answered; the hook runs before the answer reaches the app.
         if let url = request.url { await after(url) }
         return answer
+    }
+}
+
+/// The fixture server, whose first acknowledgment once armed answers with a stale body.
+private actor Stale: NoticesTransport {
+    nonisolated let server: NoticesFixtureServer
+    nonisolated var apiBaseURL: URL { server.apiBaseURL }
+    nonisolated var clientHeader: String { server.clientHeader }
+    private let seen: Data
+    private let box: CenterBox
+
+    init(server: NoticesFixtureServer, seen: Data, box: CenterBox) {
+        self.server = server
+        self.seen = seen
+        self.box = box
+    }
+
+    func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let first = await MainActor.run { () -> Bool in
+            guard box.armed, !box.hooked, request.url?.path.hasSuffix("/notices/seen") == true else { return false }
+            box.hooked = true
+            return true
+        }
+        if first, let url = request.url {
+            return (seen, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        return try await server.accountData(for: request)
     }
 }
 

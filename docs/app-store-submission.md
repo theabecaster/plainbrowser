@@ -33,9 +33,10 @@ Checked in App Store Connect on 2026-12-08: items 3 (App Privacy, published with
    (NOTIFICATIONS, below). When Apple grants it, apply it with the checklist in
    `docs/research/messages-notifications.md` §13 and ship it as the first update. What App Review
    sees with and without it: `docs/app-review-guide.md`, "Notifications".
-1. **Marketing version: done (2026-12-09).** `project.yml` has `MARKETING_VERSION: "1.0"`, the
-   ASC version's string, on `dev` too (TestFlight builds are 1.0 since Apple accepted the first
-   one); the app and its three extensions read it. Every build before this is
+1. **Marketing version: set on the release candidate, not on `dev`** (owner, 2026-12-09).
+   `dev` builds stay `0.1.0`; when the owner names a release candidate, set
+   `MARKETING_VERSION: "1.0"` in `project.yml` on the commit merged into `main`, the ASC
+   version's string; the app and its three extensions read it. Every build before this is
    `0.1.0`: none of them is the 1.0 build. The build on version 1.0 today is `2612070846`
    (0.1.0, attached through the API, which did not check the version); "The 1.0 build", below,
    replaces it with one whose version matches.

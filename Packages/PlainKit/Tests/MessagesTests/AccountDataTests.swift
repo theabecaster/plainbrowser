@@ -694,8 +694,13 @@ import Testing
         let benNew = try await Pair.replaceKey(of: "ben", on: server)
         let benID = await benNew.accountID
         let benAccount = try #require(ID16(uuidString: benID))
+        // Both phones hold the change before either accepts: an Accept on one reaches the other
+        // through the account's record and is taken there (`keyPolicy`, `reconcileTrust`), so a
+        // phone that met the record first never shows the change at all.
         for d in [ana1, ana3] {
             try await eventually("Ana sees Ben's new key") { await d.engine.pin(of: benAccount)?.candidate != nil }
+        }
+        for d in [ana1, ana3] {
             await d.engine.acceptKeyChange(accountID: benID, devicesOnly: false)
         }
         try await eventually("benNew can write") { await benNew.probe.conversations.contains { $0.id == chat } }

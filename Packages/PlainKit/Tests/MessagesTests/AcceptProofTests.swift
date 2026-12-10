@@ -373,8 +373,10 @@ extension MessagesEngine {
     @Test(arguments: [Int64(1), 2, 0, 3, -1]) func aQueuedNameCrossesTheCutOverInNoOutboxState(_ state: Int64) async throws {
         let t = try await asked(proofsFrom: .max)
         let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID))
-        // Offline, with the forged accept taken and the profile in the queue.
-        await t.ana.engine.setActive(false)
+        // Offline, with the forged accept taken and the profile in the queue. Closed, not only in
+        // the background: `setActive(false)` leaves the outbox running, and a drain still under
+        // way (or woken by the stream's last row) would post a ready name before the cut-over.
+        try await t.ana.engine.closeForTest()
         let store = try #require(await t.ana.engine.store)
         let now = await t.ana.engine.nowMs
         let client = Identifiers.makeClientID(nowMs: now)

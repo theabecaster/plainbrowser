@@ -209,7 +209,7 @@ actor FakeServer: MessagesTransport {
     private var heldSenders: Set<String> = []
     func holdBundles(of name: String, _ held: Bool) { if held { heldSenders.insert(name) } else { heldSenders.remove(name) } }
     /// Requests whose path contains a held key (from that account's devices, when named) wait,
-    /// unanswered, until it is released.
+    /// unanswered, until it is released. The event stream's too, before it is opened.
     private var heldPaths: [String: String?] = [:]
     private var waiting: [String: [CheckedContinuation<Void, Never>]] = [:]
     func hold(_ path: String, of name: String? = nil) { heldPaths[path] = name }
@@ -560,8 +560,16 @@ actor FakeServer: MessagesTransport {
             failures[key] = left - 1
             throw URLError(.notConnectedToInternet)
         }
+        if let key = heldPaths.first(where: { path.contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
+            await withCheckedContinuation { waiting[key, default: []].append($0) }
+        }
         guard let session = session(request), let device = session.device else {
-            let (data, response) = respond(request, 401, ["error": "session_invalid", "message": ""])
+            // A session another phone or a deletion ended says why here too, as every route of
+            // the server's does (auth §7.6): the stream can be the first call to hear of it.
+            let reason = request.value(forHTTPHeaderField: "Authorization").flatMap { ended[String($0.dropFirst(7))] }
+            var body: [String: Any] = ["error": "session_invalid", "message": ""]
+            if let reason { body["reason"] = reason }
+            let (data, response) = respond(request, 401, body)
             return (response, AsyncThrowingStream { $0.yield(data); $0.finish() })
         }
         streamConnects += 1
@@ -1198,7 +1206,16 @@ extension FakeServer {
 final class TestClock: @unchecked Sendable {
     private let lock = NSLock()
     private var offset: UInt64 = 0
-    var now: UInt64 { lock.withLock { UInt64(Date().timeIntervalSince1970 * 1000) + offset } }
+    /// A stopped clock stands at the time it was made and moves only when a test or a wait moves
+    /// it: a wait the engine works out from it (`next - now`) is then the whole step it scheduled,
+    /// never shortened by however long a loaded Mac took between the two reads.
+    private let stoppedAt: UInt64?
+
+    init(stopped: Bool = false) {
+        stoppedAt = stopped ? UInt64(Date().timeIntervalSince1970 * 1000) : nil
+    }
+
+    var now: UInt64 { lock.withLock { (stoppedAt ?? UInt64(Date().timeIntervalSince1970 * 1000)) + offset } }
     func advance(_ seconds: Double) { lock.withLock { offset += UInt64(seconds * 1000) } }
 }
 

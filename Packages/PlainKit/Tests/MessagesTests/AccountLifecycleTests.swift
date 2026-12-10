@@ -70,6 +70,24 @@ import Testing
         await phone.engine.setActive(false)
     }
 
+    /// The stream opens after the queue's read, so it can be the first call to reach the server
+    /// once another phone replaced the key: its refusal says why, as every call's does, and the
+    /// first phone is told. (The fake's stream once refused without the reason, and the first
+    /// phone of the test above showed "Sign in again" with no word of why on a loaded runner.)
+    @Test func theStreamIsTheFirstToHearOfTheReplacement() async throws {
+        await server.hold("/v1/events", of: "ana")
+        let first = await device(cloud: InMemorySecretStore())
+        try await first.signUp(name: "ana", handle: "ana")
+        await first.engine.setActive(true)
+        try await eventually("the stream waits") { await server.waitingCount("/v1/events") == 1 }
+        let phone = try await Pair.replaceKey(of: "ana", on: server)
+        await server.release("/v1/events")
+        try await eventually("the first phone knows") { await first.probe.sessionEnd == .replaced }
+        #expect(await first.probe.account == .signInAgain)
+        await first.engine.setActive(false)
+        await phone.engine.setActive(false)
+    }
+
     /// The key arrives through iCloud Keychain during the wait: an ordinary enrollment, no
     /// replacement, no question.
     @Test func theKeyArrivingDuringTheWaitEnrollsNormally() async throws {

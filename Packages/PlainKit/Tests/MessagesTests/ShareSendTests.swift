@@ -345,7 +345,12 @@ import Testing
     /// Nothing was sealed (the sheet was offline): Plain builds the card at import, with the
     /// sharing app's picture, and sends it once.
     @Test func anUnsealedPostGetsItsCardInPlain() async throws {
-        let w = try await Self.world()
+        // Plain is closed for the import. The engines wait on the test clock, where any wait
+        // passes at once: any drain while the picture goes up schedules its next look after the
+        // card's wait for its picture (`messagesCardUploadWait`), that wait ends a few
+        // milliseconds later, and the card goes without it. Closed, nothing drains: the card
+        // goes when Plain opens, its picture up.
+        let w = try await Self.world(activate: false)
         let record = HandoffRecord(
             clientID: Identifiers.makeClientID(nowMs: w.pair.clock.now), generation: try #require(MessagesSessionFile.read(w.files.session)).generation,
             conversationID: w.ben.id,
@@ -354,6 +359,9 @@ import Testing
         )
         try HandoffStore(files: w.files).publish(record)
         #expect(await w.importRecords() == 1)
+        #expect(await Self.cardPictures(w.pair.ana).count == 1)
+        await w.pair.ana.engine.setActive(true)
+        await w.pair.ben.engine.setActive(true)
         try await eventually("Ben has the card with a picture") {
             await Self.shownCard(w.pair.ben, w.pair.conversation)?.imageAspect != nil
         }

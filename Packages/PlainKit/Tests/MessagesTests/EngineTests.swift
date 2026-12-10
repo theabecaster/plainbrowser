@@ -180,13 +180,21 @@ import Testing
     /// No answer from the server: the outbox waits 0.5, 1, 2 s and sends the same bundle again
     /// until it is taken. One message arrives.
     @Test func outboxRetriesWithBackoff() async throws {
-        let pair = try await Pair.make()
+        // A stopped clock: each wait the outbox asks for is its whole step. On a running one, the
+        // real time between storing the failure and the next look comes off the wait, and on a
+        // loaded runner 50 ms of it turns 0.5 s into 0.4 s after rounding.
+        let pair = try await Pair.make(clock: TestClock(stopped: true))
         await pair.server.fail("/v1/bundles", times: 3)
+        // The first post waits at the server, so the message is still on its way when it is read:
+        // the three failures and their waits pass in milliseconds on the test clock.
+        await pair.server.hold("/v1/bundles", of: "ana")
         _ = await pair.ana.send("eventually", in: pair.conversation)
+        try await eventually("the first post") { await pair.server.waitingCount("/v1/bundles") == 1 }
         #expect(await pair.ana.item("eventually", in: pair.conversation)?.delivery == .sending)
+        await pair.server.release("/v1/bundles")
         try await eventually("delivered after the retries") { await pair.ben.texts(in: pair.conversation) == ["eventually"] }
         try await eventually("sent") { await pair.ana.item("eventually", in: pair.conversation)?.delivery ?? .sending >= .sent }
-        // The outbox's own waits, in order (a few milliseconds pass between scheduling and waiting).
+        // The outbox's own waits, in order.
         let waits = pair.sleeps.all.map { ($0 * 10).rounded() / 10 }.filter { [0.5, 1, 2].contains($0) }
         #expect(waits.contains(0.5) && waits.contains(1) && waits.contains(2))
         #expect(waits.firstIndex(of: 0.5)! < waits.firstIndex(of: 2)!)

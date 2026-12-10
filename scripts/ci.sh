@@ -4,8 +4,8 @@
 # and iPhone 17 simulators, and, when asked, matrix rows (one runner each). Free (public
 # repository, standard runners). A run that passed is deleted afterwards with its ci branch
 # (--keep keeps them). A run that did not pass (failed, cancelled, interrupted, or its result
-# unknown) is kept with its branch, so its logs can be read: the last lines give its URL and the
-# commands that delete both.
+# unknown) is kept, so its logs can be read: the last lines give its URL and the commands that
+# delete it and its branch. The branch is the lane's: its next ci.sh run replaces it; the run stays.
 #
 #   scripts/ci.sh [--tests '<PlainUITests/Class[/test]> ...'] [--shards 1-4] [--devices duo,17]
 #                 [--matrix none|quick|full] [--rows <id,id>] [--matrix-tests '<test> ...']
@@ -126,8 +126,9 @@ run=$(find_run 60) || { print -u2 "ci: no run started for $branch"; exit 1; }
 print "ci: run https://github.com/$repo/actions/runs/$run"
 rc=0
 gh run watch $run -R $repo --interval 30 --exit-status >/dev/null 2>&1 || rc=$?
-# Passed = the watch said so and GitHub's own record agrees.
-[[ $rc == 0 && $(gh run view $run -R $repo --json conclusion -q .conclusion 2>/dev/null) == success ]] && passed=1
+# Passed = the watch said so and GitHub's own record agrees; anything else is a failure here too.
+if [[ $rc == 0 && $(gh run view $run -R $repo --json conclusion -q .conclusion 2>/dev/null) == success ]]; then passed=1
+elif (( rc == 0 )); then print -u2 "ci: could not confirm that run $run passed; treating it as not passed"; rc=1; fi
 gh run view $run -R $repo --json jobs -q '.jobs[] | "\(.conclusion // .status)\t\(.name)\t\((((.completedAt | fromdateiso8601) - (.startedAt | fromdateiso8601)) / 60 | floor)) min"' 2>/dev/null \
   | column -t -s $'\t' || true
 # Each Smoke job's summary and slowest tests.

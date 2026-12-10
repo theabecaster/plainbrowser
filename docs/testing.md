@@ -52,8 +52,9 @@ Jobs wait for a slot in arrival order on each host: a lane that queues its next 
 one ends lines up behind the jobs already waiting. Priority jobs (the lead's, `PLAIN_PRIORITY=1`)
 go first; a both-slot job at the front of a host keeps later one-slot jobs off it until it starts.
 Each test Mac has two slots and this Mac two more (`local`, `auto:<test Mac>`). The time limit a
-caller puts on a queued job counts its wait: give it at least 6 hours, and read exit 142 (the
-caller's alarm) as "never ran", not as a test result. How it works: `docs/development.md`, "Test
+caller puts on a queued job counts its wait: give it at least 6 hours. Exit 142 is the caller's
+alarm, not a test result. A job stopped while it waited never ran; one that had started may still
+be running on the host (the host's queue log gets its line when it ends). How it works: `docs/development.md`, "Test
 Macs".
 
 ## The plans

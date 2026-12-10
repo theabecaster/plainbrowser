@@ -33,16 +33,24 @@ cleanup() { stop_all; rm -rf $T; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-mkdir -p $T/bin $T/repo
+mkdir -p $T/bin $T/repo $T/repo2
 for h in local fake1 fake2; do mkdir -p $T/hosts/$h/home $T/hosts/$h/tmp; done
-git -C $T/repo init -q
+git -C $T/repo init -q; git -C $T/repo2 init -q
 # ssh [-o opt]... <host> <command...>: like ssh, joins the words and runs them in the host's shell.
+# Every command is logged (ssh.log, one line, host first). While drop-ack exists, the next
+# "did it run?" question after an exit 75 runs but its answer is lost (ssh exit 255), once.
 cat >$T/bin/ssh <<EOF
 #!/bin/zsh
 while [[ \$1 == -* ]]; do case \$1 in -o) shift 2 ;; *) shift ;; esac; done
 h=\$1; shift
 root=$T/hosts/\$h
 [[ -d \$root && \$h != local ]] || { print -u2 "ssh: Could not resolve hostname \$h"; exit 255; }
+print -r -- "\$h \${\${*//\$'\\n'/ }[1,300]}" >>$T/ssh.log
+if [[ -e $T/drop-ack && "\$*" == *"echo ran"* ]]; then
+  rm -f $T/drop-ack
+  env HOME=\$root/home PLAIN_REMOTE_TMP=\$root/tmp /bin/zsh -fc "\$*" >/dev/null 2>&1
+  exit 255
+fi
 exec env HOME=\$root/home PLAIN_REMOTE_TMP=\$root/tmp /bin/zsh -fc "\$*"
 EOF
 chmod +x $T/bin/ssh
@@ -66,12 +74,15 @@ tickets() { ls $T/hosts/$1/tmp/plain-queue 2>/dev/null | wc -l | tr -d ' '; }
 
 # job <name> <host> [VAR=value ...]: queues a job in lane <name> (the lane is the part before a
 # "+": a+2 is lane a's second job) that logs start:<name>, waits for go.<name>, logs end:<name> and
-# exits with $T/exit.<name> (default 0). A first VAR of QUEUE=<file> runs that copy of the queue. Its exit status lands in rc.<name>, its pid in pid.<name>.
+# exits with $T/exit.<name> (default 0). Leading QUEUE=<file> runs that copy of the queue, DIR=<dir>
+# runs it from that checkout (default $T/repo). Its exit status lands in rc.<name>, its pid in pid.<name>.
 job() {
-  local name=$1 h=$2 q=$queue; shift 2
-  [[ ${1:-} == QUEUE=* ]] && { q=${1#QUEUE=}; shift; }
+  local name=$1 h=$2 q=$queue d=$T/repo; shift 2
+  while [[ ${1:-} == (QUEUE|DIR)=* ]]; do
+    case $1 in QUEUE=*) q=${1#QUEUE=} ;; DIR=*) d=${1#DIR=} ;; esac; shift
+  done
   local cmd="echo start:$name >>$T/events; while [ ! -e $T/go.$name ] && [ ! -e $T/stop ]; do sleep 0.1; done; echo end:$name >>$T/events; exit \$(cat $T/exit.$name 2>/dev/null || echo 0)"
-  ( cd $T/repo && env "$@" zsh $q $h ${name%%+*} $cmd >$T/out.$name 2>&1 & print $! >$T/pid.$name; wait $!; print $? >$T/rc.$name ) &
+  ( cd $d && env "$@" zsh $q $h ${name%%+*} $cmd >$T/out.$name 2>&1 & print $! >$T/pid.$name; wait $!; print $? >$T/rc.$name ) &
   pids+=($!)
   wait_for "[[ -s $T/pid.$name ]]" 5
 }
@@ -86,7 +97,7 @@ free() { touch $T/free.$1-$2; wait_for "/usr/bin/lockf -s -t 0 -k $T/hosts/$1/tm
 reset_hosts() {
   local h
   stop_all
-  rm -f $T/stop $T/events $T/go.* $T/rc.* $T/pid.* $T/out.* $T/exit.* $T/hold.* $T/free.*
+  rm -f $T/stop $T/ssh.log $T/drop-ack $T/events $T/go.* $T/rc.* $T/pid.* $T/out.* $T/exit.* $T/hold.* $T/free.*
   for h in local fake1 fake2; do rm -rf $T/hosts/$h/tmp/* $T/hosts/$h/home/*(N) $T/hosts/$h/home/.*(N); done
 }
 
@@ -170,10 +181,10 @@ test_two_slots() {
   check "both exit 0" eval "[[ \$(rc_of d) == 0 && \$(rc_of s) == 0 ]]"
 }
 
-# This Mac has two slots: two local jobs run at once, and both are logged.
+# This Mac has two slots: two local jobs (from two checkouts) run at once, and both are logged.
 test_local_two() {
   job l1 local
-  job l2 local
+  job l2 local DIR=$T/repo2
   check "two local jobs run at the same time" wait_for "started l1 && started l2" 8
   go l1 l2
   check "both exit 0" wait_for "finished l1 && finished l2 && [[ \$(rc_of l1) == 0 && \$(rc_of l2) == 0 ]]" 10
@@ -212,6 +223,54 @@ test_sync_fail() {
   chmod 700 $T/hosts/fake1/home/plain-lanes/bad
 }
 
+# A job puts its ticket on every host it may use before it asks any host for a slot.
+test_first_ticket() {
+  hold local plain-local.lock; hold local plain-local-2.lock
+  hold fake1 plain-sim-1.lock; hold fake1 plain-sim-2.lock; hold fake2 plain-sim-1.lock; hold fake2 plain-sim-2.lock
+  job f auto:mac1
+  check "it asks every test Mac" wait_for "grep -q '^fake2 ' $T/ssh.log && grep -q '^fake1 ' $T/ssh.log" 10
+  check "its first word to test Mac 2 is its ticket" eval "grep -m1 '^fake2 ' $T/ssh.log | grep -q 'plain-queue/\$1'"
+  check "it has a ticket on all three hosts" wait_for "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 111 ]]" 5
+}
+
+# The answer to "did the command run?" after its exit 75 is lost once: the job still runs once.
+test_lost_answer() {
+  print 75 >$T/exit.e; : >$T/drop-ack
+  go e
+  job e mac1
+  check "the job ends" wait_for "finished e" 40
+  check "it ran exactly once" eval "[[ \$(ran_count e) == 1 ]]"
+  check "its exit 75 passes through" eval "[[ \$(rc_of e) == 75 ]]"
+}
+
+# A stale priority mark of lane b holds the other lanes' older waiters; b's own job is not
+# held, and the held waiters' tickets do not keep it waiting.
+test_held_lane() {
+  touch $T/hosts/fake1/tmp/plain-priority.b
+  go h1 h2 b
+  job h1 mac1; job h2 mac1
+  sleep 2
+  job b mac1
+  check "the mark's own lane runs" wait_for "started b" 10
+  check "the other lanes wait" eval '! started h1 && ! started h2'
+  rm -f $T/hosts/fake1/tmp/plain-priority.b
+  check "the others run once the mark is gone" wait_for "finished h1 && finished h2" 15
+}
+
+# This Mac's slots: one job per checkout at a time; another checkout's job takes the other slot.
+test_checkout() {
+  job c1 local
+  check "the first job starts" wait_for "started c1" 8
+  job c2 local
+  job c3 local DIR=$T/repo2
+  check "another checkout's job runs beside it" wait_for "started c3" 8
+  check "the same checkout's next job waits" eval '! started c2'
+  go c1 c3
+  check "it runs once the first one ends" wait_for "started c2" 10
+  go c2
+  check "all exit 0" wait_for "finished c1 && finished c2 && finished c3 && [[ \$(rc_of c1)\$(rc_of c2)\$(rc_of c3) == 000 ]]" 10
+}
+
 # Old and new waiters together (the hour after an install): only with PLAIN_REMOTE_OLD=<an older
 # copy of the queue>, and only a copy that honors PLAIN_REMOTE_TMP (else it would use the real
 # /tmp locks). Every job runs exactly once and none waits forever.
@@ -231,7 +290,7 @@ test_mix() {
   check "no ticket left on any host" eval "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 000 ]]"
 }
 
-all=(chain tickets priority two_slots local_two sync_fail once)
+all=(chain first_ticket tickets priority two_slots held_lane local_two checkout sync_fail lost_answer once)
 (( $# )) && all=($@)
 for t in $all; do
   print "plain-remote test: $t"

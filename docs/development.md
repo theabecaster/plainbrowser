@@ -13,7 +13,7 @@ Xcode 27.2+, XcodeGen (`brew install xcodegen`) and `jq`. Every script runs from
 | `~/.claude/scripts/plain-remote.zsh <host> <lane> '<cmd>'` | The shared job queue every build and test job goes through (source: `scripts/lib/plain-remote.zsh`; install with `scripts/install-plain-remote.sh`). See "Test Macs". |
 | `scripts/perf-gate.sh` | The perf tests (Perf test plan, Release). `--device` for the phone: the device gate, once at the end of a body of work, on the spare test iPhone. The simulator mode (the default) is trend only since 2026-12-04. Appends a row to `docs/perf-log.md`. See below. |
 | `scripts/install-duo.sh [--no-launch] [build]` | Release build for the device as "Plain Dev" (`dev.abrahamgonzalez.plainbrowser.dev`), installed beside the TestFlight app, never over it, then launch. `perf-gate.sh --device` uses the same id. Best effort: an install that fails (phone locked or unreachable) prints a note and exits 0; launch is skipped on a locked phone. `--no-launch` installs only. |
-| `scripts/matrix.sh [--quick\|--full] [--rows <ids>] [--out <dir>] [--host <name>\|--local] [-only-testing:<test>]` | The device matrix (`docs/device-matrix.md`): the capture tests, and the UI tests you name, on one `plain-matrix-<row>` simulator per screen class and setting, one at a time; a contact sheet per screen in `<out>/sheets/`. Runs on the test Mac (`PLAIN_TEST_HOST`) when one is set; see "Test Macs". |
+| `scripts/matrix.sh [--quick\|--full] [--rows <ids>] [--out <dir>] [--host <name>\|--local] [-only-testing:<test>]` | The device matrix (`docs/device-matrix.md`): the capture tests, and the UI tests you name, on one `plain-matrix-<lane>-<row>` simulator per screen class and setting, one at a time; a contact sheet per screen in `<out>/sheets/`. Runs on the test Mac (`PLAIN_TEST_HOST`) when one is set; see "Test Macs". |
 | `scripts/ci.sh [--tests '<test> ...'] [--matrix quick\|full] [--rows <ids>] [--no-smoke] [--no-unit]` | The same checks on GitHub's free hosted runners instead of a test Mac: `swift test`, the Smoke plan sharded over several runners on the Duo and iPhone 17 simulators, and, when asked, matrix rows (one runner each; sheets made here in `build/ci-matrix`). Pushes HEAD's tree as one parentless commit to `ci/<lane>`, waits, then deletes the branch and the run when it passed (a run that did not pass is kept, with its URL printed). See "GitHub Actions". |
 | `scripts/shot.sh <name>` | Screenshots every active display of the device into `build/shots/<name>-<display>.png` (the Duo's two, or a single-display iPhone's one). |
 
@@ -160,8 +160,9 @@ never use a larger runner label (`-large`, `-xlarge`), which is billed. Why and 
   job's result and the Smoke tests' times, lists per device the tests that did not pass (failed,
   timed out, or never ran), brings matrix rows back into `build/ci-matrix` (sheets
   made here). When the run passed it deletes the branch and the run (`--keep` keeps them). A run
-  that did not pass (failed, cancelled, interrupted) is kept with its branch so its logs can be
-  read; ci.sh prints its URL and the two commands that delete them once you are done.
+  that did not pass (failed, cancelled, interrupted, or not confirmed) is kept so its logs can be
+  read; ci.sh prints its URL and the two commands that delete it and the branch once you are done.
+  The branch is the lane's (`ci/<lane>`): the lane's next ci.sh run replaces it, the run stays.
 - The default run: `swift test`, then the Smoke plan on the Duo and the iPhone 17, three runners
   each (`scripts/lib/smoke-shards.zsh` splits it by test class and checks that every class is in
   exactly one shard). The same tests as `scripts/test.sh` with no options, with the runners' own

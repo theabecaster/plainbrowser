@@ -157,6 +157,9 @@ if (( slots == 2 )) && [[ $host == (local|device|duo|auto:*) ]]; then
   echo "plain-remote: PLAIN_REMOTE_SLOTS=2 needs one test Mac" >&2; exit 2
 fi
 prio=${PLAIN_PRIORITY:-0}
+# ssh for the queue's own bookkeeping (marks, tickets, gates): a host that does not answer, or a
+# connection that stops answering, gives up within about 25 s instead of hanging the job.
+sshq=(ssh -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3)
 # For the queue's own tests only (scripts/lib/plain-remote-test.zsh): the folder that holds the
 # locks, marks and tickets (on a remote host, the same variable there; ssh never sends it, so the
 # test Macs always use /tmp), the polling interval, and the age at which a ticket is dead.
@@ -168,28 +171,35 @@ qtmp=${PLAIN_REMOTE_TMP:-/tmp} poll=${PLAIN_REMOTE_POLL:-20} stale=${PLAIN_REMOT
 ticket=$(( prio ? 0 : 1 )).$queued.$(od -An -N4 -tu4 /dev/urandom | tr -d ' \n').$slots.$lane
 [[ $ticket =~ '^[01]\.[0-9]+\.[0-9]+\.[12]\.' ]] || { echo "plain-remote: could not make a ticket" >&2; exit 1; }
 
-# The gate, on one host (sh, the same on every Mac). Refreshes this job's ticket there (the
-# heartbeat: it creates the ticket again if it is gone), removes tickets nobody refreshed for
-# $3 seconds (their job is dead), and prints:
+# The gate, on one host (sh, the same on every Mac). A job that cannot run there now (another
+# lane's priority mark, or, on this Mac, another job running in its checkout) removes its ticket
+# there, so the jobs behind it never wait for it; it gets its ticket back, with its old place, as
+# soon as it can run. Otherwise the gate refreshes the ticket (the heartbeat: it creates the ticket
+# again if it is gone), removes tickets nobody refreshed for $3 seconds (their job is dead), and
+# prints:
 #   held  another lane's priority mark (under 3 h old) is there and this job is not priority
+#   busy  another job runs in this job's checkout ($4, this Mac only)
 #   go    the slots that live tickets ahead of this one need, plus this job's, fit in the host's
 #         free slots now (a both-slot job ahead counts 2, so later one-slot jobs leave its slots)
 #   wait  otherwise
-# $1 this job's ticket, $2 local (this Mac's slots) or sim (a test Mac's), $3 dead after seconds.
-gate='t=${PLAIN_REMOTE_TMP:-/tmp} me=$1 kind=$2 stale=$3; q=$t/plain-queue
+# $1 this job's ticket, $2 local (this Mac's slots) or sim (a test Mac's), $3 dead after seconds,
+# $4 the checkout's lock (local only). It runs under gate_lock, as does every ticket refresh, so a
+# ticket is never removed as dead in the moment its job refreshes it.
+gate='t=${PLAIN_REMOTE_TMP:-/tmp} me=$1 kind=$2 stale=$3 colock=${4:-}; q=$t/plain-queue
 num() { case $1 in ""|*[!0-9]*) return 1 ;; esac; }
 # Sets p, w (queued), u (random), n (slots), l (lane) from a ticket name; false for any other file.
 parse() { p=${1%%.*}; r=${1#*.}; w=${r%%.*}; r=${r#*.}; u=${r%%.*}; r=${r#*.}; n=${r%%.*}; l=${r#*.}
   num "$p" && num "$w" && num "$u" && num "$n" && [ "$l" != "$r" ] && [ -n "$l" ]; }
-mkdir -p "$q" 2>/dev/null; touch "$q/$me" || exit 1
 parse "$me" || exit 1
 mp=$p mw=$w mu=$u mn=$n lane=$l
 if [ "$mp" != 0 ]; then
   for f in "$t"/plain-priority.*; do
     [ -e "$f" ] || continue; [ "$f" = "$t/plain-priority.$lane" ] && continue
-    [ -n "$(find "$f" -mmin -180 2>/dev/null)" ] && { echo held; exit 0; }
+    [ -n "$(find "$f" -mmin -180 2>/dev/null)" ] && { rm -f "$q/$me"; echo held; exit 0; }
   done
 fi
+if [ -n "$colock" ] && ! /usr/bin/lockf -s -t 0 -k "$colock" true; then rm -f "$q/$me"; echo busy; exit 0; fi
+mkdir -p "$q" 2>/dev/null; touch "$q/$me" || exit 1
 now=$(date +%s) ahead=0
 for f in "$q"/*; do
   [ -e "$f" ] || continue
@@ -205,6 +215,9 @@ if [ "$kind" = local ]; then set -- "$t/plain-local.lock" "$t/plain-local-2.lock
 free=0
 for k; do /usr/bin/lockf -s -t 0 -k "$k" true && free=$((free + 1)); done
 if [ $((ahead + mn)) -le $free ]; then echo go; else echo wait; fi'
+# Runs the script in $1 (with the rest as its arguments) under the host's queue lock.
+gate_lock='t=${PLAIN_REMOTE_TMP:-/tmp}; mkdir -p "$t/plain-queue" 2>/dev/null; b=$1; shift
+exec /usr/bin/lockf -k -t 10 "$t/plain-queue.lock" /bin/sh -c "$b" gate "$@"'
 
 # Runs inside a slot (sh, the same on every Mac): drops this lane's priority mark on the host,
 # runs the command in a login shell (for Homebrew's PATH), then logs the job.
@@ -266,13 +279,14 @@ for s in 1 2; do /usr/bin/lockf -s -t 0 -k "$t/plain-sim-$s.lock" /bin/sh -c "$i
 exit 75'
 
 marked=()
-unmark() { for h in $marked; do if [[ $h == local ]]; then rm -f $qtmp/plain-priority.$lane; else ssh -o ConnectTimeout=10 "$h" "rm -f \${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null; fi; done; }
+unmark() { for h in $marked; do if [[ $h == local ]]; then rm -f $qtmp/plain-priority.$lane; else $sshq "$h" "rm -f \${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null; fi; done; }
 # Before trying a free slot on <host>: drop the marks everywhere else (the job is about to start;
 # the mark on <host> goes from inside its slot). After a lost race (75): put them back.
 unmark_others() { (( prio )) || return 0; local keep=$1 h; for h in $marked; do [[ $h == $keep ]] && continue
-  if [[ $h == local ]]; then rm -f $qtmp/plain-priority.$lane; else ssh -o ConnectTimeout=10 "$h" "rm -f \${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null; fi; done; }
+  if [[ $h == local ]]; then rm -f $qtmp/plain-priority.$lane; else $sshq "$h" "rm -f \${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null; fi; done; }
 remark() { (( prio )) || return 0; local h; for h in $marked; do
-  if [[ $h == local ]]; then touch $qtmp/plain-priority.$lane; else ssh -o ConnectTimeout=10 "$h" "touch \${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null; fi; done; }
+  backed_off $h && continue
+  if [[ $h == local ]]; then touch $qtmp/plain-priority.$lane; else $sshq "$h" "touch \${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null; fi; done; }
 orphaned() { [[ $(ps -o ppid= -p $$ 2>/dev/null | tr -d ' ') == 1 ]]; }
 gone() { orphaned && { echo "plain-remote: parent gone; not running" >&2; exit 1; }; return 0; }
 # Called once per polling round: stop after PLAIN_REMOTE_TRY's one round or PLAIN_REMOTE_WAIT.
@@ -287,24 +301,28 @@ give_up() {
 on_host() {
   local h=$1 script=$2; shift 2
   if [[ $h == local ]]; then /bin/sh -c "$script" sh "$@"
-  else ssh -o ConnectTimeout=10 "$h" "/bin/sh -c ${(qq)script} sh ${(j: :)${(qq)@}}" 2>/dev/null; fi
+  else $sshq "$h" "/bin/sh -c ${(qq)script} sh ${(j: :)${(qq)@}}" 2>/dev/null; fi
 }
 # waiton: every host this job may run on ("local" is this Mac's slots); ticketed: the hosts that
 # may hold its ticket; backoff[host]: the round until which this job leaves that host alone (its
 # sync there failed), so a lane that cannot sync never holds up the jobs behind it.
-waiton=() ticketed=() round=0
+waiton=() ticketed=() round=0 unmarked_off=()
 typeset -A backoff
 [[ $host == local || $host == auto:* ]] && waiton=(local)
 waiton+=($hosts)
-backed_off() { (( ${backoff[$1]:-0} >= round )); }
+backed_off() { (( ${backoff[$1]:--1} >= round )); }
 put_tickets() {
   local h
   for h in $waiton; do
     backed_off $h && continue
-    on_host $h 'mkdir -p "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue" && touch "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue/$1"' $ticket
+    on_host $h "$gate_lock" 'touch "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue/$1"' $ticket
     (( ${ticketed[(Ie)$h]} )) || ticketed+=($h)
   done
 }
+# This Mac's slots run in the checkout itself: one job per checkout at a time (two would share its
+# build/), under this lock, taken with the slot.
+colock=""
+[[ -n $src ]] && colock=$qtmp/plain-local-co.$(print -rn -- $src | cksum | cut -d' ' -f1).lock
 # Removes this job's tickets, except on $1 (the host it is about to start on: the ticket there
 # goes from inside the slot, so a lost race never leaves this job out of that host's line).
 drop_tickets() {
@@ -328,7 +346,7 @@ if (( prio )); then
   if [[ $host == auto:* || $host == local ]]; then touch $qtmp/plain-priority.$lane; marked+=(local); fi
   for h in $hosts; do
     (( ${marked[(Ie)$h]} )) && continue
-    ssh -o ConnectTimeout=10 "$h" "touch \${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null && marked+=($h)
+    $sshq "$h" "touch \${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null && marked+=($h)
   done
 fi
 # This Mac's two slots (plain-local.lock, logged as slot "local", and plain-local-2.lock, slot
@@ -340,7 +358,7 @@ run_local() {
     lock=$qtmp/plain-local.lock; [[ $name == local-2 ]] && lock=$qtmp/plain-local-2.lock
     ran=$(mktemp $qtmp/plain-remote-ran.XXXXXX) || exit 1
     rm -f $ran
-    ( cd "$src" && /usr/bin/lockf -s -t 0 -k $lock /usr/bin/nice -n 10 /bin/sh -c "$inner" inner $name "$src" "$lane" $queued "$cmd" $ran local $ticket ); r=$?
+    ( cd "$src" && /usr/bin/lockf -s -t 0 -k $colock /usr/bin/lockf -s -t 0 -k $lock /usr/bin/nice -n 10 /bin/sh -c "$inner" inner $name "$src" "$lane" $queued "$cmd" $ran local $ticket ); r=$?
     # The command itself exited 75: pass it on, never run it again.
     if (( r == 75 )) && [[ -e $ran ]]; then rm -f $ran; ticketed=(); exit 75; fi
     rm -f $ran
@@ -405,9 +423,13 @@ while true; do
   (( round++ ))
   for h in $waiton; do
     backed_off $h && continue
-    kind=sim; [[ $h == local ]] && kind=local
+    # Back from a backoff: a priority job puts its mark there again.
+    if (( prio && ${unmarked_off[(Ie)$h]} )); then
+      $sshq "$h" "touch \${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null && unmarked_off=(${unmarked_off:#$h})
+    fi
     (( ${ticketed[(Ie)$h]} )) || ticketed+=($h)
-    v=$(on_host $h "$gate" $ticket $kind $stale)
+    if [[ $h == local ]]; then v=$(on_host $h "$gate_lock" "$gate" $ticket local $stale $colock)
+    else v=$(on_host $h "$gate_lock" "$gate" $ticket sim $stale); fi
     [[ $v == go ]] || continue
     if [[ $h == local ]]; then
       drop_tickets local
@@ -425,6 +447,10 @@ while true; do
       echo "plain-remote: could not sync to ${label[$h]}; trying again in a minute" >&2
       on_host $h 'rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue/$1"' $ticket
       ticketed=(${ticketed:#$h}); backoff[$h]=$(( round + 3 ))
+      # Its priority mark would keep every other lane off this host meanwhile: it goes too.
+      if (( prio && ${marked[(Ie)$h]} )); then
+        $sshq "$h" "rm -f \${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null; unmarked_off+=($h)
+      fi
       continue
     fi
     drop_tickets $h
@@ -440,10 +466,15 @@ while true; do
       # try; an answer that never comes ends the job (exit 1), so nothing ever runs twice.
       st=""
       for i in 1 2 3; do
-        st=$(ssh -o ConnectTimeout=10 "$h" "f=\${PLAIN_REMOTE_TMP:-/tmp}/$ran; if [ -e \$f ]; then rm -f \$f; echo ran; else echo busy; fi" 2>/dev/null) && [[ -n $st ]] && break
+        # Read only: an answer lost on the way must not turn "ran" into "busy" on the next try.
+        st=$($sshq "$h" "if [ -e \${PLAIN_REMOTE_TMP:-/tmp}/$ran ]; then echo ran; else echo busy; fi" 2>/dev/null) && [[ -n $st ]] && break
         st=""; sleep 5
       done
-      [[ $st == ran ]] && { ticketed=(); echo "plain-remote: ran on ${label[$h]}" >&2; exit 75; }
+      if [[ $st == ran ]]; then
+        ticketed=()
+        $sshq "$h" "rm -f \${PLAIN_REMOTE_TMP:-/tmp}/$ran" 2>/dev/null
+        echo "plain-remote: ran on ${label[$h]}" >&2; exit 75
+      fi
       [[ $st == busy ]] || { echo "plain-remote: ${label[$h]}: lost contact after exit 75; the job may have run, not retrying" >&2; exit 1; }
     fi
     if (( r != 75 )); then ticketed=(); [[ ${#waiton} -gt 1 ]] && echo "plain-remote: ran on ${label[$h]}" >&2; exit $r; fi

@@ -29,8 +29,9 @@
 # side), <out>/<row>/xcodebuild.log (and result.xcresult, on the Mac that ran it),
 # <out>/summary.txt.
 #
-# Simulators: <prefix>-<row>, prefix PLAIN_SIM_PREFIX (default plain-matrix; must start with
-# plain-matrix). Each is cloned from the Mac's template (scripts/lib/sim.zsh) for its row,
+# Simulators: <prefix>-<row>, prefix PLAIN_SIM_PREFIX (default plain-matrix-<lane>, the lane being
+# PLAIN_LANE or this checkout's folder name, so two lanes' matrices on one Mac never share a
+# simulator; must start with plain-matrix). Each is cloned from the Mac's template (scripts/lib/sim.zsh) for its row,
 # booted alone, shut down after it and deleted; the exit trap deletes any this run made. No other
 # simulator is touched (the templates stay; nothing boots them).
 # The Duo's fold comes from scripts/duo-fold.sh (Device Hub). When Device Hub can't be driven
@@ -42,7 +43,7 @@ setopt extended_glob
 source "${0:A:h}/lib/common.zsh"
 source "${0:A:h}/lib/sim.zsh"
 
-PREFIX=${PLAIN_SIM_PREFIX:-plain-matrix}
+PREFIX=${PLAIN_SIM_PREFIX:-plain-matrix-${${PLAIN_LANE:-${ROOT:t}}//[^A-Za-z0-9._-]/-}}
 [[ $PREFIX == plain-matrix* ]] || { print -u2 "PLAIN_SIM_PREFIX must start with plain-matrix"; exit 1; }
 RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2
 DUO_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4
@@ -100,7 +101,7 @@ while (( $# )); do
     --no-build) build=0; forward+=$1 ;;
     --resizable) resizable=1; forward+=$1 ;;
     -only-testing:*) tests+=$1; forward+=$1 ;;
-    -h|--help) sed -n '2,36p' $0; exit 0 ;;
+    -h|--help) sed -n '2,37p' $0; exit 0 ;;
     *) print -u2 "unknown argument: $1 (see --help)"; exit 1 ;;
   esac
   shift

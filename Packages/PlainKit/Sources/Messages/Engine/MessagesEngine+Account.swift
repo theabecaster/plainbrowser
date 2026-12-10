@@ -446,8 +446,12 @@ extension MessagesEngine {
             // Its prekeys are the ones it sent, which the server holds (review M13).
             signed = serverHead
             prekeys = (session.enrollmentPrekeys ?? []).compactMap { try? SignedPrekey(pk: $0.pk, sig: $0.sig) }
-            // A replacement the server took while its answer was lost: its key syncs now.
+            // A replacement the server took while its answer was lost: its key syncs now. A copy
+            // this device held back while it still served (a joined key) is the one it replaced.
             if let pendingKey, pendingKey.publicKey == serverHead.list.accountKey {
+                if let held = try? config.secrets.localAccountKey(account), held.key.publicKey != pendingKey.publicKey {
+                    try config.secrets.storeMade(pendingKey, replacing: held.key.publicKey, account: account)
+                }
                 try promoteAccountKey(pendingKey, account: account)
                 accountKey = pendingKey
             }
@@ -499,7 +503,14 @@ extension MessagesEngine {
                 // lost answer, a crash or a late iCloud copy of the old key never leaves the new
                 // key only in iCloud Keychain (key-recovery-design §7.3). Unused until the server
                 // takes it (enrollment uses a local key only when it signs the server's list).
-                try config.secrets.storeMade(newKey, replacing: serverHead.list.accountKey, account: account)
+                // A copy of its own that still signs the server's list (a key a scan brought)
+                // stays until the server says yes: a refused Start Fresh never costs this phone
+                // the key it set up with. The pending item holds the new key meanwhile.
+                let held = try? config.secrets.localAccountKey(account)
+                let heldServes = held?.key.publicKey == serverHead.list.accountKey
+                if !heldServes {
+                    try config.secrets.storeMade(newKey, replacing: serverHead.list.accountKey, account: account)
+                }
                 let list = try DeviceListBuilder.replacement(
                     after: serverHead, newAccountKey: newKey.publicKey, newDevice: (deviceID, key.publicKey), nowMs: now
                 )
@@ -519,6 +530,7 @@ extension MessagesEngine {
                 // Only now, with the server's yes, does the key reach iCloud Keychain. This device
                 // keeps its own copy too, with the key it replaced (§7.3): a late copy of that key
                 // in iCloud Keychain is written over again, and a joined key is forgotten.
+                try config.secrets.storeMade(newKey, replacing: serverHead.list.accountKey, account: account)
                 try promoteAccountKey(newKey, account: account)
                 accountKey = newKey
             }
@@ -1109,7 +1121,10 @@ extension MessagesEngine {
         }
         await eraseLocal(deleteAccountKey: false)
         let unkept = kept ? nil : held
-        leavingTask = Task { await self.retryPendingSignOut(removing: removal, alsoSigningOut: unkept) }
+        leavingTask = Task {
+            await self.retryPendingSignOut(removing: removal, alsoSigningOut: unkept)
+            self.forgetJoinedKeysAfterSignOut()
+        }
     }
 
     /// What removing this device from the list at Sign Out needs, read before the erase: the
@@ -1485,7 +1500,8 @@ extension MessagesEngine {
                 // This device's own copy goes with it (a key a scan brought leaves a borrowed
                 // phone with nothing; a key made here stays in iCloud Keychain), §7.3. While a
                 // sign-out still has to reach the server (its leftovers are sealed under this key,
-                // and its removal from the list is signed with it), it stays until that is done.
+                // and its removal from the list is signed with it), it stays until that is done;
+                // a joined key only until the first try (`forgetJoinedKeysAfterSignOut`).
                 if pendingSignOutIDs().isEmpty {
                     try? config.secrets.deleteLocalAccountKey(account)
                 } else {

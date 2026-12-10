@@ -151,8 +151,12 @@ extension MessagesEngine {
                         await config.sleep(min(retry ?? 60, 300))
                         continue
                     case .http(401, _, _, _):
+                        // The sign-in ended (Start Fresh elsewhere, an expiry): the account says
+                        // "Sign in again", and the code with its secret goes.
+                        handleSessionError(error, token: token)
+                        joins.active = []
                         setJoinCode(.idle)
-                        return // the sign-in ended: the card says "Sign in again"
+                        return
                     default: setJoinCode(.unreachable)
                     }
                     await config.sleep(FixedChoices.messagesJoinPoll * 5)
@@ -184,7 +188,9 @@ extension MessagesEngine {
                 switch error {
                 case .transport: setJoinCode(.offline)
                 case .http(401, _, _, _):
-                    // The sign-in ended: the card says "Sign in again".
+                    // The sign-in ended: the account says "Sign in again", and the code goes.
+                    handleSessionError(error, token: token)
+                    joins.active = []
                     setJoinCode(.idle)
                     return
                 case .http(let status, _, _, _) where status >= 500: setJoinCode(.unreachable)
@@ -269,7 +275,7 @@ extension MessagesEngine {
         // Enrolling deletes this session's joins on the server; the old device hears "used".
         // A failure the network caused retries: the key is already here.
         for attempt in 0..<FixedChoices.messagesJoinEnrollTries {
-            guard joinCurrent(run, epoch) else { return true }
+            guard joinCurrent(run, epoch) else { break }
             // A refused attempt dropped its device id (sendEnrollment): the next uses a new id
             // with the same device key, the one the code named and the other device waits for.
             if session?.enrollmentKey == nil || session?.deviceID == nil {
@@ -284,15 +290,32 @@ extension MessagesEngine {
                 joins.active = []
                 setJoinCode(.idle)
                 Signposts.signposter.emitEvent(Signposts.joinDone)
+                // Ready: the loops, the account's history and settings, and the joined key's
+                // state start now, as at any activation (nothing waits for the next one).
+                await resume()
                 return true
             } catch {
                 if let error = error as? MessagesError, case .notSignedIn = error { return true }
+                // An ended sign-in or a ban changes the account's state; the code goes with it.
+                handleSessionError(error, token: token)
+                guard self.token == token, session?.invalid != true, session?.banned != true else {
+                    joins.active = []
+                    setJoinCode(.idle)
+                    return true
+                }
                 if attempt + 1 < FixedChoices.messagesJoinEnrollTries { await config.sleep(FixedChoices.messagesJoinPoll * 2) }
             }
         }
-        // Still not in: the card takes over (the key stays; the next setup run enrolls).
-        joins.active = []
-        setJoinCode(.idle)
+        // Still not in: setup's own path takes over with the key that is here. It tries again,
+        // says why on the card (offline, unreachable) and schedules its retry, so the phone
+        // finishes by itself once the network is back.
+        if joinCurrent(run, epoch) {
+            joins.active = []
+            setJoinCode(.idle)
+        }
+        // Even with the code screen closed meanwhile: the key is here, and only this session's.
+        guard sessionEpoch == epoch, self.token == token else { return true }
+        await resume()
         return true
     }
 
@@ -509,6 +532,29 @@ extension MessagesEngine {
             if session?.accountID != account.uuidString { try? config.secrets.deleteLocalAccountKey(account) }
         }
         try? FileManager.default.removeItem(at: url)
+    }
+
+    /// After the Sign Out's first try, a key a scan brought goes, sent or not: Sign Out promised
+    /// it, and the phone may be borrowed. Offline, what could not be sent under it is dropped, and
+    /// the device's entry stays until the account's next enrollment drops it as signed out. A key
+    /// this device made stays until its sign-out is done (it is in iCloud Keychain as well).
+    func forgetJoinedKeysAfterSignOut() {
+        guard let url = forgetLocalKeyURL, let text = try? String(contentsOf: url, encoding: .utf8) else { return }
+        var rest: [String] = []
+        for hex in text.split(separator: "\n").map(String.init) {
+            guard let raw = Hex.decode(hex), let account = ID16(raw) else { continue }
+            guard let local = try? config.secrets.localAccountKey(account) else { continue }
+            if local.provenance == .joined, session?.accountID != account.uuidString {
+                try? config.secrets.deleteLocalAccountKey(account)
+            } else {
+                rest.append(hex)
+            }
+        }
+        if rest.isEmpty {
+            try? FileManager.default.removeItem(at: url)
+        } else {
+            try? Data(rest.sorted().joined(separator: "\n").utf8).write(to: url, options: .atomic)
+        }
     }
 
     /// True when this device holds the key a scan brought (Sign Out asks first: it forgets it).

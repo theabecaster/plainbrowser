@@ -419,9 +419,12 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
 5. **History stays with its key.** A device seeds the history log (`history_seed`) only under a
    key it made or got from its own iCloud Keychain; under a joined key it uploads none of the
    messages it held before.
-6. **Sign Out** of a device holding a joined key deletes it (after a question); a Start Fresh on
-   this device keeps its new key device-only too (marked made, with the key it replaced), and if
-   exactly the replaced key comes back through iCloud Keychain, writes its own back.
+6. **Sign Out** of a device holding a joined key deletes it (after a question) once the sign-out's
+   first try ends, reached or not: offline, what was still to send under it is dropped, and the
+   device's entry goes at the account's next enrollment. A Start Fresh on this device keeps its new
+   key device-only too (marked made, with the key it replaced), and if exactly the replaced key
+   comes back through iCloud Keychain, writes its own back. A joined key that still signs the list
+   is written over only after the server takes the replacement: a refused Start Fresh leaves it.
 
 The server can see that a join happened; it cannot open or forge an answer (no `S`, no `En`
 private key), pass off an older list (the checkpoint), or add a device (the list is signed by the

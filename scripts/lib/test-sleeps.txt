@@ -43,6 +43,7 @@
 1 Packages/PlainKit/Tests/MessagesTests/MediaTests.swift
 2 Packages/PlainKit/Tests/MessagesTests/MentionsEngineTests.swift
 5 Packages/PlainKit/Tests/MessagesTests/NearbyMeetTests.swift
+1 Packages/PlainKit/Tests/MessagesTests/NewDeviceJoinTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/NewDeviceKeyTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/NewPhoneSendTests.swift
 2 Packages/PlainKit/Tests/MessagesTests/NotLostTests.swift

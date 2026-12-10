@@ -12,11 +12,19 @@ struct NewDeviceJoinTests {
 
     /// Ana's first phone (its own iCloud Keychain) signed up, and a second phone on another Apple
     /// Account signed in to the same account: it lacks the key and asks.
-    func twoPhones(_ server: FakeServer, name: String = "ana") async throws -> (old: TestDevice, new: TestDevice) {
+    /// `fast`: the new phone's waits are short (its join polls and enrollment tries).
+    func twoPhones(
+        _ server: FakeServer, name: String = "ana", fast: Bool = false, enrollRetry: TimeInterval? = nil, directory: URL? = nil
+    ) async throws -> (old: TestDevice, new: TestDevice) {
         let old = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore())
         try await old.signUp(name: name, handle: name)
         await old.engine.reportJoinCapable()
-        let new = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore(), keyWait: 0.1)
+        // The engine's own pauses (join polls, enrollment tries), shortened: no check follows it.
+        let sleep: (@Sendable (TimeInterval) async -> Void)? = fast ? { _ in try? await Task.sleep(for: .milliseconds(20)) } : nil
+        let new = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "s", directory: directory, sleep: sleep, cloud: InMemorySecretStore(), keyWait: 0.1,
+            enrollRetry: enrollRetry
+        )
         try await new.engine.signInForDevelopment(name: name)
         try await eventually("the ask") { await new.probe.setupStep == .keyMissing }
         return (old, new)
@@ -169,6 +177,102 @@ struct NewDeviceJoinTests {
         #expect(await new.engine.holdsJoinedKey())
         await new.engine.signOut()
         try await eventually("the joined key forgotten") { (try? new.secrets.read(.localAccountKey(account))) == nil }
+    }
+
+    /// The scan lets the phone in and Messages starts at once: the stream runs with no return to
+    /// Plain needed.
+    @Test func aJoinedPhoneStartsMessagesAtOnce() async throws {
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server)
+        await new.engine.setActive(true)
+        try await eventually("the ask") { await new.probe.setupStep == .keyMissing }
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        _ = try await old.engine.allowJoin(try await old.engine.inspectJoin(text: text))
+        try await eventually("ready") { await new.probe.account.isReady }
+        try await eventually("the stream") { await new.probe.connection == .connected }
+    }
+
+    /// The network drops after the key came, for longer than the join's own tries: setup's retry
+    /// takes over, and the phone finishes by itself once the network is back.
+    @Test func anOutageAfterTheKeyCameFinishesByItself() async throws {
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server, fast: true, enrollRetry: 0.05)
+        await new.engine.setActive(true)
+        try await eventually("the ask") { await new.probe.setupStep == .keyMissing }
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        await server.fail("/v1/devices", times: 30)
+        let request = try await old.engine.inspectJoin(text: text)
+        let allowing = Task { try? await old.engine.allowJoin(request) }
+        defer { allowing.cancel() }
+        try await eventually("ready after the outage") { await new.probe.account.isReady }
+        try await eventually("the stream") { await new.probe.connection == .connected }
+    }
+
+    /// The sign-in ends while the code is up (Start Fresh on another device, an expiry): the
+    /// account says "Sign in again" and the code goes.
+    @Test func anEndedSignInClosesTheCode() async throws {
+        let server = FakeServer()
+        let (_, new) = try await twoPhones(server)
+        await new.engine.startJoinCode(isPad: false)
+        _ = try await shownCode(new)
+        await server.expireSessions(of: "ana")
+        try await eventually("sign in again") { await new.probe.account == .signInAgain }
+        try await eventually("the code goes") { await new.probe.joinCode == .idle }
+    }
+
+    /// A phone holds only the key a scan brought and has not enrolled yet. A Start Fresh the
+    /// server never takes leaves that key as it was; one it takes makes the new key this
+    /// phone's own, naming the joined key as the one it replaced.
+    @Test func aRefusedStartFreshKeepsTheJoinedKey() async throws {
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server, fast: true)
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        // Enrollment cannot get through: the key stays here, unenrolled.
+        await server.fail("/v1/devices", times: 1000)
+        let request = try await old.engine.inspectJoin(text: text)
+        let allowing = Task { try? await old.engine.allowJoin(request) }
+        defer { allowing.cancel() }
+        let account = try #require(ID16(uuidString: await new.accountID))
+        try await eventually("the joined key kept, the code closed") {
+            let closed = await new.probe.joinCode == .idle
+            return closed && (try? new.secrets.localAccountKey(account))?.provenance == .joined
+        }
+        let joined = try #require(try new.secrets.localAccountKey(account)).key
+        #expect(await !new.probe.account.isReady)
+
+        await server.fail("/v1/account/identity/replace", times: 1000)
+        await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
+        let after = try #require(try new.secrets.localAccountKey(account))
+        #expect(after.provenance == .joined)
+        #expect(after.key.signing.seed == joined.signing.seed)
+
+        await server.fail("/v1/account/identity/replace", times: 0)
+        await server.fail("/v1/devices", times: 0)
+        try await new.engine.replaceAccountKey()
+        try await eventually("ready") { await new.probe.account.isReady }
+        let made = try #require(try new.secrets.localAccountKey(account))
+        #expect(made.provenance == .made(replaced: joined.publicKey))
+        #expect(made.key.publicKey != joined.publicKey)
+    }
+
+    /// Sign Out of a phone a scan let in, offline: the key goes after the sign-out's first try,
+    /// not when the network comes back.
+    @Test func signOutOfflineStillForgetsTheJoinedKey() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "join-signout-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server, directory: directory)
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        _ = try await old.engine.allowJoin(try await old.engine.inspectJoin(text: text))
+        try await eventually("ready") { await new.probe.account.isReady }
+        let account = try #require(ID16(uuidString: await new.accountID))
+        await server.fail("/v1/auth/sign-out", times: 1000)
+        await new.engine.signOut()
+        try await eventually("the joined key forgotten offline") { (try? new.secrets.read(.localAccountKey(account))) == nil }
     }
 
     /// The key a Start Fresh replaced comes back late through iCloud Keychain (J12): the phone that

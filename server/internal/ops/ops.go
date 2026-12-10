@@ -185,8 +185,12 @@ func parse(args []string) (pos []string, flags map[string]string, err error) {
 	return pos, flags, nil
 }
 
-// Run runs one command. The error, if any, is what the owner reads.
+// Run runs one command. The error, if any, is what the owner reads. It
+// works on a copy of the Env: a command's flags (--json, the --kind tag)
+// never reach another command running on the same Env at once.
 func (e *Env) Run(ctx context.Context, args []string) error {
+	own := *e
+	e = &own
 	pos, flags, err := parse(args)
 	if err != nil {
 		return err

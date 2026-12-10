@@ -109,7 +109,7 @@ func TestCapabilitiesAndB64(t *testing.T) {
 	for _, c := range caps["capabilities"].([]any) {
 		names = append(names, c.(string))
 	}
-	if strings.Join(names, " ") != "b64 sites guards targets appeals silent mistake history report_rev notices" || caps["env"] != "prod" ||
+	if strings.Join(names, " ") != "b64 sites guards targets appeals silent mistake history report_rev report_kind target_rev notices" || caps["env"] != "prod" ||
 		caps["version"] != "test" || len(caps["tells"].([]any)) != 3 {
 		t.Fatalf("capabilities: %v", caps)
 	}
@@ -277,7 +277,7 @@ func TestBackfillRepairsAppeals(t *testing.T) {
 	e.mustOps("ban", "@cat", "--rule", "3", "--reason", "x")
 	e.exec(`UPDATE accounts SET banned_at = NULL, ban_rule = NULL WHERE id = $1`, cat.id)
 	_ = e.bucket.Delete(t.Context(), "banned/"+cat.id.String()+".json")
-	e.mustOps("ban", "@cat", "--rule", "6", "--reason", "again")
+	e.mustOps("ban", "@cat", "--rule", "6", "--reason", "again", "--rev", e.banRev(cat))
 	if e.count(`SELECT count(*) FROM mod_events WHERE account_id = $1 AND kind = 'ban' AND state = 'active'`, cat.id) != 1 ||
 		e.count(`SELECT count(*) FROM mod_events WHERE account_id = $1 AND kind = 'ban' AND state = 'reversed'`, cat.id) != 1 {
 		t.Fatal("the stale ban decision")

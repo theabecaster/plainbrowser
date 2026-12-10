@@ -200,12 +200,15 @@ func (s *Service) sendStep(ctx context.Context, o outRow, mark bool) error {
 			}
 			return tried()
 		}
-		// Nothing leaves unless told_at was committed first: a device or
-		// an address that came after the mark waits for the next run,
-		// which marks first.
+		// Nothing leaves unless told_at was committed first (by this row's
+		// mark or another's): a device or an address that came after the
+		// mark waits for the next run, which marks first; with none, the row
+		// ends as having nobody to tell, and push() and email() are never
+		// called.
 		if ev.ToldAt == nil && reaches {
 			return nil
 		}
+		unmarked := ev.ToldAt == nil
 		var sendErr error
 		var outcome string
 		var took []ids.ID
@@ -222,8 +225,19 @@ func (s *Service) sendStep(ctx context.Context, o outRow, mark bool) error {
 			if sent >= pushesPerDay && len(pushedTo) == 0 {
 				return finish("cancelled", "day_limit")
 			}
+			if unmarked {
+				outcome = "no_device"
+				if s.Push == nil {
+					outcome = "no_push"
+				}
+				break
+			}
 			outcome, took, tokensGone, sendErr = s.push(ctx, tx, o.account, pushedTo, now)
 		case "email":
+			if unmarked {
+				outcome = s.noEmail(ev)
+				break
+			}
 			outcome, sendErr = s.email(ctx, tx, ev, now)
 		default:
 			return finish("cancelled", "unknown_channel")
@@ -360,6 +374,18 @@ func (s *Service) push(ctx context.Context, tx pgx.Tx, account ids.ID, done []id
 		return "sent", took, tokensGone, nil
 	}
 	return "rejected", took, tokensGone, nil
+}
+
+// noEmail is why an email row with nobody to tell sends nothing, as
+// email() would say it.
+func (s *Service) noEmail(ev *modevents.Event) string {
+	if ev.Kind != modevents.KindBan || s.Mail == nil {
+		return "no_email"
+	}
+	if _, off := s.Mail.(mail.Off); off {
+		return "mail_off"
+	}
+	return "no_address"
 }
 
 // email sends the ban, unban or ban-answer email, text only, to the

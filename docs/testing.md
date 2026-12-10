@@ -171,8 +171,8 @@ When the test Macs' queue is long, a lane may run its tier 2 on the hosted runne
   tested. The repository is public, so the run's logs and artifacts are too: no secrets, device
   ids or machine names in the tree, the request or anything a test prints.
 - **A run that did not pass, or passed with a FLAKY test, is saved before it is deleted.**
-  `scripts/ci.sh` writes its failed jobs' logs (`failed.log`; the whole log when no step
-  failed), the failing and flaky tests and their lines (`failures.txt`), the job table and every
+  `scripts/ci.sh` writes its failed steps' logs (`failed.log`) and the whole log (`run.log`),
+  the failing and flaky tests and their lines (`failures.txt`), the job table and every
   artifact the run lists (the result bundles, build and warm-up logs) to
   `build/ci-runs/<lane>-<run>/` and prints the path. If any of them can't be saved, the run is
   kept and its link printed. Flaky tests also go into `build/flaky.log`, as `check.sh`'s do. A

@@ -93,27 +93,26 @@ find_run() {
   return 1
 }
 pushed=0
-# A run that did not pass, or passed with a flaky test, is never deleted unsaved: its failed jobs'
-# logs (all of them when no step failed), the failing tests and their lines, the job table and
+# A run that did not pass, or passed with a flaky test, is never deleted unsaved: its failed steps'
+# logs and its whole log, the failing and flaky tests and their lines, the job table and
 # every artifact go to build/ci-runs/<lane>-<run>/ first. Fails (and the run stays) when any of
 # them could not be saved; the folder appears only once all of them are.
 save_run() {
   local dir=$ROOT/build/ci-runs/$lane-$run part name
   part=$dir.partial
   rm -rf $part && mkdir -p $part/artifacts || return 1
+  # The failed steps' logs (none in a cancelled run, or a flaky one that passed), and the whole
+  # log, where every job's summary is, the flaky ones that passed included.
   gh run view $run -R $repo --log-failed > $part/failed.log 2>/dev/null || return 1
-  # A cancelled run, or a flaky one that passed, has no failed step: then its whole log.
-  if [[ ! -s $part/failed.log ]]; then
-    gh run view $run -R $repo --log > $part/failed.log 2>/dev/null || return 1
-    [[ -s $part/failed.log ]] || return 1
-  fi
+  gh run view $run -R $repo --log > $part/run.log 2>/dev/null || return 1
+  [[ -s $part/run.log ]] || return 1
   gh run view $run -R $repo --json jobs -q '.jobs[] | "\(.conclusion // .status)\t\(.name)"' > $part/jobs.txt 2>/dev/null \
     || return 1
   # The failing and flaky tests and where: Swift Testing's and XCTest's failure lines, the
   # compiler's errors, test.sh's summary lines and the rerun ids.
   # grep's 1 is "no such line", which is fine; 2 is an error, and then nothing is saved.
   { grep -E $'\t[0-9TZ:.-]+ .*(error:|✘|(PASS|FLAKY|FAIL) |  [A-Za-z]+Tests/|[0-9]+s Failed |rerun: |##\\[error\\])' \
-      $part/failed.log; (( $? <= 1 )); } > $part/failures.raw || return 1
+      $part/run.log; (( $? <= 1 )); } > $part/failures.raw || return 1
   { grep -vF '[36;1m' $part/failures.raw; (( $? <= 1 )); } | sed -E $'s/^([^\t]*)\t[^\t]*\t[0-9TZ:.-]+ /\\1: /' \
     | awk '!seen[$0]++' > $part/failures.txt || return 1
   rm -f $part/failures.raw

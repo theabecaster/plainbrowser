@@ -738,8 +738,8 @@ func TestAnAppealThatWaitedPastItsWindowIsClosed(t *testing.T) {
 
 // With PLAIN_AUTO_HOLD_REPORTERS at 2, a hold two people's reports made is
 // not said to be after reports: the notice says a person will decide
-// (review 56). Three reporters still say it, and a backfilled hold reads
-// the count from its log note the same way.
+// (review 56). A backfilled hold reads the count from its log note: three
+// say it, two do not (TestE1AutoHold: three, live).
 func TestAnAutoHoldByTwoIsNotSaidToBeAfterReports(t *testing.T) {
 	e := newEnvMode(t, "all", func(c *config.Config) { c.ReportAlerts.HoldReporters = 2 })
 	ana := e.user("ana")
@@ -752,15 +752,13 @@ func TestAnAutoHoldByTwoIsNotSaidToBeAfterReports(t *testing.T) {
 	if n := e.notices(ana).list("notices")[0]; n["auto"] != false {
 		t.Fatalf("two reporters said as after reports: %v", n)
 	}
-	d := e.post(ana, "reported by three")
-	for _, h := range []string{"r3", "r4", "r5"} {
-		e.report(e.user(h), d)
-	}
-	if ev := e.commentEvent(d); e.str(`SELECT auto::text FROM mod_events WHERE id::text = $1`, ev.ID) != "true" {
-		t.Fatal("three reporters not said as after reports")
-	}
-	// The backfill: decisions gone, the holds and their log rows stay.
+	// The backfill: decisions gone, the holds and their log rows stay; a
+	// hold the previous build made with three reporters (its log note).
 	e.exec(`DELETE FROM mod_events`)
+	d := e.post(ana, "reported by three")
+	e.exec(`UPDATE comments SET state = 'held' WHERE id = $1`, d)
+	e.exec(`INSERT INTO ops_log (at, command, note) VALUES ($1, 'comments auto-hold', $2)`, e.clock.Now(),
+		d.String()+": 3 reporters (accounts 7+ days old, active, not banned, not blocked by the author)")
 	e.mustOps("notices", "backfill")
 	if e.str(`SELECT auto::text FROM mod_events WHERE comment_id = $1`, d) != "true" || e.str(`SELECT auto::text FROM mod_events WHERE comment_id = $1`, c) != "false" {
 		t.Fatal("the backfill read the reporters wrong")

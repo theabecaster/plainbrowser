@@ -1,13 +1,16 @@
 #if canImport(UIKit) && DEBUG
 import BrowserCore
 import UIKit
+import WebEngine
 
 // `-PlainMessagesTaps "2@0;3@50;5@120;3@60d90;1@0l600"`, Debug builds: the bar's Messages button pressed by
 // the app itself, each run `count@gap` (gap in ms; 0: all in one turn of the run loop), for the
 // rapid-tap tests (owner, 2026-12-09: "if I press the message button fast I can end up having no
 // message tab open [while] the button shows open"). After its taps a run may go on: `d<ms>` asks
 // for the page back that long later, as Messages' Done and its pane's close button do; `l<ms>`
-// taps a link in the chat (the address after `-PlainMessagesTapsLink`), as a bubble sends it.
+// taps a link in the chat (the address after `-PlainMessagesTapsLink`), as a bubble sends it;
+// `n<ms>` and `b<ms>` open that address from a link's menu, in a new tab or in the background;
+// `s<ms>` swipes Messages away (the pane's divider to the edge; Done over the window).
 // XCUITest waits for the app to be idle before every tap, so it cannot tap inside a running
 // transition at a chosen gap; the script can. After each run it waits for the motion to end,
 // writes what it sees, and closes Messages for the next run.
@@ -95,6 +98,26 @@ extension BrowserViewController {
                         if isMessagesOpen { chat?.onOpenLink?(link) }
                         // Over the page it gives the page back; beside it, it stays.
                         if !messagesShowsInPane { want = false }
+                    } else if step.op == "s" {
+                        // A swipe that sends Messages away: the pane's divider flung to the edge,
+                        // as a drag does, through the divider's own gate (refused while the pane
+                        // still moves: then nothing changes). Over the window Messages has no
+                        // swipe of its own: Done.
+                        if messagesShowsInPane {
+                            if sidePaneDividerMayAct, isMessagesOpen, let divider = sidePaneUI.divider {
+                                divider.move(to: .close)
+                                want = false
+                            }
+                        } else {
+                            want = false
+                            hideMessagesSurface(animated: true)
+                        }
+                    } else if step.op == "n" || step.op == "b", let link, let tab = currentTab {
+                        // A link's menu (in the post viewer over a chat): Open in New Tab gives
+                        // the page back over it; Open in Background keeps Messages.
+                        let opened = isMessagesOpen
+                        self.tab(tab, open: link, placement: step.op == "n" ? .newTab : .backgroundTab)
+                        if step.op == "n", opened, !messagesShowsInPane { want = false }
                     }
                 }
                 try? await Task.sleep(for: .seconds(2))

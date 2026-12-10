@@ -85,6 +85,16 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
+    /// A swipe that sends Messages away while it is still arriving, and at rest: beside the page
+    /// the divider flung to the edge (refused while the pane still moves, and then nothing
+    /// changes anywhere); over the window, Done. Whatever happens, the button shows the state.
+    func testASwipeAwayWhileMessagesArrives() throws {
+        let script = "1@0s40;1@0s150;1@0s900;3@60s40"
+        let app = launch(["-PlainMessagesTaps", script])
+        check(finish(app, runs: script))
+        app.terminate()
+    }
+
     /// Real touches, no wait between them: two, three, four and five taps on the button. Where
     /// the button keeps its place and stays in reach while Messages is open (beside the Duo's
     /// vertical bar) every tap must arrive and the last one win. Where it moves or is covered
@@ -150,7 +160,29 @@ final class MessagesButtonTapsTests: XCTestCase {
         // the page all three open. The fourth run's link comes after Done.
         let wide = lines.first?.contains("form=pane") == true
         XCTAssertEqual(lines.map(tabs), wide ? [2, 3, 6, 6, 7] : [2, 3, 4, 4, 5], "each link opened its tab: \(text)")
-        XCTAssertTrue(app.staticTexts["Page A"].waitFor(timeout: 10), "the link's page is on screen")
+        let page = app.webViews.staticTexts["Page A"].waitFor(timeout: 10)
+        attachMainScreen("link-from-chat-end")
+        XCTAssertTrue(page, "the link's page is on screen")
+        app.terminate()
+    }
+
+    /// A link's menu while Messages is open (the post viewer's page over a chat): Open in New Tab
+    /// brings the page to the front, so Messages over it closes; Open in Background keeps
+    /// Messages, and the tab waits behind. Beside the page (the pane) Messages stays for both.
+    func testALinksMenuGivesThePageBackOnlyInFront() throws {
+        let script = "1@0n900;1@0b900;1@0n90"
+        let app = launch(["-PlainMessagesTaps", script, "-PlainMessagesTapsLink", "http://" + server.address("/a")])
+        let text = finish(app, runs: script)
+        check(text)
+        let lines = text.split(separator: "\n").filter { $0 != "done" }
+        func value(_ line: Substring, _ key: String) -> String? {
+            line.split(separator: " ").first { $0.hasPrefix(key + "=") }.map { String($0.dropFirst(key.count + 1)) }
+        }
+        XCTAssertEqual(lines.compactMap { value($0, "tabs") }, ["2", "3", "4"], "each item opened its tab: \(text)")
+        let wide = lines.first.flatMap { value($0, "form") } == "pane"
+        // In the background Messages stays, wherever it shows.
+        XCTAssertEqual(lines.dropFirst().first.flatMap { value($0, "owner") }, "1", "Open in Background keeps Messages: \(text)")
+        XCTAssertEqual(lines.first.flatMap { value($0, "owner") }, wide ? "1" : "0", "Open in New Tab: \(text)")
         app.terminate()
     }
 
@@ -161,9 +193,13 @@ final class MessagesButtonTapsTests: XCTestCase {
         let opener = app.buttons["bar.messages"].firstMatch
         XCTAssertTrue(opener.waitFor(timeout: 20), "the bar has Messages")
         opener.tap()
+        let list = app.descendants(matching: .any)["messages.list"].firstMatch
+        XCTAssertTrue(list.waitFor(timeout: 10), "Messages' list")
+        // Messages takes no touch while it arrives: the row is tapped once it rests.
+        pause(1.5)
+        let pinned = app.descendants(matching: .any).matching(identifier: "messages.pinned").firstMatch
         let row = app.descendants(matching: .any).matching(identifier: "messages.row").firstMatch
-        XCTAssertTrue(row.waitFor(timeout: 10), "Messages' list")
-        row.tap()
+        if pinned.exists, pinned.isHittable { pinned.tap() } else { row.tap() }
         let chat = app.descendants(matching: .any)["chat.conversation"].firstMatch
         XCTAssertTrue(chat.waitFor(timeout: 10), "Messages is open on a chat")
         pause(1.5)
@@ -173,7 +209,7 @@ final class MessagesButtonTapsTests: XCTestCase {
         XCUIDevice.shared.system.open(components.url!)
         let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
         if confirm.waitFor(timeout: 3) { confirm.tap() }
-        XCTAssertTrue(app.staticTexts["Page A"].waitFor(timeout: 15), "the link's page is on screen")
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 15), "the link's page is on screen")
         pause(1.5)
         let button = app.buttons["bar.messages"].firstMatch
         XCTAssertTrue(button.waitFor(timeout: 5), "the bar is back")
@@ -211,6 +247,23 @@ final class MessagesButtonTapsTests: XCTestCase {
             for frame in 0..<28 {
                 attachMainScreen(String(format: "taps-run%d-%02d", run, frame))
             }
+        }
+        app.terminate()
+    }
+
+    /// The frame strip of a chat's link over the full-screen Messages: Messages goes down as the
+    /// page comes in, one move (beside the page, the pane stays and the page loads beside it).
+    /// The motion slowed to 15%; Messages is at rest before the link. On request only.
+    func testCaptureChatLinkStrip() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let script = "1@0l5000"
+        let app = launch(["-PlainMessagesTaps", script, "-PlainMessagesTapsLink", "http://" + server.address("/a"), "-PlainAnimationSpeed", "0.15"])
+        let report = app.descendants(matching: .any)["debug.messagesTaps"].firstMatch
+        XCTAssertTrue(report.waitFor(timeout: 30), "the script's report")
+        guard waitUntil(timeout: 40, { report.label == "run 1" }) else { return XCTFail("the run started") }
+        pause(4.7)
+        for frame in 0..<28 {
+            attachMainScreen(String(format: "link-%02d", frame))
         }
         app.terminate()
     }

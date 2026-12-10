@@ -219,9 +219,11 @@ public final class NoticesCenter {
         // (a push, a ban, Try Again) may know of a change that read was asked too early to see:
         // once it ends, it reads again, one read shared by every forced caller that waited on it.
         let asked = readingID
+        let generation = self.generation
         if let reading {
             await reading.value
-            guard force else { return }
+            // Signed out, another account, or a server without Notices meanwhile: nothing more.
+            guard force, generation == self.generation else { return }
             if readingID != asked {
                 // A read that began after this call: its answer is new enough.
                 if let newer = self.reading { await newer.value }

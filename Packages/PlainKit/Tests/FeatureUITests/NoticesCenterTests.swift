@@ -1130,9 +1130,14 @@ import Testing
 
     // MARK: Review round 44 (Codex, adversarial)
 
-    /// A forced read (a push, a ban) that comes while another read runs reads again once that
-    /// one ends: the read under way was asked before the change it knows of.
-    @Test func aForcedRefreshDuringAReadReadsAgain() async throws {
+    /// Forced reads (a push, a ban) that come while another read runs read again once that one
+    /// ends, all of them sharing one follow-up: the read under way was asked before the change
+    /// they know of. A read that is not forced takes the answer under way.
+    ///
+    /// Each waiter marks itself started, then calls `refresh`, which runs on the main actor up to
+    /// its wait on the read under way; the first read's answer is held until every waiter has
+    /// marked itself, so each is known to be waiting on it.
+    @Test func forcedRefreshesDuringAReadShareOneMoreRead() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(Self.removed(), toast: false)
         let box = CenterBox()
@@ -1140,30 +1145,46 @@ import Testing
             guard path.hasSuffix("/notices") else { return }
             box.ones += 1
             guard box.ones == 1, let center = box.center else { return }
-            // The ban's push comes while the first read is with the server.
-            box.joined = Task { await center.refresh(force: true) }
-            for _ in 0..<10 { await Task.yield() }
+            box.waiters = (0..<3).map { index in
+                Task { @MainActor in
+                    box.started += 1
+                    // Two forced (a push, a ban), one not (a return to Plain).
+                    await center.refresh(force: index < 2)
+                }
+            }
+            while box.started < 3 { await Task.yield() }
         }
         let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now })
         box.center = center
         await center.refresh(force: true)
-        await box.joined?.value
-        #expect(box.ones == 2, "the forced read waited for the first and read again")
-        // A read that is not forced takes the answer under way.
-        box.ones = 0
-        box.joined = nil
-        let quiet = Hooked(server: server) { path in
+        for waiter in box.waiters { await waiter.value }
+        #expect(box.started == 3)
+        #expect(box.ones == 2, "one more read, shared by both forced waiters")
+    }
+
+    /// The account changes while a forced read waits on one under way: it reads nothing more,
+    /// so nothing of the old account's moment reaches the next.
+    @Test func aForcedRefreshWaitingAcrossAResetReadsNothingMore() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), toast: false)
+        let box = CenterBox()
+        let hooked = Hooked(server: server) { path in
             guard path.hasSuffix("/notices") else { return }
             box.ones += 1
             guard box.ones == 1, let center = box.center else { return }
-            box.joined = Task { await center.refresh() }
-            for _ in 0..<10 { await Task.yield() }
+            box.waiters = [Task { @MainActor in
+                box.started += 1
+                await center.refresh(force: true)
+            }]
+            while box.started < 1 { await Task.yield() }
+            center.reset()
         }
-        let second = NoticesCenter(client: NoticesClient(transport: quiet, now: { Self.now }), now: { Self.now })
-        box.center = second
-        await second.refresh(force: true)
-        await box.joined?.value
+        let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now })
+        box.center = center
+        await center.refresh(force: true)
+        for waiter in box.waiters { await waiter.value }
         #expect(box.ones == 1)
+        #expect(center.notices.isEmpty)
     }
 
     /// A screen that went away acknowledges nothing: its task is cancelled before the batch
@@ -1228,7 +1249,8 @@ private final class CenterBox {
     var ones = 0
     var later: NoticesCenter.Toast?
     var opening: Task<NoticesCenter.NotificationOpen?, Never>?
-    var joined: Task<Void, Never>?
+    var waiters: [Task<Void, Never>] = []
+    var started = 0
 }
 
 /// The fixture server, with a hook on the main actor before each request (by path).

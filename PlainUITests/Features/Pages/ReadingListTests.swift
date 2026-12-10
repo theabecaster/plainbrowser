@@ -116,10 +116,13 @@ final class ReadingListTests: XCTestCase {
         XCTAssertTrue(row.waitFor(timeout: 3))
         row.tap()
         let reader = app.webViews["readerView"]
-        XCTAssertTrue(reader.waitFor(timeout: 10), "the saved copy opens in the reader")
-        // The toast stays 4 s: check it first.
+        // The toast comes once the copy is on screen and stays 4 s. Wait for it, not for the
+        // reader first: on a loaded runner one look at the reader took that long, and the toast
+        // had gone when the test looked for it (hosted run 474). The reader is checked right after.
         let toast = app.staticTexts["Showing your saved copy."]
-        XCTAssertTrue(toast.waitFor(timeout: 4), "a toast says why the page reads as the reader")
+        let toastShown = toast.waitFor(timeout: webKitWait)
+        XCTAssertTrue(reader.waitFor(timeout: webKitWait), "the saved copy opens in the reader")
+        XCTAssertTrue(toastShown, "a toast says why the page reads as the reader")
         attachMainScreen("r5-offline-copy")
         XCTAssertTrue(reader.staticTexts["The Quiet Page"].waitFor(timeout: 5))
         // The menu acts on the saved page, not on Page B still under the error.

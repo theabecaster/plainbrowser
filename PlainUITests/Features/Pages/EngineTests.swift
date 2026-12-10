@@ -186,8 +186,9 @@ final class EngineTests: XCTestCase {
         if show == nil { show = menuItem(app, "Show Reader") }
         try XCTUnwrap(show, "an article offers Show Reader").tap()
 
+        // The reader is a web view of its own: its first page waits on WebKit's processes.
         let reader = app.webViews["readerView"]
-        XCTAssertTrue(reader.waitFor(timeout: 5), "the reader view did not open")
+        XCTAssertTrue(reader.waitFor(timeout: webKitWait), "the reader view did not open")
         XCTAssertTrue(reader.staticTexts["The Quiet Page"].waitFor(timeout: 5))
         XCTAssertTrue(app.buttons["back"].isEnabled, "Back closes the reader")
 
@@ -198,7 +199,7 @@ final class EngineTests: XCTestCase {
 
         // A link in the reader closes it and opens in the tab.
         pageMenu(app, pick: "Show Reader")
-        XCTAssertTrue(reader.waitFor(timeout: 5))
+        XCTAssertTrue(reader.waitFor(timeout: webKitWait))
         let link = reader.links["read page B"]
         XCTAssertTrue(link.waitFor(timeout: 5))
         link.tap()

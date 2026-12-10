@@ -152,8 +152,12 @@ public final class SessionCookieKeeper {
         guard isProtectedDataAvailable(), forgetting == 0 else { return }
         // No answer: the network process is frozen. Nothing is put back, and the next return
         // checks again.
+        // All the store's cookies, never `cookies(for:)`: WebKit's message for that keeps only a
+        // reference to the URL, and when the first cookie call of a launch waits for the app's
+        // app-bound domains, it is sent after the URL is gone. That crashed Plain at launch on
+        // the hosted runners (2026-12-10, `HTTPCookieStore::fetchCookies<GetCookies>`).
         guard let hasMarker = await webKit({ [cookies] in
-            await cookies.cookies(for: Self.markerURL).contains { $0.name == Self.markerName }
+            await cookies.allCookies().contains { $0.name == Self.markerName && $0.domain == Self.markerDomain }
         }) else { return }
         lastCheckFoundLoss = !hasMarker
         guard !hasMarker else {

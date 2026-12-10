@@ -11,6 +11,12 @@ import XCTest
 /// element is already there (measured 2026-12-06: 31% of TabsTests' time).
 let waitPollInterval: TimeInterval = 0.1
 
+/// The deadline for a wait on WebKit's own processes, such as a new web view's first page (the
+/// reader's). A guard against a hang, never a measurement: the wait returns as soon as the page
+/// is there. A new web content process took 7 to 8 s on the hosted runners (2026-12-10), so a
+/// 5 s guess failed there. The same value as WebEngineTests' `webKitWait` (docs/testing.md).
+let webKitWait: TimeInterval = 60
+
 /// Waits until `condition` is true, looking at once and then every `waitPollInterval`, for at most
 /// `timeout` seconds. Returns whether it became true (it is checked one last time at the deadline).
 ///

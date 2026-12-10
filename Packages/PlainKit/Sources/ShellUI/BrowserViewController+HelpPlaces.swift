@@ -467,7 +467,7 @@ extension BrowserViewController: HelpPlaceOpening {
         guard availability == .available else {
             Haptic.nothingThere.play(in: view)
             // What made it so, for a test that fails here: no page, still loading, or no Share.
-            let page = "share \(currentRules().shareAndCopy), tab \(currentTab != nil), address \(pageAddress != nil), loading \(currentTab?.isLoading == true)"
+            let page = "share \(currentRules().shareAndCopy), tab \(currentTab != nil), address \(pageAddress != nil), loading \(currentTab?.isLoading == true), editing \(isEditingAddress), up \(presentedViewController.map { String(describing: type(of: $0)) } ?? "none")"
             return finishPlace(.unavailable, generation: generation, detail: "at the page: \(availability) (\(page))")
         }
         switch place.area {
@@ -803,10 +803,9 @@ extension BrowserViewController: HelpPlaceOpening {
         let arguments = ProcessInfo.processInfo.arguments
         Task { [weak self] in
             guard let place = HelpPlace(id: id) else { self?.noteOutcomeForTests("unknown id"); return }
-            // The page asked for, loaded (at most 60 s: on a test Mac running other lanes' jobs a
-            // first load passed 30).
+            // The page asked for, loaded (at most 30 s: a loaded test Mac's first load can take 20).
             if arguments.contains("-PlainOpen") {
-                await self?.waitForTests(seconds: 60) { $0.currentTab?.isLoading == false && $0.pageAddress != nil }
+                await self?.waitForTests(seconds: 30) { $0.currentTab?.isLoading == false && $0.pageAddress != nil }
             }
             // `-PlainSeedSitePermissions`: the seeded answers reach the page's site from the
             // database after launch; Site Settings lists the permission only once they have.

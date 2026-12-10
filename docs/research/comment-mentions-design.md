@@ -7,19 +7,21 @@ it that when tapped it opens the site comments for that page and opens a new tab
 **Bottom line.** In the Site Comments field, `@` offers your friends in the same strip group
 mentions use; a pick puts their **username** in as one unit (`@robin`). The comment is posted as
 it is today: its public text says `@robin`, plain, for every reader, and the server stores no
-mention. Once the server accepts the comment, your phone sends Robin a Site Comments card in your
-end-to-end encrypted chat with her, carrying the comment and the page you were on. Her
-notification reads "Mentioned you on nytimes.com" with the comment's words; a tap opens a new tab
-on that page with Site Comments open at the comment, her username washed in the accent. The
-server learns nothing it could not already read in the public comment plus who is friends with
-whom, which it already knows. No migration, no new route, no new push kind, no new service.
+mention. Once the server has the comment, your phone sends Robin a Site Comments card in your
+end-to-end encrypted chat with her, carrying the comment and the page's public address (the one
+the site itself names as the page's address; else the site's home). Her notification reads
+"Mentioned you on nytimes.com" with the comment's words; a tap opens a new tab on that page with
+Site Comments open at the comment, her username washed in the accent. The server stores no new
+data and can read no new fact; it can only infer, from the public `@robin` and the timing of a DM
+it already knew existed, that this comment mentioned that friend. No server migration, no new
+route, no new push kind, no new service.
 
 ## 0. What exists (origin/dev, 2026-12-09)
 
 - **Site Comments** (`docs/research/site-comments.md`): one public thread per host key
   (`CommentHost`), reads without an account, posts with the Messages account, comments show
   `@handle`. No mentions, no notifications of any kind. The composer is a SwiftUI `TextField`
-  (`SiteCommentsComposer`).
+  (`SiteCommentsComposer`); a post's work belongs to the sheet's model and ends with the sheet.
 - **A comment card** (site-comments §9): an ordinary protocol `card` body, `url`
   `https://plainbrowser.com/c#<host>/<id>`, `title` the host, `author` the handle, `caption` the
   text. The recipient's recognizer draws it as a Site Comments card; a tap runs
@@ -32,59 +34,83 @@ whom, which it already knows. No migration, no new route, no new push kind, no n
   the caret never rests inside), semibold accent; the wash for "you"
   (`FixedChoices.messagesMentionWash*`); signposts `messages.mention.*`.
 - **Friends** (`MessagesEngine+Read`): the peers of this account's **active DMs** (not a pending
-  request either way, not a group-only acquaintance), minus blocked. Every friend therefore has a
-  DM, so an end-to-end encrypted channel to every mentionable person already exists.
+  request either way, not a group-only acquaintance), minus the accounts this account blocked.
+  Every friend therefore has a DM, so an end-to-end encrypted channel to every mentionable person
+  already exists. A phone cannot know who blocked it; the server stops content both ways.
 - **DM pushes** (`server/internal/devices/push.go` `pushKind`): a muted DM pushes nothing, `ping`
   included; in a DM no mention keeps `ping` on the recipient (protocol §8).
 - **Handles are public:** every comment shows its author's `@handle`; Add Friends finds anyone by
   username. A profile **name** is never sent to the server in the clear (protocol §9 `profile`).
+- **Read marking** is positional: `markRead` advances the chat to its last `seq` and clears its
+  whole unread count (`MessagesEngine+Actions`).
 
 ## 1. Who can be mentioned, and what the public sees
 
 **Who: your friends only** (owner's words). The strip offers the peers of your active DMs: never
-you, never someone you blocked or who blocked you (the server already stops content both ways; the
-app knows its own blocks), never a pending request in either direction, never a group-only
-member. No friends (or signed out): `@` opens nothing and the field behaves as today.
+you, never someone you blocked, never a pending request in either direction, never a group-only
+member. Someone who blocked you may be offered (the phone cannot know); the server drops the card
+(section 4). No friends, or signed out: `@` opens nothing and the field behaves as today.
 
-**What the public sees: the username as plain text.** Three options were weighed; for each, what
-other readers and the server learn:
+**What the public sees: the username as plain text.** Three options; for each, what other readers
+and the server learn:
 
 | Option | Readers see | Readers learn | Server learns |
 |---|---|---|---|
-| **A. `@robin`, plain text for everyone; a live mention only on Robin's phone (recommended)** | `@robin` in the comment's words, unstyled, no tap | That the author wrote `@robin`. Anyone can type `@robin` today, so it proves no friendship, and nothing marks which `@` names were mentions | The public text (as today). Plus an ordinary DM message from the author to Robin around the time of the post (section 2): it already knows the two share a DM |
+| **A. `@robin`, plain text for everyone; a live mention only on Robin's phone (recommended)** | `@robin` in the comment's words, unstyled, no tap | That the author addressed `@robin`: a plausible association, as any `@name` in a public post. Not proof of friendship (anyone can type `@robin` today, and nothing marks which were mentions) | The public text, as today; plus an ordinary DM envelope from the author to Robin moments later (section 2), from which it can infer the mention |
 | B. The friend's **name** everyone can read ("Robin García") | The name | The friend's chosen name, which today only their friends see | A name it has never seen in the clear (profile names travel only end-to-end encrypted): **a new leak.** Rejected |
-| C. Nothing visible: the mention rides only in the private card | The author's words only | Nothing | Only the DM message's timing |
+| C. Nothing visible: the mention rides only in the private card | The author's words only | Nothing | Only the DM envelope's timing |
 
 Why A: tagging is the owner's ask, and C is today's Send in Messages under another name. A
-publishes only what is public already (a username), in words the author sees before Post, and
-keeps everything that would prove a relation (the account link, the friendship) off the server
-and away from readers. A **live** mention for every reader (styled, tappable) is refused: only
+publishes only what is public already (a username), in words the author sees before Post. It
+keeps what would prove a relation (the account link, the friendship) out of the public text and
+off the server's records. A **live** mention for every reader (styled, tappable) is refused: only
 friends can be mentioned, so a live mark would publish the friendship; and a tap on a stranger's
 `@robin` would need a lookup by handle that tells the server who reads what.
 
-On Robin's phone, and only when she arrives from the card or its notification, the `@robin` in
-that comment is drawn as group mentions draw a mention of you: semibold accent with the wash. The
-author's phone draws its own comment as plain text, as every reader does (see "not built yet").
+On Robin's phone, and only when she arrives from her card or its notification, her own `@handle`
+in that comment is drawn as group mentions draw a mention of you: semibold accent with the wash.
+Everyone else, the author included, sees that comment as plain text (see "not built yet").
 
-**The words a pick inserts:** `@` + the friend's username, then a space. The strip still shows
-each friend's name (with the username under it) to find them: that list is on the author's phone
-only. The field shows the token as `@robin`, exactly the words that will be published.
+**The words a pick inserts:** `@` + the friend's username, then a space. The strip shows each
+friend's name with the username under it, to find them; that list is on the author's phone only.
+
+### 1.1 One rule for who gets a card
+
+The **recipients** of a comment are computed by one pure function from the final text the server
+stored, never from the field's attributes:
+
+1. Find every `@handle` the text spells by protocol §8's `@handle` rule (preceded by the start or a
+   character outside `[a-z0-9._]`, followed by the end or a character outside `[a-z0-9_]`, ASCII
+   case-insensitive; a trailing `.` ends it; never inside an `https://` address).
+2. Keep those that are the **current** handle of an eligible friend (section 1: active DM, not
+   blocked by you, not yourself) at the moment of sending.
+3. Distinct people, in order of first appearance; drop anyone already at the 24-hour limit
+   (section 4); keep the first 5.
+
+Picked tokens and typed `@handle`s are therefore the same thing: a token only helps write the
+handle right. **The field shows exactly that set:** after every change (outside marked text) the
+field restyles from the same function run on its current text (step 1 to 3, with today's
+friends and counts): an `@handle` drawn as a mention gets a card; one drawn as plain text does
+not (a sixth friend, a friend at the limit, a non-friend, an edited token that no longer spells a
+friend's handle, a token edited into another friend's handle, which is styled and gets a card). A
+rename between the pick and the send: the old handle no longer matches, so no card, and the field
+showed it plain once the friends list changed. Tokens keep only their editing behavior (one unit,
+Backspace removes it whole, the caret never rests inside).
 
 ## 2. How the friend is notified
 
-Two options:
-
 | Option | How | Server learns | Cost |
 |---|---|---|---|
-| **N1. A card in your end-to-end encrypted DM (recommended)** | After the server accepts the comment (`201`), the author's phone sends each mentioned friend one Site Comments card in their DM, `notify` `normal` | An ordinary DM message from A to B, its size bucket and time. It can guess, from the public `@robin` and the timing, that A mentioned B; it already knows A and B are friends and can read the public text, so it learns no fact it could not already infer. Nothing is stored beyond the ordinary queued envelope, deleted on delivery. It never learns the page | None: existing outbox, bundle, queue, push, NSE and card. No migration |
-| N2. A server mention record and push | The post names mentioned accounts; the server stores `(comment, account)`, pushes a new kind | A durable, explicit record that A mentioned B on host H, readable by the server (and by anyone with the database); a push payload kind that says "comment mention" | Migration 0045 (provisional; the lead renumbers at merge), a route change, a push kind, mute rules duplicated, cleanup on delete, ban, expiry and Delete Account. Rejected |
+| **N1. A card in your end-to-end encrypted DM (recommended)** | Once the comment exists on the server, the author's phone sends each recipient one Site Comments card in their DM, `notify` `normal` | An ordinary DM envelope from A to B: size bucket, time, and copies to A's own devices. No new stored data and no new readable fact. By inference (the public `@robin`, the timing, and the A-B DM it already knows) it can guess which comment mentioned whom; this is new correlation, said plainly in section 7. It never reads the page or the card | None on the server: existing outbox, bundle, queue, push, NSE and card. On the phone: one local table (section 2.2) |
+| N2. A server mention record and push | The post names mentioned accounts; the server stores `(comment, account)`, pushes a new kind | A durable, explicit record that A mentioned B on host H, readable by the server and by anyone with the database; a push kind that says "comment mention" | Migration 0045 (provisional; the lead renumbers at merge), a route change, a push kind, mute rules duplicated, cleanup on delete, ban, expiry and Delete Account. Rejected |
 
-**Why N1:** the server learns least; it costs nothing new; it converges across devices for free
-(section 6); and old builds already understand the card (they show a Site Comments card and its
-tap opens the thread).
+**Why N1:** the server learns least; it costs nothing new on the server; and old builds already
+understand the card (a Site Comments card whose tap opens the thread).
 
-**The body.** The existing comment card, plus one optional member the old builds ignore (protocol
-§9: unknown members are ignored):
+### 2.1 The body
+
+The existing comment card, plus one optional member old builds ignore (protocol §9: unknown
+members are ignored):
 
 ```json
 {"t": "card",
@@ -94,85 +120,140 @@ tap opens the thread).
 ```
 
 - `mention` (object, optional): its presence says "this card tells you that you were mentioned".
-  `page` (optional): the page the author was on, an `http` or `https` address of at most 2,048
-  bytes, without user name or password and without a fragment, cleaned as Send in Plain cleans a
-  shared link (`LinkTracking.cleaned(_, for: .sharing)`), and **only when its `CommentHost.key`
-  equals the card's host**; else it is left out. With Reader open, the article's address.
-- **Recipient rules [app, NSE]:** the card is a mention card when its `url` passes
-  `SiteCommentLink.target` (a valid host key and comment id) and `mention` is an object. A `page`
-  that is not a string, not `http`/`https`, over 2,048 bytes, carries credentials, or whose key is
-  not the card's host is ignored (the tap opens `https://<host>/`, as today). A malformed
-  `mention` member never makes the body `malformed` (an ordinary comment card shows). The host
-  shown anywhere comes from the validated fragment, never from `title`.
-- **No forgery concern beyond a DM's.** The card comes from a friend in your DM: its caption is
-  their words, as any message is. The tap never trusts the caption: the sheet loads the real
-  comment from the server by id. A friend can send a "Mentioned you" row for a comment that does
-  not name you; they could write you anything in that chat already. Recipients do not check the
-  caption for their handle, so a handle renamed in between never turns a real mention into a
-  plain card.
+- `page` (optional string): **the page's public address**, never the address bar's. It is sent
+  only when the page declares one: its `<link rel="canonical">` (read from the page by one script
+  call when Post is tapped, off the main thread's work), resolved against the page, `http` or
+  `https`, no user name or password, no fragment, cleaned as a shared link
+  (`LinkTracking.cleaned(_, for: .sharing)`), at most 2,048 bytes, not signed (none of
+  `FixedChoices.linkSignatureParameters`), and **its `CommentHost.key` equal to the comment's
+  host**. Otherwise `page` is left out and the friend opens `https://<host>/`. With Reader open,
+  the article's canonical address. Why canonical: it is the address the site itself publishes for
+  sharing; a password-reset link, a signed download or a private document's address is not one a
+  site names as canonical, and the address bar's query and path can hold such secrets that no
+  cleaning can find. (Owner decision D3.)
+- **Recipient rules [app, NSE].** A card is a **mention card** only when all hold: (a) its `url`
+  passes `SiteCommentLink.target` (a valid host key and comment id); (b) `mention` is an object;
+  (c) the conversation is a **DM**, accepted, not a request either way, and the sender is not
+  blocked: the app from its conversation row, the NSE from its snapshot (kind, state, contact).
+  Anything else, a group included, is an ordinary comment card: a group-only acquaintance can
+  never make a "Mentioned you" row. `page` is used only when it is a string meeting every rule
+  above (re-checked on the recipient, with its own `CommentHost`); otherwise it is ignored and the
+  card stays a mention card on the host root. A wrong type inside `mention` never makes the body
+  `malformed`, as long as the body is otherwise valid under §9's JSON rules (a duplicate member, a
+  fraction or an exponent anywhere is `malformed` on every build, as for every body).
+- **What the sender can fake:** a friend in your DM can send a mention card for a comment that
+  does not name you, or with a caption that differs from the comment; they could write you
+  anything in that chat already. The tap never trusts the caption: the sheet loads the real
+  comment from the server by id, and the wash goes only on your handle where the real text spells
+  it. Recipients do not check the caption for their handle, so a rename in transit never turns a
+  real mention into a plain card.
 - **`notify` `normal`**, never `ping`: in a DM `ping` changes nothing on the phone (protocol §8)
   and would tell the server "this is a mention or a reply".
-- **One card per friend per comment**, whatever the number of times the comment names them.
-- **When:** only after the server's `201` for the comment, from the comment the server returned
-  (its id and stored text). A refused or failed post sends nothing. A retried post that answers the
-  stored comment sends the cards only if this process has not sent them for that id (an in-memory
-  set per sheet).
-- **Who sees it in the chat:** both sides. The author sees their own card in the DM, so a mention
-  is never a message they did not know they sent; it can be unsent there within 2 minutes like any
-  message. No line, label or new card look: the card is today's Site Comments card.
+- **One card per recipient per comment.**
+- **Both sides see it.** The author sees their own card in the DM (so a mention is never a message
+  they did not know they sent) and can unsend it there within 2 minutes like any message. No new
+  line, label or card look: the card is today's Site Comments card.
 
-**What the server learns, exactly, under A + N1:** the comment's public text with `@robin` (as any
-comment); an encrypted envelope in A and B's DM, `class` message, `notify` normal, one size bucket,
-the time; the same envelope to A's own devices. It never learns the page, the friend's name, that
-the message is a card, or that it is a mention, except by inference from timing and public text
-about two accounts it already knows share a DM.
+### 2.2 Delivery that survives the sheet, a crash and a lost answer
+
+The sheet's model owns only the composing. The **Messages engine** owns delivery, through one
+local table in the Messages database (an app storage migration; nothing on the server):
+
+```
+comment_mention (comment_id, host, page, created_at,
+                 recipient_account, conversation_id, client_id, state)   -- one row per recipient
+  state: waiting → queued | dropped
+```
+
+1. **Before the post is sent**, the model hands the engine the comment id (the post's retry key,
+   chosen on the phone), the host, the page and the provisional recipients (section 1.1 on the
+   draft). The engine writes one row each, with a fresh UUIDv7 `client_id` per row, in one
+   transaction, `waiting`. The draft's words are never written down (privacy text: drafts live in
+   memory only).
+2. **On the server's answer** (`201`, or a retry's `201` with the stored comment), the engine
+   recomputes the recipients from the **stored** text (section 1.1), drops rows for people no
+   longer in the set, and turns each remaining row into one outbox card with **its row's
+   `client_id`** (`queued`), in one transaction. The outbox sends as it sends every message,
+   independent of any sheet. An outbox row already holding that `client_id` is never added twice,
+   and the recipient's replay record drops a repeat of the same `client_id`, so no path sends two
+   cards for one row.
+3. **A refusal** (any `4xx` the post's failure lines name) drops the comment's rows.
+4. **An unknown outcome** (the app was killed, the answer was lost, offline, the sheet closed
+   before the answer): the rows stay `waiting`. When the engine next runs with a network, it asks
+   `one(comment_id, host)` (no account, as any read): found and written by this account (the
+   answer's author id) → step 2 with the returned text; `not_found` once the row is over 10 minutes
+   old → dropped (the post never landed; a post retried later is a new draft with a new id); a
+   failed read → try again on the next run. Rows over 24 hours old are dropped whatever the
+   answer. Delete Account, Sign Out and Clear History and Data remove the table's rows.
+
+### 2.3 The 24-hour limit is a local throttle
+
+The count of mention cards to one friend in the last 24 hours is this device's own rows
+(`waiting` and `queued`) plus the mention cards from this account it holds in that DM (self copies
+from the account's other devices). Unsent, failed and retried cards count. It is approximate by
+design: two of the author's devices can each send the fifth at once, and a new install counts only
+what it has. It bounds an honest client's slips, not an attacker (section 4).
 
 ## 3. The notification and the tap
 
-**The row (NSE, `NotificationPlan`):** title the sender's shown name (as every DM row); body
+**The row (NSE, `NotificationPlan`).** Title the sender's shown name (as every DM row). Body
 `Mentioned you on nytimes.com: “<first line of the caption>”`, clipped as rows are
-(`maxBodyScalars`). A card without a caption: `Mentioned you on nytimes.com`. Marked
-`mentionsCurrentUser` on the communication intent (Focus and summaries treat it as a mention).
-The extension adds to `userInfo` (local only, never sent): `plain.cm` = `<host>/<comment id>`,
-`plain.pg` = the validated page, beside the existing conversation id and message id.
+(`maxBodyScalars`); a card without a caption: `Mentioned you on nytimes.com`. Marked
+`mentionsCurrentUser` on the communication intent. Its own category, `msg.cm`, **with no inline
+Reply**: under "Mentioned you on …" a Reply field reads as a public reply, and it would go to the
+DM. The extension adds to `userInfo` (local only, never sent): the conversation id and the message
+id (as rows have), the account id the row was made for, `plain.cm` = `<host>/<comment id>` and,
+when valid, `plain.pg` = the page.
 
 | Case | Row |
 |---|---|
 | Chat with the author muted | Nothing: the server pushes nothing for a muted DM; the card waits in the chat (unread, no badge, as any muted message) |
 | Author blocked (either way) | Nothing: no envelope arrives |
 | Show Previews off, or the NSE cannot verify | "New message" (existing); a tap opens the chat |
-| Hide Media on that chat | "Link" (`HiddenLines.link`): no host, no words; a tap opens the chat, where the card is covered |
+| Hide Media on that chat | "Link" (`HiddenLines.link`), category `msg`: no host, no words; a tap opens the chat, where the card is covered |
 | The message is hidden | "Hidden message" (existing) |
-| Build before this one | The comment card as today: row "Sent a link", a tap opens the chat, the card's tap opens the thread at the comment on `https://<host>/` |
+| A group, a request, or no valid comment link | The ordinary card row (today: "Sent a link") |
+| Build before this one | The comment card as today: "Sent a link", a tap opens the chat, the card's tap opens the thread at the comment on `https://<host>/` |
 | Plain is in front | No row (existing); the card arrives in the chat |
 
-**A tap** (default action) on a mention row:
+**A tap on a mention row:**
 
-1. `MessagesNotifications` reads `plain.cm` and `plain.pg`; a row without them takes today's path
-   (open the chat).
-2. It waits as a chat tap does on a cold launch (`openFromNotification`: the front window ready,
-   the saved tabs loaded, up to `NotificationChoices.openWait`, 10 s), but needs no account:
-   reads carry none. If the window is still not ready when the wait ends, it opens when the window
-   arrives (never nothing).
-3. Whatever covers the window gives way first (a sheet, the gallery, the Messages surface), as a
+1. `MessagesNotifications` reads the row's `userInfo`. A row without a valid `plain.cm` takes
+   today's path (open the chat). `plain.pg` is optional: without it the tab opens the host root.
+2. **Revalidate before opening anything** (the row may be older than a later Hide, Unsend, Block,
+   Hide Media or sign-out). The route waits for the engine as a chat tap does (below), then looks up
+   the message by conversation and message id in the store: the same account is signed in; the
+   message exists, is not unsent, hidden or covered by Hide Media; the conversation is still an
+   accepted DM; the sender is not blocked. All true → step 3 with the **stored** card's host,
+   comment and page (not the row's copy). Message not stored yet (the push came first) → wait for
+   it within the same wait. Anything false, or signed out, or the wait runs out → today's chat
+   path (`openMessagesFromNotification`, which falls back to Messages or the Passport).
+3. **Pending route.** `AppServices` keeps the one pending route (a newer tap replaces it) until
+   the front window exists and its saved tabs are loaded, with no deadline for the window
+   (today's `openFromNotification` gives up after 10 s; this route does not drop a tap on a slow
+   launch). It survives a scene change by going to whichever window is front when it runs.
+4. Whatever covers the window gives way first (a sheet, the gallery, the Messages surface), as a
    link from another app does.
-4. **A new regular tab** loads the page (`plain.pg`, else `https://<host>/`), as arriving content
-   from outside: `tabForArrivingContent(private: false)` (the window's empty new tab takes it,
-   else a new tab), **no opener** (Back has nothing to return to; closing it shows the tab before
-   it). From the private side, the window changes to the regular side with `Motion.modeChange`
-   first: Site Comments has no private thread.
-5. Over it, the Site Comments sheet for the card's host opens at the comment: the existing
-   `openSiteComments` path with `openAt` (one `one` read, no account), the shared-comment
-   behavior: scrolled to it, its ground in the accent at 12 % for 1 s then faded, VoiceOver focus
-   on it; a reply opens under its parent with its sub-thread opened to it. New: the reader's own
-   `@handle` in that comment's text, where the protocol's `@handle` rule finds it, carries the
+5. **A regular tab** loads the page, as content arriving from outside Plain:
+   `tabForArrivingContent(private: false)`, which fills the window's own fallback tab (the empty
+   one Plain shows when no tab is open) and otherwise opens a new tab (it never fills an empty
+   tab the person opened). **No opener**: Back has nothing to return to; closing it shows the tab
+   before it. From the private side the window changes to the regular side first
+   (`Motion.modeChange`): Site Comments has no private thread.
+6. Over it, the Site Comments sheet for the card's host opens at the comment: the existing
+   `openSiteComments` path with `openAt` (one `one` read, no account) and the shared-comment
+   behavior (scrolled to it, its ground in the accent at 12 % for 1 s then faded, VoiceOver focus
+   on it; a reply under its parent with its sub-thread opened to it). New: the reader's own
+   `@handle` in that comment, where section 1.1's step 1 finds it in the server's text, carries the
    mention look and wash.
-6. **Read:** when that card is the chat's only unread message, the tap marks the chat read
-   (`markRead`, sending a read receipt as opening the chat would, only with Read Receipts on);
-   otherwise the chat stays unread, so nothing unseen is marked read.
+7. **Nothing is marked read.** The chat keeps its unread card until the person opens the chat.
+   Why: read marking is positional (`markRead` clears the whole chat), and a check of "only this
+   card is unread" races arrivals and a device missing history; marking one message read needs
+   an engine change (see "not built yet").
 
-The **card in the chat** (both builds' tap): today's tap, plus the page: with a valid `page` the
-child tab loads it instead of `https://<host>/`, with the current tab as its opener, as today.
+The **card in the chat**: today's tap, plus the page: with a valid stored `page` the child tab
+loads it instead of `https://<host>/`, the current tab as its opener (today's card behavior). On
+a build before this one the card tap opens the host root (it ignores `mention`).
 
 | What the tap meets | Result |
 |---|---|
@@ -181,46 +262,48 @@ child tab loads it instead of `https://<host>/`, with the current tab as its ope
 | Host `off`, opted out, global off | That off state alone (existing: the thread's state wins) |
 | Offline, or the read fails | "You're offline." / "Site Comments couldn't load." with Try Again; the tab loads as it can |
 | The page moved, redirects, 404s | The tab shows what the site serves; the sheet stays on the card's host (a sheet keeps the host it opened for) |
-| The page redirects to another host | Same: the sheet is the card's host's thread |
 | Wide layouts (Duo inner, iPad) | The tab opens in the focused pane; the sheet is the centered form sheet; the side pane is untouched |
-| Several windows (iPad) | The front window (`frontBrowser`), as a chat tap |
-| Cold start | Step 2's wait; the restored tabs come in first, then the new tab, so restore never replaces it |
+| Several windows (iPad) | The front window when the route runs (`frontBrowser`) |
+| Cold start | The pending route runs after the saved tabs load, so restore never replaces the tab |
 | Plain is not the default browser | No difference: the row and the tab are Plain's own. The card's address opened outside Plain reaches the static `plainbrowser.com/c` page, which shows no comment and never sees the page |
-| Signed out of Messages since the row came | The tab and sheet still open (reads need no account) |
+| Signed out, or another account, since the row came | Today's chat path (Messages, then the Passport) |
 | The NSE fell back to "New message" | The chat opens; the card's own tap opens the thread |
 
 ## 4. Abuse and safety
 
-- **Friends only.** A stranger cannot mention anyone: without an active DM there is no card, and
-  `@robin` typed by a stranger is plain text that notifies nobody. So mentions add nothing to the
-  stranger problem; the lever decided for comment-person stays the server's (a lower daily limit
-  for requests from people met nowhere else, or no push for them).
-- **Limits (sender, honest client):** at most 5 friends a comment; at most 5 mention cards to one
-  friend in any 24 hours, counted from the cards with `mention` this account sent in that DM
-  (every device of the account holds the same self copies, so all agree). Over either, the
-  `@robin` is published as plain text and no card goes; the strip leaves out a friend already at
-  the daily limit, and stops offering anyone once 5 are picked.
-- **A modified client** can skip those limits; it can then send at most what any DM sender can
-  (the server's 30 messages a minute per sender), to people who accepted it as a friend. Remedies,
-  all existing: mute the chat (no alert), Block (nothing arrives), Report in the chat (the card is
-  a signed message, reportable as any). No recipient-side counter: the NSE writes nothing and an
-  alert cannot be taken back once shown.
+- **Friends only.** A stranger cannot mention anyone: without an accepted DM a card is never a
+  mention card (section 2.1 (c)), and `@robin` typed by a stranger is plain text that notifies
+  nobody. Mentions add nothing to the stranger problem; the lever decided for comment-person stays
+  the server's (a lower daily limit for requests from people met nowhere else, or no push for
+  them).
+- **Limits (sender, honest client):** at most 5 recipients a comment; at most 5 mention cards to
+  one friend in 24 hours (section 2.3, approximate). Over either, the `@robin` publishes as plain
+  text, the field shows it plain, and no card goes.
+- **A modified client** can skip both and needs no real comment at all: it can send mention cards
+  as fast as the server lets any DM sender send (30 messages a minute per sender), only to people
+  who accepted it as a friend, only in their DM. That is no more than it can do with ordinary
+  messages today. Remedies, all existing: mute the chat (no alert), Block (nothing arrives),
+  Report in the chat (the card is a signed message, reportable as any). No recipient-side counter:
+  the NSE writes nothing and a shown alert cannot be taken back.
 - **Muted:** Site Comments threads have no mute. The alert rides the DM, so muting the chat with
   that friend silences their mentions (the server pushes nothing for a muted DM); the card still
   lands, unread, unbadged.
-- **Blocked or no longer a friend:** never offered; an earlier pick whose person became blocked or
-  stopped being a friend before Post goes as plain text, no card. A block after the card was sent:
-  the server already stops what is not yet delivered.
+- **Blocked:** someone you blocked is never a recipient. Someone who blocked you may be (your phone
+  cannot know): the server drops the envelope, as it drops any message to them, and tells your
+  phone nothing new. A block after a card was sent: the server already stops what is not yet
+  delivered.
+- **No longer a friend** (their request pending again, the DM gone): never a recipient; a row still
+  `waiting` for them is dropped at step 2.
 - **"Site Comments off" for the mentioned person:** Plain has no per-person switch for Site
-  Comments (by design: one surface, no settings). The cases that exist: the thread is off (host,
-  opted out, global): the tap shows that state; the person has no Messages device signed in: the
-  card waits in the queue as any message; notifications off: the card is in the chat.
-- **Moderation:** unchanged. The server never stores a mention, so a report of a comment that
-  mentions someone carries its text (with `@robin`) as every report does; the owner holds,
-  removes or bans as today. A held or removed comment stays out of the thread for everyone; the
-  card in the DM keeps its copy, as a shared comment's does, and its tap says "This comment is no
-  longer here." A friend who abuses mentions is reported from the chat (Messages reports,
-  protocol §12).
+  Comments (by design). The cases that exist: the thread is off (host, opted out, global): the tap
+  shows that state; the person has no signed-in device: the card waits in the queue as any message;
+  notifications off: the card is in the chat.
+- **Moderation:** unchanged. The server stores no mention, so a report of a comment that mentions
+  someone carries its text (with `@robin`) as every report does; the owner holds, removes or bans
+  as today. A held or removed comment leaves the thread for everyone; the card keeps its copy, as
+  a shared comment's does, and its tap says "This comment is no longer here." A friend who abuses
+  mentions is reported from the chat (Messages reports, protocol §12; the report carries the card,
+  page included, as it carries any message).
 - **Harassment by mention:** a public `@robin` points strangers at Robin's username, which anyone
   could already type. Robin's remedies: report the comment, block the author.
 
@@ -232,55 +315,56 @@ child tab loads it instead of `https://<host>/`, with the current tab as its ope
 |---|---|
 | Notification body | `Mentioned you on nytimes.com: “<first line>”`; without a caption `Mentioned you on nytimes.com` |
 
-Everything else is existing: the strip's rows (name, `@username`), the VoiceOver count ("3
-people"), "This comment is no longer here.", the off states, the card. No toast, no "Robin will be
-notified" line, no counter of mentions: the token itself says it (owner rule: no explanatory
-hints).
+Everything else exists: the strip's rows (name, `@username`), the VoiceOver count ("3 people"),
+"This comment is no longer here.", the off states, the card. No toast, no "Robin will be
+notified" line, no counter: the mention look itself says who will be told (owner rule: no
+explanatory hints).
 
 **States (the comment field):**
 
 | State | Shows |
 |---|---|
-| Signed in, `@` at a word start, friends match | The strip above the field |
+| Signed in, `@` at a word start, eligible friends match | The strip above the field |
 | No friends, signed out, banned, read-only, posting | No strip (the field's own state as today) |
-| 5 picked | `@` opens nothing more |
-| A friend at the daily limit | Left out of the strip |
-| A token edited inside | Plain text (the group rule) |
-| Post failed or refused | The draft comes back with its tokens (the same text storage); nothing sent |
-| Post accepted | The comment shows as today, plain; the cards go to the outbox; each shows in its DM |
+| 5 recipients in the text | `@` opens nothing more; a further `@handle` stays plain |
+| A friend at the daily limit | Left out of the strip; their typed `@handle` stays plain |
+| A token edited inside | Restyled by section 1.1: a mention only if it still spells an eligible friend's handle |
+| Post failed or refused | The draft comes back with its words; the field restyles; nothing sent |
+| Post accepted | The comment shows as today, plain; each card shows in its DM |
 
 **Motion** (`docs/ui-motion.md`, nothing new):
 
 - The strip opening and closing: as in a chat, height and opacity on `Motion.content`, rows
   reflowing on `Motion.quick`; Reduce Motion a crossfade (`Motion.animate(_:crossfading:)`). The
-  sheet's field grows with it; the list above keeps its bottom.
-- A pick: no animation of its own (the token takes its look at once).
-- The tap's arrival: the system's new-tab transition, then the system sheet, then the existing
-  shared-comment hold (accent 12 % for 1 s, `.easeInOut(Motion.crossfadeDuration)`); the wash is
-  drawn with the row, never animated. From the private side, `Motion.modeChange` first.
+  field grows with it; the list above keeps its bottom.
+- A pick, a restyle: no animation (the look applies at once, as in a chat).
+- The tap's arrival: the new tab as content from outside arrives today, then the system sheet,
+  then the existing shared-comment hold (accent 12 % for 1 s, `.easeInOut(Motion.crossfadeDuration)`);
+  the wash is drawn with the row, never animated. From the private side, `Motion.modeChange` first.
 - No haptic for a pick (the result is on screen); `success` on the post as today.
 
 **Signposts:** `comments.mention.suggest` (`@` keystroke to the strip's first frame),
-`comments.mention.pick`, `comments.mention.send` (the `201` to every card in the outbox; message:
-count), `comments.mention.open` (the tap to the comment on screen; message: `notification` or
-`card`, and `found`, `gone` or `off`). Perf budget: the strip's first frame under the existing
-`messages.mention.suggest` budget; nothing at launch, page load or sheet open (the friends list is
-already in memory; the daily counts are read off the main thread when the field first takes
-focus).
+`comments.mention.pick`, `comments.mention.send` (the post's answer to every card in the outbox;
+message: count), `comments.mention.open` (the tap to the comment on screen; message:
+`notification` or `card`, and `found`, `gone`, `off` or `chat` for a revalidation fallback). The
+strip's first frame within the existing `messages.mention.suggest` budget; nothing at launch, page
+load or sheet open (the friends list is in memory; daily counts are read off the main thread when
+the field first takes focus; the canonical address is read when Post is tapped).
 
 **Accessibility:** the strip as in a chat (each row a button "Robin García, @robin", the count
-announced, hardware ↑ ↓ Return Tab Escape). The token reads as its words. After a tap, VoiceOver
-focus lands on the comment (existing). Text follows Dynamic Type; the strip shows 2 or 3 rows at
-accessibility sizes and on the SE and the Duo's outer screen (40 % of the room, existing).
+announced, hardware ↑ ↓ Return Tab Escape; while it shows, Return picks instead of posting). The
+token reads as its words. After a tap, VoiceOver focus lands on the comment (existing). Text
+follows Dynamic Type; the strip shows 2 or 3 rows at accessibility sizes and on the SE and the
+Duo's outer screen (40 % of the room, existing).
 
 **The field becomes UIKit.** Tokens are attributes in a `UITextView`'s text storage, which a
-SwiftUI `TextField` cannot hold. The comments field becomes a `UIViewRepresentable` around the
-same mention machinery, extracted from `ChatComposerView+Mentions` into one shared controller
-(the strip, query, pick, unit Backspace, caret snap, reconcile, restyle, keys), used by both the
-chat and the comment field; the chat keeps inserting names, the comment field inserts `@handle`.
-Not a second mention UI: one controller, two hosts. The field keeps today's behavior: prompt,
-growth to 5 lines or a quarter of the sheet, Return rules (`KeyboardReturnTests`), disabled while
-posting, the counter, the large detent on focus.
+SwiftUI `TextField` cannot hold. The comments field becomes a `UIViewRepresentable` around the same
+mention machinery, extracted from `ChatComposerView+Mentions` into one shared controller (the
+strip, query, pick, unit Backspace, caret snap, reconcile, restyle, keys), used by the chat and the
+comment field. The chat keeps inserting names and its own styling rule; the comment field inserts
+`@handle` and styles by section 1.1. Not a second mention UI: one controller, two hosts. The field
+keeps today's behavior: prompt, growth to 5 lines or a quarter of the sheet, Return rules
+(`KeyboardReturnTests`), disabled while posting, the counter, the large detent on focus.
 
 ## 6. Limits, state machine, edge cases, build plan
 
@@ -288,36 +372,38 @@ posting, the counter, the large detent on focus.
 
 | Limit | Value | Enforced by | Why |
 |---|---|---|---|
-| Friends mentioned per comment | 5 | sender | A comment addressed to more is a broadcast; Send in Messages exists for that |
-| Mention cards to one friend in 24 h | 5 | sender, from its own sent cards | Bounds what one friend's mentions cost the other; above it the words still publish |
-| Who can be mentioned | Active-DM friends, not blocked | sender | Owner's words; the only people with an encrypted channel |
-| DM messages per sender | 30 a minute (existing) | server | Bounds a modified client |
-| Comment posts | Existing (5/30 an hour, 20/200 a day, 3/10 per host an hour) | server | Every mention needs an accepted comment |
+| Recipients per comment | 5 | sender | A comment addressed to more is a broadcast; Send in Messages exists for that |
+| Mention cards to one friend in 24 h | 5 | sender, approximate (2.3) | Bounds what one friend's mentions cost the other; above it the words still publish |
+| Who can be mentioned | Active-DM friends, not blocked by you | sender; recipient requires an accepted DM | Owner's words; the only people with an encrypted channel |
+| DM messages per sender | 30 a minute (existing) | server | The only bound on a modified client |
+| `waiting` rows | dropped after 24 h; `not_found` after 10 min | sender | A post that never landed sends nothing |
 | Strip rows, share, query length | 4 rows, 40 %, 32 characters (existing `messagesMention*`) | app | Same strip |
 | `page` length | 2,048 bytes | sender, recipient | The card `url`'s own limit |
 
 New `FixedChoices`: `commentMentionsPerComment = 5`, `commentMentionsPerFriendPerDay = 5`,
-`commentMentionWindow = 24 h`, each with its reason.
+`commentMentionWindow = 24 h`, `commentMentionUnknownAfter = 10 min`, each with its reason.
 
 ### State machine
 
 ```
-Author's phone
-  Draft ──@──▶ Strip ──pick──▶ Draft(tokens)
-  Draft(tokens) ──Post──▶ Posting
-  Posting ──refused/failed──▶ Draft(tokens)                 (nothing sent)
-  Posting ──201(comment)──▶ Resolve: tokens + typed @handles of friends
-                            − blocked − not friends − over limits − duplicates (max 5)
-          ──▶ for each friend: Card queued (outbox) ──▶ Sent ──▶ Delivered/Read  (existing)
-                                                  └──▶ Not sent (existing mark, Try Again in the DM)
+Author's phone (sheet)
+  Draft ──@──▶ Strip ──pick──▶ Draft(tokens; styling = recipients(text))
+  Draft ──Post──▶ engine writes comment_mention rows (waiting) ──▶ Posting
+Author's phone (engine, independent of the sheet)
+  waiting ──201 / retry 201──▶ recipients(stored text) ──▶ queued (outbox card, row's client_id)
+  waiting ──refused──▶ dropped
+  waiting ──unknown──▶ next run: one(id) ──found, mine──▶ queued
+                                         ├─not_found, >10 min──▶ dropped
+                                         └─failed──▶ waiting  (dropped at 24 h)
+  queued ──▶ Sent ──▶ Delivered / Read (existing) | Not sent (existing mark, Try Again in the DM)
 
 Friend's device
-  Envelope ──▶ [muted DM | blocked]                         no row; card in chat (muted) / nothing (blocked)
-           ──▶ NSE verifies ──▶ mention row (userInfo cm, pg)
-                            └─▶ generic / Hide Media "Link" / old build "Sent a link"
-  Tap(mention row) ──▶ wait for window ──▶ clear covers ──▶ regular new tab(page|host root)
-                   ──▶ sheet at comment ──▶ found (hold + wash) | gone (notice) | off (off state) | failed (retry)
-                   ──▶ only unread? markRead : leave unread
+  Envelope ──▶ muted DM: no row, card in chat · blocked: nothing
+           ──▶ NSE: DM accepted ∧ valid link ∧ mention ──▶ mention row (msg.cm, userInfo)
+                    otherwise ──▶ ordinary card row / generic / "Link" / "Hidden message"
+  Tap(mention row) ──▶ pending route ──▶ revalidate in store ──fail──▶ chat path
+                                                   └─ok──▶ clear covers ──▶ regular tab(page|host root)
+                   ──▶ sheet at comment ──▶ found (hold + wash) | gone (notice) | off | failed (retry)
   Tap(other row)   ──▶ chat (existing) ──card tap──▶ child tab(page|host root) + sheet at comment
 ```
 
@@ -327,99 +413,125 @@ Friend's device
 |---|---|---|---|
 | 1 | `@` after a letter (`ana@x.com`) | No strip | unit, `MentionSuggestions` |
 | 2 | Signed out / no friends | No strip | unit |
-| 3 | Strip lists active-DM friends; not self, blocked, pending, group-only | As listed | unit, friend filter |
+| 3 | Strip lists active-DM friends; not self, blocked by you, pending, group-only | As listed | unit, friend filter |
 | 4 | Pick inserts `@robin ` as one token; Backspace removes it whole | As group | unit, shared controller |
-| 5 | Edit inside a token | Plain text, no card | unit |
-| 6 | 6th pick | Inserted as plain text; strip stops | unit |
-| 7 | Friend at 5 cards in 24 h | Left out of strip; typed `@robin` posts plain, no card | unit + engine |
-| 8 | Same friend twice in one comment | One card | engine |
-| 9 | Typed `@robin` of a friend (no pick) | A card, as a pick | engine |
-| 10 | Post refused (word filter, links, limit, host off) | No card; tokens kept in draft | model |
-| 11 | Post offline, then Try Again succeeds | Cards once, after the `201` | model |
-| 12 | Retried post returns the stored comment | No second card | model |
-| 13 | Friend blocked between pick and Post | Plain text, no card | engine |
-| 14 | Card body | `url` comment link, `caption` = server's stored text, `mention.page` cleaned, same host key, no fragment, no credentials | unit, encoder |
-| 15 | Page on another host key, or over 2,048 bytes | `page` left out | unit |
-| 16 | Reader open | `page` = the article's address | unit |
-| 17 | Recipient: malformed `mention` or `page` | Ordinary comment card; body not `malformed` | MessagesCore fixture |
-| 18 | NSE row | "Mentioned you on <host>: “…”", `userInfo` cm, pg | NSE plan unit |
-| 19 | NSE under Show Previews off, Hide Media, hidden, unverifiable | "New message" / "Link" / "Hidden message" / generic | NSE plan unit |
-| 20 | Muted DM | Server pushes nothing | server `pushKind` (existing test) |
-| 21 | `notify` | `normal` for every mention card | engine |
-| 22 | Tap, warm | Regular new tab on the page, sheet at the comment, highlight, wash on own handle | UI test (fixtures) |
-| 23 | Tap, cold launch | Same after restore; restore does not replace the tab | UI test |
-| 24 | Tap from the private side | Mode change, regular tab | UI test |
-| 25 | Tap with a sheet, the gallery or the Messages surface up | They give way, then the tab | UI test |
-| 26 | Comment gone (deleted, expired, held, removed, banned author) | Notice above the thread | existing `shared-gone` + new route |
-| 27 | Host off / opted out / global off | That state alone | existing |
-| 28 | Reply mentioned | Under its parent, sub-thread opened to it | existing `shared-reply` + route |
-| 29 | Page redirects to another host | Sheet stays on the card's host | unit, route |
-| 30 | Read: card the only unread | Chat marked read | engine |
-| 31 | Read: other unread messages | Chat stays unread | engine |
-| 32 | Duo inner, two panes; iPad two windows | Focused pane; front window | UI test, matrix |
-| 33 | Old build receives a mention card | Comment card, tap opens thread (fixture of the new body read by the old parser) | MessagesCore fixture |
-| 34 | Author's other devices | Self copy of the card in the DM; same daily count | engine |
-| 35 | Friend's key changed (held) | Card waits as any message to that friend | existing |
-| 36 | Author unsends the card | Removed on the friend's devices (existing unsend); the comment stays | existing |
-| 37 | Tap with a generic row | Opens the chat | existing |
-| 38 | Server log | No host or page in any log line (operations §9.4 sentinel) | server sentinel (existing) |
-| 39 | VoiceOver | Strip rows, count, focus on the comment after the tap | UI test |
+| 5 | Token edited so it no longer spells a friend's handle | Plain look, no card | unit, recipients + styling |
+| 6 | Token edited into another friend's handle | Mention look, card to that friend | unit |
+| 7 | Typed `@robin` of a friend (no pick) | Mention look, card | unit |
+| 8 | 6 eligible friends in the text | First 5 by position styled and carded; the sixth plain | unit |
+| 9 | Friend at 5 cards in 24 h (rows + self copies) | Left out of the strip; typed handle plain, no card | engine |
+| 10 | Same friend twice | One card | unit |
+| 11 | Friend renamed between pick and Post | Plain, no card | unit |
+| 12 | Post refused (word filter, links, limit, host off) | Rows dropped, no card | engine |
+| 13 | Post offline, Try Again succeeds | Cards once, after the `201` | engine |
+| 14 | App killed after sending the post, before the answer | Next run: `one` finds it, cards go | engine with a fake client |
+| 15 | Post never landed | `not_found` after 10 min: rows dropped | engine |
+| 16 | Answer lost, retry returns the stored comment | One card per recipient (same `client_id`) | engine |
+| 17 | Sheet closed while posting | Delivery continues in the engine | engine |
+| 18 | Recipients recomputed from the stored text | Matches the field's styling for the same text | unit |
+| 19 | Card body | `url` comment link, `caption` = stored text, `mention.page` canonical, cleaned, same host key, no fragment, no credentials, not signed | unit, encoder |
+| 20 | No canonical; canonical on another host key; over 2,048 bytes; signed | `page` left out | unit |
+| 21 | Reader open | `page` = the article's canonical address | unit |
+| 22 | Recipient: wrong type in `mention` or `page` | Mention card on the host root; body not `malformed` | MessagesCore fixture |
+| 23 | Recipient: duplicate member in the body | `malformed` on every build (existing rule) | fixture |
+| 24 | Mention body in a group or a request | Ordinary card, ordinary row | NSE plan unit, app |
+| 25 | NSE row | "Mentioned you on <host>: “…”", category `msg.cm` (no Reply), `userInfo` | NSE plan unit |
+| 26 | Show Previews off, Hide Media, hidden, unverifiable | "New message" / "Link" / "Hidden message" / generic; tap opens the chat | NSE plan unit |
+| 27 | `notify` | `normal` for every mention card | engine |
+| 28 | Tap after Unsend, Hide, Hide Media, Block, or a sign-out | Chat path, never the page | app route unit |
+| 29 | Tap before the message is stored | Waits for it, then the tab | app route unit |
+| 30 | Tap, warm | Regular tab on the page, sheet at the comment, hold, wash on own handle | UI test (fixtures) |
+| 31 | Tap, cold launch, slow (over 10 s) | Opens when the window and tabs are ready; restore does not replace it | UI test |
+| 32 | Tap from the private side | Mode change, regular tab | UI test |
+| 33 | Tap with a sheet, the gallery or the Messages surface up | They give way, then the tab | UI test |
+| 34 | Window's fallback tab on screen / a user's empty tab on screen | Fallback filled / new tab beside the user's | unit, route |
+| 35 | Comment gone (deleted, expired, held, removed, banned author) | Notice above the thread | existing `shared-gone` + route |
+| 36 | Host off / opted out / global off | That state alone | existing |
+| 37 | Reply mentioned | Under its parent, sub-thread opened to it | existing `shared-reply` + route |
+| 38 | Page redirects to another host | Sheet stays on the card's host | unit, route |
+| 39 | Nothing marked read by the tap | Unread count unchanged | engine |
+| 40 | Duo inner, two panes; iPad two windows; scene change during the wait | Focused pane; front window | UI test, matrix |
+| 41 | Old build receives a mention card | Comment card, tap opens the thread (the new body read by the previous parser) | MessagesCore fixture |
+| 42 | Stored card, history snapshot, restore on a new device | `mention.page` kept through outbox, apply, store, UI model and snapshot; a snapshot written by an older build loses it and shows an ordinary card | engine, snapshot round trip |
+| 43 | Author's other devices | Self copy in the DM; counted in 2.3 | engine |
+| 44 | Friend's key changed (held) | Card waits as any message to that friend | existing |
+| 45 | Author unsends the card | Removed on the friend's devices (existing); the comment stays | existing |
+| 46 | Delete Account, Sign Out, Clear History and Data | `comment_mention` rows gone | engine |
+| 47 | Server log | No host or page in any log line (operations §9.4 sentinel) | server sentinel (existing) |
+| 48 | VoiceOver | Strip rows, count, focus on the comment after the tap | UI test |
 
 ### Build plan (small steps)
 
-1. **MessagesCore:** `CardData.mention` (`page`), its parser rules (section 2), fixtures
-   (`body-card-comment-mention.json` read by the current and the previous parser).
-2. **Messages:** sending a mention card (`MessagesService` builds the card from the stored
-   comment and page, `notify` normal, one per friend); the 24 h count per DM from own sent cards;
-   `NotificationPlan` row and `userInfo`; mark-read-if-only-unread.
+1. **MessagesCore:** `CardData.mention` (`page`), the parser rules (2.1), the recipients function
+   (1.1, pure, shared with the field), fixtures (`body-card-comment-mention.json` read by the
+   current and the previous parser).
+2. **Messages:** the `comment_mention` table (app storage migration) and its engine states (2.2);
+   the mention card through outbox, apply, the stored card, the UI model and the history snapshot
+   (2.1, test 42); the 24-hour count; `NotificationPlan` row, category `msg.cm`, `userInfo`; the
+   store lookup the tap revalidates with.
 3. **FeatureUI:** extract the mention controller from `ChatComposerView+Mentions` (chat unchanged,
-   its tests green); the comment field as a `UIViewRepresentable` hosting it, inserting `@handle`;
-   the model resolves mentions at post and hands them to a `SiteCommentsClient` hook after `201`;
-   the wash on the reader's own handle in a comment opened from a mention.
-4. **ShellUI / app:** the notification tap route (`plain.cm`, `plain.pg`), the cold-start wait, the
-   regular new tab without opener, the card tap's page; fixtures for captures.
+   its tests green); the comment field as a `UIViewRepresentable` hosting it, inserting `@handle`,
+   styling by 1.1; the model hands the engine the comment id, host, page and recipients before
+   posting and the answer after; the wash on the reader's own handle in a comment opened from a
+   mention.
+4. **ShellUI / app:** the canonical-address read at Post; the pending route with revalidation
+   (3, steps 1 to 6); the regular tab without opener; the card tap's page; fixtures for captures.
 5. Signposts, `FixedChoices`, docs (decisions, state-rules, ui-reference, protocol §9 card member,
-   notifications §8 row, privacy), UI tests, matrix `--quick` (`se`, `17`, `max`, `duo-outer`,
-   `duo-inner`, `17-dark`, `17-ax3`, keyboard up), frame strips (strip open/close in the sheet,
-   the tap's arrival), Codex code rounds.
+   notifications §8 row and category, privacy), UI tests, matrix `--quick` (`se`, `17`, `max`,
+   `duo-outer`, `duo-inner`, `17-dark`, `17-ax3`, keyboard up), frame strips (the strip opening and
+   closing in the sheet, the tap's arrival), Codex code rounds.
 
-No server change, no migration. (Had N2 been chosen: migration 0045, provisional, renumbered by
-the lead at merge.)
+No server change, no server migration. (Had N2 been chosen: migration 0045, provisional,
+renumbered by the lead at merge.)
 
 ### Not built yet (and why)
 
 - A server mention record or push (N2): the server would learn and keep who mentioned whom.
-- Mentions of non-friends, group-only acquaintances or by name: owner's "only my friends"; names
-  are private.
-- Live (styled, tappable) `@handles` for every reader, and the author's own sent mentions styled:
-  the first publishes friendships; the second needs a per-comment local index for little gain.
+- Mentions of non-friends, group-only acquaintances, or by name: the owner's "only my friends";
+  names are private.
+- Live (styled, tappable) `@handle`s for every reader, and the author's own sent mentions styled
+  in the thread: the first publishes friendships; the second needs a per-comment local index.
+- Marking the card read from the tap: read positions are per chat; a per-message read needs an
+  engine change and a race-free rule (section 3, step 7).
 - Unsending cards when the comment is deleted: the 2-minute unsend window rarely covers it; the
   card is a copy, as a shared comment's (privacy sentence below).
+- The address bar's address as the page (when no canonical exists): it can carry secrets no
+  cleaning finds; would need a visible, removable "page" chip in the composer (D3).
 - Reply notifications ("someone replied to your comment"), a mention count, badge or "@" mark in
   Site Comments or the chat list: not asked; Site Comments has no counts anywhere.
-- A switch to refuse mentions: mute or block the friend (owner decision D4).
+- A switch to refuse mentions: mute or block the friend (D4).
 - Android and Mac.
 
-## 7. Privacy text
+## 7. Privacy
 
-The policy's Site Comments item gains one sentence (owner wording decision):
+**What each party learns (A mentions B):**
+
+| Party | Learns |
+|---|---|
+| Readers of the thread | `@b` in A's public comment, as any `@name` in a public post: a plausible association, not proof of friendship |
+| Plain's server | The public comment; an ordinary encrypted DM envelope A→B moments later (size bucket, time) and its copies to A's devices; by inference, that the comment likely mentioned B. It already knew A and B share a DM. No mention row, no page, no name. The card is part of both accounts' encrypted history copies (protocol §9C), unreadable to the server, as every message |
+| Apple's push service | An encrypted push to B's device, as for any message |
+| B | The comment's copy and the page's public address, in the chat, kept like any message |
+| The site, when B taps | B's visit to that address in B's regular tab, with B's cookies, as when B opens any link a friend sends. The thread's existence is not sent (no `Referer`, as comment links today) |
+
+**The policy's Site Comments item gains one sentence** (owner wording decision):
 
 > When you mention a friend in a comment, your phone sends them, end-to-end encrypted in your
-> Messages chat with them, a copy of the comment and the address of the page you were on; they
-> keep that copy if you delete the comment. The comment shows their username, which everyone can
-> read.
+> Messages chat with them, a copy of the comment and the page's public address; they keep that
+> copy if you delete the comment. The comment shows their username, which everyone can read, and
+> Plain's server can tell from the timing that a message to them followed it.
 
-Nothing else changes: the read still names only the site; the page address goes only to the
-friend, never to Plain's server.
+Nothing else changes: a read still names only the site, never the page.
 
 ## 8. Owner decisions
 
 - **D1. What the public sees:** `@username` as plain text for everyone, live only on the
   friend's phone (recommended) · the friend's name · nothing visible.
-- **D2. How the friend is told:** a card in your end-to-end encrypted chat with them, server
-  learns nothing new (recommended) · a server mention record and push (migration 0045).
-- **D3. What the tap opens:** the page you were on (recommended; his words "that page"; needs the
-  privacy sentence) · the site's home page only.
+- **D2. How the friend is told:** a card in your end-to-end encrypted chat with them, the server
+  stores nothing new (recommended) · a server mention record and push (migration 0045).
+- **D3. What the tap opens:** the page's public (canonical) address, else the site's home
+  (recommended: "that page" without sending secrets in an address) · always the site's home · the
+  address bar's address, with a visible page chip the author can remove.
 - **D4. A way to refuse mentions:** none; mute or block that friend (recommended) · a switch.
 - **D5. Deleting the comment:** the card stays as a copy (recommended, as Send in Messages) · also
   unsend cards still within 2 minutes.
@@ -428,3 +540,4 @@ friend, never to Plain's server.
 
 | Round | Reviewer | Blocking | Handling |
 |---|---|---|---|
+| 1 | Codex | 9 (+5 minor) | All taken: the page is the site's canonical address or the host root, never the address bar's (D3); delivery moved from the sheet to the engine with a local `comment_mention` table, ids fixed before the post, reconcile by `one` after an unknown outcome; the 24-hour limit stated as an approximate local throttle and what counts; mention semantics only in an accepted DM (a group or request is an ordinary card), and the claim that comment limits bind a modified client removed; the tap revalidates the stored message, account and chat before opening, else the chat path; the tap marks nothing read; one recipients rule from the stored text, the field styled by the same rule; `mention.page` carried through store, UI model and snapshot; privacy table separates secrecy from inference, names history copies and the site visit. Minors: reverse blocks are the server's, a mention row has no inline Reply (`msg.cm`), old and new tap paths separated and `plain.pg` optional, malformed tolerance only inside valid JSON, `tabForArrivingContent` described as it is and the pending route has no deadline |

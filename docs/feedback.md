@@ -11,7 +11,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   Recommended: `@` in the comment field offers your friends (the group-mentions strip); the
   comment shows their username as plain text; your phone tells them with a Site Comments card in
   your end-to-end encrypted chat, so the server learns nothing new; their notification's tap opens
-  a new tab on that page with the comment open. Not built.
+  a new tab on that page (its public address, else the site) with the comment open. Not built.
 - **Mention people in group chats (owner, 2026-12-09):** "in group chats I should be able to tag
   group members; see how iMessage does this and replicate, but fitted to our own style and
   feel." Built on branch `group-mentions`, not merged: `@` in a group's composer offers its

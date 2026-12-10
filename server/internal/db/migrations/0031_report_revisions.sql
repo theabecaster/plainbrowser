@@ -21,6 +21,17 @@
 -- to visible, by any build) in comment_lifts, in the restoring transaction,
 -- under the comment's row lock. It is here, before any decision exists, so
 -- every lift after a decision is counted (modevents.CommentIsCurrent).
+--
+-- The id triggers (review 51) refuse a new comment or report whose id a
+-- decision, a hold or a keep still names, whichever build writes it: the
+-- previous build checks only its own tables, so during the deploy overlap it
+-- could give an expired comment's or a purged report's id to a new row,
+-- which the old decision, its appeal and the operator's commands would then
+-- act on. The refusal is the unique violation each handler already answers
+-- as a reused id (409), named by the constraint it checks. They are here, on
+-- the locks this migration takes anyway and before any decision exists, so
+-- every id is guarded from the moment mod_notices commits its first
+-- decision; until those tables exist they let every insert through.
 SET LOCAL lock_timeout = '3s';
 
 ALTER TABLE reports ADD COLUMN rev integer NOT NULL DEFAULT 1;
@@ -59,3 +70,39 @@ BEGIN
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER comments_lifted AFTER UPDATE OF state ON comments FOR EACH ROW
     WHEN (OLD.state IN ('held', 'removed') AND NEW.state = 'visible') EXECUTE FUNCTION comment_lifted();
+
+CREATE FUNCTION mod_id_unused() RETURNS trigger AS $$
+DECLARE
+    rid uuid;
+BEGIN
+    -- Nothing names an id before mod_notices has made its tables (committed).
+    IF to_regclass('mod_events') IS NULL THEN
+        RETURN NEW;
+    END IF;
+    IF TG_ARGV[0] = 'comment_row' THEN
+        IF EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = NEW.id) THEN
+            RAISE EXCEPTION USING ERRCODE = 'unique_violation', CONSTRAINT = TG_ARGV[1],
+                MESSAGE = 'this id was used for another comment';
+        END IF;
+        RETURN NEW;
+    END IF;
+    -- Each table names its report id its own way (a field read only on its own table).
+    IF TG_ARGV[0] = 'message' THEN
+        rid := NEW.report_id;
+    ELSE
+        rid := NEW.id;
+    END IF;
+    IF EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'report' AND e.report_kind = TG_ARGV[0] AND e.report_id = rid)
+       OR EXISTS (SELECT 1 FROM report_holds h WHERE h.kind = TG_ARGV[0] AND h.report_id = rid)
+       OR EXISTS (SELECT 1 FROM report_keeps k WHERE k.kind = TG_ARGV[0] AND k.report_id = rid) THEN
+        RAISE EXCEPTION USING ERRCODE = 'unique_violation', CONSTRAINT = TG_ARGV[1],
+            MESSAGE = 'this id was used for another report';
+    END IF;
+    RETURN NEW;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER comments_id_unused BEFORE INSERT ON comments FOR EACH ROW
+    EXECUTE FUNCTION mod_id_unused('comment_row', 'comments_pkey');
+CREATE TRIGGER comment_reports_id_unused BEFORE INSERT ON comment_reports FOR EACH ROW
+    EXECUTE FUNCTION mod_id_unused('comment', 'comment_reports_pkey');
+CREATE TRIGGER reports_id_unused BEFORE INSERT ON reports FOR EACH ROW
+    EXECUTE FUNCTION mod_id_unused('message', 'reports_id');

@@ -555,13 +555,16 @@ func (s *Service) HandleAppeal(w http.ResponseWriter, r *http.Request) error {
 	addr := ratelimit.AddressKey(s.RateKey, httpx.ClientAddr(r))
 	var out *Notice
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		now := s.now()
 		if ok, err := lockAccount(ctx, tx, sess.Account); err != nil || !ok {
 			if err == nil {
 				err = httpx.ErrSessionInvalid
 			}
 			return err
 		}
+		// The time is read once the locks are held: a request that waited
+		// for them past the session's end or the appeal window is judged at
+		// the moment it acts, not when it arrived.
+		now := s.now()
 		// Under the account's lock, the session again (wire §3): one signed
 		// out or moved while the request was on its way changes nothing.
 		if err := auth.SessionStillLive(ctx, tx, sess, now); err != nil {
@@ -571,6 +574,7 @@ func (s *Service) HandleAppeal(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		now = s.now()
 		if ev == nil || ev.Kind == modevents.KindReport {
 			return httpx.ErrNotFound
 		}

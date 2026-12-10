@@ -302,7 +302,7 @@ func checkTarget(ctx context.Context, tx pgx.Tx, comment ids.ID, ev *modevents.E
 // comment's (modevents.CommentIsCurrent): nothing is acted on until the
 // backfill gives the comment its decision. A comment row by another author
 // than the decision's is not the comment it was made on (an id taken again:
-// the database refuses that since 0033_mod_ids, so this is the last line). Nil ev
+// the database refuses that since report_revisions, so this is the last line). Nil ev
 // passes; nil c (its thread expired) checks only the lifts.
 func checkCurrent(ctx context.Context, tx pgx.Tx, ev *modevents.Event, c *row) error {
 	if ev == nil {

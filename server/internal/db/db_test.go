@@ -920,33 +920,34 @@ func TestReportRevisionsMigrationWaitsOutACommentWrite(t *testing.T) {
 	}
 }
 
-// 0033's id triggers wait at most 3 seconds for each table, like 0031: while
-// the old build holds a comment write, another comment write goes through
-// once the migration gives up its wait, and the deploy goes on once the old
-// write ends. Once in, a new comment with an id a decision names is refused
-// with the unique violation the old handler answers as a reused id, and any
+// report_revisions' id triggers let every insert through until mod_notices
+// has made its tables, then refuse a new comment whose id a decision names
+// with the unique violation the old handler answers as a reused id; any
 // other id goes in.
-func TestModIDsMigrationWaitsOutACommentWrite(t *testing.T) {
+func TestTheIDTriggersGuardOnceDecisionsExist(t *testing.T) {
 	ctx := context.Background()
 	ms, err := db.Migrations()
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool, err := db.Open(ctx, testpg.EmptyURL(t), 6)
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	at := -1
+	revisions, notices := -1, -1
 	for i, m := range ms {
-		if m.Name == "mod_ids" {
-			at = i
+		switch m.Name {
+		case "report_revisions":
+			revisions = i
+		case "mod_notices":
+			notices = i
 		}
 	}
-	if at < 0 {
-		t.Fatal("no mod_ids migration")
+	if revisions < 0 || notices < revisions {
+		t.Fatal("no report_revisions before mod_notices")
 	}
-	if err := db.Migrate(ctx, pool, ms[:at]); err != nil {
+	if err := db.Migrate(ctx, pool, ms[:revisions+1]); err != nil {
 		t.Fatal(err)
 	}
 	author := [16]byte{0xAE, 2}
@@ -956,51 +957,18 @@ func TestModIDsMigrationWaitsOutACommentWrite(t *testing.T) {
 	}
 	const insert = `INSERT INTO comments (id, host, account_id, body, body_hash, state, author_tag, created_at, last_reply_at, expires_at)
 		VALUES ($1, 'example.org', $2, 'x', '\x00', 'visible', '\x00000000', now(), now(), now() + interval '300 days')`
-	open, other, decided := [16]byte{0xC1, 1}, [16]byte{0xC1, 2}, [16]byte{0xC1, 3}
-	for _, c := range [][16]byte{open, other} {
-		if _, err := pool.Exec(ctx, insert, c, author); err != nil {
-			t.Fatal(err)
-		}
+	// Before mod_notices: nothing names an id, every insert goes in.
+	if _, err := pool.Exec(ctx, insert, [16]byte{0xC1, 1}, author); err != nil {
+		t.Fatalf("a comment before mod_notices: %v", err)
+	}
+	if err := db.Migrate(ctx, pool, ms[:notices+1]); err != nil {
+		t.Fatal(err)
 	}
 	// A decision on a comment whose thread expired (its row gone).
+	decided := [16]byte{0xC1, 3}
 	if _, err := pool.Exec(ctx, `INSERT INTO mod_events (id, account_id, kind, phase, rule, at, source, comment_id, host, body, state, rev, toast_rev, changed_at)
 		VALUES (gen_random_uuid(), $1, 'comment', 'removed', 6, now(), 'own', $2, 'example.org', 'x', 'active', 1, 1, now())`, author, decided); err != nil {
 		t.Fatal(err)
-	}
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `UPDATE comments SET like_count = like_count + 1 WHERE id = $1`, open); err != nil {
-		t.Fatal(err)
-	}
-	migrated := make(chan error, 1)
-	go func() { migrated <- db.Migrate(ctx, pool, ms[:at+1]) }()
-	for deadline := time.Now().Add(10 * time.Second); ; {
-		var queued int
-		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND relation = 'comments'::regclass AND NOT granted`).Scan(&queued); err != nil {
-			t.Fatal(err)
-		}
-		if queued > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the migration never queued for the comments table")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	wctx, cancel := context.WithTimeout(ctx, 6*time.Second)
-	_, werr := pool.Exec(wctx, `UPDATE comments SET like_count = like_count + 1 WHERE id = $1`, other)
-	cancel()
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if werr != nil {
-		t.Fatalf("another comment write waited behind the migration's queued lock: %v", werr)
-	}
-	if err := <-migrated; err != nil {
-		t.Fatalf("migrate behind a comment write: %v", err)
 	}
 	if _, err := pool.Exec(ctx, insert, decided, author); !db.IsUnique(err, "comments_pkey") {
 		t.Fatalf("a comment with a decided id: %v", err)

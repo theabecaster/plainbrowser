@@ -14910,7 +14910,7 @@ automated"; "do allow me to unban from the TUI"; "I do want to be able to see wh
 getting these so I can ban them". Design: `docs/research/mod-notices-design.md` (three review
 rounds; §15 lists where the build differs).
 
-- **Decisions always recorded.** Migration `0032_mod_notices`, after `0031_report_revisions` and before `0033_mod_ids` (the database refuses a new comment or report an id a decision still names, from either build; additive; numbered after `0030`, as the loader refuses a gap; whichever of this and `new-device-journey` lands second renumbers)
+- **Decisions always recorded.** Migration `0032_mod_notices`, after `0031_report_revisions` (whose insert triggers refuse a new comment or report an id a decision still names, from either build, once 0032's tables exist; additive; numbered after `0030`, as the loader refuses a gap; whichever of this and `new-device-journey` lands second renumbers)
   adds `mod_events`, `mod_appeals`, `report_holds`, `mod_outbox` and backfills what stands
   (bans, held comments, removals of the last 90 days). Every hold, automatic hold, removal,
   restore, ban and unban changes its decision in the same transaction. `PLAIN_MOD_NOTICES`

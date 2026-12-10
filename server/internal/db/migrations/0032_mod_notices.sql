@@ -192,7 +192,14 @@ WHERE a.banned_at IS NOT NULL
 -- and in the state read) or waits for this migration and is counted after.
 SELECT 1 FROM comments WHERE state IN ('held', 'removed') ORDER BY id FOR UPDATE;
 
--- A hidden event for every held comment whose author exists.
+-- A hidden event for every held comment whose author exists. Each
+-- comment's last hold in the log is found in one pass over the log (a
+-- note is the comment's id, or its id and a colon), not one per comment.
+WITH h AS (
+    SELECT DISTINCT ON (split_part(l.note, ':', 1)) split_part(l.note, ':', 1) AS comment, l.command, l.at
+    FROM ops_log l
+    WHERE l.command IN ('comments hold', 'comments auto-hold') AND l.note IS NOT NULL
+    ORDER BY split_part(l.note, ':', 1), l.at DESC, l.id DESC)
 INSERT INTO mod_events (id, account_id, kind, phase, auto, at, source, comment_id, host, body, state, rev, toast_rev, changed_at, backfilled)
 SELECT gen_random_uuid(), c.account_id, 'comment', 'hidden', coalesce(h.command = 'comments auto-hold', false),
     coalesce(h.at, now()),
@@ -200,24 +207,27 @@ SELECT gen_random_uuid(), c.account_id, 'comment', 'hidden', coalesce(h.command 
     c.id, c.host, c.body, 'active', 1, 0, now(), true
 FROM comments c
 JOIN accounts a ON a.id = c.account_id
-LEFT JOIN LATERAL (SELECT l.command, l.at FROM ops_log l
-    WHERE l.command IN ('comments hold', 'comments auto-hold') AND (l.note = c.id::text OR l.note LIKE c.id::text || ':%')
-    ORDER BY l.at DESC, l.id DESC LIMIT 1) h ON true
+LEFT JOIN h ON h.comment = c.id::text
 WHERE c.state = 'held'
   AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment' AND e.state = 'active')
 FOR UPDATE OF c;
 
 -- A removed event for every comment an operator removed in the last 90
 -- days whose author exists, with the rule from that removal's log row. A
--- comment its author deleted (no text) has none.
+-- comment its author deleted (no text) has none. Each comment's last
+-- removal in the log is found in one pass over the log as well.
+WITH l AS (
+    SELECT DISTINCT ON (x.note) x.note, x.rule, x.at
+    FROM ops_log x
+    WHERE x.command = 'comments remove' AND x.note IS NOT NULL
+    ORDER BY x.note, x.at DESC, x.id DESC)
 INSERT INTO mod_events (id, account_id, kind, phase, rule, at, source, comment_id, host, body, state, rev, toast_rev, changed_at, backfilled)
 SELECT gen_random_uuid(), c.account_id, 'comment', 'removed', l.rule, l.at,
     CASE WHEN EXISTS (SELECT 1 FROM comment_reports r WHERE r.comment_id = c.id) THEN 'report' ELSE 'own' END,
     c.id, c.host, c.body, 'active', 1, 0, now(), true
 FROM comments c
 JOIN accounts a ON a.id = c.account_id
-JOIN LATERAL (SELECT x.rule, x.at FROM ops_log x WHERE x.command = 'comments remove' AND x.note = c.id::text
-    ORDER BY x.at DESC, x.id DESC LIMIT 1) l ON true
+JOIN l ON l.note = c.id::text
 WHERE c.state = 'removed' AND c.body IS NOT NULL AND l.at > now() - interval '90 days'
   AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment' AND e.state = 'active')
 FOR UPDATE OF c;

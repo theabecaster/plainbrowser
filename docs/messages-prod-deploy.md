@@ -215,20 +215,19 @@ docs/research/mod-notices-design.md §12). Deploy it only after the owner's word
 and with the app that shows Notices; an earlier deploy first takes those sentences back to the R0
 text (§10, §12).
 
-**0031 to 0033 (moderation decisions) during the overlap.** No step waits for the old build to
+**0031 and 0032 (moderation decisions) during the overlap.** No step waits for the old build to
 stop. 0031 (`report_revisions`) runs first, in a transaction of its own: a `rev` column
 (constant default, no rewrite) and a trigger on the three report tables, a column on
 `sanctions` (exclusive locks), and a trigger on `comments` (a share lock: reads go on, comment
-writes wait). Its locks last until it commits, a few statements. While it waits for a lock,
+writes wait). It also adds an insert trigger on `comments`, `comment_reports` and `reports`, on
+the same locks: an id a decision, hold or keep still names is refused to a new row from either
+build, as the unique violation the old handlers already answer as a reused id (409), so the old
+build cannot give an expired comment's or a purged report's id to someone else's new row. It lets
+every insert through until 0032's tables exist, then guards from 0032's commit on, with no gap. Its locks last until it commits, a few statements. While it waits for a lock,
 writes to that table queue behind it; it gives up any one wait after 3 seconds, rolls back and
 is tried again, like 0018, which lets them through. Accounts are never locked. 0032 (`mod_notices`) alters no
 existing table; its backfill takes row locks only (the held and removed comments' rows, then
-the reports'). 0033 (`mod_ids`), in its own short transaction after it, adds an insert trigger on
-`comments`, `comment_reports` and `reports` (the same share lock as 0031, in that order, capped
-and retried the same way, held only for those statements): an id a decision, hold or keep still
-names is refused to a new row from either build, as the unique violation the old handlers
-already answer as a reused id (409), so the old build cannot give an expired comment's or a
-purged report's id to someone else's new row. The old build knows nothing of decisions: a ban, unban, hold or removal it makes
+the reports'; the log is read once per kind, not once per comment). The old build knows nothing of decisions: a ban, unban, hold or removal it makes
 in the overlap has none. A comment the old build restores and then holds or removes again gets a
 decision of its own: the one before is reversed (0031's trigger counts every lifted hold or
 removal in the restoring transaction, before any decision exists; a decision notes the count

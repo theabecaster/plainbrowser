@@ -69,7 +69,7 @@ func TestAReusedReportIDNeverReachesAnotherReportersEntry(t *testing.T) {
 	d := e.post(ana, "another comment")
 	e.want(e.call("POST", "/v1/comments/"+d.String()+"/report", cy.token, map[string]any{"report_id": r, "category": 4}), 409, "id_reused")
 	e.want(e.call("POST", "/v1/comments/"+d.String()+"/report", ben.token, map[string]any{"report_id": r, "category": 4}), 409, "id_reused")
-	// Were one stored anyway (the database refuses it too since 0033_mod_ids: its
+	// Were one stored anyway (the database refuses it too, report_revisions' trigger: its
 	// trigger off here), its close reaches its own reporter's entry only.
 	e.exec(`ALTER TABLE comment_reports DISABLE TRIGGER comment_reports_id_unused`)
 	e.exec(`INSERT INTO comment_reports (id, comment_id, reporter, category, host, author, body_copy, created_at)
@@ -1011,7 +1011,7 @@ func TestAPreviousBuildNeverTakesANamedID(t *testing.T) {
 	e.exec(`INSERT INTO comment_reports (id, comment_id, reporter, category, host, author, body_copy, created_at)
 		VALUES ($1, $2, $3, 4, $4, $5, 'x', $6)`, m, d, ben.id, host, ana.id, now)
 	e.post(ben, "a new comment")
-	// Past the database (its trigger off, as on a build before 0033_mod_ids): the
+	// Past the database (its trigger off, as on a database before report_revisions): the
 	// decision on ana's comment never acts on ben's.
 	e.exec(`ALTER TABLE comments DISABLE TRIGGER comments_id_unused`)
 	e.exec(insert, c, host, ben.id, comments.AuthorTag(host, ben.id), now, now.Add(365*day))

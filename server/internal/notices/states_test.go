@@ -700,3 +700,37 @@ func TestAMalformedAppealCountsAsARead(t *testing.T) {
 		t.Fatalf("stored count %d, want 122", n)
 	}
 }
+
+// An appeal that waits for the account's lock past its window is judged
+// when it acts: refused as closed, nothing stored (review 54).
+func TestAnAppealThatWaitedPastItsWindowIsClosed(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	ctx := t.Context()
+	c := e.post(ana, "x")
+	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "6")
+	ev := e.commentEvent(c)
+	e.seen(ana, ev.ID, 1)
+	e.clock.Advance(90*day - time.Minute)
+	// Another transaction holds the account's row (not its key: the read
+	// count still goes through), so the appeal waits inside its own.
+	tx, err := e.app.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR NO KEY UPDATE`, ana.id); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan resp, 1)
+	go func() { done <- e.appeal(ana, ev.ID, "removed", 1, "Please look at this again.") }()
+	e.waitBlocked(1, "the appeal on the account's row")
+	e.clock.Advance(2 * time.Minute)
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.want(within(t, done, "the appeal"), 409, "appeal_closed")
+	if e.count(`SELECT count(*) FROM mod_appeals WHERE event_id = $1`, ev.ID) != 0 {
+		t.Fatal("an appeal past its window was stored")
+	}
+}

@@ -17,7 +17,9 @@ Numbers and strips: `build/hidden-rework-proof/before/`.
 - **The weird reveal.** Three stages, ~700 ms before the message could be read: the glyph faded
   (150 ms), a blank bubble-colored cover grew to the message's size (~570 ms, the message at
   alpha 0 under it), then the cover faded off (~120 ms). The footer, time and picture jumped to
-  their new places on frame 0. The move ran through the SwiftUI-animation bridge, which UIKit
+  their new places on frame 0, and the history cross-dissolved: for four frames every row below
+  the tapped one was drawn twice, half-transparent (strip `before/strips/17-motion-reveal-one.png`,
+  frames 8 to 11). The move ran through the SwiftUI-animation bridge, which UIKit
   steps on the main thread (60 Hz on a 120 Hz phone).
 - **Show All** ran the history to its end (offset 0 to 1337 pt over 750 ms, after a 128 ms
   stall while every opened row was laid out): the message the user was on left the screen.

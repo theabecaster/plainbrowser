@@ -78,7 +78,9 @@ enum SheetDragTrace {
             MainActor.assumeIsolated {
                 if !frames.isEmpty, keyboardMovedAt == nil {
                     keyboardMovedAt = frames.count
-                    keyboardMovedStill = stillFrames > 0
+                    // The sheet alone: the page's scroll may move with the keyboard.
+                    let last = frames.count - 1
+                    keyboardMovedStill = last > 0 && abs(frames[last].sheetY - frames[last - 1].sheetY) <= 0.5
                 }
             }
         }

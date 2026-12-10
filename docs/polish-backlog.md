@@ -50,6 +50,20 @@ New items go under "Open" or "New".
   (`Transaction.addAnimationCompletion`), and check whether a person's tap that early is
   dropped too.
 
+### UI test stalls (2026-12-10, signin-sheet-stutter)
+
+- **Coming back to Plain leaves a UIKit animation open for about a minute**, so XCUITest waits
+  60 s ("App animations complete notification not received") at the first step after the app
+  returns, and `LaunchTests.testReturnAfterALongTimeOpensAFreshSearchThatOpensANewTab` can run
+  past its 2-minute allowance (tier-1 FLAKY on the signin-sheet-stutter branch). On origin/dev
+  (602393076) 12 of 15 runs waited 60 s and 3 waited twice (130-166 s, a failure under the
+  allowance). The idle probe (`-PlainIdleProbe`) shows one open state each time, started in
+  `sceneWillEnterForeground`: `appDidReturn` → `AddressPill.beginEditing` →
+  `textFieldDidBeginEditing` → `updateStartForTyping` → `EmptyView.setReceded(_:animated:)` →
+  `Motion.animate` (a SwiftUI animation through `UIView.animate`), begun before the scene is
+  active. Next: run that change without animation while the scene is not yet active, then check
+  on a device that the start page looks right on return.
+
 ### Open Copied Link (2026-12-09, copied-link-row design round)
 
 - At the accessibility text sizes the title truncates beside Paste ("Open Copie…" at AX3, even

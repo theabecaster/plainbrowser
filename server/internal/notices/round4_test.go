@@ -386,3 +386,75 @@ func TestAppealsReverseBucketOnlyForBans(t *testing.T) {
 		t.Fatal("the refused reversal changed something")
 	}
 }
+
+// A log row naming an account waits for a Delete Account in progress, so
+// the deletion's clearing sees it, or it names nobody: no comment or appeal
+// row names a deleted account, whichever goes first.
+func TestALogRowWaitsForADeleteAccountInProgress(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	c := e.post(ana, "removed")
+	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "6")
+	ev := e.commentEvent(c)
+	ctx := context.Background()
+	tx, err := e.app.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	var pid int
+	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	// Delete Account's first lock: the account's row.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE`, ana.id); err != nil {
+		t.Fatal(err)
+	}
+	shown := make(chan error, 1)
+	go func() {
+		_, err := e.ops("appeals", "show", ev.ID)
+		shown <- err
+	}()
+	for i := 0; e.blockers(pid) == 0; i++ {
+		select {
+		case err := <-shown:
+			t.Fatalf("the log row did not wait for the account's lock: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+		if i == 1000 {
+			t.Fatal("appeals show neither waited nor finished")
+		}
+	}
+	deleted := make(chan error, 1)
+	go func() { deleted <- e.app.Auth.DeleteWithoutSession(context.Background(), ana.id, true, nil, nil) }()
+	for i := 0; e.blockers(pid) < 2 && i < 1000; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-shown; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleted; err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(`SELECT count(*) FROM ops_log WHERE account_id = $1 AND (command LIKE 'comments %' OR command LIKE 'appeals %')`, ana.id); n != 0 {
+		t.Fatalf("%d comment or appeal log rows name the deleted account", n)
+	}
+	if e.count(`SELECT count(*) FROM ops_log WHERE command = 'appeals show' AND note = $1`, ev.ID) != 1 {
+		t.Fatal("the show's row went")
+	}
+}
+
+// A previous build's Delete Account left its comment and appeal log rows
+// naming the account: the daily job clears them; a ban's row keeps it.
+func TestTheJobClearsAGoneAccountFromTheLog(t *testing.T) {
+	e := newEnv(t)
+	gone := ids.NewV4()
+	e.exec(`INSERT INTO ops_log (at, command, account_id, note) VALUES ($1, 'comments hold', $2, 'x'), ($1, 'appeals show', $2, 'y'), ($1, 'ban', $2, 'z')`, e.clock.Now(), gone)
+	e.runJob("expire_mod_events")
+	if e.count(`SELECT count(*) FROM ops_log WHERE account_id = $1`, gone) != 1 || e.count(`SELECT count(*) FROM ops_log WHERE account_id = $1 AND command = 'ban'`, gone) != 1 {
+		t.Fatal("the log still names a gone account outside its ban")
+	}
+}

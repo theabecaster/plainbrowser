@@ -109,7 +109,9 @@ type BanResult struct {
 // decision's revision as read (nil when it never had one); by is who
 // decided. Only the ban command calls it (the source test in
 // ops/invariant_test.go).
-func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence, rev *int, basis, by string) (BanResult, error) {
+// log, when set, writes the command's audit row in the ban's own
+// transaction, only when it bans (never for "already banned").
+func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence, rev *int, basis, by string, log func(context.Context, pgx.Tx) error) (BanResult, error) {
 	// docs/terms.md's rules: 1 to 9 everywhere, 10 and 11 in Site Comments.
 	if rule < 1 || rule > 11 {
 		return BanResult{}, errors.New("the rule is 1 to 11")
@@ -268,11 +270,15 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence
 			id, rule, reportID, reportKind, now); err != nil {
 			return err
 		}
-		if a == nil {
-			return nil // a deleted account: the record, nobody to tell
+		if a != nil { // a deleted account: the record, nobody to tell
+			if res.Event, err = modevents.RecordBan(ctx, tx, modevents.NewBan{Account: id, Rule: rule, Basis: basis, By: by, Report: reportID, Now: now}); err != nil {
+				return err
+			}
 		}
-		res.Event, err = modevents.RecordBan(ctx, tx, modevents.NewBan{Account: id, Rule: rule, Basis: basis, By: by, Report: reportID, Now: now})
-		return err
+		if log != nil {
+			return log(ctx, tx)
+		}
+		return nil
 	})
 	return res, err
 }
@@ -326,8 +332,8 @@ type Unbanning struct {
 	Note *string
 	By   string
 	// Log, when set, writes the command's audit rows in the unban's own
-	// transaction, once the ban's decision changed.
-	Log func(ctx context.Context, tx pgx.Tx) error
+	// transaction, whenever it unbans; note is the result's Note.
+	Log func(ctx context.Context, tx pgx.Tx, note string) error
 }
 
 // UnbanResult is what Unban did.
@@ -453,21 +459,23 @@ func (s *Service) Unban(ctx context.Context, id ids.ID, u Unbanning) (UnbanResul
 		if _, err := tx.Exec(ctx, `INSERT INTO sanctions (account_id, kind, at) VALUES ($1, 'unban', $2)`, id, now); err != nil {
 			return err
 		}
-		if ev == nil {
-			return nil
-		}
-		if u.Mistake {
-			if retract {
-				res.Note = "retracted: the person was never told"
-				return modevents.Retract(ctx, tx, ev, now)
+		switch {
+		case ev == nil:
+		case u.Mistake && retract:
+			res.Note = "retracted: the person was never told"
+			if err := modevents.Retract(ctx, tx, ev, now); err != nil {
+				return err
 			}
-			res.Note = "already told: reversed, and the person is told"
-		}
-		if _, err = modevents.Reverse(ctx, tx, ev, modevents.Reversal{By: u.By, Note: u.Note, Now: now}); err != nil {
-			return err
+		default:
+			if u.Mistake {
+				res.Note = "already told: reversed, and the person is told"
+			}
+			if _, err = modevents.Reverse(ctx, tx, ev, modevents.Reversal{By: u.By, Note: u.Note, Now: now}); err != nil {
+				return err
+			}
 		}
 		if u.Log != nil {
-			return u.Log(ctx, tx)
+			return u.Log(ctx, tx, res.Note)
 		}
 		return nil
 	})

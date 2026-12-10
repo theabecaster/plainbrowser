@@ -580,6 +580,15 @@ func (e *Env) logRowIn(ctx context.Context, q db.Querier, command string, accoun
 	if note != "" {
 		n = &note
 	}
+	if account != nil && (strings.HasPrefix(command, "comments ") || strings.HasPrefix(command, "appeals ")) {
+		// A comment or appeal row names the account only while it exists:
+		// the row's lock (KEY SHARE) holds a Delete Account until this
+		// commits, whose clearing then sees the row; after one, it is NULL.
+		_, err := q.Exec(ctx, `INSERT INTO ops_log (at, command, account_id, report_id, rule, note)
+			VALUES ($1, $2, (SELECT a.id FROM accounts a WHERE a.id = $3 FOR KEY SHARE), $4, $5, $6)`,
+			e.Clock.Now(), command, account, report, rule, n)
+		return err
+	}
 	_, err := q.Exec(ctx, `INSERT INTO ops_log (at, command, account_id, report_id, rule, note) VALUES ($1, $2, $3, $4, $5, $6)`,
 		e.Clock.Now(), command, account, report, rule, n)
 	return err
@@ -868,7 +877,15 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 	if err != nil {
 		return err
 	}
-	res, err := e.Auth.Ban(ctx, id, rule, reportID, rev, basis, e.operator())
+	var logged *ids.ID
+	if reportID != nil {
+		logged = &reportID.ID
+	}
+	// The audit row commits with the ban: a ban is never applied unlogged.
+	audit := func(ctx context.Context, tx pgx.Tx) error {
+		return e.logRowIn(ctx, tx, "ban", &id, logged, &rule, reason)
+	}
+	res, err := e.Auth.Ban(ctx, id, rule, reportID, rev, basis, e.operator(), audit)
 	if err != nil {
 		return err
 	}
@@ -877,14 +894,7 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 		line += fmt.Sprintf("  decision %s rev %d  at %s", res.Event.ID, res.Event.Rev, res.Event.At.UTC().Format(time.RFC3339))
 	}
 	e.printf("%s\n", line)
-	if res.Result != "banned" {
-		return nil // nothing changed: no second log row
-	}
-	var logged *ids.ID
-	if reportID != nil {
-		logged = &reportID.ID
-	}
-	return e.logRow(ctx, "ban", &id, logged, &rule, reason)
+	return nil
 }
 
 // unban is moderation 7.6, with the ban's decision (design §5): --rev
@@ -898,7 +908,10 @@ func (e *Env) unban(ctx context.Context, who string, flags map[string]string) er
 	if err != nil {
 		return err
 	}
-	res, err := e.Auth.Unban(ctx, id, auth.Unbanning{Rev: rev, Mistake: flags["mistake"] == "1", By: e.operator()})
+	audit := func(ctx context.Context, tx pgx.Tx, note string) error {
+		return e.logRowIn(ctx, tx, "unban", &id, nil, nil, note)
+	}
+	res, err := e.Auth.Unban(ctx, id, auth.Unbanning{Rev: rev, Mistake: flags["mistake"] == "1", By: e.operator(), Log: audit})
 	if err != nil {
 		return err
 	}
@@ -913,10 +926,7 @@ func (e *Env) unban(ctx context.Context, who string, flags map[string]string) er
 		line += ". Its inviter's hold is not cleared (invite release)."
 	}
 	e.printf("%s\n", line)
-	if res.Result != "unbanned" {
-		return nil
-	}
-	return e.logRow(ctx, "unban", &id, nil, nil, res.Note)
+	return nil
 }
 
 // inviteMint mints codes with no inviter, for the first account and for

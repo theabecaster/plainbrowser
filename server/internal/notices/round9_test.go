@@ -446,7 +446,7 @@ func TestABanRefusesEvidenceGoneOrReplaced(t *testing.T) {
 	e.exec(`INSERT INTO comment_reports (id, comment_id, reporter, category, host, author, body_copy, created_at)
 		VALUES ($1, $2, $3, 4, $4, $5, 'x', $6)`, r, c, cy.id, host, ana.id, e.clock.Now())
 	before := e.snapshot()
-	if _, err := e.app.Auth.Ban(ctx, ana.id, 2, &read, nil, "comments", "owner"); err == nil || !strings.Contains(err.Error(), "gone or changed") {
+	if _, err := e.app.Auth.Ban(ctx, ana.id, 2, &read, nil, "comments", "owner", nil); err == nil || !strings.Contains(err.Error(), "gone or changed") {
 		t.Fatalf("a replaced report: %v", err)
 	}
 	if e.snapshot() != before {
@@ -455,7 +455,7 @@ func TestABanRefusesEvidenceGoneOrReplaced(t *testing.T) {
 	// Purged, nothing in its place.
 	e.exec(`DELETE FROM comment_reports WHERE id = $1`, r)
 	before = e.snapshot()
-	if _, err := e.app.Auth.Ban(ctx, ana.id, 2, &read, nil, "comments", "owner"); err == nil || !strings.Contains(err.Error(), "gone or changed") {
+	if _, err := e.app.Auth.Ban(ctx, ana.id, 2, &read, nil, "comments", "owner", nil); err == nil || !strings.Contains(err.Error(), "gone or changed") {
 		t.Fatalf("a purged report: %v", err)
 	}
 	if e.snapshot() != before || e.count(`SELECT count(*) FROM accounts WHERE id = $1 AND banned_at IS NOT NULL`, ana.id) != 0 {
@@ -793,4 +793,40 @@ func TestOnlyThePhoneThatCountedItClaimsTheToast(t *testing.T) {
 	if r.list("notices")[0]["claimed"] != true {
 		t.Fatal("the second phone did not claim the newer revision")
 	}
+}
+
+// A ban a previous build made during the deploy on a report the purge is
+// due to take: the purge job repairs the decisions first, so the report
+// the ban rests on is held, never purged before its hold exists.
+func TestThePurgeHoldsAPreviousBuildsBanReportFirst(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	c := e.post(ana, "reported long ago")
+	r := e.report(ben, c)
+	e.clock.Advance(91 * day)
+	e.exec(`UPDATE accounts SET banned_at = $2, ban_rule = 3 WHERE id = $1`, ana.id, e.clock.Now())
+	e.exec(`INSERT INTO sanctions (account_id, kind, rule, report_id, at) VALUES ($1, 'ban', 3, $2, $3)`, ana.id, r, e.clock.Now())
+	e.runJob("expire_reports")
+	if e.count(`SELECT count(*) FROM comment_reports WHERE id = $1`, r) != 1 || e.count(`SELECT count(*) FROM report_holds WHERE report_id = $1`, r) != 1 {
+		t.Fatal("the purge took the report a previous build's ban rests on")
+	}
+	if ev := e.banEvent(ana); ev.State != "active" {
+		t.Fatalf("no decision for the ban: %+v", ev)
+	}
+}
+
+// Every appeal call answers with the entry: a refusal (a stale revision)
+// counts as a read, so it cannot be repeated without bound.
+func TestRefusedAppealsCountAsReads(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	c := e.post(ana, "removed")
+	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "6")
+	ev := e.commentEvent(c)
+	e.seen(ana, ev.ID, 1)
+	e.clock.Set(time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC))
+	for i := 0; i < 120; i++ {
+		e.want(e.appeal(ana, ev.ID, "hidden", 1, "Not the decision I read."), 409, "changed")
+	}
+	e.want(e.appeal(ana, ev.ID, "removed", 1, "Now the decision I read."), 429, "rate_limited")
 }

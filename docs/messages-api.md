@@ -894,7 +894,8 @@ app mirrors 10 and 1,000 in `FixedChoices` (`moderationAppealMinCharacters`,
 `moderationAppealMaxCharacters`). One appeal per decision, ever: a hold and the removal after it
 are two decisions, so a removal can be appealed after its hold was.
 
-Limits (all on the server): reads 120 an hour per account (`notices_read`); acknowledgments 120 an
+Limits (all on the server): reads 120 an hour per account (`notices_read`; every appeal call, refused
+or not, counts as one); acknowledgments 120 an
 hour per account (`notices_seen`); appeals 3 a day per account, 3 a day per device (a bound
 session's), 10 a day per source address (`appeal_account`, `appeal_device`, `appeal_addr`). A
 refused or failed appeal counts nothing.

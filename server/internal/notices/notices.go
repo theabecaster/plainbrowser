@@ -511,6 +511,12 @@ func (s *Service) HandleAppeal(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return errBadRequest
 	}
+	// Every call, refused or not, answers with the entry: it counts as a
+	// read, so a refusal repeated (a stale revision) is bounded too. The
+	// appeal limits below count only an appeal that is stored.
+	if err := ratelimit.Hit(ctx, s.Pool, s.now(), limRead, accountKey(sess.Account)); err != nil {
+		return err
+	}
 	addr := ratelimit.AddressKey(s.RateKey, httpx.ClientAddr(r))
 	var out *Notice
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {

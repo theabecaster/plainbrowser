@@ -1,7 +1,7 @@
 ---
 title: Reading List
 title_es: Lista de lectura
-keys: { en: [reading list, saved pages, read later list, saved articles, offline articles, my saved pages, where are saved pages, delete from reading list, mark as read, find saved article, read later pages], es: [lista de lectura, páginas guardadas, mis páginas guardadas, artículos guardados, borrar de lista de lectura, marcar como leída, dónde están mis páginas guardadas, páginas para leer después] }
+keys: { en: [reading list, saved pages, read later list, saved articles, offline articles], es: [lista de lectura, páginas guardadas] }
 place: readingList
 kind: howto
 since: 2612091530

@@ -1,7 +1,7 @@
 ---
 title: iCloud is full, so Plain can't sync
 title_es: iCloud está lleno y Plain no puede sincronizar
-keys: { en: [icloud full, icloud storage full, can't sync, sync stopped, sync not working, tabs not syncing, storage full, no space icloud, out of icloud storage, icloud out of space, sync error, favorites not syncing, buy more storage, free up icloud], es: [icloud lleno, sin espacio icloud, no sincroniza, la sincronización no funciona, almacenamiento lleno, icloud sin espacio, no hay espacio en icloud, liberar espacio, error de sincronización, no se sincronizan los favoritos] }
+keys: { en: [icloud full, icloud storage full, can't sync, sync stopped, sync not working, tabs not syncing, storage full, no space icloud], es: [icloud lleno, sin espacio icloud, no sincroniza, la sincronización no funciona, almacenamiento lleno] }
 place: none
 kind: problem
 since: 2612091530

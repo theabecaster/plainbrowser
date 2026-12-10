@@ -1,7 +1,7 @@
 ---
 title: Summarize a page
 title_es: Resumir una página
-keys: { en: [summarize, summary, tldr, short version, key points, apple intelligence, pinch, turn on apple intelligence, summarize missing, no summarize, summarise, summarizing, summary of this page, summarize article, sum up, short summary, summarize not showing], es: [resumir, resumen, resumen de la página, activar apple intelligence, no aparece resumir, resumo una página, resumen del artículo, resumir artículo, hacer un resumen, no sale resumir, resumir la página] }
+keys: { en: [summarize, summary, tldr, short version, key points, apple intelligence, pinch, turn on apple intelligence, summarize missing, no summarize, summarise, summarizing], es: [resumir, resumen, resumen de la página, activar apple intelligence, no aparece resumir, resumo una página] }
 place: page.summarize
 kind: howto
 since: 2612091530

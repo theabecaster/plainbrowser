@@ -1,7 +1,7 @@
 ---
 title: The side pane
 title_es: El panel lateral
-keys: { en: [side pane, side panel, history beside page, find beside page, reader beside page, messages beside page, pane width, full width, divider, resize pane, ipad sidebar, panel beside page, open side pane, close side pane, history next to the page, make pane wider], es: [panel lateral, ancho del panel, más ancho, más estrecho, divisor, historial al lado, mensajes al lado, al lado de la página, abrir panel lateral, cerrar panel lateral, panel al costado, historial junto a la página] }
+keys: { en: [side pane, side panel, history beside page, find beside page, reader beside page, messages beside page, pane width, wider, narrower, full width, divider, resize pane, ipad sidebar], es: [panel lateral, ancho del panel, más ancho, más estrecho, divisor, historial al lado, mensajes al lado, al lado de la página] }
 place: none
 kind: howto
 since: 2612091530

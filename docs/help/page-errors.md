@@ -1,7 +1,7 @@
 ---
 title: What a page error says
 title_es: Qué dice un error de página
-keys: { en: [you're offline, can't find this site, site isn't answering, site took too long to answer, error page, this address doesn't work, cellular data is off for plain, wi-fi is off for plain, page won't load, page won't open, no internet page, site is down, page can't open, can't connect to site], es: [estás sin conexión, no encuentra este sitio, el sitio no responde, el sitio tardó demasiado, página de error, los datos móviles están apagados para plain, la página no carga, no abre la página, el sitio está caído, no conecta, no puedo entrar al sitio, error al cargar] }
+keys: { en: [you're offline, can't find this site, site isn't answering, site took too long to answer, error page, this address doesn't work, cellular data is off for plain, wi-fi is off for plain], es: [estás sin conexión, no encuentra este sitio, el sitio no responde, el sitio tardó demasiado, página de error, los datos móviles están apagados para plain] }
 place: none
 kind: problem
 since: 2612091530

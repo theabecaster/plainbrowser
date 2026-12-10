@@ -1,7 +1,7 @@
 ---
 title: Who can read my messages
 title_es: Quién puede leer mis mensajes
-keys: { en: [encrypted, end-to-end, who can read, can plain read, message privacy, secure messages, are messages private, can anyone read my chats, encryption, are my messages safe, does plain see my messages, who sees my messages], es: [cifrado, quién puede leer, plain lee mis mensajes, mensajes privados, alguien puede leer mis mensajes, encriptado, son seguros mis mensajes, plain ve mis mensajes, quién ve mis mensajes, cifrados] }
+keys: { en: [encrypted, end-to-end, who can read, can plain read, message privacy, secure messages, server], es: [cifrado, quién puede leer, plain lee mis mensajes, seguridad] }
 place: none
 kind: privacy
 since: 2612091530

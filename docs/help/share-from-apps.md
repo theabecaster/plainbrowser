@@ -1,7 +1,7 @@
 ---
 title: Plain in other apps' share sheet
 title_es: Plain en la hoja de compartir de otras apps
-keys: { en: [share sheet, share from another app, share extension, share to plain, share sheet shows nobody, nobody in share sheet, send from instagram, from other apps, send later, friend didn't get it, save from another app, share to plain from instagram, plain in share menu, plain missing from share sheet, send from other app], es: [compartir desde otra app, hoja de compartir, no aparece nadie, guardar desde otra app, desde otra app, compartir a plain, enviar más tarde, compartir desde instagram, plain no aparece en compartir, menú compartir] }
+keys: { en: [share sheet, share from another app, share extension, share to plain, share sheet shows nobody, nobody in share sheet, send from instagram, from other apps, send later, friend didn't get it, save from another app], es: [compartir desde otra app, hoja de compartir, no aparece nadie, guardar desde otra app, desde otra app, compartir a plain, enviar más tarde] }
 place: none
 kind: howto
 since: 2612091530

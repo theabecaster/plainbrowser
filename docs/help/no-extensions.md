@@ -1,7 +1,7 @@
 ---
 title: Extensions
 title_es: Extensiones
-keys: { en: [extensions, chrome extensions, add-ons, plugins, install extension, safari extensions, ublock, add extension, browser extensions, support extensions, can i install extensions, userscripts, tampermonkey], es: [extensiones, complementos, instalar extensión, agregar extensión, extensiones de chrome, instalar complementos, plugins, extensión de bloqueo] }
+keys: { en: [extensions, chrome extensions, add-ons, plugins, install extension, safari extensions, ublock], es: [extensiones, complementos, instalar extensión] }
 place: none
 kind: absent
 since: 2612091530

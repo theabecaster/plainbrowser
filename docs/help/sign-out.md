@@ -1,7 +1,7 @@
 ---
 title: Sign out of Messages
 title_es: Cerrar sesión en Messages
-keys: { en: [sign out, log out, logout, signout, leave messages, signing out, logged out, log out of messages, sign out of my account, log off], es: [cerrar sesión, salir de mensajes, cerrar sesión de mensajes, salir de mi cuenta, desconectarme, cierro sesión] }
+keys: { en: [sign out, log out, logout, signout, leave messages, signing out, logged out], es: [cerrar sesión, salir de mensajes] }
 place: passport.signOut
 kind: howto
 since: 2612091530

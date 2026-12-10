@@ -1,7 +1,7 @@
 ---
 title: Open a page in the other pane
 title_es: Abrir una página en el otro panel
-keys: { en: [other pane, open in other pane, swap panes, close pane, two pages, side by side, second page, split link, ipad panes, duo panes, open link in other pane, second pane, two panes, pane on the right, swap the pages], es: [otro panel, abrir en el otro panel, intercambiar paneles, cerrar panel, dos páginas, lado a lado, segundo panel, dos paneles, abrir en el otro lado, cambiar paneles, cerrar el panel] }
+keys: { en: [other pane, open in other pane, swap panes, close pane, two pages, side by side, second page, split link, ipad panes, duo panes], es: [otro panel, abrir en el otro panel, intercambiar paneles, cerrar panel, dos páginas, lado a lado] }
 place: none
 kind: howto
 since: 2612091530

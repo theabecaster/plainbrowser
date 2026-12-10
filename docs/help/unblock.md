@@ -1,7 +1,7 @@
 ---
 title: Unblock someone
 title_es: Desbloquear a alguien
-keys: { en: [unblock, unblock someone, undo block, blocked by mistake, blocked list, remove block, unblocking, unblock a friend, see who i blocked, blocked people, let them message me again], es: [desbloquear, quitar bloqueo, bloqueé por error, desbloqueo a alguien, desbloquear a una persona, lista de bloqueados, bloqueados, quitar de bloqueados, desbloquear amigo, ver bloqueados, a quién bloqueé, desbloqueo] }
+keys: { en: [unblock, unblock someone, undo block, blocked by mistake, blocked list, remove block, unblocking], es: [desbloquear, quitar bloqueo, bloqueé por error, desbloqueo a alguien, desbloquear a una persona, lista de bloqueados, bloqueados, quitar de bloqueados] }
 place: passport
 kind: howto
 since: 2612091530

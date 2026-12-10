@@ -1,7 +1,7 @@
 ---
 title: Link previews when you send
 title_es: Vista previa de enlaces al enviar
-keys: { en: [link preview, preview card, remove preview, paste link, send link as text, post card, link card, send link without preview, remove the preview card, preview shows when i paste, big preview in chat], es: [vista previa, quitar vista previa, pegar enlace, enviar enlace como texto, tarjeta del enlace, quitar la tarjeta, enviar enlace sin vista previa, quito la vista previa, sale una vista previa, mandar link sin vista previa] }
+keys: { en: [link preview, preview card, remove preview, paste link, send link as text, card, post card], es: [vista previa, tarjeta, quitar vista previa, pegar enlace, enviar enlace como texto] }
 place: none
 kind: howto
 since: 2612091530

@@ -1,7 +1,7 @@
 ---
 title: Mention someone with @
 title_es: Mencionar a alguien con @
-keys: { en: [mention, at mention, tag someone, @, @name, notify one person, tag a person, mention someone], es: [mencionar, mención, etiquetar, arroba, avisar a alguien, etiquetar a alguien, mencionar a alguien, arrobar, nombrar a alguien, menciono a alguien] }
+keys: { en: [mention, at mention, tag someone, @, @name, notify one person], es: [mencionar, mención, etiquetar, arroba, avisar a alguien] }
 place: none
 kind: howto
 since: 2612091530

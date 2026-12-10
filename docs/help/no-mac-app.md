@@ -1,7 +1,7 @@
 ---
 title: Plain on a Mac
 title_es: Plain en una Mac
-keys: { en: [mac, mac app, macbook, desktop app, android, pc app, laptop, plain for pc, plain for android, android app, imac, plain on my computer], es: [mac, app para mac, computadora, android, plain para mac, laptop, app para android, plain en la compu, pc] }
+keys: { en: [mac, mac app, macbook, desktop app, computer, windows, android], es: [mac, app para mac, computadora, android] }
 place: none
 kind: absent
 since: 2612091530

@@ -1,7 +1,7 @@
 ---
 title: Leave private browsing
 title_es: Salir de la navegación privada
-keys: { en: [leave private, exit private, stop private, turn off private, close private mode, back to normal tabs, get out of private, exit incognito, leave incognito, back to regular tabs, go back to normal browsing, stop incognito], es: [salir de privado, dejar el modo privado, volver a pestañas normales, salir del modo privado, salir de incógnito, volver a lo normal, quitar modo privado, salgo de privado, dejar incógnito] }
+keys: { en: [leave private, exit private, stop private, turn off private, close private mode, back to normal tabs], es: [salir de privado, dejar el modo privado, volver a pestañas normales] }
 place: tabs.private
 kind: howto
 since: 2612091530

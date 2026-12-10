@@ -1,7 +1,7 @@
 ---
 title: AutoFill: addresses and cards
 title_es: AutoFill: direcciones y tarjetas
-keys: { en: [autofill, credit card, save card, payment card, fill forms, shipping address, scan card, debit card, delete card, remove card, delete my card, card number, checkout, security code, cvv, card won't fill], es: [autocompletar, tarjeta, guardar tarjeta, rellenar formularios, llenar tarjeta, llenar formularios, página de pago, pagar, tarjeta de crédito, tarjeta de débito, escanear tarjeta, datos de la tarjeta, rellenar tarjeta, borrar tarjeta, quitar tarjeta, borro mi tarjeta, número de tarjeta, código de seguridad, no llena la tarjeta, cvv] }
+keys: { en: [autofill, credit card, save card, payment card, fill forms, address, shipping address, scan card, debit card], es: [autocompletar, tarjeta, guardar tarjeta, dirección, rellenar formularios, llenar tarjeta, llenar formularios, página de pago, pagar, tarjeta de crédito, tarjeta de débito, escanear tarjeta, datos de la tarjeta, rellenar tarjeta] }
 place: settings.autofill
 kind: howto
 since: 2612091530

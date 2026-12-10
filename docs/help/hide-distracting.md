@@ -1,7 +1,7 @@
 ---
 title: Hide distracting items on a site
 title_es: Ocultar elementos molestos de un sitio
-keys: { en: [hide items, hide distracting, remove element, hide banner, annoying box, sticky header, unhide, show hidden items, hidden items, bring back hidden, undo hide, hide ads, hide parts of a page, hide part of a site, things i hid, hide something on a page, block an element, remove annoying boxes, remove things from a page, element blocker], es: [ocultar elementos, quitar elementos molestos, volver a mostrar, mostrar elementos ocultos, elementos ocultos, deshacer ocultar, ocultar anuncios, quitar banner, ocultar partes de una página, quitar cosas de una página, cosas ocultas, quitar cosas molestas, quitar un anuncio, quitar elementos, esconder elementos] }
+keys: { en: [hide items, hide distracting, remove element, hide banner, annoying box, sticky header, unhide, show hidden items, hidden items, bring back hidden, undo hide, hide ads, hide parts of a page, hide part of a site, things i hid], es: [ocultar elementos, quitar elementos molestos, volver a mostrar, mostrar elementos ocultos, elementos ocultos, deshacer ocultar, ocultar anuncios, quitar banner, ocultar partes de una página, quitar cosas de una página, cosas ocultas] }
 place: page.siteSettings
 kind: howto
 since: 2612091530

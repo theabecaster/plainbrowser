@@ -1,7 +1,7 @@
 ---
 title: Remove someone from a group, or leave it
 title_es: Quitar a alguien de un grupo, o salir
-keys: { en: [remove from group, remove member, kick from group, remove someone from group, leave group, exit group, group admin, get out of group, kick someone out, remove a person from group], es: [quitar del grupo, sacar del grupo, salir del grupo, eliminar miembro, salirme del grupo, dejar el grupo, abandonar grupo, salir de un grupo, sacar a alguien del grupo, quitar a alguien del grupo, eliminar a alguien del grupo, me salgo del grupo, expulsar] }
+keys: { en: [remove from group, remove member, kick from group, remove someone from group, leave group, exit group, group admin, get out of group], es: [quitar del grupo, sacar del grupo, salir del grupo, eliminar miembro, salirme del grupo, dejar el grupo, abandonar grupo, salir de un grupo] }
 place: messages
 kind: howto
 since: 2612091530

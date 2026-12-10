@@ -1,7 +1,7 @@
 ---
 title: What Not Secure means
 title_es: Qué significa Not Secure
-keys: { en: [not secure, not safe, site not secure, http, no padlock, warning in address bar, unsafe site, insecure page, is this site safe, not secure in address bar, says not secure, site says not secure, unsafe connection], es: [no seguro, sitio no seguro, advertencia, página insegura, es seguro este sitio, dice no seguro, dice not secure, sitio inseguro, conexión insegura, es seguro entrar, no es seguro] }
+keys: { en: [not secure, not safe, site not secure, http, no padlock, warning in address bar, unsafe site, insecure page, is this site safe], es: [no seguro, sitio no seguro, advertencia, página insegura, es seguro este sitio] }
 place: none
 kind: problem
 since: 2612091530

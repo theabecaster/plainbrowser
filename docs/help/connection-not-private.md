@@ -1,7 +1,7 @@
 ---
 title: This connection isn't private
 title_es: Qué significa This connection isn't private
-keys: { en: [connection isn't private, not private, certificate, bad certificate, certificate warning, visit anyway, go back warning, security warning, site can't prove who it is, expired certificate, your connection is not private, warning before site opens, invalid certificate, site not trusted, privacy error], es: [conexión no privada, certificado, advertencia de seguridad, visitar de todos modos, certificado vencido, la conexión no es privada, aviso de seguridad, certificado inválido, me sale una advertencia, pantalla de advertencia, sitio no confiable, error de privacidad] }
+keys: { en: [connection isn't private, not private, certificate, bad certificate, certificate warning, visit anyway, go back warning, security warning, site can't prove who it is, expired certificate], es: [conexión no privada, certificado, advertencia de seguridad, visitar de todos modos, certificado vencido] }
 place: none
 kind: problem
 since: 2612091530

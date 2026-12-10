@@ -1,7 +1,7 @@
 ---
 title: Mute the first-launch music
 title_es: Silenciar la música de bienvenida
-keys: { en: [music, intro music, mute music, turn off music, background music, speaker, silence intro, annoying music, turn off the music, music at the start, welcome music, stop the music, mute the intro], es: [música, música de bienvenida, silenciar música, quitar música, bocina, apagar la música, quitar la música, música al inicio, parar la música, silenciar bienvenida] }
+keys: { en: [music, intro music, mute music, turn off music, sound, background music, speaker, quiet, silence intro], es: [música, música de bienvenida, silenciar música, quitar música, sonido, bocina] }
 place: none
 kind: howto
 since: 2612091530

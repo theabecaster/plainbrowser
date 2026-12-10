@@ -1,7 +1,7 @@
 ---
 title: React to a message
 title_es: Reaccionar a un mensaje
-keys: { en: [react, reaction, reactions, emoji, heart, thumbs up, like a message, tapback, double tap, remove reaction, reacting, heart a message, react with emoji, add a reaction, undo reaction], es: [reaccionar, reacción, reacciones, emoji, corazón, me gusta, doble toque, reacciono a un mensaje, reaccionar con emoji, poner corazón, quitar reacción, poner like, reaccionar a un mensaje] }
+keys: { en: [react, reaction, reactions, emoji, heart, thumbs up, like a message, tapback, double tap, remove reaction, reacting], es: [reaccionar, reacción, reacciones, emoji, corazón, me gusta, doble toque, reacciono a un mensaje] }
 place: none
 kind: howto
 since: 2612091530

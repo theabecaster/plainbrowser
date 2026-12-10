@@ -1,7 +1,7 @@
 ---
 title: Save a page to read later
 title_es: Guardar una página para leer después
-keys: { en: [read later, save for later, read offline, save article, saved copy, showing your saved copy, offline copy, keep a copy, save page for later, read it later, save without internet, keep for later], es: [leer después, guardar para luego, leer sin conexión, copia guardada, copia sin conexión, guardar artículo, leer más tarde, guardar para después, leer luego, guardar página para después, leer sin internet, guardar para leer] }
+keys: { en: [read later, save for later, read offline, offline, save article, saved copy, showing your saved copy, offline copy, keep a copy], es: [leer después, guardar para luego, leer sin conexión, copia guardada, copia sin conexión, guardar artículo, leer más tarde] }
 place: page.readLater
 kind: howto
 since: 2612091530

@@ -1,7 +1,7 @@
 ---
 title: Camera, microphone and location for a site
 title_es: Cámara, micrófono y ubicación para un sitio
-keys: { en: [permission, location, camera, microphone, allow location, site asked, motion, said no to location, denied permission, allow camera, site wants my location, camera access, mic access, block location, website asking for location], es: [permisos, ubicación, cámara, micrófono, permitir ubicación, la página pide fotos, permitir cámara, acceso a la cámara, acceso al micrófono, el sitio pide mi ubicación, bloquear ubicación, permitir micrófono] }
+keys: { en: [permission, location, camera, microphone, allow location, site asked, motion, said no to location, denied permission], es: [permisos, ubicación, cámara, micrófono, permitir ubicación, la página pide fotos] }
 place: page.permissions
 kind: howto
 since: 2612091530

@@ -1,7 +1,7 @@
 ---
 title: Make Plain your default browser
 title_es: Plain como navegador predeterminado
-keys: { en: [default browser, open links in plain, set default, instead of safari, links open in safari, default app, make plain default, set plain as default, always open in plain, change default browser, set as default browser, links keep opening in safari], es: [navegador predeterminado, abrir enlaces en plain, en vez de safari, hacer plain predeterminado, poner plain por defecto, navegador por defecto, cambiar navegador predeterminado, enlaces abren en safari] }
+keys: { en: [default browser, open links in plain, set default, instead of safari, links open in safari, default app], es: [navegador predeterminado, abrir enlaces en plain, en vez de safari] }
 place: none
 kind: howto
 since: 2612091530

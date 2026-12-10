@@ -1,7 +1,7 @@
 ---
 title: Browse for Me: an answer from several sites
 title_es: Browse for Me: una respuesta de varios sitios
-keys: { en: [browse for me, answer from the web, research, binoculars, ai search, summarize search, search several sites, answer with sources, research a question, ask the web, web answer with sources, compare sites], es: [buscar por mí, respuesta de varios sitios, preguntarle a internet, buscar en varios sitios, respuesta con fuentes, binoculares, búsqueda con ia, investigar] }
+keys: { en: [browse for me, ask a question, answer from the web, research, binoculars, ai search, summarize search], es: [buscar por mí, pregunta, respuesta de varios sitios] }
 place: none
 kind: howto
 since: 2612091530

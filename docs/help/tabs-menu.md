@@ -1,7 +1,7 @@
 ---
 title: The Tabs button's menu
 title_es: El menú del botón Tabs
-keys: { en: [tabs menu, hold tabs, long press tabs, previous tab, next tab, show all tabs, close tab, close this tab, switch tabs, tab shortcuts, close current tab, last tab, go to previous tab, tab grid, go to next tab, jump to next tab, long press tabs icon, press and hold tabs, tab before, go back a tab, hold the tabs button, tabs button menu], es: [menú de pestañas, mantener pulsado pestañas, pestaña anterior, pestaña siguiente, cerrar pestaña, mostrar todas las pestañas, pestaña de antes, volver a la pestaña anterior, última pestaña, botón de pestañas, ir a la pestaña anterior, cuadrícula de pestañas, mantener presionado pestañas, mantener el botón de pestañas, menú del botón de pestañas] }
+keys: { en: [tabs menu, hold tabs, long press tabs, previous tab, next tab, show all tabs, close tab, close this tab, switch tabs, tab shortcuts, close current tab, last tab, go to previous tab, tab grid, tabs button, go to next tab, jump to next tab, long press tabs icon, press and hold tabs, tab before, go back a tab], es: [menú de pestañas, mantener pulsado pestañas, pestaña anterior, pestaña siguiente, cerrar pestaña, mostrar todas las pestañas, pestaña de antes, volver a la pestaña anterior, última pestaña, botón de pestañas, ir a la pestaña anterior, cuadrícula de pestañas, mantener presionado pestañas] }
 place: none
 kind: howto
 since: 2612091530

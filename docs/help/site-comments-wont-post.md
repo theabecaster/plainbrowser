@@ -1,7 +1,7 @@
 ---
 title: Why a comment won't post
 title_es: Por qué no se publica un comentario
-keys: { en: [can't post, couldn't post, link not allowed, too many links, already posted, commenting paused, comment won't post, comment not posting, can't comment, comment error, comments paused, comment won't send], es: [no se publica, enlace no permitido, ya publicaste esto, no puedo comentar, no se publica mi comentario, mi comentario no sale, error al comentar, comentarios pausados] }
+keys: { en: [can't post, couldn't post, link not allowed, too many links, already posted, commenting paused], es: [no se publica, enlace no permitido, ya publicaste esto] }
 place: none
 kind: howto
 since: 2612091530

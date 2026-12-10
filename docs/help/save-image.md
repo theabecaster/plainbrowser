@@ -1,7 +1,7 @@
 ---
 title: Save or copy an image from a page
 title_es: Guardar o copiar una imagen de una página
-keys: { en: [save image, copy image, download picture, save photo from web, long press image, touch and hold image, save picture to photos, image menu, save to camera roll, gallery, save photo, keep a picture from website, save a picture, copy a picture], es: [guardar imagen, copiar imagen, descargar foto, guardar foto de la web, mantener pulsada imagen, guardar foto, galería, guardar en la galería, guardo una foto, guardar imagen en fotos, carrete, descargar imagen, imágenes, guardar una imagen, descargar imagen de la web, copiar una foto, bajar imagen, bajar foto] }
+keys: { en: [save image, copy image, download picture, save photo from web, long press image, touch and hold image, save picture to photos, image menu, save to camera roll, gallery, save photo], es: [guardar imagen, copiar imagen, descargar foto, guardar foto de la web, mantener pulsada imagen, guardar foto, galería, guardar en la galería, guardo una foto, guardar imagen en fotos, carrete, descargar imagen, imágenes] }
 place: none
 kind: howto
 since: 2612091530

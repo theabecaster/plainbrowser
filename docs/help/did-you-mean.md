@@ -1,7 +1,7 @@
 ---
 title: Plain went somewhere else, or searched instead
 title_es: Plain fue a otro sitio o buscó en su lugar
-keys: { en: [did you mean, went to instead, searched instead, typo, misspelled address, wrong site, corrected address, can't find site, why did it search, why did it go to a different site, mistyped, mistyped address, typed wrong, suggested sites, opened the wrong site, took me somewhere different, address searched instead, address autocorrected, went somewhere else], es: [quisiste decir, fue a otro sitio, buscó en su lugar, error al escribir, dirección mal escrita, por qué buscó, escribí mal, me equivoqué al escribir, sitios sugeridos, página con opciones, me llevó a otro sitio, abrió otra página, corrigió la dirección, escribí la dirección y buscó, se fue a otra página, sitio equivocado] }
+keys: { en: [did you mean, went to instead, searched instead, typo, misspelled address, wrong site, corrected address, can't find site, why did it search, why did it go to a different site, mistyped, mistyped address, typed wrong, suggested sites], es: [quisiste decir, fue a otro sitio, buscó en su lugar, error al escribir, dirección mal escrita, por qué buscó, escribí mal, me equivoqué al escribir, sitios sugeridos, página con opciones] }
 place: none
 kind: problem
 since: 2612091530

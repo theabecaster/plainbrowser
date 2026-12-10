@@ -1,7 +1,7 @@
 ---
 title: The More menu
 title_es: El menú More
-keys: { en: [three dots, page menu, toolbar, plain settings, where are settings, three dot menu, dots button, more button, menu button, the button with dots, all the options], es: [tres puntos, ajustes de plain, configuración de plain, opciones de la página, más opciones, menú de tres puntos, botón de tres puntos, los tres puntitos, botón más, dónde están los ajustes, menú de la página, puntitos] }
+keys: { en: [more, menu, three dots, page menu, options, where is, toolbar, settings, plain settings, where are settings], es: [menú, tres puntos, opciones, ajustes, ajustes de plain, configuración de plain, opciones de la página, más opciones, menú de tres puntos] }
 place: page.menu
 kind: howto
 since: 2612091530

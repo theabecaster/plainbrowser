@@ -1,7 +1,7 @@
 ---
 title: Cookie banners
 title_es: Avisos de cookies
-keys: { en: [cookie banner, cookie popup, consent popup, accept cookies, gdpr, cookie consent, cookie notice, cookie pop up, accept all cookies, cookies message, see the cookie banner, cookie window, reject cookies], es: [banner de cookies, aviso de cookies, aceptar cookies, ventana de cookies, mensaje de cookies, rechazar cookies, aceptar todas las cookies, ver el aviso de cookies, cartel de cookies, popup de cookies] }
+keys: { en: [cookie banner, cookie popup, consent popup, accept cookies, gdpr, cookie consent, cookie notice], es: [banner de cookies, aviso de cookies, aceptar cookies] }
 place: page.cookieBanners
 kind: howto
 since: 2612091530

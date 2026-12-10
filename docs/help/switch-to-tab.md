@@ -1,7 +1,7 @@
 ---
 title: Jump to a tab you already have open
 title_es: Saltar a una pestaña que ya tienes abierta
-keys: { en: [switch to tab, switch to window, find open tab, already open, duplicate tab, search my tabs, go to open tab, which tab, page already open, same page open twice, go to tab already open, find a tab, duplicate tabs], es: [cambiar de pestaña, pestaña abierta, ya abierta, buscar pestaña, pestaña duplicada, cambiar a ventana, misma página dos veces, ir a la pestaña abierta, encontrar una pestaña, pestañas repetidas] }
+keys: { en: [switch to tab, switch to window, find open tab, already open, duplicate tab, search my tabs, go to open tab, which tab, page already open], es: [cambiar de pestaña, pestaña abierta, ya abierta, buscar pestaña, pestaña duplicada, cambiar a ventana] }
 place: none
 kind: howto
 since: 2612091530

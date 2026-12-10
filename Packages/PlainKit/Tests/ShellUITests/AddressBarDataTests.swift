@@ -75,7 +75,11 @@ struct AddressBarDataTests {
     }
 
     @Test func theFirstListForAKeystrokeAlreadyHasTheCachedEngineRows() async throws {
-        let data = LiveAddressBarData { SuggestionClient(http: ByQueryEngine(answers: Self.answers)) }
+        // The answer comes in time by design: a hold of a minute, not 120 ms, so a loaded Mac's
+        // slow delivery of the fake's answer is not read as a late one (it flaked: [] between).
+        let data = LiveAddressBarData(
+            makeClient: { SuggestionClient(http: ByQueryEngine(answers: Self.answers)) }, holdWindow: .seconds(60)
+        )
         await data.attach(try AppDatabase.inMemory())
         await data.suggestions(for: "kotl") { _ in }
 
@@ -87,7 +91,11 @@ struct AddressBarDataTests {
     }
 
     @Test func engineRowsStayInPlaceUntilTheNextAnswer() async throws {
-        let data = LiveAddressBarData { SuggestionClient(http: ByQueryEngine(answers: Self.answers)) }
+        // The answer comes in time by design: a hold of a minute, not 120 ms, so a loaded Mac's
+        // slow delivery of the fake's answer is not read as a late one (it flaked: [] between).
+        let data = LiveAddressBarData(
+            makeClient: { SuggestionClient(http: ByQueryEngine(answers: Self.answers)) }, holdWindow: .seconds(60)
+        )
         await data.attach(try AppDatabase.inMemory())
         await data.suggestions(for: "swift") { _ in }
 

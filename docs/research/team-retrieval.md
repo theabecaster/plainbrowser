@@ -15,7 +15,24 @@ The held-out third is now spent: it was measured twice, and about 30 of its miss
 
 ## Published work
 
-(Sources checked on their primary pages: see below. To be filled from the source check before any retrieval code is used.)
+Each source was opened on 2026-12-10. The Elastic and Anthropic pages were read through a summarizing fetch; the RRF paper was read as a PDF.
+
+| | Finding | Source | Status |
+|---|---|---|---|
+| 1 | Fuse keyword (BM25) and dense rankings by reciprocal rank fusion. It uses ranks only, needs no score calibration, and has a constant k=60. | Elastic, "Hybrid search" (elastic.co/search-labs/blog/hybrid-search-elasticsearch): RRF "doesn't require any score calibration or normalization". Elastic RRF reference: `rank_constant` "Defaults to `60`". Cormack, Clarke, Büttcher 2009 (cormack.uwaterloo.ca/cormacksigir09-rrf.pdf): "k = 60 was fixed during a pilot investigation"; "the choice was not critical". AWS Builder, "Hybrid search and reranking: what each one actually buys you". | Verified |
+| 2 | Adding a short context to each chunk before embedding and BM25 cuts retrieval failures. | Anthropic, "Introducing Contextual Retrieval" (anthropic.com/news/contextual-retrieval): failures at top 20 drop by 35 % with contextual embeddings, 49 % with contextual BM25 added, and 67 % with reranking. | Verified as reductions. The absolute rates 5.7 → 3.7 → 2.9 → 1.9 % fit those reductions but were not seen as quoted text. |
+| 3 | Index likely questions with each document (doc2query). Generated queries in other languages help cross-lingual dense retrieval. | Nogueira et al., "Document Expansion by Query Prediction" (arXiv 1904.08375). Zhuang, Shou, Zuccon, "Augmenting Passage Representations with Query Generation for Enhanced Cross-Lingual Dense Retrieval" (arXiv 2305.03950, SIGIR 2023). | Verified |
+| 4 | HyDE: the model drafts a hypothetical answer, which is then embedded. One more model call per question. | Gao, Ma, Lin, Callan (arXiv 2212.10496) | Verified. Not planned. |
+| 5 | Multilingual retrievers favour other-language documents, so Spanish is measured on its own. | arXiv 2604.05684 ("prioritize unrelated English documents") | Partly: this is a language bias; no primary source for a plain score gap. |
+| 6 | A search hit is not answer quality. | eRAG (arXiv 2404.13781): relevance-label evaluation "shows a small correlation" with downstream RAG performance. | Partly: a general critique, and the evidence is mixed. We report both numbers. |
+| 7 | text-embedding-3-small is much better across languages than ada-002. | OpenAI (openai.com/index/new-embedding-models-and-api-updates): MIRACL average 44.0 % against 31.4 % for ada-002 (3-large: 54.9 %). | Verified |
+
+**What we take from them:**
+- Hybrid search with RRF, not embeddings alone, so exact control names still match.
+- A context line per article, and generated questions in English and Spanish indexed with it. These cost nothing per question and are tried first.
+- No reranker call and no HyDE. The answering model already reads the k articles; sending 4 or 5 is the cheaper test.
+- Spanish is measured on its own.
+- The end-to-end eval is reported beside the search rate.
 
 ## The fresh set, locked
 

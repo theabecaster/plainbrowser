@@ -197,6 +197,8 @@ final class MessagesButtonTapsTests: XCTestCase {
         attachScreenInUse(app, "show-website-mid-opening")
         if said.contains("form=pane") {
             XCTAssertTrue(said.contains("phase=opening"), "pressed while the viewer still faded in: \(said)")
+            let opacity = said.split(separator: " ").first { $0.hasPrefix("opacity=") }.flatMap { Double($0.dropFirst(8)) }
+            XCTAssertTrue(opacity.map { $0 > 0 && $0 < 1 } ?? false, "the viewer was part-faded at the press: \(said)")
             XCTAssertEqual(picture, "screen", "the change of place left from the screen as drawn: \(said)")
             let messages = app.descendants(matching: .any)["chat.conversation"].firstMatch
             XCTAssertTrue(messages.exists && messages.isHittable, "beside the page Messages stays")

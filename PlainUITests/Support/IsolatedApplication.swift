@@ -58,7 +58,8 @@ extension XCUIApplication {
 
     /// Closes the focused address field's sheet (the start screen's, or the search sheet over a
     /// page), keyboard up: its handle (the sheet rises from the bottom) or Cancel (the bar is at
-    /// the top, the Duo's inner screen), else Command-period (the field's own Escape), else a tap
+    /// the top, the Duo's inner screen), else Command-period while the field has focus (its own
+    /// Escape; elsewhere the key is Stop), else a tap
     /// outside. A blind tap would land on the address bar at the top, on a key at the bottom, or
     /// in the search card: beside a side pane XCTest reports Cancel as not hittable, and the tap
     /// outside landed in the card and left the field open (three tests on dev, 2026-12-10).
@@ -69,9 +70,13 @@ extension XCUIApplication {
             close.tap()
         } else if cancel.exists, cancel.isHittable {
             cancel.tap()
-        } else {
+        } else if textFields["searchField"].firstMatch.hasKeyboardFocus {
+            // Only with the field focused: elsewhere Command-period is Stop, and would stop a
+            // page still loading (codex review, 2026-12-10).
             typeKey(".", modifierFlags: .command)
             if keyboards.firstMatch.waitForNonExistence(timeout: 3) { return }
+            tapOutsideOverlay()
+        } else {
             tapOutsideOverlay()
         }
     }

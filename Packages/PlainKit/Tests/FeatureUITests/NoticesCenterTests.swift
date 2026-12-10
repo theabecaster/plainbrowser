@@ -747,25 +747,34 @@ import Testing
     }
 
     /// The keyboard comes back to a field whose row turned into a placeholder only on the same
-    /// screen: a placeholder scrolled away before it was shown, or the screen closing, ends it.
+    /// screen: a placeholder scrolled away before it was shown, or the screen closing, ends it;
+    /// another screen's placeholder or closing does not.
     @Test func theKeyboardReturnsOnlyToTheRowItLeft() async throws {
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, text: "x"), seen: true)
         await center.becameActive()
         center.startAppeal("h1")
-        let typing = NoticesCenter.TypingIn(screen: UUID(), id: "h1")
+        let mine = UUID(), other = UUID()
+        let typing = NoticesCenter.TypingIn(screen: mine, id: "h1")
         center.typingIn = typing
         await server.operatorChanges("h1") { $0.phase = .removed; $0.rule = 6 }
         await center.refresh(force: true)
-        // Scrolled away while still a placeholder: ended.
+        // Another screen's placeholder scrolled away, and the banned Passport's (no screen): kept.
+        center.entryDisappeared("h1", on: other)
         center.entryDisappeared("h1")
+        #expect(center.typingIn == typing)
+        // Its own, still a placeholder: ended.
+        center.entryDisappeared("h1", on: mine)
         #expect(center.typingIn == nil)
         // Shown, then its placeholder goes as the row replaces it: kept for the row.
         center.typingIn = typing
         await center.acknowledge([try #require(center.notice("h1"))])
-        center.entryDisappeared("h1")
+        center.entryDisappeared("h1", on: mine)
         #expect(center.typingIn == typing)
-        center.screenClosed()
+        // Another screen closing keeps it; its own closing ends it.
+        center.screenClosed(other)
+        #expect(center.typingIn == typing)
+        center.screenClosed(mine)
         #expect(center.typingIn == nil)
     }
 

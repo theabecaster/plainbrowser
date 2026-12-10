@@ -488,20 +488,24 @@ public final class NoticesCenter {
         }
     }
 
-    /// A placeholder left the screen before its entry was acknowledged.
-    public func entryDisappeared(_ id: String) {
+    /// A placeholder left the screen before its entry was acknowledged. `screen` is the Notices
+    /// screen it was on.
+    public func entryDisappeared(_ id: String, on screen: UUID? = nil) {
         onScreen.remove(id)
         asked.remove(id)
         // A placeholder scrolled away before it was shown: its row no longer takes the keyboard
-        // back (one shown already is the row replacing it, which does).
-        if typingIn?.id == id, let entry = notice(id), !isDrawable(entry) { typingIn = nil }
+        // back (one shown already is the row replacing it, which does). Only on its own screen.
+        if typingIn == screen.map({ TypingIn(screen: $0, id: id) }), let entry = notice(id), !isDrawable(entry) {
+            typingIn = nil
+        }
     }
 
-    /// The screen closed: nothing it asked for and did not draw is acknowledged.
-    public func screenClosed() {
+    /// The screen closed: nothing it asked for and did not draw is acknowledged. `screen` is the
+    /// Notices screen that closed: the keyboard's place on another screen stays.
+    public func screenClosed(_ screen: UUID? = nil) {
         onScreen = []
         asked = []
-        typingIn = nil
+        if typingIn?.screen == screen { typingIn = nil }
         asking?.cancel()
         asking = nil
         askingID &+= 1

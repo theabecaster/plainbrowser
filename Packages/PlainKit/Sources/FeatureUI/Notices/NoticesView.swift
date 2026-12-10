@@ -54,7 +54,7 @@ struct NoticesView: View {
                         // was shown (only entries that come on screen are acknowledged).
                         PendingNoticeRow()
                             .onAppear { center.entryAppeared(notice) }
-                            .onDisappear { center.entryDisappeared(notice.id) }
+                            .onDisappear { center.entryDisappeared(notice.id, on: screen) }
                             .transition(.opacity)
                     }
                 }
@@ -95,7 +95,7 @@ struct NoticesView: View {
         .onChange(of: center.availability) { _, now in if now != .available { onEmpty() } }
         // Every entry went (retracted while the screen was up): nothing to stay for.
         .onChange(of: center.notices.isEmpty) { _, empty in if empty, center.line == nil, !center.isWorking { onEmpty() } }
-        .onDisappear { center.screenClosed() }
+        .onDisappear { center.screenClosed(screen) }
         .environment(\.noticesScreen, screen)
         .animation(reduceMotion ? nil : Motion.quick, value: center.line)
         // The wait, and the end of the list's next page (its wait or Try Again).

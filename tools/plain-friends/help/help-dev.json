@@ -93,20 +93,17 @@
      "add my friend",
      "add a friend",
      "find friends",
-     "friend",
      "username",
      "qr code",
-     "scan code",
      "my code",
-     "invite",
      "nearby",
-     "friend request"
+     "friend request",
+     "local network"
     ],
     "es": [
      "agregar amigos",
      "añadir amigo",
      "código qr",
-     "invitar",
      "solicitud de amistad"
     ]
    },
@@ -118,7 +115,7 @@
     "es": "En Messages, toca Add Friends. Escribe su username y toca Add, o muestra tu código, escanea el suyo o usa Share My Link."
    },
    "body": {
-    "en": "In Messages, tap Add Friends. Type their username and tap Add, or show your code, scan theirs, or Share My Link.\n\nNearby, once you tap Turn On, finds people who have Add Friends open, on the same Wi-Fi or close by. Once they accept, you're friends. Requests you get show under Friend Requests.",
+    "en": "In Messages, tap Add Friends. Type their username and tap Add, or show your code, scan theirs, or Share My Link.\n\nAfter Add, their name shows Requested until they accept, then Friends. If they asked you first, tap Accept.\n\nWhen a friend scans your code, a row says so. Tap Accept, or Message. The × closes it.\n\nNearby, once you tap Turn On, finds people who have Add Friends open, on the same Wi-Fi or close by. If it says Local Network is off for Plain, tap Open Settings and allow Local Network.\n\nRequests show under Friend Requests. Tap Accept, or the more button for Delete, Report… or Block.",
     "es": "En Messages, toca Add Friends. Escribe su username y toca Add, o muestra tu código, escanea el suyo o usa Share My Link."
    },
    "changed": []
@@ -408,7 +405,13 @@
      "unwanted messages",
      "stop messaging me",
      "someone keeps messaging",
-     "creep"
+     "creep",
+     "report reasons",
+     "why report",
+     "report a comment",
+     "nearby messages",
+     "scam",
+     "child safety"
     ],
     "es": [
      "bloquear",
@@ -416,7 +419,10 @@
      "reportar",
      "acoso",
      "spam",
-     "que deje de escribirme"
+     "que deje de escribirme",
+     "motivo de la denuncia",
+     "denunciar comentario",
+     "estafa"
     ]
    },
    "place": null,
@@ -424,11 +430,11 @@
    "since": 2612091530,
    "answer": {
     "en": "In the chat, tap their name at the top, then Block. They can't message you or add you to groups, and they aren't told.",
-    "es": "En el chat, toca su nombre arriba y luego Block. No pueden escribirte ni añadirte a grupos, y no se les avisa."
+    "es": "En el chat, toca su nombre arriba y luego Block. No pueden escribirte ni añadirte a grupos, y no se les avisa. Para denunciar un mensaje, mantenlo pulsado y toca Report…. Elige el motivo, añade una nota si quieres y toca Send. Plain lee cada denuncia en 24 horas."
    },
    "body": {
-    "en": "In the chat, tap their name at the top, then Block. They can't message you or add you to groups, and they aren't told.\n\nTo report a message, touch and hold it, then Report…; to report the person, it's in the same place as Block. Plain reads every report within 24 hours. People you blocked are in your Passport, under Blocked.",
-    "es": "En el chat, toca su nombre arriba y luego Block. No pueden escribirte ni añadirte a grupos, y no se les avisa."
+    "en": "In the chat, tap their name at the top, then Block. They can't message you or add you to groups, and they aren't told.\n\nTo report a message, touch and hold it, then tap Report…. To report the person, it's in the same place as Block. Pick why: Child safety, Threats or self-harm, Harassment or unwanted sexual content, Spam or scam, or Something else. You can add a note, then tap Send. A switch there blocks them too.\n\nThe sheet shows what Plain gets. Show Nearby Messages adds the messages around it, so Plain sees what led up to it. Plain reads every report within 24 hours.\n\nReporting a Site Comment works the same. People you blocked are in your Passport, under Blocked.",
+    "es": "En el chat, toca su nombre arriba y luego Block. No pueden escribirte ni añadirte a grupos, y no se les avisa. Para denunciar un mensaje, mantenlo pulsado y toca Report…. Elige el motivo, añade una nota si quieres y toca Send. Plain lee cada denuncia en 24 horas."
    },
    "changed": []
   },
@@ -742,6 +748,7 @@
    "keys": {
     "en": [
      "delete account",
+     "delete my account",
      "close account",
      "remove account",
      "delete my data",
@@ -953,6 +960,52 @@
    "body": {
     "en": "Open More and tap Find, then type. The arrows go from one match to the next. It works in Reader too.",
     "es": "Abre More y toca Find y escribe. Las flechas van de una coincidencia a la siguiente."
+   },
+   "changed": []
+  },
+  {
+   "id": "first-launch-intro",
+   "title": "The first-launch screens",
+   "titles": {
+    "en": "The first-launch screens",
+    "es": "Las pantallas de bienvenida"
+   },
+   "keys": {
+    "en": [
+     "intro",
+     "onboarding",
+     "welcome",
+     "first launch",
+     "skip",
+     "skip intro",
+     "set as default browser",
+     "not now",
+     "show intro again",
+     "replay intro",
+     "welcome screens",
+     "introduction",
+     "let's go"
+    ],
+    "es": [
+     "introducción",
+     "bienvenida",
+     "primera vez",
+     "saltar",
+     "omitir",
+     "volver a ver la introducción",
+     "pantallas de bienvenida"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "The first time you open Plain, a few screens show what it does. Tap Next to move on, or Skip at the top right to end them.",
+    "es": "La primera vez que abres Plain, unas pantallas muestran lo que hace. Toca Next para seguir, o Skip arriba a la derecha para terminar. La última ofrece Set as Default Browser o Not Now. Solo salen una vez."
+   },
+   "body": {
+    "en": "The first time you open Plain, a few screens show what it does. Tap Next to move on, or Skip at the top right to end them.\n\nThey cover blocking, tabs, the app icon, summaries and Messages. One can offer Turn On Apple Intelligence, or Not Now. The last offers Set as Default Browser, which opens Settings, or Not Now.\n\nThey show once, and I can't bring them back. The app icon and the default browser can be changed later in Settings.",
+    "es": "La primera vez que abres Plain, unas pantallas muestran lo que hace. Toca Next para seguir, o Skip arriba a la derecha para terminar. La última ofrece Set as Default Browser o Not Now. Solo salen una vez."
    },
    "changed": []
   },
@@ -1257,6 +1310,47 @@
    "body": {
     "en": "That's Settings › Import from Another Browser. Pick the browser or a file it exported, and Plain brings in your bookmarks, history and reading list.\n\nBookmarks become Favorites, in one list: Plain's favorites have no folders. Safari's Reading List goes to your Reading List. History comes in for the last year.\n\nPasswords and payment cards are never imported. Nothing is sent anywhere: Plain reads the file on your iPhone.",
     "es": "Es Settings › Import from Another Browser. Elige el navegador o un archivo exportado y Plain trae tus marcadores, historial y lista de lectura. Los marcadores pasan a Favorites, en una sola lista."
+   },
+   "changed": []
+  },
+  {
+   "id": "intro-music",
+   "title": "Mute the first-launch music",
+   "titles": {
+    "en": "Mute the first-launch music",
+    "es": "Silenciar la música de bienvenida"
+   },
+   "keys": {
+    "en": [
+     "music",
+     "intro music",
+     "mute music",
+     "turn off music",
+     "sound",
+     "background music",
+     "speaker",
+     "quiet",
+     "silence intro"
+    ],
+    "es": [
+     "música",
+     "música de bienvenida",
+     "silenciar música",
+     "quitar música",
+     "sonido",
+     "bocina"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "While the first-launch screens play, tap the speaker button at the top, next to Skip. A slash on it means the music is off. Tap it again to turn it back on.",
+    "es": "Mientras ves las pantallas de bienvenida, toca el botón de la bocina arriba, junto a Skip. Con una raya, la música está apagada. Tócalo otra vez para encenderla."
+   },
+   "body": {
+    "en": "While the first-launch screens play, tap the speaker button at the top, next to Skip. A slash on it means the music is off. Tap it again to turn it back on.\n\nThe button shows only where the music can play. Once the screens end, the music ends with them.",
+    "es": "Mientras ves las pantallas de bienvenida, toca el botón de la bocina arriba, junto a Skip. Con una raya, la música está apagada. Tócalo otra vez para encenderla."
    },
    "changed": []
   },
@@ -2153,14 +2247,27 @@
      "photo",
      "profile picture",
      "change name",
-     "my picture"
+     "my picture",
+     "change photo",
+     "remove photo",
+     "my code",
+     "member number",
+     "member since",
+     "card",
+     "username"
     ],
     "es": [
      "pasaporte",
      "perfil",
      "mi cuenta",
      "foto",
-     "cambiar nombre"
+     "cambiar nombre",
+     "cambiar foto",
+     "quitar foto",
+     "mi código",
+     "tarjeta",
+     "número de miembro",
+     "nombre de usuario"
     ]
    },
    "place": "passport",
@@ -2168,11 +2275,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Your Passport is your Messages account. In Messages, tap your picture at the top.",
-    "es": "Tu Passport es tu cuenta de Messages. En Messages, toca tu foto arriba."
+    "es": "Tu Passport es tu cuenta de Messages. En Messages, toca tu foto arriba. Para cambiar tu nombre o tu foto, toca Name and Photo bajo la tarjeta, haz los cambios y toca Save. Toca la tarjeta para ver tu código, que tus amigos escanean para añadirte."
    },
    "body": {
-    "en": "Your Passport is your Messages account. In Messages, tap your picture at the top.\n\nIt has Name and Photo (friends see this), Add Friends, Blocked, Read Receipts, Notifications, Sign Out and, at the bottom, Delete Account.",
-    "es": "Tu Passport es tu cuenta de Messages. En Messages, toca tu foto arriba."
+    "en": "Your Passport is your Messages account. In Messages, tap your picture at the top.\n\nThe card shows your username, when you joined and your number. Tap the card to flip it to your code, which friends scan to add you.\n\nTo change your name or photo, tap Name and Photo under the card. Type a name. Tap the picture, then Choose Photo or Take Photo, or Remove Photo. Under Move and Scale, drag and pinch, then tap Choose. Tap Save at the top right. Friends see your name and photo.\n\nIt also has Add Friends, Blocked, Read Receipts, Notifications, Sign Out and, at the bottom, Delete Account.",
+    "es": "Tu Passport es tu cuenta de Messages. En Messages, toca tu foto arriba. Para cambiar tu nombre o tu foto, toca Name and Photo bajo la tarjeta, haz los cambios y toca Save. Toca la tarjeta para ver tu código, que tus amigos escanean para añadirte."
    },
    "changed": []
   },
@@ -3227,6 +3334,41 @@
    "changed": []
   },
   {
+   "id": "site-comments-wont-post",
+   "title": "Why a comment won't post",
+   "titles": {
+    "en": "Why a comment won't post",
+    "es": "Por qué no se publica un comentario"
+   },
+   "keys": {
+    "en": [
+     "can't post",
+     "couldn't post",
+     "link not allowed",
+     "too many links",
+     "already posted",
+     "commenting paused"
+    ],
+    "es": [
+     "no se publica",
+     "enlace no permitido",
+     "ya publicaste esto"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "The message under the comment field says why. Change the comment and tap the arrow button again.",
+    "es": "El mensaje bajo el campo dice el motivo. Cambia el comentario y toca otra vez el botón de la flecha. Si dice Commenting is paused right now, no se puede escribir: el dueño de la web pudo desactivarlos."
+   },
+   "body": {
+    "en": "The message under the comment field says why. Change the comment and tap the arrow button again.\n\n- New accounts can post links after a while. Remove the link to post now. - A comment can't have many links. Remove some. - This link can't be posted. Remove it. - You already posted this. Write something different. - You can post again in a little while. Wait, then try again. - You're offline. Connect, then try again.\n\nSign In to Comment or Finish Setting Up to Comment in the field's place takes you to sign in.\n\nIf you see Commenting is paused right now, the thread is closed for writing. The owner of the website may have turned it off, or Plain did for a while.",
+    "es": "El mensaje bajo el campo dice el motivo. Cambia el comentario y toca otra vez el botón de la flecha. Si dice Commenting is paused right now, no se puede escribir: el dueño de la web pudo desactivarlos."
+   },
+   "changed": []
+  },
+  {
    "id": "site-comments",
    "title": "Site Comments",
    "titles": {
@@ -3237,11 +3379,11 @@
     "en": [
      "site comments",
      "comments",
-     "comment",
      "discuss",
      "talk about this site",
      "comment bubble",
-     "public comments"
+     "public comments",
+     "write a comment"
     ],
     "es": [
      "comentarios",
@@ -3254,11 +3396,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Every website has one public comment thread in Plain. Tap the comment bubble in the address bar, or More › Comments.",
-    "es": "Cada sitio tiene un hilo público de comentarios en Plain. Toca la burbuja en la barra de direcciones, o More › Comments. Son públicos y muestran tu username."
+    "es": "Cada sitio tiene un hilo público de comentarios en Plain. Toca la burbuja en la barra de direcciones, o More › Comments. Son públicos y muestran tu username. Para escribir, usa Add a comment y toca la flecha. Mantén pulsado un comentario para Reply, Like, Report o Block."
    },
    "body": {
-    "en": "Every website has one public comment thread in Plain. Tap the comment bubble in the address bar, or More › Comments.\n\nComments are public and show your username; they're from people who use Plain, not run by the site. Touch and hold a comment to Like, Reply, Report or Block, or Delete your own. To write, you need a Messages account. There are no comments in private tabs.",
-    "es": "Cada sitio tiene un hilo público de comentarios en Plain. Toca la burbuja en la barra de direcciones, o More › Comments. Son públicos y muestran tu username."
+    "en": "Every website has one public comment thread in Plain. Tap the comment bubble in the address bar, or More › Comments.\n\nComments are public and show your username; they're from people who use Plain, not run by the site. There are none in private tabs.\n\nTo write, type in Add a comment and tap the arrow button beside it. Signed out, it says Sign In to Comment.\n\nTouch and hold a comment for Reply, Like, Copy Text, Send in Messages, Report and Block, or Delete on your own. Send in Messages puts it in a chat as a card; tap the card to open the site at that comment.",
+    "es": "Cada sitio tiene un hilo público de comentarios en Plain. Toca la burbuja en la barra de direcciones, o More › Comments. Son públicos y muestran tu username. Para escribir, usa Add a comment y toca la flecha. Mantén pulsado un comentario para Reply, Like, Report o Block."
    },
    "changed": []
   },
@@ -3391,12 +3533,17 @@
      "short version",
      "key points",
      "apple intelligence",
-     "pinch"
+     "pinch",
+     "turn on apple intelligence",
+     "summarize missing",
+     "no summarize"
     ],
     "es": [
      "resumir",
      "resumen",
-     "resumen de la página"
+     "resumen de la página",
+     "activar apple intelligence",
+     "no aparece resumir"
     ]
    },
    "place": "page.summarize",
@@ -3404,11 +3551,11 @@
    "since": 2612091530,
    "answer": {
     "en": "On an article, open More and tap Summarize, or pinch in on the page when it's zoomed all the way out. Apple Intelligence writes the summary on your iPhone.",
-    "es": "En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro. Apple Intelligence escribe el resumen en tu iPhone."
+    "es": "En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro. Apple Intelligence escribe el resumen en tu iPhone. Si no aparece, activa Apple Intelligence en Settings, en Apple Intelligence & Siri."
    },
    "body": {
-    "en": "On an article, open More and tap Summarize, or pinch in on the page when it's zoomed all the way out. Apple Intelligence writes the summary on your iPhone.\n\nIt shows only where Apple Intelligence is on and can write in the page's language. On a page in another language, Translate takes its place.",
-    "es": "En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro. Apple Intelligence escribe el resumen en tu iPhone."
+    "en": "On an article, open More and tap Summarize, or pinch in on the page when it's zoomed all the way out. Apple Intelligence writes the summary on your iPhone.\n\nIt shows only where Apple Intelligence is on and can write in the page's language. On a page in another language, Translate takes its place.\n\nIf Apple Intelligence is off, turn it on in your iPhone's Settings, under Apple Intelligence & Siri. A first-launch screen has a Turn On Apple Intelligence button that goes there. It may need a while to get ready.",
+    "es": "En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro. Apple Intelligence escribe el resumen en tu iPhone. Si no aparece, activa Apple Intelligence en Settings, en Apple Intelligence & Siri."
    },
    "changed": []
   },

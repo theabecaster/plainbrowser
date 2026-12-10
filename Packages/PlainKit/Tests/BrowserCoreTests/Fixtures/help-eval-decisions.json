@@ -943,10 +943,11 @@
   "id": "G03",
   "q": "open the Archive Tabs setting",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "archive-tabs"
+   "archive-tabs",
+   "archived-tabs"
   ]
  },
  {
@@ -1026,11 +1027,10 @@
   "id": "G11",
   "q": "take me to About",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "mightBe",
+  "line": "mightBe",
   "articles": [
-   "about-plain",
-   "site-comments"
+   "about-plain"
   ]
  },
  {
@@ -1152,7 +1152,7 @@
   "line": "which",
   "articles": [
    "site-settings",
-   "permissions"
+   "desktop-site"
   ]
  },
  {
@@ -1224,7 +1224,7 @@
   "line": "which",
   "articles": [
    "page-appearance",
-   "page-appearance-all"
+   "appearance"
   ]
  },
  {
@@ -1347,8 +1347,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "passport",
-   "delete-account"
+   "delete-account",
+   "passport"
   ]
  },
  {
@@ -1695,7 +1695,7 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "favorites",
+   "block-report",
    "no-bookmark-folders"
   ]
  },

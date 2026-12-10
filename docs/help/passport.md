@@ -1,7 +1,7 @@
 ---
 title: Your Passport: name, photo and account
 title_es: Tu Passport: nombre, foto y cuenta
-keys: { en: [passport, profile, my account, name, photo, profile picture, change name, my picture], es: [pasaporte, perfil, mi cuenta, foto, cambiar nombre] }
+keys: { en: [passport, profile, my account, name, photo, profile picture, change name, my picture, change photo, remove photo, my code, member number, member since, card, username], es: [pasaporte, perfil, mi cuenta, foto, cambiar nombre, cambiar foto, quitar foto, mi código, tarjeta, número de miembro, nombre de usuario] }
 place: passport
 kind: howto
 since: 2612091530
@@ -9,6 +9,10 @@ changed: {}
 ---
 Your Passport is your Messages account. In Messages, tap your picture at the top.
 
-It has Name and Photo (friends see this), Add Friends, Blocked, Read Receipts, Notifications, Sign Out and, at the bottom, Delete Account.
+The card shows your username, when you joined and your number. Tap the card to flip it to your code, which friends scan to add you.
+
+To change your name or photo, tap Name and Photo under the card. Type a name. Tap the picture, then Choose Photo or Take Photo, or Remove Photo. Under Move and Scale, drag and pinch, then tap Choose. Tap Save at the top right. Friends see your name and photo.
+
+It also has Add Friends, Blocked, Read Receipts, Notifications, Sign Out and, at the bottom, Delete Account.
 <!-- es -->
-Tu Passport es tu cuenta de Messages. En Messages, toca tu foto arriba.
+Tu Passport es tu cuenta de Messages. En Messages, toca tu foto arriba. Para cambiar tu nombre o tu foto, toca Name and Photo bajo la tarjeta, haz los cambios y toca Save. Toca la tarjeta para ver tu código, que tus amigos escanean para añadirte.

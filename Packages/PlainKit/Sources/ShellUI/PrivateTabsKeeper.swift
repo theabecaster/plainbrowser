@@ -46,8 +46,11 @@ final class PrivateTabsKeeper {
     func load() {
         guard readState == .unread else { return }
         readState = .reading
+        readGeneration += 1
+        let generation = readGeneration
+        isReadInFlight = true
         reading = Task { [weak self, database] in
-            defer { self?.readEnded() }
+            defer { self?.readEnded(generation) }
             guard let store = await database()?.privateTabs else { return }
             let result = await store.read()
             self?.didRead(result)
@@ -118,7 +121,12 @@ final class PrivateTabsKeeper {
     /// A save is waiting for the file's first read (`saveNow`; AppTabsLoadTests).
     var isSaveWaitingForRead: Bool { !readWaiters.isEmpty }
 
-    private func readEnded() {
+    /// A read is going (`load`); a newer one started by an unlock counts as the same.
+    private var isReadInFlight = false
+    private var readGeneration = 0
+
+    private func readEnded(_ generation: Int) {
+        if generation == readGeneration { isReadInFlight = false }
         let waiting = readWaiters
         readWaiters = []
         for waiter in waiting { waiter.resume() }
@@ -130,7 +138,9 @@ final class PrivateTabsKeeper {
     /// task is cancelled (its background time ran out) stops waiting; the read then schedules
     /// the write itself.
     func saveNow() async {
-        if readState == .reading {
+        // A read that found the file locked starts another once protected data is available: the
+        // save waits for that one too.
+        while readState == .reading, isReadInFlight, !Task.isCancelled {
             let waiter = WaitOnce()
             readWaiters.append(waiter)
             await withTaskCancellationHandler {

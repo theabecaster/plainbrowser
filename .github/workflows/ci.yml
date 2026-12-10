@@ -275,8 +275,9 @@ jobs:
           key: cas-package-ios-${{ needs.plan.outputs.ref }}
           restore-keys: cas-package-ios-
       - name: PlainKit tests on an iOS simulator
-        # Checkout (3), the cache restore (5), this (70) and the upload (10) fit the job (90).
-        timeout-minutes: 70
+        # Checkout (3), the cache restore (5), this (67), the upload (10) and the cache save (5)
+        # fit the job (90).
+        timeout-minutes: 67
         shell: zsh {0}
         env:
           SLOW: ${{ needs.plan.outputs.slow }}

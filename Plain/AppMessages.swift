@@ -232,15 +232,12 @@ extension AppServices {
                 if Task.isCancelled { return }
             }
             guard self?.frontBrowser != nil, let notices = self?.notices else { return }
-            // Notices are what this open shows: no toast over them.
-            notices.noToastThisOpen()
-            await notices.refresh(force: true)
-            // Offline or a passing failure still opens Notices, with its Try Again; only a server
-            // without them opens the Passport alone.
-            if notices.availability != .unavailable {
-                PassportHost.shared.present(route: .notices)
-            } else {
-                PassportHost.shared.present()
+            // Notices are what this open shows: no toast over them. Another tap while the list
+            // is read (a conversation's) takes over, and nothing opens over it.
+            switch await notices.openFromNotification() {
+            case .notices?: PassportHost.shared.present(route: .notices)
+            case .passport?: PassportHost.shared.present()
+            case nil: return
             }
         }
     }

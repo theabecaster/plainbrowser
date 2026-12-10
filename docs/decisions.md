@@ -15063,6 +15063,11 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
   It ends only when it shows, when its row is drawn, when the entry moves on or is gone, or when
   the entry, unseen, is claimed and shown as any other. This also covers a quit while the call is
   on its way: nothing about the call needs to be known.
+- **Review round 21 (Codex, whole lane).** The account update's tap, overtaken by a
+  conversation's tap while Notices are read, no longer opens the Passport over the conversation
+  (`NoticesCenter.openFromNotification` returns nil once its task is cancelled). The toast's
+  signpost moved to the shell's show, so a toast owed from an earlier open counts and one held
+  under a sheet does not; opening and cancelling an appeal's field get their own events.
 - **The banned Passport's buttons move with the ban's entry.** The strip showed Sign Out and
   Delete Account jump 41 pt in one frame while the notice above eased in. The animation now sits
   on the stack that holds both.

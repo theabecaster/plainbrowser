@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import FeatureUI
 import Messages
+import PerfSignposts
 import UIKit
 
 /// Notices in the shell (docs/research/mod-notices-design.md §4, "The toast"): at most one
@@ -27,6 +28,7 @@ extension BrowserViewController {
             self.tabsUI.toast.show(toast.message, button: NoticesCenter.Toast.button) {
                 PassportHost.shared.present(route: .notices)
             }
+            Signposts.signposter.emitEvent(Signposts.noticesToast)
             // Notices or the ban notice drew its entry while it shows (an iPad's sheet leaves the
             // page in view): the entry is on screen there, so the toast goes.
             center.onTold = { [weak self] ids in

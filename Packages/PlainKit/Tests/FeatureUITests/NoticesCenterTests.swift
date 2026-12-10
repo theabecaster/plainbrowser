@@ -1103,6 +1103,31 @@ import Testing
         #expect(await last.claimToast() == nil)
     }
 
+    // MARK: Review round 21 (Codex)
+
+    /// The account update's tap, and a conversation's tap while the list is read: the first tap
+    /// opens nothing over the conversation. Alone, it opens Notices, or the Passport on a server
+    /// without them.
+    @Test func aNotificationTapOvertakenWhileNoticesLoadOpensNothing() async {
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), seen: true)
+        let box = CenterBox()
+        let hooked = Hooked(server: server) { path in
+            // The conversation's tap cancels the first one while its list is read.
+            guard path.hasSuffix("/notices"), box.hooked else { return }
+            box.opening?.cancel()
+        }
+        let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now })
+        box.hooked = true
+        let overtaken = Task { await center.openFromNotification() }
+        box.opening = overtaken
+        #expect(await overtaken.value == nil)
+        box.hooked = false
+        #expect(await center.openFromNotification() == .notices)
+        await server.setRoutesOff(true)
+        #expect(await center.openFromNotification() == .passport)
+    }
+
     // MARK: Wording
 
     /// A release build's entries point at production's support page, never dev's.
@@ -1130,6 +1155,7 @@ private final class CenterBox {
     var hooked = false
     var ones = 0
     var later: NoticesCenter.Toast?
+    var opening: Task<NoticesCenter.NotificationOpen?, Never>?
 }
 
 /// The fixture server, with a hook on the main actor before each request (by path).

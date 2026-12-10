@@ -194,6 +194,24 @@ public final class NoticesCenter {
     /// This open already shows Notices (the account push's tap): no toast on top of it.
     public func noToastThisOpen() { toldThisOpen = true }
 
+    /// Where the account update's tap opens the Passport.
+    public enum NotificationOpen: Equatable, Sendable {
+        /// Notices: offline or a passing failure too, with its Try Again.
+        case notices
+        /// The Passport alone: a server without Notices.
+        case passport
+    }
+
+    /// The account update's tap: no toast over Notices, the list read, then where the Passport
+    /// opens. Nil when another tap took over while the list was read (the caller's task was
+    /// cancelled, say for a conversation's notification): nothing opens over what it showed.
+    public func openFromNotification() async -> NotificationOpen? {
+        noToastThisOpen()
+        await refresh(force: true)
+        guard !Task.isCancelled else { return nil }
+        return availability == .unavailable ? .passport : .notices
+    }
+
     /// Reads the first page; inside the app (the Passport, the screen) at most every 30 s.
     /// `force` reads anyway (an activation, Try Again, a push).
     public func refresh(force: Bool = false) async {
@@ -541,8 +559,7 @@ public final class NoticesCenter {
             return nil
         }
         toldThisOpen = true
-        // The shell shows it now, or holds it (`hold`).
-        Signposts.signposter.emitEvent(Signposts.noticesToast)
+        // The shell shows it now (its signpost is there), or holds it (`hold`).
         return toast
     }
 
@@ -706,12 +723,14 @@ public final class NoticesCenter {
         } else {
             appeals[id] = .editing
         }
+        Signposts.signposter.emitEvent(Signposts.noticesAppealOpen)
     }
 
     /// Cancel closes the field; the words stay for the next time.
     public func cancelAppeal(_ id: String) {
         guard appeals[id] != .sending else { return }
         appeals[id] = nil
+        Signposts.signposter.emitEvent(Signposts.noticesAppealCancel)
     }
 
     /// The person edited the text: a failure's line goes with the change.

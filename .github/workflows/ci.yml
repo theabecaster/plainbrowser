@@ -16,7 +16,7 @@
 # and one that passes then is FLAKY (an annotation and the job summary say so); one that fails
 # twice fails the job. Simulators are made from scratch and quieted as the test Macs' templates
 # are (scripts/lib/sim.zsh, PLAIN_SIM_QUIET), and get Screen Time's first answer before the tests
-# (sim_prepare; docs/development.md, "GitHub Actions"). Each UI job prints the tests to rerun on a
+# (sim_warm_screen_time; docs/development.md, "GitHub Actions"). Each UI job prints the tests to rerun on a
 # test Mac.
 # No secrets: nothing here signs, uploads to TestFlight or reaches the device. Logs and artifacts
 # are public: print and upload only what the repository itself already shows (test names,
@@ -271,15 +271,23 @@ jobs:
           [[ $SLOW == true ]] && args+=(--slow)
           export PLAIN_SIM_PREFIX=plain-ci
           export PLAIN_BUILD_SETTINGS="COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH=$PLAIN_CAS"
-          # The simulator's first boot, quieting and Screen Time's first answer (sim_prepare),
-          # before the tests; test.sh takes it by its name. Not during the build: on 3 cores the
-          # two slowed each other down more than they overlapped (run 48507170235).
+          # The simulator's first boot and quieting (sim_prepare), the build, then Screen Time's
+          # first answer (sim_warm_screen_time: one web view test until a page loads), before the
+          # tests; test.sh takes the simulator by its name and finds the build done. One after the
+          # other: on 3 cores, side by side they slowed each other down (run 48507170235).
           source scripts/lib/sim.zsh
           mkdir -p build
           udid=$(PLAIN_SIM_QUIET=0 sim_new plain-ci-17 com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2)
           # test.sh only deletes the simulators it made: this one is the step's.
           trap 'xcrun simctl shutdown $udid >/dev/null 2>&1; xcrun simctl delete $udid >/dev/null 2>&1' EXIT
           sim_prepare $udid
+          (cd Packages/PlainKit && xcodebuild build-for-testing -scheme PlainKit-Package -destination "id=$udid" \
+            -derivedDataPath ../../build/pkg ${=PLAIN_BUILD_SETTINGS}) > build/pkg-build.log 2>&1 \
+            || { grep -E 'error:' build/pkg-build.log | sort -u | head -20; exit 1; }
+          sim_warm_screen_time $udid zsh -c 'cd Packages/PlainKit && xcodebuild test-without-building \
+            -scheme PlainKit-Package -destination "id=$1" -derivedDataPath ../../build/pkg \
+            -only-testing:WebEngineTests/EdgeCaseTests > ../../build/warm.log 2>&1 \
+            && ! grep -qE "Executed 0 tests|run with 0 tests" ../../build/warm.log' warm $udid
           rc=0
           scripts/test.sh $args || rc=$?
           scripts/lib/ci-report.zsh "PlainKit on iOS"
@@ -364,13 +372,18 @@ jobs:
             17   "com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2"
             ipad "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB com.apple.CoreSimulator.SimRuntime.iOS-27-2"
           )
-          # Its first boot, quieting and Screen Time's first answer (sim_prepare), after the
-          # build (on 3 cores, during it, the two slowed each other down: run 48507170235).
+          # Its first boot and quieting (sim_prepare), then Screen Time's first answer
+          # (sim_warm_screen_time: one test that loads a page, until it passes), after the build
+          # (on 3 cores, during it, the two slowed each other down: run 48507170235).
           # scripts/test.sh takes it by its name.
           udid=$(PLAIN_SIM_QUIET=0 sim_new $PLAIN_SIM_PREFIX-$DEVICE ${=TYPES[$DEVICE]})
           # test.sh only deletes the simulators it made: this one is the step's.
           trap 'xcrun simctl shutdown $udid >/dev/null 2>&1; xcrun simctl delete $udid >/dev/null 2>&1' EXIT
           sim_prepare $udid
+          sim_warm_screen_time $udid zsh -c 'xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan Check \
+            -destination "id=$1" -derivedDataPath build/sim test-without-building \
+            -only-testing:PlainUITests/ShellTests/testTypeAndGo > build/warm.log 2>&1 \
+            && grep -q "Executed 1 test, with 0 failures" build/warm.log' warm $udid
           enumerate() {
             xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan $PLAN -destination "id=$udid" \
               -derivedDataPath build/sim test-without-building -enumerate-tests -test-enumeration-style flat \

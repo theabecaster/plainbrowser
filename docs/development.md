@@ -154,17 +154,19 @@ never use a larger runner label (`-large`, `-xlarge`), which is billed. Why and 
   fails twice fails the run. The quarantine applies as on a test Mac. A hosted failure is a
   verdict: when a test Mac passes a test the runner fails, find the difference (`docs/testing.md`,
   "CI").
-- Each job readies its new simulator before its tests (`sim_prepare`, `scripts/lib/sim.zsh`): the
-  first boot with the idle daemons switched off (`PLAIN_SIM_QUIET=1`, the same list the test
-  Macs' templates use), then Screen Time's first answer. Why (lane ci-green, 2026-12-10): every
+- Each job readies its new simulator before its tests (`scripts/lib/sim.zsh`): its first boot
+  with the idle daemons switched off (`sim_prepare`, `PLAIN_SIM_QUIET=1`, the same list the test
+  Macs' templates use), then, after the build, Screen Time's first answer
+  (`sim_warm_screen_time`). Why (lane ci-green, 2026-12-10): every
   web view asks Screen Time whether a restrictions passcode is set, a synchronous call made from a
   Swift task thread. On a new simulator `ScreenTimeSettingsAgent` answers only once the first
   boot's background work is done, 0.5 to 18 minutes later. On 3 cores, three such calls are the
   whole cooperative pool, so Plain stopped: downloads, the reader and private tabs never
   finished, and the same tests failed on every hosted run from 2026-12-06 to 2026-12-10 (the
-  runner's spindump showed only ScreenTime frames). `sim_warm_screen_time` opens a page in
-  Safari, whose web view asks the same way, and waits for the agent's "Fetched settings"
-  (Safari with no page never asks). The test Macs never saw it: their templates
+  runner's spindump showed only ScreenTime frames). `sim_warm_screen_time` runs one test that
+  loads a page in Plain's web view until it passes (5 minutes a try, 25 in all), so the wait ends
+  when a page has loaded, not on a guess. Safari can't stand in: a page opened there left no
+  answer in the agent's log in 25 minutes. The test Macs never saw it: their templates
   finished that work long ago, and their pools are wider.
 - The app and package builds use Xcode's compilation cache (`PLAIN_BUILD_SETTINGS`, folder
   `PLAIN_CAS`), kept between runs with `actions/cache`: one entry per job kind and commit, read

@@ -155,47 +155,39 @@ sim_boot_quiet() {
   xcrun simctl shutdown $udid 2>/dev/null || true
 }
 
-# sim_warm_screen_time <udid>: boots the simulator and leaves it booted with Screen Time ready to
-# answer. Every web view asks Screen Time for the browser's settings with a synchronous XPC call
-# (WebKit's Screen Time controller, on a Swift task: "Checking for a restrictions passcode",
+# sim_warm_screen_time <udid> <command...>: Screen Time's first answer on a new simulator, before
+# the tests. Every web view asks Screen Time for the browser's settings with a synchronous XPC
+# call (WebKit's Screen Time controller, on a Swift task: "Checking for a restrictions passcode",
 # answered by ScreenTimeSettingsAgent). On a fresh simulator the agent answered its first request
-# only after half a minute to 18 minutes (it waits on dasd, busy with first-boot work), and the 3 Swift task
-# threads that waited were the whole cooperative pool of a 3-core runner, so every test of the
-# process froze (lane ci-green, 2026-12-10, from the runners' simulator logs and a spindump).
-# Safari's web view asks the same way, so a page opened in Safari takes that wait here, before
-# any test: done when the agent has answered once ("Fetched settings"). Safari launched with no
-# page never asks (run 48507170235: no answer in 45 minutes). Prints how long it took to stderr.
+# only after half a minute to 18 minutes (it waits on dasd, busy with first-boot work), and the
+# 3 Swift task threads that waited were the whole cooperative pool of a 3-core runner, so every
+# test of the process froze (lane ci-green, 2026-12-10, from the runners' simulator logs and a
+# spindump). <command> is one test that loads a page in Plain's own web view: it runs again until
+# it passes, each try at most 5 minutes and all of them at most 25, so the wait ends when a page
+# has loaded, never on a guess. Safari can't stand in: run 48536975700 opened a page in it and the
+# agent never logged an answer in 25 minutes. Leaves the simulator booted; the time goes to stderr.
 sim_warm_screen_time() {
-  local udid=$1 start=$EPOCHSECONDS ready=0
+  local udid=$1 start=$EPOCHSECONDS tries=0 began; shift
   xcrun simctl boot $udid 2>/dev/null || true
   with_timeout 900 xcrun simctl bootstatus $udid -b >/dev/null || { print -u2 "sim: the simulator did not boot"; return 1; }
-  # A closed port: the page fails at once, but its web view has asked Screen Time first.
-  with_timeout 60 xcrun simctl openurl $udid "http://127.0.0.1:9/" >/dev/null 2>&1 || true
-  # At most 25 minutes: the longest first answer seen was 18.
   while (( EPOCHSECONDS - start < 1500 )); do
-    # Each look bounded too, so a stuck log service can't outlast the deadline.
-    if with_timeout 120 xcrun simctl spawn $udid log show --last 30m --style compact \
-        --predicate 'process == "ScreenTimeSettingsAgent" AND eventMessage CONTAINS "Fetched settings"' 2>/dev/null \
-        | grep -F 'Fetched settings' >/dev/null; then
-      # Not grep -q: it stops reading at the first match, and under pipefail log's broken pipe
-      # would then make a found answer count as none.
-      ready=1; break
+    (( ++tries )); began=$EPOCHSECONDS
+    if with_timeout 300 "$@" >/dev/null 2>&1; then
+      print -u2 "sim: a page loaded after $(( EPOCHSECONDS - start )) s ($tries tries): Screen Time answers"
+      return 0
     fi
-    sleep 15
+    # A try that failed fast did not wait on Screen Time: the warm-up can't help, the tests say why.
+    (( EPOCHSECONDS - began < 60 )) && break
   done
-  with_timeout 60 xcrun simctl terminate $udid com.apple.mobilesafari >/dev/null 2>&1 || true
-  if (( ready )); then
-    print -u2 "sim: Screen Time answered after $(( EPOCHSECONDS - start )) s"
-  else
-    print -u2 "sim: Screen Time had not answered after $(( EPOCHSECONDS - start )) s; going on"
-  fi
+  print -u2 "sim: no page loaded after $(( EPOCHSECONDS - start )) s ($tries tries); going on"
 }
 
-# sim_prepare <udid>: what a new simulator on a hosted runner needs before its tests: its first
-# boot and sim_boot_quiet, then sim_warm_screen_time. Leaves it booted.
+# sim_prepare <udid>: a new simulator's first boot on a hosted runner, quieted (sim_boot_quiet),
+# then booted again with the quiet choices in force. sim_warm_screen_time comes after the build.
 sim_prepare() {
   sim_boot_quiet $1
-  sim_warm_screen_time $1
+  xcrun simctl boot $1 2>/dev/null || true
+  with_timeout 900 xcrun simctl bootstatus $1 -b >/dev/null || print -u2 "sim: the simulator did not boot"
 }
 
 # Makes simulator <name> (<device type id> <runtime id>), a clone of its template when it can be,

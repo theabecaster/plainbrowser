@@ -15,11 +15,13 @@ tell someone on an older build that a feature comes in a newer version of Plain,
 A lane that adds, changes or removes something a person sees adds one line to `next.md` in the
 same change:
 
+Made-up examples of the form (not real changes):
+
 ```
-- New split-tabs: Two tabs side by side: drag a tab to the edge of the screen.
-- Changed page-appearance: Page Appearance moved to the moon in the address bar.
-- Removed archive-tabs: **Archive Tabs** is gone; closed tabs are in Tabs › Recently Closed.
-- Fixed find-on-page: Find no longer stops at the first match in Reader.
+- New split-tabs: Two tabs side by side: drag a tab and hold it over another.
+- Changed page-appearance: <what moved, and where it is now>.
+- Removed <article-id>: **<the control that is gone>** is gone; <what to use instead>.
+- Fixed find-on-page: <what works now that did not>.
 ```
 
 - The kind is New, Changed, Removed or Fixed.

@@ -49,13 +49,22 @@ New items go under "Open" or "New".
   run. Next: mark the sheet ready only once that screen change's transition has completed
   (`Transaction.addAnimationCompletion`), and check whether a person's tap that early is
   dropped too.
-- **On the Duo's inner screen no drag of the Passport's sheet was traced** when a test dragged
-  its header with the keyboard up. There it is a centered form sheet. `SheetDragTests` on the
-  unfolded Duo (Device Hub) traced no drag on any screen, on origin/dev with only the trace
-  added (0f2527cb6) as on the branch. It passes on the closed Duo and the iPhone 17, where the
-  check runs it. Whether the sheet moved is not known: not checked by hand, and the simulator's
-  recordings of that screen do not capture the drag. Check on the Duo whether a person can
-  drag it, and whether UIKit keeps a form sheet still while the keyboard is up.
+- **Done (2026-12-10): the Duo's inner screen traced no drag of the Passport's sheet** because
+  the test's touches never reached the app there. On that screen (a second display in the
+  simulator, through Device Hub) a point built from the app's own coordinate
+  (`app.coordinate(withNormalizedOffset:)`) reached no view, not even as a tap, while a point of
+  the window or of an element did (probe of the app's window touches, 2026-12-10). The sheet
+  itself moves: dragged from the window's coordinate, UIKit's sheet pan began and the drag ran
+  as an interactive dismissal that sprang back. `SheetDragTests` now starts its drag from the
+  window, and passes on the inner screen: 8 drags, the sheet's page with no new height and no
+  body while it moved.
+- **On the iPad the sheet trace missed a drag the screen shows.** `SheetDragTests` on the iPad
+  Pro 13-inch (not in any gate; 2026-12-10, signin-sheet-stutter): the first slow drag of the
+  sign-in and of the code page published no run, while the recording shows the form sheet going
+  down and springing back with the keyboard up. The other 6 drags were traced with no new height
+  and no body. A guess, not checked: the trace reads the presented view's presentation layer and
+  converts it into the window's model layer, and on an iPad's form sheet the layer that moves
+  may be another. Find what moves there before the iPad joins the test's screens.
 
 ### UI test stalls (2026-12-10, signin-sheet-stutter)
 

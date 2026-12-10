@@ -510,6 +510,9 @@ final class AddressPill: UIView {
         hostWidening = e
         wideHostWidth = wideWidth
         guard e > 0, wideWidth > bounds.width, !isEditing, !isSlidingHost else { return endHostWidening() }
+        // The frames as this frame lays them out: the glass was just placed, and the resting
+        // host's fit follows its label's width (a rest that narrowed draws it smaller).
+        glass.contentView.layoutIfNeeded()
         prepareWideHost(wideWidth: wideWidth)
         guard wideHostDiffers else { return endHostWidening() }
         if !wideHostShown {
@@ -519,8 +522,6 @@ final class AddressPill: UIView {
             contentClippedBeforeWidening = glass.contentView.clipsToBounds
             glass.contentView.clipsToBounds = true
         }
-        // The frames as this frame lays them out: the glass was just placed.
-        glass.contentView.layoutIfNeeded()
         let rest = hostLabel.bounds.width, wide = wideHost.bounds.width
         let restScale = hostLabel.fit?.scale ?? 1, wideScale = wideHost.fit?.scale ?? 1
         // The letters the same size in both: the resting drawing grows as the small pill's does.

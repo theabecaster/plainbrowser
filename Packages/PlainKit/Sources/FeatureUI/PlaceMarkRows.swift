@@ -107,12 +107,13 @@ private struct PlaceMarkScrolling: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The row pulses; a screen without it (a row this device or state leaves out) says so once
-    /// the row had its chance.
+    /// the row had its chance: past the row's own looks for its frame (`PlaceMarkRow.pulse`,
+    /// under a second), so a row made late is never cut short.
     private static func pulse(_ request: PlaceMarkRequest) {
         guard !request.isEnded else { return }
         guard request.stillWanted() else { return request.report(false) }
         request.pulseToken += 1
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5 * PlaceMark.debugSlowdown) { request.report(false) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5 * PlaceMark.debugSlowdown) { request.report(false) }
     }
 
     @State private var listFrame: CGRect = .zero
@@ -224,16 +225,17 @@ private struct PlaceMarkRow: ViewModifier {
         return !inside.isNull && inside.height >= frame.height / 2 && inside.width >= frame.width / 2
     }
 
-    private func pulse(_ request: PlaceMarkRequest, again: Bool = true) {
+    private func pulse(_ request: PlaceMarkRequest, looks: Int = 8) {
         // The sheet began to leave (or a newer Open came) during the scroll: no pulse, no focus.
         guard request.stillWanted() else { return request.report(false) }
-        // Not in view (scrolled away, a screen pushed over it, its frame a moment late after
-        // the scroll): looked at once more a moment later, then missing.
+        // Not in view yet: a row the list makes only as it scrolls in (the last rows) has its
+        // frame a few frames after the scroll, later on a busy device. Looked at again every
+        // 0.1 s for under a second, then missing (scrolled away, a screen pushed over it).
         guard isInView else {
-            guard again else { return request.report(false) }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15 * PlaceMark.debugSlowdown) {
+            guard looks > 1 else { return request.report(false) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1 * PlaceMark.debugSlowdown) {
                 guard !request.isEnded, request.marked == nil else { return }
-                pulse(request, again: false)
+                pulse(request, looks: looks - 1)
             }
             return
         }

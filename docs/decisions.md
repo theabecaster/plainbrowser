@@ -15162,7 +15162,9 @@ never a passkey, recovery code, PIN or server-held key; Read Receipts keep the n
   closes either. Where the way on is elsewhere (too many devices; no word from the new phone
   before the 2-minute wait ends: "Your iPhone is still setting up." / "Check Messages on your
   iPhone."), the line says where and OK closes it. A failed check says "Couldn't check this
-  code.", a failed send "Couldn't send.".
+  code.", a failed send "Couldn't send.". A new phone that closed its code (the person closed
+  the sheet or left the app) has none: "Your iPhone closed its code." / "On your iPhone, tap Use
+  Another Device, then scan." with Scan Again (Codex design round 21).
 - **Start Fresh** (step 1b, server): 3 in 24 hours per account (review accounts exempt; checked
   before the re-authentication is spent); ends every other session of the account; one text-only
   email to the account's address (the lead's words; no link), counted against the email budget,

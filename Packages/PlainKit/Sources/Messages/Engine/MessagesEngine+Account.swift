@@ -547,6 +547,8 @@ extension MessagesEngine {
                 signed = try SignedDeviceList(signing: list, with: newKey)
                 prekeys = try makePrekeys(account: account, device: deviceID, listVersion: list.version, key: key, existing: [])
                 try saveEnrollmentPrekeys(prekeys, epoch: epoch, token: token)
+                // From here the server may take it, whatever this phone hears back.
+                try setMaybeTaken(newKey.publicKey, account: account, true)
                 do {
                     try await sendEnrollment(token: token) { () async throws(APIError) in
                         try await self.api.run(
@@ -576,6 +578,8 @@ extension MessagesEngine {
                     guard try await accountKeyWasRetired(newKey.publicKey, account: account, token: token) else {
                         throw MessagesError.server(code: "key_unconfirmed")
                     }
+                    // Retired: the server can no longer use it (its copy here stays, below).
+                    try? setMaybeTaken(newKey.publicKey, account: account, false)
                     if let held = try config.secrets.localAccountKey(account), held.key != newKey, case .made = held.provenance,
                        try config.secrets.accountKey(account, signing: held.key.publicKey) == nil
                     {
@@ -589,6 +593,12 @@ extension MessagesEngine {
                     }
                     try? config.secrets.deletePendingAccountKey(account)
                     return try await enroll(replaceKey: true)
+                } catch let error as APIError where !error.isUnknownOutcome && error.status != 429 && (error.status ?? 0) < 500
+                    && error.code != "bad_signature" && error.code != "idempotency_in_progress"
+                {
+                    // Refused for good: the server did not take it.
+                    try? setMaybeTaken(newKey.publicKey, account: account, false)
+                    throw error
                 }
                 // Signed out while the answer was on its way: this session writes nothing more.
                 // The new key stays pending, unresolved; the sign-out's pass settles it with its
@@ -760,14 +770,20 @@ extension MessagesEngine {
         // A Start Fresh that never became the account's key (refused, or the key came another way
         // meanwhile) leaves no copy of its key here; nor does a copy of a key the list left.
         let signer = signed.list.accountKey
+        // A key the server may have taken stays, whatever this enrollment's list: that list and
+        // the yes to it are the server's word (a replayed list, a made-up yes).
         if let pendingKey {
             // The key this enrollment signed with is a Start Fresh's that never settled (kept
             // from an earlier sign-in): it signs the list now, so it syncs.
             if pendingKey.publicKey == signer { try? promoteAccountKey(pendingKey, account: account, retiring: pending?.replaces) }
-            else { try? config.secrets.deletePendingAccountKey(account) }
+            else if !isMaybeTaken(pendingKey.publicKey, account: account) { try? config.secrets.deletePendingAccountKey(account) }
         }
         if let held = try? config.secrets.localAccountKey(account), held.key.publicKey != signer {
-            try? config.secrets.deleteLocalAccountKey(account)
+            let keep: Bool = if case .made = held.provenance {
+                isMaybeTaken(held.key.publicKey, account: account)
+                    && (try? config.secrets.accountKey(account, signing: held.key.publicKey)) == nil
+            } else { false }
+            if !keep { try? config.secrets.deleteLocalAccountKey(account) }
         }
         setSetupStep(.publishing)
         emitAccount()
@@ -884,6 +900,7 @@ extension MessagesEngine {
     /// the older builds' item moves off it, and its own item leaves iCloud Keychain.
     func promoteAccountKey(_ key: AccountKey, account: ID16, retiring: Bytes32? = nil) throws {
         try config.secrets.store(key, account: account, retiring: retiring)
+        try? setMaybeTaken(key.publicKey, account: account, false)
         if let retiring, retiring != key.publicKey { try? config.secrets.forgetRetiredAccountKey(retiring, account: account) }
         if (try? config.secrets.pendingAccountKey(account))??.key.publicKey == key.publicKey {
             try? config.secrets.deletePendingAccountKey(account)
@@ -1774,6 +1791,7 @@ extension MessagesEngine {
         removeStoreFiles()
         if deleteAccountKey, let account {
             try? config.secrets.deleteEverything(account: account)
+            forgetMaybeTaken(account: account)
         } else {
             // A joined key goes first, before the session's token it is recognized by: a stop
             // between the two never leaves it on the phone with nothing to finish the erase.

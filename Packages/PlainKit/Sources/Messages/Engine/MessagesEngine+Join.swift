@@ -168,8 +168,10 @@ extension MessagesEngine {
                     switch error {
                     case .transport: setJoinCode(.offline)
                     case .http(_, "rate_limited", _, let retry):
-                        setJoinCode(.tooManyCodes(retryAfter: retry ?? 60))
-                        registerAfterMs = nowMs + UInt64(min(retry ?? 60, 300) * 1000)
+                        // At least a poll's pause: a server saying "now" never makes this a loop.
+                        let wait = min(max(retry ?? 60, FixedChoices.messagesJoinPoll), 300)
+                        setJoinCode(.tooManyCodes(retryAfter: wait))
+                        registerAfterMs = nowMs + UInt64(wait * 1000)
                         continue
                     case .http(401, _, _, _):
                         // The sign-in ended (Start Fresh elsewhere, an expiry): the account says
@@ -235,7 +237,9 @@ extension MessagesEngine {
     private func registerJoinCode(account: ID16, token: String, run: Int, epoch: Int) async throws(APIError) {
         // An enrollment under way picks the device key; the code names the one it kept.
         while let running = enrollTask { _ = try? await running.value; if enrollTask == running { break } }
-        guard joinCurrent(run, epoch) else { return }
+        // That enrollment may have set the phone up (a key from iCloud Keychain): its device key
+        // is the enrolled one, and no code is needed any more.
+        guard joinCurrent(run, epoch), session?.enrolled != true else { return }
         let deviceKey: DeviceKey
         do { deviceKey = try joinDeviceKey() } catch { throw .http(status: 0, code: "keychain", body: Data(), retryAfter: nil) }
         let privateKey = Curve25519.KeyAgreement.PrivateKey()
@@ -270,6 +274,8 @@ extension MessagesEngine {
     /// with the session, so `enroll` reuses it (protocol §5, "Returning").
     private func joinDeviceKey() throws -> DeviceKey {
         guard var session else { throw MessagesError.notSignedIn }
+        // An enrolled phone's device key is in the list: never one made over it.
+        guard !session.enrolled else { throw MessagesError.server(code: "already_enrolled") }
         if session.deviceID != nil, session.enrollmentKey != nil, let key = try config.secrets.deviceKey() { return key }
         let key = DeviceKey()
         try config.secrets.store(key)
@@ -570,7 +576,10 @@ extension MessagesEngine {
         let deadline = nowMs + UInt64(FixedChoices.messagesJoinAllowWait * 1000)
         while nowMs < deadline {
             guard sessionEpoch == epoch, !Task.isCancelled else { return .notFinished }
-            if let reason = joins.answered[request.joinID], reason == "failed" || reason == "cancelled" { return .notFinished }
+            if let reason = joins.answered[request.joinID] {
+                if reason == "failed" { return .notFinished }
+                if reason == "cancelled" { return .stopped }
+            }
             // In only when a list signed by the account key holds the new device.
             if let current: Wire.DevicesResponse = try? await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token),
                let head = try? current.list?.parsed(), head.isSignedByOwnKey, head.list.accountKey == accountPublic,
@@ -603,6 +612,47 @@ extension MessagesEngine {
     // MARK: This device's own copy of the key (key-recovery-design §7.3)
 
     private var forgetLocalKeyURL: URL? { config.directory?.appending(path: "forget-local-key") }
+
+    private var maybeTakenURL: URL? { config.directory?.appending(path: "maybe-taken-keys") }
+
+    /// Start Fresh keys the server may have taken: noted before each send, dropped when the key
+    /// signs a list read here (promoted) or the server refuses it for good. No enrollment under
+    /// another key deletes one (a replayed list and a made-up yes prove nothing about it).
+    /// Entries are "account hex:key hex".
+    func maybeTakenKeys() -> Set<String> {
+        guard let url = maybeTakenURL else { return maybeTakenInMemory }
+        return Set((try? String(contentsOf: url, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? [])
+    }
+
+    func isMaybeTaken(_ key: Bytes32, account: ID16) -> Bool { maybeTakenKeys().contains("\(account.hex):\(key.hex)") }
+
+    /// Throws when the note could not be kept: a send that needs it does not go.
+    func setMaybeTaken(_ key: Bytes32, account: ID16, _ taken: Bool) throws {
+        var keys = maybeTakenKeys()
+        let entry = "\(account.hex):\(key.hex)"
+        guard keys.contains(entry) != taken else { return }
+        if taken { keys.insert(entry) } else { keys.remove(entry) }
+        try writeMaybeTaken(keys)
+    }
+
+    /// Delete Account: its keys are gone, and so are their notes.
+    func forgetMaybeTaken(account: ID16) {
+        let keys = maybeTakenKeys().filter { !$0.hasPrefix(account.hex + ":") }
+        if keys != maybeTakenKeys() { try? writeMaybeTaken(keys) }
+    }
+
+    private func writeMaybeTaken(_ keys: Set<String>) throws {
+        guard let url = maybeTakenURL else {
+            maybeTakenInMemory = keys
+            return
+        }
+        if keys.isEmpty {
+            try? FileManager.default.removeItem(at: url)
+        } else {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(keys.sorted().joined(separator: "\n").utf8).write(to: url, options: .atomic)
+        }
+    }
 
     /// Sign Out with a sign-out still to reach the server: the device's own copy of the key goes
     /// once it has (it seals the leftovers and signs the removal). Kept in a file, so a quit in

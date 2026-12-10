@@ -327,6 +327,8 @@ actor MessagesEngine: MessagesBackend {
     var enrollRetry: Task<Void, Never>?
     /// Use Another Device's state (MessagesEngine+Join.swift).
     var joins = JoinEngineState()
+    /// `maybeTakenKeys` where there is no folder to keep them in (tests).
+    var maybeTakenInMemory: Set<String> = []
     /// Why the session ended (`MessagesSessionEnd`), until read or signed in again. Kept here
     /// too because an account deleted elsewhere leaves no session to keep it in.
     var endNotice: MessagesSessionEnd?

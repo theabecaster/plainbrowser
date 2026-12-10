@@ -71,6 +71,16 @@ nonisolated enum JoinWording {
         isPad ? String(localized: "Scan the new code on your iPad.") : String(localized: "Scan the new code on your iPhone.")
     }
 
+    /// The new device closed its code: it has none until the person asks it for one.
+    static func stopped(isPad: Bool) -> String {
+        isPad ? String(localized: "Your iPad closed its code.") : String(localized: "Your iPhone closed its code.")
+    }
+
+    static func stoppedLine(isPad: Bool) -> String {
+        isPad ? String(localized: "On your iPad, tap Use Another Device, then scan.")
+            : String(localized: "On your iPhone, tap Use Another Device, then scan.")
+    }
+
     static let ok = String(localized: "OK")
     static let scanAgain = String(localized: "Scan Again")
     static let tryAgain = String(localized: "Try Again")
@@ -325,6 +335,8 @@ struct JoinAllowView: View {
         case sending(JoinRequest)
         case done(isPad: Bool)
         case notFinished(isPad: Bool)
+        /// The new device closed its code before the key reached it (`JoinOutcome.stopped`).
+        case stopped(isPad: Bool)
         /// No word from the new device before the wait ran out (`JoinOutcome.unconfirmed`).
         case unconfirmed(isPad: Bool)
         /// `retry`: the step Try Again repeats (the check of the code, or the question again,
@@ -356,6 +368,10 @@ struct JoinAllowView: View {
     static func nextStep(_ phase: Phase) -> NextStep? {
         switch phase {
         case .notFinished:
+            return .scanAgain
+        case .stopped:
+            // The scanner waits while the person asks the new device for a code (the line says
+            // to); it reads the code as soon as it shows.
             return .scanAgain
         case .unconfirmed:
             // Nothing to do here: the new device finishes, or shows its card again, by itself.
@@ -431,7 +447,7 @@ struct JoinAllowView: View {
             case .done(let isPad):
                 Haptic.success.play()
                 AccessibilityNotification.Announcement(JoinWording.done(isPad: isPad)).post()
-            case .notFinished, .refused: Haptic.failed.play()
+            case .notFinished, .stopped, .refused: Haptic.failed.play()
             case .unconfirmed(let isPad):
                 // Not a failure: the wait ended with no word. Its words are heard, as Done's are.
                 AccessibilityNotification.Announcement(JoinWording.unconfirmed(isPad: isPad)).post()
@@ -451,6 +467,7 @@ struct JoinAllowView: View {
         case .notFinished: 5
         case .refused: 6
         case .unconfirmed: 7
+        case .stopped: 8
         }
     }
     private var checkingText: String? { if case .checking(let text) = phase { text } else { nil } }
@@ -481,6 +498,10 @@ struct JoinAllowView: View {
         case .notFinished(let isPad):
             title(JoinWording.notFinished(isPad: isPad))
             line(JoinWording.notFinishedLine(isPad: isPad))
+            nextButtons
+        case .stopped(let isPad):
+            title(JoinWording.stopped(isPad: isPad))
+            line(JoinWording.stoppedLine(isPad: isPad))
             nextButtons
         case .unconfirmed(let isPad):
             title(JoinWording.unconfirmed(isPad: isPad))
@@ -561,6 +582,8 @@ struct JoinAllowView: View {
                 if !Task.isCancelled, case .done = phase { onDone() }
             case .notFinished:
                 phase = .notFinished(isPad: request.isPad)
+            case .stopped:
+                phase = .stopped(isPad: request.isPad)
             case .unconfirmed:
                 phase = .unconfirmed(isPad: request.isPad)
             }

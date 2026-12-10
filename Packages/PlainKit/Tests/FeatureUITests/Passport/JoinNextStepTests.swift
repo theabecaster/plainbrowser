@@ -30,6 +30,14 @@ import Testing
         #expect(JoinAllowView.refusalTitle(.failed, retry: .ask(request)) == "Couldn't send.")
     }
 
+    /// The new device closed its code: it has none now. The line says how to get one there, and
+    /// Scan Again opens the scanner for it.
+    @Test func aClosedCodeSaysHowToGetANewOne() {
+        #expect(JoinAllowView.nextStep(.stopped(isPad: false)) == .scanAgain)
+        #expect(JoinWording.stopped(isPad: false) == "Your iPhone closed its code.")
+        #expect(JoinWording.stoppedLine(isPad: true) == "On your iPad, tap Use Another Device, then scan.")
+    }
+
     /// A spent or wrong code, or a new device that did not finish: Scan Again, for its new code.
     @Test func aSpentOrWrongCodeScansAgain() {
         for refusal in [JoinRefusal.expired, .used, .otherAccount] {

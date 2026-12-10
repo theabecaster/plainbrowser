@@ -627,6 +627,8 @@ struct NewDeviceJoinTests {
         // iCloud Keychain loses the key again: only this phone's own copy is left. Two tries, each
         // to its end, so no try still holds the iCloud copy.
         try newCloud.forgetRetiredAccountKey(joined.publicKey, account: account)
+        // `store` filled the older builds' item too (it was empty): it goes as well.
+        try newCloud.delete(.accountKey(account))
         await new.engine.retrySetup()
         await new.engine.retrySetup()
         #expect(await !new.probe.account.isReady)
@@ -943,7 +945,8 @@ struct NewDeviceJoinTests {
         let (old, new) = try await twoPhones(server)
         await old.engine.setActive(true)
         try await eventually("the stream") { await old.probe.connection == .connected }
-        await server.stateJoinLife(Int.max)
+        // The largest number the wire carries (2^53 - 1, wire §3): a larger one is refused whole.
+        await server.stateJoinLife(9_007_199_254_740_991)
         let before = await new.engine.nowMs
         await new.engine.startJoinCode(isPad: false)
         _ = try await shownCode(new)
@@ -1157,6 +1160,70 @@ struct NewDeviceJoinTests {
         #expect(none == nil)
         guard case .http(_, _, _, let below) = MessagesAPI.error(status: 429, data: Data(#"{"error":"rate_limited","retry_after_s":-1}"#.utf8), response: response) else { return }
         #expect(below == 0)
+    }
+
+    /// The new phone closes its code after Allow, before the key reaches it: the old phone hears
+    /// that it stopped, not that it failed (a failed phone shows a new code; this one shows none).
+    @Test func aCodeClosedAfterAllowSaysItStopped() async throws {
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server)
+        await old.engine.setActive(true)
+        try await eventually("the stream") { await old.probe.connection == .connected }
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        let request = try await old.engine.inspectJoin(text: text)
+        // The new phone cannot fetch the answer: the person closes the code first.
+        await server.fail("GET /v1/account/joins/", times: 100_000)
+        let allowing = Task { try await old.engine.allowJoin(request) }
+        try await eventually("the answer sent") { await server.count("PUT /v1/account/joins/") > 0 }
+        await new.engine.stopJoinCode()
+        #expect(try await allowing.value == .stopped)
+    }
+
+    /// iCloud Keychain brings the key while Use Another Device opens: the enrollment under way
+    /// sets the phone up, and the code's registration, which waited for it, makes no device key
+    /// over the enrolled one and asks for no code.
+    @Test func aCodeOpenedAsTheKeyArrivesKeepsTheEnrolledDeviceKey() async throws {
+        let server = FakeServer()
+        let (oldCloud, newCloud) = (InMemorySecretStore(), InMemorySecretStore())
+        let (_, new) = try await phoneWithoutTheKey(server, oldCloud: oldCloud, newCloud: newCloud)
+        let account = try #require(ID16(uuidString: await new.accountID))
+        let enroll = "/v1/devices"
+        await server.holdAnswers(enroll)
+        try newCloud.write(.accountKey(account), try #require(try oldCloud.read(.accountKey(account))))
+        try await eventually("the enrollment taken, its answer on its way") { await server.answersWaiting(enroll) > 0 }
+        let enrolled = try #require(try new.secrets.deviceKey()).publicKey
+        await new.engine.startJoinCode(isPad: false)
+        // The registration starts and waits for the enrollment.
+        try await Task.sleep(for: .milliseconds(300))
+        await server.releaseAnswers(enroll)
+        try await eventually("ready") { await new.probe.account.isReady }
+        try await eventually("no code") { await new.probe.joinCode == .idle }
+        #expect(try new.secrets.deviceKey()?.publicKey == enrolled, "a device key made over the enrolled one")
+        #expect(await server.exact("POST /v1/account/joins") == 0)
+    }
+
+    /// Start Fresh's answer lost; the key it replaced then comes through iCloud Keychain, and the
+    /// server shows the list from before and says yes to an enrollment on it. That list and that
+    /// yes are the server's word: the key the server may hold stays on this phone, both copies.
+    @Test func aReplayedListAndAYesNeverCostAKeyTheServerMayHold() async throws {
+        let server = FakeServer()
+        let (oldCloud, newCloud) = (InMemorySecretStore(), InMemorySecretStore())
+        let (_, new) = try await phoneWithoutTheKey(server, oldCloud: oldCloud, newCloud: newCloud)
+        let account = try #require(ID16(uuidString: await new.accountID))
+        await server.rememberList(of: "ana")
+        await server.loseAnswer("/v1/account/identity/replace", times: 1)
+        await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
+        let taken = try #require(try new.secrets.pendingAccountKey(account)).key
+        #expect(await server.headAccountKey(account) == taken.publicKey)
+
+        await server.restoreList(of: "ana", shown: true)
+        await server.takeRetiredLists()
+        try newCloud.write(.accountKey(account), try #require(try oldCloud.read(.accountKey(account))))
+        await new.engine.setActive(true)
+        try await eventually("ready on the older list") { await new.probe.account.isReady }
+        #expect(try new.secrets.pendingAccountKey(account)?.key == taken, "the pending copy went on the server's word")
+        #expect(try new.secrets.localAccountKey(account)?.key == taken, "this phone's own copy went on the server's word")
     }
 
     /// A phone let in by a scan signs out offline with history it has not sent up: its key goes at

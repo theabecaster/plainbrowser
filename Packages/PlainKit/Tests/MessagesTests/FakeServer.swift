@@ -159,7 +159,11 @@ actor FakeServer: MessagesTransport {
     /// Account keys a replacement retired: as the server (devices.go), a retired key signs
     /// nothing ever again, for any account.
     private var retiredKeys: Set<Bytes32> = []
+    /// The server takes lists signed by a retired key: a malicious server rolling an account back.
+    private var takesRetiredLists = false
+    func takeRetiredLists() { takesRetiredLists = true }
     private func signedByRetiredKey(_ list: Any?) -> Bool {
+        if takesRetiredLists { return false }
         guard let key = Self.parsedList(list as? [String: Any])?.list.accountKey else { return false }
         return retiredKeys.contains(key)
     }

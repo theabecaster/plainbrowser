@@ -462,7 +462,11 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    way to the server and land before the sign-out), nor does a session that can no longer ask:
    the key stays on the phone until the account signs in there again. That enrollment uses it
    if it signs the list, and drops it only after publishing a list of its own: the server takes
-   each list only on the one before, so an older Start Fresh can no longer land. Promoting the
+   each list only on the one before, so an older Start Fresh can no longer land. That holds only
+   for an honest server: a Start Fresh key the server may have taken (noted on disk before the
+   request goes; the note goes when the key signs a list read here, the server refuses it for
+   good, or the lists show it retired) survives an enrollment under any other key, since a
+   replayed list and a made-up yes cost the server nothing. Promoting the
    key that signs the list never drops a different pending key. No list, or an account the
    server says is gone, proves nothing either: the keys stay on the phone. A transient failure
    reading the list that checks a delivered join answer keeps the answer; it opens again later. A

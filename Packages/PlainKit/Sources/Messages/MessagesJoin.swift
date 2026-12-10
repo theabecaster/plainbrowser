@@ -77,8 +77,11 @@ public enum JoinRefusal: Error, Hashable, Sendable {
 public enum JoinOutcome: Hashable, Sendable {
     /// The new device enrolled.
     case done
-    /// It did not finish (it failed or was cancelled).
+    /// It did not finish: it failed, and shows a new code.
     case notFinished
+    /// The new device closed its code before the key reached it (the person closed the sheet or
+    /// left the app): it shows its setup card again, with no code until Use Another Device.
+    case stopped
     /// No word before the wait ran out (`messagesJoinAllowWait`): the new device may have the key
     /// and still be setting up, which it finishes by itself.
     case unconfirmed

@@ -115,6 +115,18 @@ final class NewDeviceJoinTests: XCTestCase {
         app.terminate()
     }
 
+    /// The new phone closed its code: the line says how to get a new one there, and Scan Again
+    /// opens the scanner, which reads it (the fixture).
+    func testAClosedCodeScansAgain() throws {
+        let app = launchPassport("join-stopped", extra: ["-PlainScanFixture", Self.sampleCode])
+        XCTAssertTrue(app.staticTexts["Your iPhone closed its code."].firstMatch.waitFor(timeout: 10))
+        XCTAssertTrue(app.staticTexts["On your iPhone, tap Use Another Device, then scan."].firstMatch.exists, "no way on said")
+        app.buttons["joinAllowScanAgain"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Your iPhone closed its code."].firstMatch.waitForNonExistence(timeout: 5), "the sheet stayed")
+        XCTAssertTrue(app.staticTexts["Let another iPhone in?"].firstMatch.waitFor(timeout: 15), "Scan Again opened no scanner, or it read nothing")
+        app.terminate()
+    }
+
     /// Done closes a refusal and opens nothing.
     func testDoneClosesARefusal() throws {
         let app = launchPassport("join-unfinished")
@@ -216,7 +228,7 @@ final class NewDeviceJoinCaptureTests: XCTestCase {
     }
 
     func testCapture3Allow() throws {
-        for scene in ["join-allow", "join-refused", "join-other", "join-unfinished", "join-unconfirmed", "join-failed", "join-full"] {
+        for scene in ["join-allow", "join-refused", "join-other", "join-unfinished", "join-stopped", "join-unconfirmed", "join-failed", "join-full"] {
             let app = launch(scene)
             pause(3)
             shot("jn-\(scene)")

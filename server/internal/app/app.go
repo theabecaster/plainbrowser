@@ -22,6 +22,7 @@ import (
 	"plainbrowser.com/server/internal/apple"
 	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/bucket"
+	"plainbrowser.com/server/internal/claims"
 	"plainbrowser.com/server/internal/clock"
 	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/config"
@@ -29,6 +30,7 @@ import (
 	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/health"
 	"plainbrowser.com/server/internal/httpx"
+	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/jobs"
 	"plainbrowser.com/server/internal/mail"
 	"plainbrowser.com/server/internal/nearby"
@@ -61,6 +63,9 @@ type Deps struct {
 	// Mail sends email sign-in codes. Nil: from the config (Resend, the
 	// log, or off). Tests pass a mail.Recorder.
 	Mail mail.Sender
+	// ClaimResolvers answer site claims' DNS checks. Nil: the three public
+	// DNS-over-HTTPS resolvers (never in tests).
+	ClaimResolvers []claims.Resolver
 }
 
 // App is a running server.
@@ -74,6 +79,7 @@ type App struct {
 	Auth   *auth.Service
 	Devs   *devices.Service
 	Cmts   *comments.Service
+	Claims *claims.Service
 	Near   *nearby.Service
 	AIRep  *aireports.Service
 	Jobs   *jobs.Runner
@@ -486,10 +492,27 @@ func (a *App) buildAuth() error {
 		return pgx.ConnectConfig(ctx, a.Pool.Config().ConnConfig.Copy())
 	}, deps.Log)
 	// Site Comments: the same binary and database (site-comments §11).
-	a.Auth.BanStep, a.Auth.UnbanStep = comments.BanTx, comments.UnbanTx
 	a.Cmts = comments.New(a.Pool, deps.Clock, deps.Log, a.Auth, cfg.RateKey, cfg.BlockedWords)
 	a.Cmts.OwnerPush = a.Devs.OwnerReportPush
 	a.Jobs.Add(jobs.Job{Name: "expire_comments", Interval: 24 * time.Hour, Run: a.Cmts.Expire})
+	// Site claims (docs/research/site-claim-design.md), behind settings.claims_mode.
+	checker := claims.NewChecker(deps.Clock.Now)
+	if deps.ClaimResolvers != nil {
+		checker.Resolvers = deps.ClaimResolvers
+	}
+	a.Claims = &claims.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Auth: a.Auth, Checker: checker,
+		ValidKey: comments.ValidKey, NewValue: claims.NewValue, Jitter: claims.Jitter,
+		Wake: func() { a.Jobs.Wake("check_site_claims") }}
+	a.Auth.BanStep = func(ctx context.Context, tx pgx.Tx, account ids.ID, already bool) error {
+		if err := comments.BanTx(ctx, tx, account, already); err != nil {
+			return err
+		}
+		return a.Claims.BanTx(ctx, tx, account)
+	}
+	a.Auth.UnbanStep = comments.UnbanTx
+	a.Devs.ClaimsDelete = a.Claims.DeleteAccountTx
+	a.Jobs.Add(jobs.Job{Name: "check_site_claims", Interval: time.Minute, Run: a.Claims.Run})
+	a.Jobs.Add(jobs.Job{Name: "sweep_site_claims", Interval: 24 * time.Hour, Run: a.Claims.Sweep})
 	// People Nearby (docs/research/nearby.md): tokens live minutes; the sweep keeps the table small.
 	a.Near = &nearby.Service{Pool: a.Pool, Clock: deps.Clock, Auth: a.Auth, RateKey: cfg.RateKey}
 	a.Jobs.Add(jobs.Job{Name: "expire_nearby", Interval: 10 * time.Minute, Run: a.Near.Expire})

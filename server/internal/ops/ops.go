@@ -20,6 +20,7 @@ import (
 
 	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/bucket"
+	"plainbrowser.com/server/internal/claims"
 	"plainbrowser.com/server/internal/clock"
 	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/httpx"
@@ -45,6 +46,8 @@ type Env struct {
 	// AlertEmailSet: PLAIN_REPORT_ALERT_EMAIL is set where the command
 	// runs (reports summary).
 	AlertEmailSet bool
+	// Claims is site claims. Nil: the claims commands refuse.
+	Claims *claims.Service
 }
 
 // Usage is the command list.
@@ -67,6 +70,9 @@ plain-server comments hold <id> | comments remove <id> --rule <1-11> | comments 
 plain-server comments host <host> open|slow|off [--reason <text>]
 plain-server comments optout <host> add|remove [--note <text>]
 plain-server comments mode on|read-only|off
+plain-server claims mode off|staff|on | claims list [--host <host>] [--account <@handle>] | claims show <host> | claims probe <host>
+plain-server claims revoke <host> --note <text> | claims revoke --account <@handle> --note <text>
+plain-server claims deny <host> add|remove [--exact yes] --note <text>
 plain-server log [--limit n] [--before <id>] [--json] [--database <url>]   (the moderation log, newest first)
 plain-server testers [--invites n] [name ...]   (dev only: owner invites and the plain.<name> test friends)
 plain-server review status|setup|unlock   (App Review's accounts: @plain.review and its friend @plain.team)
@@ -150,6 +156,8 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 		}
 	case "comments":
 		return e.commentsRun(ctx, pos, flags)
+	case "claims":
+		return e.claimsRun(ctx, pos, flags)
 	case "log":
 		return e.modLog(ctx, flags)
 	case "ban":

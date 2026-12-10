@@ -43,8 +43,11 @@ type Service struct {
 	// when the server begins to stop. Stream holds the stream's timings.
 	// Push sends notifications; nil: none are sent and the jobs wait.
 	// PushTopic is the environment's bundle id.
-	Push           apns.Sender
-	PushTopic      string
+	Push      apns.Sender
+	PushTopic string
+	// ClaimsDelete is site claims' Delete Account step (claims.DeleteAccountTx),
+	// run after Site Comments'. Nil: none.
+	ClaimsDelete   func(ctx context.Context, tx pgx.Tx, account ids.ID) error
 	pushAuthFailed atomic.Bool
 	// JoinBase is the web origin of invite links ("https://plainbrowser.com");
 	// a link is JoinBase + "/join#" + code.
@@ -799,6 +802,12 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 	// and replies go, and its roots go or lose their author.
 	if err := comments.DeleteAccountTx(ctx, tx, account); err != nil {
 		return err
+	}
+	// Site claims (site-claim-design §5.4): its claims end and lose the account.
+	if s.ClaimsDelete != nil {
+		if err := s.ClaimsDelete(ctx, tx, account); err != nil {
+			return err
+		}
 	}
 	for _, q := range []string{
 		// Its read positions, counting rows, mutes, visible signals, blocks

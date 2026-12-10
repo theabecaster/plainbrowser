@@ -15,13 +15,17 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"plainbrowser.com/server/internal/app"
 	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/bucket"
+	"plainbrowser.com/server/internal/claims"
 	"plainbrowser.com/server/internal/clock"
 	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/config"
 	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/ops"
 	"plainbrowser.com/server/internal/wordlist"
 )
@@ -160,11 +164,20 @@ func command(args []string) int {
 	}
 	c := clock.System{}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	// Site claims: the commands, and a ban ends the account's claims.
+	sc := &claims.Service{Pool: pool, Clock: c, Log: log, Checker: claims.NewChecker(c.Now), ValidKey: comments.ValidKey,
+		NewValue: claims.NewValue, Jitter: claims.Jitter}
 	env := &ops.Env{Pool: pool, Bucket: store, Clock: c, Out: os.Stdout, ReadOnly: readOnly, AlertEmailSet: cfg.ReportAlertEmail != "",
+		Claims: sc,
 		// A ban also deletes the account's Site Comments likes, and its
 		// replies stop counting until an unban.
 		Auth: &auth.Service{Pool: pool, Clock: c, Log: log, Bucket: store, Cfg: auth.Config{Env: cfg.Env, TombstoneKey: cfg.TombstoneKey, Review: reviewSignIns(cfg)},
-			BanStep: comments.BanTx, UnbanStep: comments.UnbanTx},
+			BanStep: func(ctx context.Context, tx pgx.Tx, account ids.ID, already bool) error {
+				if err := comments.BanTx(ctx, tx, account, already); err != nil {
+					return err
+				}
+				return sc.BanTx(ctx, tx, account)
+			}, UnbanStep: comments.UnbanTx},
 		Ready: func(ctx context.Context) ([]string, error) {
 			addr := cfg.Addr
 			if cfg.HealthAddr != "" {

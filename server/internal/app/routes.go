@@ -113,6 +113,12 @@ func (a *App) routes() http.Handler {
 	app("DELETE /v1/comments/{id}/like", cm.HandleUnlike)
 	app("GET /v1/comments/liked", cm.HandleLiked)
 	app("POST /v1/comments/{id}/report", cm.HandleReport)
+	// Site claims (site-claim-design §5.3): 404 while settings.claims_mode is off.
+	sc := a.Claims
+	app("POST /v1/sites/claims", sc.HandleStart)
+	app("GET /v1/sites/claims", sc.HandleList)
+	app("POST /v1/sites/claims/{id}/check", sc.HandleLook)
+	app("DELETE /v1/sites/claims/{id}", sc.HandleRelease)
 	// AI summary reports: anonymous, no session read (docs/privacy.md).
 	app("POST /v1/ai-reports", a.AIRep.Handle)
 	// Apple calls this one: no Plain-Client header.

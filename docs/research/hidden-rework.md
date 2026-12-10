@@ -100,10 +100,14 @@ No new setting. One constant keeps the owner's choice cheap: `FixedChoices.messa
 
 ## 4. Owner questions
 
-1. **A tap on a cover: show just that one (recommended), or everything hidden in the chat?** Built:
-   just that one; Show All is in the header. Switch: `FixedChoices.messagesHiddenTapShowsAll`.
-2. **New hidden messages while the chat is open: arrive covered (recommended), or shown?** Built:
-   covered, a tap shows them without asking.
+1. **A tap on a cover: show just that one, or everything hidden in the chat?** Answered (owner,
+   2026-12-10): only the one tapped. Show All is in the header and a cover's menu.
+   `FixedChoices.messagesHiddenTapShowsAll` is false.
+2. **New hidden messages while the chat is open: arrive covered, or shown?** Answered (owner,
+   2026-12-10): covered, even while others are shown; a tap shows them without asking.
+   Face ID, not decided by the owner (the lead's reading): once per visit, then each tap shows its
+   one message; everything covers again on leaving. Built so, and Hide Again or hiding the last
+   shown message also ends the visit, so the next show asks: a cover put back by hand stays shut.
 3. **Say "until you leave" anywhere while the chat is open: no (recommended), or under the header
    word?** Built: no line under the header; a cover's menu says it on Show All ("Until you
    leave"), and VoiceOver reads it with that action. The covers coming back on leaving, and Hide

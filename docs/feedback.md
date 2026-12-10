@@ -10,6 +10,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   feel more intuitive; I'm not sure when things hide again or when all of them unhide. Think of
   better UX in general and transition animations." Branch `hidden-rework`, not merged. Findings,
   the new rule and the motion: docs/research/hidden-rework.md.
+  Owner answers (2026-12-10, through the lead): (1) a tap on a covered message shows only the one
+  tapped, never every hidden message in the chat; (2) a new message that would be hidden arrives
+  covered, even while others are shown. Not decided by the owner (the lead's reading): Face ID is
+  asked once per chat visit, each further tap in that visit shows its one message without asking,
+  and everything covers again on leaving the chat. Built that way, with one difference kept on
+  purpose: Hide Again, or hiding the last message that shows, also ends the visit, so the next
+  show asks (otherwise a cover put back by hand would open for anyone who taps it).
 
 - **Archive after a day by default (owner, 2026-12-09):** "change the default clean up for tabs to one day, I like it better." Built on branch `tab-cleanup-day`, not merged: `FixedChoices.defaultArchiveAfter` is One Day. Owner, asked about testers with One Week saved: "everyone gets one day": a one-time change at first launch turns a saved One Week into One Day and touches no other value. The first pass archives every tab idle for a day at once (up to the archive room of 1,000 tabs, longest idle first; the switcher says "N tabs archived · Show"); they stay in Archived Tabs for 30 days. Decision: "Archive after a day by default, again".
 - **A thread's order differs between the two phones after a request (tester, 2026-12-09):**

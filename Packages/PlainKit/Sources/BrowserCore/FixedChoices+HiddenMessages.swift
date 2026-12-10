@@ -14,8 +14,8 @@ extension FixedChoices {
     public static let messagesHiddenCoverInSwitcher = true
     /// A tap on a cover shows that message alone; Show All (the header's word, a cover's menu)
     /// shows the rest. Pointing at one thing asks for that thing, and someone may be looking over
-    /// the shoulder (docs/research/hidden-rework.md). True would make a tap show every hidden
-    /// message in the chat (the owner's open question; nothing else changes).
+    /// the shoulder (docs/research/hidden-rework.md). The owner chose it (2026-12-10): a tap
+    /// shows only the one tapped. True would make a tap show every hidden message in the chat.
     public static let messagesHiddenTapShowsAll = false
     /// The most hidden marks the account's settings record carries. The record is sealed and
     /// capped at 64 KiB; a mark is about 40 bytes and its chat's id 40 more, so 500 marks stay near

@@ -71,6 +71,23 @@ import UIKit
         #expect(!visit.mayShow && visit.generation == before + 1)
     }
 
+    /// The owner's answers (2026-12-10): a tap shows only the one tapped; a hidden message that
+    /// arrives while others are shown comes covered.
+    @Test func aTapShowsOnlyThatOneAndANewHiddenMessageArrivesCovered() {
+        #expect(!FixedChoices.messagesHiddenTapShowsAll)
+        let a = Self.text("one", hidden: true), b = Self.text("two", hidden: true)
+        var visit = HiddenVisit()
+        visit.confirm()
+        visit.show([a.id])
+        #expect(visit.apply([a, b], hidesMedia: false).map(\.isCovered) == [false, true])
+        let later = Self.text("three", hidden: true)
+        #expect(visit.apply([a, b, later], hidesMedia: false).map(\.isCovered) == [false, true, true])
+        // Shown with no second ask: the visit may show.
+        #expect(visit.mayShow)
+        visit.show([later.id])
+        #expect(visit.apply([a, b, later], hidesMedia: false).map(\.isCovered) == [false, true, false])
+    }
+
     @Test func showAllLeavesLaterArrivalsCovered() {
         let a = Self.text("one", hidden: true)
         var visit = HiddenVisit()

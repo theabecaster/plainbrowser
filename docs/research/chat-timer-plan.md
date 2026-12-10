@@ -1056,6 +1056,17 @@ duplicate may be ended twice and cards are updated each pass (#11); unicode-esca
 (#12); the purge's auth flag and notify (#14.2, #14.3); the moved-to read and the running count in
 the ops view (#15); `e` is a number of seconds, declared `Double` (#16).
 
+### 14.11 Design read (2026-12-09)
+
+Codex (`design-codex.md`, matrix rows se, 17, 17-dark and the two frame strips): 4 blocking, 2
+minor. Fixed: at zero the digits fade out before "Now" fades in, so two words never share pixels
+(#1); the three capsules are equal, none looks picked before a tap (#2); Late's clock is larger and
+Can't's face less faded (#3). Left: the settled record names who was in and the faces repeat them
+(#4, kept: the faces open Answers, the record is the line old builds and VoiceOver read); the fold
+strip shows only its ends, because screenshots are slower than the fold (#5); the accessibility,
+wide and Duo rows (#6) ran in a second matrix part. Neon could not open the images in headless plan
+mode (its file reads are refused), so its design read did not run.
+
 ## 15. Device checklist (the lead runs it; test phone only, never the Duo)
 
 Start state for every row: Plain Dev from the lane's branch, signed in on the test phone and on a

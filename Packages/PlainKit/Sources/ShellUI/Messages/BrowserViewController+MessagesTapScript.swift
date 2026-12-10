@@ -106,9 +106,10 @@ extension BrowserViewController {
                     frame += 1
                     let root = view.layer.presentation()
                     let surface = debugDrawn(messagesUI.surface?.view, in: root)
-                    surfaceMotion.add(time, surface, travel: root?.bounds.height ?? 0, frame: frame)
-                    let pane = sidePaneUI.controller?.section == .messages ? debugDrawn(sidePaneUI.controller?.view, in: root) : nil
-                    paneMotion.add(time, pane, travel: debugPaneTravel, frame: frame)
+                    surfaceMotion.add(time, surface, fade: debugFade(messagesUI.surface?.view), travel: root?.bounds.height ?? 0, frame: frame)
+                    let paneView = sidePaneUI.controller?.view
+                    let pane = sidePaneUI.controller?.section == .messages ? debugDrawn(paneView, in: root) : nil
+                    paneMotion.add(time, pane, fade: debugFade(paneView), travel: debugPaneTravel, frame: frame)
                 }
                 // History before the first tap: what was drawn as the run began.
                 for _ in 0..<50 where watch.frames < 3 {
@@ -317,19 +318,11 @@ extension BrowserViewController {
         guard let candidate, candidate.window != nil, let root else { return nil }
         var opacity: CGFloat = 1
         var moved: [String] = []
-        var dissolving = false
         var walk: UIView? = candidate
         var depth = 0
         while let current = walk, current !== view.superview {
             guard let drawn = current.layer.presentation(), !drawn.isHidden else { return nil }
             opacity *= CGFloat(drawn.opacity)
-            // A crossfade of a container (Reduce Motion's form of a move): what shows is the
-            // container's old picture dissolving into its new one, not this view's own layers.
-            for key in current.layer.animationKeys() ?? [] {
-                if let fade = current.layer.animation(forKey: key) as? CATransition, fade.type == .fade, fade.duration >= 0.15 {
-                    dissolving = true
-                }
-            }
             // For a pop's trace: which animations move the chain (depth:key).
             for key in current.layer.animationKeys() ?? [] { moved.append("\(depth):\(key.suffix(14))") }
             if let mask = current.layer.mask, let keys = mask.animationKeys(), !keys.isEmpty { moved.append("\(depth):mask") }
@@ -340,7 +333,23 @@ extension BrowserViewController {
         var rect = drawn.convert(drawn.bounds, to: root)
         if let mask = drawn.mask { rect = rect.intersection(drawn.convert(mask.frame, to: root)) }
         guard !rect.isNull else { return nil }
-        return .init(rect: rect, opacity: opacity, root: root.bounds, moved: moved.joined(separator: "+"), dissolving: dissolving)
+        return .init(rect: rect, opacity: opacity, root: root.bounds, moved: moved.joined(separator: "+"))
+    }
+
+    /// The crossfade `candidate` is drawn inside, hidden or not: a container's transition of at
+    /// least 0.15 s on its chain (Reduce Motion's form of a move), as one id per fade. Nil when none.
+    private func debugFade(_ candidate: UIView?) -> String? {
+        var walk = candidate
+        while let current = walk, current !== view.superview {
+            for key in current.layer.animationKeys() ?? [] {
+                if let fade = current.layer.animation(forKey: key) as? CATransition, fade.duration >= 0.15 {
+                    // Its begin time once committed; the object itself before that.
+                    return fade.beginTime > 0 ? "\(key)|\(fade.beginTime)" : "\(key)|\(ObjectIdentifier(fade))"
+                }
+            }
+            walk = current.superview
+        }
+        return nil
     }
 
     /// The farthest the pane's spring can carry it: the divider's span while the divider moves
@@ -454,9 +463,11 @@ private final class DebugFrameWatch: NSObject {
 /// - Hidden or removed: only where none of it shows, or as transparent as a fade at 12 a second
 ///   could have left it.
 /// - Opacity: no faster than 12 a second over `long` (the fades run 0.2 s).
-/// - A crossfade of a container on its chain (Reduce Motion's form of a move, at least 0.15 s):
-///   the frame shows the dissolve, so what changes inside it is not a pop; the history starts
-///   again after it.
+/// - A crossfade of a container on its chain (Reduce Motion's form of a move, at least 0.15 s),
+///   found whether the view shows or not: the step into the update where a new one begins is
+///   drawn as the dissolve, so it is not a pop, and the history starts again there. The frames
+///   under the fade are its end state (its changes are made at once), and every step after that
+///   one, the first after the fade included, is checked as usual.
 /// A change of the window's bounds (rotation, a resize) starts the history again.
 @MainActor
 private final class DebugDrawnMotion {
@@ -466,9 +477,6 @@ private final class DebugDrawnMotion {
         var root: CGRect
         /// The animations on its chain, for a pop's trace.
         var moved = ""
-        /// Drawn inside a crossfade of at least 0.15 s of a container on its chain: the frame
-        /// shows that dissolve, not the view where its layers are.
-        var dissolving = false
         /// How far into sight it is: the smaller side of what shows inside the window, 0 when
         /// nothing wider and taller than 2 pt does.
         var depth: CGFloat {
@@ -493,6 +501,8 @@ private final class DebugDrawnMotion {
     /// The first pop: what, at which frame, and the numbers.
     private(set) var first = "-"
     private var last: (time: DebugFrameTime, sample: Sample?)?
+    /// The crossfade the last frame was drawn inside, if any.
+    private var lastFade: String?
     /// The last frames, for the first pop's trace: its model time (ms) and its update's length to
     /// the read, edges, opacity, the animations on its chain.
     private var recent: [String] = []
@@ -507,9 +517,12 @@ private final class DebugDrawnMotion {
         self.name = name
     }
 
-    func add(_ time: DebugFrameTime, _ sample: Sample?, travel: CGFloat, frame: Int) {
+    /// - Parameter fade: the crossfade it is drawn inside this frame (`debugFade`), if any.
+    func add(_ time: DebugFrameTime, _ sample: Sample?, fade: String?, travel: CGFloat, frame: Int) {
         let previous = last
         last = (time, sample)
+        let fadeBegan = fade != nil && fade != lastFade
+        lastFade = fade
         let stamp = "f\(frame)@\(Int((time.model * 1000).truncatingRemainder(dividingBy: 100_000)))+\(Int(((time.read - time.earliest) * 1000).rounded()))"
         recent.append(
             sample.map { now in
@@ -519,8 +532,10 @@ private final class DebugDrawnMotion {
         )
         if recent.count > 5 { recent.removeFirst() }
         guard let previous else { return }
-        if previous.sample?.dissolving == true || sample?.dissolving == true {
-            // Across a crossfade the view changes inside the dissolve: its history starts again.
+        if fadeBegan {
+            // A crossfade began with this update: the change it carries (shown, hidden, moved at
+            // once) is drawn as the dissolve, so this one step is not a pop. The frames under the
+            // fade show where it ends, and the first after it is checked against them.
             speed = nil
             speedFromRest = nil
             return

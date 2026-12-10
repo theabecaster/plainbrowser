@@ -941,7 +941,8 @@ Accepted limits:
     `created_at` when it has no message (also after its only one was deleted). Never the time this
     phone wrote the row (a deletion reads it again, `relist`): migration `m15.list-time` dated
     every row by its messages once, and `m16.unsent-list-time` again after clearing the unsend's
-    time from restored "Message unsent" placeholders (their `server_at` is NULL);
+    time from restored "Message unsent" placeholders where a later message proves it is not
+    theirs (new ones are written with `server_at` NULL);
   - `preview_message_id` = the `id` of the message with the highest `sort_key` that is not kind 3,
     or NULL.
 - **S6.10 Change events.** The engine knows what each write changed. It registers one

@@ -420,6 +420,9 @@ actor MessagesEngine: MessagesBackend {
     func setCommentUpkeepEvery(_ value: TimeInterval?) { commentUpkeepEvery = value }
     var commentUpkeepTask: Task<Void, Never>?
     var commentUpkeepRunning = false
+    /// Tests run something between a post's answer and its cards' enqueue (a Clear, a Delete).
+    var commentMentionBeforeEnqueue: (@Sendable () async -> Void)?
+    func setCommentMentionBeforeEnqueue(_ work: (@Sendable () async -> Void)?) { commentMentionBeforeEnqueue = work }
 
     private var continuations: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
 

@@ -22,6 +22,8 @@ final class ShellToast: UIView {
     private var shorter: (full: String, short: String)?
     private var hideTask: Task<Void, Never>?
     private(set) var isShowing = false
+    /// What it says now (nil once hidden).
+    var message: String? { isShowing ? label.text : nil }
     /// Runs as a toast starts to show (the Dark Pages suggestion gives way to it).
     var willShow: (() -> Void)?
 

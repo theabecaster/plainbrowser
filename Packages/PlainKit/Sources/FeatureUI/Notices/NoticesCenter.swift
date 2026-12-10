@@ -53,6 +53,9 @@ public final class NoticesCenter {
     /// When Notices showed every entry (`toldAllAt`) or the ban notice its own (`toldAt`), on the
     /// `toldTick` count: a claim under way then is not held for a later open.
     @ObservationIgnored private var toldTick = 0
+    /// Notices or the ban notice showed entries (`nil`: all of them): the shell takes its notice
+    /// toast away if it tells one of them, so nothing says it twice on screen.
+    @ObservationIgnored public var onTold: ((Set<String>?) -> Void)?
     @ObservationIgnored private var toldAllAt = -1
     @ObservationIgnored private var toldAt: [String: Int] = [:]
     public private(set) var isLoadingMore = false
@@ -476,6 +479,7 @@ public final class NoticesCenter {
     /// entry keeps waiting.
     public func told(_ ids: Set<String>? = nil) {
         toldTick += 1
+        onTold?(ids)
         if let ids {
             for id in ids { toldAt[id] = toldTick }
         } else {

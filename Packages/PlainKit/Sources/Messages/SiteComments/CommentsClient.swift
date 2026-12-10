@@ -49,7 +49,7 @@ public actor CommentsClient {
         guard let mode = CommentsMode(rawValue: answer.mode) else { throw .server }
         return CommentsReadAnswer(
             mode: mode, comments: (answer.comments ?? []).compactMap(\.value), next: answer.next,
-            index: CommentsWire.index(answer.index)
+            index: CommentsWire.index(answer.index), mentionsOn: answer.mentions == true
         )
     }
 
@@ -70,10 +70,15 @@ public actor CommentsClient {
 
     /// One comment by its id (a card in Messages), with its parent for a reply; nil when it is gone.
     public func one(host: String, id: UUID) async throws(CommentsError) -> (comment: Comment, parent: Comment?)? {
+        try await oneAnswer(host: host, id: id).map { ($0.comment, $0.parent) }
+    }
+
+    /// `one`, with the thread's mentions flag (comment mentions, design §1.1).
+    public func oneAnswer(host: String, id: UUID) async throws(CommentsError) -> CommentsOneAnswer? {
         do {
             let answer: CommentsWire.One = try await read("/v1/comments/one", ["host": host, "id": id.uuidString.lowercased()])
             guard let comment = answer.comment.value else { return nil }
-            return (comment, answer.parent?.value)
+            return CommentsOneAnswer(comment: comment, parent: answer.parent?.value, mentionsOn: answer.mentions == true)
         } catch .notFound {
             return nil
         } catch {
@@ -85,10 +90,15 @@ public actor CommentsClient {
 
     /// Posts a comment or a reply. `id` is the retry key: the same id and words sent again answer
     /// the stored comment, so a post whose answer was lost is never stored twice.
-    public func post(id: UUID, host: String, parent: UUID?, replyTo: String?, body text: String) async throws(CommentsError) -> Comment {
+    /// - Parameter mentions: the friends the words mention (comment mentions, design §1.1): each
+    ///   one's range of `@handle` in `text` as sent, in UTF-16 units. None sends no member.
+    public func post(
+        id: UUID, host: String, parent: UUID?, replyTo: String?, body text: String, mentions: [CommentMentionOut] = []
+    ) async throws(CommentsError) -> Comment {
         var body: [String: Any] = ["id": id.uuidString.lowercased(), "host": host, "body": text]
         if let parent { body["parent_id"] = parent.uuidString.lowercased() }
         if let replyTo { body["reply_to"] = replyTo }
+        if !mentions.isEmpty { body["mentions"] = CommentsWire.json(mentions) }
         let data = try await write("POST", "/v1/comments", body, idempotency: id)
         guard let comment = (try? JSONDecoder().decode(CommentsWire.WireComment.self, from: data))?.value else { throw .server }
         return comment
@@ -96,6 +106,20 @@ public actor CommentsClient {
 
     public func delete(_ id: UUID) async throws(CommentsError) {
         _ = try await write("DELETE", "/v1/comments/\(id.uuidString.lowercased())", nil)
+    }
+
+    /// Remove My Name (design §1.4): this account's mention leaves the comment, for good. The
+    /// server answers 204 also when there was none, so a repeat is harmless.
+    public func removeMention(_ id: UUID) async throws(CommentsError) {
+        _ = try await write("DELETE", "/v1/comments/\(id.uuidString.lowercased())/mention", nil)
+    }
+
+    /// Whether this account's own comment still stands with its words (design §2.2 step 5): false
+    /// for a deleted one, for a Delete of a held one, and for anyone else's.
+    public func mine(_ id: UUID) async throws(CommentsError) -> Bool {
+        let data = try await send(try request("GET", "/v1/comments/\(id.uuidString.lowercased())/mine", nil))
+        guard let answer = try? JSONDecoder().decode(CommentsWire.Mine.self, from: data) else { throw .server }
+        return answer.present
     }
 
     /// Likes or unlikes, and answers the server's truth.

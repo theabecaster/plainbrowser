@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 
 // Site Comments on the wire (docs/research/site-comments.md, section 11; docs/messages-api.md,
@@ -19,10 +20,14 @@ public struct Comment: Hashable, Sendable {
     public var likeCount: Int
     public var replyCount: Int
     public var isDeleted: Bool
+    /// The friends this comment mentions, as the server stored them (comment mentions,
+    /// docs/research/comment-mentions-design.md §1.1). Nil when the answer had no `mentions`
+    /// member (the feature off, an older server): no card may go for it.
+    public var mentions: [CommentMention]?
 
     public init(
         id: UUID, authorID: String?, handle: String?, parentID: UUID? = nil, replyToHandle: String? = nil, body: String,
-        created: Date, likeCount: Int = 0, replyCount: Int = 0, isDeleted: Bool = false
+        created: Date, likeCount: Int = 0, replyCount: Int = 0, isDeleted: Bool = false, mentions: [CommentMention]? = nil
     ) {
         self.id = id
         self.authorID = authorID
@@ -34,6 +39,47 @@ public struct Comment: Hashable, Sendable {
         self.likeCount = likeCount
         self.replyCount = replyCount
         self.isDeleted = isDeleted
+        self.mentions = mentions
+    }
+}
+
+/// One stored mention of a comment (design §1.1): the friend's account, their current handle,
+/// where the words `@handle` sit in the body (UTF-16 units), and the name the writer's phone knew
+/// at Post. A missing name shows the handle.
+public struct CommentMention: Hashable, Sendable {
+    /// Lowercase.
+    public var accountID: String
+    /// The current handle, lowercase, without `@`.
+    public var handle: String?
+    public var start: Int
+    public var length: Int
+    public var name: String?
+
+    public init(accountID: String, handle: String?, start: Int, length: Int, name: String?) {
+        self.accountID = accountID
+        self.handle = handle
+        self.start = start
+        self.length = length
+        self.name = name
+    }
+
+    public var range: NSRange { NSRange(location: start, length: length) }
+}
+
+/// One mention a post sends (design §1.1, "On the wire"): the friend's account, the range of
+/// their `@handle` in the body as sent (UTF-16 units), and their name when it passes the name
+/// rules (`CommentMentionRules.sendableName`); never the handle as a name.
+public struct CommentMentionOut: Hashable, Sendable {
+    public var accountID: String
+    public var start: Int
+    public var length: Int
+    public var name: String?
+
+    public init(accountID: String, start: Int, length: Int, name: String?) {
+        self.accountID = accountID
+        self.start = start
+        self.length = length
+        self.name = name
     }
 }
 
@@ -63,6 +109,16 @@ public struct CommentsReadAnswer: Sendable {
     public var next: String?
     /// The first page only: older top-level comments as (author tag, comment id), newest first.
     public var index: [CommentIndexEntry]
+    /// The thread's answer said `"mentions": true`: the server stores mentions now, so the field
+    /// may offer them (design §1.1). False with the feature off or from an older server.
+    public var mentionsOn = false
+}
+
+/// `one`'s answer: the comment, its parent for a reply, and the thread's mentions flag.
+public struct CommentsOneAnswer: Sendable {
+    public var comment: Comment
+    public var parent: Comment?
+    public var mentionsOn: Bool
 }
 
 /// One record of a first page's index: 4 bytes of the author's tag for this host, then the id.
@@ -95,6 +151,21 @@ enum CommentsWire {
         let handle: String?
     }
 
+    /// One element of a list, or nil when it does not decode: one broken mention never costs the
+    /// comment.
+    struct Lossy<T: Decodable>: Decodable {
+        let value: T?
+        init(from decoder: any Decoder) throws { value = try? T(from: decoder) }
+    }
+
+    struct WireMention: Decodable {
+        let account_id: String
+        let handle: String?
+        let s: Int
+        let l: Int
+        let name: String?
+    }
+
     struct WireComment: Decodable {
         let id: String
         let author: Author?
@@ -105,16 +176,38 @@ enum CommentsWire {
         let like_count: Int?
         let reply_count: Int?
         let state: String?
+        let mentions: [Lossy<WireMention>]?
 
         var value: Comment? {
             guard let id = UUID(uuidString: id) else { return nil }
+            let text = body ?? ""
             return Comment(
                 id: id, authorID: author?.account_id.lowercased(), handle: author?.handle,
-                parentID: parent_id.flatMap(UUID.init(uuidString:)), replyToHandle: reply_to_handle, body: body ?? "",
+                parentID: parent_id.flatMap(UUID.init(uuidString:)), replyToHandle: reply_to_handle, body: text,
                 created: Date(timeIntervalSince1970: Double(created_at) / 1000), likeCount: max(0, like_count ?? 0),
-                replyCount: max(0, reply_count ?? 0), isDeleted: state == "deleted" || author == nil
+                replyCount: max(0, reply_count ?? 0), isDeleted: state == "deleted" || author == nil,
+                mentions: mentions.map { CommentsWire.mentions($0.compactMap(\.value), body: text) }
             )
         }
+    }
+
+    /// The stored mentions a reader can use: an account id, a range inside the body; at most
+    /// `FixedChoices.commentMentionsPerComment`, one per account, none overlapping. Anything
+    /// else is left out alone and its words show plain.
+    static func mentions(_ wire: [WireMention], body: String) -> [CommentMention] {
+        let units = body.utf16.count
+        var out = [CommentMention]()
+        var seen = Set<String>()
+        for m in wire.prefix(FixedChoices.commentMentionsPerComment) {
+            let account = m.account_id.lowercased()
+            guard UUID(uuidString: account) != nil, m.s >= 0, m.l > 0, m.s <= units, m.l <= units - m.s,
+                  seen.insert(account).inserted,
+                  !out.contains(where: { m.s < $0.start + $0.length && $0.start < m.s + m.l })
+            else { continue }
+            let name = m.name.flatMap { $0.isEmpty ? nil : $0 }
+            out.append(CommentMention(accountID: account, handle: m.handle?.lowercased(), start: m.s, length: m.l, name: name))
+        }
+        return out.sorted { $0.start < $1.start }
     }
 
     struct Read: Decodable {
@@ -122,6 +215,7 @@ enum CommentsWire {
         let comments: [WireComment]?
         let next: String?
         let index: String?
+        let mentions: Bool?
     }
 
     struct Replies: Decodable {
@@ -136,6 +230,12 @@ enum CommentsWire {
     struct One: Decodable {
         let comment: WireComment
         let parent: WireComment?
+        let mentions: Bool?
+    }
+
+    /// `GET /v1/comments/{id}/mine`.
+    struct Mine: Decodable {
+        let present: Bool
     }
 
     struct Like: Decodable {
@@ -152,6 +252,15 @@ enum CommentsWire {
     struct Failure: Decodable {
         let error: String
         let retry_after_s: Int?
+    }
+
+    /// A post's `mentions` member (design §1.1): `name` only when there is one.
+    static func json(_ mentions: [CommentMentionOut]) -> [[String: Any]] {
+        mentions.map { m in
+            var o: [String: Any] = ["account_id": m.accountID.lowercased(), "s": m.start, "l": m.length]
+            if let name = m.name { o["name"] = name }
+            return o
+        }
     }
 
     /// The index's records: base64url without padding, 20 bytes each (tag, then id).

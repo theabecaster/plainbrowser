@@ -236,40 +236,13 @@ extension XCTestCase {
         if let arrow { assertArrow(arrow, of: frame, pointsAt: anchor, in: window, file: file, line: line) }
     }
 
-    /// The popover `frame` points at `anchor`: its arrow on the side that faces it, the arrow's
-    /// tip from 12 pt before the control's near edge to its middle line (a footer button's frame
-    /// is its footer's, its words below that edge; a neighbour's edge is a row away), and on the
-    /// other axis the popover centred on the control. Accessibility gives the arrow's band, not
-    /// where along the edge its tip is; the system centres a popover on the view it hangs on and
-    /// moves it only against the window's edge, so a popover from a neighbour at the same height
-    /// is off centre. Pushed against an edge, the control's middle must still be within the
-    /// popover's edge, short of its corners, where the arrow can reach.
+    /// The popover `frame` points at `anchor` (`PopoverAim.fault`), or the test fails saying why.
     @MainActor
     private func assertArrow(_ arrow: (edge: CGRectEdge, tip: CGFloat), of frame: CGRect, pointsAt anchor: CGRect, in window: CGRect,
                              file: StaticString, line: UInt) {
-        let side = arrow.edge == .minYEdge ? "top" : arrow.edge == .maxYEdge ? "bottom" : arrow.edge == .minXEdge ? "left" : "right"
-        let report = "popover \(frame), arrow at its \(side) tip \(arrow.tip), control \(anchor), window \(window)"
-        let tipOK: Bool
-        let vertical = arrow.edge == .maxYEdge || arrow.edge == .minYEdge
-        switch arrow.edge {
-        case .maxYEdge:  // Above the control, pointing down.
-            tipOK = arrow.tip >= anchor.minY - 12 && arrow.tip <= anchor.midY
-        case .minYEdge:  // Below it, pointing up.
-            tipOK = arrow.tip <= anchor.maxY + 12 && arrow.tip >= anchor.midY
-        case .maxXEdge:  // Before it, pointing toward its leading edge.
-            tipOK = arrow.tip >= anchor.minX - 12 && arrow.tip <= anchor.midX
-        default:  // .minXEdge: after it.
-            tipOK = arrow.tip <= anchor.maxX + 12 && arrow.tip >= anchor.midX
+        if let fault = PopoverAim.fault(edge: arrow.edge, tip: arrow.tip, popover: frame, control: anchor, window: window) {
+            XCTFail(fault, file: file, line: line)
         }
-        // The other axis: centred on the control, or pushed against the window's edge with the
-        // control's middle short of the popover's corners.
-        let (popMin, popMax, popMid, controlMid, winMin, winMax) = vertical
-            ? (frame.minX, frame.maxX, frame.midX, anchor.midX, window.minX, window.maxX)
-            : (frame.minY, frame.maxY, frame.midY, anchor.midY, window.minY, window.maxY)
-        let centred = abs(popMid - controlMid) <= 4
-        let pushed = (popMin <= winMin + 24 || popMax >= winMax - 24) && controlMid >= popMin + 16 && controlMid <= popMax - 16
-        XCTAssertTrue(tipOK, "the popover's arrow is not at its control's edge (another control's, or over it): \(report)", file: file, line: line)
-        XCTAssertTrue(centred || pushed, "the popover is not centred on its control (it hangs on something beside it): \(report)", file: file, line: line)
     }
 
     /// Taps `source` to ask its question, and gives its frame from just before, once still: the
@@ -307,5 +280,72 @@ extension XCTestCase {
             attachment.lifetime = .keepAlways
             add(attachment)
         }
+    }
+}
+
+/// Whether a popover points at a control, from frames alone. Accessibility gives the popover's
+/// frame (arrow included) and its content's, so the arrow's side and the tip's distance along
+/// that axis, but not where along the edge the tip is. The other axis comes from how the system
+/// places a popover: centred on the view it hangs on, and moved off that centre only when the
+/// window's edge pushes it. So a popover that is not pushed and is centred on the control hangs
+/// on the control; one pushed against an edge (lopsided, close to one edge) cannot be told from
+/// one hung on a neighbour, and fails. The Passport's controls are centred in their list, so
+/// their popovers never touch an edge; a control at a window edge would need its own rule.
+enum PopoverAim {
+    /// Why the popover does not point at the control, or nil when it does. The tip is from 12 pt
+    /// before the control's near edge to its middle line (a footer button's frame is its
+    /// footer's, its words below that edge; a neighbour's edge is a row away).
+    static func fault(edge: CGRectEdge, tip: CGFloat, popover frame: CGRect, control anchor: CGRect, window: CGRect) -> String? {
+        let side = edge == .minYEdge ? "top" : edge == .maxYEdge ? "bottom" : edge == .minXEdge ? "left" : "right"
+        let report = "popover \(frame), arrow at its \(side) tip \(tip), control \(anchor), window \(window)"
+        let tipOK: Bool
+        let vertical = edge == .maxYEdge || edge == .minYEdge
+        switch edge {
+        case .maxYEdge:  // Above the control, pointing down.
+            tipOK = tip >= anchor.minY - 12 && tip <= anchor.midY
+        case .minYEdge:  // Below it, pointing up.
+            tipOK = tip <= anchor.maxY + 12 && tip >= anchor.midY
+        case .maxXEdge:  // Before it, pointing toward its leading edge.
+            tipOK = tip >= anchor.minX - 12 && tip <= anchor.midX
+        default:  // .minXEdge: after it.
+            tipOK = tip <= anchor.maxX + 12 && tip >= anchor.midX
+        }
+        guard tipOK else { return "the popover's arrow is not at its control's edge (another control's, or over it): \(report)" }
+        let (popMin, popMax, popMid, controlMid, winMin, winMax) = vertical
+            ? (frame.minX, frame.maxX, frame.midX, anchor.midX, window.minX, window.maxX)
+            : (frame.minY, frame.maxY, frame.midY, anchor.midY, window.minY, window.maxY)
+        let before = popMin - winMin, after = winMax - popMax
+        if min(before, after) <= 24, abs(before - after) > 8 {
+            return "the popover is pushed against the window's edge, so it can't be told from one hung on a neighbour: \(report)"
+        }
+        guard abs(popMid - controlMid) <= 4 else { return "the popover is not centred on its control (it hangs on something beside it): \(report)" }
+        return nil
+    }
+}
+
+/// The rule's own checks, with no app: the cases it must reject and the screens it must pass.
+final class PopoverAimTests: XCTestCase {
+    func testAPopoverFromItsControlPasses() {
+        // iPhone 17: Delete Account's footer cell, the popover above its words.
+        XCTAssertNil(PopoverAim.fault(edge: .maxYEdge, tip: 774, popover: CGRect(x: 81, y: 549, width: 240, height: 225),
+                                      control: CGRect(x: 16, y: 718, width: 370, height: 122), window: CGRect(x: 0, y: 0, width: 402, height: 874)))
+        // iPhone SE at AX5: a popover nearly as wide as the screen, centred.
+        XCTAssertNil(PopoverAim.fault(edge: .maxYEdge, tip: 400, popover: CGRect(x: 10, y: 100, width: 355, height: 300),
+                                      control: CGRect(x: 16, y: 400, width: 343, height: 60), window: CGRect(x: 0, y: 0, width: 375, height: 667)))
+    }
+
+    func testAPopoverFromANeighbourFails() {
+        // Pushed against the left edge while its arrow points at x 90 (review round 3).
+        XCTAssertNotNil(PopoverAim.fault(edge: .maxYEdge, tip: 500, popover: CGRect(x: 20, y: 200, width: 300, height: 300),
+                                         control: CGRect(x: 240, y: 500, width: 40, height: 44), window: CGRect(x: 0, y: 0, width: 800, height: 900)))
+        // The same, with the control under the pushed popover's middle.
+        XCTAssertNotNil(PopoverAim.fault(edge: .maxYEdge, tip: 500, popover: CGRect(x: 20, y: 200, width: 300, height: 300),
+                                         control: CGRect(x: 150, y: 500, width: 40, height: 44), window: CGRect(x: 0, y: 0, width: 800, height: 900)))
+        // Centred on the neighbour beside the control, at the same height.
+        XCTAssertNotNil(PopoverAim.fault(edge: .maxYEdge, tip: 500, popover: CGRect(x: 300, y: 200, width: 200, height: 300),
+                                         control: CGRect(x: 100, y: 500, width: 100, height: 44), window: CGRect(x: 0, y: 0, width: 800, height: 900)))
+        // The arrow at the row above.
+        XCTAssertNotNil(PopoverAim.fault(edge: .maxYEdge, tip: 440, popover: CGRect(x: 300, y: 140, width: 200, height: 300),
+                                         control: CGRect(x: 300, y: 500, width: 200, height: 44), window: CGRect(x: 0, y: 0, width: 800, height: 900)))
     }
 }

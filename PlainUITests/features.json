@@ -684,6 +684,7 @@
         "PassportDeleteAccountTests",
         "NewPhoneStartFreshTests",
         "PassportDialogAnchorTests",
+        "PopoverAimTests",
         "KeyboardReturnTests",
         "MessageMenuKeyboardTests",
         "MessageHoldTests",

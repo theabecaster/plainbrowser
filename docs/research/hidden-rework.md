@@ -91,7 +91,10 @@ No new setting. One constant keeps the owner's choice cheap: `FixedChoices.messa
   the drawn frames at a tenth of the speed). The name, picture, footer, time and faces ride with
   the row from where they stood. The message is laid out at its new size before the move, so a
   photo never grows from a corner. Rows that come on screen or leave it in the move slide with
-  the rest instead of fading where they stand.
+  the rest instead of fading where they stand. The history takes its new scroll place before the
+  move's one layout pass: laid out at the old place first, a row on screen at the new one lost
+  its cell on the way and a second cell slid in for it, so Hide Again at the end of the Duo's
+  inner pane drew a message twice (its strip, 2026-12-10; `hideAgainDrawsEachMovingRowOnce`).
 - **Hide: the same move reversed.** The cover is opaque at the message's size from the first frame
   (a fade would leave readable frames), its glyph comes in as it closes to its own size.
 - **Interruptible.** Every spring starts from what is drawn; each move ends only its own rows, so a

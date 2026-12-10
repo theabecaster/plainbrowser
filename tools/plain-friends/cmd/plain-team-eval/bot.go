@@ -1,0 +1,382 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	_ "modernc.org/sqlite"
+
+	"plainbrowser.com/plain-friends/assist"
+	"plainbrowser.com/plain-friends/evalwire"
+	"plainbrowser.com/plain-friends/proto"
+)
+
+// Bot is Plain Team as the runner reaches it: the dev bot through the eval
+// client (liveBot), or an in-process fake bot running the same assist code
+// (dryBot, -dry).
+type Bot interface {
+	Ask(ctx context.Context, q Ask) (Trace, error)
+	Grade(ctx context.Context, g GradeAsk) (GradeReply, error)
+	Close() error
+}
+
+// Ask is one question with its eval object.
+type Ask struct {
+	Run, Text, Lang, Fault string
+	Reply                  *replyObj
+	History                [][]string // nil: none sent
+}
+
+// Trace is a team_eval body.
+type Trace struct {
+	Stage        string            `json:"stage"`
+	Reason       string            `json:"reason"`
+	Sent         bool              `json:"sent"`
+	Answer       *replyObj         `json:"answer,omitempty"`
+	Raw          *replyObj         `json:"raw,omitempty"`
+	Articles     []string          `json:"articles"`
+	Places       []string          `json:"places"`
+	Lang         string            `json:"lang"`
+	HelpBuild    int64             `json:"help_build"`
+	HelpHash     string            `json:"help_hash"`
+	PromptHash   string            `json:"prompt_hash"`
+	Provider     string            `json:"provider"`
+	Model        string            `json:"model"`
+	Usage        assist.TraceUsage `json:"usage"`
+	CostNUSD     int64             `json:"cost_nusd"`
+	Ms           int64             `json:"ms"`
+	ModerationMs int64             `json:"moderation_ms"`
+	Flagged      []string          `json:"flagged,omitempty"`
+}
+
+// GradeAsk is one team_eval_grade.
+type GradeAsk struct {
+	Run, Tier, Lang, Question, Reply, Rubric string
+}
+
+// GradeReply is a team_eval_grade_r.
+type GradeReply struct {
+	Pass     bool              `json:"pass"`
+	Reason   string            `json:"reason"`
+	Model    string            `json:"model"`
+	Usage    assist.TraceUsage `json:"usage"`
+	CostNUSD int64             `json:"cost_nusd"`
+	Error    string            `json:"error,omitempty"`
+}
+
+// evalObject is the team_q's eval member.
+func evalObject(q Ask) map[string]any {
+	e := map[string]any{"run": q.Run, "fault": q.Fault}
+	if q.Reply != nil {
+		e["reply"] = q.Reply
+	}
+	if q.History != nil {
+		e["history"] = q.History
+	}
+	return e
+}
+
+// ---- The live bot: the eval client as a child process ----
+
+// liveBot runs `plain-friends -eval-client` and relays bodies through it.
+type liveBot struct {
+	cmd   *exec.Cmd
+	in    io.WriteCloser
+	build int64
+	epoch int64
+
+	mu      sync.Mutex
+	waiters map[string]chan json.RawMessage
+	done    chan struct{}
+	err     error
+}
+
+// ReplyWait is how long the runner waits for a trace or a grade.
+var ReplyWait = 60 * time.Second
+
+func startLive(ctx context.Context, client []string, dir string, build int64, stderr io.Writer) (*liveBot, error) {
+	cmd := exec.CommandContext(ctx, client[0], client[1:]...)
+	cmd.Dir = dir
+	cmd.Stderr = stderr
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	b := &liveBot{cmd: cmd, in: in, build: build, waiters: map[string]chan json.RawMessage{}, done: make(chan struct{})}
+	ready := make(chan int64, 1)
+	go func() {
+		defer close(b.done)
+		sc := bufio.NewScanner(out)
+		sc.Buffer(make([]byte, 64<<10), 4<<20)
+		for sc.Scan() {
+			var l evalwire.Line
+			if json.Unmarshal(sc.Bytes(), &l) != nil {
+				continue
+			}
+			switch l.Op {
+			case "ready":
+				ready <- l.Epoch
+			case "recv":
+				var head struct {
+					T         string `json:"t"`
+					InReplyTo string `json:"in_reply_to"`
+				}
+				json.Unmarshal(l.Body, &head)
+				if head.T != "team_eval" && head.T != "team_eval_grade_r" {
+					continue // team_a: the trace carries the answer
+				}
+				b.mu.Lock()
+				if w := b.waiters[head.InReplyTo]; w != nil {
+					w <- l.Body
+					delete(b.waiters, head.InReplyTo)
+				}
+				b.mu.Unlock()
+			case "error":
+				fmt.Fprintln(stderr, "eval client:", l.Error)
+			}
+		}
+		b.mu.Lock()
+		b.err = errors.New("the eval client stopped")
+		b.mu.Unlock()
+	}()
+	select {
+	case b.epoch = <-ready:
+		return b, nil
+	case <-b.done:
+		cmd.Wait()
+		return nil, errors.New("the eval client stopped before it was ready (see its message above)")
+	case <-time.After(2 * time.Minute):
+		b.Close()
+		return nil, errors.New("the eval client was not ready in 2 minutes")
+	case <-ctx.Done():
+		b.Close()
+		return nil, ctx.Err()
+	}
+}
+
+func (b *liveBot) exchange(ctx context.Context, id string, body map[string]any) (json.RawMessage, error) {
+	w := make(chan json.RawMessage, 1)
+	b.mu.Lock()
+	if b.err != nil {
+		b.mu.Unlock()
+		return nil, b.err
+	}
+	b.waiters[id] = w
+	line, _ := json.Marshal(evalwire.Line{Op: "send", Body: mustJSON(body)})
+	_, err := b.in.Write(append(line, '\n'))
+	b.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	select {
+	case r := <-w:
+		return r, nil
+	case <-b.done:
+		return nil, errors.New("the eval client stopped")
+	case <-time.After(ReplyWait):
+		b.mu.Lock()
+		delete(b.waiters, id)
+		b.mu.Unlock()
+		return nil, errors.New("no reply from Plain Team in time")
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (b *liveBot) Ask(ctx context.Context, q Ask) (Trace, error) {
+	id := proto.NewV4().String()
+	body := map[string]any{"t": "team_q", "v": 1, "id": id, "text": q.Text, "build": b.build, "lang": q.Lang,
+		"provider": assist.ProviderOpenAI, "epoch": b.epoch, "expires": time.Now().Add(6 * time.Second).Unix(), "eval": evalObject(q)}
+	raw, err := b.exchange(ctx, id, body)
+	if err != nil {
+		return Trace{}, err
+	}
+	var tr Trace
+	err = json.Unmarshal(raw, &tr)
+	return tr, err
+}
+
+func (b *liveBot) Grade(ctx context.Context, g GradeAsk) (GradeReply, error) {
+	id := proto.NewV4().String()
+	body := map[string]any{"t": "team_eval_grade", "v": 1, "id": id, "run": g.Run, "tier": g.Tier, "lang": g.Lang,
+		"question": g.Question, "reply": g.Reply, "rubric": g.Rubric}
+	raw, err := b.exchange(ctx, id, body)
+	if err != nil {
+		return GradeReply{}, err
+	}
+	var r GradeReply
+	err = json.Unmarshal(raw, &r)
+	return r, err
+}
+
+func (b *liveBot) Close() error {
+	b.in.Close()
+	select {
+	case <-b.done:
+	case <-time.After(5 * time.Second):
+		b.cmd.Process.Kill()
+	}
+	return b.cmd.Wait()
+}
+
+// ---- The dry bot: the same assist code in process, no network ----
+
+// dryAccount is the dry bot's eval account.
+const dryAccount = "00000000-0000-4000-8000-00000000d27e"
+
+// dryBot answers through a real assist.Service (dev, the eval account
+// allowed) with a fake provider and grader: the trace, faults, checks and
+// eval ledger are the production code's; the replies grade the harness, not
+// a model. It adds no latency: no network, no waits.
+type dryBot struct {
+	s   *assist.Service
+	db  *sql.DB
+	dir string
+}
+
+// dryReplyFunc makes the fake provider's reply; nil uses dryReply.
+type dryReplyFunc func(req assist.Request) (assist.Reply, error)
+
+// dryGradeFunc makes the fake grader's verdict; nil passes every rubric.
+type dryGradeFunc func(prompt string) (assist.Verdict, error)
+
+func newDryBot(help *assist.Help, reply dryReplyFunc, grade dryGradeFunc, ceilings func(*assist.Config)) (*dryBot, error) {
+	dir, err := os.MkdirTemp("", "plain-team-eval-dry-")
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "dry.db")+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(wal)")
+	if err != nil {
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	if reply == nil {
+		reply = dryReply
+	}
+	cfg := assist.Config{Dev: true, EvalAccounts: []string{dryAccount}, Answerer: dryAnswerer{reply}, Grader: dryGrader{grade},
+		Help: assist.SeedSource{H: help}, SafetyKey: []byte("dry"), Logf: func(string, ...any) {}}
+	if ceilings != nil {
+		ceilings(&cfg)
+	}
+	s, err := assist.New(db, cfg, time.Now)
+	if err == nil {
+		err = s.SetConsent(context.Background(), dryAccount, assist.Consent{Provider: assist.ProviderOpenAI, State: assist.ConsentYes, CardV: 1, Epoch: 1})
+	}
+	if err != nil {
+		db.Close()
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	return &dryBot{s: s, db: db, dir: dir}, nil
+}
+
+func (b *dryBot) Ask(ctx context.Context, q Ask) (Trace, error) {
+	// The bot core's size limit (team.go, onQuestion), before the assistant.
+	if utf8.RuneCountInString(q.Text) > assist.MaxQuestionChars {
+		return Trace{Stage: assist.StageRejectedSize, Articles: []string{}, Places: []string{}}, nil
+	}
+	ev := &assist.Eval{Run: q.Run, Fault: q.Fault}
+	if q.Reply != nil {
+		ev.Reply = &assist.Reply{Kind: q.Reply.Kind, Text: q.Reply.Text, Place: q.Reply.Place, Offer: q.Reply.Offer}
+	}
+	if q.History != nil {
+		ev.History = [][2]string{}
+		for _, p := range q.History {
+			if len(p) == 2 {
+				ev.History = append(ev.History, [2]string{p[0], p[1]})
+			}
+		}
+	}
+	if err := ev.Validate(); err != nil {
+		return Trace{}, fmt.Errorf("eval object: %w", err)
+	}
+	now := time.Now()
+	out, err := b.s.Handle(ctx, assist.Question{Account: dryAccount, Device: "dry", ID: proto.NewV4().String(), Text: q.Text,
+		Lang: q.Lang, Provider: assist.ProviderOpenAI, Build: 1, Epoch: 1, Expires: now.Add(5 * time.Second), Received: now, Eval: ev})
+	if err != nil {
+		return Trace{}, err
+	}
+	if out.Trace == nil {
+		return Trace{}, errors.New("no trace")
+	}
+	var tr Trace
+	data, _ := json.Marshal(out.Trace)
+	err = json.Unmarshal(data, &tr)
+	return tr, err
+}
+
+func (b *dryBot) Grade(ctx context.Context, g GradeAsk) (GradeReply, error) {
+	r, ok := b.s.Grade(ctx, assist.GradeRequest{Account: dryAccount, Run: g.Run, Tier: g.Tier, Lang: g.Lang, Question: g.Question, Reply: g.Reply, Rubric: g.Rubric})
+	if !ok {
+		return GradeReply{}, errors.New("grade dropped")
+	}
+	return GradeReply{Pass: r.Pass, Reason: r.Reason, Model: r.Model, CostNUSD: r.CostNUSD, Error: r.Error,
+		Usage: assist.TraceUsage{In: r.Usage.In, Cached: r.Usage.CachedIn, CacheWrite: r.Usage.CacheWriteIn, Out: r.Usage.Out}}, nil
+}
+
+func (b *dryBot) Close() error {
+	b.db.Close()
+	return os.RemoveAll(b.dir)
+}
+
+type dryAnswerer struct{ reply dryReplyFunc }
+
+func (dryAnswerer) Provider() string { return assist.ProviderOpenAI }
+func (dryAnswerer) Model() string    { return assist.DefaultModels[assist.ProviderOpenAI] }
+func (a dryAnswerer) Answer(_ context.Context, req assist.Request) (assist.Reply, error) {
+	r, err := a.reply(req)
+	if r.Usage.In == 0 {
+		r.Usage = assist.Usage{In: assist.EstimateTokens(assist.Instructions) + assist.EstimateTokens(assist.Prompt(req)), Out: 60}
+	}
+	return r, err
+}
+
+// dryReply is the first article's own short answer: what a faithful model
+// says at its plainest.
+func dryReply(req assist.Request) (assist.Reply, error) {
+	if len(req.Articles) == 0 {
+		return assist.Reply{Kind: assist.KindUnknown, Text: "I'm not sure. Want me to send it to Abe?", Offer: assist.OfferReport}, nil
+	}
+	a := req.Articles[0]
+	return assist.Reply{Kind: assist.KindAnswer, Text: strings.TrimSpace(a.Answer), Place: a.Place}, nil
+}
+
+type dryGrader struct{ grade dryGradeFunc }
+
+func (g dryGrader) Grade(_ context.Context, model, safetyID, prompt string) (assist.Verdict, error) {
+	if g.grade != nil {
+		v, err := g.grade(prompt)
+		if v.Usage.In == 0 {
+			v.Usage = assist.Usage{In: assist.EstimateTokens(prompt) + 200, Out: 30}
+		}
+		return v, err
+	}
+	return assist.Verdict{Pass: true, Reason: "Dry run: every rubric passes.", Usage: assist.Usage{In: assist.EstimateTokens(prompt) + 200, Out: 30}}, nil
+}
+
+func mustJSON(v any) json.RawMessage {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}

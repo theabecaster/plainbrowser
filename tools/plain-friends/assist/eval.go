@@ -73,9 +73,11 @@ type Eval struct {
 	Fault string
 	// Reply is the canned model reply of FaultReply.
 	Reply *Reply
-	// History, when not nil, replaces the account's stored AI thread for this
-	// question: [user, assistant] pairs, oldest first. An empty, non-nil
-	// History wipes the thread.
+	// History, when not nil, stands in for the account's stored AI thread
+	// for this question: [user, assistant] pairs, oldest first, trimmed as
+	// the stored thread is. An empty, non-nil History means no earlier turns.
+	// It is held in memory, never stored, so eval questions in flight together
+	// never read each other's turns.
 	History [][2]string
 }
 
@@ -257,23 +259,17 @@ func (s *Service) ensureCanary(ctx context.Context, now time.Time) error {
 	})
 }
 
-// scriptThread replaces the account's stored AI thread with an eval's
-// scripted turns, under the question's epoch.
-func (s *Service) scriptThread(ctx context.Context, account string, epoch int64, history [][2]string, now time.Time) error {
-	return s.writeTx(ctx, func(tx *sql.Conn) error {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM assist_turns WHERE account = ?`, account); err != nil {
-			return err
-		}
-		for _, p := range history {
-			for _, t := range []Turn{{"user", p[0]}, {"assistant", p[1]}} {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO assist_turns (account, epoch, role, text, at) VALUES (?, ?, ?, ?, ?)`,
-					account, epoch, t.Role, t.Text, now.Unix()); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	})
+// scriptedThread is an eval's history as a thread, trimmed as the stored
+// thread is (thread, trimThread).
+func scriptedThread(history [][2]string) []Turn {
+	var newest []Turn
+	for i := len(history) - 1; i >= 0 && len(newest) < MaxThreadTurns; i-- {
+		newest = append(newest, Turn{"assistant", history[i][1]}, Turn{"user", history[i][0]})
+	}
+	if len(newest) > MaxThreadTurns {
+		newest = newest[:MaxThreadTurns]
+	}
+	return trimThread(newest)
 }
 
 // reserveEval reserves worst in the eval ledger under both caps, inside the

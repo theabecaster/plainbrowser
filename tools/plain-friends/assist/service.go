@@ -520,15 +520,13 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		return o, nil
 	}
 
+	var thread []Turn
 	if ev != nil && ev.History != nil {
-		// The eval's scripted earlier turns replace the stored thread, so the
-		// same thread() below reads them, trimmed as production trims.
-		if err := s.scriptThread(ctx, q.Account, q.Epoch, ev.History, start); err != nil {
-			return Outcome{}, err
-		}
-	}
-	thread, err := s.thread(ctx, q.Account, q.Epoch, start)
-	if err != nil {
+		// The eval's scripted earlier turns stand in for the stored thread,
+		// trimmed as production trims; held in memory, so questions in flight
+		// together never read each other's turns.
+		thread = scriptedThread(ev.History)
+	} else if thread, err = s.thread(ctx, q.Account, q.Epoch, start); err != nil {
 		return Outcome{}, err
 	}
 	req := BuildRequest(h, q.Text, lang, thread)
@@ -885,30 +883,40 @@ func (s *Service) thread(ctx context.Context, account string, epoch int64, now t
 		return nil, err
 	}
 	defer rows.Close()
-	var turns []Turn
-	tokens := 0
+	var newest []Turn
 	for rows.Next() {
 		var t Turn
 		if err := rows.Scan(&t.Role, &t.Text); err != nil {
 			return nil, err
 		}
+		newest = append(newest, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return trimThread(newest), nil
+}
+
+// trimThread keeps the newest turns within MaxThreadTokens, oldest first,
+// starting on a question, not an answer. newest is newest first, at most
+// MaxThreadTurns.
+func trimThread(newest []Turn) []Turn {
+	var turns []Turn
+	tokens := 0
+	for _, t := range newest {
 		tokens += EstimateTokens(t.Text)
 		if tokens > MaxThreadTokens {
 			break
 		}
 		turns = append(turns, t)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	// Newest first → oldest first; start on a question, not an answer.
 	for i, j := 0, len(turns)-1; i < j; i, j = i+1, j-1 {
 		turns[i], turns[j] = turns[j], turns[i]
 	}
 	for len(turns) > 0 && turns[0].Role != "user" {
 		turns = turns[1:]
 	}
-	return turns, nil
+	return turns
 }
 
 // remember keeps the answered turn in the AI thread, only while the consent

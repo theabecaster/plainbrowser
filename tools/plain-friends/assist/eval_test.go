@@ -249,7 +249,7 @@ func TestEvalConfigFromEnvOnlyTightens(t *testing.T) {
 	}
 }
 
-func TestEvalHistoryReplacesThread(t *testing.T) {
+func TestEvalHistoryStandsInForThread(t *testing.T) {
 	c := newClock()
 	f := &fakeAnswerer{}
 	s := evalService(t, f, c, true, nil)
@@ -262,16 +262,38 @@ func TestEvalHistoryReplacesThread(t *testing.T) {
 	if len(req.Turns) != 5 || req.Turns[0].Text != hist[0][0] || req.Turns[3].Text != hist[1][1] {
 		t.Fatalf("turns %+v", req.Turns)
 	}
-	// Afterwards the thread holds what production would store.
-	th, _ := s.thread(ctx, evalAcct, 1, c.Now())
-	if len(th) != 6 || th[4].Text != "where are my favorites" {
-		t.Fatalf("thread %+v", th)
-	}
-	// An empty history wipes it.
+	// An empty history means no earlier turns, though the stored thread has some.
 	s.Handle(ctx, evalQ(c, evalAcct, "where are my favorites", &Eval{Run: "r", History: [][2]string{}}))
 	if req := f.lastRequest(); len(req.Turns) != 1 {
 		t.Fatalf("turns %+v", req.Turns)
 	}
+	if th, _ := s.thread(ctx, evalAcct, 1, c.Now()); len(th) == 0 {
+		t.Fatal("the stored thread is empty: the answers were not remembered")
+	}
+	// No history: the stored thread, as production reads it.
+	s.Handle(ctx, evalQ(c, evalAcct, "and the reading list", &Eval{Run: "r"}))
+	if req := f.lastRequest(); len(req.Turns) < 3 {
+		t.Fatalf("turns %+v", req.Turns)
+	}
+	// A long history is trimmed as the stored thread is.
+	long := make([][2]string, MaxEvalHistoryPairs)
+	for i := range long {
+		long[i] = [2]string{strings.Repeat("q", MaxEvalHistoryText), strings.Repeat("a", MaxEvalHistoryText)}
+	}
+	if got, want := scriptedThread(long), trimThread(newestFirst(long)); len(got) != len(want) || len(got) == 0 {
+		t.Fatalf("scripted %d turns, trimmed %d", len(got), len(want))
+	}
+}
+
+func newestFirst(h [][2]string) []Turn {
+	var out []Turn
+	for i := len(h) - 1; i >= 0; i-- {
+		out = append(out, Turn{"assistant", h[i][1]}, Turn{"user", h[i][0]})
+	}
+	if len(out) > MaxThreadTurns {
+		out = out[:MaxThreadTurns]
+	}
+	return out
 }
 
 func TestEvalValidate(t *testing.T) {

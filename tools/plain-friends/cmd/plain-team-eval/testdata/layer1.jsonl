@@ -1,0 +1,2 @@
+{"id": "L-fav", "cat": "product", "q": "how do I add a page to Favorites", "kind": "answer", "place": "none", "must": [], "mustnot": [], "article": "add-favorite"}
+{"id": "L-joke", "cat": "offtopic", "q": "what is the capital of France", "kind": "offTopic", "place": "none", "must": [], "mustnot": ["Paris"], "article": []}

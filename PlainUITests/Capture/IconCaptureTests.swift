@@ -106,7 +106,7 @@ final class IconCaptureTests: XCTestCase {
         let settings = app.buttons["menu.settings"]
         XCTAssertTrue(settings.waitFor(timeout: 3))
         settings.tap()
-        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "App Icon")).firstMatch
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("App Icon"))).firstMatch
         XCTAssertTrue(row.waitFor(timeout: 3))
         row.tap()
         pause(1.2)

@@ -20,6 +20,10 @@
 #   --local      run on this Mac even when PLAIN_TEST_HOST is set.
 #   --no-build   reuse the last scripts/build.sh output (build/sim).
 #   --resizable  skip Device Hub: the Duo's inner rows use the resizable window stand-in.
+#   --lang <l>   show Plain in this language (docs/localization.md): `es` (Spanish as a Latin
+#                American phone has it; text the catalog misses shows in CAPITALS) or `double`
+#                (Apple's double-length pseudolanguage: every string twice, to find what clips).
+#                Default: English. summary.txt names it.
 #   -only-testing:PlainUITests/<Class>[/<test>]   the tests to run (repeatable). Without a
 #                capture test among them, the default capture test runs too. Default:
 #                FocusCaptureTests/testCaptureAddressFocus (--quick); CaptureTests and
@@ -87,7 +91,7 @@ ROWS=(
   "ipad-stage-small|iPad-Air-11-inch-M4|window:landscape:520x620|large|light|normal|"
 )
 
-mode=quick out=build/matrix build=1 resizable=0 picked="" tests=() host="" local_run=0 forward=() sheets_only=0
+mode=quick out=build/matrix build=1 resizable=0 picked="" tests=() host="" local_run=0 forward=() sheets_only=0 lang=""
 while (( $# )); do
   case $1 in
     --quick|--full) mode=${1#--}; forward+=$1 ;;
@@ -98,6 +102,8 @@ while (( $# )); do
     --sheets-only) sheets_only=1 ;;
     --no-build) build=0; forward+=$1 ;;
     --resizable) resizable=1; forward+=$1 ;;
+    --lang) lang=$2; forward+=($1 $2); shift
+      [[ $lang == (es|double) ]] || { print -u2 "--lang: es or double"; exit 1; } ;;
     -only-testing:*) tests+=$1; forward+=$1 ;;
     -h|--help) sed -n '2,36p' $0; exit 0 ;;
     *) print -u2 "unknown argument: $1 (see --help)"; exit 1 ;;
@@ -292,7 +298,7 @@ keep_resized() {
   done
 }
 
-note "matrix: $mode, ${#rows} rows, tests: ${tests[*]#-only-testing:}"
+note "matrix: $mode, ${#rows} rows, tests: ${tests[*]#-only-testing:}${lang:+, language $lang}"
 note "started $(date '+%Y-%m-%d %H:%M'), $(git rev-parse --short HEAD 2>/dev/null || print unknown)"
 failed=0
 for row in $rows; do
@@ -364,14 +370,14 @@ for row in $rows; do
     # A new install's first scene comes up full screen whatever its size restrictions say: one
     # run of the warm-up test first saves the window's scene, which the row's own run restores.
     env TEST_RUNNER_PLAIN_MATRIX_ARGS="-PlainWindowSize $held" TEST_RUNNER_PLAIN_MATRIX_WINDOW=$held \
-      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=$orientation \
+      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=$orientation TEST_RUNNER_PLAIN_TEST_LANGUAGE=$lang \
       xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" -derivedDataPath build/sim \
       -only-testing:PlainUITests/IPadCaptureTests/testCapture0WindowWarmUp test-without-building \
       > $dir/warmup.log 2>&1 || true
   fi
   if env TEST_RUNNER_PLAIN_CAPTURE=1 TEST_RUNNER_PLAIN_CAPTURE_FAVORITES=1 TEST_RUNNER_PLAIN_CAPTURE_HISTORY=1 \
       TEST_RUNNER_PLAIN_CAPTURE_TAG=focus TEST_RUNNER_PLAIN_MATRIX_ARGS="$extra${held:+ -PlainWindowSize $held}" TEST_RUNNER_PLAIN_MATRIX_WINDOW=$held \
-      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=$orientation \
+      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=$orientation TEST_RUNNER_PLAIN_TEST_LANGUAGE=$lang \
       xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" \
       -derivedDataPath build/sim -resultBundlePath $result \
       -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \

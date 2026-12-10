@@ -81,7 +81,7 @@ final class MoreMenuCaptureTests: XCTestCase {
 
         // A fresh simulator compiles the lists at first launch: until the pages list is in, the
         // page still opens, so try again until it is blocked (BlockedPageCaptureTests).
-        let message = app.staticTexts["Plain's ad and tracker blocking stopped this page."]
+        let message = app.staticTexts[L("Plain's ad and tracker blocking stopped this page.")]
         for _ in 0..<8 where !message.exists {
             app.submit(server.address("/_meetups/r.php?click_id=1"))
             if message.waitFor(timeout: 6) { break }
@@ -148,7 +148,7 @@ final class MoreMenuCaptureTests: XCTestCase {
         let controls = app.buttons["menu.listenControls"].firstMatch
         XCTAssertTrue(controls.waitFor(timeout: 3), "the row is the controls while the page is read")
         controls.tap()
-        XCTAssertTrue(app.buttons["Pause"].firstMatch.waitFor(timeout: 3), "the controls' menu is open")
+        XCTAssertTrue(app.buttons[L("Pause")].firstMatch.waitFor(timeout: 3), "the controls' menu is open")
         pause(1)
         attachEveryScreen("mm19b-listen-controls")
         app.tapOutsideOverlay()

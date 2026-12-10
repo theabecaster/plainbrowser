@@ -4,6 +4,36 @@ import XCTest
 // One copy here instead of one per file. The app-side helpers (isolation, the window, keys,
 // haptics) are in IsolatedApplication.swift beside this file.
 
+// MARK: - Language
+
+/// The language the run shows Plain in: `PLAIN_TEST_LANGUAGE` (scripts/matrix.sh --lang): `es`,
+/// `double` (Apple's double-length pseudolanguage), or unset for English. IsolatedApplication
+/// passes it to the app as launch arguments.
+let testLanguage = ProcessInfo.processInfo.environment["PLAIN_TEST_LANGUAGE"] ?? ""
+
+private final class LanguageBundleMarker {}
+
+/// Plain's own text for an English key in the run's language, read from the same String Catalog
+/// the app shows (docs/localization.md, compiled into this bundle too). Tests that must find a
+/// control or a line by its words use it: `app.buttons[L("Done")]`. Identifiers stay the first
+/// choice; text is for what has none. English runs get the key back unchanged.
+func L(_ english: String) -> String {
+    switch testLanguage {
+    case "es":
+        let tests = Bundle(for: LanguageBundleMarker.self)
+        guard let path = tests.path(forResource: "es", ofType: "lproj"), let bundle = Bundle(path: path) else {
+            XCTFail("the UI tests' bundle has no es.lproj: Localization/Localizable.xcstrings is not compiled into it")
+            return english
+        }
+        return bundle.localizedString(forKey: english, value: english, table: nil)
+    case "double":
+        // NSDoubleLocalizedStrings repeats each looked-up string once, with a space.
+        return english + " " + english
+    default:
+        return english
+    }
+}
+
 // MARK: - Waits
 
 /// How often the fast waits look again. XCTest's own waits (`waitForExistence`,

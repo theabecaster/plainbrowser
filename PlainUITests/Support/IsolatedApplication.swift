@@ -131,12 +131,23 @@ final class IsolatedApplication: XCUIApplication {
     }
 
     /// The device matrix row (scripts/matrix.sh, docs/device-matrix.md): extra launch arguments
-    /// from `PLAIN_MATRIX_ARGS` (appended, never replacing the isolation argument) and the
-    /// orientation from `PLAIN_MATRIX_ORIENTATION` (`landscape` or `portrait`). Unset: nothing.
+    /// from `PLAIN_MATRIX_ARGS` (appended, never replacing the isolation argument), the language
+    /// from `PLAIN_TEST_LANGUAGE` and the orientation from `PLAIN_MATRIX_ORIENTATION`
+    /// (`landscape` or `portrait`). Unset: nothing.
     private func applyMatrixRow() {
         let environment = ProcessInfo.processInfo.environment
         let extra = (environment["PLAIN_MATRIX_ARGS"] ?? "").split(separator: " ").map(String.init)
         if !extra.isEmpty, !launchArguments.contains(extra[0]) { launchArguments += extra }
+        // The run's language (`PLAIN_TEST_LANGUAGE`, `L(_:)`): Spanish as a Latin American phone
+        // has it, with any text the catalog misses shown in capitals; or the double-length
+        // pseudolanguage, which finds what clips when text runs long.
+        if !launchArguments.contains("-AppleLanguages") {
+            switch testLanguage {
+            case "es": launchArguments += ["-AppleLanguages", "(es-419)", "-AppleLocale", "es_MX", "-NSShowNonLocalizedStrings", "YES"]
+            case "double": launchArguments += ["-NSDoubleLocalizedStrings", "YES"]
+            default: break
+            }
+        }
         switch environment["PLAIN_MATRIX_ORIENTATION"] {
         case "landscape": XCUIDevice.shared.orientation = .landscapeLeft
         case "portrait": XCUIDevice.shared.orientation = .portrait

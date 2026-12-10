@@ -372,7 +372,9 @@ comment id includes that person again.
    retraction of the comment, not cleared), the fresh `client_id`, the outbox row and `queued`
    commit in **one** transaction, so a Clear History and Data or a confirmed Delete in between
    sends nothing. While a Delete of the comment is still pending (`deleting`), the reservation
-   stays `waiting` and nothing is sent; a confirmed Delete cancels it. From then on the row keeps that `client_id`: an outbox row already holding it is
+   stays `waiting` and nothing is sent; a confirmed Delete cancels it. The card carries the
+   reservation's `page` as that transaction finds it; a card built from another page is not
+   stored. From then on the row keeps that `client_id`: an outbox row already holding it is
    never added twice, and the recipient's replay record drops a repeat. The card goes in without
    touching the DM's saved draft. The reservations are written before the post is sent: if that
    write fails, the post is not sent and fails with today's line (a name is never published
@@ -437,7 +439,7 @@ comment id includes that person again.
      after the 2 minutes; recipients accept an `unsend` for 24 hours (protocol §9), and the
      sender's 2-minute rule gains this one exception (protocol change, build step 6). While the row
      lives, a mention card of that comment from this account that reaches this device later (a self
-     copy from another device of the account) is taken back the same way on arrival. Its
+     copy from another device of the account) is taken back the same way on arrival. A self copy arriving after the take-back was done reopens it first. Its
      `comment_mention` rows: `queued` → `unsent`; `waiting` and `idle` → `cancelled`. An unsend
      that fails is shown as any failed unsend in the DM. The take-back is done (`unsends_done`)
      only once every card's unsend is stored or definitely refused (gone, already unsent, past its

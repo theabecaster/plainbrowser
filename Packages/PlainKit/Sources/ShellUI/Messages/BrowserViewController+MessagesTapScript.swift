@@ -1,5 +1,6 @@
 #if canImport(UIKit) && DEBUG
 import BrowserCore
+import DesignSystem
 import UIKit
 import WebEngine
 
@@ -29,6 +30,9 @@ import WebEngine
 //   chrome: the page's bar is on screen, opaque and in its place.
 //   gone:   nothing of Messages is left on screen or still moving.
 //   mid:    `ok` unless, at any frame of the run, the button's face and the state differed.
+//   pops:   frames at which Messages moved against the state: more of it on screen than the
+//           frame before while the state says closed, or less while it says open (a flash, or
+//           a pane that leaves and comes back). A spring's small settle back is allowed.
 //   frames: the run's frames on the main thread, how many came later than one and a half frame
 //           times, and the longest wait in ms (the toggle's hitches, as the simulator shows them).
 extension BrowserViewController {
@@ -70,14 +74,29 @@ extension BrowserViewController {
                 try? await Task.sleep(for: .milliseconds(100))
             }
             try? await Task.sleep(for: .seconds(2))
+            // `-PlainMessagesTapsSpeed <share>`: the motion slowed for the frame strips from here on,
+            // not from launch, so the test's page and the start screen's search came up at full speed
+            // (slowed from launch under Reduce Motion, the search's field never reached the test).
+            if let speed = Self.debugNumber("-PlainMessagesTapsSpeed"), let self {
+                SpringDriver.debugTimeScale = speed
+                view.window?.layer.speed = Float(speed)
+            }
             var lines: [String] = []
             for (number, run) in runs.enumerated() {
                 guard let self else { return }
                 view.bringSubviewToFront(report)
                 var mid = "ok"
+                var pops = 0
+                var before: (open: Bool, seen: CGFloat)?
                 let watch = DebugFrameWatch { [weak self] in
-                    guard let self, debugMessagesButtonSelected != isMessagesOpen else { return }
-                    mid = "differed"
+                    guard let self else { return }
+                    if debugMessagesButtonSelected != isMessagesOpen { mid = "differed" }
+                    let now = (open: isMessagesOpen, seen: debugMessagesSeen)
+                    if let before, before.open == now.open {
+                        let moved = now.seen - before.seen
+                        if now.open ? moved < -0.1 : moved > 0.1 { pops += 1 }
+                    }
+                    before = now
                 }
                 report.accessibilityLabel = "run \(number + 1)"
                 var want = isMessagesOpen
@@ -125,7 +144,7 @@ extension BrowserViewController {
                 report.accessibilityLabel = "rest"
                 lines.append(
                     "\(run.name) want=\(want ? 1 : 0) button=\(debugMessagesButtonSelected ? 1 : 0) owner=\(isMessagesOpen ? 1 : 0) "
-                        + "shown=\(debugMessagesShown ? 1 : 0) page=\(debugPageTakesTouches ? 1 : 0) mid=\(mid) "
+                        + "shown=\(debugMessagesShown ? 1 : 0) page=\(debugPageTakesTouches ? 1 : 0) mid=\(mid) pops=\(pops) "
                         + "tabs=\(session.tabs.userTabCount(private: false)) form=\(messagesShowsInPane ? "pane" : "surface") chrome=\(debugChromeShown ? 1 : 0) gone=\(debugMessagesGone ? 1 : 0) "
                         + "frames=\(watch.frames),late\(watch.late),worst\(Int((watch.worst * 1000).rounded())) view=\(debugMessagesViewState)"
                 )
@@ -213,6 +232,30 @@ extension BrowserViewController {
         let layer = candidate.layer.presentation() ?? candidate.layer
         let t = layer.affineTransform()
         return "\(candidate.isHidden ? "hidden" : "there"),a\(candidate.alpha),t\(Int(t.tx)):\(Int(t.ty)),at\(Int(candidate.frame.minX)):\(Int(candidate.frame.minY))"
+    }
+
+    /// How much of Messages is on screen at this frame, 0 to 1, as drawn (presentation layers):
+    /// the share of the surface or the pane inside the window, times its opacity. The pane counts
+    /// only while it shows Messages.
+    private var debugMessagesSeen: CGFloat {
+        func seen(_ candidate: UIView?) -> CGFloat {
+            guard let candidate, candidate.window != nil else { return 0 }
+            var opacity: CGFloat = 1
+            var walk: UIView? = candidate
+            while let current = walk, current !== view.superview {
+                if current.isHidden { return 0 }
+                opacity *= CGFloat((current.layer.presentation() ?? current.layer).opacity)
+                walk = current.superview
+            }
+            let frame = (candidate.layer.presentation() ?? candidate.layer)
+                .convert(candidate.layer.bounds, to: view.layer.presentation() ?? view.layer)
+            guard frame.width > 0, frame.height > 0 else { return 0 }
+            let inside = frame.intersection(view.bounds)
+            guard !inside.isNull else { return 0 }
+            return opacity * (inside.width * inside.height) / (frame.width * frame.height)
+        }
+        let pane = sidePaneUI.controller?.section == .messages ? seen(sidePaneUI.controller?.view) : 0
+        return max(seen(messagesUI.surface?.view), pane)
     }
 
     private var debugPageTakesTouches: Bool {

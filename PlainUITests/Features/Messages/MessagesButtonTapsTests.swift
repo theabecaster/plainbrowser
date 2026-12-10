@@ -249,7 +249,7 @@ final class MessagesButtonTapsTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         // 900 ms at 15% is a tap every 135 ms of the motion's own time.
         let script = "3@900;4@900;2@900d600"
-        let app = launch(["-PlainMessagesTaps", script, "-PlainAnimationSpeed", "0.15"])
+        let app = launch(["-PlainMessagesTaps", script, "-PlainMessagesTapsSpeed", "0.15"])
         let report = app.descendants(matching: .any)["debug.messagesTaps"].firstMatch
         XCTAssertTrue(report.waitFor(timeout: 30), "the script's report")
         for run in 1...3 {
@@ -258,6 +258,8 @@ final class MessagesButtonTapsTests: XCTestCase {
                 attachScreenInUse(app, String(format: "taps-run%d-%02d", run, frame))
             }
         }
+        // The strip's runs pass the same checks, frame by frame (`pops`: no flash).
+        check(finish(app, runs: script))
         app.terminate()
     }
 
@@ -267,7 +269,7 @@ final class MessagesButtonTapsTests: XCTestCase {
     func testCaptureChatLinkStrip() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let script = "1@0l5000"
-        let app = launch(["-PlainMessagesTaps", script, "-PlainMessagesTapsLink", "http://" + server.address("/a"), "-PlainAnimationSpeed", "0.15"])
+        let app = launch(["-PlainMessagesTaps", script, "-PlainMessagesTapsLink", "http://" + server.address("/a"), "-PlainMessagesTapsSpeed", "0.15"])
         let report = app.descendants(matching: .any)["debug.messagesTaps"].firstMatch
         XCTAssertTrue(report.waitFor(timeout: 30), "the script's report")
         guard waitUntil(timeout: 40, { report.label == "run 1" }) else { return XCTFail("the run started") }
@@ -275,6 +277,7 @@ final class MessagesButtonTapsTests: XCTestCase {
         for frame in 0..<28 {
             attachScreenInUse(app, String(format: "link-%02d", frame))
         }
+        check(finish(app, runs: script))
         app.terminate()
     }
 
@@ -330,6 +333,7 @@ final class MessagesButtonTapsTests: XCTestCase {
             XCTAssertEqual(value("button"), value("owner"), "\(run): the button shows the state (\(line))")
             XCTAssertEqual(value("shown"), value("owner"), "\(run): the screen shows the state (\(line))")
             XCTAssertEqual(value("mid"), "ok", "\(run): the button never differed from the state (\(line))")
+            XCTAssertEqual(value("pops"), "0", "\(run): Messages never moved against the state, no flash (\(line))")
             if value("owner") == "0" {
                 XCTAssertEqual(value("page"), "1", "\(run): the page takes touches again (\(line))")
                 XCTAssertEqual(value("chrome"), "1", "\(run): the page's bar is back (\(line))")

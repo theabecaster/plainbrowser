@@ -114,10 +114,10 @@ extension BrowserViewController {
 
     static func permissionTitle(_ permission: SitePermission) -> String {
         switch permission {
-        case .camera: "Camera"
-        case .microphone: "Microphone"
-        case .location: "Location"
-        case .motion: "Motion"
+        case .camera: String(localized: "Camera")
+        case .microphone: String(localized: "Microphone")
+        case .location: String(localized: "Location")
+        case .motion: String(localized: "Motion")
         }
     }
 

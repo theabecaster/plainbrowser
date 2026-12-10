@@ -504,7 +504,7 @@ private final class NewTabCard: UIView {
         let symbol = UIImageView(image: UIImage(systemName: "plus.circle", withConfiguration: UIImage.SymbolConfiguration(textStyle: .largeTitle)))
         symbol.tintColor = Palette.accent
         let label = UILabel()
-        label.text = "New Tab"
+        label.text = String(localized: "New Tab")
         label.font = .preferredFont(forTextStyle: .headline)
         label.adjustsFontForContentSizeCategory = true
         label.textColor = Palette.textSecondary

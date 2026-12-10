@@ -706,18 +706,18 @@ extension BrowserViewController {
     /// Close Pane while one shows.
     func paneMenuItems(for tab: Tab?, rules: ControlRules) -> [UIMenuElement] {
         if rules.paneItems {
-            let swap = UIAction(title: "Swap Panes", image: UIImage(systemName: "arrow.left.arrow.right")) { [weak self] _ in
+            let swap = UIAction(title: String(localized: "Swap Panes"), image: UIImage(systemName: "arrow.left.arrow.right")) { [weak self] _ in
                 self?.swapPanes()
             }
             swap.accessibilityIdentifier = "menu.swapPanes"
-            let close = UIAction(title: "Close Pane", image: UIImage(systemName: "rectangle.portrait.badge.xmark")) { [weak self] _ in
+            let close = UIAction(title: String(localized: "Close Pane"), image: UIImage(systemName: "rectangle.portrait.badge.xmark")) { [weak self] _ in
                 self?.closeFocusedPane()
             }
             close.accessibilityIdentifier = "menu.closePane"
             return [swap, close]
         }
         guard rules.openInOtherPane, let tab else { return [] }
-        let open = UIAction(title: "Open in Other Pane", image: UIImage(systemName: "rectangle.split.2x1")) { [weak self, weak tab] _ in
+        let open = UIAction(title: String(localized: "Open in Other Pane"), image: UIImage(systemName: "rectangle.split.2x1")) { [weak self, weak tab] _ in
             guard let self, let tab else { return }
             openInOtherPane(tab)
         }

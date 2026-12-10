@@ -839,7 +839,7 @@ extension BrowserViewController {
         guard messagesModel != nil else { return nil }
         let unread = MessagesUnreadWatch.unread.count
         let action = UIAction(
-            title: "Messages", subtitle: unread > 0 ? String(localized: "\(unread) new") : nil,
+            title: String(localized: "Messages"), subtitle: unread > 0 ? String(localized: "\(unread) new") : nil,
             image: UIImage(systemName: "bubble.left.and.bubble.right")
         ) { [weak self] _ in self?.showMessages() }
         action.accessibilityIdentifier = "menu.messages"
@@ -850,7 +850,7 @@ extension BrowserViewController {
     /// regular page once there is someone to send to (`ControlRules.sendInPlain`).
     func sendInPlainMenuItem(_ rules: ControlRules) -> UIAction? {
         guard rules.sendInPlain, let model = messagesModel, !model.conversations.isEmpty else { return nil }
-        let action = UIAction(title: "Send in Plain", image: UIImage(systemName: "paperplane")) { [weak self] _ in
+        let action = UIAction(title: String(localized: "Send in Plain"), image: UIImage(systemName: "paperplane")) { [weak self] _ in
             self?.showSendInPlain(source: "row")
         }
         action.accessibilityIdentifier = "menu.sendInPlain"

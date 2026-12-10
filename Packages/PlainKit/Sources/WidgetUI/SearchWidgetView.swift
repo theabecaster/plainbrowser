@@ -39,7 +39,7 @@ struct SmallSearch: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             DawnWindow()
-            SearchField(label: "Search", height: 40)
+            SearchField(label: LocalizedStringKey("Search"), height: 40)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Search in Plain")
@@ -57,7 +57,7 @@ struct MediumSearch: View {
     var body: some View {
         VStack(spacing: 12) {
             Link(destination: PlainLink.url(for: .focusSearch)) {
-                SearchField(label: "Search or enter address", height: 40)
+                SearchField(label: LocalizedStringKey("Search or enter address"), height: 40)
             }
             .accessibilityLabel("Search in Plain")
             if favorites.isEmpty {

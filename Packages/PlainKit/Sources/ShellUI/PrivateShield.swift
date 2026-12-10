@@ -96,7 +96,7 @@ final class PrivateShield: UIView {
         unlockButton.addAction(UIAction { [weak self] _ in self?.onUnlock?() }, for: .primaryActionTriggered)
 
         var leave = UIButton.Configuration.plain()
-        leave.title = "Leave Private"
+        leave.title = String(localized: "Leave Private")
         leave.baseForegroundColor = Palette.privateGlyph.withAlphaComponent(0.65)
         leave.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16)
         leave.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
@@ -214,7 +214,7 @@ final class PrivateShield: UIView {
         // The cover is one element ("Private tabs hidden"); the locked screen reads its title,
         // its count and its buttons.
         isAccessibilityElement = look == .cover
-        accessibilityLabel = look == .cover ? "Private tabs hidden" : nil
+        accessibilityLabel = look == .cover ? String(localized: "Private tabs hidden") : nil
     }
 
     /// The disc, the words and the buttons fade in on the Night, which is already opaque

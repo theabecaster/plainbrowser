@@ -214,7 +214,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         // A swipe down on the header (or the grabber over it) takes the card down with the finger.
         header.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(drag(_:))))
 
-        cancelButton.configuration?.title = "Cancel"
+        cancelButton.configuration?.title = String(localized: "Cancel")
         cancelButton.configuration?.titleLineBreakMode = .byTruncatingTail
         cancelButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         cancelButton.addAction(UIAction { [weak self] _ in self?.dismiss(by: "cancel") }, for: .primaryActionTriggered)
@@ -250,7 +250,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
 
     private func buildBody() {
         search.searchBarStyle = .minimal
-        search.placeholder = "Search"
+        search.placeholder = String(localized: "Search")
         search.delegate = self
         search.autocapitalizationType = .none
         search.autocorrectionType = .no
@@ -388,7 +388,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         // The placeholder is the field's only sign that it is a field: the secondary ink, not the
         // fainter system placeholder.
         note.attributedPlaceholder = NSAttributedString(
-            string: "Add a message…", attributes: [.foregroundColor: Palette.textSecondary]
+            string: String(localized: "Add a message…"), attributes: [.foregroundColor: Palette.textSecondary]
         )
         note.font = .preferredFont(forTextStyle: .body)
         note.adjustsFontForContentSizeCategory = true
@@ -857,11 +857,11 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         pickCount.text = picked.count > 1 ? " \(picked.count) " : nil
         pickCount.isHidden = picked.count < 2 || sending || notSent != nil
         // The full names: the faces show who, the label says it.
-        sendButton.accessibilityLabel = sending && !saving ? "Sending" : ShareTargets.sendLabel(picked.map(\.title)) ?? "Send"
-        LargeContent.show(sendButton, title: "Send", image: UIImage(glyph: .send))
+        sendButton.accessibilityLabel = sending && !saving ? String(localized: "Sending") : ShareTargets.sendLabel(picked.map(\.title)) ?? String(localized: "Send")
+        LargeContent.show(sendButton, title: String(localized: "Send"), image: UIImage(glyph: .send))
         var retry = retryButton.configuration
         retry?.showsActivityIndicator = sending && notSent != nil
-        retry?.title = sending && notSent != nil ? "Sending" : notSent?.retry == false ? Self.sendLaterTitle : "Try Again"
+        retry?.title = sending && notSent != nil ? String(localized: "Sending") : notSent?.retry == false ? Self.sendLaterTitle : String(localized: "Try Again")
         retryButton.configuration = retry
         retryButton.isUserInteractionEnabled = !sending
         let foot = {
@@ -891,7 +891,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         case .loading:
             status.show(nil)
         case .ready where empty:
-            status.show(.init(symbol: Glyph.copyLink.rawValue, text: "Plain can send links and text.", action: nil))
+            status.show(.init(symbol: Glyph.copyLink.rawValue, text: String(localized: "Plain can send links and text."), action: nil))
         case .signedOut:
             // Shared text: nothing to keep it in, only a chat.
             status.show(.init(symbol: Glyph.passport.rawValue, text: Self.signedOutLine, action: nil))
@@ -951,7 +951,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         view.endEditing(true)
         notice.show(nil)
         render()
-        UIAccessibility.post(notification: .announcement, argument: "Sending")
+        UIAccessibility.post(notification: .announcement, argument: String(localized: "Sending"))
         let targets = self.picked
         let outgoing = message
         sendTask = Task { [weak self] in
@@ -1032,12 +1032,12 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         // Still the accent fill, no longer a button.
         button.isEnabled = true
         button.isUserInteractionEnabled = false
-        button.accessibilityLabel = "Sent"
+        button.accessibilityLabel = String(localized: "Sent")
         var done = button.configuration
         done?.showsActivityIndicator = false
         done?.image = UIImage(systemName: Self.sentSymbol)
         if button === retryButton {
-            done?.title = "Sent"
+            done?.title = String(localized: "Sent")
             done?.imagePadding = Spacing.s
         }
         if view.window != nil {
@@ -1051,7 +1051,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         // Once, for a step the person waited for (docs/ui-motion.md §2.4).
         if !UIAccessibility.isReduceMotionEnabled { button.imageView?.addSymbolEffect(.bounce, options: .nonRepeating) }
         Haptic.success.playOutcome(in: view)
-        UIAccessibility.post(notification: .announcement, argument: "Sent")
+        UIAccessibility.post(notification: .announcement, argument: String(localized: "Sent"))
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(UIAccessibility.isVoiceOverRunning ? ShareChoices.sentHoldVoiceOverMs : ShareChoices.sentHoldMs))
             self?.leave(true)
@@ -1070,7 +1070,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             guard let self else { return }
             self.sending = false
             self.notSent = nil
-            self.finish(symbol: Glyph.waiting.rawValue, text: "Saved. Open Plain to send it.", tinted: false, quiet: true)
+            self.finish(symbol: Glyph.waiting.rawValue, text: String(localized: "Saved. Open Plain to send it."), tinted: false, quiet: true)
         }
     }
 
@@ -1283,7 +1283,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         shown = ShareTargets.search(targets, searchText)
         Signposts.signposter.emitEvent(Signposts.messagesShareSearch)
         let query = searchText.trimmingCharacters(in: .whitespaces)
-        noMatch.text = "No one matches “\(query)”."
+        noMatch.text = String(localized: "No one matches “\(query)”.")
         let nobody = shown.isEmpty && !query.isEmpty
         // Only the conversations: the search field's own item stays, with its focus.
         UIView.performWithoutAnimation {
@@ -1324,16 +1324,16 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
 
     // MARK: The note's length (review M7)
 
-    static let noteCut = "Your note was shortened to fit."
-    static let sendLaterTitle = "Send Later from Plain"
+    static let noteCut = String(localized: "Your note was shortened to fit.")
+    static let sendLaterTitle = String(localized: "Send Later from Plain")
     /// The search field while the picks are fixed: there, and plainly not in use.
     static let fixedAlpha: CGFloat = 0.4
     /// Signed out of Messages: what sending needs (an extension cannot open Plain).
     /// In the fewest words that still say what to do and where: the extension cannot sign in or
     /// open Plain (owner, 2026-12-09: no explanatory hints).
-    static let signedOutLine = "Sign in to Messages in Plain to send."
+    static let signedOutLine = String(localized: "Sign in to Messages in Plain to send.")
     /// The session ended on the server.
-    static let signInAgain = "Sign in again in Plain to send."
+    static let signInAgain = String(localized: "Sign in again in Plain to send.")
     static let signInAgainSymbol = "person.crop.circle.badge.exclamationmark"
     /// Send's plate once every pick has it.
     static let sentSymbol = "checkmark"
@@ -1342,18 +1342,18 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     nonisolated static func notSavedLine(_ error: any Error) -> String {
         let full = (error as? CocoaError)?.code == .fileWriteOutOfSpace
             || (error as NSError).domain == NSPOSIXErrorDomain && [Int(ENOSPC), Int(EDQUOT)].contains((error as NSError).code)
-        return full ? "Couldn't save this. Free up space, then try again." : "Couldn't save this. Try again."
+        return full ? String(localized: "Couldn't save this. Free up space, then try again.") : String(localized: "Couldn't save this. Try again.")
     }
     /// The two saves' names: the page sheet's "Read Later", the keyboard's "Add to Favorites".
     static func saveTitle(_ place: ShareSave.Place) -> String {
-        place == .readingList ? "Read Later" : "Add to Favorites"
+        place == .readingList ? String(localized: "Read Later") : String(localized: "Add to Favorites")
     }
     /// Where the page went, as the app's own toasts say it.
     static func savedLine(_ place: ShareSave.Place) -> String {
-        place == .readingList ? "Added to Reading List" : "Added to Favorites"
+        place == .readingList ? String(localized: "Added to Reading List") : String(localized: "Added to Favorites")
     }
     /// The sheet with nobody to list: Plain writes the list the extension reads.
-    static let noOneYet = "Open Plain to load your friends."
+    static let noOneYet = String(localized: "Open Plain to load your friends.")
     /// The note was cut once: the line under it stays while the note shows.
     private var noteWasCut = false
 

@@ -61,8 +61,8 @@ public struct SearchWidget: Widget {
         StaticConfiguration(kind: Self.kind, provider: SearchProvider()) { entry in
             SearchWidgetView(entry: entry)
         }
-        .configurationDisplayName("Search")
-        .description("Search the web or open a favorite.")
+        .configurationDisplayName(LocalizedStringResource("Search"))
+        .description(LocalizedStringResource("Search the web or open a favorite."))
         .supportedFamilies([
             .systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline,
         ])

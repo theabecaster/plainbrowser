@@ -716,19 +716,28 @@ final class PageSheetController: UIViewController {
         return .preferredFont(forTextStyle: style, compatibleWith: UITraitCollection(preferredContentSizeCategory: capped))
     }
 
-    /// The short caption a tile or chip shows; VoiceOver keeps the full name.
+    /// The short caption a tile or chip shows; VoiceOver keeps the full name. Keyed by the
+    /// action's title as shown, so in the person's language; two titles that read the same there
+    /// keep the first caption rather than trap.
     private static func caption(_ title: String) -> String {
-        let captions = [
-            "Find on Page": String(localized: "Find"), "Translate Page": String(localized: "Translate"),
-            "Show Original": String(localized: "Translated"), "Show Reader": String(localized: "Reader"),
-            "Hide Reader": String(localized: "Reader"), "Add to Favorites": String(localized: "Favorite"),
-            "Remove from Favorites": String(localized: "Favorite"),
-            "Remove from Reading List": String(localized: "Saved"), "Summarize Page": String(localized: "Summarize"),
-            "Send in Plain": String(localized: "Send"), "Site Comments": String(localized: "Comments"),
-            "Open in Other Pane": String(localized: "Other Pane"), "Swap Panes": String(localized: "Swap"),
-            "Show Side Pane": String(localized: "Side Pane"), "Hide Side Pane": String(localized: "Side Pane"),
-            "Other Windows": String(localized: "Windows"),
-        ]
+        let captions = Dictionary([
+            (String(localized: "Find on Page"), String(localized: "Find")),
+            (String(localized: "Translate Page"), String(localized: "Translate")),
+            (String(localized: "Show Original"), String(localized: "Translated")),
+            (String(localized: "Show Reader"), String(localized: "Reader")),
+            (String(localized: "Hide Reader"), String(localized: "Reader")),
+            (String(localized: "Add to Favorites"), String(localized: "Favorite")),
+            (String(localized: "Remove from Favorites"), String(localized: "Favorite")),
+            (String(localized: "Remove from Reading List"), String(localized: "Saved")),
+            (String(localized: "Summarize Page"), String(localized: "Summarize")),
+            (String(localized: "Send in Plain"), String(localized: "Send")),
+            (String(localized: "Site Comments"), String(localized: "Comments")),
+            (String(localized: "Open in Other Pane"), String(localized: "Other Pane")),
+            (String(localized: "Swap Panes"), String(localized: "Swap")),
+            (String(localized: "Show Side Pane"), String(localized: "Side Pane")),
+            (String(localized: "Hide Side Pane"), String(localized: "Side Pane")),
+            (String(localized: "Other Windows"), String(localized: "Windows")),
+        ], uniquingKeysWith: { first, _ in first })
         return captions[title] ?? title
     }
 

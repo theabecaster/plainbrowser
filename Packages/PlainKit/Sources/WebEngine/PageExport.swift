@@ -170,7 +170,7 @@ public enum PageExport {
             return cleaned.isEmpty ? nil : String(cleaned.prefix(FixedChoices.exportFileNameLength))
         }
         let host = url?.host().map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
-        var name = clean(title) ?? clean(host) ?? "Page"
+        var name = clean(title) ?? clean(host) ?? String(localized: "Page", comment: "File name of a saved PDF whose page has no title or site")
         if name.lowercased().hasSuffix(".pdf") { name = String(name.dropLast(4)) }
         return name + ".pdf"
     }

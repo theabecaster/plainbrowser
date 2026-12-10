@@ -20,7 +20,7 @@ extension BrowserViewController {
         guard canOpenNewWindow else { return Haptic.nothingThere.play() }
         Windows.openNew(url: url, isPrivate: isPrivate) { [weak self] in
             // The bump plays with the toast that says why, when it shows.
-            self?.showToastWhenFree { [weak self] in self?.tabsUI.toast.show("A new window can't open here", haptic: .nothingThere) }
+            self?.showToastWhenFree { [weak self] in self?.tabsUI.toast.show(String(localized: "A new window can't open here"), haptic: .nothingThere) }
         }
     }
 
@@ -65,7 +65,7 @@ extension BrowserViewController {
     func windowMenuItems() -> [UIMenuElement] {
         var items: [UIMenuElement] = []
         if canOpenNewWindow {
-            let newWindow = UIAction(title: "New Window", image: UIImage(systemName: "macwindow.badge.plus")) { [weak self] _ in
+            let newWindow = UIAction(title: String(localized: "New Window"), image: UIImage(systemName: "macwindow.badge.plus")) { [weak self] _ in
                 self?.openNewWindow(nil, isPrivate: false)
             }
             newWindow.accessibilityIdentifier = "menu.newWindow"
@@ -77,11 +77,11 @@ extension BrowserViewController {
             let count = store.tabs(in: other.window).count
             let title = selected?.title.flatMap { $0.isEmpty ? nil : $0 }
                 ?? selected?.url?.host().map(Self.siteName) ?? String(localized: "Start Page")
-            let subtitle = count == 1 ? String(localized: "1 tab") : String(localized: "\(count) tabs")
+            let subtitle = String(localized: "\(count) tabs")
             let action = UIAction(title: title, subtitle: subtitle, image: UIImage(systemName: "macwindow")) { [weak self] _ in
                 Windows.activate(other.session) { [weak self] in
                     Haptic.nothingThere.play()
-                    self?.tabsUI.toast.show("That window is gone")
+                    self?.tabsUI.toast.show(String(localized: "That window is gone"))
                 }
             }
             action.accessibilityIdentifier = "menu.window.\(index)"
@@ -108,7 +108,7 @@ extension BrowserViewController {
     func otherWindowsMenu() -> [UIMenuElement] {
         let others = windowMenuItems().filter { ($0 as? UIAction)?.accessibilityIdentifier != "menu.newWindow" }
         guard !others.isEmpty else { return [] }
-        let menu = UIMenu(title: "Other Windows", image: UIImage(systemName: "macwindow.on.rectangle"), children: others)
+        let menu = UIMenu(title: String(localized: "Other Windows"), image: UIImage(systemName: "macwindow.on.rectangle"), children: others)
         menu.accessibilityIdentifier = "menu.otherWindows"
         return [UIMenu(options: .displayInline, children: [menu])]
     }

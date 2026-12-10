@@ -1229,7 +1229,7 @@ final class FavoritesStrip: UIView, UIContextMenuInteractionDelegate, UIScrollVi
     ) -> UIContextMenuConfiguration? {
         UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             Signposts.signposter.emitEvent(Signposts.favoritesMenu)
-            let edit = UIAction(title: "Edit Favorites", image: UIImage(systemName: "pencil")) { _ in
+            let edit = UIAction(title: String(localized: "Edit Favorites"), image: UIImage(systemName: "pencil")) { _ in
                 self?.onEdit()
             }
             edit.accessibilityIdentifier = "menu.editFavorites"

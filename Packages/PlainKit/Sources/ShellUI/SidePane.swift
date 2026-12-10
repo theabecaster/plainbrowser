@@ -750,8 +750,6 @@ final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSour
             count.text = String(localized: "Type to find on this page.")
         } else if result.total == 0 {
             count.text = String(localized: "No matches")
-        } else if result.total == 1 {
-            count.text = String(localized: "1 match")
         } else if result.hasMore {
             count.text = String(localized: "More than \(result.matches.count) matches, the first listed")
         } else {

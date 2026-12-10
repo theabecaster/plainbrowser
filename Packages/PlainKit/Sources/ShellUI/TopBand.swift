@@ -190,7 +190,7 @@ final class TopBand: UIView {
         overrideUserInterfaceStyle = style
         glass.overrideUserInterfaceStyle = style
         hostCapsule.overrideUserInterfaceStyle = style
-        accessibilityLabel = isPrivate ? "Private Address" : "Address"
+        accessibilityLabel = isPrivate ? String(localized: "Private Address") : String(localized: "Address")
     }
 
     /// Places the band for collapse `progress` (transform and alpha only): the glass rises by
@@ -226,7 +226,7 @@ final class TopBand: UIView {
         isCollapsed = collapsed
         // Collapsed, VoiceOver reads the band as the address and a double tap brings the bar back.
         isAccessibilityElement = collapsed
-        accessibilityHint = collapsed ? "Shows the toolbar." : nil
+        accessibilityHint = collapsed ? String(localized: "Shows the toolbar.") : nil
     }
 
     /// Only the glass's current area takes touches: below it (a collapsing band) the page does.

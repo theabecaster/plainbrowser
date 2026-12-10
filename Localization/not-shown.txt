@@ -28,6 +28,14 @@ Packages/PlainKit/Sources/BrowserCore/Proofs/PostCard.swift	Spotify	brand name, 
 Packages/PlainKit/Sources/BrowserCore/SearchEngine.swift	*	engine ids, URL templates, URL charset; engine names are brands (Google, DuckDuckGo, Bing, Brave Search, Kagi, Ecosia, Startpage, Yahoo, Perplexity, ChatGPT), not translated
 Packages/PlainKit/Sources/BrowserCore/ShortTitles/ShortTitleGuard.swift	*	labels stripped from the model's answer, never shown
 Packages/PlainKit/Sources/BrowserCore/ShortTitles/TitleShortener.swift	*	separators matched in page titles, never shown
+Packages/PlainKit/Sources/CloudSync/SyncRecords.swift	Device	CloudKit record type names stored in iCloud, never shown
+Packages/PlainKit/Sources/CloudSync/SyncRecords.swift	Favorite	CloudKit record type names stored in iCloud, never shown
+Packages/PlainKit/Sources/CloudSync/SyncRecords.swift	Profile	CloudKit record type names stored in iCloud, never shown
+Packages/PlainKit/Sources/ContentBlocking/ContentBlocker.swift	Content blocking ready: \(…) lists (\(…) compiled) in \(…)	log text, never shown
+Packages/PlainKit/Sources/ContentBlocking/CookieBanners.swift	^http://	signpost reason and URL-match patterns, never shown
+Packages/PlainKit/Sources/ContentBlocking/CookieBanners.swift	^https://	signpost reason and URL-match patterns, never shown
+Packages/PlainKit/Sources/ContentBlocking/CookieBanners.swift	site rule	signpost reason and URL-match patterns, never shown
+Packages/PlainKit/Sources/ContentBlocking/RuleListManifest.swift	manifest format \(…), not \(…)	error text for logs, never shown
 Packages/PlainKit/Sources/FeatureUI/AboutInfo.swift	CC BY 4.0	a license's name in the intro music credits, stays as written
 Packages/PlainKit/Sources/FeatureUI/AboutInfo.swift	CC0 1.0	a license's name in the intro music credits, stays as written
 Packages/PlainKit/Sources/FeatureUI/AboutInfo.swift	Plain	the app's name, the fallback when the bundle has none; stays in English
@@ -55,6 +63,7 @@ Packages/PlainKit/Sources/FeatureUI/Passport/PassportRules.swift	\(…)://join#	
 Packages/PlainKit/Sources/FeatureUI/Passport/PassportRules.swift	today at 	PassportCardText.footerDate has no caller in the app (tests only)
 Packages/PlainKit/Sources/FeatureUI/Splash/LaunchSplash.swift	*	log reasons and a UI-test report element, only in isolated test runs, never shown
 Packages/PlainKit/Sources/FeatureUI/Splash/SplashRenderer.swift	*	renderer errors and frame stats for logs and the test report, never shown
+Packages/PlainKit/Sources/Intelligence/SummaryRun.swift	too long	signpost reason, never shown
 Packages/PlainKit/Sources/Messages/AIReportClient.swift	apple-intelligence \(…).\(…)	client header / user agent sent to the server
 Packages/PlainKit/Sources/Messages/AIReportClient.swift	ios/\(…)/\(…)	client header / user agent sent to the server
 Packages/PlainKit/Sources/Messages/CardBuilder.swift	bad url	diagnostic error field of a probe result, never shown
@@ -87,6 +96,9 @@ Packages/PlainKit/Sources/MessagesCore/Wire/WireCoding.swift	relevance-score out
 Packages/PlainKit/Sources/MessagesCore/Wire/WireCoding.swift	unknown class (wire §5)	decoding error / precondition text for logs, never shown
 Packages/PlainKit/Sources/MessagesCore/Wire/WireCoding.swift	unknown notify (wire §5)	decoding error / precondition text for logs, never shown
 Packages/PlainKit/Sources/MessagesCore/Wire/WirePush.swift	push members do not fit kind \(…) (wire §13)	decoding error / precondition text for logs, never shown
+Packages/PlainKit/Sources/PlainShared/SharedFavorites.swift	Hacker News	site names in the widget gallery sample, brand names, not translated
+Packages/PlainKit/Sources/PlainShared/SharedFavorites.swift	The Verge	site names in the widget gallery sample, brand names, not translated
+Packages/PlainKit/Sources/PlainShared/SharedFavorites.swift	Wikipedia	site names in the widget gallery sample, brand names, not translated
 Packages/PlainKit/Sources/PlainSQLite/Backend/Connection.swift	*	SQL and SQLite error text for logs and crashes, never shown (errors shown are Plain's own)
 Packages/PlainKit/Sources/PlainSQLite/Backend/ObservationRegistry.swift	*	SQLite internal error text, never shown
 Packages/PlainKit/Sources/PlainSQLite/Frontend/DatabaseError.swift	*	SQLite error descriptions for logs, never shown
@@ -95,6 +107,29 @@ Packages/PlainKit/Sources/PlainSQLite/Frontend/Migrator.swift	*	migration error 
 Packages/PlainKit/Sources/PlainSQLite/Frontend/Records.swift	*	programmer error text, never shown
 Packages/PlainKit/Sources/PlainSQLite/Frontend/Row.swift	*	programmer error text, never shown
 Packages/PlainKit/Sources/PlainSQLite/Frontend/StatementArguments.swift	*	SQL argument error text for logs, never shown
+Packages/PlainKit/Sources/Reader/ReaderRenderer.swift	&amp;	CSP header and HTML entities, never shown
+Packages/PlainKit/Sources/Reader/ReaderRenderer.swift	&gt;	CSP header and HTML entities, never shown
+Packages/PlainKit/Sources/Reader/ReaderRenderer.swift	&lt;	CSP header and HTML entities, never shown
+Packages/PlainKit/Sources/Reader/ReaderRenderer.swift	&quot;	CSP header and HTML entities, never shown
+Packages/PlainKit/Sources/Reader/ReaderRenderer.swift	base-uri 'none'; form-action 'none'	CSP header and HTML entities, never shown
+Packages/PlainKit/Sources/Reader/ReaderRenderer.swift	default-src 'none'; style-src \(…):; img-src \(…): https: http: data:; media-src https: http:; 	CSP header and HTML entities, never shown
+Packages/PlainKit/Sources/Reader/ReaderResources.swift	paper tile	resource and log names, never shown
+Packages/PlainKit/Sources/Reader/ReaderResources.swift	Readability	resource and log names, never shown
+Packages/PlainKit/Sources/Reader/ReaderResources.swift	Reader	resource and log names, never shown
+Packages/PlainKit/Sources/Reader/ReaderSchemeHandler.swift	class=\"\"	HTML attributes and MIME types, never shown
+Packages/PlainKit/Sources/Reader/ReaderSchemeHandler.swift	class=\"\(…)\"	HTML attributes and MIME types, never shown
+Packages/PlainKit/Sources/Reader/ReaderSchemeHandler.swift	text/css; charset=utf-8	HTML attributes and MIME types, never shown
+Packages/PlainKit/Sources/Reader/ReaderSchemeHandler.swift	text/html; charset=utf-8	HTML attributes and MIME types, never shown
+Packages/PlainKit/Sources/ShellUI/BarLog.swift	Bar log	test-only accessibility marker read by UI tests (isolated runs), never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+AutoFill.swift	address gone	signpost reason, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+Panes.swift	safe area	signpost and log text, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+Panes.swift	viewWillTransition to \(…)x\(…) from \(…)x\(…)	signpost and log text, never shown
+Packages/PlainKit/Sources/ShellUI/HapticSetup.swift	Haptic log	test-only accessibility marker read by UI tests (isolated runs), never shown
+Packages/PlainKit/Sources/ShellUI/PrivateLock.swift	after media	lock reason for signposts and logs, never shown
+Packages/PlainKit/Sources/ShellUI/PrivateLock.swift	left app	lock reason for signposts and logs, never shown
+Packages/PlainKit/Sources/ShellUI/PrivateLock.swift	left private	lock reason for signposts and logs, never shown
+Packages/PlainKit/Sources/ShellUI/SearchSheet.swift	Example	off-screen warm-up row sample, never on screen
+Packages/PlainKit/Sources/ShellUI/TabsMenuTip.swift	Tips	test isolation folder name, never shown
 Packages/PlainKit/Sources/Soundtrack/HapticCompanionPlayer.swift	*	trace log lines, never shown
 Packages/PlainKit/Sources/Soundtrack/HapticScore.swift	*	Core Haptics AHAP dictionary keys, never shown
 Packages/PlainKit/Sources/Soundtrack/SoundtrackPlayer.swift	*	trace log lines, never shown
@@ -110,3 +145,52 @@ Packages/PlainKit/Sources/Storage/SyncSchema.swift	*	SQL triggers, never shown
 Packages/PlainKit/Sources/TabGalleryUI/EmptyTabView.swift	Plain	the app's name as the mark's VoiceOver label; stays in English
 Packages/PlainKit/Sources/TabGalleryUI/TabGalleryDemoData.swift	*	fixture tabs for package tests and previews; no app code uses it, never in a Release build's UI
 Packages/PlainKit/Sources/TabGalleryUI/TransitionTrace.swift	*	motion trace table on a hidden element, only with -PlainGalleryTrace in isolated test runs, never shown
+Packages/PlainKit/Sources/WebEngine/Downloads.swift	No destination	failure detail kept on the download, not shown (the list shows its own state)
+Packages/PlainKit/Sources/WebEngine/EngineChoices.swift	Downloads	folder name on disk (Files shows it); one name in every language so downloads stay in one folder
+Packages/PlainKit/Sources/WebEngine/NavigationRules.swift	S.browser_fallback_url=	intent URL key parsed from links, never shown
+Packages/PlainKit/Sources/WebEngine/PageExport.swift	Plain	PDF metadata creator: the app name, a brand
+Packages/PlainKit/Sources/WebEngine/PopupBlocking.swift	noopener,noreferrer	window.open features string, never shown
+Packages/PlainKit/Sources/WebEngine/UserScripts.swift	if (!event.isTrusted) return;	JavaScript, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool.swift	Thumbnails	cache folder name and log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool.swift	web view attach: \(…)x\(…)	cache folder name and log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool.swift	web view detach	cache folder name and log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+AutoFill.swift	__plainAutoFill.mark(key, indexes)	JavaScript and log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+AutoFill.swift	fill refused: \(…)	JavaScript and log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	by id	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	by path	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	none (fraction)	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	none (top)	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	pane change \(…) begins (\(…))	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	panes did change (change \(…))	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	place reply (change \(…)) dropped	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	place reply (change \(…)): page width \(…) scrollY \(…) anchor \(…)	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	place request (change \(…)): view \(…)x\(…) offset \(…) top \(…)	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	probe failed: \(…)	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	read before the change	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	read now	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	reload commit	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	reload finish: restore \(…)	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	reload start: \(…) covered \(…)	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	restore: scrollY \(…) view \(…) offset \(…)	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+Translation.swift	new page	signpost reasons, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+Translation.swift	not ready	signpost reasons, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+Translation.swift	show original	signpost reasons, never shown
+Plain/MessagesPushWiring.swift	Messages reply	background task name for the system, never shown
+Plain/PerfReference.swift	Done	perf reference screen, isolated test runs only (-PlainPerfReference), never shown to people
+Plain/PerfReference.swift	Focus	perf reference screen, isolated test runs only (-PlainPerfReference), never shown to people
+Plain/PerfReference.swift	Search or enter address	perf reference screen, isolated test runs only (-PlainPerfReference), never shown to people
+Plain/SceneDelegate.swift	A farewell to Arc	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+Plain/SceneDelegate.swift	Apple Developer	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+Plain/SceneDelegate.swift	Archived page \(…)	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+Plain/SceneDelegate.swift	Food — The New York Times	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+Plain/SceneDelegate.swift	Hacker News	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+Plain/SceneDelegate.swift	iPhone - Apple	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+Plain/SceneDelegate.swift	Liquid glass — Wikipedia	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+Plain/SceneDelegate.swift	Show HN: A plain browser	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+Plain/SceneDelegate.swift	Test isolation	test-only accessibility marker read by UI tests (isolated runs), never shown
+Plain/SceneDelegate.swift	The Verge	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+Plain/SceneDelegate.swift	The Verge — Tech	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+Plain/SceneDelegate.swift	Thumbnails	folder name on disk in isolated test runs, never shown
+Plain/SceneDelegate.swift	WebKit | Apple Developer Documentation	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+Plain/SceneDelegate.swift	Wikipedia	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+PlainShare/ShareViewController.swift	Plain	fallback app name: the brand

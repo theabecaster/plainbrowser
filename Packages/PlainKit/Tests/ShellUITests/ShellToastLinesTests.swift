@@ -12,16 +12,23 @@ struct ShellToastLinesTests {
     private let width: (String) -> CGFloat = { CGFloat($0.count * 10) }
 
     @Test func fitsOnOneLine() {
-        #expect(ShellToast.lines(name: "flaky.zip", outcome: "didn't download", room: 400, width: width) == ["flaky.zip didn't download"])
+        #expect(ShellToast.lines(name: "flaky.zip", sentence: "flaky.zip didn't download", room: 400, width: width) == ["flaky.zip didn't download"])
     }
 
     @Test func breaksBetweenTheNameAndTheOutcome() {
         // 25 characters do not fit in 200 pt; the name (9) does.
-        #expect(ShellToast.lines(name: "flaky.zip", outcome: "didn't download", room: 200, width: width) == ["flaky.zip", "didn't download"])
+        #expect(ShellToast.lines(name: "flaky.zip", sentence: "flaky.zip didn't download", room: 200, width: width) == ["flaky.zip", "didn't download"])
+    }
+
+    @Test func keepsTheWordsBeforeTheNameOnTheirOwnLine() {
+        // A language that puts the name last (Spanish: "No se descargó flaky.zip").
+        #expect(ShellToast.lines(name: "flaky.zip", sentence: "No se descargó flaky.zip", room: 200, width: width) == ["No se descargó", "flaky.zip"])
     }
 
     @Test func cutsALongNameInItsMiddle() {
-        let lines = ShellToast.lines(name: "a-very-long-file-name-report.pdf", outcome: "downloaded", room: 150, width: width)
+        let lines = ShellToast.lines(
+            name: "a-very-long-file-name-report.pdf", sentence: "a-very-long-file-name-report.pdf downloaded", room: 150, width: width
+        )
         #expect(lines.count == 2)
         #expect(lines[1] == "downloaded")
         #expect(lines[0].contains("…"))
@@ -32,7 +39,7 @@ struct ShellToastLinesTests {
     }
 
     @Test func noRoomYetIsOneLine() {
-        #expect(ShellToast.lines(name: "a.txt", outcome: "downloaded", room: 0, width: width) == ["a.txt downloaded"])
+        #expect(ShellToast.lines(name: "a.txt", sentence: "a.txt downloaded", room: 0, width: width) == ["a.txt downloaded"])
     }
 }
 #endif

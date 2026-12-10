@@ -14,7 +14,7 @@ extension BrowserViewController {
     /// page menu. `url` is the address the menu acts on (`pageAddress`).
     func readLaterMenuItem(for tab: Tab, url: URL, isSaved: Bool) -> UIAction {
         let item = UIAction(
-            title: isSaved ? "Remove from Reading List" : "Read Later",
+            title: isSaved ? String(localized: "Remove from Reading List") : String(localized: "Read Later"),
             image: UIImage(systemName: "eyeglasses")
         ) { [weak self, weak tab] _ in
             guard let self, let tab else { return }
@@ -28,7 +28,7 @@ extension BrowserViewController {
 
     /// Reading List, one of the app's places in the page menu: always there, like History.
     func readingListMenuItem() -> UIAction {
-        let item = UIAction(title: "Reading List", image: UIImage(systemName: "eyeglasses")) { [weak self] _ in
+        let item = UIAction(title: String(localized: "Reading List"), image: UIImage(systemName: "eyeglasses")) { [weak self] _ in
             self?.showReadingList()
         }
         item.accessibilityIdentifier = "menu.readingList"

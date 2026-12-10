@@ -142,12 +142,12 @@ extension BrowserViewController {
         let shown = session.tabs.app.requestShow(id)
         guard shown, let target = Windows.others(than: session.tabs.windowID).first(where: { $0.window == window }) else {
             Haptic.nothingThere.play()
-            tabsUI.toast.show("That window is gone")
+            tabsUI.toast.show(String(localized: "That window is gone"))
             return
         }
         Windows.activate(target.session) { [weak self] in
             Haptic.nothingThere.play()
-            self?.tabsUI.toast.show("That window is gone")
+            self?.tabsUI.toast.show(String(localized: "That window is gone"))
         }
     }
 

@@ -190,8 +190,8 @@ extension BrowserViewController {
         }
     }
 
-    static let couldNotOpenLinkMessage = "Couldn't open this link."
-    static let noAppOpenedLinkMessage = "No app opened this link."
+    static let couldNotOpenLinkMessage = String(localized: "Couldn't open this link.")
+    static let noAppOpenedLinkMessage = String(localized: "No app opened this link.")
 }
 
 private extension LinkSource {

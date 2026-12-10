@@ -50,9 +50,9 @@ extension BrowserViewController: EngineHost {
 
     public func pool(_ pool: WebViewPool, shouldResubmitFormIn tab: Tab) async -> Bool {
         await ask(
-            "Send the form again?",
-            message: "This page came from a form, and loading it sends what you entered again.",
-            cancel: "Don't Send", confirm: "Send"
+            String(localized: "Send the form again?"),
+            message: String(localized: "This page came from a form, and loading it sends what you entered again."),
+            cancel: String(localized: "Don't Send"), confirm: String(localized: "Send")
         )
     }
 
@@ -61,21 +61,21 @@ extension BrowserViewController: EngineHost {
     public func tab(_ tab: Tab, alert message: String, from site: String) async {
         await presentPrompt { finish in
             let alert = UIAlertController(title: Self.displaySite(site), message: message, preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in finish(()) })
+            alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default) { _ in finish(()) })
             return (alert, ())
         }
     }
 
     public func tab(_ tab: Tab, confirm message: String, from site: String) async -> Bool {
-        await ask(Self.displaySite(site), message: message, cancel: "Cancel", confirm: "OK")
+        await ask(Self.displaySite(site), message: message, cancel: String(localized: "Cancel"), confirm: String(localized: "OK"))
     }
 
     public func tab(_ tab: Tab, prompt message: String, defaultText: String?, from site: String) async -> String? {
         await presentPrompt { finish in
             let alert = UIAlertController(title: Self.displaySite(site), message: message, preferredStyle: .alert)
             alert.addTextField { $0.text = defaultText }
-            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in finish(nil) })
-            alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak alert] _ in
+            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in finish(nil) })
+            alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default) { [weak alert] _ in
                 finish(alert?.textFields?.first?.text ?? "")
             })
             return (alert, nil)
@@ -87,28 +87,28 @@ extension BrowserViewController: EngineHost {
     public func tab(_ tab: Tab, credentialFor request: AuthenticationRequest) async -> URLCredential? {
         let message: String
         if request.previousFailureCount > 0 {
-            message = "That user name or password didn't work."
+            message = String(localized: "That user name or password didn't work.")
         } else if request.isPasswordSentInClear {
-            message = "\(request.host) asks you to sign in, and your password would be sent unencrypted."
+            message = String(localized: "\(request.host) asks you to sign in, and your password would be sent unencrypted.")
         } else {
-            message = "\(request.host) asks you to sign in."
+            message = String(localized: "\(request.host) asks you to sign in.")
         }
         return await presentPrompt { finish in
-            let alert = UIAlertController(title: "Sign In", message: message, preferredStyle: .alert)
+            let alert = UIAlertController(title: String(localized: "Sign In"), message: message, preferredStyle: .alert)
             alert.addTextField {
-                $0.placeholder = "User Name"
+                $0.placeholder = String(localized: "User Name")
                 $0.text = request.proposedUser
                 $0.textContentType = .username
                 $0.autocapitalizationType = .none
                 $0.autocorrectionType = .no
             }
             alert.addTextField {
-                $0.placeholder = "Password"
+                $0.placeholder = String(localized: "Password")
                 $0.isSecureTextEntry = true
                 $0.textContentType = .password
             }
-            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in finish(nil) })
-            let signIn = UIAlertAction(title: "Sign In", style: .default) { [weak alert] _ in
+            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in finish(nil) })
+            let signIn = UIAlertAction(title: String(localized: "Sign In"), style: .default) { [weak alert] _ in
                 let user = alert?.textFields?.first?.text ?? ""
                 let password = alert?.textFields?.last?.text ?? ""
                 finish(URLCredential(user: user, password: password, persistence: .forSession))
@@ -122,13 +122,13 @@ extension BrowserViewController: EngineHost {
     public func tab(_ tab: Tab, shouldProceedPast error: CertificateError) async -> Bool {
         await presentPrompt { finish in
             let alert = UIAlertController(
-                title: "This connection isn't private",
-                message: "\(error.host) can't prove who it is, so someone could read or change what you send.",
+                title: String(localized: "This connection isn't private"),
+                message: String(localized: "\(error.host) can't prove who it is, so someone could read or change what you send."),
                 preferredStyle: .alert
             )
-            let back = UIAlertAction(title: "Go Back", style: .cancel) { _ in finish(false) }
+            let back = UIAlertAction(title: String(localized: "Go Back"), style: .cancel) { _ in finish(false) }
             alert.addAction(back)
-            alert.addAction(UIAlertAction(title: "Visit Anyway", style: .destructive) { _ in finish(true) })
+            alert.addAction(UIAlertAction(title: String(localized: "Visit Anyway"), style: .destructive) { _ in finish(true) })
             alert.preferredAction = back
             return (alert, false)
         }
@@ -144,20 +144,20 @@ extension BrowserViewController: EngineHost {
 
     func openExternally(_ url: URL, asking: Bool) async -> ExternalOpenResult {
         if asking {
-            let open = await ask(Self.openInAnotherAppQuestion, message: nil, cancel: "Cancel", confirm: "Open")
+            let open = await ask(Self.openInAnotherAppQuestion, message: nil, cancel: String(localized: "Cancel"), confirm: String(localized: "Open"))
             guard open else { return .declined }
         }
         return await UIApplication.shared.open(url) ? .opened : .failed
     }
 
-    static let openInAnotherAppQuestion = "Open this link in another app?"
+    static let openInAnotherAppQuestion = String(localized: "Open this link in another app?")
 
     // MARK: PermissionPresenter
 
     public func tab(_ tab: Tab, allow permissions: [SitePermission], forSite site: String) async -> Bool {
         await ask(
-            "Allow \(Self.displaySite(site)) to use \(Self.describe(permissions))?",
-            message: nil, cancel: "Don't Allow", confirm: "Allow"
+            Self.permissionQuestion(permissions, site: Self.displaySite(site)),
+            message: nil, cancel: String(localized: "Don't Allow"), confirm: String(localized: "Allow")
         )
     }
 
@@ -227,17 +227,19 @@ extension BrowserViewController: EngineHost {
         return url.port.map { "\(name):\($0)" } ?? name
     }
 
-    /// "your camera", "your camera and microphone".
-    static func describe(_ permissions: [SitePermission]) -> String {
-        let names = permissions.map { permission in
-            switch permission {
-            case .camera: "camera"
-            case .microphone: "microphone"
-            case .location: "location"
-            case .motion: "motion sensors"
-            }
+    /// "Allow example.com to use your camera?": one whole sentence for each thing WebKit asks for
+    /// (the camera, the microphone, or both at once; location; motion), so a language words each
+    /// its own way.
+    static func permissionQuestion(_ permissions: [SitePermission], site: String) -> String {
+        if permissions.contains(.camera) && permissions.contains(.microphone) {
+            return String(localized: "Allow \(site) to use your camera and microphone?")
         }
-        return "your " + ListFormatter.localizedString(byJoining: names)
+        switch permissions.first {
+        case .camera?: return String(localized: "Allow \(site) to use your camera?")
+        case .microphone?: return String(localized: "Allow \(site) to use your microphone?")
+        case .location?: return String(localized: "Allow \(site) to use your location?")
+        case .motion?, nil: return String(localized: "Allow \(site) to use your motion sensors?")
+        }
     }
 }
 

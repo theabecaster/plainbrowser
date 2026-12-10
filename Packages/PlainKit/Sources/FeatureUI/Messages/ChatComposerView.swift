@@ -347,7 +347,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         if counts {
             // The number and what it means, stacked in Send's own column (words beside it would
             // cover the text).
-            countdown.text = over ? String(localized: "\((-left).formatted())\nover") : String(localized: "\(left.formatted())\nleft")
+            countdown.text = over ? String(localized: "\(-left)\nover") : String(localized: "\(left)\nleft")
             countdown.textColor = over ? MessagesDesign.failed : Palette.inkSecondary
             countdown.accessibilityLabel = over
                 ? String(localized: "\(-left) characters over the limit") : String(localized: "\(left) characters left")

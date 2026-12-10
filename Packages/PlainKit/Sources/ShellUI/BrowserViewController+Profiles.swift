@@ -163,10 +163,12 @@ extension BrowserViewController {
     /// Asks once, saying what goes (docs/state-rules.md §6: no surprises), then deletes.
     private func confirmDeleteProfile(_ profile: Profile) {
         let count = session.tabs.entries(private: false, profile: profile.id).count
-        let tabs = count == 0 ? "" : count == 1 ? String(localized: "1 open tab, ") : String(localized: "\(count) open tabs, ")
+        let message = count == 0
+            ? String(localized: "This deletes archived tabs, history, favorites, website logins and site data in \(profile.name). This can't be undone.")
+            : String(localized: "This deletes \(count) open tabs, archived tabs, history, favorites, website logins and site data in \(profile.name). This can't be undone.")
         let alert = UIAlertController(
             title: String(localized: "Delete “\(profile.name)”?"),
-            message: String(localized: "This deletes \(tabs)archived tabs, history, favorites, website logins and site data in \(profile.name). This can't be undone."),
+            message: message,
             preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))

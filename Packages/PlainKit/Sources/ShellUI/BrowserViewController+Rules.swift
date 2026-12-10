@@ -257,8 +257,8 @@ extension BrowserViewController {
     /// profile ("3 tabs, Work"; no badge).
     private func applyTabsFace() {
         let open = rules.state.others + (rules.state.hasTab ? 1 : 0)
-        let count = open == 1 ? String(localized: "1 tab") : String(localized: "\(open) tabs")
-        let value = shownProfileName.map { "\(count), \($0)" } ?? count
+        let value = shownProfileName.map { String(localized: "\(open) tabs, \($0)", comment: "VoiceOver: the open tabs and the window's profile") }
+            ?? String(localized: "\(open) tabs")
         buttonBar.setAccessibilityValue(value, for: .tabs)
         barItems[.tabs]?.accessibilityValue = value
     }

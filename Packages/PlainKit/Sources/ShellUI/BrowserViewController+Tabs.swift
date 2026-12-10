@@ -55,14 +55,14 @@ extension BrowserViewController {
         let rules = currentRules()
         var opening: [UIMenuElement] = []
         if rules.menuNewTab {
-            let newTab = UIAction(title: "New Tab", image: UIImage(systemName: "plus")) { [weak self] _ in
+            let newTab = UIAction(title: String(localized: "New Tab"), image: UIImage(systemName: "plus")) { [weak self] _ in
                 self?.openNewTab(private: false)
             }
             newTab.accessibilityIdentifier = "menu.newTab"
             opening.append(newTab)
         }
         if rules.menuNewPrivateTab {
-            let newPrivate = UIAction(title: "New Private Tab", image: UIImage(systemName: "hand.raised")) { [weak self] _ in
+            let newPrivate = UIAction(title: String(localized: "New Private Tab"), image: UIImage(systemName: "hand.raised")) { [weak self] _ in
                 self?.openNewTab(private: true)
             }
             newPrivate.accessibilityIdentifier = "menu.newPrivateTab"
@@ -71,7 +71,7 @@ extension BrowserViewController {
         var moves: [UIMenuElement] = []
         if rules.menuPreviousTab.isVisible {
             let previous = UIAction(
-                title: "Previous Tab", subtitle: "Or swipe the bar right", image: UIImage(systemName: "chevron.backward.square"),
+                title: String(localized: "Previous Tab"), subtitle: String(localized: "Or swipe the bar right"), image: UIImage(systemName: "chevron.backward.square"),
                 attributes: rules.menuPreviousTab.isEnabled ? [] : .disabled
             ) { [weak self] _ in self?.tabsUI.swipe.switchTab(side: -1) }
             previous.accessibilityIdentifier = "menu.previousTab"
@@ -79,7 +79,7 @@ extension BrowserViewController {
         }
         if rules.menuNextTab.isVisible {
             let next = UIAction(
-                title: "Next Tab", subtitle: "Or swipe the bar left", image: UIImage(systemName: "chevron.forward.square"),
+                title: String(localized: "Next Tab"), subtitle: String(localized: "Or swipe the bar left"), image: UIImage(systemName: "chevron.forward.square"),
                 attributes: rules.menuNextTab.isEnabled ? [] : .disabled
             ) { [weak self] _ in self?.tabsUI.swipe.switchTab(side: 1) }
             next.accessibilityIdentifier = "menu.nextTab"
@@ -87,7 +87,7 @@ extension BrowserViewController {
         }
         if rules.menuShowAllTabs {
             let all = UIAction(
-                title: "Show All Tabs", subtitle: "Or swipe up on the bar", image: UIImage(systemName: "square.grid.2x2")
+                title: String(localized: "Show All Tabs"), subtitle: String(localized: "Or swipe up on the bar"), image: UIImage(systemName: "square.grid.2x2")
             ) { [weak self] _ in self?.presentGallery(source: "menu") }
             all.accessibilityIdentifier = "menu.allTabs"
             moves.append(all)
@@ -104,7 +104,7 @@ extension BrowserViewController {
         sections.append(otherDevicesMenuElement())
         var closes: [UIMenuElement] = []
         if rules.menuCloseTab, let tab = currentTab {
-            let close = UIAction(title: "Close Tab", image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in
+            let close = UIAction(title: String(localized: "Close Tab"), image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in
                 self?.closeTab(tab, offer: .toast)
             }
             close.accessibilityIdentifier = "menu.closeTab"
@@ -124,7 +124,7 @@ extension BrowserViewController {
     /// Tab, Reopen Closed Tab and Archived Tabs live with the tabs they act on: the switcher, the
     /// tabs menu and the start screen (docs/decisions.md, "The page sheet, simplified").
     func leavePrivateAction() -> UIAction {
-        let action = UIAction(title: "Leave Private", image: UIImage(systemName: "hand.raised.slash")) { [weak self] _ in
+        let action = UIAction(title: String(localized: "Leave Private"), image: UIImage(systemName: "hand.raised.slash")) { [weak self] _ in
             self?.leavePrivate()
         }
         action.accessibilityIdentifier = "more.leavePrivate"
@@ -135,7 +135,7 @@ extension BrowserViewController {
     /// `ControlRules.moreNewTab`): a tab of the kind on screen, as the bar's "+" opens on the Duo.
     func newTabItemForMore(_ rules: ControlRules) -> [UIAction] {
         guard rules.moreNewTab else { return [] }
-        let newTab = UIAction(title: "New Tab", image: UIImage(systemName: "plus")) { [weak self] _ in
+        let newTab = UIAction(title: String(localized: "New Tab"), image: UIImage(systemName: "plus")) { [weak self] _ in
             guard let self else { return }
             Signposts.signposter.emitEvent(Signposts.barNewTab, "sheet")
             self.openNewTab(private: self.showsPrivateMode)
@@ -145,7 +145,7 @@ extension BrowserViewController {
     }
 
     private func reopenClosedTabAction() -> UIAction {
-        let action = UIAction(title: "Reopen Closed Tab", image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in
+        let action = UIAction(title: String(localized: "Reopen Closed Tab"), image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in
             self?.reopenLastClosed(source: "menu")
         }
         action.accessibilityIdentifier = "menu.reopenClosedTab"
@@ -153,7 +153,7 @@ extension BrowserViewController {
     }
 
     private func archivedTabsAction() -> UIAction {
-        let action = UIAction(title: "Archived Tabs", image: UIImage(systemName: "archivebox")) { [weak self] _ in
+        let action = UIAction(title: String(localized: "Archived Tabs"), image: UIImage(systemName: "archivebox")) { [weak self] _ in
             self?.showArchive()
         }
         action.accessibilityIdentifier = "menu.archivedTabs"
@@ -238,7 +238,7 @@ extension BrowserViewController {
             UIDeferredMenuElement.uncached { [weak self] completion in
                 let isPrivate = self?.showsPrivateMode ?? false
                 let other = UIAction(
-                    title: isPrivate ? "New Tab" : "New Private Tab", image: UIImage(systemName: isPrivate ? "plus" : "hand.raised")
+                    title: isPrivate ? String(localized: "New Tab") : String(localized: "New Private Tab"), image: UIImage(systemName: isPrivate ? "plus" : "hand.raised")
                 ) { [weak self] _ in
                     Signposts.signposter.emitEvent(Signposts.barNewTab, "menu")
                     self?.openNewTab(private: !isPrivate)
@@ -482,7 +482,7 @@ extension BrowserViewController {
         case .backgroundTab:
             let new = session.tabs.newTab(opener: tab, inBackground: true)
             new.load(url)
-            tabsUI.toast.show("Opened in background", button: "Show", haptic: .tap) { [weak self, weak new] in
+            tabsUI.toast.show(String(localized: "Opened in background"), button: String(localized: "Show"), haptic: .tap) { [weak self, weak new] in
                 guard let self, let new, session.tabs.entry(new.id) != nil else { return }
                 show(new)
             }

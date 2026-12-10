@@ -40,7 +40,7 @@ extension BrowserViewController {
         more.accessibilityIdentifier = "menu.hideItems"
         let show = UIAction(
             title: String(localized: "Show Hidden Items"),
-            subtitle: count == 1 ? String(localized: "1 item") : String(localized: "\(count) items"),
+            subtitle: String(localized: "\(count) items"),
             image: UIImage(systemName: "eye")
         ) { [weak self, weak tab] _ in
             guard let self, let tab else { return }
@@ -53,7 +53,7 @@ extension BrowserViewController {
         show.accessibilityIdentifier = "menu.showHiddenItems"
         let menu = UIMenu(
             title: String(localized: "Hidden Items"),
-            subtitle: count == 1 ? String(localized: "1 item") : String(localized: "\(count) items"),
+            subtitle: String(localized: "\(count) items"),
             image: UIImage(systemName: "eye.slash"), children: [more, show]
         )
         menu.accessibilityIdentifier = "menu.hiddenItems"
@@ -298,7 +298,6 @@ final class HideItemsBar: UIView {
         note = nil
         let text = switch count {
         case 0: String(localized: "Tap Items to Hide")
-        case 1: String(localized: "1 Item Hidden")
         default: String(localized: "\(count) Items Hidden")
         }
         guard label.text != text else { return }

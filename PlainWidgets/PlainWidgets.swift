@@ -26,8 +26,8 @@ struct SearchControl: ControlWidget {
                 Label("Search in Plain", systemImage: "magnifyingglass")
             }
         }
-        .displayName("Search in Plain")
-        .description("Opens Plain with the search field ready.")
+        .displayName(LocalizedStringResource("Search in Plain"))
+        .description(LocalizedStringResource("Opens Plain with the search field ready."))
     }
 }
 
@@ -41,7 +41,7 @@ struct PrivateTabControl: ControlWidget {
                 Label("New Private Tab", systemImage: "hand.raised")
             }
         }
-        .displayName("New Private Tab")
-        .description("Opens a private tab in Plain.")
+        .displayName(LocalizedStringResource("New Private Tab"))
+        .description(LocalizedStringResource("Opens a private tab in Plain."))
     }
 }

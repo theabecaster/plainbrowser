@@ -208,23 +208,33 @@ extension BrowserViewController {
     /// The bar's gestures as actions on the pill (swipe for Previous and Next Tab, up for the
     /// overview, past the last tab for New Tab), with the same rules as the gestures.
     private func updatePillAccessibilityActions() {
+        enum Action: Sendable { case previousTab, nextTab, newTab, showAllTabs }
         let rules = self.rules
-        var names: [String] = []
+        var actions: [Action] = []
         if rules.acceptsBarGestures, rules.barSwipeSwitchesTabs {
-            if rules.state.hasPrevious { names.append("Previous Tab") }
-            if rules.state.hasNext { names.append("Next Tab") }
-            if rules.offersNewTabCard { names.append("New Tab") }
+            if rules.state.hasPrevious { actions.append(.previousTab) }
+            if rules.state.hasNext { actions.append(.nextTab) }
+            if rules.offersNewTabCard { actions.append(.newTab) }
         }
-        if rules.menuShowAllTabs { names.append("Show All Tabs") }
+        if rules.menuShowAllTabs { actions.append(.showAllTabs) }
+        func name(_ action: Action) -> String {
+            switch action {
+            case .previousTab: String(localized: "Previous Tab")
+            case .nextTab: String(localized: "Next Tab")
+            case .newTab: String(localized: "New Tab")
+            case .showAllTabs: String(localized: "Show All Tabs")
+            }
+        }
+        let names = actions.map(name)
         guard names != (pill.accessibilityCustomActions ?? []).map(\.name) else { return }
-        pill.accessibilityCustomActions = names.map { name in
-            UIAccessibilityCustomAction(name: name) { [weak self] _ in
+        pill.accessibilityCustomActions = actions.map { action in
+            UIAccessibilityCustomAction(name: name(action)) { [weak self] _ in
                 guard let self else { return false }
-                switch name {
-                case "Previous Tab": tabsUI.swipe.switchTab(side: -1)
-                case "Next Tab": tabsUI.swipe.switchTab(side: 1)
-                case "New Tab": openNewTabFromSwipe()
-                default: presentGallery(source: "accessibility")
+                switch action {
+                case .previousTab: tabsUI.swipe.switchTab(side: -1)
+                case .nextTab: tabsUI.swipe.switchTab(side: 1)
+                case .newTab: openNewTabFromSwipe()
+                case .showAllTabs: presentGallery(source: "accessibility")
                 }
                 return true
             }

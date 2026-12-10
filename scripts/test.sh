@@ -4,7 +4,7 @@
 #
 #   scripts/test.sh [--swift all|none|<Target,...>] [--package-ios all|none|<Target,...>]
 #                   [--plan <name>] [--only <id>]... [--skip <id>]... [--devices duo,17,ipad]
-#                   [--no-ui] [--no-retry] [--slow]
+#                   [--no-ui] [--no-retry] [--slow] [--iterations <n>]
 #
 #   --swift         `swift test` for PlainKit on macOS: every test target (default), none, or these
 #                   targets only (--filter '^(A|B)\.').
@@ -19,6 +19,8 @@
 #   --no-ui         package tests only.
 #   --no-retry      no second try for failed tests.
 #   --slow          PLAIN_SLOW_TESTS=1: the long sweeps that run nightly (docs/testing.md).
+#   --iterations    run each UI test n times in one run (`-test-iterations n`), with no second
+#                   try: to count how often a flaky test fails before and after a fix.
 #
 # With no options it does what it always did: all of `swift test`, then the Smoke plan on the
 # iPhone Duo and iPhone 17 simulators.
@@ -34,7 +36,7 @@ source "${0:A:h}/lib/common.zsh"
 source "${0:A:h}/lib/sim.zsh"
 
 swift=all pkg_ios=none plan=Smoke ui=1 retry=1 slow=0
-only=() skip=() devices=(duo 17)
+only=() skip=() devices=(duo 17) iterations=()
 while (( $# )); do
   case $1 in
     --swift) swift=$2; shift ;;
@@ -46,7 +48,9 @@ while (( $# )); do
     --no-ui) ui=0 ;;
     --no-retry) retry=0 ;;
     --slow) slow=1 ;;
-    -h|--help) sed -n '2,30p' $0; exit 0 ;;
+    --iterations) [[ $2 == <1-> ]] || { print -u2 "test.sh: --iterations takes a count"; exit 2; }
+                  iterations=(-test-iterations $2); retry=0; shift ;;
+    -h|--help) sed -n '2,32p' $0; exit 0 ;;
     *) print -u2 "test.sh: unknown argument $1 (see --help)"; exit 2 ;;
   esac
   shift
@@ -260,7 +264,7 @@ if (( ui )); then
     run_tests "UI $plan on $PREFIX-$d${only:+ (${#only} ids)}" \
       build/test/$plan-$d.xcresult build/test/$plan-$d.log \
       xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan $plan -destination "id=$udid" \
-      -derivedDataPath build/sim $timeouts test-without-building $only $skip
+      -derivedDataPath build/sim $timeouts $iterations test-without-building $only $skip
     # One booted simulator at a time: the machine is shared.
     xcrun simctl shutdown "$udid" 2>/dev/null || true
   done

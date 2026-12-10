@@ -100,20 +100,15 @@ extension BrowserViewController {
                 // Each of Messages' views, as drawn: never a jump, never in or out of sight in place.
                 let surfaceMotion = DebugDrawnMotion(name: "surface")
                 let paneMotion = DebugDrawnMotion(name: "pane")
-                let watch = DebugFrameWatch { [weak self] frameTime in
+                let watch = DebugFrameWatch(view: view) { [weak self] time in
                     guard let self else { return }
-                    // When it is read: what is drawn belongs to now, not to the frame's timestamp.
-                    // A spring run on the main thread (UIKit's SwiftUI springs, SpringDriver) is
-                    // where a stalled main thread last put it, and Core Animation computes the
-                    // presentation for the moment it is asked.
-                    let time = CACurrentMediaTime()
                     if debugMessagesButtonSelected != isMessagesOpen { mid = "differed" }
                     frame += 1
                     let root = view.layer.presentation()
                     let surface = debugDrawn(messagesUI.surface?.view, in: root)
-                    surfaceMotion.add(time, surface, travel: root?.bounds.height ?? 0, frame: frame, frameTime: frameTime)
+                    surfaceMotion.add(time, surface, travel: root?.bounds.height ?? 0, frame: frame)
                     let pane = sidePaneUI.controller?.section == .messages ? debugDrawn(sidePaneUI.controller?.view, in: root) : nil
-                    paneMotion.add(time, pane, travel: debugPaneTravel, frame: frame, frameTime: frameTime)
+                    paneMotion.add(time, pane, travel: debugPaneTravel, frame: frame)
                 }
                 // History before the first tap: what was drawn as the run began.
                 for _ in 0..<50 where watch.frames < 3 {
@@ -356,37 +351,61 @@ extension BrowserViewController {
     }
 }
 
-/// Calls `each` once per frame until stopped.
+/// When a frame's drawing was made: inside its UI update, from the update's start (or its model
+/// time, if earlier: SpringDriver steps on it) to the read just after its commit (Core Animation
+/// computes a presentation for the moment it is read; UIKit runs its springs during the update).
+private struct DebugFrameTime {
+    var began: CFTimeInterval
+    var model: CFTimeInterval
+    var read: CFTimeInterval
+    var earliest: CFTimeInterval { min(began, model) }
+
+    /// How far apart two frames were made, whichever mover made them and when in its update: at
+    /// least from the earlier's read to this one's start, at most from the earlier's start to
+    /// this one's read.
+    func since(_ earlier: DebugFrameTime) -> (short: CGFloat, long: CGFloat) {
+        let long = max(CGFloat(read - earlier.earliest), 0.001)
+        return (min(max(CGFloat(earliest - earlier.read), 0.001), long), long)
+    }
+}
+
+/// Calls `each` once per UI update, right after the update's Core Animation commit: the layer
+/// tree as it goes on screen with that update, every mover of the update done with it.
 @MainActor
 private final class DebugFrameWatch: NSObject {
-    private var link: CADisplayLink?
-    private let each: (CFTimeInterval) -> Void
+    private var link: UIUpdateLink?
+    private var began: CFTimeInterval = 0
     private var last: CFTimeInterval = 0
     private(set) var frames = 0
     private(set) var late = 0
     private(set) var worst: CFTimeInterval = 0
 
-    init(each: @escaping (CFTimeInterval) -> Void) {
-        self.each = each
+    init(view: UIView, each: @escaping (DebugFrameTime) -> Void) {
         super.init()
-        let link = CADisplayLink(target: self, selector: #selector(tick))
-        link.add(to: .main, forMode: .common)
+        let link = UIUpdateLink(view: view)
+        link.addAction(to: .beforeEventDispatch) { [weak self] _, _ in
+            self?.began = CACurrentMediaTime()
+        }
+        link.addAction(to: .afterCATransactionCommit) { [weak self] _, info in
+            guard let self else { return }
+            let model = info.modelTime
+            if last > 0 {
+                let waited = model - last
+                frames += 1
+                if waited > 0.025 { late += 1 }
+                worst = max(worst, waited)
+            }
+            last = model
+            each(DebugFrameTime(began: began > 0 ? began : model, model: model, read: CACurrentMediaTime()))
+        }
+        link.preferredFrameRateRange = SpringDriver.frameRateRange
+        link.requiresContinuousUpdates = true
+        link.isEnabled = true
         self.link = link
     }
 
-    @objc private func tick(_ link: CADisplayLink) {
-        if last > 0 {
-            let waited = link.timestamp - last
-            frames += 1
-            if waited > link.duration * 1.5 { late += 1 }
-            worst = max(worst, waited)
-        }
-        last = link.timestamp
-        each(link.timestamp)
-    }
-
     func stop() {
-        link?.invalidate()
+        link?.isEnabled = false
         link = nil
     }
 }
@@ -401,28 +420,31 @@ private final class DebugFrameWatch: NSObject {
 ///
 /// The springs that move Messages (`Motion`: 0.32 s at the fastest, ω = 2π / 0.32, no bounce or
 /// 0.1 when flicked) bound each pair of frames, for a travel L (the window's height for the
-/// surface; the pane's slide or the divider's span for the pane) and the time dt two frames span.
-/// That time is not known exactly: what is drawn belongs to the moment its mover made it (a
-/// SpringDriver's frame time, UIKit running a spring on the main thread, Core Animation at the
-/// read), not to the read or to the display link's timestamp, and a stalled main thread moves
-/// all three apart. dt is the longer of the two reads' interval and the timestamps' interval,
-/// plus one 60 Hz frame for the mover's own step: never shorter than the motion it can hold.
-/// A spring's acceleration is ω²·x + 2ζω·v for its distance x to the target (at most L) and speed v:
-/// - Speed: no edge faster than ω·L (from rest a spring peaks near 0.37·ω·L).
-/// - Acceleration: an edge's average speed over a frame differs from the frame before's by at most
-///   (ω²·L + 2ω·v') · 1.1 · (dt₁ + dt₂) / 2, plus 2 pt of rounding over each, where v' is the
-///   earlier speed plus what ω²·L adds over both (late frames widen the bound with their time).
-///   A frame that departs from that by δ points is caught when δ is above about
-///   1.1·ω²·L·dt² + 2 pt: with the frame added to dt, ≈ 145 pt for a 300 pt pane and ≈ 320 pt
-///   for a 670 pt surface at 60 Hz (≈ 80 and 180 at 120 Hz). A pop the size of the view's
-///   travel is caught; motion inside the bound every frame is what a spring can do, and is not
-///   told apart from one. The frame strips are the eye's check below that.
-/// - Unhidden or added: it shows no deeper than a spring from rest reaches in dt
-///   (½·ω²·L·dt² · 1.1 + 2 pt), unless still near transparent (a fade starts at 0); and its
-///   next frame's speed is at most what a spring from rest reaches in that time.
+/// surface; the pane's slide or the divider's span for the pane). Each frame is read once per UI
+/// update, after its commit, and was made inside that update (`DebugFrameTime`): two frames lie
+/// between `short` (the earlier's read to the later's start) and `long` (the earlier's start to
+/// the later's read) apart, a spread of twice an update's own work (a few milliseconds when
+/// updates run on time, more when one stalls, and no bound at all when they run back to back).
+/// Each check takes the timing in that spread that is kindest to the motion, so a spring is never
+/// flagged for when in its update it was moved or read.
+/// A spring's speed grows by at most ω²·L a second (its damping only slows it), and its
+/// acceleration is at most ω²·L + 2ω·v:
+/// - Speed: no edge faster than ω·L over `long` (from rest a spring peaks near 0.37·ω·L).
+/// - Acceleration: the range of an edge's average speed over a frame (its move over `long` to
+///   its move over `short`) lies within (ω²·L + 2ω·v') · 1.1 · (long₁ + long₂) / 2 of the frame
+///   before's range, plus 2 pt of rounding over each, where v' is the top of the earlier range
+///   plus what ω²·L adds over both. On time, at 60 Hz, a frame that departs from a spring by δ
+///   points is caught when δ is above about 0.3·L from rest (≈ 90 pt for a 300 pt pane, 200 pt for
+///   a 670 pt surface), less at 120 Hz (≈ 0.05·L), with updates whose own work is short against
+///   the frame; a pop the size of the view's travel is caught.
+///   Motion inside the bound every frame is what a spring can do, and is not told apart from one:
+///   the frame strips are the eye's check below that.
+/// - Unhidden or added: it shows no deeper than a spring from rest reaches over `long`
+///   (½·ω²·L·long² · 1.1 + 2 pt), unless still near transparent (a fade starts at 0); and its
+///   next frame's speed starts from at most what a spring from rest reaches in that time.
 /// - Hidden or removed: only where none of it shows, or as transparent as a fade at 12 a second
 ///   could have left it.
-/// - Opacity: no faster than 12 a second (the fades run 0.2 s).
+/// - Opacity: no faster than 12 a second over `long` (the fades run 0.2 s).
 /// A change of the window's bounds (rotation, a resize) starts the history again.
 @MainActor
 private final class DebugDrawnMotion {
@@ -452,15 +474,14 @@ private final class DebugDrawnMotion {
     private(set) var pops = 0
     /// The first pop: what, at which frame, and the numbers.
     private(set) var first = "-"
-    private var last: (time: CFTimeInterval, frameTime: CFTimeInterval, sample: Sample?)?
-    /// One 60 Hz frame: the most a mover's own step can lie apart from the read.
-    private static let moverStep: CGFloat = 1 / 60
-    /// The last frames, for the first pop's trace: frame time, when it was read, edges, opacity.
+    private var last: (time: DebugFrameTime, sample: Sample?)?
+    /// The last frames, for the first pop's trace: its model time (ms) and its update's length to
+    /// the read, edges, opacity, the animations on its chain.
     private var recent: [String] = []
-    /// The edges' speeds between the last two frames; or, the frame after it came into sight, the
-    /// most a spring from rest could have reached.
-    private var speed: (edges: [CGFloat], dt: CGFloat)?
-    private var speedFromRest: (bound: CGFloat, dt: CGFloat)?
+    /// The edges' moves between the last two frames and the interval's `long` and `short`; or,
+    /// the frame after it came into sight, the most a spring from rest could have reached.
+    private var speed: (moved: [CGFloat], long: CGFloat, short: CGFloat)?
+    private var speedFromRest: (bound: CGFloat, long: CGFloat)?
     private static let omega = 2 * CGFloat.pi / 0.32
     private static let slack: CGFloat = 1.1
 
@@ -468,13 +489,10 @@ private final class DebugDrawnMotion {
         self.name = name
     }
 
-    /// - Parameters:
-    ///   - time: when the sample was read.
-    ///   - frameTime: the display link's timestamp, for the trace only (how late the read was).
-    func add(_ time: CFTimeInterval, _ sample: Sample?, travel: CGFloat, frame: Int, frameTime: CFTimeInterval) {
+    func add(_ time: DebugFrameTime, _ sample: Sample?, travel: CGFloat, frame: Int) {
         let previous = last
-        last = (time, frameTime, sample)
-        let stamp = "f\(frame)@\(Int((time * 1000).truncatingRemainder(dividingBy: 100_000)))+\(Int(((time - frameTime) * 1000).rounded()))"
+        last = (time, sample)
+        let stamp = "f\(frame)@\(Int((time.model * 1000).truncatingRemainder(dividingBy: 100_000)))+\(Int(((time.read - time.earliest) * 1000).rounded()))"
         recent.append(
             sample.map { now in
                 let e = now.edges.map { String(Int($0.rounded())) }.joined(separator: ",")
@@ -483,8 +501,8 @@ private final class DebugDrawnMotion {
         )
         if recent.count > 5 { recent.removeFirst() }
         guard let previous else { return }
-        // Never shorter than a frame: two reads close together are checked like any others.
-        let dt = CGFloat(max(time - previous.time, frameTime - previous.frameTime, 0)) + Self.moverStep
+        // How far apart the two frames were made: at most `long`, at least `short`.
+        let (short, long) = time.since(previous.time)
         let omega = Self.omega, slack = Self.slack, pull = omega * omega * travel
         switch (previous.sample, sample) {
         case (nil, nil):
@@ -492,15 +510,15 @@ private final class DebugDrawnMotion {
             speedFromRest = nil
         case (nil, let now?):
             speed = nil
-            speedFromRest = (pull * slack * dt, dt)
-            let reach = 0.5 * pull * dt * dt * slack + 2
-            if now.depth > reach, now.opacity > 0.05 + 12 * dt {
+            speedFromRest = (pull * slack * long, long)
+            let reach = 0.5 * pull * long * long * slack + 2
+            if now.depth > reach, now.opacity > 0.05 + 12 * long {
                 pop("in,f\(frame),d\(Int(now.depth)),max\(Int(reach)),o\(Self.text(now.opacity))")
             }
         case (let before?, nil):
             speed = nil
             speedFromRest = nil
-            if before.depth > 0, before.opacity > 0.05 + 12 * dt {
+            if before.depth > 0, before.opacity > 0.05 + 12 * long {
                 pop("out,f\(frame),d\(Int(before.depth)),o\(Self.text(before.opacity))")
             }
         case (let before?, let now?):
@@ -509,39 +527,47 @@ private final class DebugDrawnMotion {
                 speedFromRest = nil
                 return
             }
-            if abs(now.opacity - before.opacity) / dt > 12 {
+            if abs(now.opacity - before.opacity) / long > 12 {
                 pop("opacity,f\(frame),\(Self.text(before.opacity))>\(Self.text(now.opacity))")
             }
-            let edges = zip(now.edges, before.edges).map { ($0 - $1) / dt }
-            for index in edges.indices {
-                let moving = edges[index]
-                if abs(moving) > omega * travel + 2 / dt {
-                    pop("fast,f\(frame),e\(index),\(Int(moving)),max\(Int(omega * travel + 2 / dt))")
+            let moved = zip(now.edges, before.edges).map { $0 - $1 }
+            for index in moved.indices {
+                let move = moved[index]
+                let cap = omega * travel + 2 / long
+                if abs(move) / long > cap {
+                    pop("fast,f\(frame),e\(index),\(Int(move / long)),max\(Int(cap))")
                     break
                 }
-                // Two average speeds, over the interval before and this one: their difference is
-                // the acceleration over half of each, and each carries its own rounding.
-                let was: CGFloat, start: CGFloat, earlier: CGFloat
+                // This frame's average speed: between its move over `long` and over `short`.
+                let nowRange = Self.range(move / long, move / short)
+                let wasRange: (low: CGFloat, high: CGFloat), earlier: CGFloat
                 if let speed {
-                    (was, start, earlier) = (speed.edges[index], abs(speed.edges[index]), speed.dt)
+                    wasRange = Self.range(speed.moved[index] / speed.long, speed.moved[index] / speed.short)
+                    earlier = speed.long
                 } else if let speedFromRest {
-                    (was, start, earlier) = (0, speedFromRest.bound, speedFromRest.dt)
+                    wasRange = (-speedFromRest.bound, speedFromRest.bound)
+                    earlier = speedFromRest.long
                 } else {
                     continue
                 }
-                let span = (earlier + dt) / 2
+                // The least change of speed any timing in the spread allows.
+                let change = max(0, nowRange.low - wasRange.high, wasRange.low - nowRange.high)
+                let start = max(abs(wasRange.low), abs(wasRange.high))
+                let span = (earlier + long) / 2
                 // The speed over both intervals is at most the start's plus what the pull adds.
-                let within = start + pull * slack * (earlier + dt)
-                let allowed = (pull + 2 * omega * within) * slack * span + 2 / dt + 2 / earlier + (speed == nil ? start : 0)
-                if abs(moving - was) > allowed {
-                    pop("jump,f\(frame),e\(index),\(Int(was))>\(Int(moving)),max\(Int(allowed))")
+                let within = start + pull * slack * (earlier + long)
+                let allowed = (pull + 2 * omega * within) * slack * span + 2 / long + 2 / earlier
+                if change > allowed {
+                    pop("jump,f\(frame),e\(index),\(Int(change)),max\(Int(allowed))")
                     break
                 }
             }
-            speed = (edges, dt)
+            speed = (moved, long, short)
             speedFromRest = nil
         }
     }
+
+    private static func range(_ a: CGFloat, _ b: CGFloat) -> (low: CGFloat, high: CGFloat) { (min(a, b), max(a, b)) }
 
     private func pop(_ what: String) {
         pops += 1

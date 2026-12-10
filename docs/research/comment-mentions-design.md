@@ -618,7 +618,8 @@ first. No haptic for a pick; `success` on the post as today.
 post's answer to every card in the outbox; message: count), `comments.mention.open` (the tap to the
 comment on screen; message `notification` or `card`, and `found`, `gone`, `off` or `chat`),
 `comments.mention.remove` (the menu tap to the server's answer), `comments.mention.unsend` (the
-Delete's answer to every unsend queued; message: count).
+Delete's answer to every unsend queued; message: count), `comments.mention.leaveOutPage` (event:
+the page capsule's `xmark` took the page out of the draft).
 
 **Accessibility:** the strip as in a chat. A mention in a comment is its own element: its label is
 the name, its trait a button, its hint the chat's mention hint; the comment's label reads the name

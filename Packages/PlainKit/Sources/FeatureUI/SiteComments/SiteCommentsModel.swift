@@ -1358,6 +1358,8 @@ public struct SiteCommentPerson: Identifiable {
 
     /// The capsule's `xmark`: no page for this draft.
     public func removePage() {
+        guard !pageRemoved else { return }
+        Signposts.signposter.emitEvent(Signposts.commentsMentionLeaveOutPage)
         withAnimation(SiteCommentsMotion.quick) { pageRemoved = true }
     }
 

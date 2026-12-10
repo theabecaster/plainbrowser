@@ -14760,4 +14760,14 @@ edge-case table with its three review rounds: docs/research/chat-timer-plan.md.
   stamp, which ActivityKit does not treat as older. So Plain needs no counter, no budget of
   redraws and no clock, and a server write it has not seen always wins. Why: the round 10 findings
   all came from Plain squeezing its own stamps into the gaps between the server's.
+- **Device proof of card ordering (C14), owner, 2026-12-10:** "Add Broadcast capability". The
+  owner turns on Broadcast for Plain Dev's App ID himself; the TestFlight and App Store ids are not
+  changed by this lane. "Yes, dev service only": sandbox pushes to the test phone may use the dev
+  service's APNs key, never production, the key never printed, copied or committed, no variable
+  changed on the service. Why: tier B's card writes rest on ActivityKit's timestamp ordering, which
+  only a push update to a live card can prove.
+- **Second reviewer while Neon is out of quota, owner, 2026-12-10:** "Second independent Codex".
+  The gate's second reviewer is a separate Codex round with a different lens, not shown the first.
+  Building starts when both Codex rounds are clean and C14 has passed; a Neon round runs when its
+  quota is back, before the countdown ships.
 - Dependencies: none new (ActivityKit and AppIntents are Apple's).

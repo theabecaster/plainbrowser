@@ -1103,6 +1103,11 @@ host), `CN` = `MessagesTests/CountdownNotificationTests` (the NSE's plan and its
 `server/internal/countdowns` Go tests, `DEV` = the device checklist (§15; the lead runs it). A row
 marked **(C)** belongs to tier B (step C).
 
+**The gate** (owner, 2026-12-10, "Second independent Codex"): while Neon is out of quota, the
+second reviewer is a separate Codex round with a different lens, not shown the first round's
+findings. Building starts when both Codex rounds have no blocking finding and device check C14 has
+passed (§9.1); a Neon round runs when its quota is back, before the countdown ships.
+
 ### 14.0 General rules
 
 - **G1 One truth, one direction, one writer per field** (§13.0). The encrypted messages decide

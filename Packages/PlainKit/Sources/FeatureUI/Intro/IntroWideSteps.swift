@@ -257,7 +257,7 @@ extension StepView {
         Group {
             switch step {
             case .promise:
-                DisplayText(lead: "The web, ", emphasis: "plainly", trail: ".")
+                DisplayText("The web, *plainly*.")
                     .accessibilityFocused($headingFocused)
                     .entrance(1)
                 Text("Nothing in the way of the page.")
@@ -267,11 +267,11 @@ extension StepView {
                     .padding(.top, 14)
                     .entrance(2)
             case .inside:
-                DisplayText(lead: "Built to stay\n", emphasis: "out of your way", trail: "")
+                DisplayText("Built to stay\n*out of your way*")
                     .accessibilityFocused($headingFocused)
                     .entrance(1)
             case .icon:
-                DisplayText(lead: "Pick your ", emphasis: "icon", trail: "")
+                DisplayText("Pick your *icon*")
                     .accessibilityFocused($headingFocused)
                     .entrance(1)
                 Text("For your Home Screen. Change it any time in Settings.")
@@ -281,18 +281,18 @@ extension StepView {
                     .padding(.top, 10)
                     .entrance(2)
             case .blocking:
-                DisplayText(lead: "The page, minus the ", emphasis: "junk", trail: "")
+                DisplayText("The page, minus the *junk*")
                     .accessibilityFocused($headingFocused)
                     .entrance(1)
             case .browseForMe:
-                DisplayText(lead: "Let Plain ", emphasis: "browse", trail: " for you")
+                DisplayText("Let Plain *browse* for you")
                     .accessibilityFocused($headingFocused)
                     .entrance(1)
             case .messages:
                 MessagesHeading(model: model)
                     .accessibilityFocused($headingFocused)
             case .defaultBrowser:
-                DisplayText(lead: "Make Plain your ", emphasis: "default", trail: "")
+                DisplayText("Make Plain your *default*")
                     .accessibilityFocused($headingFocused)
                     .entrance(2)
             }
@@ -383,10 +383,14 @@ private struct IntroFeatureRows: View {
 
     private var rows: [(symbol: String, title: String, detail: String)] {
         [
-            ("shield.lefthalf.filled", "Blocking Everywhere", "Ads, trackers and cookie banners stay off every site."),
-            ("archivebox.fill", "Tabs Tidy Themselves", "Tabs you leave for a day move to a searchable archive."),
-            ("eye.slash.fill", "Private Tabs", "No history, and their site data goes when you close them."),
-        ] + (canUnfold ? [("rectangle.split.2x1.fill", "Made for iPhone Duo", "Unfold for two pages side by side.")] : [])
+            ("shield.lefthalf.filled", String(localized: "Blocking Everywhere"),
+             String(localized: "Ads, trackers and cookie banners stay off every site.")),
+            ("archivebox.fill", String(localized: "Tabs Tidy Themselves"),
+             String(localized: "Tabs you leave for a day move to a searchable archive.")),
+            ("eye.slash.fill", String(localized: "Private Tabs"),
+             String(localized: "No history, and their site data goes when you close them.")),
+        ] + (canUnfold ? [("rectangle.split.2x1.fill", String(localized: "Made for iPhone Duo"),
+                           String(localized: "Unfold for two pages side by side."))] : [])
     }
 
     var body: some View {

@@ -183,18 +183,18 @@ struct AutoFillAddressEditor: View {
         List {
             Group {
                 Section {
-                    field("First Name", \.givenName, .givenName, content: .givenName)
-                    field("Last Name", \.familyName, .familyName, content: .familyName)
-                    field("Company", \.organization, .organization, content: .organizationName)
+                    field(String(localized: "First Name"), \.givenName, .givenName, content: .givenName)
+                    field(String(localized: "Last Name"), \.familyName, .familyName, content: .familyName)
+                    field(String(localized: "Company"), \.organization, .organization, content: .organizationName)
                 }
                 Section {
-                    field("Street", \.line1, .line1, content: .streetAddressLine1)
-                    field("Apartment, Suite", \.line2, .line2, content: .streetAddressLine2)
-                    field("City", \.city, .city, content: .addressCity)
-                    field("State", \.state, .state, content: .addressState)
-                    field("ZIP", \.postalCode, .postalCode, content: .postalCode, capitals: .characters)
-                    NamedField("Country", isEmpty: country.isEmpty) {
-                        TextField("Country", text: $country, prompt: fieldPrompt("Country"))
+                    field(String(localized: "Street"), \.line1, .line1, content: .streetAddressLine1)
+                    field(String(localized: "Apartment, Suite"), \.line2, .line2, content: .streetAddressLine2)
+                    field(String(localized: "City"), \.city, .city, content: .addressCity)
+                    field(String(localized: "State", comment: "An address field: the state or province"), \.state, .state, content: .addressState)
+                    field(String(localized: "ZIP", comment: "An address field: the postal code"), \.postalCode, .postalCode, content: .postalCode, capitals: .characters)
+                    NamedField(String(localized: "Country"), isEmpty: country.isEmpty) {
+                        TextField("Country", text: $country, prompt: fieldPrompt(String(localized: "Country")))
                             .textContentType(.countryName)
                             .focused($focus, equals: .country)
                             .submitLabel(.next)
@@ -203,8 +203,8 @@ struct AutoFillAddressEditor: View {
                     }
                 }
                 Section {
-                    field("Phone", \.phone, .phone, content: .telephoneNumber, keyboard: .phonePad)
-                    field("Email", \.email, .email, content: .emailAddress, keyboard: .emailAddress, capitals: .never)
+                    field(String(localized: "Phone"), \.phone, .phone, content: .telephoneNumber, keyboard: .phonePad)
+                    field(String(localized: "Email"), \.email, .email, content: .emailAddress, keyboard: .emailAddress, capitals: .never)
                 } footer: {
                     // A save that failed says so here; what was typed stays.
                     if let problem { SettingsFooter(problem) }
@@ -226,7 +226,7 @@ struct AutoFillAddressEditor: View {
         }
         .paperSheet()
         .scrollDismissesKeyboard(.interactively)
-        .sheetTitle(isNew ? "Add Address" : "Address", leading: { EditorBack() }, trailing: {
+        .sheetTitle(isNew ? String(localized: "Add Address") : String(localized: "Address"), leading: { EditorBack() }, trailing: {
             Button("Save") { save() }
                 .buttonStyle(SheetHeaderButtonStyle(font: .headline, alignment: .trailing))
                 .disabled(edited.isEmpty)
@@ -325,10 +325,10 @@ struct AutoFillCardEditor: View {
                     }
                 }
                 Section {
-                    NamedField("Card Number", isEmpty: number.isEmpty) {
+                    NamedField(String(localized: "Card Number"), isEmpty: number.isEmpty) {
                         // Vertical: at the accessibility sizes the number wraps instead of scrolling
                         // its last digits out of view. The number pad has no Return to add a line.
-                        TextField("Card Number", text: $number, prompt: fieldPrompt("Card Number"), axis: .vertical)
+                        TextField("Card Number", text: $number, prompt: fieldPrompt(String(localized: "Card Number")), axis: .vertical)
                             .textContentType(.creditCardNumber)
                             .keyboardType(.numberPad)
                             .focused($focus, equals: .number)
@@ -338,8 +338,8 @@ struct AutoFillCardEditor: View {
                             }
                             .accessibilityIdentifier("autoFill.field.number")
                     }
-                    NamedField("Expires", isEmpty: expiry.isEmpty) {
-                        TextField("Expires MM/YY", text: $expiry, prompt: fieldPrompt("Expires MM/YY"))
+                    NamedField(String(localized: "Expires", comment: "A card field: its expiry date"), isEmpty: expiry.isEmpty) {
+                        TextField("Expires MM/YY", text: $expiry, prompt: fieldPrompt(String(localized: "Expires MM/YY")))
                             .textContentType(.creditCardExpiration)
                             .keyboardType(.numberPad)
                             .focused($focus, equals: .expiry)
@@ -349,8 +349,8 @@ struct AutoFillCardEditor: View {
                             }
                             .accessibilityIdentifier("autoFill.field.expiry")
                     }
-                    NamedField("Name on Card", isEmpty: name.isEmpty) {
-                        TextField("Name on Card", text: $name, prompt: fieldPrompt("Name on Card"))
+                    NamedField(String(localized: "Name on Card"), isEmpty: name.isEmpty) {
+                        TextField("Name on Card", text: $name, prompt: fieldPrompt(String(localized: "Name on Card")))
                             .textContentType(.creditCardName)
                             .textInputAutocapitalization(.words)
                             .autocorrectionDisabled()
@@ -383,7 +383,7 @@ struct AutoFillCardEditor: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in isCovered = true }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in isCovered = false }
         .scrollDismissesKeyboard(.interactively)
-        .sheetTitle(card == nil ? AutoFillRules.addCardTitle : "Card", leading: { EditorBack(isSheetRoot: isSheetRoot) }, trailing: {
+        .sheetTitle(card == nil ? AutoFillRules.addCardTitle : String(localized: "Card"), leading: { EditorBack(isSheetRoot: isSheetRoot) }, trailing: {
             Button("Save") { save() }
                 .buttonStyle(SheetHeaderButtonStyle(font: .headline, alignment: .trailing))
                 .disabled(edited == nil)
@@ -430,8 +430,8 @@ struct AutoFillCardEditor: View {
     /// is complete enough to judge (never while the user is still typing the number).
     private var problem: String? {
         let digits = number.filter(\.isNumber)
-        if digits.count >= 15, focus != .number, !CardNumber.isValid(digits) { return "Check the card number." }
-        if expiry.count >= 5, CardNumber.expiry(from: expiry) == nil { return "Check the expiry date." }
+        if digits.count >= 15, focus != .number, !CardNumber.isValid(digits) { return String(localized: "Check the card number.") }
+        if expiry.count >= 5, CardNumber.expiry(from: expiry) == nil { return String(localized: "Check the expiry date.") }
         return model.errorMessage
     }
 

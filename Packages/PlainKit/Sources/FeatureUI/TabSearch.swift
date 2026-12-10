@@ -264,7 +264,7 @@ public struct TabSearchView: View {
             // The field stays put above the results, outside the list: rows coming and going
             // under it never rebuild it, so the keyboard never drops mid-typing.
             .safeAreaInset(edge: .top, spacing: 0) {
-                SheetSearchRow(prompt: "Title or Address", text: $model.query, focus: $fieldFocused, identifier: "tabSearchField")
+                SheetSearchRow(prompt: String(localized: "Title or Address"), text: $model.query, focus: $fieldFocused, identifier: "tabSearchField")
                     .padding(.horizontal, Spacing.l)
                     .padding(.vertical, Spacing.s)
             }
@@ -272,8 +272,8 @@ public struct TabSearchView: View {
                 if model.isIdle {
                     PaperEmptyState(
                         message: model.isPrivate
-                            ? "Find a private tab by its title or address."
-                            : "Find an open or archived tab by its title or address.",
+                            ? String(localized: "Find a private tab by its title or address.")
+                            : String(localized: "Find an open or archived tab by its title or address."),
                         systemImage: "magnifyingglass"
                     )
                     .allowsHitTesting(false)
@@ -281,7 +281,7 @@ public struct TabSearchView: View {
                     ContentUnavailableView.search(text: model.query)
                 }
             }
-            .sheetTitle("Search Tabs", onDone: onDone)
+            .sheetTitle(String(localized: "Search Tabs"), onDone: onDone)
         }
         .tint(Style.accent)
         // Over the private list the sheet is Night, as the private search sheet is.

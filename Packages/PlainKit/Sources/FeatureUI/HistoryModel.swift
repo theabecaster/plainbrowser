@@ -204,9 +204,9 @@ public final class HistoryModel {
                 days[days.count - 1].rows.append(row)
             } else {
                 let title: String = if start == today {
-                    "Today"
+                    String(localized: "Today")
                 } else if start == yesterday {
-                    "Yesterday"
+                    String(localized: "Yesterday")
                 } else if calendar.isDate(start, equalTo: today, toGranularity: .year) {
                     start.formatted(sameYear)
                 } else {

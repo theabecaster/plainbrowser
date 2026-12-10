@@ -59,7 +59,7 @@ public struct SettingsView: View {
                         NavigationLink {
                             AboutView(info: model.about)
                         } label: {
-                            ValueLabel("About", value: model.about.version, glyph: "info.circle")
+                            ValueLabel(String(localized: "About"), value: model.about.version, glyph: "info.circle")
                         }
                         .accessibilityIdentifier("settings.about")
                     }
@@ -68,7 +68,7 @@ public struct SettingsView: View {
                 .paperRows()
             }
             .paperSheet()
-            .sheetTitle("Settings", onDone: onDone)
+            .sheetTitle(String(localized: "Settings"), onDone: onDone)
             .alert(model.errorMessage ?? "", isPresented: Binding(
                 get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } }
             )) {
@@ -92,7 +92,7 @@ public struct SettingsView: View {
             NavigationLink {
                 SearchEngineView(model: model)
             } label: {
-                ValueLabel("Search Engine", value: model.isLoaded ? model.settings.searchEngine.name : "", glyph: Glyph.search.rawValue)
+                ValueLabel(String(localized: "Search Engine"), value: model.isLoaded ? model.settings.searchEngine.name : "", glyph: Glyph.search.rawValue)
             }
             .disabled(!model.isLoaded)
             .accessibilityIdentifier("settings.searchEngine")
@@ -102,7 +102,7 @@ public struct SettingsView: View {
             )) {
                 ForEach(ArchiveAfter.allCases, id: \.self) { Text($0.title).tag($0) }
             } label: {
-                SettingsLabel("Archive Tabs", glyph: "archivebox")
+                SettingsLabel(String(localized: "Archive Tabs"), glyph: "archivebox")
             }
             .pickerStyle(.menu)
             .disabled(!model.isLoaded)
@@ -113,7 +113,7 @@ public struct SettingsView: View {
             )) {
                 ForEach(TabLayout.allCases, id: \.self) { Text($0.title).tag($0) }
             } label: {
-                SettingsLabel("Tab Layout", glyph: "sidebar.left")
+                SettingsLabel(String(localized: "Tab Layout"), glyph: "sidebar.left")
             }
             .pickerStyle(.menu)
             .disabled(!model.isLoaded || !model.isTabLayoutAvailable)
@@ -133,7 +133,7 @@ public struct SettingsView: View {
             )) {
                 ForEach(Appearance.allCases, id: \.self) { Text($0.title).tag($0) }
             } label: {
-                SettingsLabel("Appearance", glyph: "paintpalette")
+                SettingsLabel(String(localized: "Appearance"), glyph: "paintpalette")
             }
             .pickerStyle(.menu)
             .disabled(!model.isLoaded)
@@ -145,7 +145,7 @@ public struct SettingsView: View {
                 ForEach(PageAppearance.allCases, id: \.self) { Text($0.settingsTitle).tag($0) }
             } label: {
                 // The Page Appearance suggestion's own symbol.
-                SettingsLabel("Page Appearance", glyph: "circle.lefthalf.filled")
+                SettingsLabel(String(localized: "Page Appearance"), glyph: "circle.lefthalf.filled")
             }
             .pickerStyle(.menu)
             .disabled(!model.isLoaded)
@@ -155,7 +155,7 @@ public struct SettingsView: View {
                 NavigationLink {
                     AppIconView(current: $appIcon)
                 } label: {
-                    ValueLabel("App Icon", value: appIcon.title, glyph: "apps.iphone")
+                    ValueLabel(String(localized: "App Icon"), value: appIcon.title, glyph: "apps.iphone")
                 }
                 .accessibilityIdentifier("settingsAppIcon")
             }
@@ -181,7 +181,7 @@ public struct SettingsView: View {
                     PrivacyReportView(model: privacyReport)
                 } label: {
                     ValueLabel(
-                        "Privacy Report", value: privacyReport.summary.map { Wording.trackers($0.trackerCount) } ?? "",
+                        String(localized: "Privacy Report"), value: privacyReport.summary.map { Wording.trackers($0.trackerCount) } ?? "",
                         glyph: Glyph.contentBlocking.rawValue
                     )
                 }
@@ -191,7 +191,7 @@ public struct SettingsView: View {
             NavigationLink {
                 if let importModel { ImportView(model: importModel) }
             } label: {
-                SettingsLabel("Import from Another Browser", glyph: "square.and.arrow.down")
+                SettingsLabel(String(localized: "Import from Another Browser"), glyph: "square.and.arrow.down")
             }
             .disabled(importModel == nil)
             .accessibilityIdentifier("settings.import")
@@ -218,9 +218,7 @@ public struct SettingsView: View {
                     Task { await model.clearHistoryAndData() }
                 }
             } message: {
-                Text(CloudSyncStatus.isOn
-                    ? Wording.clearConfirmMessage + " " + CloudSyncStatus.clearsOtherDevices
-                    : Wording.clearConfirmMessage)
+                Text(CloudSyncStatus.isOn ? Wording.clearConfirmMessageSynced : Wording.clearConfirmMessage)
             }
         }
     }
@@ -263,7 +261,8 @@ struct SearchEngineView: View {
                 }
 
                 Section {
-                    TextField("https://example.com/search?q=%s", text: $model.customTemplate)
+                    // An example address, not words: shown as is.
+                    TextField("https://example.com/search?q=%s" as String, text: $model.customTemplate)
                         .keyboardType(.URL)
                         .textContentType(.URL)
                         .textInputAutocapitalization(.never)
@@ -291,7 +290,7 @@ struct SearchEngineView: View {
             .paperRows()
         }
         .paperSheet()
-        .sheetTitle("Search Engine")
+        .sheetTitle(String(localized: "Search Engine"))
     }
 }
 

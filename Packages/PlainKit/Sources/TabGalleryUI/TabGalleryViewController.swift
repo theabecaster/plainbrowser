@@ -720,7 +720,7 @@ public final class TabGalleryViewController: UIViewController {
         }
         let isEmpty = items.isEmpty
         // VoiceOver hears how many tabs there are, cards off screen included.
-        scrollView.accessibilityValue = items.count == 1 ? "1 tab" : "\(items.count) tabs"
+        scrollView.accessibilityValue = String(localized: "\(items.count) tabs")
         if !isEmpty { isLeavingEmpty = false }
         emptyView.isHidden = !isEmpty || isLeavingEmpty
         // With the private toggle, the bar stays: it is the way between regular and private tabs.
@@ -1119,7 +1119,7 @@ public final class TabGalleryViewController: UIViewController {
                 toast.show(animated: true)
             }
         })
-        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        sheet.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         sheet.popoverPresentationController?.sourceView = source
         present(sheet, animated: true)
     }
@@ -1148,12 +1148,12 @@ public final class TabGalleryViewController: UIViewController {
             elements.append(search)
         }
         if rules.reopenClosedTab {
-            elements.append(UIAction(title: "Reopen Closed Tab", image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in
+            elements.append(UIAction(title: String(localized: "Reopen Closed Tab"), image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in
                 self?.reopenClosedTab()
             })
         }
         if rules.archivedTabs {
-            let archive = UIAction(title: "Archived Tabs", image: UIImage(systemName: "archivebox")) { [weak self] _ in
+            let archive = UIAction(title: String(localized: "Archived Tabs"), image: UIImage(systemName: "archivebox")) { [weak self] _ in
                 self?.toast.hide(animated: false)
                 self?.archiveNotice.hide(animated: false)
                 self?.dataSource.showArchive()
@@ -1175,7 +1175,7 @@ public final class TabGalleryViewController: UIViewController {
         }
         guard rules.closeAllTabs else { return elements }
         let closeAll = UIAction(
-            title: rules.state.isPrivateList ? "Close All Private Tabs" : "Close All Tabs",
+            title: rules.state.isPrivateList ? String(localized: "Close All Private Tabs") : String(localized: "Close All Tabs"),
             image: UIImage(systemName: "xmark"), attributes: .destructive
         ) { [weak self] _ in
             guard let self else { return }
@@ -1489,7 +1489,7 @@ public final class TabGalleryViewController: UIViewController {
         scroll(to: target, animated: false)
         layoutCards()
         Signposts.signposter.endInterval(Signposts.galleryScroll, state)
-        let announcement = next >= order.count ? String(localized: "New Tab") : "Tab \(next + 1) of \(order.count)"
+        let announcement = next >= order.count ? String(localized: "New Tab") : String(localized: "Tab \(next + 1) of \(order.count)")
         UIAccessibility.post(notification: .pageScrolled, argument: announcement)
         return true
     }
@@ -1661,13 +1661,13 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
     private func splitMenu(for half: SplitHalf) -> UIMenu {
         let split = half.split
         let left = items[split.left], right = items[split.right]
-        let separate = UIAction(title: "Separate Tabs", image: UIImage(systemName: "rectangle.split.2x1.slash")) { [weak self] _ in
+        let separate = UIAction(title: String(localized: "Separate Tabs"), image: UIImage(systemName: "rectangle.split.2x1.slash")) { [weak self] _ in
             Signposts.signposter.emitEvent(Signposts.splitSeparate, "switcher")
             self?.dataSource.separateSplit(split.id)
             self?.reloadTabs(animated: true)
         }
         separate.accessibilityIdentifier = "splitCard.separate"
-        let swap = UIAction(title: "Swap Sides", image: UIImage(systemName: "arrow.left.arrow.right")) { [weak self] _ in
+        let swap = UIAction(title: String(localized: "Swap Sides"), image: UIImage(systemName: "arrow.left.arrow.right")) { [weak self] _ in
             Signposts.signposter.emitEvent(Signposts.splitSwap, "switcher")
             self?.dataSource.swapSplit(split.id)
             self?.reloadTabs(animated: true)
@@ -1683,7 +1683,7 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
             closes.append(action)
         }
         let closeSplit = UIAction(
-            title: "Close Split", subtitle: "Or swipe the card up", image: UIImage(systemName: "xmark.square"), attributes: .destructive
+            title: String(localized: "Close Split"), subtitle: String(localized: "Or swipe the card up"), image: UIImage(systemName: "xmark.square"), attributes: .destructive
         ) { [weak self] _ in self?.closeSplit(split.id) }
         closeSplit.accessibilityIdentifier = "splitCard.close"
         // Close Other Tabs keeps the whole entry: both halves (`TabStore.tabsKept`).
@@ -1710,18 +1710,18 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
         if let half = pairs[id] { return splitMenu(for: half) }
         var top: [UIMenuElement] = []
         if dataSource.canOpenInOtherPane {
-            top.append(UIAction(title: "Open in Other Pane", image: UIImage(systemName: "rectangle.split.2x1")) { [weak self] _ in
+            top.append(UIAction(title: String(localized: "Open in Other Pane"), image: UIImage(systemName: "rectangle.split.2x1")) { [weak self] _ in
                 Signposts.signposter.emitEvent(Signposts.galleryOtherPane)
                 self?.dataSource.openInOtherPane(id)
             })
         }
         if let url = item.url {
-            top.append(UIAction(title: "Copy Link", image: UIImage(systemName: "link")) { _ in
+            top.append(UIAction(title: String(localized: "Copy Link"), image: UIImage(systemName: "link")) { _ in
                 Signposts.signposter.emitEvent(Signposts.galleryCopyLink)
                 UIPasteboard.plain.url = LinkTracking.cleanedNoting(url, for: .sharing, at: "copy")
                 Haptic.success.play()
             })
-            top.append(UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
+            top.append(UIAction(title: String(localized: "Share"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
                 guard let self else { return }
                 Signposts.signposter.emitEvent(Signposts.galleryShare)
                 share(item, from: cards[id] ?? view)
@@ -1729,7 +1729,7 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
         }
         // Names the gesture: menus teach the shortcut (docs/ui-reference.md).
         let close = UIAction(
-            title: "Close Tab", subtitle: "Or swipe the card up", image: UIImage(systemName: "xmark"), attributes: .destructive
+            title: String(localized: "Close Tab"), subtitle: String(localized: "Or swipe the card up"), image: UIImage(systemName: "xmark"), attributes: .destructive
         ) { [weak self] _ in
             self?.closeTab(id)
         }

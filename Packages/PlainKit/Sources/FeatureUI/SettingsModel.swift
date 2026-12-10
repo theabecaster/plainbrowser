@@ -212,9 +212,9 @@ extension PageAppearance {
     /// The picker's and the menus' word for it.
     public var title: String {
         switch self {
-        case .off: "Off"
-        case .dark: "Dark"
-        case .light: "Light"
+        case .off: String(localized: "Off")
+        case .dark: String(localized: "Dark")
+        case .light: String(localized: "Light")
         }
     }
 
@@ -235,9 +235,9 @@ extension TabLayout {
     /// The row value and picker label.
     public var title: String {
         switch self {
-        case .above: "Above"
-        case .left: "Left"
-        case .right: "Right"
+        case .above: String(localized: "Above")
+        case .left: String(localized: "Left")
+        case .right: String(localized: "Right")
         }
     }
 }
@@ -246,10 +246,10 @@ extension ArchiveAfter {
     /// The row value and picker label.
     public var title: String {
         switch self {
-        case .twelveHours: "After 12 Hours"
-        case .oneDay: "After 1 Day"
-        case .oneWeek: "After 1 Week"
-        case .never: "Never"
+        case .twelveHours: String(localized: "After 12 Hours")
+        case .oneDay: String(localized: "After 1 Day")
+        case .oneWeek: String(localized: "After 1 Week")
+        case .never: String(localized: "Never")
         }
     }
 
@@ -258,10 +258,10 @@ extension ArchiveAfter {
     /// there, so it says only how long tabs already there stay.
     public var archiveFooter: String {
         switch self {
-        case .twelveHours: "Tabs you haven't opened in 12 hours move here and are deleted after 30 days."
-        case .oneDay: "Tabs you haven't opened in a day move here and are deleted after 30 days."
-        case .oneWeek: "Tabs you haven't opened in a week move here and are deleted after 30 days."
-        case .never: "Tabs here are deleted after 30 days."
+        case .twelveHours: String(localized: "Tabs you haven't opened in 12 hours move here and are deleted after 30 days.")
+        case .oneDay: String(localized: "Tabs you haven't opened in a day move here and are deleted after 30 days.")
+        case .oneWeek: String(localized: "Tabs you haven't opened in a week move here and are deleted after 30 days.")
+        case .never: String(localized: "Tabs here are deleted after 30 days.")
         }
     }
 }
@@ -270,9 +270,9 @@ extension Appearance {
     /// The row value and picker label.
     public var title: String {
         switch self {
-        case .system: "System"
-        case .light: "Light"
-        case .dark: "Dark"
+        case .system: String(localized: "System")
+        case .light: String(localized: "Light")
+        case .dark: String(localized: "Dark")
         }
     }
 
@@ -280,33 +280,37 @@ extension Appearance {
 
 /// Every sentence the FeatureUI screens show, in one place.
 enum Wording {
-    static let loadFailed = "Plain couldn't read your settings. Try again."
-    static let saveFailed = "Plain couldn't save that change. Try again."
-    static let clearFailed = "Plain couldn't clear everything. Try again."
-    static let historyReadFailed = "Plain couldn't load your history."
-    static let archiveReadFailed = "Plain couldn't load your archived tabs."
-    static let favoritesReadFailed = "Plain couldn't load your favorites."
-    static let historyEditFailed = "Plain couldn't change your history. Try again."
+    static let loadFailed = String(localized: "Plain couldn't read your settings. Try again.")
+    static let saveFailed = String(localized: "Plain couldn't save that change. Try again.")
+    static let clearFailed = String(localized: "Plain couldn't clear everything. Try again.")
+    static let historyReadFailed = String(localized: "Plain couldn't load your history.")
+    static let archiveReadFailed = String(localized: "Plain couldn't load your archived tabs.")
+    static let favoritesReadFailed = String(localized: "Plain couldn't load your favorites.")
+    static let historyEditFailed = String(localized: "Plain couldn't change your history. Try again.")
     /// The words of the empty states that show More's symbol (Style.swift); VoiceOver reads these.
-    static let favoritesEmpty = "Tap More on a page, then Favorite."
-    static let readingListEmpty = "Tap More on a page, then Read Later."
-    static let favoritesFooter = "Swipe right to rename, left to delete. Tap Edit to reorder."
-    static let favoritesFailed = "Plain couldn't change your favorites. Try again."
-    static let readingListReadFailed = "Plain couldn't load your reading list."
-    static let readingListEditFailed = "Plain couldn't change your reading list. Try again."
+    static let favoritesEmpty = String(localized: "Tap More on a page, then Favorite.")
+    static let readingListEmpty = String(localized: "Tap More on a page, then Read Later.")
+    static let favoritesFooter = String(localized: "Swipe right to rename, left to delete. Tap Edit to reorder.")
+    static let favoritesFailed = String(localized: "Plain couldn't change your favorites. Try again.")
+    static let readingListReadFailed = String(localized: "Plain couldn't load your reading list.")
+    static let readingListEditFailed = String(localized: "Plain couldn't change your reading list. Try again.")
 
     /// Shown only where a tab list fits, which has a top bar and no swipe up from the address bar:
     /// the Tabs button shows them all.
-    static let tabLayoutUnavailableFooter = "This screen is too narrow for a tab list."
-    static let customEngineFooter = "Paste a search results address with %s where the search words go."
-    static let clearConfirmTitle = "Clear History and Data?"
-    static let clearConfirmMessage = "Your history, the Downloads list, cookies and website data will be removed. Downloaded files, open tabs, favorites and your reading list stay."
+    static let tabLayoutUnavailableFooter = String(localized: "This screen is too narrow for a tab list.")
+    static let customEngineFooter = String(localized: "Paste a search results address with \(SearchEngine.queryPlaceholder) where the search words go.", comment: "The placeholder is %s, typed as is")
+    static let clearConfirmTitle = String(localized: "Clear History and Data?")
+    static let clearConfirmMessage = String(localized: "Your history, the Downloads list, cookies and website data will be removed. Downloaded files, open tabs, favorites and your reading list stay.")
+    /// The same while iCloud sync runs: one more sentence, in the same key, as translators see it whole.
+    static let clearConfirmMessageSynced = String(localized: "Your history, the Downloads list, cookies and website data will be removed. Downloaded files, open tabs, favorites and your reading list stay. History is also cleared on your other devices using iCloud.")
 
     static func message(for error: any Error) -> String {
         switch error as? SearchEngine.TemplateError {
-        case .missingPlaceholder?: "Add %s where the search words go."
-        case .notAWebURL?, .emptyName?: "Enter a web address, like https://example.com/search?q=%s."
-        case nil: "That address doesn't work. Try another."
+        case .missingPlaceholder?:
+            String(localized: "Add \(SearchEngine.queryPlaceholder) where the search words go.", comment: "The placeholder is %s, typed as is")
+        case .notAWebURL?, .emptyName?:
+            String(localized: "Enter a web address, like \("https://example.com/search?q=" + SearchEngine.queryPlaceholder).", comment: "An example search address")
+        case nil: String(localized: "That address doesn't work. Try another.")
         }
     }
 }

@@ -28,7 +28,7 @@ public nonisolated enum PassportSignInOutcome: Sendable, Equatable {
 public typealias IntroMessagesEngine = @MainActor () -> MessagesService
 
 /// What the step says when no engine was wired (a build without Messages).
-let messagesUnreachableLine = "Messages can't be reached right now."
+let messagesUnreachableLine = String(localized: "Messages can't be reached right now.")
 
 /// The phone's step: the headline, its line and the conversation, then the sign-in at the foot,
 /// on one page that scrolls. When a field opens and the keyboard rises, the conversation steps
@@ -164,13 +164,14 @@ struct MessagesHeading: View {
     var body: some View {
         VStack(spacing: 0) {
             DisplayText(
-                lead: "", emphasis: isProfile ? "Your Profile" : isNotifications ? PassportNotificationsWords.title : "Messages", trail: ""
+                emphasis: isProfile ? String(localized: "Your Profile")
+                    : isNotifications ? PassportNotificationsWords.title : String(localized: "Messages")
             )
                 .contentTransition(.opacity)
                 .entrance(1)
             if !isProfile, !(compact && model.messagesEngaged) {
                 // The same words as the sign-in sheet's heading (the Turn On card's own line).
-                Text(isNotifications ? PassportNotificationsWords.benefit : "Message friends who use Plain.")
+                Text(isNotifications ? PassportNotificationsWords.benefit : String(localized: "Message friends who use Plain."))
                     .font(.title3)
                     .opacity(0.75)
                     .multilineTextAlignment(.center)
@@ -190,8 +191,8 @@ struct MessagesConversation: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            bubble("Dinner tonight?", mine: false)
-            bubble("8 works.", mine: true)
+            bubble(String(localized: "Dinner tonight?", comment: "A sample message in the intro's picture of a conversation"), mine: false)
+            bubble(String(localized: "8 works.", comment: "A sample reply in the intro's picture of a conversation: eight o'clock suits me"), mine: true)
         }
         .frame(maxWidth: min(width, IntroStyle.contentWidth))
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -260,7 +261,7 @@ struct AppleContinueButton: UIViewRepresentable {
         button.alpha = busy ? 0.35 : 1
         spinner.color = colorScheme == .dark ? .white : .black
         if busy { spinner.startAnimating() } else { spinner.stopAnimating() }
-        button.accessibilityValue = busy ? "In progress" : nil
+        button.accessibilityValue = busy ? String(localized: "In progress") : nil
     }
 
     /// The style is fixed when the button is made: a new one for a change of light and dark.

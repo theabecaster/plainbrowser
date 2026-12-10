@@ -45,7 +45,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     /// above Show Titles.
     private let footer = UIStackView()
     private let footerRule = UIView()
-    private let privateButton = SideActionRow(symbolName: "hand.raised", title: String(localized: "Private"), prominent: false)
+    private let privateButton = SideActionRow(symbolName: "hand.raised", title: GalleryModeSwitch.privateTitle, prominent: false)
     private let allTabsButton = SideActionRow(symbolName: "square.on.square", title: String(localized: "All Tabs"), prominent: false)
     private let moreButton = SideActionRow(symbolName: "ellipsis", title: String(localized: "More"), prominent: false)
     /// Show Titles (or Hide Titles) was tapped: the host widens the rail or brings it back.
@@ -543,14 +543,14 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
             }
             var top: [UIMenuElement] = []
             if dataSource.canOpenInOtherPane, id != focusedTabID || otherID != nil {
-                let other = UIAction(title: "Open in Other Pane", image: UIImage(systemName: "rectangle.split.2x1")) { [weak self] _ in
+                let other = UIAction(title: String(localized: "Open in Other Pane"), image: UIImage(systemName: "rectangle.split.2x1")) { [weak self] _ in
                     self?.dataSource.openInOtherPane(id)
                     self?.reloadTabs()
                 }
                 other.accessibilityIdentifier = "sideTabs.otherPane"
                 top.append(other)
             }
-            let close = UIAction(title: "Close Tab", image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in
+            let close = UIAction(title: String(localized: "Close Tab"), image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in
                 self?.close(id)
             }
             return UIMenu(children: top + [UIMenu(options: .displayInline, children: [close] + [others].compactMap { $0 })])

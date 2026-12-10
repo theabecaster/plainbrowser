@@ -41,7 +41,7 @@ public struct MusicToggle: View {
     }
 
     static func value(_ music: SoundtrackMusic) -> String {
-        music == .off ? "Off" : "On"
+        music == .off ? String(localized: "Off") : String(localized: "On")
     }
 
     public var body: some View {

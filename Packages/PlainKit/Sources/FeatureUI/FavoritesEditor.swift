@@ -69,7 +69,7 @@ public struct FavoritesEditor: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .sheetTitle("Favorites") {
+            .sheetTitle(String(localized: "Favorites")) {
                 if !isEditing, !model.favorites.isEmpty {
                     Button("Edit") { editMode = .active }
                         .buttonStyle(SheetHeaderButtonStyle(alignment: .leading))

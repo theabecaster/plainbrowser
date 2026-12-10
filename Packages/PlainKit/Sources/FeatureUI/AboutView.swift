@@ -14,7 +14,7 @@ public struct AboutView: View {
             // The name on the paper itself, in the intro's New York with its coral fold.
             Section {
                 VStack(spacing: 6) {
-                    DisplayText(lead: "", emphasis: info.name, trail: "")
+                    DisplayText(emphasis: info.name)
                     Text(info.versionLine).font(.subheadline).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
@@ -57,7 +57,7 @@ public struct AboutView: View {
             }
         }
         .paperSheet()
-        .sheetTitle("About")
+        .sheetTitle(String(localized: "About"))
     }
 
     /// A row that opens a page: its name, and the arrow that says it leaves the sheet.

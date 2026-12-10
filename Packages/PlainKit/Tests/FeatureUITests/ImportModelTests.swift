@@ -40,10 +40,11 @@ import Testing
         #expect(model.phase == .reading)
         await settle(model) { $0.phase == .ready }
         #expect(model.historySource == 1, "the history named like the window's profile")
-        #expect(model.summary.map(\.title) == ["1 Favorite", "2 History Pages"])
+        // Plural keys: the catalog's one form ("1 Favorite") is not in package tests.
+        #expect(model.summary.map(\.title) == [String(localized: "\(1) Favorites"), "2 History Pages"])
         #expect(model.summaryFooter == "Into Work.")
         model.historySource = 0
-        #expect(model.summary.map(\.title) == ["1 Favorite", "1 History Page"])
+        #expect(model.summary.map(\.title) == [String(localized: "\(1) Favorites"), String(localized: "\(1) History Pages")])
     }
 
     @Test func importingEndsWithWhatWasAdded() async {
@@ -54,7 +55,7 @@ import Testing
         #expect(model.phase == .importing)
         await settle(model) { if case .done = $0.phase { true } else { false } }
         guard case .done(let result) = model.phase else { Issue.record("not done"); return }
-        #expect(ImportModel.resultText(result) == "Added 1 favorite. 2 were already in Plain.")
+        #expect(ImportModel.resultText(result) == "Added \(Wording.importCount(1, .favorites, sentence: true)). 2 were already in Plain.")
     }
 
     @Test func failuresAreOneSentenceAndKeepTheScreen() async {
@@ -101,8 +102,8 @@ import Testing
         all.offered = 4
         #expect(ImportModel.resultText(all) == "Everything in this file is already in Plain.")
         var some = ImportResult()
-        some.favorites = 212; some.historyPages = 3_401; some.readingList = 1; some.offered = 3_614
-        #expect(ImportModel.resultText(some) == "Added 212 favorites, 3,401 history pages, and 1 reading list page.")
+        some.favorites = 212; some.historyPages = 3_401; some.readingList = 2; some.offered = 3_615
+        #expect(ImportModel.resultText(some) == "Added 212 favorites, 3,401 history pages, and 2 reading list pages.")
         some.stopped = true
         #expect(ImportModel.resultText(some).hasPrefix("Import stopped. Added"))
         var cleared = ImportResult()

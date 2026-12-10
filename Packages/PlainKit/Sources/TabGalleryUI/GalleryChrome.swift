@@ -45,15 +45,15 @@ final class GalleryBottomBar: UIView {
 
         let symbols = UIImage.SymbolConfiguration(textStyle: .body, scale: .large)
         menuButton.setImage(UIImage(systemName: "ellipsis", withConfiguration: symbols), for: .normal)
-        menuButton.accessibilityLabel = "More"
+        menuButton.accessibilityLabel = String(localized: "More")
         menuButton.accessibilityIdentifier = "galleryMenu"
 
         newTabButton.setImage(UIImage(systemName: "plus", withConfiguration: symbols.applying(UIImage.SymbolConfiguration(weight: .semibold))), for: .normal)
-        newTabButton.accessibilityLabel = "New Tab"
+        newTabButton.accessibilityLabel = String(localized: "New Tab")
         newTabButton.accessibilityIdentifier = "galleryNewTab"
 
         var done = UIButton.Configuration.plain()
-        done.title = "Done"
+        done.title = String(localized: "Done")
         // Glass content draws text in the label color unless the button names its own.
         done.baseForegroundColor = Palette.accentOnGlass
         done.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
@@ -81,7 +81,7 @@ final class GalleryBottomBar: UIView {
             glass.contentView.addSubview(button)
         }
         glass.contentView.addSubview(modeSwitch)
-        doneButton.largeContentTitle = "Done"
+        doneButton.largeContentTitle = String(localized: "Done")
     }
 
     /// Puts the optional controls in or out of the row. Returns whether anything changed; the
@@ -251,6 +251,12 @@ final class GalleryBottomBar: UIView {
 /// It is the one visible mode control on every screen: the wide screens' strip and sidebar have
 /// none (owner, 2026-11-28: keep the main interface plain; docs/research/private-mode-edges.md).
 final class GalleryModeSwitch: UIView {
+    /// The private side's word: the list of private tabs, which Spanish says in the plural
+    /// ("Privadas"), not the one tab's "Private" of the pill.
+    nonisolated static var privateTitle: String {
+        String(localized: "gallery.private", defaultValue: "Private", comment: "The tab switcher's side that lists the private tabs (plural in Spanish)")
+    }
+
     let privateSide = UIButton(type: .custom)
     let tabsSide = UIButton(type: .custom)
     private let thumb = UIView()
@@ -281,8 +287,8 @@ final class GalleryModeSwitch: UIView {
             addSubview(button)
         }
         privateSide.accessibilityIdentifier = "galleryPrivate"
-        privateSide.accessibilityLabel = String(localized: "Private")
-        privateSide.largeContentTitle = String(localized: "Private")
+        privateSide.accessibilityLabel = Self.privateTitle
+        privateSide.largeContentTitle = Self.privateTitle
         tabsSide.accessibilityIdentifier = "galleryRegular"
         tabsSide.accessibilityLabel = String(localized: "Tabs")
         tabsSide.largeContentTitle = String(localized: "Tabs")
@@ -322,13 +328,13 @@ final class GalleryModeSwitch: UIView {
         let count = isPrivateSide ? counts.private : counts.regular
         let color = textColor(selected: selected, privateSide: isPrivateSide).resolvedColor(with: traitCollection)
         let title = NSMutableAttributedString(
-            string: isPrivateSide ? String(localized: "Private") : String(localized: "Tabs"),
+            string: isPrivateSide ? Self.privateTitle : String(localized: "Tabs"),
             attributes: [.font: font.withWeight(.semibold), .foregroundColor: color]
         )
         if showingCounts, count > 0 {
             let digits = UIFont.monospacedDigitSystemFont(ofSize: font.pointSize, weight: .regular)
             title.append(NSAttributedString(
-                string: " \(count)", attributes: [.font: digits, .foregroundColor: color.withAlphaComponent(0.72)]
+                string: " \(count.formatted())", attributes: [.font: digits, .foregroundColor: color.withAlphaComponent(0.72)]
             ))
         }
         return title
@@ -338,7 +344,7 @@ final class GalleryModeSwitch: UIView {
         for (button, isPrivateSide) in [(privateSide, true), (tabsSide, false)] {
             let count = isPrivateSide ? counts.private : counts.regular
             button.setAttributedTitle(title(privateSide: isPrivateSide, showingCounts: showsCounts), for: .normal)
-            button.accessibilityValue = count == 1 ? String(localized: "1 tab") : String(localized: "\(count) tabs")
+            button.accessibilityValue = String(localized: "\(count) tabs")
             button.accessibilityTraits = isPrivateSide == isPrivate ? [.button, .selected] : .button
         }
         thumb.backgroundColor = isPrivate ? Palette.privateSelection : Palette.galleryModeLight
@@ -447,7 +453,7 @@ final class ReopenToast: UIView {
         super.init(frame: frame)
         addSubview(glass)
         var configuration = UIButton.Configuration.plain()
-        configuration.title = "Reopen Tab"
+        configuration.title = String(localized: "Reopen Tab")
         configuration.image = UIImage(systemName: "arrow.uturn.backward")
         configuration.imagePadding = Spacing.s
         configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .subheadline, scale: .medium)
@@ -497,7 +503,7 @@ final class ReopenToast: UIView {
         guard !isShowing else { return }
         isShowing = true
         isHidden = false
-        UIAccessibility.post(notification: .announcement, argument: count == 1 ? "Tab closed" : "Tabs closed")
+        UIAccessibility.post(notification: .announcement, argument: count == 1 ? String(localized: "Tab closed") : String(localized: "Tabs closed"))
         if animated, !Motion.prefersCrossfade { transform = CGAffineTransform(translationX: 0, y: 12) }
         let changes = {
             self.alpha = 1
@@ -577,7 +583,7 @@ final class ArchiveNotice: UIView {
 
     /// The message for `count` archived tabs.
     static func message(count: Int) -> String {
-        count == 1 ? String(localized: "1 tab archived") : String(localized: "\(count) tabs archived")
+        String(localized: "\(count) tabs archived")
     }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
@@ -666,7 +672,7 @@ final class GalleryEmptyView: UIView {
         super.init(frame: frame)
         mark.isSpinnable = true
         addSubview(mark)
-        label.text = "Your open tabs show up here."
+        label.text = String(localized: "Your open tabs show up here.")
         label.font = UIFont.preferredFont(forTextStyle: .body)
         label.adjustsFontForContentSizeCategory = true
         label.textColor = Palette.textSecondary
@@ -675,7 +681,7 @@ final class GalleryEmptyView: UIView {
         addSubview(label)
 
         var configuration = UIButton.Configuration.filled()
-        configuration.title = "New Tab"
+        configuration.title = String(localized: "New Tab")
         configuration.baseBackgroundColor = Palette.accent
         configuration.cornerStyle = .capsule
         configuration.contentInsets = .init(top: Spacing.m, leading: Spacing.xl, bottom: Spacing.m, trailing: Spacing.xl)
@@ -690,9 +696,9 @@ final class GalleryEmptyView: UIView {
     /// The sentence and button for regular or private tabs.
     func setPrivate(_ isPrivate: Bool) {
         label.text = isPrivate
-            ? "Private tabs show up here, and Plain keeps no history of them."
-            : "Your open tabs show up here."
-        button.configuration?.title = isPrivate ? "New Private Tab" : "New Tab"
+            ? String(localized: "Private tabs show up here, and Plain keeps no history of them.")
+            : String(localized: "Your open tabs show up here.")
+        button.configuration?.title = isPrivate ? String(localized: "New Private Tab") : String(localized: "New Tab")
         setNeedsLayout()
     }
 
@@ -700,7 +706,7 @@ final class GalleryEmptyView: UIView {
     /// default.
     @discardableResult
     func setText(_ text: String?) -> Bool {
-        let text = text ?? "Your open tabs show up here."
+        let text = text ?? String(localized: "Your open tabs show up here.")
         guard label.text != text else { return false }
         label.text = text
         setNeedsLayout()

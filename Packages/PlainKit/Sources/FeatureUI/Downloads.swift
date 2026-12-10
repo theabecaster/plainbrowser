@@ -42,11 +42,13 @@ nonisolated enum DownloadStatusText {
         isInProgress: Bool, isCancelled: Bool, isFinished: Bool, completed: Int64, total: Int64
     ) -> String {
         if isInProgress {
-            guard completed > 0 else { return "Starting…" }
-            return total > 0 ? "\(bytes(completed)) of \(bytes(total))" : bytes(completed)
+            guard completed > 0 else { return String(localized: "Starting…", comment: "A download that has not received data yet") }
+            return total > 0
+                ? String(localized: "\(bytes(completed)) of \(bytes(total))", comment: "A download's progress: bytes so far of its size")
+                : bytes(completed)
         }
-        if isFinished { return completed > 0 ? bytes(completed) : "Downloaded" }
-        return isCancelled ? "Cancelled" : "Failed"
+        if isFinished { return completed > 0 ? bytes(completed) : String(localized: "Downloaded") }
+        return isCancelled ? String(localized: "Cancelled", comment: "A download's state") : String(localized: "Failed", comment: "A download's state")
     }
 
     static func bytes(_ count: Int64) -> String {
@@ -135,10 +137,10 @@ public struct DownloadsView<Source: DownloadListSource>: View {
             .paperSheet()
             .overlay {
                 if items.isEmpty {
-                    PaperEmptyState(message: "Files you download show up here.", systemImage: "arrow.down.circle")
+                    PaperEmptyState(message: String(localized: "Files you download show up here."), systemImage: "arrow.down.circle")
                 }
             }
-            .sheetTitle("Downloads", onDone: onDone) {
+            .sheetTitle(String(localized: "Downloads"), onDone: onDone) {
                 // Only rows that ended can go; a running one keeps its row until it ends.
                 if items.contains(where: { !$0.isInProgress }) {
                     Button("Clear") { source.clearList() }

@@ -31,7 +31,7 @@ public nonisolated struct ArchiveRow: Hashable, Sendable, Identifiable {
         self.tab = tab
         let host = tab.entry.url.flatMap { Self.address(of: $0) } ?? ""
         let title = tab.entry.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        self.title = title.isEmpty ? (host.isEmpty ? "Untitled" : host) : title
+        self.title = title.isEmpty ? (host.isEmpty ? String(localized: "Untitled") : host) : title
         address = host
     }
 
@@ -59,10 +59,10 @@ public nonisolated enum ArchivePeriod: Int, Hashable, Sendable, CaseIterable {
 
     public var title: String {
         switch self {
-        case .today: "Today"
-        case .yesterday: "Yesterday"
-        case .thisWeek: "This Week"
-        case .earlier: "Earlier"
+        case .today: String(localized: "Today")
+        case .yesterday: String(localized: "Yesterday")
+        case .thisWeek: String(localized: "This Week")
+        case .earlier: String(localized: "Earlier")
         }
     }
 

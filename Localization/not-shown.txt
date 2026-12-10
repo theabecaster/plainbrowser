@@ -28,6 +28,14 @@ Packages/PlainKit/Sources/BrowserCore/Proofs/PostCard.swift	Spotify	brand name, 
 Packages/PlainKit/Sources/BrowserCore/SearchEngine.swift	*	engine ids, URL templates, URL charset; engine names are brands (Google, DuckDuckGo, Bing, Brave Search, Kagi, Ecosia, Startpage, Yahoo, Perplexity, ChatGPT), not translated
 Packages/PlainKit/Sources/BrowserCore/ShortTitles/ShortTitleGuard.swift	*	labels stripped from the model's answer, never shown
 Packages/PlainKit/Sources/BrowserCore/ShortTitles/TitleShortener.swift	*	separators matched in page titles, never shown
+Packages/PlainKit/Sources/FeatureUI/AboutInfo.swift	CC BY 4.0	a license's name in the intro music credits, stays as written
+Packages/PlainKit/Sources/FeatureUI/AboutInfo.swift	CC0 1.0	a license's name in the intro music credits, stays as written
+Packages/PlainKit/Sources/FeatureUI/AboutInfo.swift	Plain	the app's name, the fallback when the bundle has none; stays in English
+Packages/PlainKit/Sources/FeatureUI/AboutInfo.swift	Rhodes	an instrument's proper name (the Rhodes piano), stays as written
+Packages/PlainKit/Sources/FeatureUI/AutoFill/AutoFillSettingsModel.swift	address deleted	signpost label (StaticString), never shown
+Packages/PlainKit/Sources/FeatureUI/AutoFill/AutoFillSettingsModel.swift	card deleted	signpost label (StaticString), never shown
+Packages/PlainKit/Sources/FeatureUI/Intro/SoundtrackLog.swift	*	UI-test log on a hidden element, only in isolated test runs, never shown
+Packages/PlainKit/Sources/FeatureUI/Intro/StemMark.swift	Plain	the app's name as the mark's VoiceOver label; stays in English
 Packages/PlainKit/Sources/FeatureUI/Messages/MessagesFixtures.swift	*	made-up Messages world: only under the -PlainMessagesFixtures/-PlainMessagesDesign launch arguments (captures, UI tests, App Store shots), never for a person
 Packages/PlainKit/Sources/FeatureUI/Passport/PassportAuthorizer.swift	Abe	fixture sign-in given name; PassportFixtureAuthorizer is built only by Debug-only PassportHost.startDebug
 Packages/PlainKit/Sources/FeatureUI/Passport/PassportCoordinator.swift	Plain	share sheet's title: the app's name (brand, stays English)
@@ -45,6 +53,8 @@ Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	Mist Ridge Loop
 Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	Sam	PassportFixtureService data: built only by Debug-only PassportHost.startDebug and tests
 Packages/PlainKit/Sources/FeatureUI/Passport/PassportRules.swift	\(…)://join#	invite link URL prefix
 Packages/PlainKit/Sources/FeatureUI/Passport/PassportRules.swift	today at 	PassportCardText.footerDate has no caller in the app (tests only)
+Packages/PlainKit/Sources/FeatureUI/Splash/LaunchSplash.swift	*	log reasons and a UI-test report element, only in isolated test runs, never shown
+Packages/PlainKit/Sources/FeatureUI/Splash/SplashRenderer.swift	*	renderer errors and frame stats for logs and the test report, never shown
 Packages/PlainKit/Sources/Messages/AIReportClient.swift	apple-intelligence \(…).\(…)	client header / user agent sent to the server
 Packages/PlainKit/Sources/Messages/AIReportClient.swift	ios/\(…)/\(…)	client header / user agent sent to the server
 Packages/PlainKit/Sources/Messages/CardBuilder.swift	bad url	diagnostic error field of a probe result, never shown
@@ -97,3 +107,6 @@ Packages/PlainKit/Sources/Storage/ProfileData.swift	*	precondition message, neve
 Packages/PlainKit/Sources/Storage/Schema.swift	*	SQL, never shown
 Packages/PlainKit/Sources/Storage/Sync.swift	*	SQL, never shown
 Packages/PlainKit/Sources/Storage/SyncSchema.swift	*	SQL triggers, never shown
+Packages/PlainKit/Sources/TabGalleryUI/EmptyTabView.swift	Plain	the app's name as the mark's VoiceOver label; stays in English
+Packages/PlainKit/Sources/TabGalleryUI/TabGalleryDemoData.swift	*	fixture tabs for package tests and previews; no app code uses it, never in a Release build's UI
+Packages/PlainKit/Sources/TabGalleryUI/TransitionTrace.swift	*	motion trace table on a hidden element, only with -PlainGalleryTrace in isolated test runs, never shown

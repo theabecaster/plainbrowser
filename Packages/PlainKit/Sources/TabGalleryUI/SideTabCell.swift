@@ -139,7 +139,7 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
 
         SideTabMetrics.capCloseGlyph(of: closeButton)
         closeButton.tintColor = Palette.textSecondary
-        closeButton.accessibilityLabel = "Close Tab"
+        closeButton.accessibilityLabel = String(localized: "Close Tab")
         closeButton.accessibilityIdentifier = "sideTab.close"
         closeButton.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .primaryActionTriggered)
         Pointer.highlight(closeButton, .circle)
@@ -197,14 +197,14 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
         setVisibleWidth(visibleWidth)
 
         accessibilityLabel = item.displayTitle
-        accessibilityValue = isFocused ? "Selected" : (isInOtherPane ? "In other pane" : nil)
+        accessibilityValue = isFocused ? String(localized: "Selected") : (isInOtherPane ? String(localized: "In other pane") : nil)
         accessibilityTraits = isFocused ? [.button, .selected] : .button
         updateAccessibilityActions()
     }
 
     private func updateAccessibilityActions() {
         var actions = [
-            UIAccessibilityCustomAction(name: "Close Tab") { [weak self] _ in
+            UIAccessibilityCustomAction(name: String(localized: "Close Tab")) { [weak self] _ in
                 self?.onClose?()
                 return true
             },

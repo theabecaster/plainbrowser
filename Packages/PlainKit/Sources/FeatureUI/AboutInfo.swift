@@ -43,21 +43,24 @@ public nonisolated struct AboutInfo: Sendable {
     /// the guitar. jRhodes3d and GuitarSet are CC BY 4.0 and ask for this credit.
     /// `docs/research/intro-sound.md` §9.
     public static let introMusicCredits: [Credit] = [
-        Credit(part: "Guitar", source: "Spanish Classical Guitar, FreePats", license: "CC0 1.0",
+        Credit(part: String(localized: "Guitar"), source: "Spanish Classical Guitar, FreePats", license: "CC0 1.0",
                url: URL(string: "https://freepats.zenvoid.org/Guitar/acoustic-guitar.html")!),
-        Credit(part: "Guitar Hand Noises", source: "Shinyguitar, Karoryfer Samples", license: "CC0 1.0",
+        Credit(part: String(localized: "Guitar Hand Noises"), source: "Shinyguitar, Karoryfer Samples", license: "CC0 1.0",
                url: URL(string: "https://github.com/sfzinstruments/karoryfer.shinyguitar")!),
-        Credit(part: "Bass", source: "Sneakybass, Karoryfer Samples", license: "CC0 1.0",
+        Credit(part: String(localized: "Bass"), source: "Sneakybass, Karoryfer Samples", license: "CC0 1.0",
                url: URL(string: "https://github.com/sfzinstruments/karoryfer.sneakybass")!),
-        Credit(part: "Brushes", source: "Swirly Drums, Karoryfer Samples", license: "CC0 1.0",
+        Credit(part: String(localized: "Brushes", comment: "Drum brushes, an instrument in the music"), source: "Swirly Drums, Karoryfer Samples", license: "CC0 1.0",
                url: URL(string: "https://github.com/sfzinstruments/karoryfer.swirly-drums")!),
-        Credit(part: "Shaker and Vibraphone", source: "VCSL, Versilian Studios", license: "CC0 1.0",
+        Credit(part: String(localized: "Shaker and Vibraphone"), source: "VCSL, Versilian Studios", license: "CC0 1.0",
                url: URL(string: "https://github.com/sgossner/VCSL")!),
-        Credit(part: "Rhodes", source: "jRhodes3d by Jeff Learman", license: "CC BY 4.0",
+        Credit(part: "Rhodes", source: String(localized: "\("jRhodes3d") by \("Jeff Learman")", comment: "A sample library and its authors"), license: "CC BY 4.0",
                url: URL(string: "https://github.com/sfzinstruments/jlearman.jRhodes3d")!),
-        Credit(part: "Room", source: "IM Reverbs, Voxengo", license: "free to use",
+        Credit(part: String(localized: "Room", comment: "The recording room's sound (reverb) in the music"), source: "IM Reverbs, Voxengo",
+               license: String(localized: "free to use", comment: "A license: the sounds are free to use"),
                url: URL(string: "https://www.voxengo.com/impulses/")!),
-        Credit(part: "Timing", source: "GuitarSet by Xi, Bittner, Pauwels, Ye and Bello", license: "CC BY 4.0",
+        Credit(part: String(localized: "Timing", comment: "The music's timing, measured from a data set"),
+               source: String(localized: "\("GuitarSet") by \(["Xi", "Bittner", "Pauwels", "Ye", "Bello"].formatted(.list(type: .and)))", comment: "A sample library and its authors"),
+               license: "CC BY 4.0",
                url: URL(string: "https://zenodo.org/records/3371780")!),
     ]
 
@@ -102,11 +105,11 @@ public nonisolated struct AboutInfo: Sendable {
 
     /// Credits for what Plain bundles: the sources of the intro's music (`introMusicCredits`).
     static var credits: [Document] {
-        [Document(title: "Intro Music", source: .introMusic)]
+        [Document(title: String(localized: "Intro Music"), source: .introMusic)]
     }
 
     /// "Version 1.0 (1)".
-    public var versionLine: String { "Version \(version) (\(build))" }
+    public var versionLine: String { String(localized: "Version \(version) (\(build))") }
 
     /// Reads a document's text off the main thread. Nil when it can't be read.
     @concurrent

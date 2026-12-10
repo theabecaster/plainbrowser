@@ -35,9 +35,14 @@ public nonisolated struct ReadingListRow: Hashable, Sendable, Identifiable {
         let title = item.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.title = title.isEmpty ? address : title
         let site = item.url.host().map { $0.lowercased().hasPrefix("www.") ? String($0.dropFirst(4)) : $0 } ?? address
-        detail = [site, item.readingMinutes.map { "\($0) min" }].compactMap { $0 }.joined(separator: " · ")
+        detail = [site, item.readingMinutes.map(Self.readingTime)].compactMap { $0 }.joined(separator: " · ")
         isRead = item.isRead
         hasCopy = item.hasCopy
+    }
+
+    /// "6 min", in the system's words for the person's language.
+    static func readingTime(_ minutes: Int) -> String {
+        Duration.seconds(minutes * 60).formatted(.units(allowed: [.minutes], width: .abbreviated))
     }
 }
 

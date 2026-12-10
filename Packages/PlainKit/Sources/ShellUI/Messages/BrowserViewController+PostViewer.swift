@@ -208,6 +208,8 @@ extension BrowserViewController {
             clearPostViewer()
             releasePostViewerPage(tab)
         }
+        // The window changed sides while the zoom ran: Messages follows the layout now.
+        messagesFollowLayout()
     }
 
     // MARK: The page
@@ -399,6 +401,8 @@ extension BrowserViewController {
             viewer.rules.closeEnded(closed: false, now: Date())
             viewer.view?.isHidden = false
         }
+        // The window changed sides while the zoom ran: Messages follows the layout now.
+        messagesFollowLayout()
     }
 
     /// The viewer rests in its card: its page pauses and waits, warm, in case the same card is
@@ -495,6 +499,14 @@ extension BrowserViewController {
     /// (the pool moves it to the page's place; nothing loads, and what plays goes on playing).
     /// From here it is a tab like any other: in the list, in History, kept across a relaunch.
     /// - Returns: whether the page became a tab.
+    /// Show Website in the viewer over a chat: the page someone asked to see leaves Messages, so
+    /// the viewer's page becomes a tab first (Messages over the page closes with it; beside the
+    /// page it stays), then the website loads there. Post View itself stays inside Messages.
+    func postFrameWillShowWebsite(_ tab: Tab) {
+        guard tab === viewerUI.tab else { return }
+        promotePostViewer()
+    }
+
     @discardableResult
     func promotePostViewer() -> Bool {
         let state = messagesUI

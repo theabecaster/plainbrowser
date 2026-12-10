@@ -129,9 +129,11 @@ extension BrowserViewController {
         guard isMessagesInPane else { return }
         let signposter = Signposts.signposter
         if FixedChoices.messagesLinkNarrowsPane, sidePaneDividerMayAct, let divider = duo.layout?.sidePaneDivider,
-           divider.rests.count > 1 || sidePaneUI.takesOver {
+           case let toWhole = sidePaneUI.takesOver || sidePaneUI.divider?.isSettlingToTakeOver == true,
+           divider.rests.count > 1 || toWhole {
             let shown = divider.rest(for: sidePaneUI.restWidth).width
-            if sidePaneUI.takesOver || shown > .narrow {
+            // Full Width still on its way counts as the whole width: the page must not end covered.
+            if toWhole || shown > .narrow {
                 signposter.emitEvent(Signposts.messagesLinkBeside, "narrowed")
                 sidePaneUI.divider?.move(
                     to: .rest(divider.rests.count > 1 ? .narrow : divider.rests[0].width), spring: Motion.surfaceArriveSpring

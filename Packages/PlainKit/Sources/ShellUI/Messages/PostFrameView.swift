@@ -313,6 +313,10 @@ final class PostFrameView: UIView, PostFrameSurface {
     private func showWebsite() {
         guard let tab = postFrame?.tab, tab.showsPostFrame else { return }
         Haptic.tap.play(in: self)
+        // In the post viewer over a chat, the page becomes a tab first (`postFrameWillShowWebsite`).
+        var responder: UIResponder? = next
+        while let current = responder, !(current is BrowserViewController) { responder = current.next }
+        (responder as? BrowserViewController)?.postFrameWillShowWebsite(tab)
         tab.showWebsite()
     }
 }

@@ -1437,7 +1437,10 @@ answerable) clears its own stop, since there is nothing to stop; an unread entry
 after its countdown was read is validated like a read one (model round 3). A tap is validated
 at its own moment (its server time as Plain knew it then), never at the time the drain runs, and
 only after a queue read to the head that began after the tap, so a +5 Plain had not read yet
-never makes a tap made before the true end count as late (model round 3). Stops are kept as G12 keeps lifts. Only then does the tap go on as an answer, below.
+never makes a tap made before the true end count as late (model round 3). The same read decides
+whether a plain reaction came after the end. An action dropped or accepted late that cannot show
+a moment before the end (no sample, or a moment at or after it) answers nothing, so the answer
+before it stands (model round 3). Stops are kept as G12 keeps lifts. Only then does the tap go on as an answer, below.
 
 **Every tap shows at once** (§12, "Answer must show at once"). Right after its intake append, and
 before any queue read, outside the serial queue, the tap first checks, under the countdown's **record lock** (below),

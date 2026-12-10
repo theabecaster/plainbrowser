@@ -39,6 +39,16 @@ New items go under "Open" or "New".
   report keeps dev's keyboard handling (`followsKeyboardLive`), so this is dev's. Cause not
   traced; the captures differ only in timing. Fix: keep the caret's line clear of the keyboard's
   top, suggestion bar included.
+- **Add Friends' first tap can miss its field on a loaded test Mac** (`KeyboardReturnTests.
+  testAddFriendReturn`, the `kb-add-friend` capture; origin/dev too, 2 misses in 17 runs). Most
+  misses were taps that landed as the Passport sheet's presentation ended; the tests now wait
+  for it (Debug marks the sheet `presented`), which took the misses from 4-8 in 40 to 2 in 69.
+  The rest: the touch reaches the sheet, but SwiftUI's hit test at the field's point returns the
+  navigation stack's hosting view, not the text field, about 1.5 s after the Passport's screen
+  crossed from loading to home (probe log, load 170-230). Not seen in 39 other taps of that
+  run. Next: mark the sheet ready only once that screen change's transition has completed
+  (`Transaction.addAnimationCompletion`), and check whether a person's tap that early is
+  dropped too.
 
 ### Open Copied Link (2026-12-09, copied-link-row design round)
 

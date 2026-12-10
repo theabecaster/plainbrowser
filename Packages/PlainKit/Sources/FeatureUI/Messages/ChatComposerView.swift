@@ -63,6 +63,9 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     var mentionPeople: [ChatPerson] = [] {
         didSet { if mentionPeople != oldValue { refreshMentionSuggestions() } }
     }
+    /// Whether `mentionPeople` is the conversation's answer (its members are loaded), not the
+    /// empty list of a group whose members have not come yet.
+    var mentionPeopleKnown = false
     /// The suggestions above the field.
     let mentionList = ComposerMentionList()
     /// The conversation's height between its header and the keyboard: the suggestions take a
@@ -133,6 +136,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         textView.hasMentionList = { [weak self] in self.map { !$0.mentionList.isHidden } ?? false }
         textView.takesMedia = { [weak self] in self?.takesMedia ?? false }
         textView.editRevision = { [weak self] in self?.revision ?? 0 }
+        textView.plainTypingAttributes = { [weak self] in self?.mentionBaseAttributes ?? [:] }
         textView.onMedia = { [weak self] providers in
             // A photo pasted while the suggestions show: the person moved on from that `@`.
             self?.dismissMentionSuggestions()
@@ -925,6 +929,8 @@ final class ComposerTextView: UITextView {
     var onMedia: ([NSItemProvider]) -> Void = { _ in }
     /// The composer's count of changes to the text and its names (a pick leaves the words alone).
     var editRevision: () -> Int = { 0 }
+    /// The field's plain look, for words put in by code beside a name.
+    var plainTypingAttributes: () -> [NSAttributedString.Key: Any] = { [:] }
     /// The pasteboard Paste reads (tests give their own).
     var pasteboard: UIPasteboard = .pasted
     /// Which message the pasted words are for (`dropPendingWords`).
@@ -994,8 +1000,10 @@ final class ComposerTextView: UITextView {
                   self.text == before, self.editRevision() == revision, self.markedTextRange == nil
             else { return }
             if let range { self.selectedTextRange = range }
-            // Pasted words are plain words, never part of a name beside the caret.
-            self.typingAttributes[.plainMention] = nil
+            // Pasted words are plain words, in the plain look, never part of a name beside the
+            // caret (setting the selection takes the look of the character before it).
+            let plain = self.plainTypingAttributes()
+            if plain.isEmpty { self.typingAttributes[.plainMention] = nil } else { self.typingAttributes = plain }
             self.insertText(pasted)
         }
     }

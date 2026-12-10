@@ -1255,10 +1255,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// wrote last first. None in a DM.
     private func updateMentionPeople() {
         guard summary?.isGroup == true else {
+            composer.mentionPeopleKnown = true
             if !composer.mentionPeople.isEmpty { composer.mentionPeople = [] }
             return
         }
-        let members = model.members(of: conversationID).filter { !$0.isMe && !$0.isBlocked }.map(\.person)
+        let all = model.members(of: conversationID)
+        // A group's members include the user: none yet means they have not loaded.
+        composer.mentionPeopleKnown = !all.isEmpty
+        let members = all.filter { !$0.isMe && !$0.isBlocked }.map(\.person)
         var writers: [UUID] = []
         for message in shownMessages().reversed() where !message.isOwn && message.kind == .message && !writers.contains(message.sender.id) {
             writers.append(message.sender.id)

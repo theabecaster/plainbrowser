@@ -2,6 +2,7 @@
 import Foundation
 import Testing
 import UIKit
+import DesignSystem
 @testable import FeatureUI
 
 /// Group mentions in the chat's composer beside paste, Undo and a hardware keyboard
@@ -38,6 +39,7 @@ import UIKit
         window.addSubview(composer)
         window.makeKeyAndVisible()
         composer.mentionPeople = [Self.sam, Self.noor]
+        composer.mentionPeopleKnown = true
         _ = composer.textView.becomeFirstResponder()
         return (composer, window)
     }
@@ -96,7 +98,7 @@ import UIKit
         backspace(composer)
         await nextTurn()
         #expect(composer.text.trimmingCharacters(in: .whitespaces) == "hi")
-        composer.mentionPeople = [Self.noor]
+        composer.mentionPeople = []
         undo.undo()
         await nextTurn()
         #expect(composer.text == "hi Sam Okafor")
@@ -116,6 +118,8 @@ import UIKit
         composer.textView.take([NSItemProvider(object: " Sam Okafor" as NSString), Self.photo()])
         for _ in 0 ..< 400 where composer.text == "Noor Haddad" { try? await Task.sleep(for: .milliseconds(25)) }
         #expect(composer.text == "Noor Haddad Sam Okafor")
+        let look = composer.textView.textStorage.attributes(at: 15, effectiveRange: nil)
+        #expect((look[.foregroundColor] as? UIColor) == Palette.ink, "the pasted words wear the plain look")
         #expect(composer.mentions == [ChatComposerMention(person: Self.noor.id, range: NSRange(location: 0, length: 11))],
                 "Noor stays one name; a pasted name is words")
 

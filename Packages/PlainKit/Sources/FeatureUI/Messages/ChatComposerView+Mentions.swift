@@ -139,7 +139,7 @@ extension ChatComposerView {
     /// the service checks membership when it sends.
     private func restorable(_ token: String) -> (person: ChatPerson, name: String)? {
         guard let info = removedMentionTokens[token], mentionTokens.count < MessageMentions.maxRanges,
-              mentionPeople.isEmpty || mentionPeople.contains(where: { $0.id == info.person.id })
+              !mentionPeopleKnown || mentionPeople.contains(where: { $0.id == info.person.id })
         else { return nil }
         return info
     }

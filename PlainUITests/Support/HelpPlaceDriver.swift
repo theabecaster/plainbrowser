@@ -80,6 +80,21 @@ struct HelpPlaceDriver {
         }
     }
 
+    /// The accessibility identifier of the SwiftUI row a Settings or Passport id marks (the mark's
+    /// probe names the place, not the row): the row must be on screen too.
+    static func rowIdentifier(for id: String) -> String? {
+        switch id {
+        case "settings.appIcon": "settingsAppIcon"
+        case "settings.autofill": "settings.autoFill"
+        case "settings.clearHistory": "settings.clear"
+        case "passport.readReceipts": "passportEntry.messages.readReceipts"
+        case "passport.notifications": "passportEntry.messages.notifications"
+        case "passport.signOut": "passportSignOut"
+        case "passport.deleteAccount": "passportDelete"
+        default: id.hasPrefix("settings.") ? id : nil
+        }
+    }
+
     /// Opens `id` and checks it marked what it should (`expectedTargets`); where the mark is on
     /// an element with an identifier (a sheet's tile, a menu's item, a header button), that
     /// element is on screen and can take a tap.
@@ -96,9 +111,14 @@ struct HelpPlaceDriver {
         let expected = Self.expectedTargets(for: id)
         let matches = expected.contains { $0.hasSuffix(".") ? target.hasPrefix($0) : target == $0 }
         XCTAssertTrue(matches, "\(id): marked \(target), expected \(expected.joined(separator: " or "))", file: file, line: line)
-        if target.hasPrefix("menu.") || target.hasPrefix("messages.") || target.hasPrefix("gallery") || target.hasPrefix("pageAppearance.") {
-            let element = app.descendants(matching: .any)[target].firstMatch
-            XCTAssertTrue(element.exists && element.isHittable, "\(id): \(target) is on screen", file: file, line: line)
+        let shown: String? = if target.hasPrefix("menu.") || target.hasPrefix("messages.") || target.hasPrefix("gallery") || target.hasPrefix("pageAppearance.") {
+            target
+        } else {
+            Self.rowIdentifier(for: id)
+        }
+        if let shown {
+            let element = app.descendants(matching: .any)[shown].firstMatch
+            XCTAssertTrue(element.exists && element.isHittable, "\(id): \(shown) is on screen", file: file, line: line)
         }
         test.attachEveryScreen(id)
     }

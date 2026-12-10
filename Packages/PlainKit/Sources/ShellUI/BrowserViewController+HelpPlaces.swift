@@ -116,7 +116,7 @@ extension BrowserViewController: HelpPlaceOpening {
             // A page's place opens on the page: on a phone Messages goes first, with the motion
             // of its own button; beside the page (the side pane) it stays, narrowed if it had the
             // whole width.
-            clearSheetsForPlace { [weak self] in
+            clearSheetsForPlace(generation) { [weak self] in
                 guard let self, self.helpPlacesUI.generation == generation else { return }
                 if self.isMessagesInPane, self.sidePaneUI.takesOver { self.messagesMakeWayForPage() }
                 self.hideMessagesSurface(animated: true) { [weak self] in
@@ -158,19 +158,24 @@ extension BrowserViewController: HelpPlaceOpening {
 
     /// A sheet over the window (not the page sheet the place may open) closes first. One already
     /// going still holds `presentedViewController` until its dismissal ends, so a sheet presented
-    /// meanwhile would be refused: the place waits for the end, then looks again. Every caller
-    /// checks its generation in `open`, so an Open replaced meanwhile does nothing.
-    private func clearSheetsForPlace(waits: Int = 0, then open: @escaping () -> Void) {
+    /// meanwhile would be refused: the place waits for the end, then looks again. A later Open
+    /// (`generation` moved on) stops every step here before it dismisses anything, so a waiter
+    /// left from an earlier card never closes the newer card's place; one whose sheet never
+    /// finished closing ends `missing` and presents nothing.
+    private func clearSheetsForPlace(_ generation: Int, waits: Int = 0, then open: @escaping () -> Void) {
+        guard helpPlacesUI.generation == generation else { return }
         if isEditingAddress { endAddressEditing() }
         guard let sheet = presentedViewController else { return open() }
         if sheet.isBeingDismissed {
-            guard waits < 8 else { return open() }
-            guard let transition = sheet.transitionCoordinator else {
+            guard waits < 8 else { return finishPlace(.missing, generation: generation) }
+            if let transition = sheet.transitionCoordinator {
+                transition.animate(alongsideTransition: nil) { [weak self] _ in
+                    self?.clearSheetsForPlace(generation, waits: waits + 1, then: open)
+                }
+            } else {
                 // Between the dismissal's start and its coordinator: the next turn of the loop.
-                DispatchQueue.main.async { [weak self] in self?.clearSheetsForPlace(waits: waits + 1, then: open) }
-                return
+                Task { @MainActor [weak self] in self?.clearSheetsForPlace(generation, waits: waits + 1, then: open) }
             }
-            transition.animate(alongsideTransition: nil) { [weak self] _ in self?.clearSheetsForPlace(waits: waits + 1, then: open) }
             return
         }
         if sheet === pageSheet {
@@ -187,7 +192,7 @@ extension BrowserViewController: HelpPlaceOpening {
     private func openSettingsPlace(_ place: HelpPlace, generation: Int) {
         let mark = PlaceMarkRequest(target: place.id, windowWidth: view.bounds.width)
         mark.onMarked = { [weak self] found in self?.finishPlace(found ? .marked : .missing, generation: generation) }
-        clearSheetsForPlace { [weak self] in
+        clearSheetsForPlace(generation) { [weak self] in
             guard let self, self.helpPlacesUI.generation == generation else { return }
             self.showSettings(mark: mark)
         }
@@ -227,7 +232,7 @@ extension BrowserViewController: HelpPlaceOpening {
     /// Messages itself: its list, New Message or Add Friends marked in its header. The chat's own
     /// screen is already up on a phone; beside the page, the pane shows Messages.
     private func openMessagesScreenPlace(_ place: HelpPlace, generation: Int) {
-        clearSheetsForPlace { [weak self] in
+        clearSheetsForPlace(generation) { [weak self] in
             guard let self, self.helpPlacesUI.generation == generation else { return }
             if !self.messagesUI.isSurfaceShown, !self.isMessagesInPane { self.showMessages() }
             guard let messages = self.shownMessages else { return self.finishPlace(.missing, generation: generation) }

@@ -39,10 +39,9 @@ import WebEngine
 //           Motion), `held`, `firedAfterRest` (a held press lifted after Messages came to rest
 //           still fired Done), `rest` (beside the page: Done's own action), or the step that
 //           failed (`early`, `missed`, `routed`, `atRest`, `noDone`, `lost`).
-//   pops:   frames at which Messages moved against the state: more of it on screen than the
-//           frame before while the state says closed, or less while it says open (a flash, or
-//           a pane that leaves and comes back), other than carrying on, no faster, the way it
-//           already moved (a spring's speed past a turn). `popAt`: the first one, traced.
+//   pops:   frames at which a view of Messages jumped, or came into or went out of sight in
+//           place (a flash, a pane hidden mid-slide), as drawn (`DebugDrawnMotion`), from
+//           before the run's first tap. `popAt`: the first one.
 //   frames: the run's frames on the main thread, how many came later than one and a half frame
 //           times, and the longest wait in ms (the toggle's hitches, as the simulator shows them).
 extension BrowserViewController {
@@ -96,46 +95,24 @@ extension BrowserViewController {
                 guard let self else { return }
                 view.bringSubviewToFront(report)
                 var mid = "ok"
-                var pops = 0
                 var done = "-"
-                // The first pop: its frame, the state, the share before and after, what was
-                // moving (A: the pane's spring, D: the divider, S: the surface, H: pane hidden),
-                // then the next frames' shares.
-                var popAt = "-", traceLeft = 0, frame = 0
-                var lastMoved: CGFloat?
-                var before: (open: Bool, seen: CGFloat)?
-                let watch = DebugFrameWatch { [weak self] in
+                var frame = 0
+                // Each of Messages' views, as drawn: never a jump, never in or out of sight in place.
+                let surfaceMotion = DebugDrawnMotion(name: "surface")
+                let paneMotion = DebugDrawnMotion(name: "pane")
+                let watch = DebugFrameWatch { [weak self] time in
                     guard let self else { return }
                     if debugMessagesButtonSelected != isMessagesOpen { mid = "differed" }
-                    let now = (open: isMessagesOpen, seen: debugMessagesSeen)
                     frame += 1
-                    let share = { (value: CGFloat) in String(format: "%.2f", value) }
-                    if traceLeft > 0 {
-                        popAt += ">" + share(now.seen)
-                        traceLeft -= 1
-                    }
-                    // A frame where Messages moves against the state, unless it only carries on
-                    // the way it already went, no faster: a spring's speed past a turn, slowing.
-                    // A fresh reversal or a jump is a pop (a flash, or the pane thrown back to the
-                    // edge by a reopen), across a turn too.
-                    if let before {
-                        let moved = now.seen - before.seen
-                        let against = now.open ? -moved : moved
-                        let carrying = lastMoved.map { $0 * moved > 0 && abs(moved) <= abs($0) + 0.005 } ?? false
-                        lastMoved = moved
-                        if against > 0.02, !carrying {
-                            pops += 1
-                            if popAt == "-" {
-                                let moving = (sidePaneUI.isAnimating ? "A" : "") + (sidePaneUI.divider?.isActive == true ? "D" : "")
-                                    + (messagesUI.surfaceDriver.isRunning ? "S" : "")
-                                    + (sidePaneUI.controller?.view.isHidden == true ? "H" : "")
-                                popAt = "f\(frame),open\(now.open ? 1 : 0),\(moving.isEmpty ? "-" : moving),"
-                                    + "\(share(before.seen))>\(share(now.seen))"
-                                traceLeft = 4
-                            }
-                        }
-                    }
-                    before = now
+                    let root = view.layer.presentation()
+                    let surface = debugDrawn(messagesUI.surface?.view, in: root)
+                    surfaceMotion.add(time, surface, travel: root?.bounds.height ?? 0, frame: frame)
+                    let pane = sidePaneUI.controller?.section == .messages ? debugDrawn(sidePaneUI.controller?.view, in: root) : nil
+                    paneMotion.add(time, pane, travel: debugPaneTravel, frame: frame)
+                }
+                // History before the first tap: what was drawn as the run began.
+                for _ in 0..<50 where watch.frames < 3 {
+                    try? await Task.sleep(for: .milliseconds(10))
                 }
                 report.accessibilityLabel = "run \(number + 1)"
                 var want = isMessagesOpen
@@ -220,6 +197,8 @@ extension BrowserViewController {
                 }
                 try? await Task.sleep(for: .seconds(2))
                 watch.stop()
+                let pops = surfaceMotion.pops + paneMotion.pops
+                let popAt = surfaceMotion.first != "-" ? surfaceMotion.first : paneMotion.first
                 report.accessibilityLabel = "rest"
                 lines.append(
                     "\(run.name) want=\(want ? 1 : 0) button=\(debugMessagesButtonSelected ? 1 : 0) owner=\(isMessagesOpen ? 1 : 0) "
@@ -321,34 +300,34 @@ extension BrowserViewController {
     /// How much of Messages is on screen at this frame, 0 to 1, as drawn (presentation layers):
     /// the share of the surface or the pane inside the window, times its opacity. The pane counts
     /// only while it shows Messages.
-    /// How much of the window Messages covers as drawn this frame: the surface or the pane
-    /// showing Messages, its visible area (inside the window, and inside its mask: the divider
-    /// slides the pane as a card as wide as the pages, masked to its column) over the window's,
-    /// times its opacity. Read from the presentation tree only, hidden included: the model is
-    /// what the next frame will draw, not this one (a tap that unhides the pane, read before
-    /// the frame commits, once counted the pane as fully drawn).
-    private var debugMessagesSeen: CGFloat {
-        let root = view.layer.presentation() ?? view.layer
-        let window = view.bounds
-        guard window.width > 0, window.height > 0 else { return 0 }
-        func seen(_ candidate: UIView?) -> CGFloat {
-            guard let candidate, candidate.window != nil else { return 0 }
-            var opacity: CGFloat = 1
-            var walk: UIView? = candidate
-            while let current = walk, current !== view.superview {
-                let drawn = current.layer.presentation() ?? current.layer
-                if drawn.isHidden { return 0 }
-                opacity *= CGFloat(drawn.opacity)
-                walk = current.superview
-            }
-            let drawn = candidate.layer.presentation() ?? candidate.layer
-            var visible = drawn.convert(drawn.bounds, to: root).intersection(window)
-            if let mask = drawn.mask { visible = visible.intersection(drawn.convert(mask.frame, to: root)) }
-            guard !visible.isNull, visible.width > 0, visible.height > 0 else { return 0 }
-            return opacity * (visible.width * visible.height) / (window.width * window.height)
+    /// `candidate` as drawn this frame, in the root's presentation coordinates: its frame
+    /// within its mask (the divider slides the pane as a card as wide as the pages, masked to
+    /// its column), and its opacity down the chain. Nil when it is not drawn: hidden, or never
+    /// committed (no presentation). Read from the presentation tree only: the model is what the
+    /// next frame will draw, and a tap read before the frame commits once counted a pane being
+    /// unhidden as fully drawn.
+    private func debugDrawn(_ candidate: UIView?, in root: CALayer?) -> DebugDrawnMotion.Sample? {
+        guard let candidate, candidate.window != nil, let root else { return nil }
+        var opacity: CGFloat = 1
+        var walk: UIView? = candidate
+        while let current = walk, current !== view.superview {
+            guard let drawn = current.layer.presentation(), !drawn.isHidden else { return nil }
+            opacity *= CGFloat(drawn.opacity)
+            walk = current.superview
         }
-        let pane = sidePaneUI.controller?.section == .messages ? seen(sidePaneUI.controller?.view) : 0
-        return max(seen(messagesUI.surface?.view), pane)
+        guard let drawn = candidate.layer.presentation() else { return nil }
+        var rect = drawn.convert(drawn.bounds, to: root)
+        if let mask = drawn.mask { rect = rect.intersection(drawn.convert(mask.frame, to: root)) }
+        guard !rect.isNull else { return nil }
+        return .init(rect: rect, opacity: opacity, root: root.bounds)
+    }
+
+    /// The farthest the pane's spring can carry it: the divider's span while the divider moves
+    /// it, else its slide from the edge (its column, the fold it crosses, a margin).
+    private var debugPaneTravel: CGFloat {
+        if let span = sidePaneUI.divider?.activeSpan { return span.upperBound - span.lowerBound }
+        guard let column = sidePaneColumnIfOpened() else { return view.bounds.width }
+        return column.width + foldBefore(column) + Spacing.s
     }
 
     private var debugPageTakesTouches: Bool {
@@ -364,13 +343,13 @@ extension BrowserViewController {
 @MainActor
 private final class DebugFrameWatch: NSObject {
     private var link: CADisplayLink?
-    private let each: () -> Void
+    private let each: (CFTimeInterval) -> Void
     private var last: CFTimeInterval = 0
     private(set) var frames = 0
     private(set) var late = 0
     private(set) var worst: CFTimeInterval = 0
 
-    init(each: @escaping () -> Void) {
+    init(each: @escaping (CFTimeInterval) -> Void) {
         self.each = each
         super.init()
         let link = CADisplayLink(target: self, selector: #selector(tick))
@@ -386,12 +365,101 @@ private final class DebugFrameWatch: NSObject {
             worst = max(worst, waited)
         }
         last = link.timestamp
-        each()
+        each(link.timestamp)
     }
 
     func stop() {
         link?.invalidate()
         link = nil
     }
+}
+
+/// One of Messages' views, frame by frame as drawn: a pop is a frame where it jumps, or comes into
+/// or goes out of sight in place.
+///
+/// - In or out of sight: drawn where it was not drawn the frame before (unhidden, added), or
+///   gone while drawn, with any of it visible inside the window. Moving views come and go off
+///   screen or transparent; a flash or a pane hidden mid-slide does not.
+/// - A jump: an edge whose speed changed between two frames by more than the springs that move
+///   Messages can change it. A spring (`Motion`: 0.32 s at the fastest, no bounce, or 0.1 when
+///   flicked) accelerates at most ω²·d + 2ζω·|v| for a distance d to its target, at most its
+///   travel, and speed v; the bound takes ω of the fastest spring, ζ = 1, the travel given, and
+///   a quarter more, plus 4 pt of rounding over the frame. A teleport of δ points reads as a
+///   speed change of δ/dt, so it is caught when δ is above about ω²·travel·dt² (≈ 32 pt for a
+///   300 pt pane at 60 Hz, ≈ 3 times less at 120 Hz). Smaller ones are not told apart from a
+///   spring's own start.
+/// - Opacity: faster than 12 a second (the fades run 0.2 s).
+/// - A change of the window's bounds (rotation, a resize) starts the history again.
+@MainActor
+private final class DebugDrawnMotion {
+    struct Sample {
+        var rect: CGRect
+        var opacity: CGFloat
+        var root: CGRect
+        /// How much of it shows: inside the window, wider and taller than 2 pt, not transparent.
+        var shows: Bool {
+            let inside = rect.intersection(root)
+            return !inside.isNull && inside.width > 2 && inside.height > 2 && opacity > 0.05
+        }
+        var edges: [CGFloat] { [rect.minX, rect.maxX, rect.minY, rect.maxY] }
+    }
+
+    let name: String
+    private(set) var pops = 0
+    /// The first pop: what, at which frame, and the numbers.
+    private(set) var first = "-"
+    private var last: (time: CFTimeInterval, sample: Sample?)?
+    private var speed: (edges: [CGFloat], opacity: CGFloat, dt: CFTimeInterval)?
+    private static let omega = 2 * CGFloat.pi / 0.32
+
+    init(name: String) {
+        self.name = name
+    }
+
+    func add(_ time: CFTimeInterval, _ sample: Sample?, travel: CGFloat, frame: Int) {
+        let previous = last
+        last = (time, sample)
+        guard let previous else { return }
+        let dt = CGFloat(time - previous.time)
+        guard dt > 0.001 else { return }
+        switch (previous.sample, sample) {
+        case (nil, nil):
+            speed = nil
+        case (nil, let now?):
+            speed = nil
+            if now.shows { pop("in,f\(frame),o\(Self.text(now.opacity))") }
+        case (let before?, nil):
+            speed = nil
+            if before.shows { pop("out,f\(frame),o\(Self.text(before.opacity))") }
+        case (let before?, let now?):
+            guard before.root.size == now.root.size else {
+                speed = nil
+                return
+            }
+            let edges = zip(now.edges, before.edges).map { ($0 - $1) / dt }
+            let opacity = (now.opacity - before.opacity) / dt
+            if abs(opacity) > 12 { pop("opacity,f\(frame),\(Self.text(before.opacity))>\(Self.text(now.opacity))") }
+            if let speed {
+                let span = (dt + CGFloat(speed.dt)) / 2
+                for index in edges.indices {
+                    let reach = Self.omega * Self.omega * travel + 2 * Self.omega * abs(speed.edges[index])
+                    let allowed = reach * 1.25 * span + 4 / dt
+                    let change = abs(edges[index] - speed.edges[index])
+                    if change > allowed {
+                        pop("jump,f\(frame),e\(index),\(Int(speed.edges[index]))>\(Int(edges[index])),max\(Int(allowed))")
+                        break
+                    }
+                }
+            }
+            speed = (edges, opacity, Double(dt))
+        }
+    }
+
+    private func pop(_ what: String) {
+        pops += 1
+        if first == "-" { first = name + ":" + what }
+    }
+
+    private static func text(_ value: CGFloat) -> String { String(format: "%.2f", value) }
 }
 #endif

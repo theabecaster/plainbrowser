@@ -1,0 +1,189 @@
+import BrowserCore
+@testable import FeatureUI
+import Foundation
+import Messages
+import MessagesCore
+import Testing
+
+/// Comment mentions' pure rules (docs/research/comment-mentions-design.md §1.6, §2.1, §6): who
+/// the field offers, the words a Post sends and the page it may carry. Each test names its edge
+/// case row in §6.
+@Suite struct SiteCommentMentionsTests {
+    static let me = "00000000-0000-7000-8000-000000000001"
+    static let robinID = "00000000-0000-7000-8000-000000000002"
+    static let leoID = "00000000-0000-7000-8000-000000000004"
+    let robin = CommentFriend(accountID: robinID, handle: "robin", name: "Robin García")
+    let leo = CommentFriend(accountID: leoID, handle: "leo", name: nil)
+
+    /// The token for `friend` over the first `words` in `text`.
+    private func token(_ friend: CommentFriend, _ words: String, in text: String) -> CommentToken {
+        CommentToken(range: (text as NSString).range(of: words), friend: friend)
+    }
+
+    /// Each mention's words in the body as sent.
+    private func spelled(_ sent: SiteCommentMentions.Serialized) -> [String] {
+        sent.mentions.map { (sent.body as NSString).substring(with: NSRange(location: $0.start, length: $0.length)) }
+    }
+
+    // MARK: Who is offered
+
+    @Test func row1_anAtAfterALetterOpensNothing() {
+        #expect(MentionSuggestions.query(in: "ana@x.com", caret: 9) == nil)
+        #expect(MentionSuggestions.query(in: "mail ana@ro", caret: 11) == nil)
+        #expect(MentionSuggestions.query(in: "hi @ro", caret: 6)?.text == "ro", "at a word's start it does")
+    }
+
+    @Test func row3_onlyActiveDMFriendsAreOffered() {
+        let friends = [
+            Friend(id: Self.robinID, handle: "robin", name: "Robin García", conversationID: "dm-1"),
+            Friend(id: Self.me, handle: "me", name: "Me", conversationID: "dm-self"),
+            Friend(id: Self.leoID, handle: "leo", conversationID: "dm-2", isBlocked: true),
+            // Pending, or met only in a group: no DM.
+            Friend(id: "00000000-0000-7000-8000-000000000005", handle: "pending", conversationID: nil),
+            Friend(id: "not-an-account", handle: "odd", conversationID: "dm-3"),
+            Friend(id: "00000000-0000-7000-8000-000000000006", handle: "", conversationID: "dm-4"),
+            Friend(id: "00000000-0000-7000-8000-000000000007", handle: "ana", name: "Ana", conversationID: "dm-5"),
+        ]
+        let offered = SiteCommentMentions.eligible(friends, me: Self.me.uppercased())
+        #expect(offered.map(\.handle) == ["ana", "robin"], "self, blocked, pending, group-only and malformed are left out; in name order")
+    }
+
+    @Test func row8_row10_theStripLeavesOutTheTakenAndThoseAtTheLimit() {
+        let counts = [Self.robinID: FixedChoices.commentMentionsPerFriendPerDay]
+        #expect(SiteCommentMentions.offered([robin, leo], counts: counts, taken: []) == [leo], "row 9's limit: left out")
+        #expect(SiteCommentMentions.offered([robin, leo], counts: [:], taken: [Self.leoID]) == [robin], "one token per person")
+    }
+
+    // MARK: The words a Post sends
+
+    @Test func row4_aFriendWithoutANameIsInsertedAsTheirHandle() {
+        #expect(robin.insertion == "Robin García")
+        #expect(leo.insertion == "@leo")
+        #expect(CommentFriend(accountID: Self.leoID, handle: "leo", name: "  ").insertion == "@leo", "a blank name is no name")
+    }
+
+    @Test func row5_typedWordsAreNeverAMention() {
+        let text = "Robin García and @robin said so"
+        let sent = SiteCommentMentions.serialize(text, tokens: [])
+        #expect(sent.body == text)
+        #expect(sent.mentions.isEmpty, "no token, no mention, no card")
+    }
+
+    @Test func row7_tokensBecomeHandlesWithUTF16RangesAndNames() {
+        let text = "  Olé 👋🏽 Robin García, mira"
+        let sent = SiteCommentMentions.serialize(text, tokens: [token(robin, "Robin García", in: text)])
+        #expect(sent.body == "  Olé 👋🏽 @robin, mira")
+        #expect(spelled(sent) == ["@robin"])
+        #expect(sent.mentions.first?.name == "Robin García")
+        #expect(sent.mentions.first?.accountID == Self.robinID)
+        // As posted: trimmed, every range moved by what left the front.
+        let posted = SiteCommentMentions.posted(text, tokens: [token(robin, "Robin García", in: text)])
+        #expect(posted.body == "Olé 👋🏽 @robin, mira")
+        #expect(spelled(posted) == ["@robin"])
+    }
+
+    @Test func row4d_aTokenTouchingAHandleCharacterGetsASpace() {
+        let text = "See.Robin Garcías and xRobin García" + "Robin García"
+        let ns = text as NSString
+        let first = CommentToken(range: NSRange(location: 4, length: 12), friend: robin)
+        let second = CommentToken(range: NSRange(location: 23, length: 12), friend: leo)
+        let third = CommentToken(range: NSRange(location: 35, length: 12), friend: robin)
+        #expect(ns.substring(with: first.range) == "Robin García")
+        let sent = SiteCommentMentions.serialize(text, tokens: [first, second, third])
+        #expect(sent.body == "See. @robin s and x @leo @robin")
+        #expect(spelled(sent) == ["@robin", "@leo", "@robin"], "all stay mentions")
+        // A `.` followed by a handle character continues the handle; a full stop does not.
+        let dotted = "Robin García.dev"
+        #expect(SiteCommentMentions.serialize(dotted, tokens: [token(robin, "Robin García", in: dotted)]).body == "@robin .dev")
+        let stop = "Robin García. Yes"
+        #expect(SiteCommentMentions.serialize(stop, tokens: [token(robin, "Robin García", in: stop)]).body == "@robin. Yes")
+    }
+
+    @Test func row4e_row51e_aNameThatFailsTheRulesGoesWithoutAName() {
+        for name in ["see www.x.com", "Robin\nGarcía", String(repeating: "r", count: FixedChoices.commentMentionNameScalars + 1)] {
+            let friend = CommentFriend(accountID: Self.robinID, handle: "robin", name: name)
+            let text = "hi " + friend.insertion
+            let sent = SiteCommentMentions.serialize(text, tokens: [CommentToken(range: NSRange(location: 3, length: (friend.insertion as NSString).length), friend: friend)])
+            #expect(sent.mentions.count == 1)
+            #expect(sent.mentions.first?.name == nil, "\(name.debugDescription): no name, readers see @robin")
+            #expect(spelled(sent) == ["@robin"], "never the handle as a name, never the name as words")
+        }
+        let dev = CommentFriend(accountID: Self.robinID, handle: "robin", name: "Robin.dev")
+        let sent = SiteCommentMentions.serialize("Robin.dev", tokens: [CommentToken(range: NSRange(location: 0, length: 9), friend: dev)])
+        #expect(sent.mentions.first?.name == "Robin.dev", "no link in it: kept")
+    }
+
+    @Test func row7a_theCounterCountsTheSerializedText() {
+        // Short names, long handles: what goes is longer than what shows.
+        let long = CommentFriend(accountID: Self.robinID, handle: String(repeating: "r", count: 30), name: "R")
+        let filler = String(repeating: "a", count: 480)
+        let text = filler + " R"
+        let tokens = [CommentToken(range: NSRange(location: 481, length: 1), friend: long)]
+        #expect(text.unicodeScalars.count == 482)
+        #expect(SiteCommentMentions.counted(text, tokens: tokens) == 481 + 31, "the @handle's 31, not the name's 1")
+        #expect(SiteCommentMentions.counted(text, tokens: tokens) > FixedChoices.commentBodyLimit)
+        #expect(SiteCommentMentions.counted("plain", tokens: []) == 5)
+    }
+
+    @Test func row11_theFriendsCurrentHandleIsSent() {
+        let text = "hi Robin García"
+        let picked = token(robin, "Robin García", in: text)
+        // Renamed between the pick and Post: the field's friend now has the new handle.
+        let renamed = CommentToken(range: picked.range, friend: CommentFriend(accountID: Self.robinID, handle: "robin_g", name: "Robin García"))
+        let sent = SiteCommentMentions.serialize(text, tokens: [renamed])
+        #expect(spelled(sent) == ["@robin_g"])
+    }
+
+    @Test func row51d_aTokenAfterAnAddressEndingInSlashOrEqualsGetsASpace() {
+        for address in ["https://nytimes.com/a/", "https://nytimes.com/?q="] {
+            let text = address + "Robin García"
+            let sent = SiteCommentMentions.serialize(text, tokens: [token(robin, "Robin García", in: text)])
+            #expect(sent.body == address + " @robin", "\(address): the link does not swallow the handle")
+            #expect(spelled(sent) == ["@robin"])
+            if let mention = sent.mentions.first, let handle = Range(NSRange(location: mention.start, length: mention.length), in: sent.body) {
+                #expect(!CommentLinks.links(in: sent.body).contains { $0.range.overlaps(handle) }, "the mention is stored")
+            } else {
+                Issue.record("\(address): no mention")
+            }
+        }
+    }
+
+    // MARK: The page (D3)
+
+    @Test func row20_aPageThatFailsARuleIsNeverSent() throws {
+        let host = "nytimes.com"
+        let good = try #require(URL(string: "https://www.nytimes.com/2026/12/09/tech/x.html?page=2"))
+        #expect(SiteCommentMentions.page(for: good, host: host, isPrivate: false) == good.absoluteString)
+        #expect(SiteCommentMentions.page(for: good, host: host, isPrivate: true) == nil, "a private tab never gives one")
+        #expect(SiteCommentMentions.page(for: URL(string: "http://www.nytimes.com/x"), host: host, isPrivate: false) == nil, "https only")
+        #expect(SiteCommentMentions.page(for: URL(string: "https://www.wsj.com/x"), host: host, isPrivate: false) == nil, "another thread's host")
+        #expect(SiteCommentMentions.page(for: URL(string: "https://ana:pw@www.nytimes.com/x"), host: host, isPrivate: false) == nil, "no user name or password")
+        let long = try #require(URL(string: "https://www.nytimes.com/" + String(repeating: "a", count: FixedChoices.commentMentionPageBytes)))
+        #expect(SiteCommentMentions.page(for: long, host: host, isPrivate: false) == nil, "over 2,048 bytes")
+        // The fragment goes; tracking goes as Send in Plain cleans it.
+        let fragment = try #require(URL(string: "https://www.nytimes.com/x.html#comments"))
+        #expect(SiteCommentMentions.page(for: fragment, host: host, isPrivate: false) == "https://www.nytimes.com/x.html")
+        #expect(SiteCommentMentions.page(for: nil, host: host, isPrivate: false) == nil)
+    }
+
+    @Test func row21_readerGivesTheArticlesAddress() throws {
+        // Under Reader the caller hands the article's address, which is the page that goes.
+        let article = try #require(URL(string: "https://www.nytimes.com/2026/12/09/tech/x.html"))
+        #expect(SiteCommentMentions.page(for: article, host: "nytimes.com", isPrivate: false) == article.absoluteString)
+    }
+
+    // MARK: Reading
+
+    @Test func row49_aStoredMentionIsDrawnOnlyOnItsHandleWords() {
+        let body = "@robin see https://nytimes.com/@leo and @leo"
+        let robin = SiteCommentMention(accountID: Self.robinID, handle: "robin", start: 0, length: 6, name: "Robin García")
+        let inLink = SiteCommentMention(accountID: Self.leoID, handle: "leo", start: 31, length: 4, name: "Leo")
+        let leo = SiteCommentMention(accountID: Self.leoID, handle: "leo", start: 40, length: 4, name: nil)
+        let outside = SiteCommentMention(accountID: Self.leoID, handle: "leo", start: 60, length: 4, name: nil)
+        let drawn = SiteCommentMentions.drawable([leo, inLink, robin, outside], in: body)
+        #expect(drawn == [robin, leo], "inside a link or outside the body: plain words")
+        #expect(robin.shown(in: body) == "Robin García")
+        #expect(leo.shown(in: body) == "@leo", "no name: the handle")
+        #expect(SiteCommentMentions.text(body, mentions: [robin, leo]) == "Robin García see https://nytimes.com/@leo and @leo")
+    }
+}

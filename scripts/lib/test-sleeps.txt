@@ -21,6 +21,7 @@
 1 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportSetupTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/ReadingListModelTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/SettingsModelTests.swift
+2 Packages/PlainKit/Tests/FeatureUITests/SiteCommentMentionFieldTests.swift
 6 Packages/PlainKit/Tests/FeatureUITests/SiteCommentsModelTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/UpdateIntroTests.swift
 1 Packages/PlainKit/Tests/IntelligenceTests/HiddenBrowsingTests.swift

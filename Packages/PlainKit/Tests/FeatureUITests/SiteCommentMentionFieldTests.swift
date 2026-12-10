@@ -1,0 +1,635 @@
+#if os(iOS)
+import BrowserCore
+@testable import FeatureUI
+import Foundation
+import Messages
+import MessagesCore
+import SwiftUI
+import Testing
+import UIKit
+
+/// Comment mentions in the sheet (docs/research/comment-mentions-design.md §1.4 to §2.2, §6):
+/// the comment field's names, what a Post hands the client, the page capsule, a mention in a
+/// comment, Remove My Name and a Delete within the window. Each test names its edge case row.
+@MainActor @Suite(.serialized) struct SiteCommentMentionFieldTests {
+    static let me = "00000000-0000-7000-8000-000000000001"
+    static let robinID = "00000000-0000-7000-8000-000000000002"
+    static let leoID = "00000000-0000-7000-8000-000000000004"
+    static let page = "https://www.nytimes.com/2026/12/09/tech/x.html?page=2"
+
+    /// Answers from its settings, and keeps what it was asked.
+    final class Client: SiteCommentsClient, @unchecked Sendable {
+        struct Post {
+            let id: UUID
+            let body: String
+            let mentioning: SiteCommentMentionPost?
+        }
+
+        private let lock = NSLock()
+        private var _posts: [Post] = []
+        private var _removed: [UUID] = []
+        private var _deletes: [UUID] = []
+        private var _windowDeletes: [UUID] = []
+        var page = SiteCommentsPage(comments: [], mentionsOn: true)
+        var postFailure: SiteCommentsPostFailure?
+        var removeFails = false
+        var deleteOutcome = SiteCommentDeleteOutcome.outsideWindow
+        var posts: [Post] { lock.withLock { _posts } }
+        var removed: [UUID] { lock.withLock { _removed } }
+        var deletes: [UUID] { lock.withLock { _deletes } }
+        var windowDeletes: [UUID] { lock.withLock { _windowDeletes } }
+
+        func makeID() -> UUID { UUID() }
+        func read(host: String, cursor: String?) async throws(SiteCommentsReadError) -> SiteCommentsPage { page }
+        func replies(to parent: UUID, host: String, cursor: String?) async throws(SiteCommentsActionError) -> SiteCommentsPage {
+            SiteCommentsPage(comments: [])
+        }
+
+        func post(_ comment: SiteComment, host: String, parent: UUID?, replyTo: String?) async throws(SiteCommentsPostFailure) -> SiteComment {
+            try record(comment, nil)
+        }
+
+        func post(
+            _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost
+        ) async throws(SiteCommentsPostFailure) -> SiteComment {
+            try record(comment, mentioning)
+        }
+
+        private func record(_ comment: SiteComment, _ mentioning: SiteCommentMentionPost?) throws(SiteCommentsPostFailure) -> SiteComment {
+            lock.withLock { _posts.append(Post(id: comment.id, body: comment.body, mentioning: mentioning)) }
+            if let postFailure { throw postFailure }
+            var stored = comment
+            stored.isPending = false
+            return stored
+        }
+
+        func setLiked(_ liked: Bool, comment: UUID) async throws(SiteCommentsActionError) -> (isLiked: Bool, count: Int) { (liked, 0) }
+        func delete(_ comment: UUID) async throws(SiteCommentsActionError) {
+            lock.withLock { _deletes.append(comment) }
+        }
+
+        func report(_ comment: UUID, category: SiteCommentReportCategory, note: String) async throws(SiteCommentsActionError) {}
+        func one(_ comment: UUID, host: String) async throws(SiteCommentsReadError) -> (comment: SiteComment, parent: SiteComment?)? { nil }
+
+        func removeMyName(from comment: UUID) async throws(SiteCommentsActionError) {
+            lock.withLock { _removed.append(comment) }
+            if removeFails { throw .offline }
+        }
+
+        func deleteWithinWindow(_ comment: UUID, host: String, tappedAt: Date) async -> SiteCommentDeleteOutcome {
+            lock.withLock { _windowDeletes.append(comment) }
+            return deleteOutcome
+        }
+    }
+
+    static let friends = [
+        Friend(id: robinID, handle: "robin", name: "Robin García", conversationID: "dm-robin"),
+        Friend(id: leoID, handle: "leo", name: nil, conversationID: "dm-leo"),
+    ]
+
+    private var robin: ChatPerson { SiteCommentsField.person(CommentFriend(accountID: Self.robinID, handle: "robin", name: "Robin García"))! }
+    private var leo: ChatPerson { SiteCommentsField.person(CommentFriend(accountID: Self.leoID, handle: "leo", name: nil))! }
+
+    /// A signed-in sheet with mentions on, its field in a window with the caret.
+    private func sheet(
+        _ client: Client = Client(), friends: [Friend] = Self.friends, account: SiteCommentsAccount = .signedIn(handle: "me", hasConversations: true)
+    ) async -> (SiteCommentsModel, SiteCommentsField, UIWindow) {
+        let model = SiteCommentsModel(host: "nytimes.com", account: account, client: client)
+        model.mentionFriends = { friends }
+        model.ownAccountID = { Self.me }
+        await model.load()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        let field = model.field
+        field.textView.frame = CGRect(x: 16, y: 600, width: 358, height: 40)
+        field.stripContainer.frame = CGRect(x: 16, y: 300, width: 358, height: 280)
+        window.addSubview(field.stripContainer)
+        window.addSubview(field.textView)
+        window.makeKeyAndVisible()
+        _ = field.textView.becomeFirstResponder()
+        return (model, field, window)
+    }
+
+    private func type(_ text: String, in field: SiteCommentsField) {
+        field.textView.insertText(text)
+    }
+
+    /// Backspace as the keyboard sends it: the delegate is asked first.
+    private func backspace(_ field: SiteCommentsField) {
+        let view = field.textView
+        let caret = view.selectedRange.location
+        guard caret > 0 else { return }
+        let range = (view.text as NSString).rangeOfComposedCharacterSequence(at: caret - 1)
+        if field.textView(view, shouldChangeTextIn: range, replacementText: "") { view.deleteBackward() }
+    }
+
+    /// Ends the run loop's turn, so each step is an Undo step of its own, as a keystroke is:
+    /// nothing reports the end of an undo group, so this pause stays (as in ComposerMentionTests).
+    private func nextTurn() async {
+        try? await Task.sleep(for: .milliseconds(60))
+    }
+
+    /// A bounded wait: the sleep is the poll's interval.
+    private func until(_ condition: @MainActor () -> Bool) async {
+        for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    /// The model's turn after the client answered.
+    private func settle() async {
+        for _ in 0..<20 { await Task.yield() }
+    }
+
+    private func pasteboard() -> UIPasteboard {
+        UIPasteboard(name: UIPasteboard.Name("plain-comment-mentions-\(UUID().uuidString)"), create: true)!
+    }
+
+    // MARK: The strip
+
+    @Test func row2_noStripSignedOutWithoutFriendsOrWithTheFeatureOff() async {
+        let (model, field, window) = await sheet(friends: [])
+        defer { window.isHidden = true; model.close() }
+        type("hi @r", in: field)
+        #expect(!field.mentions.isListShown, "no friends: no strip")
+
+        let (outModel, outField, outWindow) = await sheet(account: .signedOut)
+        defer { outWindow.isHidden = true; outModel.close() }
+        type("hi @r", in: outField)
+        #expect(!outField.mentions.isListShown, "signed out: no strip")
+
+        let off = Client()
+        off.page = SiteCommentsPage(comments: [], mentionsOn: false)
+        let (offModel, offField, offWindow) = await sheet(off)
+        defer { offWindow.isHidden = true; offModel.close() }
+        type("hi @r", in: offField)
+        #expect(!offField.mentions.isListShown, "the thread's answer said nothing of mentions: no strip")
+
+        let (onModel, onField, onWindow) = await sheet()
+        defer { onWindow.isHidden = true; onModel.close() }
+        type("hi @r", in: onField)
+        #expect(onField.mentions.isListShown, "a friend matches: the strip")
+    }
+
+    @Test func row8_theStripStopsAtFive() async {
+        let six = (0..<6).map { Friend(id: String(format: "00000000-0000-7000-8000-%012d", 100 + $0), handle: "f\($0)", name: "F\($0)", conversationID: "dm-\($0)") }
+        let (model, field, window) = await sheet(friends: six)
+        defer { window.isHidden = true; model.close() }
+        for index in 0..<5 {
+            type("@f\(index)", in: field)
+            let person = field.mentions.people.first { $0.handle == "f\(index)" }!
+            field.mentions.pick(person, how: "test")
+            await nextTurn()
+        }
+        #expect(field.tokens.count == FixedChoices.commentMentionsPerComment)
+        type("@f5", in: field)
+        #expect(!field.mentions.isListShown, "5 named: @ opens nothing more")
+    }
+
+    @Test func row10_aFriendAlreadyNamedIsNotOfferedAndASecondTokenBecomesTheirHandle() async {
+        let (model, field, window) = await sheet()
+        defer { window.isHidden = true; model.close() }
+        type("@ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        type("@r", in: field)
+        #expect(!field.mentions.isListShown, "Robin is in the field already: nobody left to offer for @r")
+        // A second token for one person by any other path (a draft put back) is the handle.
+        let text = "Robin García and Robin García"
+        let friend = CommentFriend(accountID: Self.robinID, handle: "robin", name: "Robin García")
+        field.setText(text, tokens: [
+            CommentToken(range: NSRange(location: 0, length: 12), friend: friend),
+            CommentToken(range: NSRange(location: 17, length: 12), friend: friend),
+        ])
+        #expect(field.text == "Robin García and @robin")
+        #expect(field.tokens.count == 1)
+    }
+
+    // MARK: The names in the field
+
+    @Test func row4_aPickIsOneTokenAndBackspaceTakesItWhole() async {
+        let (model, field, window) = await sheet()
+        defer { window.isHidden = true; model.close() }
+        type("hi @ro", in: field)
+        #expect(field.mentions.isListShown)
+        field.mentions.pick(robin, how: "test")
+        #expect(field.text == "hi Robin García ")
+        #expect(field.tokens.map(\.friend.accountID) == [Self.robinID])
+        await nextTurn()
+        backspace(field)
+        await nextTurn()
+        backspace(field)
+        await nextTurn()
+        #expect(field.text.trimmingCharacters(in: .whitespaces) == "hi", "Backspace at the name's end takes it whole")
+        #expect(field.tokens.isEmpty)
+        // A friend with no name: their handle, as a token.
+        type(" @le", in: field)
+        field.mentions.pick(leo, how: "test")
+        #expect(field.text.hasSuffix("@leo "))
+        #expect(field.tokens.map(\.friend.handle) == ["leo"])
+    }
+
+    @Test func row4a_anEditOverPartOfANameTakesTheWholeName() async {
+        let (model, field, window) = await sheet()
+        defer { window.isHidden = true; model.close() }
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        // Typing over "bin Ga".
+        let partial = NSRange(location: 5, length: 6)
+        if field.textView(field.textView, shouldChangeTextIn: partial, replacementText: "x") {
+            field.textView.selectedRange = partial
+            field.textView.insertText("x")
+        }
+        #expect(field.text == "hi x ", "the edit covered the whole name, never half of it")
+        #expect(field.tokens.isEmpty)
+        // Paste over part of a name.
+        let board = pasteboard()
+        board.string = "pasted"
+        field.textView.pasteboard = board
+        type("@ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        let name = (field.text as NSString).range(of: "Robin García")
+        field.textView.selectedRange = NSRange(location: name.location + 2, length: 3)
+        field.textView.paste(nil)
+        #expect(!field.text.contains("Rob"), "the paste took the whole name")
+        #expect(field.text.contains("pasted"))
+        #expect(field.tokens.isEmpty)
+        UIPasteboard.remove(withName: board.name)
+    }
+
+    @Test func row4b_copyAndCutPutHandlesOnThePasteboard() async {
+        let (model, field, window) = await sheet()
+        defer { window.isHidden = true; model.close() }
+        let board = pasteboard()
+        field.textView.pasteboard = board
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        type("there", in: field)
+        field.textView.selectedRange = NSRange(location: 0, length: (field.text as NSString).length)
+        field.textView.copy(nil)
+        #expect(board.string == "hi @robin there", "Copy never hands out the name")
+        // Cut from inside the name takes the whole name.
+        field.textView.selectedRange = NSRange(location: 4, length: 2)
+        field.textView.cut(nil)
+        #expect(board.string == "@robin")
+        #expect(field.text == "hi  there")
+        #expect(field.tokens.isEmpty)
+        UIPasteboard.remove(withName: board.name)
+    }
+
+    @Test func row4c_undoAndAFailedPostBringTheTokenBack() async throws {
+        let client = Client()
+        let (model, field, window) = await sheet(client)
+        defer { window.isHidden = true; model.close() }
+        type("hi @ro", in: field)
+        await nextTurn()
+        field.mentions.pick(robin, how: "test")
+        await nextTurn()
+        backspace(field)
+        await nextTurn()
+        backspace(field)
+        await nextTurn()
+        #expect(field.tokens.isEmpty)
+        let undo = try #require(field.textView.undoManager)
+        undo.undo()
+        await nextTurn()
+        #expect(field.text == "hi Robin García")
+        #expect(field.tokens.map(\.friend.accountID) == [Self.robinID], "the name is a name again")
+
+        // A refused post: the draft comes back with its names.
+        client.postFailure = .offline
+        model.post()
+        await until { !model.isPosting && model.postFailure != nil }
+        #expect(field.text == "hi Robin García")
+        #expect(field.tokens.map(\.friend.accountID) == [Self.robinID])
+        #expect(model.draftHasMention)
+    }
+
+    @Test func row6_aNameWhosePersonIsBlockedBecomesTheirHandle() async {
+        var friends = Self.friends
+        let (model, field, window) = await sheet(friends: friends)
+        defer { window.isHidden = true; model.close() }
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        type("!", in: field)
+        friends[0].isBlocked = true
+        let blocked = friends
+        model.mentionFriends = { blocked }
+        model.friendsChanged()
+        #expect(field.text == "hi @robin !", "never the name as plain words")
+        #expect(field.tokens.isEmpty)
+        #expect(model.draft == "hi @robin !")
+        // Unfriended (the DM gone) the same.
+        type(" @le", in: field)
+        field.mentions.pick(leo, how: "test")
+        model.mentionFriends = { [] }
+        model.friendsChanged()
+        #expect(field.text.hasSuffix("@leo "))
+        #expect(field.tokens.isEmpty)
+    }
+
+    // MARK: Post
+
+    @Test func row7_row11_postSendsHandlesRangesNamesAndTheFrozenRecipients() async {
+        let client = Client()
+        var friends = Self.friends
+        let (model, field, window) = await sheet(client, friends: friends)
+        defer { window.isHidden = true; model.close() }
+        model.setPage(Self.page)
+        type("  Olé @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        type("and @le", in: field)
+        field.mentions.pick(leo, how: "test")
+        // Robin renamed their handle before Post: the current one goes.
+        friends[0].handle = "robin_g"
+        let renamed = friends
+        model.mentionFriends = { renamed }
+        model.friendsChanged()
+        model.post()
+        await until { client.posts.count == 1 && !model.isPosting }
+        let post = client.posts[0]
+        #expect(post.body == "Olé @robin_g and @leo")
+        let mentions = post.mentioning?.mentions ?? []
+        #expect(mentions.map { (post.body as NSString).substring(with: NSRange(location: $0.start, length: $0.length)) } == ["@robin_g", "@leo"])
+        #expect(mentions.map(\.name) == ["Robin García", nil], "no name for a friend without one")
+        #expect(post.mentioning?.recipients == [Self.robinID, Self.leoID])
+        #expect(post.mentioning?.page == Self.page, "the page the capsule showed")
+        #expect(field.text.isEmpty)
+        #expect(model.threads.first?.root.mentions.count == 2, "the comment shows with its mentions")
+    }
+
+    @Test func row7a_postRefusesPastTheLimitOfTheSerializedText() async {
+        let long = [Friend(id: Self.robinID, handle: String(repeating: "r", count: 30), name: "R", conversationID: "dm")]
+        let (model, field, window) = await sheet(friends: long)
+        defer { window.isHidden = true; model.close() }
+        type(String(repeating: "a", count: 470) + " @r", in: field)
+        let person = field.mentions.people[0]
+        field.mentions.pick(person, how: "test")
+        #expect(model.draft.unicodeScalars.count < FixedChoices.commentBodyLimit, "what shows is short")
+        #expect(model.charactersLeft < 0, "what goes is past 500")
+        #expect(!model.canPost)
+    }
+
+    @Test func aFriendAtTheDailyLimitAtPostBecomesTheirHandle() async {
+        let client = Client()
+        let (model, field, window) = await sheet(client)
+        defer { window.isHidden = true; model.close() }
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        model.mentionCounts = { _, _ in [Self.robinID: FixedChoices.commentMentionsPerFriendPerDay] }
+        model.post()
+        await until { client.posts.count == 1 && !model.isPosting }
+        #expect(client.posts[0].body == "hi @robin")
+        #expect(client.posts[0].mentioning == nil, "nobody is told")
+    }
+
+    // MARK: The page capsule (D3)
+
+    @Test func row20_theCapsuleShowsOnlyAPageThatPassesAndIsNotLeftOut() async {
+        let client = Client()
+        let (model, field, window) = await sheet(client)
+        defer { window.isHidden = true; model.close() }
+        model.pageChanged(URL(string: Self.page), isPrivate: false)
+        #expect(model.page == Self.page)
+        #expect(!model.showsPage, "no mention yet: no capsule")
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        #expect(model.showsPage)
+        model.pageMeasured(fits: false)
+        #expect(!model.showsPage, "too long for 3 lines: never sent")
+        model.pageMeasured(fits: true)
+        model.removePage()
+        #expect(!model.showsPage)
+        model.post()
+        await until { client.posts.count == 1 && !model.isPosting }
+        #expect(client.posts[0].mentioning?.page == nil, "left out: no page")
+        #expect(!model.pageRemoved, "the next draft shows it again")
+        // Pages that fail a rule never show.
+        model.pageChanged(URL(string: "http://www.nytimes.com/x"), isPrivate: false)
+        #expect(model.page == nil)
+        model.pageChanged(URL(string: Self.page), isPrivate: true)
+        #expect(model.page == nil, "a private tab never gives one")
+        #expect(SiteCommentsComposer.pageFits("www.nytimes.com/x", width: 300))
+        #expect(!SiteCommentsComposer.pageFits(String(repeating: "www.nytimes.com/abcdefgh/", count: 40), width: 300))
+    }
+
+    @Test func row20a_aNewAddressReplacesTheCapsuleAndPostSendsTheStringOnScreen() async {
+        let client = Client()
+        let (model, field, window) = await sheet(client)
+        defer { window.isHidden = true; model.close() }
+        model.pageChanged(URL(string: Self.page), isPrivate: false)
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        let next = "https://www.nytimes.com/2026/12/10/tech/y.html"
+        model.pageChanged(URL(string: next), isPrivate: false)
+        #expect(model.page == next)
+        model.post()
+        await until { client.posts.count == 1 && !model.isPosting }
+        #expect(client.posts[0].mentioning?.page == next)
+    }
+
+    // MARK: A mention in a comment
+
+    private func comment(by author: String = "ana", mentioning mentions: [SiteCommentMention]) -> SiteComment {
+        SiteComment(authorID: "00000000-0000-7000-8000-000000000009", handle: author, body: "@me and @robin, look", created: Date(), mentions: mentions)
+    }
+
+    private var mine: SiteCommentMention { SiteCommentMention(accountID: Self.me, handle: "me", start: 0, length: 3, name: "Me Myself") }
+    private var robinMention: SiteCommentMention { SiteCommentMention(accountID: Self.robinID, handle: "robin", start: 8, length: 6, name: "Robin G") }
+
+    @Test func row49_aTapOnAMentionFollowsTheUsernamesRules() async throws {
+        let client = Client()
+        let comment = comment(mentioning: [mine, robinMention])
+        client.page = SiteCommentsPage(comments: [comment], mentionsOn: true)
+        var asked: [SiteCommentsIntent] = []
+        var passports = 0
+        var people: [SiteComment] = []
+
+        let out = SiteCommentsModel(host: "nytimes.com", account: .signedOut, client: client)
+        out.makePerson = { people.append($0); return nil }
+        out.onNeedsPassport = { asked.append($0) }
+        await out.load()
+        #expect(out.mentionTap(robinMention, in: comment) == .signIn)
+        out.openMention(robinMention, in: comment)
+        #expect(asked == [.mention(comment.id, account: Self.robinID)], "signed out: the sign-in first")
+        out.close()
+
+        let model = SiteCommentsModel(host: "nytimes.com", account: .signedIn(handle: "me", hasConversations: true), client: client)
+        model.ownAccountID = { Self.me }
+        model.makePerson = { people.append($0); return nil }
+        model.onOpenPassport = { passports += 1 }
+        await model.load()
+        #expect(model.mentionTap(mine, in: comment) == .own)
+        model.openMention(mine, in: comment)
+        #expect(passports == 1, "one's own: one's own Passport")
+        #expect(model.mentionTap(robinMention, in: comment) == .person)
+        model.openMention(robinMention, in: comment)
+        let met = try #require(people.last)
+        #expect(met.authorID == Self.robinID)
+        #expect(met.handle == "robin", "the card has the @handle")
+        #expect(met.body.isEmpty && met.handle != "Robin G", "never the comment's name")
+        var deleted = comment
+        deleted.state = .deleted
+        #expect(model.mentionTap(robinMention, in: deleted) == .none)
+        model.close()
+    }
+
+    @Test func row50_onesOwnMentionIsWashed() async {
+        let client = Client()
+        let model = SiteCommentsModel(host: "nytimes.com", account: .signedIn(handle: "me", hasConversations: true), client: client)
+        model.ownAccountID = { Self.me.uppercased() }
+        #expect(model.isOwnMention(mine))
+        #expect(!model.isOwnMention(robinMention))
+        let text = SiteCommentText.attributed(
+            "@me and @robin, look", accent: .blue, quiet: .gray, mentions: [mine, robinMention], tappable: true,
+            isMine: { model.isOwnMention($0) }, wash: .yellow
+        )
+        let washed = text.runs.filter { $0.backgroundColor != nil }.map { String(text[$0.range].characters) }
+        #expect(washed == ["Me Myself"])
+        let tappable = text.runs.compactMap { $0.link }.compactMap { SiteCommentText.mentionAccount($0) }
+        #expect(tappable == [Self.me, Self.robinID], "each mention is a button")
+        model.close()
+    }
+
+    @Test func row51_removeMyNameIsInTheMenuOfTheMentionedAndTurnsItToWords() async {
+        let client = Client()
+        let comment = comment(mentioning: [mine, robinMention])
+        client.page = SiteCommentsPage(comments: [comment], mentionsOn: true)
+        let model = SiteCommentsModel(host: "nytimes.com", account: .signedIn(handle: "me", hasConversations: true), client: client)
+        model.ownAccountID = { Self.me }
+        await model.load()
+        #expect(model.canRemoveMyName(comment))
+        #expect(!model.canRemoveMyName(self.comment(mentioning: [robinMention])), "not mentioned: not offered")
+        model.removeMyName(from: comment)
+        await until { model.threads.first?.root.mentions.count == 1 }
+        #expect(client.removed == [comment.id])
+        #expect(model.threads.first?.root.mentions == [robinMention], "only one's own name went")
+        #expect(!model.removeNameFailed)
+        model.close()
+    }
+
+    @Test func row51b_aFailedRemoveSaysSoAndKeepsTheName() async {
+        let client = Client()
+        client.removeFails = true
+        let comment = comment(mentioning: [mine])
+        client.page = SiteCommentsPage(comments: [comment], mentionsOn: true)
+        let model = SiteCommentsModel(host: "nytimes.com", account: .signedIn(handle: "me", hasConversations: true), client: client)
+        model.ownAccountID = { Self.me }
+        await model.load()
+        model.removeMyName(from: comment)
+        await until { model.removeNameFailed }
+        #expect(model.removeNameFailed, "Couldn't remove your name., with OK")
+        #expect(model.threads.first?.root.mentions == [mine], "the item stays")
+        model.close()
+    }
+
+    @Test func row51a_row51b_row51c_theCardsMenuOffersRemoveMyNameOnlyOnAnIncomingMentionCard() async throws {
+        let model = MessagesFixtureModel(.standard)
+        let id = try #require(model.conversations.first { !$0.isGroup }?.id)
+        let controller = ConversationViewController(conversation: id, model: model, host: QuietHost())
+        controller.loadViewIfNeeded()
+        let them = ChatPerson(id: UUID(), name: "Ana", handle: "ana")
+        let comment = UUID()
+        var incoming = ChatMessage(id: UUID(), sender: them, isOwn: false, text: "", date: Date())
+        incoming.commentMention = ChatCommentMention(comment: comment, nameRemoved: false)
+        #expect(controller.removeMyNameAction(for: incoming)?.title == SiteCommentsWording.removeMyName)
+        var sent = incoming
+        sent.isOwn = true
+        #expect(controller.removeMyNameAction(for: sent) == nil, "row 51a: a sent card never offers it")
+        var removed = incoming
+        removed.commentMention?.nameRemoved = true
+        #expect(controller.removeMyNameAction(for: removed) == nil, "row 51b: once removed the item leaves")
+        var ordinary = incoming
+        ordinary.commentMention = nil
+        #expect(controller.removeMyNameAction(for: ordinary) == nil, "row 51c: an ordinary comment card (a group, a request)")
+        #expect(await model.removeMyName(fromComment: comment), "the fixture's server says yes while online")
+    }
+
+    // MARK: Delete within the window (D5)
+
+    private func ownComment() -> SiteComment {
+        SiteComment(authorID: Self.me, handle: "me", isOwn: true, body: "mine", created: Date())
+    }
+
+    @Test func row52b2_row52e_aDeleteThatCertainlyDidNotHappenComesBack() async {
+        for outcome in [SiteCommentDeleteOutcome.notDeleted(.offline), .notDeleted(.server)] {
+            let client = Client()
+            let own = ownComment()
+            client.page = SiteCommentsPage(comments: [own], mentionsOn: true)
+            client.deleteOutcome = outcome
+            let model = SiteCommentsModel(host: "nytimes.com", account: .signedIn(handle: "me", hasConversations: true), client: client)
+            await model.load()
+            model.delete(own)
+            await until { model.toast != nil }
+            #expect(model.threads.map(\.id) == [own.id], "\(outcome): the comment is back")
+            #expect(model.toast != nil, "with a line")
+            #expect(client.deletes.isEmpty, "Messages owned the delete: the sheet sent none of its own")
+            model.close()
+        }
+    }
+
+    @Test func row52f_row52b3_anUnknownOutcomeStaysHiddenAndSaysNothing() async {
+        let client = Client()
+        let own = ownComment()
+        client.page = SiteCommentsPage(comments: [own], mentionsOn: true)
+        client.deleteOutcome = .pending
+        let model = SiteCommentsModel(host: "nytimes.com", account: .signedIn(handle: "me", hasConversations: true), client: client)
+        model.isDeleting = { $0 == own.id }
+        await model.load()
+        #expect(model.threads.isEmpty, "row 52b3: a reopened thread keeps it hidden while Messages deletes it")
+        await model.load()
+        #expect(model.threads.isEmpty)
+        let shown = SiteCommentsModel(host: "nytimes.com", account: .signedIn(handle: "me", hasConversations: true), client: client)
+        await shown.load()
+        shown.delete(own)
+        await until { client.windowDeletes.count == 1 }
+        await settle()
+        #expect(shown.threads.isEmpty, "row 52f: still gone")
+        #expect(shown.toast == nil, "no Couldn't delete. for an unknown outcome")
+        model.close()
+        shown.close()
+    }
+
+    @Test func row52f3_aLaterRefusalPutsTheCommentBackWithALine() async {
+        let client = Client()
+        let own = ownComment()
+        client.page = SiteCommentsPage(comments: [own], mentionsOn: true)
+        client.deleteOutcome = .pending
+        let model = SiteCommentsModel(host: "nytimes.com", account: .signedIn(handle: "me", hasConversations: true), client: client)
+        await model.load()
+        model.delete(own)
+        #expect(model.threads.isEmpty)
+        // Messages' GET …/mine said it is still there, once the sheet kept its copy.
+        var refused = false
+        await until {
+            refused = refused || model.deleteRefused(own.id)
+            return refused
+        }
+        #expect(refused)
+        #expect(model.threads.map(\.id) == [own.id])
+        #expect(model.toast != nil)
+        #expect(!model.deleteRefused(own.id), "once")
+        model.close()
+    }
+
+    @Test func aDeleteOutsideTheWindowIsTheSheetsOwn() async {
+        let client = Client()
+        let own = ownComment()
+        client.page = SiteCommentsPage(comments: [own], mentionsOn: true)
+        let model = SiteCommentsModel(host: "nytimes.com", account: .signedIn(handle: "me", hasConversations: true), client: client)
+        await model.load()
+        model.delete(own)
+        await until { !client.deletes.isEmpty }
+        #expect(client.deletes == [own.id])
+        model.close()
+    }
+}
+
+private final class QuietHost: ConversationHost {
+    func conversation(_ conversation: ConversationViewController, openPost message: ChatMessage) {}
+    func conversation(_ conversation: ConversationViewController, openLink url: URL) {}
+    func conversationShowInfo(_ conversation: ConversationViewController) {}
+    func conversationGoBack(_ conversation: ConversationViewController) {}
+    func conversation(_ conversation: ConversationViewController, say text: String) {}
+    func conversationDidDeliverSend(_ conversation: ConversationViewController) {}
+    func conversation(_ conversation: ConversationViewController, menuItemsFor message: ChatMessage) -> [UIMenuElement] { [] }
+    var conversationCanCheckCode: Bool { false }
+    func conversation(_ conversation: ConversationViewController, checkCodeOf person: ChatPerson) {}
+}
+#endif

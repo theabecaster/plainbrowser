@@ -670,7 +670,8 @@
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Nearby.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Passport.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+HiddenMessages.swift",
-        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Mentions.swift"
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Mentions.swift",
+        "Packages/PlainKit/Sources/BrowserCore/SiteComments/FixedChoices+CommentMentions.swift"
       ],
       "classes": [
         "MentionsTests",
@@ -693,7 +694,8 @@
         "MessagesMediaPerfTests",
         "PostPreviewCaptureTests",
         "CommentPersonTests",
-        "CommentPersonCaptureTests"
+        "CommentPersonCaptureTests",
+        "CommentMentionsTests"
       ]
     },
     "autofill": {

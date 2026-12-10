@@ -79,9 +79,43 @@ does not exist.
 
 - A failed test runs once more, alone. If it passes, it is **FLAKY**: the summary says so, and it
   goes into `build/flaky.log` (time, lane, commit, test). The run counts as passed, never silently.
+  The macOS `swift test` run and the simulator runs do the same: every failure of a run that
+  reached all its tests is collected first, then the failed ones run once more, together. Only a
+  run cut short (a crash) fails without the second try.
 - A test that flakes twice in a week goes into `PlainUITests/quarantine.txt` with a date, a reason
   and the lane that fixes it. Tiers 1 and 2 skip it; tier 3 still runs it.
 - A test that fails twice is a failure.
+
+## Writing tests that survive load
+
+The test Macs run several lanes at once: load averages of 50 to 400 are normal (2026-12-09). A
+test that passes on a quiet Mac and fails there is broken, not unlucky. The patterns that broke,
+and what replaced them (lane flaky-load):
+
+- **Never sleep, then check.** A sleep is a guess about how long something takes. Wait for the
+  thing the check reads: the model's own task (`HistoryModel.searchSettled()`), the text the page
+  shows (`waitUntilAsync` in WebEngineTests, not "the translator was asked, sleep 100 ms"), the
+  end of an actor's queue (`SystemSync.settled()`).
+- **Wait for the whole operation, not its first sign.** SystemSync writes the shared file, then
+  Spotlight, then Spotlight's record: a test that saw the file and read the record raced the rest.
+- **Stop what the test does not test.** Messages' sign-up starts the loops, and their connect syncs
+  the account's data on a task of its own; a test that makes the server fail once must close Plain
+  first (`closeForTest()`), or that sync takes the failure.
+- **A pause orders nothing.** "The old read lands during the search pause" holds on a quiet Mac
+  only. Check what must hold in every order (never the old query's rows), then wait for the end.
+- **A deadline is a guard against a hang, never a measurement.** Every wait returns as soon as its
+  condition holds, so its deadline costs nothing on a pass: 30 s for our own pipelines (Messages'
+  `eventually`, SystemSyncTests), 60 s for a wait on WebKit's processes (WebEngineTests'
+  `webKitWait`: a page's request took over 15 s to reach the test server). A two-second poll
+  was what failed. Raise a deadline only for a wait on something outside Plain, and say why.
+- **A sleep is fine only for "nothing happens".** A check that something did not happen may wait a
+  short while first: a slow Mac makes it pass, never fail. Say so in a comment.
+- **Polls stay bounded and say what they waited for**, so a failure names the step.
+
+`scripts/check.sh --lint` counts the sleeps in each test file against
+`scripts/lib/test-sleeps.txt` and fails when a file has more: wait for the event instead. A sleep
+that must stay (a poll's interval, a "nothing happens" pause) goes into that file on purpose, with
+a comment at the sleep (`python3 scripts/lib/test_sleeps.py --update` after removing some).
 
 ## Slow tests
 

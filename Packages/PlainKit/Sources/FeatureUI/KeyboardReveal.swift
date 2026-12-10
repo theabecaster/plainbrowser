@@ -107,12 +107,15 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
     /// The window scene's geometry, watched for a window that moves over a still keyboard.
     private var sceneGeometry: NSKeyValueObservation?
 
-    /// `ignoresSwiftUIKeyboard`: the content takes no keyboard room of SwiftUI's own
-    /// (`KeyboardFree`). The report keeps SwiftUI's: its list needed it to keep the note whole
-    /// over the keyboard on the iPhone 17 (matrix, 2026-12-09), and in a drag only the list's
-    /// insets move, never a page laid out again.
-    init(rootView: Content, ignoresSwiftUIKeyboard: Bool = true) {
-        hosting = UIHostingController(rootView: KeyboardFree(content: rootView, isOn: ignoresSwiftUIKeyboard))
+    /// The room follows the keyboard live (`keyboardLayoutGuide`, with SwiftUI's own keyboard
+    /// room on), as before 2026-12-09: the report sheet. With the room set at rest its note's last
+    /// line sat under the keyboard's edge on the iPhone 17 (matrix, 2026-12-09: 6 runs of 6,
+    /// whole on dev), and its page is a list, not a form laid out again for its room.
+    private let followsKeyboardLive: Bool
+
+    init(rootView: Content, followsKeyboardLive: Bool = false) {
+        self.followsKeyboardLive = followsKeyboardLive
+        hosting = UIHostingController(rootView: KeyboardFree(content: rootView, isOn: !followsKeyboardLive))
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -131,8 +134,14 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
         view.addSubview(hosting.view)
         // With no keyboard the content runs to the sheet's foot (SwiftUI keeps the home
         // indicator's room); with one, to the keyboard's top (`keyboardWillMove`).
-        let foot = hosting.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
-        self.foot = foot
+        let foot: NSLayoutConstraint
+        if followsKeyboardLive {
+            view.keyboardLayoutGuide.usesBottomSafeArea = false
+            foot = hosting.view.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
+        } else {
+            foot = hosting.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            self.foot = foot
+        }
         NSLayoutConstraint.activate([
             hosting.view.topAnchor.constraint(equalTo: view.topAnchor),
             hosting.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),

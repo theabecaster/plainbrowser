@@ -12,7 +12,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   moves every frame of a drag, and SwiftUI's own keyboard room followed the drag too, so the
   whole sign-in page laid out again each frame. The room is now set when the keyboard moves
   only and SwiftUI's is off; the dragged sheet moves as one picture. The same fix covers the
-  signed-in Passport (Edit Profile, Add Friends' search); the report sheet gets the first half.
+  signed-in Passport (Edit Profile, Add Friends' search); the report sheet is as it was.
   docs/decisions.md, "The keyboard sheet holds still while it is dragged".
 
 - **Mention people in group chats (owner, 2026-12-09):** "in group chats I should be able to tag

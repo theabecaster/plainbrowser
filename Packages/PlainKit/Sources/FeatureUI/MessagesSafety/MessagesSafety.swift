@@ -32,8 +32,8 @@ public final class MessagesSafety {
         }
         // The sheet's content ends at the keyboard's top: hosted as is, the report's list kept no
         // room for the keyboard and the note stayed under it (keyboard pass, 2026-12-05).
-        // SwiftUI's keyboard room stays on for its list (`KeyboardFittingSheet.init`).
-        let controller = KeyboardFittingSheet(rootView: ReportView(model: model) { host?.dismiss(animated: true) }, ignoresSwiftUIKeyboard: false)
+        // Its room follows the keyboard live (`KeyboardFittingSheet.followsKeyboardLive`).
+        let controller = KeyboardFittingSheet(rootView: ReportView(model: model) { host?.dismiss(animated: true) }, followsKeyboardLive: true)
         host = controller
         controller.modalPresentationStyle = .formSheet
         controller.sheetPresentationController?.prefersGrabberVisible = false

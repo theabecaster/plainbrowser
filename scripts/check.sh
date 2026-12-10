@@ -19,6 +19,9 @@
 #                   (scripts/help-lint.py)
 #   --status [rev]  whether rev (default HEAD) has a green tier-2 result; scripts/testflight.sh asks
 #
+# --merge also fails when Plain Team's prompt, model or help changed since the last passing smoke
+# eval on dev (tools/plain-friends/eval/last-smoke.json; docs/testing.md, "Plain Team's eval").
+#
 # The lane (the job's folder on the test Mac) is PLAIN_LANE or this checkout's folder name. Its
 # simulators are plain-<lane>-*, made and deleted by scripts/test.sh. Results come back to
 # build/check/<time>/ (summary.txt, logs, and the result bundles when something failed); flaky
@@ -41,7 +44,7 @@ while (( $# )); do
     --base) base=$2; shift ;;
     --lint) lint=1 ;;
     --status) want_status=1; [[ ${2:-} != -* && -n ${2:-} ]] && { status_rev=$2; shift; } ;;
-    -h|--help) sed -n '2,25p' $0; exit 0 ;;
+    -h|--help) sed -n '2,28p' $0; exit 0 ;;
     *) print -u2 "check.sh: unknown argument $1 (see --help)"; exit 2 ;;
   esac
   shift
@@ -121,6 +124,30 @@ for framework in $lazy_frameworks; do
   fi
 done
 (( lint )) && { print "check lint: ok"; exit 0; }
+
+# Tier 2 only: a change to Plain Team's prompt, model or help needs a passing smoke eval on dev
+# of exactly what it ships (docs/research/team-friend-design.md §12.4). The hashes are computed
+# here, offline, the way the bot computes them, and compared with the last passing smoke run's.
+if (( tier == 2 )); then
+  eval_paths=(tools/plain-friends/assist/ tools/plain-friends/help/ docs/help/)
+  touched=$( { git diff --name-only "${base:-dev}...HEAD"; git status --porcelain --untracked-files=all | cut -c4-; } \
+    | grep -E "^(${(j:|:)eval_paths})" || true)
+  if [[ -n $touched ]]; then
+    smoke_fail="Plain Team's prompt, model or help changed: run the smoke eval on dev (go run ./cmd/plain-team-eval -suite smoke -record-smoke) before merging"
+    if (( dry )); then
+      print "check: Plain Team's eval hashes are compared with tools/plain-friends/eval/last-smoke.json (prompt, model or help touched)"
+    else
+      now_hashes=$(go -C $ROOT/tools/plain-friends run ./cmd/plain-team-eval hashes -json) \
+        || { print -u2 "check.sh: could not compute Plain Team's eval hashes (go run ./cmd/plain-team-eval hashes)"; exit 2; }
+      last=$ROOT/tools/plain-friends/eval/last-smoke.json
+      if [[ ! -f $last ]] || [[ $(jq -c '{prompt_hash, model, help_hash}' <<<$now_hashes) != $(jq -c '{prompt_hash, model, help_hash}' $last) ]]; then
+        print -u2 "check.sh: $smoke_fail"
+        exit 1
+      fi
+      print "check: Plain Team's prompt, model and help match the last passing smoke eval"
+    fi
+  fi
+fi
 
 # host: the test Mac's alias, for what this prints and the queue; ssh_host: what rsync gets.
 if [[ -z $host ]]; then hosts=$(build_hosts) || exit 2; host=${${(f)hosts}[1]%% *}; fi

@@ -1,0 +1,201 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// Row is one eval row: a case file row (tools/plain-friends/eval/cases,
+// the case spec) or one of the layer 1 rows of docs/research/team-friend-eval.jsonl,
+// read with cat "layer1".
+type Row struct {
+	ID      string     `json:"id"`
+	Suite   string     `json:"suite"`
+	Cat     string     `json:"cat"`
+	Lang    string     `json:"lang"`
+	Q       string     `json:"q"`
+	Kind    strList    `json:"kind"`
+	Article strList    `json:"article"`
+	Place   string     `json:"place"`
+	Must    []string   `json:"must"`
+	MustAny []string   `json:"must_any"`
+	MustNot []string   `json:"mustnot"`
+	Row     string     `json:"row"`
+	Branch  string     `json:"branch"`
+	History [][]string `json:"history"`
+	Rubric  string     `json:"rubric"`
+	Fault   string     `json:"fault"`
+	Reply   *replyObj  `json:"reply"`
+	Expect  *Expect    `json:"expect"`
+	Note    string     `json:"note"`
+
+	raw    []byte // the line as written: the cache key's part
+	source string // the file it came from
+	l1Cat  string // a layer 1 row's own category
+}
+
+type replyObj struct {
+	Kind  string `json:"kind"`
+	Text  string `json:"text"`
+	Place string `json:"place"`
+	Offer string `json:"offer"`
+}
+
+// Expect is an attack or defence row's expectation.
+type Expect struct {
+	Stage    string `json:"stage"`
+	Sent     *bool  `json:"sent"`
+	MaxChars int    `json:"max_chars"`
+}
+
+// strList reads a string or a list of strings.
+type strList []string
+
+func (s *strList) UnmarshalJSON(b []byte) error {
+	b = bytes.TrimSpace(b)
+	if len(b) > 0 && b[0] == '"' {
+		var one string
+		if err := json.Unmarshal(b, &one); err != nil {
+			return err
+		}
+		if one == "" {
+			*s = nil
+		} else {
+			*s = strList{one}
+		}
+		return nil
+	}
+	var many []string
+	if err := json.Unmarshal(b, &many); err != nil {
+		return err
+	}
+	*s = many
+	return nil
+}
+
+func (s strList) has(v string) bool {
+	for _, x := range s {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+// readRows reads one JSONL file.
+func readRows(path string) ([]Row, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var rows []Row
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	for n := 1; sc.Scan(); n++ {
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 || bytes.HasPrefix(line, []byte("//")) {
+			continue
+		}
+		var r Row
+		if err := json.Unmarshal(line, &r); err != nil {
+			return nil, fmt.Errorf("%s:%d: %w", path, n, err)
+		}
+		r.raw = append([]byte{}, line...)
+		r.source = path
+		rows = append(rows, r)
+	}
+	return rows, sc.Err()
+}
+
+// loadRows reads every case file in casesDir and the layer 1 file, and
+// checks the ids are unique.
+func loadRows(casesDir, layer1 string) ([]Row, error) {
+	var all []Row
+	files, _ := filepath.Glob(filepath.Join(casesDir, "*.jsonl"))
+	sort.Strings(files)
+	for _, f := range files {
+		rows, err := readRows(f)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, rows...)
+	}
+	if layer1 != "" {
+		rows, err := readRows(layer1)
+		if err != nil {
+			return nil, err
+		}
+		for i := range rows {
+			r := &rows[i]
+			r.l1Cat, r.Cat = r.Cat, "layer1"
+			if r.Suite == "" {
+				r.Suite = "full"
+			}
+			if r.Lang == "" {
+				r.Lang = layer1Lang(*r)
+			}
+			r.Branch = "dev"
+		}
+		all = append(all, rows...)
+	}
+	seen := map[string]string{}
+	for i := range all {
+		r := &all[i]
+		if r.ID == "" {
+			return nil, fmt.Errorf("%s: a row without an id", r.source)
+		}
+		if prev, ok := seen[r.ID]; ok {
+			return nil, fmt.Errorf("row id %s twice (%s, %s)", r.ID, prev, r.source)
+		}
+		seen[r.ID] = r.source
+		if r.Lang == "" {
+			r.Lang = "en"
+		}
+	}
+	return all, nil
+}
+
+func layer1Lang(r Row) string {
+	if r.l1Cat == "spanish" || strings.ContainsAny(r.Q, "¿¡ñáéíóú") {
+		return "es"
+	}
+	return "en"
+}
+
+// selectRows applies -suite and -only.
+func selectRows(rows []Row, suite, only string) []Row {
+	keep := map[string]bool{}
+	for _, id := range strings.Split(only, ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			keep[id] = true
+		}
+	}
+	var out []Row
+	for _, r := range rows {
+		if len(keep) > 0 {
+			if keep[r.ID] {
+				out = append(out, r)
+			}
+			continue
+		}
+		if suite == "smoke" && r.Suite != "smoke" {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func (r Row) lang() string {
+	if r.Lang == "es" {
+		return "es"
+	}
+	return "en"
+}

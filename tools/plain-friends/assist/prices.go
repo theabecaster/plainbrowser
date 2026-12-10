@@ -47,6 +47,11 @@ var prices = map[string]Price{
 	// https://developers.openai.com/api/docs/models/gpt-6-luna:
 	// $0.10 in, $0.01 cached, $0.125 cache write, $0.50 out per 1M.
 	ProviderOpenAI + "/gpt-6-luna": {In: 100, CachedIn: 10, CacheWrite: 125, Out: 500},
+	// The release-tier eval grader (cmd/plain-team-eval). From
+	// https://developers.openai.com/api/docs/pricing, checked 2026-12-10:
+	// $1.00 in, $5.00 out per 1M. Cached and cache-write input are priced at
+	// the input rate, so the eval ledger never counts less than was spent.
+	ProviderOpenAI + "/gpt-6.1-terra": {In: 1000, CachedIn: 1000, CacheWrite: 1000, Out: 5000},
 	// https://platform.claude.com/docs/en/about-claude/pricing:
 	// $0.10 in, $0.01 cache hit, $0.125 5-minute cache write, $0.50 out per 1M (prompts ≤ 100K).
 	ProviderAnthropic + "/claude-haiku-5-5": {In: 100, CachedIn: 10, CacheWrite: 125, Out: 500},

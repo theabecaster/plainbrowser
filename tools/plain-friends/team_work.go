@@ -56,6 +56,15 @@ func (t *Team) startWorkers(ctx context.Context, f *Friend) error {
 		})
 	}
 	go t.loop(ctx, time.Minute, nil, t.maintain)
+	if _, ok := t.ai.(AssistEval); ok {
+		if _, err := t.db.Exec(`DELETE FROM eval_grades WHERE state = 'grading'`); err != nil {
+			return err // a grade cut short by a restart: the runner asks again
+		}
+		go t.loop(ctx, 250*time.Millisecond, t.graded, func(ctx context.Context) {
+			for ctx.Err() == nil && t.gradeOne(ctx) {
+			}
+		})
+	}
 	go t.loop(ctx, 250*time.Millisecond, t.sendWake, func(ctx context.Context) { t.runOutbox(ctx, f) })
 	go t.loop(ctx, 500*time.Millisecond, nil, func(ctx context.Context) { t.runDaily(ctx, f) })
 	if t.gate != nil {
@@ -138,8 +147,8 @@ func (t *Team) answerOne(ctx context.Context) bool {
 	var q AssistQuestion
 	var deadline, received int64
 	err := t.db.QueryRow(`UPDATE questions SET state = 'asking' WHERE id = (SELECT id FROM questions WHERE state = 'pending'
-		ORDER BY deadline LIMIT 1) RETURNING id, account, device, text, lang, provider, build, epoch, deadline, received`).
-		Scan(&q.ID, &q.Account, &q.Device, &q.Text, &q.Lang, &q.Provider, &q.Build, &q.Epoch, &deadline, &received)
+		ORDER BY deadline LIMIT 1) RETURNING id, account, device, text, lang, provider, build, epoch, deadline, received, eval`).
+		Scan(&q.ID, &q.Account, &q.Device, &q.Text, &q.Lang, &q.Provider, &q.Build, &q.Epoch, &deadline, &received, &q.Eval)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false
 	}
@@ -169,7 +178,7 @@ func (t *Team) answerOne(ctx context.Context) bool {
 	// The first write takes the database's write lock, so the authorization
 	// read below sees every revocation or deletion committed before it, and
 	// none can commit until this answer is written. The claim must still stand.
-	res, uerr := tx.Exec(`UPDATE questions SET state = 'done', text = '' WHERE id = ? AND state = 'asking'`, q.ID)
+	res, uerr := tx.Exec(`UPDATE questions SET state = 'done', text = '', eval = NULL WHERE id = ? AND state = 'asking'`, q.ID)
 	if uerr != nil {
 		t.fatal(fmt.Errorf("questions: %w", uerr))
 		return true
@@ -184,8 +193,13 @@ func (t *Team) answerOne(ctx context.Context) bool {
 		}
 		authorized = ok
 	}
+	answered := false
 	if err == nil && out.Send && authorized && strings.TrimSpace(out.Text) != "" && t.now().Before(q.Expires) {
+		answered = true
 		a := map[string]any{"t": "team_a", "v": 1, "in_reply_to": q.ID, "kind": out.Kind, "text": clip(proto.Clean(out.Text), 4000)}
+		if out.AI {
+			a["ai"] = true // the model's own words: the app shows the AI byline
+		}
 		if out.Place != "" {
 			a["place"] = out.Place
 		}
@@ -197,6 +211,22 @@ func (t *Team) answerOne(ctx context.Context) bool {
 			VALUES (?, ?, ?, ?, 'answer', ?, ?, 'pending', ?, ?, ?) ON CONFLICT (key) DO NOTHING`,
 			"answer-"+q.ID, proto.NewV7(time.Now()).String(), q.Account, q.Device, laneNow, mustJSON(a), t.ms(), q.Expires.UnixMilli(),
 			time.Now().UnixMilli()); err != nil {
+			t.fatal(fmt.Errorf("questions: %w", err))
+			return true
+		}
+	}
+	if out.Trace != nil && claimed == 1 {
+		// The eval trace goes after the team_a, or alone.
+		if !answered && out.Send {
+			out.Trace["sent"] = false
+			if !authorized {
+				out.Trace["stage"] = "consent"
+			} else {
+				out.Trace["stage"] = "deadline"
+			}
+			delete(out.Trace, "answer")
+		}
+		if err := t.writeTrace(tx, q.ID, q.Account, q.Device, out.Trace, t.ms()+1); err != nil {
 			t.fatal(fmt.Errorf("questions: %w", err))
 			return true
 		}
@@ -216,7 +246,7 @@ func (t *Team) answerOne(ctx context.Context) bool {
 // outbox row but an answer that is not yet confirmed).
 func (t *Team) gatedWaiting() bool {
 	var n int
-	t.db.QueryRow(`SELECT count(*) FROM outbox WHERE state = 'pending' AND kind != 'answer' AND wall > ?`,
+	t.db.QueryRow(`SELECT count(*) FROM outbox WHERE state = 'pending' AND kind NOT IN ('answer', 'eval') AND wall > ?`,
 		t.gate.Confirmed().UnixMilli()).Scan(&n)
 	return n > 0
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
@@ -26,7 +27,25 @@ func main() {
 	host := flag.String("host", "ana", "the friend who starts the group")
 	review := flag.Bool("review", false, "review mode: Plain Team for App Review, on the production server by default (review.go)")
 	newDevice := flag.Bool("new-device", false, "forget each friend's session, so the next start signs in as a new device (after a server database restore), then exit")
+	evalEnrollMode := flag.Bool("eval-enroll", false, "create Plain Team's eval account on the dev server and write -account (eval_client.go)")
+	evalClientMode := flag.Bool("eval-client", false, "the eval runner's client: relay bodies to Plain Team on stdin and stdout (eval_client.go)")
+	account := flag.String("account", "", "the eval account file, for -eval-enroll and -eval-client")
 	flag.Parse()
+	if *evalEnrollMode || *evalClientMode {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		var err error
+		if *evalEnrollMode {
+			err = evalEnroll(ctx, *server, *account, os.Stdout)
+		} else {
+			err = evalClient(ctx, *server, *account, os.Stdin, os.Stdout)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "plain-friends:", err)
+			os.Exit(2)
+		}
+		return
+	}
 	set := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	cfg := &Config{Server: strings.TrimRight(*server, "/"), Names: strings.Split(*names, ","), Host: *host}

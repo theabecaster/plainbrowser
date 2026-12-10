@@ -70,7 +70,7 @@ func TestDispatchRechecksConsent(t *testing.T) {
 	consent(t, s, "acct", 1)
 	req := BuildRequest(seedHelp(t), "where are my favorites", "en", nil)
 	s.SetConsent(context.Background(), "acct", Consent{Provider: ProviderOpenAI, State: ConsentOff, Epoch: 1})
-	if id, _, err := s.reserve(context.Background(), question(c, "acct", "q"), req, c.Now()); err != nil || id != 0 {
+	if id, _, _, err := s.reserve(context.Background(), question(c, "acct", "q"), nil, req, c.Now()); err != nil || id != 0 {
 		t.Fatalf("reserved %d after off (%v)", id, err)
 	}
 	// The core's check, inside its own transaction: a later yes, and a

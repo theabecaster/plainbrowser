@@ -177,6 +177,18 @@ ALTER TABLE outbox ADD COLUMN wall INTEGER NOT NULL DEFAULT 0; -- unix ms, the r
 ALTER TABLE mail ADD COLUMN res_day TEXT NOT NULL DEFAULT '';
 ALTER TABLE questions ADD COLUMN received INTEGER NOT NULL DEFAULT 0;
 `,
+	// 4: the eval path (team_eval.go), dev server only: a question's eval
+	// object (NULL for every other question), and grade requests waiting
+	// for the grader.
+	`
+ALTER TABLE questions ADD COLUMN eval TEXT;
+CREATE TABLE eval_grades (
+  id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL,
+  body BLOB NOT NULL,            -- the validated team_eval_grade body
+  state TEXT NOT NULL,           -- pending, grading
+  created INTEGER NOT NULL
+);
+`,
 }
 
 func migrate(db *sql.DB) error {

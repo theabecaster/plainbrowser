@@ -483,6 +483,7 @@ func (t *Team) purge(ctx context.Context, f *Friend, account proto.ID) error {
 	}
 	for _, q := range []string{
 		`DELETE FROM questions WHERE account = ?`,
+		`DELETE FROM eval_grades WHERE account = ?`,
 		`DELETE FROM reports WHERE account = ?`,
 		`DELETE FROM report_ids WHERE account = ?`,
 		`DELETE FROM replies WHERE account = ?`,

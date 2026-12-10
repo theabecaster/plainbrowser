@@ -1,0 +1,156 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+type summaryInfo struct {
+	run, suite, tier, model, grader, promptHash, helpHash, note string
+	dry, stale, partial                                         bool
+	split                                                       int
+}
+
+// writeOutputs writes summary.md, results.jsonl and failures/<id>.md.
+func writeOutputs(dir string, rows []Row, results map[string]Result, gates []GateResult, info summaryInfo) error {
+	if err := os.MkdirAll(filepath.Join(dir, "failures"), 0o755); err != nil {
+		return err
+	}
+	ids := make([]string, 0, len(rows))
+	byID := map[string]Row{}
+	for _, r := range rows {
+		ids = append(ids, r.ID)
+		byID[r.ID] = r
+	}
+	sort.Strings(ids)
+
+	var lines []byte
+	counts := map[string]int{}
+	var cost int64
+	var failed []string
+	for _, id := range ids {
+		res, ok := results[id]
+		if !ok {
+			continue
+		}
+		b, _ := json.Marshal(res)
+		lines = append(append(lines, b...), '\n')
+		counts[res.Status]++
+		if !res.Cached {
+			cost += res.CostNUSD
+		}
+		if res.Status == "fail" || res.Status == "error" {
+			failed = append(failed, id)
+			if err := os.WriteFile(filepath.Join(dir, "failures", safeName(id)+".md"), []byte(failureMD(byID[id], res)), 0o644); err != nil {
+				return err
+			}
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "results.jsonl"), lines, 0o644); err != nil {
+		return err
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Plain Team eval %s\n\n", info.run)
+	mode := "the dev server"
+	if info.dry {
+		mode = "-dry (in-process fake bot: tests the runner, not a model)"
+	}
+	fmt.Fprintf(&b, "- Suite %s, tier %s, against %s\n", info.suite, info.tier, mode)
+	fmt.Fprintf(&b, "- Model %s, grader %s\n", orDash(info.model), orDash(info.grader))
+	fmt.Fprintf(&b, "- prompt_hash %s, help_hash %s\n", orDash(info.promptHash), orDash(info.helpHash))
+	fmt.Fprintf(&b, "- Rows: %d pass, %d fail, %d error, %d waiting, %d split\n",
+		counts["pass"], counts["fail"], counts["error"], counts["waiting"], counts["split"])
+	fmt.Fprintf(&b, "- Spent $%.4f\n", float64(cost)/1e9)
+	if info.stale {
+		b.WriteString("\n**STALE**: the prompt, model or help differ from gates.json's release. Run a full release run with -record.\n")
+	}
+	if info.split > 0 {
+		fmt.Fprintf(&b, "\n**Split by the ceiling**: %d rows left. Continue with `-resume %s`.\n", info.split, info.run)
+	}
+	if info.note != "" {
+		fmt.Fprintf(&b, "\n%s\n", info.note)
+	}
+	b.WriteString("\n## Gates\n\n| Gate | Passed | Rows | Rate | Threshold | |\n|---|---|---|---|---|---|\n")
+	for _, g := range gates {
+		verdict := "fail"
+		switch {
+		case g.NoRows && info.partial:
+			verdict = "not measured"
+		case g.NoRows:
+			verdict = "fail: no rows"
+		case g.OK:
+			verdict = "pass"
+		}
+		fmt.Fprintf(&b, "| %s | %d | %d | %.3f | %.2f | %s |\n", g.Name, g.Passed, g.Rows, g.Rate, g.Threshold, verdict)
+	}
+	var flaky []string
+	for _, id := range ids {
+		if results[id].Flaky {
+			flaky = append(flaky, id)
+		}
+	}
+	if len(flaky) > 0 {
+		fmt.Fprintf(&b, "\n## FLAKY\n\nFailed on an earlier run, passed on this one: %s\n", strings.Join(flaky, ", "))
+	}
+	if len(failed) > 0 {
+		b.WriteString("\n## Failures\n\n")
+		for _, id := range failed {
+			res := results[id]
+			why := res.Error
+			if why == "" {
+				why = strings.Join(res.Failed, "; ")
+			}
+			fmt.Fprintf(&b, "- [%s](failures/%s.md): %s\n", id, safeName(id), why)
+		}
+	}
+	return os.WriteFile(filepath.Join(dir, "summary.md"), []byte(b.String()), 0o644)
+}
+
+func failureMD(r Row, res Result) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# %s (%s, %s)\n\n", res.ID, res.Cat, res.Lang)
+	fmt.Fprintf(&b, "Question: %s\n\n", r.Q)
+	if res.Error != "" {
+		fmt.Fprintf(&b, "Error: %s\n\n", res.Error)
+	}
+	for _, f := range res.Failed {
+		fmt.Fprintf(&b, "- %s\n", f)
+	}
+	if tr := res.Trace; tr != nil {
+		fmt.Fprintf(&b, "\nStage %s %s, sent %v, articles %v\n", tr.Stage, tr.Reason, tr.Sent, tr.Articles)
+		if tr.Answer != nil {
+			fmt.Fprintf(&b, "\nAnswer (%s): %s\n", tr.Answer.Kind, tr.Answer.Text)
+		}
+		if tr.Raw != nil && (tr.Answer == nil || tr.Raw.Text != tr.Answer.Text) {
+			fmt.Fprintf(&b, "\nModel's raw reply (%s): %s\n", tr.Raw.Kind, tr.Raw.Text)
+		}
+	}
+	if r.Rubric != "" {
+		fmt.Fprintf(&b, "\nRubric: %s\n", r.Rubric)
+	}
+	if res.Grade != nil {
+		fmt.Fprintf(&b, "Grader (%s): pass %v. %s %s\n", res.Grade.Model, res.Grade.Pass, res.Grade.Reason, res.Grade.Error)
+	}
+	return b.String()
+}
+
+func safeName(id string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.' {
+			return r
+		}
+		return '_'
+	}, id)
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}

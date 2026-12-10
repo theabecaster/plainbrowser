@@ -76,6 +76,9 @@ type Request struct {
 	Articles []Article
 	Places   []string // the places the reply may name: the articles' places
 	Lang     string   // "en", "es"
+	// SafetyID is the asker's safety identifier (grade.go, SafetyID): sent
+	// as OpenAI's safety_identifier, never in the prompt; "" sends none.
+	SafetyID string
 }
 
 // Usage is what the provider billed for one answer, retry included.

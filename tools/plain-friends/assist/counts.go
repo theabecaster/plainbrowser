@@ -1,0 +1,66 @@
+package assist
+
+// Outcome counts: how many questions ended each way, per UTC day, by name.
+// They hold no question or reply text and no account, only a name and a
+// number, and are deleted after CountsKeptDays. plain-team status shows
+// today's and the last 7 days'.
+
+import (
+	"context"
+	"time"
+)
+
+// Count names. Some take a suffix: CountLocal + the local kind, CountDropped
+// + the cap, CountChecks + the check's category.
+const (
+	CountSent               = "sent"
+	CountLocal              = "local:"
+	CountDropped            = "dropped:"
+	CountProviderError      = "provider_error"
+	CountRefusal            = "refusal"
+	CountMalformed          = "malformed"
+	CountChecks             = "checks:"
+	CountDeadline           = "deadline"
+	CountNoConsent          = "no_consent"
+	CountModerationQuestion = "moderation_flag_question"
+	CountModerationReply    = "moderation_flag_reply"
+	CountModerationError    = "moderation_error"
+	CountGrade              = "grade:"
+)
+
+// CountsKeptDays is how long a day's counts are kept.
+const CountsKeptDays = 30
+
+// count adds one to name for the day of now. A failed write is logged and
+// never stops an answer.
+func (s *Service) count(ctx context.Context, now time.Time, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.db.ExecContext(context.WithoutCancel(ctx), `INSERT INTO assist_counts (day, name, n) VALUES (?, ?, 1)
+		ON CONFLICT (day, name) DO UPDATE SET n = n + 1`, now.UTC().Format("2006-01-02"), name); err != nil {
+		s.cfg.Logf("assist: count %s: %v", name, err)
+	}
+}
+
+// counts returns today's counts and the last 7 days' (today included).
+func (s *Service) counts(ctx context.Context, now time.Time) (today, week map[string]int, err error) {
+	today, week = map[string]int{}, map[string]int{}
+	day := now.UTC().Format("2006-01-02")
+	rows, err := s.db.QueryContext(ctx, `SELECT day, name, n FROM assist_counts WHERE day > ?`, now.UTC().AddDate(0, 0, -7).Format("2006-01-02"))
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d, name string
+		var n int
+		if err := rows.Scan(&d, &name, &n); err != nil {
+			return nil, nil, err
+		}
+		week[name] += n
+		if d == day {
+			today[name] += n
+		}
+	}
+	return today, week, rows.Err()
+}

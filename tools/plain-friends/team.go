@@ -101,6 +101,9 @@ type AssistQuestion struct {
 	// server row's time + 5 s, now + 5 s, whichever is first). Received is the server row's
 	// time when known; zero leaves the assistant to Expires alone.
 	Expires, Received time.Time
+	// Eval is the question's validated eval object (team_eval.go), nil for
+	// every question that is not from an eval account on the dev server.
+	Eval []byte
 }
 
 // AssistOutcome mirrors assist.Outcome.
@@ -109,6 +112,10 @@ type AssistOutcome struct {
 	Kind, Text, Place, Offer string
 	// Deadline, when set, is the assistant's own (§4.5); delivery never passes it.
 	Deadline time.Time
+	// AI is true only for the model's own words: the team_a gets "ai": true.
+	AI bool
+	// Trace is the eval trace's members (team_eval.go), only for an eval question.
+	Trace map[string]any
 }
 
 // AssistConsent mirrors assist.Consent.
@@ -132,6 +139,7 @@ type Team struct {
 	fatalCh    chan error    // a worker's failed save: the loop stops the process
 	asked      chan struct{} // a question is waiting for the assistant
 	sendWake   chan struct{} // an answer is waiting for the sender
+	graded     chan struct{} // an eval grade request is waiting
 	maintained time.Time
 	sweep      []proto.ID // accounts the deletion check still has to look up
 	sweepAt    time.Time
@@ -144,7 +152,8 @@ func newTeam(cfg TeamConfig, db *sql.DB, ai Assistant, mail Mailer, now func() t
 		now = time.Now
 	}
 	t := &Team{cfg: cfg, db: db, ai: ai, mail: mail, now: now, log: newLogger(teamName),
-		fatalCh: make(chan error, 1), asked: make(chan struct{}, 1), sendWake: make(chan struct{}, 1)}
+		fatalCh: make(chan error, 1), asked: make(chan struct{}, 1), sendWake: make(chan struct{}, 1),
+		graded: make(chan struct{}, 1)}
 	if cfg.ReplicaMetrics != "" {
 		t.gate = newReplicaGate(cfg.ReplicaMetrics, cfg.DBPath, db)
 	}
@@ -293,6 +302,8 @@ func (t *Team) onEnvelope(ctx context.Context, f *Friend, in *Incoming) error {
 		return t.onQuestion(ctx, f, in)
 	case "team_consent":
 		return t.onConsent(ctx, f, in)
+	case "team_eval_grade":
+		return t.onEvalGrade(ctx, f, in)
 	case "text":
 		if h.Reply != nil || len(b.Mentions) > 0 || b.Text == nil {
 			return nil // a quote: not a plain message to Abe
@@ -337,6 +348,9 @@ type teamQBody struct {
 	Provider string  `json:"provider"`
 	Epoch    *int64  `json:"epoch"`
 	Expires  *int64  `json:"expires"`
+	// Eval is the eval object (team_eval.go): read only for an eval account
+	// on the dev server, dropped for anyone else before anything is stored.
+	Eval json.RawMessage `json:"eval"`
 }
 
 type teamConsentBody struct {
@@ -415,12 +429,34 @@ func (t *Team) onQuestion(ctx context.Context, f *Friend, in *Incoming) error {
 	if err := json.Unmarshal(in.Raw, &q); err != nil {
 		return skip("team_q: malformed")
 	}
+	// The one cheap check: an eval object is read only from an eval account
+	// on the dev server; for anyone else it is dropped here.
+	var eval []byte
+	if len(q.Eval) > 0 && t.evalAllowed(in.Header.SenderAccount) {
+		var err error
+		if eval, err = t.parseEval(q.Eval); err != nil {
+			return skip("team_q: malformed eval")
+		}
+	}
 	if q.V == nil || *q.V != 1 || !isUUID(q.ID) || q.Text == nil || scalars(proto.Clean(*q.Text)) < 1 ||
-		scalars(proto.Clean(*q.Text)) > questionMax || q.Build == nil || q.Epoch == nil || q.Expires == nil ||
+		q.Build == nil || q.Epoch == nil || q.Expires == nil ||
 		q.Provider == "" || !shortOK(q.Provider, 64) || !shortOK(q.Lang, 16) {
 		return skip("team_q: malformed")
 	}
+	if scalars(proto.Clean(*q.Text)) > questionMax {
+		if eval != nil {
+			if err := t.traceAlone(in, q.ID, eval, "rejected_size"); err != nil {
+				return t.fail(f, "team_q", err)
+			}
+		}
+		return skip("team_q: malformed")
+	}
 	if t.cfg.AIOff || t.ai == nil {
+		if eval != nil {
+			if err := t.traceAlone(in, q.ID, eval, "off"); err != nil {
+				return t.fail(f, "team_q", err)
+			}
+		}
 		return nil // the app answers from its own help
 	}
 	key := "answer-" + q.ID
@@ -438,9 +474,9 @@ func (t *Team) onQuestion(ctx context.Context, f *Friend, in *Incoming) error {
 	if received <= 0 {
 		received = t.ms()
 	}
-	if _, err := t.db.Exec(`INSERT INTO questions (id, account, device, text, lang, provider, build, epoch, deadline, state, received)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`, q.ID, in.Header.SenderAccount.String(), in.Header.SenderDevice.String(),
-		proto.Clean(*q.Text), q.Lang, q.Provider, *q.Build, *q.Epoch, deadline.UnixMilli(), received); err != nil {
+	if _, err := t.db.Exec(`INSERT INTO questions (id, account, device, text, lang, provider, build, epoch, deadline, state, received, eval)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`, q.ID, in.Header.SenderAccount.String(), in.Header.SenderDevice.String(),
+		proto.Clean(*q.Text), q.Lang, q.Provider, *q.Build, *q.Epoch, deadline.UnixMilli(), received, nullBytes(eval)); err != nil {
 		return t.fail(f, "team_q", err)
 	}
 	select {

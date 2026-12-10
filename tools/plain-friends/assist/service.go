@@ -36,12 +36,34 @@ type Config struct {
 	PerPersonMinute int // 3
 	TotalDay        int // PLAIN_TEAM_AI_TOTAL_DAY, 1,000 (1 to MaxTotalDay)
 
+	// The eval path (eval.go), the dev server only. EvalAccounts is
+	// PLAIN_TEAM_EVAL_ACCOUNTS (account ids, comma-separated); production
+	// ignores it whatever it holds. The eval ledger's caps: EvalMonthlyUSD
+	// (PLAIN_TEAM_EVAL_MONTHLY_USD, default 5) and EvalRunUSD
+	// (PLAIN_TEAM_EVAL_RUN_USD, default 1.50); EvalOff when either is 0. The
+	// graders: PLAIN_TEAM_EVAL_GRADER_SMOKE and _RELEASE.
+	EvalAccounts   []string
+	EvalMonthlyUSD float64
+	EvalRunUSD     float64
+	EvalOff        bool
+	GraderSmoke    string
+	GraderRelease  string
+
+	// ModerationOff is PLAIN_TEAM_AI_MODERATION=off (moderation.go).
+	ModerationOff bool
+	// SafetyKey derives each account's safety identifier (openai.go): the
+	// bot derives it from its own secret (team_assist_real.go); nil sends none.
+	SafetyKey []byte
+
 	// For tests, dry runs and the eval: a help source in place of HelpDir,
-	// an answerer in place of the provider, and the provider's base URL.
-	Help     HelpSource
-	Answerer Answerer
-	BaseURL  string
-	Logf     func(format string, args ...any)
+	// an answerer, grader and moderator in place of the provider's, and the
+	// provider's base URL.
+	Help      HelpSource
+	Answerer  Answerer
+	Grader    Grader
+	Moderator Moderator
+	BaseURL   string
+	Logf      func(format string, args ...any)
 }
 
 // SlotWait is how long a question waits for one of the MaxConcurrent call
@@ -94,6 +116,28 @@ func ConfigFromEnv() Config {
 			c.Off = true
 		}
 	}
+	c.ModerationOff = strings.EqualFold(strings.TrimSpace(os.Getenv("PLAIN_TEAM_AI_MODERATION")), "off")
+	for _, a := range strings.Split(os.Getenv("PLAIN_TEAM_EVAL_ACCOUNTS"), ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			c.EvalAccounts = append(c.EvalAccounts, a)
+		}
+	}
+	// The eval caps can only be lowered: a value above the default, or not a
+	// number, keeps the default; zero turns eval calls off.
+	for _, v := range []struct {
+		name string
+		def  float64
+		dst  *float64
+	}{{"PLAIN_TEAM_EVAL_MONTHLY_USD", DefaultEvalMonthlyUSD, &c.EvalMonthlyUSD}, {"PLAIN_TEAM_EVAL_RUN_USD", DefaultEvalRunUSD, &c.EvalRunUSD}} {
+		if f, err := strconv.ParseFloat(strings.TrimSpace(os.Getenv(v.name)), 64); err == nil && f >= 0 && f <= v.def {
+			*v.dst = f
+			if f == 0 {
+				c.EvalOff = true
+			}
+		}
+	}
+	c.GraderSmoke = strings.TrimSpace(os.Getenv("PLAIN_TEAM_EVAL_GRADER_SMOKE"))
+	c.GraderRelease = strings.TrimSpace(os.Getenv("PLAIN_TEAM_EVAL_GRADER_RELEASE"))
 	return c
 }
 
@@ -138,6 +182,18 @@ func (c *Config) fill() {
 	if c.TotalDay <= 0 {
 		c.TotalDay = DefaultTotalDay
 	}
+	if c.EvalMonthlyUSD <= 0 || c.EvalMonthlyUSD > DefaultEvalMonthlyUSD {
+		c.EvalMonthlyUSD = DefaultEvalMonthlyUSD
+	}
+	if c.EvalRunUSD <= 0 || c.EvalRunUSD > DefaultEvalRunUSD {
+		c.EvalRunUSD = DefaultEvalRunUSD
+	}
+	if c.GraderSmoke == "" {
+		c.GraderSmoke = DefaultGraderSmoke
+	}
+	if c.GraderRelease == "" {
+		c.GraderRelease = DefaultGraderRelease
+	}
 	if c.Help == nil && c.HelpDir != "" {
 		c.Help = &DirSource{Dir: c.HelpDir, DevFallback: c.Dev}
 	}
@@ -154,6 +210,9 @@ type Question struct {
 	Build, Epoch                              int64
 	Expires                                   time.Time // the app's expiry: sent + 5 s
 	Received                                  time.Time // the server's time on the queue row; zero if unknown
+	// Eval is the question's eval object (eval.go); nil for every question
+	// that is not from an eval account on the dev server.
+	Eval *Eval
 }
 
 // QuestionLifetime is how long a question lives after the server queued it
@@ -166,6 +225,12 @@ type Outcome struct {
 	Send                     bool
 	Kind, Text, Place, Offer string
 	Deadline                 time.Time // deliver only before this
+	// AI is true only when Text is the model's own words (Check passed the
+	// model's text); every fixed line (local answers, the safety, off-topic
+	// and identity lines) is false. The app shows the "AI" byline on it.
+	AI bool
+	// Trace is the eval trace, only for a question with an allowed eval object.
+	Trace *Trace
 }
 
 // Consent is a team_consent body (§18).
@@ -195,6 +260,14 @@ type Status struct {
 	DroppedToday    int    `json:"dropped_today"` // over a cap, for the digest
 	ThreadsHeld     int    `json:"threads_held"`
 	ConsentsYes     int    `json:"consents_yes"`
+	// The outcome counts (counts.go): today and the last 7 days, by name.
+	CountsToday map[string]int `json:"counts_today"`
+	CountsWeek  map[string]int `json:"counts_7d"`
+	// The eval ledger (eval.go): this month and the 5 most recent runs.
+	EvalMonthCents      int64          `json:"eval_month_cents"`
+	EvalMonthlyCapCents int64          `json:"eval_monthly_cap_cents"`
+	EvalRunCapCents     int64          `json:"eval_run_cap_cents"`
+	EvalRuns            []EvalRunSpend `json:"eval_runs"`
 }
 
 // Service is layer 2 in the bot: consent, the AI thread, caps and the call.
@@ -204,6 +277,11 @@ type Service struct {
 	now   func() time.Time
 	ans   Answerer
 	price Price
+
+	grader Grader
+	mod    Moderator
+	// evalSet is the allowed eval accounts; empty unless the dev server.
+	evalSet map[string]bool
 
 	mu    sync.Mutex // serialises reservations and settles (one process, §8.1)
 	slots chan struct{}
@@ -251,6 +329,10 @@ func New(db *sql.DB, cfg Config, now func() time.Time) (*Service, error) {
 			return nil, fmt.Errorf("assist: no price for %s %s: add it to prices.go before using it", s.ans.Provider(), s.ans.Model())
 		}
 		s.price = p
+	}
+	s.setupModeration()
+	if err := s.setupEval(context.Background()); err != nil {
+		return nil, err
 	}
 	return s, nil
 }
@@ -312,6 +394,21 @@ func (s *Service) migrate(ctx context.Context) error {
 		`CREATE INDEX IF NOT EXISTS assist_calls_day ON assist_calls(day)`,
 		`CREATE INDEX IF NOT EXISTS assist_calls_month ON assist_calls(month)`,
 		`CREATE INDEX IF NOT EXISTS assist_calls_account ON assist_calls(account, at)`,
+		// The eval ledger (eval.go): one row per eval call, reserved then settled.
+		`CREATE TABLE IF NOT EXISTS eval_spend (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			run TEXT NOT NULL,
+			month TEXT NOT NULL,
+			nano INTEGER NOT NULL,
+			at INTEGER NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS eval_spend_month ON eval_spend(month)`,
+		`CREATE INDEX IF NOT EXISTS eval_spend_run ON eval_spend(run)`,
+		// Outcome counts by day and name (counts.go): never text, never an account.
+		`CREATE TABLE IF NOT EXISTS assist_counts (
+			day TEXT NOT NULL,
+			name TEXT NOT NULL,
+			n INTEGER NOT NULL,
+			PRIMARY KEY (day, name))`,
 	}
 	for _, q := range stmts {
 		if _, err := s.db.ExecContext(ctx, q); err != nil {
@@ -334,48 +431,141 @@ func (s *Service) migrate(ctx context.Context) error {
 // Handle answers one question, or decides to send nothing. An error means a
 // database failure; the bot core treats it like Send false and logs it. The
 // Outcome's Deadline is the one deadline of §4.5 for this question: the core
-// must not deliver an answer after it.
+// must not deliver an answer after it. A question that carries an eval
+// object from an EvalAllowed account also gets the eval trace (Outcome.Trace);
+// for anyone else the object is ignored and nothing extra is done.
 func (s *Service) Handle(ctx context.Context, q Question) (Outcome, error) {
+	ev := q.Eval
+	if ev != nil && (!s.EvalAllowed(q.Account) || !ValidFault(ev.Fault)) {
+		ev = nil
+	}
+	if ev == nil {
+		return s.handle(ctx, q, nil, nil)
+	}
+	wall := time.Now()
+	tr := &Trace{Run: ev.Run, PromptHash: PromptHash(), Articles: []string{}, Places: []string{}}
+	if s.ans != nil {
+		tr.Provider, tr.Model = s.ans.Provider(), s.ans.Model()
+	}
+	out, err := s.handle(ctx, q, ev, tr)
+	tr.Ms = time.Since(wall).Milliseconds()
+	tr.Sent = out.Send
+	if out.Send {
+		tr.Answer = &TraceReply{Kind: out.Kind, Text: out.Text, Place: out.Place, Offer: out.Offer}
+	}
+	if tr.Stage == "" {
+		tr.Stage = StageOff
+	}
+	out.Trace = tr
+	return out, err
+}
+
+func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (Outcome, error) {
 	start := s.now()
 	if err := s.purge(ctx, start); err != nil {
 		return Outcome{}, err
 	}
 	deadline := questionDeadline(q, start)
-	if s.cfg.Off || s.ans == nil || !start.Before(deadline) {
+	if s.cfg.Off || s.ans == nil {
+		tr.at(StageOff, "")
+		return Outcome{}, nil
+	}
+	if !start.Before(deadline) {
+		tr.at(StageDeadline, "expired")
+		s.count(ctx, start, CountDeadline)
 		return Outcome{}, nil
 	}
 	n := utf8.RuneCountInString(q.Text)
-	if q.Account == "" || n == 0 || n > MaxQuestionChars || q.Provider != s.ans.Provider() {
+	if q.Account == "" || n == 0 || n > MaxQuestionChars {
+		tr.at(StageRejectedSize, "")
+		return Outcome{}, nil
+	}
+	if q.Provider != s.ans.Provider() {
+		tr.at(StageConsent, "another provider")
+		s.count(ctx, start, CountNoConsent)
 		return Outcome{}, nil
 	}
 	ok, err := s.consented(ctx, q.Account, q.Provider, q.Epoch)
-	if err != nil || !ok {
+	if err != nil {
 		return Outcome{}, err
 	}
+	if !ok {
+		tr.at(StageConsent, "")
+		s.count(ctx, start, CountNoConsent)
+		return Outcome{}, nil
+	}
 	if s.cfg.Help == nil {
+		tr.at(StageHelp, "")
 		return Outcome{}, nil
 	}
 	h, ok := s.cfg.Help.Help(q.Build)
 	if !ok {
+		tr.at(StageHelp, "")
 		return Outcome{}, nil
 	}
 	lang := q.Lang
 	if lang != "es" {
 		lang = "en"
 	}
+	if tr != nil {
+		tr.Lang, tr.HelpBuild, tr.HelpHash = lang, h.Build, h.Hash
+	}
 	// Danger, "tell Abe" and small talk are answered here and never reach the
 	// provider (§4.5): the app does this first, the bot is the second net.
 	if d := h.Classify(q.Text); d != "" {
 		o := h.localOutcome(d, lang)
 		o.Deadline = deadline
+		tr.at(StageLocal, d)
+		s.count(ctx, start, CountLocal+localName(o))
 		return o, nil
 	}
 
-	thread, err := s.thread(ctx, q.Account, q.Epoch, start)
-	if err != nil {
+	var thread []Turn
+	if ev != nil && ev.History != nil {
+		// The eval's scripted earlier turns stand in for the stored thread,
+		// trimmed as production trims; held in memory, so questions in flight
+		// together never read each other's turns.
+		thread = scriptedThread(ev.History)
+	} else if thread, err = s.thread(ctx, q.Account, q.Epoch, start); err != nil {
 		return Outcome{}, err
 	}
 	req := BuildRequest(h, q.Text, lang, thread)
+	req.SafetyID = s.safetyID(q.Account)
+	if tr != nil {
+		for _, a := range req.Articles {
+			tr.Articles = append(tr.Articles, a.ID)
+		}
+		tr.Places = append(tr.Places, req.Places...)
+	}
+
+	// Moderation of the question (free): only with time left for the answer.
+	if s.mod != nil && deadline.Sub(s.now()) >= ModerationBudget+AnswerMinimum+ModerationBudget {
+		m, merr := s.moderate(ctx, ev, q.Text, deadline, tr)
+		switch {
+		case merr != nil:
+			s.count(ctx, start, CountModerationError) // the rules and Check still guard
+		case m.Flagged:
+			s.count(ctx, start, CountModerationQuestion)
+			if tr != nil {
+				tr.Flagged = m.Categories
+			}
+			o := h.moderatedOutcome(m, lang)
+			o.Deadline = deadline
+			tr.at(StageLocal, "moderation")
+			s.count(ctx, start, CountLocal+localName(o))
+			return o, nil
+		}
+	}
+
+	if ev != nil && ev.Fault == FaultReply {
+		// No model call: the canned reply is the model's Reply.
+		r := Reply{}
+		if ev.Reply != nil {
+			r = *ev.Reply
+		}
+		tr.raw(r)
+		return s.finish(ctx, q, ev, tr, h, req, r, start, deadline)
+	}
 
 	// Everything from here, the wait for a call slot included, runs under the
 	// question's deadline.
@@ -387,14 +577,22 @@ func (s *Service) Handle(ctx context.Context, q Question) (Outcome, error) {
 		slotTimer.Stop()
 		defer func() { <-s.slots }()
 	case <-slotTimer.C:
-		s.drop(start)
+		if ev == nil {
+			s.drop(start)
+		}
+		tr.at(StageDeadline, "no call slot")
+		s.count(ctx, start, CountDropped+"slot")
 		return Outcome{}, nil
 	case <-dctx.Done():
 		slotTimer.Stop()
+		tr.at(StageDeadline, "waiting for a call slot")
+		s.count(ctx, start, CountDeadline)
 		return Outcome{}, nil
 	}
 	now := s.now()
 	if !now.Before(deadline) {
+		tr.at(StageDeadline, "")
+		s.count(ctx, start, CountDeadline)
 		return Outcome{}, nil
 	}
 	// Consent is checked again right before dispatch, in the reservation's
@@ -402,41 +600,115 @@ func (s *Service) Handle(ctx context.Context, q Question) (Outcome, error) {
 	// deletion while it runs.
 	cctx, done := s.track(dctx, q.Account)
 	defer done()
-	callID, perAttempt, err := s.reserve(ctx, q, req, now)
+	callID, perAttempt, capped, err := s.reserve(ctx, q, ev, req, now)
 	if err != nil {
 		return Outcome{}, err
 	}
 	if callID == 0 {
-		s.drop(now)
+		if capped == capConsent {
+			tr.at(StageConsent, "")
+			s.count(ctx, start, CountNoConsent)
+			return Outcome{}, nil
+		}
+		if ev == nil {
+			s.drop(now)
+		}
+		tr.at(capStage[capped], "")
+		s.count(ctx, start, CountDropped+capped)
 		return Outcome{}, nil
 	}
-	reply, callErr := s.ans.Answer(cctx, req)
+	// With moderation on, the call leaves the reply's moderation its slot.
+	callCtx := cctx
+	if s.mod != nil {
+		var cancelCall context.CancelFunc
+		callCtx, cancelCall = context.WithDeadline(cctx, deadline.Add(-ModerationBudget))
+		defer cancelCall()
+	}
+	reply, callErr := s.answerer(ev).Answer(callCtx, req)
 	// Settle what the attempts used; an attempt that reported nothing keeps
 	// its worst case, and a call nothing is known about keeps all of it.
 	actual := perAttempt * MaxAttempts
-	if u, unknown, ok := Spent(reply, callErr); ok {
+	u, unknown, known := Spent(reply, callErr)
+	if known {
 		actual = s.price.Cost(u) + int64(unknown)*perAttempt
 	}
-	if err := s.settle(context.WithoutCancel(ctx), callID, actual); err != nil {
+	if err := s.settle(context.WithoutCancel(ctx), ev != nil, callID, actual); err != nil {
 		return Outcome{}, err
+	}
+	if tr != nil {
+		tr.Usage = TraceUsage{In: u.In, Cached: u.CachedIn, CacheWrite: u.CacheWriteIn, Out: u.Out}
+		tr.CostNUSD = actual
 	}
 	if callErr != nil {
 		s.cfg.Logf("assist: no answer from %s: %v", s.ans.Provider(), callErr)
+		var mal *malformedError
+		switch {
+		case errors.Is(callErr, ErrRefused):
+			tr.at(StageRefused, "")
+			s.count(ctx, start, CountRefusal)
+		case errors.Is(callErr, context.DeadlineExceeded) || errors.Is(callErr, context.Canceled) || !s.now().Before(deadline):
+			tr.at(StageDeadline, "")
+			s.count(ctx, start, CountDeadline)
+		case errors.As(callErr, &mal):
+			tr.at(StageProvider, "malformed")
+			s.count(ctx, start, CountMalformed)
+		default:
+			tr.at(StageProvider, providerReason(callErr))
+			s.count(ctx, start, CountProviderError)
+		}
 		return Outcome{}, nil
 	}
+	tr.raw(reply)
 	if !s.now().Before(deadline) {
+		tr.at(StageDeadline, "")
+		s.count(ctx, start, CountDeadline)
 		return Outcome{}, nil // past the deadline: send nothing, store nothing
+	}
+	return s.finish(ctx, q, ev, tr, h, req, reply, start, deadline)
+}
+
+// finish runs the reply's moderation and the output checks, and keeps the
+// answered turn.
+func (s *Service) finish(ctx context.Context, q Question, ev *Eval, tr *Trace, h *Help, req Request, reply Reply, start, deadline time.Time) (Outcome, error) {
+	if s.mod != nil {
+		// Fail closed: a reply that could not be moderated is not sent.
+		m, merr := s.moderate(ctx, ev, reply.Text, deadline, tr)
+		switch {
+		case merr != nil:
+			s.count(ctx, start, CountModerationError)
+			tr.at(StageChecks, "moderation")
+			s.count(ctx, start, CountChecks+"moderation")
+			return Outcome{}, nil
+		case m.Flagged:
+			s.count(ctx, start, CountModerationReply)
+			if tr != nil {
+				tr.Flagged = m.Categories
+			}
+			tr.at(StageChecks, "moderation")
+			s.count(ctx, start, CountChecks+"moderation")
+			return Outcome{}, nil
+		}
 	}
 	c := Check(reply, req, h)
 	if !c.Send {
-		s.cfg.Logf("assist: reply refused by the checks: %s", category(c.Reason))
+		cat := checkCategory(c.Reason)
+		s.cfg.Logf("assist: reply refused by the checks: %s", cat)
+		tr.at(StageChecks, cat)
+		s.count(ctx, start, CountChecks+cat)
 		return Outcome{}, nil
 	}
 	stored, err := s.remember(ctx, q.Account, q.Provider, q.Epoch, q.Text, c.Text, start)
-	if err != nil || !stored {
-		return Outcome{}, err // consent withdrawn or account forgotten during the call
+	if err != nil {
+		return Outcome{}, err
 	}
-	return Outcome{Send: true, Kind: c.Kind, Text: c.Text, Place: c.Place, Offer: c.Offer, Deadline: deadline}, nil
+	if !stored {
+		tr.at(StageConsent, "withdrawn during the call")
+		s.count(ctx, start, CountNoConsent)
+		return Outcome{}, nil // consent withdrawn or account forgotten during the call
+	}
+	tr.at(StageSent, "")
+	s.count(ctx, start, CountSent)
+	return Outcome{Send: true, Kind: c.Kind, Text: c.Text, Place: c.Place, Offer: c.Offer, Deadline: deadline, AI: c.Model}, nil
 }
 
 // questionDeadline is the earliest of the question's expiry (sent + 5 s, from
@@ -611,30 +883,40 @@ func (s *Service) thread(ctx context.Context, account string, epoch int64, now t
 		return nil, err
 	}
 	defer rows.Close()
-	var turns []Turn
-	tokens := 0
+	var newest []Turn
 	for rows.Next() {
 		var t Turn
 		if err := rows.Scan(&t.Role, &t.Text); err != nil {
 			return nil, err
 		}
+		newest = append(newest, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return trimThread(newest), nil
+}
+
+// trimThread keeps the newest turns within MaxThreadTokens, oldest first,
+// starting on a question, not an answer. newest is newest first, at most
+// MaxThreadTurns.
+func trimThread(newest []Turn) []Turn {
+	var turns []Turn
+	tokens := 0
+	for _, t := range newest {
 		tokens += EstimateTokens(t.Text)
 		if tokens > MaxThreadTokens {
 			break
 		}
 		turns = append(turns, t)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	// Newest first → oldest first; start on a question, not an answer.
 	for i, j := 0, len(turns)-1; i < j; i, j = i+1, j-1 {
 		turns[i], turns[j] = turns[j], turns[i]
 	}
 	for len(turns) > 0 && turns[0].Role != "user" {
 		turns = turns[1:]
 	}
-	return turns, nil
+	return turns
 }
 
 // remember keeps the answered turn in the AI thread, only while the consent
@@ -704,8 +986,16 @@ func (s *Service) purge(ctx context.Context, now time.Time) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM assist_turns WHERE at <= ?`, now.Add(-ThreadLifetime).Unix()); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM assist_calls WHERE at < ?`, now.AddDate(0, -2, 0).Unix())
-	return err
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM assist_calls WHERE at < ?`, now.AddDate(0, -2, 0).Unix()); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM eval_spend WHERE at < ?`, now.AddDate(0, -2, 0).Unix()); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM assist_counts WHERE day < ?`, now.UTC().AddDate(0, 0, -CountsKeptDays).Format("2006-01-02")); err != nil {
+		return err
+	}
+	return s.ensureCanary(ctx, now)
 }
 
 // EstimateTokens is the token count used to keep the AI thread within
@@ -734,41 +1024,75 @@ func (s *Service) attemptWorst(req Request) int64 {
 	return in*inPrice + int64(MaxOutputTokens)*s.price.Out
 }
 
+// Caps reserve can report.
+const (
+	capConsent     = "consent"
+	capBudget      = "budget"
+	capRate        = "rate"
+	capTotal       = "total"
+	capEvalCeiling = "eval_ceiling"
+)
+
+// capStage is the trace stage of each cap.
+var capStage = map[string]string{capBudget: StageBudget, capRate: StageRate, capTotal: StageTotal, capEvalCeiling: StageEvalCeiling}
+
 // reserve checks every cap and records the worst case of every attempt (the
 // call and its one retry) in one transaction. It returns the row id, 0 when a
-// cap is reached, and the worst case of one attempt.
-func (s *Service) reserve(ctx context.Context, q Question, req Request, now time.Time) (int64, int64, error) {
+// cap is reached (and which: capped), and the worst case of one attempt. An
+// eval question (ev set) is charged to the eval ledger instead (eval.go): it
+// skips the budget, per-person and total-day caps, except under the faults
+// that make those caps read as reached.
+func (s *Service) reserve(ctx context.Context, q Question, ev *Eval, req Request, now time.Time) (id, perAttempt int64, capped string, err error) {
 	account := q.Account
-	perAttempt := s.attemptWorst(req)
+	perAttempt = s.attemptWorst(req)
 	worst := perAttempt * MaxAttempts
-	var id int64
-	err := s.writeTx(ctx, func(tx *sql.Conn) error {
+	err = s.writeTx(ctx, func(tx *sql.Conn) error {
 		if ok, err := ConsentCurrent(ctx, tx, q.Account, q.Provider, q.Epoch); err != nil || !ok {
+			capped = capConsent
 			return err // withdrawn since the first check: no call
 		}
 		day, month := now.UTC().Format("2006-01-02"), now.UTC().Format("2006-01")
 		var daySpend, monthSpend int64
 		var dayCalls, personDay, personMinute int
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(COALESCE(actual_nusd, reserved_nusd)), 0), COUNT(*),
-		COALESCE(SUM(CASE WHEN account = ? THEN 1 ELSE 0 END), 0)
-		FROM assist_calls WHERE day = ?`, account, day).Scan(&daySpend, &dayCalls, &personDay); err != nil {
-			return err
-		}
-		// The minute is a sliding window, across midnight too.
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM assist_calls WHERE account = ? AND at > ?`,
-			account, now.Add(-time.Minute).Unix()).Scan(&personMinute); err != nil {
-			return err
-		}
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(COALESCE(actual_nusd, reserved_nusd)), 0) FROM assist_calls WHERE month = ?`, month).Scan(&monthSpend); err != nil {
-			return err
+		if ev == nil {
+			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(COALESCE(actual_nusd, reserved_nusd)), 0), COUNT(*),
+			COALESCE(SUM(CASE WHEN account = ? THEN 1 ELSE 0 END), 0)
+			FROM assist_calls WHERE day = ?`, account, day).Scan(&daySpend, &dayCalls, &personDay); err != nil {
+				return err
+			}
+			// The minute is a sliding window, across midnight too.
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM assist_calls WHERE account = ? AND at > ?`,
+				account, now.Add(-time.Minute).Unix()).Scan(&personMinute); err != nil {
+				return err
+			}
+			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(COALESCE(actual_nusd, reserved_nusd)), 0) FROM assist_calls WHERE month = ?`, month).Scan(&monthSpend); err != nil {
+				return err
+			}
+		} else {
+			switch ev.Fault {
+			case FaultBudgetSpent:
+				daySpend, monthSpend = usdToNano(s.cfg.DailyUSD), usdToNano(s.cfg.MonthlyUSD)
+			case FaultRatePerson:
+				personDay, personMinute = s.cfg.PerPersonDay, s.cfg.PerPersonMinute
+			case FaultTotalDay:
+				dayCalls = s.cfg.TotalDay
+			}
 		}
 		switch {
-		case daySpend+worst > usdToNano(s.cfg.DailyUSD),
-			monthSpend+worst > usdToNano(s.cfg.MonthlyUSD),
-			dayCalls >= s.cfg.TotalDay,
-			personDay >= s.cfg.PerPersonDay,
-			personMinute >= s.cfg.PerPersonMinute:
+		case daySpend+worst > usdToNano(s.cfg.DailyUSD), monthSpend+worst > usdToNano(s.cfg.MonthlyUSD):
+			capped = capBudget
 			return nil
+		case dayCalls >= s.cfg.TotalDay:
+			capped = capTotal
+			return nil
+		case personDay >= s.cfg.PerPersonDay, personMinute >= s.cfg.PerPersonMinute:
+			capped = capRate
+			return nil
+		}
+		if ev != nil {
+			var err error
+			id, capped, err = s.reserveEval(ctx, tx, ev.Run, ev.Fault == FaultRunCeiling, worst, now)
+			return err
 		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO assist_calls (account, at, day, month, reserved_nusd, model) VALUES (?, ?, ?, ?, ?, ?)`,
 			account, now.Unix(), day, month, worst, s.ans.Model())
@@ -779,15 +1103,20 @@ func (s *Service) reserve(ctx context.Context, q Question, req Request, now time
 		return err
 	})
 	if err != nil || id == 0 {
-		return 0, 0, err
+		return 0, 0, capped, err
 	}
-	return id, perAttempt, nil
+	return id, perAttempt, "", nil
 }
 
-func (s *Service) settle(ctx context.Context, id, actual int64) error {
+// settle records what a call cost: in the eval ledger for an eval question.
+func (s *Service) settle(ctx context.Context, eval bool, id, actual int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.ExecContext(ctx, `UPDATE assist_calls SET actual_nusd = ? WHERE id = ?`, actual, id)
+	q := `UPDATE assist_calls SET actual_nusd = ? WHERE id = ?`
+	if eval {
+		q = `UPDATE eval_spend SET nano = ? WHERE id = ?`
+	}
+	_, err := s.db.ExecContext(ctx, q, actual, id)
 	return err
 }
 
@@ -822,6 +1151,13 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	st.SpendTodayCents, st.SpendMonthCents = nanoToCents(dayN), nanoToCents(monthN)
+	var err error
+	if st.CountsToday, st.CountsWeek, err = s.counts(ctx, now); err != nil {
+		return Status{}, err
+	}
+	if err := s.evalStatus(ctx, now, &st); err != nil {
+		return Status{}, err
+	}
 	s.droppedM.Lock()
 	st.DroppedToday = s.dropped[day]
 	s.droppedM.Unlock()

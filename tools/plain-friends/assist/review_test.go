@@ -69,7 +69,7 @@ func TestReservationCoversBothAttempts(t *testing.T) {
 		t.Fatalf("per attempt %d below the byte bound %d", per, minIn)
 	}
 	consent(t, s, "acct", 1)
-	id, gotPer, err := s.reserve(context.Background(), question(c, "acct", "q"), req, c.Now())
+	id, gotPer, _, err := s.reserve(context.Background(), question(c, "acct", "q"), nil, req, c.Now())
 	if err != nil || id == 0 || gotPer != per {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestReservationCoversBothAttempts(t *testing.T) {
 // openAIService is a service whose provider is OpenAI's wire format at srv.
 func openAIService(t *testing.T, c *clock, url string) *Service {
 	t.Helper()
-	s, err := New(openDB(t), Config{Provider: ProviderOpenAI, Key: "test-key", BaseURL: url, Help: SeedSource{H: seedHelp(t)}, Logf: func(string, ...any) {}}, c.Now)
+	s, err := New(openDB(t), Config{Provider: ProviderOpenAI, Key: "test-key", BaseURL: url, ModerationOff: true, Help: SeedSource{H: seedHelp(t)}, Logf: func(string, ...any) {}}, c.Now)
 	if err != nil {
 		t.Fatal(err)
 	}

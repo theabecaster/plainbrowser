@@ -365,7 +365,8 @@ import UIKit
         defer { withExtendedLifetime(window) {} }
         try check(conversation.trailingControl, in: conversation)
         let titleFrame = title.convert(title.bounds, to: conversation)
-        #expect(titleFrame.width > 0 && titleFrame.maxX <= conversation.trailingControl.frame.minX + 0.5, "the title gives way: \(titleFrame)")
+        let wordFrame = conversation.trailingControl.convert(conversation.trailingControl.bounds, to: conversation)
+        #expect(titleFrame.width > 0 && titleFrame.maxX <= wordFrame.minX + 0.5, "the title gives way: \(titleFrame) \(wordFrame)")
 
         // The list beside the page: New Message, Add Friends, the Passport and Done.
         let list = ChatHeaderView()

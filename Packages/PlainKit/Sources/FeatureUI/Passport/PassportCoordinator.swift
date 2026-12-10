@@ -193,6 +193,8 @@ public final class PassportCoordinator {
     var showsJoinCode = false
     var joinAllow: JoinAllowSheet?
     @ObservationIgnored private var pendingJoinText: String?
+    /// Scan Again was tapped: the scanner opens once the question's sheet has gone.
+    @ObservationIgnored private var scansAfterJoinAllow = false
     var entry: PassportEntry?
     var toast: PassportToast?
     var notifications = PassportNotifications.State.on
@@ -254,6 +256,7 @@ public final class PassportCoordinator {
         root = .home
         path = []
         showsMyCode = false
+        scansAfterJoinAllow = false
         joinAllow = nil
         showsJoinCode = true
     }
@@ -280,6 +283,22 @@ public final class PassportCoordinator {
         guard let text = pendingJoinText else { return }
         pendingJoinText = nil
         joinAllow = JoinAllowSheet(phase: .checking(text))
+    }
+
+    /// Scan Again under a failed join (a spent code, the wrong one, or one that did not finish):
+    /// the question closes, then the scanner opens for the new code.
+    func scanAgain() {
+        guard joinAllow != nil else { return }
+        scansAfterJoinAllow = true
+        joinAllow = nil
+    }
+
+    /// The question's sheet went away: Scan Again's scanner opens now (a cover asked for while
+    /// the sheet is still leaving would be dropped).
+    func joinAllowDismissed() {
+        guard scansAfterJoinAllow else { return }
+        scansAfterJoinAllow = false
+        scanTapped()
     }
 
     public func open(_ route: PassportRoute) {

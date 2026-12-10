@@ -159,7 +159,7 @@ make_sheets() {
   fi
   local font=/System/Library/Fonts/Helvetica.ttc
   local -A seen
-  local order=() s f row id tiles tmp
+  local order=() s f row id tiles tmp upright
   for row in $rows; do
     pick_shots $out/${row%%|*}
     for f in $out/${row%%|*}/*.png(N); do
@@ -176,7 +176,13 @@ make_sheets() {
       id=${row%%|*}
       f=$out/$id/$s.png
       [[ -f $f ]] || continue
-      magick $f -resize x900 -background '#e8e8e8' -gravity south -splice 0x40 -font $font \
+      # The Duo's inner screen held open is landscape, but its shots come in the panel's own
+      # portrait frame, the picture on its side: turned upright here, so the sheet reads as the
+      # screen does. Only a row whose fold Device Hub drove (<row>/.upright); a shot already
+      # upright, a portrait row, or a fallback window is left as it is.
+      upright=()
+      [[ -f $out/$id/.upright ]] && (( $(magick identify -format '%[fx:h>w]' $f) )) && upright=(-rotate 90)
+      magick $f $upright -resize x900 -background '#e8e8e8' -gravity south -splice 0x40 -font $font \
         -pointsize 22 -annotate +0+8 "$id $(magick identify -format '%wx%h' $f)" \
         -bordercolor '#e8e8e8' -border 16 $tmp/${#tiles}.png
       tiles+=$tmp/${#tiles}.png
@@ -358,6 +364,8 @@ for row in $rows; do
       ;;
   esac
   [[ -n $how ]] && note "$id: fold from $how"
+  # The inner screen held open, driven for real: its shots come sideways (make_sheets).
+  [[ $how == "Device Hub" && $screen == Open ]] && touch $dir/.upright
 
   result=$dir/result.xcresult
   if [[ -n $held ]]; then

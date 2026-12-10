@@ -432,6 +432,8 @@ public final class PassportHost {
             case "join-refused": coordinator.joinAllow = JoinAllowSheet(phase: .refused(.expired))
             case "join-other": coordinator.joinAllow = JoinAllowSheet(phase: .refused(.otherAccount))
             case "join-unfinished": coordinator.joinAllow = JoinAllowSheet(phase: .notFinished(isPad: false))
+            case "join-failed": coordinator.joinAllow = JoinAllowSheet(phase: .refused(.failed, retry: .check(DeviceJoinSample.text)))
+            case "join-full": coordinator.joinAllow = JoinAllowSheet(phase: .refused(.tooManyDevices))
             case _ where name.hasPrefix("nearby-"):
                 coordinator.open(.addFriends)
             case "found": coordinator.showFound(PassportCode(handle: argument, k: PassportFixtureService.fingerprint), source: .scan)
@@ -630,7 +632,7 @@ public final class PassportHost {
     /// `join-code-failed`, `join-code-offline`, `join-lands`: the scan lands, and then the key is set
     /// up, each when the test says so (`JoinLandingTrigger`)), the old
     /// device's row (`join-row`) and its question (`join-allow`, `join-refused`, `join-other`,
-    /// `join-unfinished`).
+    /// `join-unfinished`, `join-failed`, `join-full`).
     static func debugJoin(_ name: String, service: PassportFixtureService) {
         switch name {
         case "setup-join", "join-code", "join-code-failed", "join-code-offline", "join-lands": service.joinAvailability = .ready

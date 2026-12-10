@@ -64,7 +64,9 @@ final class NewDeviceJoinTests: XCTestCase {
         let fresh = app.buttons["passportStartFresh"].firstMatch
         XCTAssertTrue(fresh.exists, "no way out at the device cap")
         fresh.tap()
-        XCTAssertTrue(app.staticTexts["Start fresh on this iPhone?"].firstMatch.waitFor(timeout: 5), "Start Fresh at the cap asked nothing")
+        // "this iPhone" or "this iPad", by the device.
+        let asked = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Start fresh on this'")).firstMatch
+        XCTAssertTrue(asked.waitFor(timeout: 5), "Start Fresh at the cap asked nothing")
         app.terminate()
     }
 
@@ -96,16 +98,51 @@ final class NewDeviceJoinTests: XCTestCase {
         app.buttons["joinAllow"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Your iPhone is set up."].firstMatch.waitFor(timeout: 10), "no done line")
         XCTAssertTrue(app.staticTexts["Your iPhone is set up."].firstMatch.waitForNonExistence(timeout: 10), "the sheet stayed")
-        XCTAssertTrue(app.buttons["passportSignOut"].firstMatch.waitFor(timeout: 5), "the Passport is not back")
+        // The Passport's top row (Sign Out is under the fold on a short screen).
+        XCTAssertTrue(app.buttons["passportProfile"].firstMatch.waitFor(timeout: 5), "the Passport is not back")
         app.terminate()
     }
 
-    /// A refused code is one line with OK.
-    func testARefusedCodeIsOneLineWithOK() throws {
-        let app = launchPassport("join-refused")
+    /// An expired code says where the new one is and offers Scan Again: the question closes, the
+    /// scanner opens and reads the new code (the fixture), and the question is back.
+    func testAnExpiredCodeScansAgain() throws {
+        let app = launchPassport("join-refused", extra: ["-PlainScanFixture", Self.sampleCode])
         XCTAssertTrue(app.staticTexts["This code has expired."].firstMatch.waitFor(timeout: 10))
+        XCTAssertTrue(app.staticTexts["The new code is on your other device."].firstMatch.exists, "no way on said")
+        app.buttons["joinAllowScanAgain"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["This code has expired."].firstMatch.waitForNonExistence(timeout: 5), "the question stayed")
+        XCTAssertTrue(app.staticTexts["Let another iPhone in?"].firstMatch.waitFor(timeout: 15), "Scan Again opened no scanner, or it read nothing")
+        app.terminate()
+    }
+
+    /// Done closes a refusal and opens nothing.
+    func testDoneClosesARefusal() throws {
+        let app = launchPassport("join-unfinished")
+        XCTAssertTrue(app.staticTexts["Your iPhone couldn't finish."].firstMatch.waitFor(timeout: 10))
+        XCTAssertTrue(app.buttons["joinAllowScanAgain"].firstMatch.exists, "no Scan Again")
+        app.buttons["joinAllowClose"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Your iPhone couldn't finish."].firstMatch.waitForNonExistence(timeout: 5))
+        // The Passport's top row (Sign Out is under the fold on a short screen).
+        XCTAssertTrue(app.buttons["passportProfile"].firstMatch.waitFor(timeout: 5), "the Passport is not back")
+        app.terminate()
+    }
+
+    /// A check the network failed: Try Again checks the same code again, and the question comes.
+    func testANetworkFailureTriesAgain() throws {
+        let app = launchPassport("join-failed")
+        XCTAssertTrue(app.staticTexts["Couldn't send."].firstMatch.waitFor(timeout: 10))
+        app.buttons["joinAllowTryAgain"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Let another iPhone in?"].firstMatch.waitFor(timeout: 10), "Try Again did not check again")
+        app.terminate()
+    }
+
+    /// The way on is elsewhere (the account is full): the line says where, and OK closes it.
+    func testAFullAccountSaysWhereAndOKCloses() throws {
+        let app = launchPassport("join-full")
+        XCTAssertTrue(app.staticTexts["Messages is on too many devices."].firstMatch.waitFor(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Sign out on one you don't use."].firstMatch.exists)
         app.buttons["joinAllowOK"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["This code has expired."].firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Messages is on too many devices."].firstMatch.waitForNonExistence(timeout: 5))
         app.terminate()
     }
 
@@ -167,7 +204,7 @@ final class NewDeviceJoinCaptureTests: XCTestCase {
     }
 
     func testCapture3Allow() throws {
-        for scene in ["join-allow", "join-refused", "join-other", "join-unfinished"] {
+        for scene in ["join-allow", "join-refused", "join-other", "join-unfinished", "join-failed", "join-full"] {
             let app = launch(scene)
             pause(3)
             shot("jn-\(scene)")

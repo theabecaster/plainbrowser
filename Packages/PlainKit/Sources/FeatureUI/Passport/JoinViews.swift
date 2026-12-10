@@ -14,6 +14,9 @@ nonisolated enum JoinWording {
     static let tooManyCodes = String(localized: "Too many codes. Try again later.")
     static let offline = String(localized: "You're offline.")
     static let unreachable = String(localized: "Can't reach Plain.")
+    /// The code's line while it waits: what happened, then the way on (it resumes by itself).
+    static let codeOffline = String(localized: "You're offline. Connect to get a code.")
+    static let codeUnreachable = String(localized: "Can't reach Plain. Trying again.")
     static let bringing = String(localized: "Bringing your messages")
     static let cancel = String(localized: "Cancel")
     static let codeSpoken = String(localized: "Code for your other device.")
@@ -51,7 +54,15 @@ nonisolated enum JoinWording {
         isPad ? String(localized: "Your iPad couldn't finish.") : String(localized: "Your iPhone couldn't finish.")
     }
 
+    /// Where its next code is: the new device shows it.
+    static func notFinishedLine(isPad: Bool) -> String {
+        isPad ? String(localized: "Scan the new code on your iPad.") : String(localized: "Scan the new code on your iPhone.")
+    }
+
     static let ok = String(localized: "OK")
+    static let scanAgain = String(localized: "Scan Again")
+    static let tryAgain = String(localized: "Try Again")
+    static let close = String(localized: "Done")
 
     static func refusal(_ refusal: JoinRefusal) -> String {
         switch refusal {
@@ -62,7 +73,18 @@ nonisolated enum JoinWording {
         case .notSetUp: String(localized: "Finish setting up Messages here first.")
         case .signedOut: String(localized: "Sign in to Messages first.")
         case .offline: String(localized: "You're offline.")
-        case .failed: String(localized: "Couldn't send. Try again.")
+        case .failed: String(localized: "Couldn't send.")
+        }
+    }
+
+    /// The way on, under a refusal's title, where the title does not already say it (the button
+    /// under it does the rest: Scan Again, Try Again or OK).
+    static func refusalLine(_ refusal: JoinRefusal) -> String? {
+        switch refusal {
+        case .expired, .used: String(localized: "The new code is on your other device.")
+        case .otherAccount: String(localized: "Use the same account on both devices.")
+        case .tooManyDevices: String(localized: "Sign out on one you don't use.")
+        case .notSetUp, .signedOut, .offline, .failed: nil
         }
     }
 }
@@ -176,8 +198,8 @@ struct JoinCodeView: View {
 
     private var line: String? {
         switch service.joinCode {
-        case .offline: JoinWording.offline
-        case .unreachable: JoinWording.unreachable
+        case .offline: JoinWording.codeOffline
+        case .unreachable: JoinWording.codeUnreachable
         case .tooManyCodes: JoinWording.tooManyCodes
         case .code(_, _, true): JoinWording.codeFailed
         case .bringing: nil
@@ -266,7 +288,8 @@ struct JoinAllowSheet: Identifiable {
 }
 
 /// The old device's question after a scan (§4.2), and what follows Allow: sending, then done or
-/// not finished. A refusal is one line with OK.
+/// not finished. A failure says what happened and offers the one way on (`NextStep`): Scan Again,
+/// Try Again, or OK where the way on is somewhere else; Done closes it.
 struct JoinAllowView: View {
     enum Phase: Equatable {
         /// The scanned code is being checked with the server.
@@ -275,12 +298,56 @@ struct JoinAllowView: View {
         case sending(JoinRequest)
         case done(isPad: Bool)
         case notFinished(isPad: Bool)
-        case refused(JoinRefusal)
+        /// `retry`: the step Try Again repeats (the check of the code, or the question again,
+        /// which confirms the owner again), when the failure was the network's.
+        case refused(JoinRefusal, retry: Retry? = nil)
+    }
+
+    enum Retry: Equatable {
+        case check(String)
+        case ask(JoinRequest)
+    }
+
+    /// A failure's one way on.
+    enum NextStep: Equatable {
+        /// The code is spent or was the wrong one: the scanner again, for the new code.
+        case scanAgain
+        /// The network failed: the same step again.
+        case tryAgain(Phase)
+        /// The way on is elsewhere (the title or its line says where): back to the Passport.
+        case ok
+    }
+
+    static func nextStep(_ phase: Phase) -> NextStep? {
+        switch phase {
+        case .notFinished:
+            return .scanAgain
+        case .refused(let refusal, let retry):
+            switch refusal {
+            case .expired, .used, .otherAccount:
+                return .scanAgain
+            case .offline, .failed:
+                switch retry {
+                case .check(let text): return .tryAgain(.checking(text))
+                case .ask(let request): return .tryAgain(.ask(request))
+                case nil: return .scanAgain
+                }
+            case .tooManyDevices, .notSetUp, .signedOut:
+                return .ok
+            }
+        case .checking, .ask, .sending, .done:
+            return nil
+        }
     }
 
     let service: any PassportService
     @State var phase: Phase
+    /// The Passport is a form sheet over a wide screen: this one is a form sheet over it, sized to
+    /// its content, never a bottom sheet under it.
+    var isRegular = false
     let onDone: () -> Void
+    /// Scan Again: this sheet closes, then the scanner opens (`PassportCoordinator.scanAgain`).
+    var onScanAgain: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var height: CGFloat = 300
     @State private var isAuthorizing = false
@@ -292,21 +359,25 @@ struct JoinAllowView: View {
                 content
             }
             .padding(Spacing.l)
-            .frame(maxWidth: .infinity)
+            // On a wide screen the button keeps a column's width, as the Passport's others.
+            .passportColumn()
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
+        .frame(idealHeight: isRegular ? height : nil)
         .paperSheet()
-        .presentationDetents([.height(height), .large])
+        .modifier(JoinAllowSizing(isRegular: isRegular, height: height))
         .interactiveDismissDisabled(isSending)
         .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: phase)
-        .task {
-            // A code just scanned: checked here, with the sheet already up.
-            guard case .checking(let text) = phase else { return }
+        .task(id: checkingText) {
+            // A code just scanned (or Try Again): checked here, with the sheet already up.
+            guard let text = checkingText else { return }
             do throws(JoinRefusal) {
-                phase = .ask(try await service.inspectJoin(text: text))
+                let request = try await service.inspectJoin(text: text)
+                guard !Task.isCancelled else { return }
+                phase = .ask(request)
             } catch {
-                phase = .refused(error)
+                if !Task.isCancelled { phase = .refused(error, retry: .check(text)) }
             }
         }
         .onDisappear { work?.cancel() }
@@ -323,6 +394,7 @@ struct JoinAllowView: View {
     }
 
     private var isSending: Bool { if case .sending = phase { true } else { false } }
+    private var checkingText: String? { if case .checking(let text) = phase { text } else { nil } }
 
     @ViewBuilder private var content: some View {
         switch phase {
@@ -349,11 +421,43 @@ struct JoinAllowView: View {
             title(JoinWording.done(isPad: isPad))
         case .notFinished(let isPad):
             title(JoinWording.notFinished(isPad: isPad))
-            okButton
-        case .refused(let refusal):
+            line(JoinWording.notFinishedLine(isPad: isPad))
+            nextButtons
+        case .refused(let refusal, _):
             title(JoinWording.refusal(refusal))
+            if let text = JoinWording.refusalLine(refusal) { line(text) }
+            nextButtons
+        }
+    }
+
+    private func line(_ text: String) -> some View {
+        Text(text).font(.body).foregroundStyle(Style.inkSecondary).multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("joinAllowLine")
+    }
+
+    /// The failure's way on, and Done under it when the way on is here.
+    @ViewBuilder private var nextButtons: some View {
+        switch Self.nextStep(phase) {
+        case .scanAgain:
+            Button { onScanAgain() } label: { PassportButtonLabel(title: JoinWording.scanAgain) }
+                .passportMainButton()
+                .accessibilityIdentifier("joinAllowScanAgain")
+            closeButton
+        case .tryAgain(let again):
+            Button { phase = again } label: { PassportButtonLabel(title: JoinWording.tryAgain) }
+                .passportMainButton()
+                .accessibilityIdentifier("joinAllowTryAgain")
+            closeButton
+        case .ok, nil:
             okButton
         }
+    }
+
+    private var closeButton: some View {
+        Button(JoinWording.close) { onDone() }
+            .font(.body).foregroundStyle(Style.ink).frame(minHeight: 44)
+            .accessibilityIdentifier("joinAllowClose")
     }
 
     private func title(_ text: String) -> some View {
@@ -396,7 +500,9 @@ struct JoinAllowView: View {
                 phase = .notFinished(isPad: request.isPad)
             }
         } catch {
-            if !Task.isCancelled { phase = .refused(error) }
+            // Try Again asks again (and confirms the owner again).
+            work = nil
+            if !Task.isCancelled { phase = .refused(error, retry: .ask(request)) }
         }
     }
 
@@ -422,6 +528,21 @@ struct JoinAllowView: View {
             return (error as? LAError)?.code == .passcodeNotSet
         }
         return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: JoinWording.allowReason)) == true
+    }
+}
+/// The question's size: on a phone a sheet as tall as its content (it can grow to large); over a
+/// form sheet on a wide screen a form sheet as tall as its content, so it sits over the Passport
+/// and not under it.
+private struct JoinAllowSizing: ViewModifier {
+    let isRegular: Bool
+    let height: CGFloat
+
+    func body(content: Content) -> some View {
+        if isRegular {
+            content.presentationSizing(.form.fitted(horizontal: false, vertical: true))
+        } else {
+            content.presentationDetents([.height(height), .large])
+        }
     }
 }
 #endif

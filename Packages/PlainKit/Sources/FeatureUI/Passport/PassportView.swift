@@ -6,6 +6,7 @@ import Messages
 import PerfSignposts
 import PhotosUI
 import SwiftUI
+import UIKit
 
 /// The Passport (docs/research/messages.md §7): signed out it is the offer and the sign-up;
 /// signed in, the card and everything that acts on the account. It lives behind the avatar in
@@ -16,6 +17,9 @@ public struct PassportView: View {
 
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The window's own width class: the Passport's form sheet reports a compact width inside it
+    /// on an iPad, so a sheet over it reads the window's to know it is over a form sheet.
+    @State private var windowIsRegular = false
 
     /// Which of the Passport's screens shows, for the crossfade between them. Each screen keeps
     /// its own identity, so the one leaving is never redrawn as another (review round 1).
@@ -95,13 +99,17 @@ public struct PassportView: View {
         .sheet(isPresented: $coordinator.showsJoinCode) {
             JoinCodeView(service: coordinator.service) { coordinator.showsJoinCode = false }
         }
-        .sheet(item: $coordinator.joinAllow) { sheet in
-            JoinAllowView(service: coordinator.service, phase: sheet.phase) { coordinator.joinAllow = nil }
+        .sheet(item: $coordinator.joinAllow, onDismiss: { coordinator.joinAllowDismissed() }) { sheet in
+            JoinAllowView(
+                service: coordinator.service, phase: sheet.phase, isRegular: windowIsRegular,
+                onDone: { coordinator.joinAllow = nil }, onScanAgain: { coordinator.scanAgain() }
+            )
         }
         .sheet(item: $coordinator.entry) { entry in
             PassportEntryHost(entry: entry).ignoresSafeArea()
         }
         .modifier(ScannerPresentation(coordinator: coordinator, isCompact: sizeClass == .compact))
+        .background { WindowWidthClassReader { windowIsRegular = $0 } }
         .onAppear {
             coordinator.flow.opened()
             coordinator.home.opened()
@@ -152,6 +160,48 @@ private struct ScannerPresentation: ViewModifier {
             content.sheet(isPresented: $coordinator.showsScanner, onDismiss: { coordinator.scannerDismissed() }) {
                 PassportScannerView(coordinator: coordinator).presentationSizing(.form)
             }
+        }
+    }
+}
+
+/// Reports whether the window (not the sheet the view sits in) has a regular width, now and
+/// whenever it changes (a window resized on an iPad).
+private struct WindowWidthClassReader: UIViewRepresentable {
+    let onChange: (Bool) -> Void
+
+    func makeUIView(context: Context) -> ReaderView { ReaderView(onChange: onChange) }
+    func updateUIView(_ view: ReaderView, context: Context) { view.onChange = onChange }
+
+    final class ReaderView: UIView {
+        var onChange: (Bool) -> Void
+        private var registration: (any UITraitChangeRegistration)?
+        private weak var registeredWindow: UIWindow?
+
+        init(onChange: @escaping (Bool) -> Void) {
+            self.onChange = onChange
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            isHidden = true
+        }
+
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if let registration { registeredWindow?.unregisterForTraitChanges(registration) }
+            registration = nil
+            registeredWindow = window
+            guard let window else { return }
+            report(window)
+            registration = window.registerForTraitChanges([UITraitHorizontalSizeClass.self]) { [weak self] (window: UIWindow, _) in
+                self?.report(window)
+            }
+        }
+
+        /// After the pass that moved it: never a state change in the middle of a view update.
+        private func report(_ window: UIWindow) {
+            let regular = window.traitCollection.horizontalSizeClass == .regular
+            Task { @MainActor [weak self] in self?.onChange(regular) }
         }
     }
 }

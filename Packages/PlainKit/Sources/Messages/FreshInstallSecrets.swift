@@ -116,6 +116,13 @@ nonisolated final class FreshInstallSecrets: SecretStore, @unchecked Sendable {
         return try base.keptAccountKeyIDs(account)
     }
 
+    /// Reset proofs stay through a reinstall: they say this phone was the account's before a
+    /// run of Start Freshes, which a reinstall does not change (auth §7.8).
+    func resetProofNames() throws -> [ResetProofName] {
+        checkInstall()
+        return try base.resetProofNames()
+    }
+
     func deleteDeviceItems() throws {
         checkInstall()
         try base.deleteDeviceItems()

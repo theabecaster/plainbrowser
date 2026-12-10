@@ -1,0 +1,191 @@
+package flowtest_test
+
+import (
+	"reflect"
+	"testing"
+	"time"
+)
+
+// Owner always gets one more (owner, 2026-12-10; docs/messages-auth.md
+// §7.8): after 3 Start Freshes in 24 hours, one more is allowed to a phone
+// whose Messages the first Start Fresh of the run ended. Whoever made that
+// first one, and every session that came later, cannot qualify.
+
+// signInLater signs the address in again 20 minutes on, inside the
+// address's 5 codes an hour.
+func (e *env) signInLater(email string) string {
+	e.t.Helper()
+	e.clock.Advance(20 * time.Minute)
+	return e.emailSignIn(email, 200)
+}
+
+// endedWithProof reads why token's session ended and whether the phone is
+// told to keep it.
+func (e *env) endedWithProof(token string) bool {
+	e.t.Helper()
+	r := e.want(e.call("GET", "/v1/queue", token, nil), 401, "session_invalid")
+	if r.str("reason") != "device_replaced" {
+		e.t.Fatalf("reason %q, want device_replaced", r.str("reason"))
+	}
+	proof, _ := r.Body["proof"].(bool)
+	return proof
+}
+
+func TestTheOwnerGetsOneMoreStartFresh(t *testing.T) {
+	e := newDeviceEnv(t)
+	ana, owner := e.emailPerson("ana@example.com", "ana")
+	// Someone with the inbox starts fresh three times.
+	var taken []string
+	for i := 0; i < 3; i++ {
+		tok := e.signInLater("ana@example.com")
+		_, r := ana.replaceKey(tok)
+		e.want(r, 200, "")
+		taken = append(taken, tok)
+	}
+	// The owner's phone, set up before the first of them, is told to keep its token.
+	if !e.endedWithProof(owner.token) {
+		t.Fatal("the owner's phone was not told to keep its token")
+	}
+	// The intruder, with every token he ever held, gets the plain refusal.
+	tok := e.signInLater("ana@example.com")
+	_, none := ana.replaceKey(tok)
+	e.want(none, 429, "rate_limited")
+	_, wrong := ana.replaceKey(tok, taken...)
+	e.want(wrong, 429, "rate_limited")
+	if !reflect.DeepEqual(none.Body, wrong.Body) {
+		t.Fatalf("a wrong proof is answered differently: %v, %v", wrong.Body, none.Body)
+	}
+	// The owner signs in again and starts fresh with the old phone's token.
+	_, r := ana.replaceKey(e.signInLater("ana@example.com"), owner.token)
+	e.want(r, 200, "")
+	if n := e.count(`SELECT count(*) FROM retired_account_keys WHERE account_id = $1 AND extra`, ana.account); n != 1 {
+		t.Fatalf("%d replacements marked as the one more, want 1", n)
+	}
+	// After it, nobody gets another today, the owner's token included.
+	_, again := ana.replaceKey(e.signInLater("ana@example.com"), owner.token)
+	e.want(again, 429, "rate_limited")
+}
+
+func TestTheOneMoreIsOnceInAnyDay(t *testing.T) {
+	e := newDeviceEnv(t)
+	ana, owner := e.emailPerson("ana@example.com", "ana")
+	for i := 0; i < 3; i++ {
+		_, r := ana.replaceKey(e.signInLater("ana@example.com"))
+		e.want(r, 200, "")
+	}
+	_, r := ana.replaceKey(e.signInLater("ana@example.com"), owner.token)
+	e.want(r, 200, "")
+	// The first ages out: three in the window, one of them the one more.
+	e.clock.Advance(22*time.Hour + 50*time.Minute)
+	_, r = ana.replaceKey(e.signInLater("ana@example.com"), owner.token)
+	e.want(r, 429, "rate_limited")
+	// It frees when the second of the run ages out, minutes later, not a day.
+	wait, _ := r.Body["retry_after_s"].(float64)
+	if wait < 1 || wait > 30*60 {
+		t.Fatalf("retry_after_s %v, want under 30 minutes", wait)
+	}
+	e.clock.Advance(time.Duration(wait) * time.Second)
+	_, r = ana.replaceKey(e.signInLater("ana@example.com"))
+	e.want(r, 200, "")
+}
+
+func TestTheIntruderWhoStartedTheRunCannotWin(t *testing.T) {
+	e := newDeviceEnv(t)
+	ana, owner := e.emailPerson("ana@example.com", "ana")
+	// He signs in on two phones, then starts fresh on one: the other's sign-in ends
+	// with the first Start Fresh, but it never had Messages set up.
+	first := e.signInLater("ana@example.com")
+	second := e.signInLater("ana@example.com")
+	_, r := ana.replaceKey(first)
+	e.want(r, 200, "")
+	if e.endedWithProof(second) {
+		t.Fatal("a sign-in without Messages was told to keep its token")
+	}
+	held := []string{first, second}
+	for i := 0; i < 2; i++ {
+		tok := e.signInLater("ana@example.com")
+		_, r := ana.replaceKey(tok)
+		e.want(r, 200, "")
+		held = append(held, tok)
+	}
+	_, r = ana.replaceKey(e.signInLater("ana@example.com"), held...)
+	e.want(r, 429, "rate_limited")
+	// The owner still can.
+	_, r = ana.replaceKey(e.signInLater("ana@example.com"), owner.token)
+	e.want(r, 200, "")
+}
+
+// Anchored to the run, not the 24 hours: once the first Start Fresh ages
+// out, the owner's own one becomes the oldest in the window, and the
+// intruder's phone it ended must not qualify.
+func TestTheRunsFirstStartFreshStaysTheAnchor(t *testing.T) {
+	e := newDeviceEnv(t)
+	ana, owner := e.emailPerson("ana@example.com", "ana")
+	// 1: the intruder; his phone is set up.
+	intruder := e.signInLater("ana@example.com")
+	_, r := ana.replaceKey(intruder)
+	e.want(r, 200, "")
+	// 2: the owner takes it back, which ends the intruder's phone.
+	e.clock.Advance(time.Hour)
+	_, r = ana.replaceKey(e.signInLater("ana@example.com"))
+	e.want(r, 200, "")
+	if e.endedWithProof(intruder) {
+		t.Fatal("a phone a later Start Fresh ended was told to keep its token")
+	}
+	// 3: the intruder again.
+	e.clock.Advance(time.Hour)
+	_, r = ana.replaceKey(e.signInLater("ana@example.com"))
+	e.want(r, 200, "")
+	// The first ages out; a fourth is free, inside the run (less than a day after the third).
+	e.clock.Advance(22 * time.Hour)
+	_, r = ana.replaceKey(e.signInLater("ana@example.com"))
+	e.want(r, 200, "")
+	// Three in the window, the oldest the owner's.
+	_, r = ana.replaceKey(e.signInLater("ana@example.com"), intruder)
+	e.want(r, 429, "rate_limited")
+	_, r = ana.replaceKey(e.signInLater("ana@example.com"), owner.token)
+	e.want(r, 200, "")
+}
+
+func TestAnotherAccountsTokenProvesNothing(t *testing.T) {
+	e := newDeviceEnv(t)
+	bob, bobs := e.emailPerson("bob@example.com", "bob")
+	ana, owner := e.emailPerson("ana@example.com", "ana")
+	// Both accounts start fresh at the same instant: bob's ended session has the very time of
+	// the first of ana's run.
+	bobTok := e.signInLater("bob@example.com")
+	anaTok := e.emailSignIn("ana@example.com", 200)
+	_, r := bob.replaceKey(bobTok)
+	e.want(r, 200, "")
+	_, r = ana.replaceKey(anaTok)
+	e.want(r, 200, "")
+	if !e.endedWithProof(bobs.token) {
+		t.Fatal("bob's phone was not told to keep its token")
+	}
+	for i := 0; i < 2; i++ {
+		_, r := ana.replaceKey(e.signInLater("ana@example.com"))
+		e.want(r, 200, "")
+	}
+	_, r = ana.replaceKey(e.signInLater("ana@example.com"), bobs.token)
+	e.want(r, 429, "rate_limited")
+	_, r = ana.replaceKey(e.signInLater("ana@example.com"), owner.token)
+	e.want(r, 200, "")
+}
+
+func TestAProofUnderTheLimitIsIgnored(t *testing.T) {
+	e := newDeviceEnv(t)
+	ana, owner := e.emailPerson("ana@example.com", "ana")
+	_, r := ana.replaceKey(e.signInLater("ana@example.com"))
+	e.want(r, 200, "")
+	// Under the limit, a list (a real proof, and one that is no token) changes nothing.
+	_, r = ana.replaceKey(e.signInLater("ana@example.com"), owner.token, "not a token")
+	e.want(r, 200, "")
+	if n := e.count(`SELECT count(*) FROM retired_account_keys WHERE account_id = $1 AND extra`, ana.account); n != 0 {
+		t.Fatalf("%d replacements under the limit marked as the one more", n)
+	}
+	// So it is still there when the limit is reached.
+	_, r = ana.replaceKey(e.signInLater("ana@example.com"))
+	e.want(r, 200, "")
+	_, r = ana.replaceKey(e.signInLater("ana@example.com"), owner.token)
+	e.want(r, 200, "")
+}

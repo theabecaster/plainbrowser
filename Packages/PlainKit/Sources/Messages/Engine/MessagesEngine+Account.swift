@@ -217,6 +217,8 @@ extension MessagesEngine {
         do { try config.secrets.write(.session, raw) } catch { throw MessagesError.server(code: "keychain") }
         // Signed in again: the old session's check credential (review N15) has done its work.
         try? config.secrets.delete(.endedSession)
+        // Reset proofs are this account's only (auth §7.8).
+        if let account = ID16(uuidString: accountID) { try? config.secrets.forgetResetProofs(except: account) }
         // Whatever ran under the session before (an enrollment, a late answer) stops here.
         sessionEpoch += 1
         endSetupWatches()
@@ -570,13 +572,16 @@ extension MessagesEngine {
                 // From here the server may take it, whatever this phone hears back (a refusal is
                 // its word too): the key stays on this phone, pending or kept apart, until it
                 // signs a list read here (`setAsideIfUnsynced`).
+                // Read once, so every resend carries the same body: proof for one more a day
+                // (auth §7.8), read by the server only at the limit.
+                let proofs = (try? config.secrets.resetProofs(account)) ?? []
                 do {
                     try await sendEnrollment(token: token) { () async throws(APIError) in
                         try await self.api.run(
                             "POST", "/v1/account/identity/replace", token: token,
                             body: Wire.IdentityRequest(
                                 deviceID: deviceID, accountKey: newKey.publicKey, list: Wire.SignedList(signed),
-                                prekeys: prekeys.map(Wire.SignedPK.init)
+                                prekeys: prekeys.map(Wire.SignedPK.init), ended: proofs
                             ),
                             idempotencyKey: idempotency
                         )

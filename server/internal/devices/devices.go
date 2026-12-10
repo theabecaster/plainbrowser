@@ -186,6 +186,7 @@ type publication struct {
 	accountKey []byte // identity and replace
 	list       SignedList
 	prekeys    []SignedPrekey
+	ended      []string // replace: proof for one more (replaceAllowed)
 }
 
 // deviceCountOffset is where DL's device count sits: label, account id,
@@ -220,6 +221,9 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 	if id != nil && id.Deleted {
 		return 0, httpx.ErrSessionInvalid
 	}
+
+	// extra: this Start Fresh is the one more a day (replaceAllowed).
+	var extra bool
 
 	// 1. The signing key.
 	switch p.kind {
@@ -354,7 +358,7 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 		}
 		// The daily limit is checked before the grant is spent, so a
 		// refusal leaves the re-authentication for tomorrow's try.
-		if err := replaceAllowed(ctx, tx, account, now); err != nil {
+		if extra, err = replaceAllowed(ctx, tx, account, p.ended, now); err != nil {
 			return 0, err
 		}
 		if err := auth.ConsumeReauth(ctx, tx, p.sess.ID, account, now); err != nil {
@@ -446,8 +450,8 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 			account, l.AccountKey[:], int64(l.Version), hash[:])
 	} else {
 		if p.kind == publishReplace {
-			if _, err := tx.Exec(ctx, `INSERT INTO retired_account_keys (account_key, account_id, retired_at) VALUES ($1, $2, $3)
-				ON CONFLICT DO NOTHING`, id.Key, account, now); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO retired_account_keys (account_key, account_id, retired_at, extra) VALUES ($1, $2, $3, $4)
+				ON CONFLICT DO NOTHING`, id.Key, account, now, extra); err != nil {
 				return 0, err
 			}
 		}

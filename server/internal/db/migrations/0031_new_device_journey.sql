@@ -49,3 +49,11 @@ CREATE INDEX device_joins_expires ON device_joins (expires_at);
 -- A device that can scan a join code (a build with Use Another Device).
 -- Older builds never set it, so can_join says "update" until one does.
 ALTER TABLE devices ADD COLUMN supports_joins boolean NOT NULL DEFAULT false;
+
+-- Owner always gets one more (auth §7.8): after 3 Start Freshes in 24 hours,
+-- one more is allowed from a phone whose Messages the first Start Fresh of the run ended. The
+-- server keeps whether an ended session had Messages set up (bound to a device: only the
+-- account key's holder binds one) and which Start Fresh was that one more. Both are constant
+-- defaults: no table rewrite.
+ALTER TABLE ended_sessions ADD COLUMN bound boolean NOT NULL DEFAULT false;
+ALTER TABLE retired_account_keys ADD COLUMN extra boolean NOT NULL DEFAULT false;

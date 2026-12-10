@@ -913,6 +913,48 @@ instead of a bare "Sign in again".
   more than 90 days before the deletion is not reached (its row is gone). Test
   `TestDeletionReachesAnEndedPhone`; Swift `deletionReachesAPhoneThatShowsSignInAgain`.
 
+### 7.8 One more Start Fresh (owner, 2026-12-10)
+
+Start Fresh is limited to 3 in 24 hours per account (§7.7, api `identity/replace`). The owner's
+rule: "Owner always gets one more." After 3, one more is allowed from a phone that was the
+account's before the first of them, and someone who has only the email inbox must not qualify.
+
+- **A run.** Start Freshes each less than 24 hours after the one before are one run. Its first
+  is where a takeover begins. A run ends only after a quiet day, so its first stays the anchor
+  however long the window rolls. (Anchoring to the oldest in the 24 hours would fail: once the
+  first ages out, the owner's own Start Fresh becomes the oldest, and the intruder's phone it
+  ended would qualify.)
+- **The proof.** A token of a session that had Messages set up (bound to a device: only the
+  account key's holder binds one) and that the run's first Start Fresh ended. The server holds
+  it already: `ended_sessions` keeps each ended token's hash with `ended_at`, the same clock
+  value as the Start Fresh's `retired_account_keys.retired_at`, and now `bound` (migration
+  0031). The phone that made the first Start Fresh keeps its session and never has one; nor
+  does any session that came later, or one that never had Messages set up.
+- **The phone.** A `session_invalid` answer with `reason` `device_replaced` adds `"proof": true`
+  for exactly such a token. The app keeps that token as a Keychain item (`reset-proof.<account>.<kept
+  at>.<id>`: app group only, this device only, never synced, never logged), through Sign Out,
+  signing in again and a reinstall; it deletes them on Delete Account and when another account
+  signs in; at most 8 (the oldest go first) and 90 days (the server's rows live as long). Each
+  Start Fresh sends the account's proofs as `ended` (base64url tokens, newest first), read once
+  so every resend carries the same body.
+- **The server.** At the limit only, under the account lock: one more is allowed when no
+  Start Fresh in the last 24 hours was itself the one more (`retired_account_keys.extra`) and
+  one of the first 8 `ended` tokens hashes to a proof of this account's current run. Every
+  candidate is compared in constant time, all of them every time. A missing, wrong, spent or
+  other account's proof gets the same 429 as none, with the same `retry_after_s` (when fewer
+  than 3 are left in the window). Under the limit the list is ignored and nothing is spent.
+- **Limits, accepted by the lead (2026-12-10) for the owner to see:**
+  1. Anyone whose Messages the run's first Start Fresh ended qualifies. If the owner was away
+     more than 24 hours after a takeover, his own Start Fresh starts a new run and ends the
+     intruder's phone: the intruder qualifies, and the owner's phone, which made it, does not.
+     No worse than before, when nobody got a fourth.
+  2. A stolen phone of the owner's that holds the token qualifies.
+  3. One more in any 24 hours, not one each.
+- Tests: Go `TestTheOwnerGetsOneMoreStartFresh`, `TestTheOneMoreIsOnceInAnyDay`,
+  `TestTheIntruderWhoStartedTheRunCannotWin`, `TestTheRunsFirstStartFreshStaysTheAnchor`,
+  `TestAnotherAccountsTokenProvesNothing`, `TestAProofUnderTheLimitIsIgnored`; Swift
+  `ResetProofTests`.
+
 ## 8. Account deletion at the auth layer
 
 `POST /v1/account/delete`, guarded by a fresh re-authentication (§5.5) when the account has at

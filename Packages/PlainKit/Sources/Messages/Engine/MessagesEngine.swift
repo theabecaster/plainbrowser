@@ -711,6 +711,12 @@ actor MessagesEngine: MessagesBackend {
             // settled (made here, iCloud Keychain without it) may be the account's only copy: it
             // stays, as at every end of a session (`eraseLocalNow`).
             if let account = session.flatMap({ ID16(uuidString: $0.accountID) }) {
+                // The first Start Fresh of a run ended this phone's Messages: its token is the
+                // proof for one more a day (auth §7.8), kept through signing in
+                // again.
+                if reason == .replaced, Self.endedWithProof(error), let token, let raw = Base64URL.decode(token), raw.count == 32 {
+                    try? config.secrets.keepResetProof(raw, account: account, nowMs: now())
+                }
                 if reason == .replaced {
                     try? config.secrets.dropSettledLocalCopy(account)
                 } else if reason == .removed, (try? config.secrets.localAccountKey(account))?.provenance == .joined {
@@ -751,6 +757,13 @@ actor MessagesEngine: MessagesBackend {
     }
 
     /// The reason a 401 `session_invalid` carries (auth §7.6), when there is one.
+    /// The server's "proof": true beside `device_replaced` (auth §7.8).
+    static func endedWithProof(_ error: APIError) -> Bool {
+        guard case .http(_, _, let body, _) = error else { return false }
+        struct Body: Decodable { let proof: Bool? }
+        return (try? JSONDecoder().decode(Body.self, from: body))?.proof == true
+    }
+
     static func endReason(_ error: APIError) -> MessagesSessionEnd? {
         guard case .http(_, _, let body, _) = error else { return nil }
         struct Body: Decodable { let reason: String? }

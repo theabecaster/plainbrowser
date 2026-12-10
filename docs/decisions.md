@@ -15173,7 +15173,15 @@ never a passkey, recovery code, PIN or server-held key; Read Receipts keep the n
 - **Strings** cut to one short title and at most one line (design lead), `JoinWording` and
   `MessagesWording`.
 - Server: migration `0031_new_device_journey.sql` (`start_fresh_mail`, `device_joins`,
-  `devices.supports_joins`), additive and safe for the build serving during the deploy.
+  `devices.supports_joins`, `ended_sessions.bound`, `retired_account_keys.extra`), additive and
+  safe for the build serving during the deploy.
+- **Owner always gets one more** (owner, 2026-12-10; branch `reset-extra`): after 3 Start
+  Freshes in 24 hours, one more in any 24 hours to a phone that had Messages set up before the
+  first Start Fresh of the run (a run ends after a quiet day), proved by its ended session's
+  token, which the server tells it to keep. Reason: the server already held the proof
+  (`ended_sessions`, same clock as the retired key); the phone only had to keep the token
+  through signing in again. No new secret, no new question for the person: the fourth just works
+  for the owner. Accepted limits and details: docs/messages-auth.md §7.8.
 
 ## Messages: the list's order and time (owner, 2026-12-09, messages-list-polish)
 

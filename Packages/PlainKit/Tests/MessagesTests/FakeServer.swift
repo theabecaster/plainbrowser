@@ -143,6 +143,14 @@ actor FakeServer: MessagesTransport {
     /// The account, by name, of each session another device ended: a later deletion turns its
     /// reason into `account_deleted` (auth §7.7, review N15).
     private var endedAccount: [String: String] = [:]
+    /// Sessions a Start Fresh ends get "proof" (auth §7.8) while this is on: the
+    /// tests choose which Start Fresh starts a run.
+    private(set) var proofOnReplace = false
+    func setProofOnReplace(_ on: Bool) { proofOnReplace = on }
+    /// Tokens whose session_invalid answer says "proof": true.
+    private(set) var proofTokens: Set<String> = []
+    /// Each Start Fresh's `ended` list as sent (nil: absent).
+    private(set) var replaceEnded: [[String]?] = []
     /// Devices whose session signed out: listed as dormant and signed out.
     private(set) var signedOut: Set<ID16> = []
     /// Banned accounts, by name, with their rule.
@@ -759,6 +767,9 @@ actor FakeServer: MessagesTransport {
             ])
         }
         if let auth = request.value(forHTTPHeaderField: "Authorization").map({ String($0.dropFirst(7)) }), let reason = ended[auth] {
+            if proofTokens.contains(auth) {
+                return (401, ["error": "session_invalid", "message": "", "reason": reason, "proof": true])
+            }
             return (401, ["error": "session_invalid", "message": "", "reason": reason])
         }
         guard let auth = request.value(forHTTPHeaderField: "Authorization").map({ String($0.dropFirst(7)) }), let session = sessions[auth],
@@ -843,6 +854,7 @@ actor FakeServer: MessagesTransport {
             // A repeat from the device the session is bound to (a lost answer retried) changes nothing.
             if session.device == device { return (200, ["version": Self.listVersion(me.list)]) }
             if signedByRetiredKey(body["list"]) { return error(400, "bad_signature") }
+            if path.hasSuffix("replace") { replaceEnded.append(body["ended"] as? [String]) }
             if path.hasSuffix("replace"), let old = Self.parsedList(me.list)?.list.accountKey { retiredKeys.insert(old) }
             let before = Self.listDevices(me.list)
             me.list = body["list"] as? [String: Any]
@@ -1346,6 +1358,7 @@ extension FakeServer {
         for (token, s) in sessions where token != except {
             if let d = s.device, devices.contains(d) {
                 ended[token] = reason
+                if reason == "device_replaced", proofOnReplace { proofTokens.insert(token) }
                 endedAccount[token] = s.name
                 sessions[token] = nil
                 // Its open stream ends with `revoked`, as the server's does (api §6).

@@ -124,7 +124,7 @@ Auth §4A owns the rules. The wire:
 |---|---|---|
 | `POST /v1/account/identity` (idem) | `device_id`, `account_key`, `list` {`dl`, `sig`} (version 1, this device only), `prekeys` [{`pk`, `sig`}] (5 windows) | 200 `{"version": 1}`. First device of a new account; binds the session to `device_id`. 409 `identity_exists` if the account already has a key |
 | `POST /v1/devices` (idem) | `device_id`, `list` (current + 1, adding `device_id`; it may remove other devices in the same version, protocol §5 "Returning"), `prekeys` | 200 `{"version": n}`. A new device of an existing account, or a phone returning after its session ended; binds the session. 409 `version_conflict` with the current list. 400 `too_many_devices` when the new list holds more than 5 |
-| `POST /v1/account/identity/replace` (idem) | `device_id` (new), `account_key`, `list`, `prekeys` | 200 `{"version": n}`. Protocol §6; binds the session to the new `device_id`. 403 `reauth_required`. 429 `rate_limited` with `retry_after_s` after 3 replacements in 24 hours (review accounts exempt; checked before the grant is spent). Ends every other session of the account, bound or unbound, with the reason `device_replaced`, and queues one email to the account's address (§4D) |
+| `POST /v1/account/identity/replace` (idem) | `device_id` (new), `account_key`, `list`, `prekeys`; optional `ended` (up to 8 base64url tokens, auth §7.8) | 200 `{"version": n}`. Protocol §6; binds the session to the new `device_id`. 403 `reauth_required`. 429 `rate_limited` with `retry_after_s` after 3 replacements in 24 hours (review accounts exempt; checked before the grant is spent), unless `ended` proves this phone was the account's before the run's first, once in any 24 hours (auth §7.8). Ends every other session of the account, bound or unbound, with the reason `device_replaced`, and queues one email to the account's address (§4D) |
 | `PUT /v1/account/devices` | `list` {`dl`, `sig`} | 200 `{"version": n}`. Removals and other changes by a bound device. 409 `version_conflict` with the current list |
 | `GET /v1/accounts/{account_id}/devices` | — | 200, below. 404 `not_found` |
 | `GET /v1/accounts/{account_id}/devices/history?after=v&limit=n` | — | 200 `{"lists": [{"dl", "sig"}]}`: lists with version > `v`, ascending, `limit` ≤ 100 (default 100). Includes lists signed by retired keys (protocol §5, §10) |
@@ -258,7 +258,8 @@ account's devices accepted, kept once per record id, numbered per account by `po
 
 **Start Fresh** (`identity/replace`, §4): limited to 3 in 24 hours per account, counted from
 `retired_account_keys` under the account lock; review accounts (`email_identities.review`) are
-exempt. The replacing transaction ends every other session of the account and writes one
+exempt. One more in any 24 hours goes to a phone whose `ended` list proves it was the account's
+before the run's first Start Fresh (auth §7.8). The replacing transaction ends every other session of the account and writes one
 `start_fresh_mail` row; the minute job `start_fresh_mail` sends one text-only email ("Your Plain
 messages were reset": what happened, then three steps if it was not you; no link) to the account's address when it has one and it is not a
 review address, counted against the daily send budget. The row goes once the email is sent or

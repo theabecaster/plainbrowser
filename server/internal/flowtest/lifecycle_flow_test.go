@@ -28,7 +28,8 @@ func (e *env) emailPerson(email, handle string) (*person, *device) {
 }
 
 // replaceKey publishes a replaced identity (protocol §6) from token.
-func (p *person) replaceKey(token string) (*device, resp) {
+// ended: the Start Fresh's proof for one more (reset_extra_flow_test.go).
+func (p *person) replaceKey(token string, ended ...string) (*device, resp) {
 	p.e.t.Helper()
 	_, newKey, _ := ed25519.GenerateKey(rand.Reader)
 	d := newDevice()
@@ -37,9 +38,13 @@ func (p *person) replaceKey(token string) (*device, resp) {
 		PrevHash: protocol.ListHash(p.list.Encode(), p.listSig), IssuedAt: uint64(p.e.clock.Now().UnixMilli()),
 		Devices: []protocol.Device{{ID: d.id, Key: pub32(d.key), AddedIn: p.list.Version + 1}}}
 	np := &person{e: p.e, account: p.account, accountKey: newKey}
-	r := p.e.idem("POST", "/v1/account/identity/replace", token, ids.NewV7(p.e.clock.Now()), map[string]any{
+	body := map[string]any{
 		"device_id": d.id, "account_key": b(newKey.Public().(ed25519.PublicKey)), "list": np.sign(l),
-		"prekeys": np.prekeys(d, l.Version, p.e.clock.Now(), 5)})
+		"prekeys": np.prekeys(d, l.Version, p.e.clock.Now(), 5)}
+	if len(ended) > 0 {
+		body["ended"] = ended
+	}
+	r := p.e.idem("POST", "/v1/account/identity/replace", token, ids.NewV7(p.e.clock.Now()), body)
 	if r.Status == 200 {
 		p.accountKey = newKey
 		p.accept(l)

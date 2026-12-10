@@ -324,30 +324,50 @@ const (
 
 // endedSession is the answer for a token no session holds: session_invalid,
 // with the reason when another phone or a deletion ended it (auth §7.6).
+//
+// "proof": true tells the phone to keep the token (auth §7.8): its session had Messages set up and was ended by the first Start
+// Fresh of a run, so it can later ask for the one more Start Fresh a day.
 func (s *Service) endedSession(ctx context.Context, hash []byte) error {
 	var reason string
-	err := s.Pool.QueryRow(ctx, `SELECT reason FROM ended_sessions WHERE token_hash = $1`, hash).Scan(&reason)
+	var proof bool
+	err := s.Pool.QueryRow(ctx, `SELECT e.reason, e.reason = $2 AND e.bound AND EXISTS (
+			SELECT 1 FROM retired_account_keys r WHERE r.account_id = e.account_id AND r.retired_at = e.ended_at
+				AND NOT EXISTS (SELECT 1 FROM retired_account_keys p WHERE p.account_id = r.account_id
+					AND p.retired_at < r.retired_at AND p.retired_at > r.retired_at - $3 * interval '1 second'))
+		FROM ended_sessions e WHERE e.token_hash = $1`, hash, EndReplaced, int64(ResetRunGap/time.Second)).Scan(&reason, &proof)
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			s.Log.Error("ended session lookup", "err", err)
 		}
 		return errSessionInvalid
 	}
+	if proof {
+		return errSessionInvalid.With("reason", reason).With("proof", true)
+	}
 	return errSessionInvalid.With("reason", reason)
 }
+
+// ResetRunGap ends a run of Start Freshes (auth §7.8): one
+// that comes this long after the one before starts a new run.
+const ResetRunGap = 24 * time.Hour
 
 // recordEnded keeps the reason for each ended session's token (auth §7.7).
 // account is the sessions' account while it still exists (a device-list
 // change), so a later deletion can reach a phone that shows "Sign in again"
 // (review N15); nil for a deletion's own rows, which keep no account id.
-func recordEnded(ctx context.Context, tx pgx.Tx, hashes [][]byte, reason string, account *ids.ID, now time.Time) error {
+// bound says, per hash, whether its session had Messages set up (bound to a
+// device); nil means none did.
+func recordEnded(ctx context.Context, tx pgx.Tx, hashes [][]byte, bound []bool, reason string, account *ids.ID, now time.Time) error {
 	if len(hashes) == 0 || reason == "" {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO ended_sessions (token_hash, reason, ended_at, account_id)
-		SELECT h, $2, $3, $4 FROM unnest($1::bytea[]) AS h
+	if bound == nil {
+		bound = make([]bool, len(hashes))
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO ended_sessions (token_hash, reason, ended_at, account_id, bound)
+		SELECT h, $2, $3, $4, b FROM unnest($1::bytea[], $5::boolean[]) AS t (h, b)
 		ON CONFLICT (token_hash) DO UPDATE SET reason = excluded.reason, ended_at = excluded.ended_at,
-			account_id = excluded.account_id`, hashes, reason, now, account)
+			account_id = excluded.account_id, bound = excluded.bound`, hashes, reason, now, account, bound)
 	return err
 }
 
@@ -398,7 +418,12 @@ func EndDeviceSessions(ctx context.Context, tx pgx.Tx, devices []ids.ID, keep id
 		byAccount[e.account] = append(byAccount[e.account], e.hash)
 	}
 	for account, hashes := range byAccount {
-		if err := recordEnded(ctx, tx, hashes, reason, &account, now); err != nil {
+		// Every one was bound to a device the list removed.
+		bound := make([]bool, len(hashes))
+		for i := range bound {
+			bound[i] = true
+		}
+		if err := recordEnded(ctx, tx, hashes, bound, reason, &account, now); err != nil {
 			return err
 		}
 	}
@@ -420,26 +445,29 @@ func EndDeviceSessions(ctx context.Context, tx pgx.Tx, devices []ids.ID, keep id
 // other phones. Each is announced with NOTIFY session_revoked and keeps its
 // reason for its phone (§7.6).
 func EndOtherSessions(ctx context.Context, tx pgx.Tx, account, keep ids.ID, reason string, now time.Time) error {
-	rows, err := tx.Query(ctx, `DELETE FROM sessions WHERE account_id = $1 AND id <> $2 RETURNING id, token_hash`, account, keep)
+	rows, err := tx.Query(ctx, `DELETE FROM sessions WHERE account_id = $1 AND id <> $2 RETURNING id, token_hash, device_id IS NOT NULL`, account, keep)
 	if err != nil {
 		return err
 	}
 	type ended struct {
-		id   ids.ID
-		hash []byte
+		id    ids.ID
+		hash  []byte
+		bound bool
 	}
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (ended, error) {
 		var e ended
-		return e, r.Scan(&e.id, &e.hash)
+		return e, r.Scan(&e.id, &e.hash, &e.bound)
 	})
 	if err != nil || len(list) == 0 {
 		return err
 	}
 	hashes := make([][]byte, 0, len(list))
+	bound := make([]bool, 0, len(list))
 	for _, e := range list {
 		hashes = append(hashes, e.hash)
+		bound = append(bound, e.bound)
 	}
-	if err := recordEnded(ctx, tx, hashes, reason, &account, now); err != nil {
+	if err := recordEnded(ctx, tx, hashes, bound, reason, &account, now); err != nil {
 		return err
 	}
 	for _, e := range list {

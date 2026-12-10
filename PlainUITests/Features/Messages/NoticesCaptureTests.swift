@@ -83,7 +83,7 @@ final class NoticesCaptureTests: XCTestCase {
             // At the accessibility text sizes Cancel is under the fold: it scrolls into reach
             // (the 17-ax3 and se-ax3 matrix rows prove it; elsewhere it is in reach at once).
             let list = app.descendants(matching: .any)["notices"].firstMatch
-            XCTAssertTrue(scrollsIntoReach(entry.buttons["Cancel"], in: list), "Cancel scrolls into reach")
+            XCTAssertTrue(scrollsIntoReach(entry.buttons["notice.cancel"], in: list), "Cancel scrolls into reach")
             app.terminate()
         }
     }

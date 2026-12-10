@@ -142,7 +142,7 @@ sim_template_of() {
     find $devices/$udid/data -name "*.sb-????????-??????" -delete 2>/dev/null
     touch ~/Library/Developer/CoreSimulator/Devices/$udid/plain-template-ready
     print -r -- $udid
-  ' sim-template $name $type $runtime $make "$(functions sim_quiet)" $SIM_QUIET_LABELS 2>/dev/null
+  ' sim-template $name $type $runtime $make "$(functions with_timeout sim_quiet)" $SIM_QUIET_LABELS 2>/dev/null
 }
 
 # sim_quiet <booted udid> <launchd label>...: turns off what no job needs, for good (kept across

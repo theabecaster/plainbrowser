@@ -82,7 +82,9 @@ No new setting. One constant keeps the owner's choice cheap: `FixedChoices.messa
   nothing shows outside it and nothing of two sizes crossfades. The cover's tint lifts off in
   `Motion.suggestionFade` from the first frame. Reactions and earlier versions, outside the
   outline, come in at rest in the same fade. The name, picture, footer, time and faces ride with
-  the row from where they stood.
+  the row from where they stood. The message is laid out at its new size before the move, so a
+  photo never grows from a corner. Rows that come on screen or leave it in the move slide with
+  the rest instead of fading where they stand.
 - **Hide: the same move reversed.** The cover is opaque at the message's size from the first frame
   (a fade would leave readable frames), its glyph comes in as it closes to its own size.
 - **Interruptible.** Every spring starts from what is drawn; each move ends only its own rows, so a

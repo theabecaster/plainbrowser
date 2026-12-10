@@ -288,8 +288,15 @@ func (e *env) refused(want string, args ...string) {
 
 // snapshot is every moderation row that a refused command must not
 // change, whole rows (counts, times and revisions included), and the number
-// of operator log rows.
+// of operator log rows (a command that ran logs itself; a refused one does not).
 func (e *env) snapshot() string {
+	e.t.Helper()
+	return e.rows() + "|" + e.str(`SELECT count(*)::text FROM ops_log`)
+}
+
+// rows is every moderation row, whole: what a command that changes nothing
+// leaves as it was (its own log row aside).
+func (e *env) rows() string {
 	e.t.Helper()
 	var s string
 	if err := e.app.Pool.QueryRow(context.Background(), `SELECT concat_ws('|',
@@ -304,8 +311,7 @@ func (e *env) snapshot() string {
 		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM comment_reports t),
 		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM reports t),
 		(SELECT string_agg(id || coalesce(banned_at::text, '-'), ',' ORDER BY id) FROM accounts),
-		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM sanctions t),
-		(SELECT count(*) FROM ops_log))`).Scan(&s); err != nil {
+		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM sanctions t))`).Scan(&s); err != nil {
 		e.t.Fatal(err)
 	}
 	return s

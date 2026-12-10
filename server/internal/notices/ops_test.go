@@ -182,11 +182,11 @@ func TestBackfill(t *testing.T) {
 	if ev := e.banEvent(ben); ev.State != "active" || ev.ToastRev != 0 || e.banEvent(cat).State != "reversed" {
 		t.Fatal("bans")
 	}
-	before := e.snapshot()
+	before := e.rows()
 	if out := e.mustOps("notices", "backfill"); !strings.HasPrefix(out, "ban events added 0, hidden 0, removed 0; events reversed 0, closed 0; events of deleted accounts removed 0") {
 		t.Fatalf("second run: %s", out)
 	}
-	if e.snapshot() != before {
+	if e.rows() != before {
 		t.Fatal("the second run changed something")
 	}
 	// A backfilled entry has its whole window when first shown, and no

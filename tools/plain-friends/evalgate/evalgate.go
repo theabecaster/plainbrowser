@@ -1,0 +1,158 @@
+// Package evalgate is Plain Team's production AI gate
+// (docs/research/team-friend-design.md §12.2): the records the eval runner
+// (cmd/plain-team-eval) writes on dev, and the checks the production bot
+// (plain-team) makes on them before it lets the AI answer.
+//
+//   - last-smoke.json: the last passing smoke run's prompt_hash, model and
+//     help_hash (-suite smoke -record-smoke).
+//   - last-retrieval.json: the last recorded retrieval run per mode, with its
+//     rate and help hash (-retrieval -mode M -record).
+//   - gates.json: the thresholds; thresholds.retrieval is the bar.
+//
+// The files sit in tools/plain-friends/eval/ and are copied into the bot's
+// image (deploy/Dockerfile). A number here never blocks a TestFlight build:
+// it only keeps production's AI off.
+package evalgate
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+)
+
+// The record files' names, in tools/plain-friends/eval/ and in the image.
+const (
+	GatesFile         = "gates.json"
+	LastSmokeFile     = "last-smoke.json"
+	LastRetrievalFile = "last-retrieval.json"
+)
+
+// LastSmoke is last-smoke.json: what the last passing smoke run measured.
+type LastSmoke struct {
+	PromptHash string `json:"prompt_hash"`
+	Model      string `json:"model"`
+	HelpHash   string `json:"help_hash"`
+	Run        string `json:"run"`
+	Date       string `json:"date"`
+	Passed     int    `json:"passed"`
+	Rows       int    `json:"rows"`
+}
+
+// LangRate is one language's hits.
+type LangRate struct {
+	Hit  int `json:"hit"`
+	Rows int `json:"rows"`
+}
+
+// RetrievalRecord is one mode's entry in last-retrieval.json.
+type RetrievalRecord struct {
+	Rate     float64             `json:"rate"`
+	Hit      int                 `json:"hit"`
+	Rows     int                 `json:"rows"`
+	ByLang   map[string]LangRate `json:"by_lang"`
+	K        int                 `json:"k"`
+	HelpHash string              `json:"help_hash"`
+	Run      string              `json:"run"`
+	Date     string              `json:"date"`
+}
+
+// LastRetrieval is last-retrieval.json: the latest recorded run per mode.
+type LastRetrieval struct {
+	Modes map[string]RetrievalRecord `json:"modes"`
+}
+
+// ReadLastRetrieval reads last-retrieval.json; a missing file is empty.
+func ReadLastRetrieval(path string) (LastRetrieval, error) {
+	var l LastRetrieval
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return LastRetrieval{Modes: map[string]RetrievalRecord{}}, nil
+	}
+	if err != nil {
+		return l, err
+	}
+	if err := json.Unmarshal(data, &l); err != nil {
+		return l, fmt.Errorf("%s: %w", path, err)
+	}
+	if l.Modes == nil {
+		l.Modes = map[string]RetrievalRecord{}
+	}
+	return l, nil
+}
+
+// ReadLastSmoke reads last-smoke.json; a missing file is nil and no error.
+func ReadLastSmoke(path string) (*LastSmoke, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var s LastSmoke
+	if err := json.Unmarshal(data, &s); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return &s, nil
+}
+
+// RetrievalBar reads thresholds.retrieval from gates.json. A missing or zero
+// bar is an error: a gate with no bar never passes.
+func RetrievalBar(path string) (float64, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, err
+	}
+	var g struct {
+		Thresholds map[string]float64 `json:"thresholds"`
+	}
+	if err := json.Unmarshal(data, &g); err != nil {
+		return 0, fmt.Errorf("%s: %w", path, err)
+	}
+	bar := g.Thresholds["retrieval"]
+	if bar <= 0 || bar > 1 {
+		return 0, fmt.Errorf("%s: no retrieval threshold in 0..1", path)
+	}
+	return bar, nil
+}
+
+// RetrievalRun is how to record a mode's rate, for the reasons below.
+func RetrievalRun(mode string) string {
+	return fmt.Sprintf("on dev, go -C tools/plain-friends run ./cmd/plain-team-eval -retrieval -mode %s -record, then commit tools/plain-friends/eval/last-retrieval.json and deploy", mode)
+}
+
+// SmokeRun is how to record the smoke run.
+const SmokeRun = "on dev, go -C tools/plain-friends run ./cmd/plain-team-eval -suite smoke -record-smoke, then commit tools/plain-friends/eval/last-smoke.json and deploy"
+
+// RetrievalReason is "" when mode has a recorded run at helpHash whose rate
+// is at or above bar; otherwise why not.
+func RetrievalReason(last LastRetrieval, mode, helpHash string, bar float64) string {
+	rec, ok := last.Modes[mode]
+	switch {
+	case !ok:
+		return fmt.Sprintf("retrieval %s has no recorded run. Record it: %s.", mode, RetrievalRun(mode))
+	case rec.HelpHash != helpHash:
+		return fmt.Sprintf("the help changed since retrieval %s was last measured (%s). Measure it again: %s.", mode, rec.Date, RetrievalRun(mode))
+	case rec.Rate < bar-1e-9:
+		return fmt.Sprintf("retrieval %s finds the needed article for %.1f %% of questions (%d of %d, %s); the bar is %.0f %%.",
+			mode, 100*rec.Rate, rec.Hit, rec.Rows, rec.Date, 100*bar)
+	}
+	return ""
+}
+
+// SmokeReason is "" when the last passing smoke run saw this prompt, model
+// and help; otherwise why not. s is nil when there is no record.
+func SmokeReason(s *LastSmoke, promptHash, model, helpHash string) string {
+	switch {
+	case s == nil:
+		return "no passing smoke eval is recorded. Record it: " + SmokeRun + "."
+	case s.PromptHash != promptHash:
+		return "the prompt changed since the last passing smoke eval. Run it again: " + SmokeRun + "."
+	case s.Model != model:
+		return fmt.Sprintf("the model (%s) is not the one the last passing smoke eval ran (%s). Run it again: %s.", model, s.Model, SmokeRun)
+	case s.HelpHash != helpHash:
+		return "the help changed since the last passing smoke eval. Run it again: " + SmokeRun + "."
+	}
+	return ""
+}

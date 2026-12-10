@@ -420,7 +420,8 @@ in a file, a commit, a log or a chat: generate them locally and pipe them into
 **Before:** the server side of the design is deployed (`POST /v1/auth/team`, `team_greet` rows,
 migrations 0036 and up), and the Plain Team account exists in production with its handle. The
 bot's binary is built with `-tags plainteam` (the Dockerfile's default) and always links the AI
-layer; without `PLAIN_TEAM_AI_KEY`, or with `PLAIN_TEAM_AI=off`, it never calls a provider.
+layer; without `PLAIN_TEAM_AI_KEY`, with `PLAIN_TEAM_AI=off`, or while its production AI gate is
+shut (step 9), it never calls a provider.
 
 1. **Bucket** for the replica: a new private Railway bucket in `plainbrowser-prod`, separate
    from the server's. Its credentials fill `PLAIN_TEAM_BUCKET_*` below.
@@ -459,7 +460,7 @@ layer; without `PLAIN_TEAM_AI_KEY`, or with `PLAIN_TEAM_AI=off`, it never calls 
 | `PLAIN_TEAM_AI_DAILY_USD`, `PLAIN_TEAM_AI_MONTHLY_USD` | Production: unset (0.50 and 10). The dev service: `PLAIN_TEAM_AI_MONTHLY_USD` = `5` |
 | `PLAIN_TEAM_EVAL_ACCOUNTS` | Production: unset (production ignores it and logs that once). The dev service: the eval account's id, as `plain-team-eval enroll` prints it (comma-separated if more than one) |
 | `PLAIN_TEAM_EVAL_MONTHLY_USD`, `PLAIN_TEAM_EVAL_RUN_USD` | Production: unset. The dev service: `5` and `1.50`, the defaults; a value can only lower them, and `0` turns the eval off |
-| `PLAIN_TEAM_RETRIEVAL` | Production: unset or `bm25`, never anything else until the owner changes `production_retrieval` in `tools/plain-friends/eval/gates.json` in the same step. The dev service: `hybrid` (or `embed`). Unknown values mean `bm25`; `embed` and `hybrid` need the OpenAI key |
+| `PLAIN_TEAM_RETRIEVAL` | Production: unset or `bm25`, never anything else until the owner changes `production_retrieval` in `tools/plain-friends/eval/gates.json` in the same step. The bot's AI stays off unless `eval/last-retrieval.json` has a record for this mode at the bar (step 9). The dev service: `hybrid` (or `embed`). Unknown values mean `bm25`; `embed` and `hybrid` need the OpenAI key |
 | `PLAIN_TEAM_EMBED_DIR` | Unset on both: article vectors are cached beside the database (`/data`, the volume). Set it only to move the cache |
 | `PLAIN_TEAM_EVAL_GRADER_SMOKE`, `PLAIN_TEAM_EVAL_GRADER_RELEASE` | Production: unset. The dev service: unset (`gpt-6-luna` and `gpt-6.1-terra`); a model with no price in `assist/prices.go` is refused |
 
@@ -467,7 +468,9 @@ layer; without `PLAIN_TEAM_AI_KEY`, or with `PLAIN_TEAM_AI=off`, it never calls 
    (`/data/plain-team.db`), `PLAIN_TEAM_HELP_DIR` (the image's help bundles,
    `/usr/local/share/plain-team/help`: every `tools/plain-friends/help/help-<build>.json` committed
    after a TestFlight build, and `help-dev.json`), `PLAIN_TEAM_REPLICA_METRICS` (the start script sets Litestream's
-   local metrics address when the bucket is set).
+   local metrics address when the bucket is set), `PLAIN_TEAM_EVAL_DIR` (the image's eval
+   records, `/usr/local/share/plain-team/eval`: `gates.json`, `last-smoke.json`,
+   `last-retrieval.json`).
 
 7. **Deploy** (`railway up` is not used; the service follows `server-prod`). The log says
    "bound to device …" or "published identity …", then "event stream connected". If the bucket
@@ -476,6 +479,16 @@ layer; without `PLAIN_TEAM_AI_KEY`, or with `PLAIN_TEAM_AI=off`, it never calls 
    true` within a minute. Send a test report from a TestFlight build on a staff account: it is
    mailed at once (the day's first), `plain-team feedback list` shows it, and a `feedback reply`
    comes back in the chat as Abe.
+9. **Before turning the AI on in production** (setting `PLAIN_TEAM_AI_KEY`, or unsetting
+   `PLAIN_TEAM_AI=off`), and after any change to the prompt, the model, the help or
+   `PLAIN_TEAM_RETRIEVAL`: run the smoke eval and the retrieval eval on dev with `-record`
+   (`go -C tools/plain-friends run ./cmd/plain-team-eval -suite smoke -record-smoke`, then
+   `-retrieval -mode <production's mode> -record`), commit `last-smoke.json` and
+   `last-retrieval.json`, deploy, then `railway ssh --service plain-team -- plain-team
+   check-config` must exit 0. Exit 1 means the bot's production AI gate keeps the AI off; the
+   output names the missing or failing record. The bot keeps running either way: until the gate
+   passes, the app answers from its own help, and reports and replies work as before. The start
+   log and `plain-team status` (`ai_gate`) say the same. TestFlight builds never wait for this.
 
 **What survives what.** A redeploy or crash: the volume keeps everything. A lost volume: the
 start script restores the file from the bucket. The bot acknowledges a queue row, sends a

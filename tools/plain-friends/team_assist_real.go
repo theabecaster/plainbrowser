@@ -39,8 +39,14 @@ func newAssistant(db *sql.DB, cfg TeamConfig, _ func(string) string) (Assistant,
 // assistWorkers is the assistant's call cap from the host variables.
 func assistWorkers() int { return assist.ConfigFromEnv().Workers() }
 
-func statusOfAssistant(ctx context.Context, db *sql.DB, _ func(string) string) (any, error) {
-	s, err := assist.New(db, assist.ConfigFromEnv(), time.Now)
+// statusOfAssistant is the assistant's status; off is the bot's own off
+// (PLAIN_TEAM_AI=off, or the production AI gate, team_aigate.go).
+func statusOfAssistant(ctx context.Context, db *sql.DB, off bool) (any, error) {
+	c := assist.ConfigFromEnv()
+	if off {
+		c.Off = true
+	}
+	s, err := assist.New(db, c, time.Now)
 	if err != nil {
 		return nil, err
 	}

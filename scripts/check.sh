@@ -20,7 +20,8 @@
 #   --status [rev]  whether rev (default HEAD) has a green tier-2 result; scripts/testflight.sh asks
 #
 # --merge also says when Plain Team's prompt, model or help changed: the smoke eval then runs on dev
-# after the merge, and scripts/testflight.sh waits for it (docs/testing.md, "Plain Team's eval").
+# after the merge, and production's AI stays off until it is recorded; TestFlight never waits for it
+# (docs/testing.md, "Plain Team's eval").
 #
 # The lane (the job's folder on the test Mac) is PLAIN_LANE or this checkout's folder name. Its
 # simulators are plain-<lane>-*, made and deleted by scripts/test.sh. Results come back to
@@ -89,7 +90,8 @@ if ! python3 -I scripts/help-lint.py --self-test || ! python3 -I scripts/help-li
 fi
 # The offline retrieval gate: BM25 (the bot's own search over the committed bundle) must not
 # fall below its recorded baseline (tools/plain-friends/eval/retrieval-baseline.json). The 98 %
-# bar is on the deployed retrieval, measured on dev; testflight.sh checks it.
+# bar is on the deployed retrieval, measured on dev; the production bot checks it before its AI
+# answers (plain-team check-config), never TestFlight.
 if ! command -v go >/dev/null; then
   print -u2 "check.sh: Go is needed for Plain Team's retrieval gate (brew install go)"
   exit 2
@@ -129,12 +131,13 @@ done
 # Tier 2 only: a change to Plain Team's prompt, model or help is evaluated live once it is on dev:
 # the smoke eval runs through the dev bot, which serves only what is deployed there, so it cannot
 # run before the merge. Offline, the retrieval gate and help-eval already ran (--lint).
-# scripts/testflight.sh refuses a build until the last passing smoke eval matches what it ships.
+# Production's AI stays off until the last passing smoke and retrieval records match what the bot
+# runs (plain-team check-config); they never block a TestFlight build.
 if (( tier == 2 )); then
   eval_paths=(tools/plain-friends/assist/ tools/plain-friends/help/ docs/help/)
   touched=$( { git diff --name-only "${base:-dev}...HEAD"; git status --porcelain --untracked-files=all | cut -c4-; } \
     | grep -E "^(${(j:|:)eval_paths})" || true)
-  [[ -n $touched ]] && print "check: Plain Team's prompt, model or help changed: once dev is deployed, run the smoke eval (go -C tools/plain-friends run ./cmd/plain-team-eval -suite smoke -record-smoke) and commit tools/plain-friends/eval/last-smoke.json, then the retrieval run (-retrieval -mode bm25 -record) and commit last-retrieval.json; TestFlight waits for both"
+  [[ -n $touched ]] && print "check: Plain Team's prompt, model or help changed: once dev is deployed, run the smoke eval (go -C tools/plain-friends run ./cmd/plain-team-eval -suite smoke -record-smoke) and commit tools/plain-friends/eval/last-smoke.json, then the retrieval run (-retrieval -mode bm25 -record) and commit last-retrieval.json; production's AI stays off until both match (TestFlight never waits)"
 fi
 
 # host: the test Mac's alias, for what this prints and the queue; ssh_host: what rsync gets.

@@ -1387,15 +1387,29 @@ dev bot's Railway variables: no key on a Mac, in CI or in the repository.
 - **Outputs:** `summary.md` (gates and failures), `results.jsonl`, `failures/<id>.md`. Exit 0
   passes, 1 a gate failed, 2 usage, 3 STALE, 4 split by the ceiling (`-resume <run>` prints).
 
-**Release-block rule.** A TestFlight or App Store build whose Plain Team prompt, model or help
-differs from what the last passing release run recorded is not shipped. A release run whose
-`prompt_hash`, model or `help_hash` differ from `gates.json` exits 3 (STALE); after a full release
-run passes, `-record` writes the new hashes. The dev bot serves only what is deployed on dev,
-so the live eval runs after the merge. `scripts/check.sh --merge` says when a change touches the
-prompt, the model or the help. Once dev is deployed, a smoke run (`-suite smoke -record-smoke`)
-records the hashes in `tools/plain-friends/eval/last-smoke.json`. `scripts/testflight.sh` refuses
-a build until `plain-team-eval hashes` matches that file. The offline gates (retrieval, help-eval)
-run on every check.
+**Production AI gate (the lead, 2026-12-10).** An eval or retrieval number never blocks a
+TestFlight build of the app. The risk is the assistant's AI answering in production, so the bars
+sit there. `scripts/testflight.sh` keeps only Plain Team's release notes (a cut with an empty
+`docs/help/releases/next.md` is refused), the help and notes build, and the lead's help
+`--diff`/`--approve`.
+- A release run whose `prompt_hash`, model or `help_hash` differ from `gates.json` exits 3 (STALE);
+  after a full release run passes, `-record` writes the new hashes.
+- The dev bot serves only what is deployed on dev, so the live eval runs after the merge.
+  `scripts/check.sh --merge` says when a change touches the prompt, the model or the help. Once dev
+  is deployed, a smoke run (`-suite smoke -record-smoke`) writes
+  `tools/plain-friends/eval/last-smoke.json`, and a retrieval run (`-retrieval -mode M -record`)
+  writes `eval/last-retrieval.json`. Both are committed.
+- The bot's image carries both records and `gates.json` (`deploy/Dockerfile`). When the AI would be
+  on in production (`PLAIN_TEAM_ENV` not `dev`, `PLAIN_TEAM_AI` not `off`, a key set), the bot
+  needs both: the retrieval record for its own `PLAIN_TEAM_RETRIEVAL` mode at or above
+  `thresholds.retrieval` (98 %) at the image's `help-dev.json` hash, and the smoke record at its
+  prompt hash, model and help hash (`team_aigate.go`, package `evalgate`).
+- If either is missing or fails, the AI stays off: on-phone answers only; reports, replies and the
+  rest work. The bot never exits or restarts over it. It logs the reason once at start,
+  `plain-team status` shows it, and `plain-team check-config [--json]` exits 1
+  (`docs/messages-prod-deploy.md` §11).
+- The dev bot is never gated, so the evals run there.
+- The offline gates (retrieval baseline, help-eval) run on every check.
 
 **Retrieval gates (2026-12-10, proposal built on tfd-embed; the lead decides).** Retrieval is
 `PLAIN_TEAM_RETRIEVAL`: `bm25` (production, the default), `embed` or `hybrid` (RRF, k = 60,
@@ -1405,9 +1419,9 @@ top 20 of each list) on dev (`docs/decisions.md`, "Plain Team's retrieval").
 - The 98 % bar moves to the deployed retrieval. `plain-team-eval -retrieval -record` on dev
   writes the mode's rate and help hash to `eval/last-retrieval.json`. The bot traces the
   articles it would send and makes no model call.
-- `testflight.sh` (`plain-team-eval retrieval-gate`) refuses a build when production's mode
-  (`production_retrieval` in `gates.json`) has no record, a stale help hash, or a rate under 98 %.
-  While production is `bm25`, TestFlight is blocked until the bar is met.
+- The production bot keeps its AI off when its mode has no record, a stale help hash, or a rate
+  under 98 % (the production AI gate above). It never blocks TestFlight. `plain-team-eval
+  retrieval-gate` previews the check from a checkout for `production_retrieval` in `gates.json`.
 - A set kept outside the repository is measured once: `-cases PATH -lock SHA256 -once MARKER`.
 
 ## 13. Build plan

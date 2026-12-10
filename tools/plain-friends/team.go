@@ -50,7 +50,7 @@ type TeamConfig struct {
 	Secret    string // PLAIN_TEAM_SECRET, 32 bytes base64url
 	Keys      *teamKeys
 	Mail      MailConfig
-	AIOff     bool // PLAIN_TEAM_AI=off: the assistant is never called
+	AIOff     bool // PLAIN_TEAM_AI=off, or the production AI gate (team_aigate.go): the assistant is never called
 	// ReplicaMetrics is Litestream's metrics URL (PLAIN_TEAM_REPLICA_METRICS,
 	// set by deploy/start.sh); "" when the state is not replicated.
 	ReplicaMetrics string

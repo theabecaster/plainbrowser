@@ -14,14 +14,14 @@ package main
 //     so a locked set is measured one time.
 //   - -record writes the mode's rate and help hash to last-retrieval.json,
 //     only for a complete run of the repository's cases at 3 articles where
-//     no question fell back. retrieval-gate (testflight.sh) holds production's
-//     mode to thresholds.retrieval with it.
+//     no question fell back. The production bot holds its mode to
+//     thresholds.retrieval with it (plain-team check-config): under the bar,
+//     production's AI stays off. retrieval-gate previews that check here.
 
 import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -32,6 +32,7 @@ import (
 	"sync"
 
 	"plainbrowser.com/plain-friends/assist"
+	"plainbrowser.com/plain-friends/evalgate"
 	"plainbrowser.com/plain-friends/evalwire"
 )
 
@@ -62,28 +63,13 @@ type RetrievalRow struct {
 	Error     string   `json:"error,omitempty"`
 }
 
-// LangRate is one language's hits.
-type LangRate struct {
-	Hit  int `json:"hit"`
-	Rows int `json:"rows"`
-}
-
-// RetrievalRecord is one mode's entry in last-retrieval.json.
-type RetrievalRecord struct {
-	Rate     float64             `json:"rate"`
-	Hit      int                 `json:"hit"`
-	Rows     int                 `json:"rows"`
-	ByLang   map[string]LangRate `json:"by_lang"`
-	K        int                 `json:"k"`
-	HelpHash string              `json:"help_hash"`
-	Run      string              `json:"run"`
-	Date     string              `json:"date"`
-}
-
-// LastRetrieval is last-retrieval.json: the latest recorded run per mode.
-type LastRetrieval struct {
-	Modes map[string]RetrievalRecord `json:"modes"`
-}
+// The records (last-retrieval.json) are evalgate's: the production bot reads
+// the same file from its image.
+type (
+	LangRate        = evalgate.LangRate
+	RetrievalRecord = evalgate.RetrievalRecord
+	LastRetrieval   = evalgate.LastRetrieval
+)
 
 // setHash is a case set's sha256: a file's bytes, or a folder's *.jsonl
 // files in name order, each as its name, a zero byte, its bytes.
@@ -433,23 +419,7 @@ func retrievalReport(sum retrievalSum, rows []RetrievalRow, mode string, k int, 
 }
 
 // readLastRetrieval reads last-retrieval.json; a missing file is empty.
-func readLastRetrieval(path string) (LastRetrieval, error) {
-	var l LastRetrieval
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return LastRetrieval{Modes: map[string]RetrievalRecord{}}, nil
-	}
-	if err != nil {
-		return l, err
-	}
-	if err := json.Unmarshal(data, &l); err != nil {
-		return l, fmt.Errorf("%s: %w", path, err)
-	}
-	if l.Modes == nil {
-		l.Modes = map[string]RetrievalRecord{}
-	}
-	return l, nil
-}
+func readLastRetrieval(path string) (LastRetrieval, error) { return evalgate.ReadLastRetrieval(path) }
 
 // writeLastRetrieval sets one mode's record, keeping the others.
 func writeLastRetrieval(path, mode string, rec RetrievalRecord) error {
@@ -461,24 +431,15 @@ func writeLastRetrieval(path, mode string, rec RetrievalRecord) error {
 	return writeJSONFile(path, l)
 }
 
-// retrievalGate is testflight.sh's check: production's retrieval mode has a
-// recorded rate at the current help, at or above thresholds.retrieval. It
-// returns "" when it passes, else why the build is refused.
+// retrievalGate previews the production bot's retrieval check
+// (plain-team check-config) from this checkout: production's retrieval mode
+// (gates.json production_retrieval) has a recorded rate at the current help,
+// at or above thresholds.retrieval. It returns "" when it passes, else why
+// production's AI would stay off. It never blocks a TestFlight build.
 func retrievalGate(g *Gates, last LastRetrieval, helpHash string) string {
 	mode := assist.ParseRetrieval(g.ProductionRetrieval)
-	bar := g.Thresholds["retrieval"]
-	run := fmt.Sprintf("on dev, go -C tools/plain-friends run ./cmd/plain-team-eval -retrieval -mode %s -record, then commit tools/plain-friends/eval/last-retrieval.json", mode)
-	rec, ok := last.Modes[mode]
-	switch {
-	case !ok:
-		return fmt.Sprintf("TestFlight is blocked: production's retrieval (%s) has no recorded run. Measure it: %s.", mode, run)
-	case rec.HelpHash != helpHash:
-		return fmt.Sprintf("TestFlight is blocked: the help changed since production's retrieval (%s) was last measured (%s). Measure it again: %s.", mode, rec.Date, run)
-	case rec.Rate < bar:
-		return fmt.Sprintf("TestFlight is blocked: production's retrieval (%s) finds the needed article for %.1f %% of questions (%d of %d, %s); the bar is %.0f %%. "+
-			"While production is %s, TestFlight stays blocked until %s meets the bar, or until production moves to a mode whose recorded run meets it "+
-			"(PLAIN_TEAM_RETRIEVAL on the production bot and production_retrieval in tools/plain-friends/eval/gates.json, together).",
-			mode, 100*rec.Rate, rec.Hit, rec.Rows, rec.Date, 100*bar, mode, mode)
+	if why := evalgate.RetrievalReason(last, mode, helpHash, g.Thresholds["retrieval"]); why != "" {
+		return "Production AI stays off: " + why
 	}
 	return ""
 }

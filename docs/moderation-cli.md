@@ -332,7 +332,7 @@ group gets one "fixed" line per person.
  "last_sent_at": "…", "last_report_at": "…",
  "queues": {"outbox_now": 0, "outbox_welcomes": 0, "outbox_failed": 0, "mail_ready": 0,
             "mail_waiting_digest": 1, "mail_failed": 0, "reports_open": 4},
- "mail_sent_today": 1, "mail_daily": 2, "ai_off": false, "ai": {…} | null,
+ "mail_sent_today": 1, "mail_daily": 2, "ai_off": false, "ai_gate": {…}, "ai": {…} | null,
  "replica": {"in_step": true, "error": null} | null}
 ```
 
@@ -343,6 +343,23 @@ false. `mail_sent_today` counts attempts, including ones that may or may not hav
 `healthy` is a heartbeat under 3 minutes old with the event stream connected. `outbox_now` is
 answers, replies and "fixed" lines waiting; `outbox_welcomes` the welcomes (20 a minute at
 most). `ai` is the assistant's own status (its spend), or null in a build without it.
+`ai_gate` is the production AI gate (below); `ai_off` is true while it is gated.
+
+### `plain-team check-config [--json]`
+
+As `plain-server check-config`: the host variables and the production AI gate, no database. It
+prints names and reasons, never values. Exit 0 when the variables parse and production's AI is
+not gated off, 1 when the variables turn the AI on in production but the eval records in the
+image (`last-smoke.json`, `last-retrieval.json`, `gates.json`) keep it off, 2 when a variable is
+wrong (one line on stderr).
+
+```json
+{"v": 1, "now": "…", "ok": false, "config": "ok",
+ "ai_gate": {"state": "dev" | "off" | "no_key" | "on" | "gated",
+             "reasons": ["retrieval bm25 has no recorded run. Record it: …"],
+             "retrieval": "bm25", "model": "gpt-6-luna", "prompt_hash": "…", "help_hash": "…",
+             "eval_dir": "/usr/local/share/plain-team/eval"}}
+```
 
 ### `plain-team new-device`
 

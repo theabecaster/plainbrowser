@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"plainbrowser.com/plain-friends/evalgate"
 )
 
 // Gates is tools/plain-friends/eval/gates.json: the model, the graders, the
@@ -24,8 +26,8 @@ type Gates struct {
 	Thresholds map[string]float64         `json:"thresholds"`
 	Release    Recorded                   `json:"release"`
 	// ProductionRetrieval is the retrieval mode production runs
-	// (PLAIN_TEAM_RETRIEVAL there): retrieval-gate holds its last recorded
-	// rate to thresholds.retrieval. Empty means bm25.
+	// (PLAIN_TEAM_RETRIEVAL there): retrieval-gate previews the bot's check
+	// of its last recorded rate against thresholds.retrieval. Empty means bm25.
 	ProductionRetrieval string `json:"production_retrieval"`
 }
 
@@ -211,16 +213,9 @@ func cachePut(dir, key string, e cacheEntry) error {
 }
 
 // lastSmoke is tools/plain-friends/eval/last-smoke.json: what the last
-// passing smoke run measured (check.sh --merge compares it).
-type lastSmoke struct {
-	PromptHash string `json:"prompt_hash"`
-	Model      string `json:"model"`
-	HelpHash   string `json:"help_hash"`
-	Run        string `json:"run"`
-	Date       string `json:"date"`
-	Passed     int    `json:"passed"`
-	Rows       int    `json:"rows"`
-}
+// passing smoke run measured. The production bot reads it from its image
+// (evalgate): without a match, production's AI stays off.
+type lastSmoke = evalgate.LastSmoke
 
 var errUsage = errors.New("usage")
 

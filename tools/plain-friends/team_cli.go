@@ -7,6 +7,7 @@ package main
 //
 //	plain-team [run]
 //	plain-team status [--json]
+//	plain-team check-config [--json]
 //	plain-team feedback list [--all] [--json]
 //	plain-team feedback show <num> [--json]
 //	plain-team feedback reply <num> --text <base64url> [--place <id>] [--json]
@@ -94,24 +95,29 @@ func teamMain(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	if cmd == "" || cmd == "run" {
 		return runTeam(path, getenv, stderr)
 	}
+	if cmd == "check-config" {
+		// As plain-server's: no database.
+		return cmdCheckConfig(c.flags["json"] == "1", getenv, stdout, stderr)
+	}
 	db, err := openDB(path)
 	if err != nil {
 		fmt.Fprintln(stderr, "open the state:", err)
 		return 1
 	}
 	defer db.Close()
-	t := newTeam(TeamConfig{DBPath: path, AIOff: getenv("PLAIN_TEAM_AI") == "off", ReplicaMetrics: replicaMetrics(getenv), HelpDir: getenv("PLAIN_TEAM_HELP_DIR"),
+	gate := aiGate(getenv)
+	t := newTeam(TeamConfig{DBPath: path, AIOff: getenv("PLAIN_TEAM_AI") == "off" || gate.gated(), ReplicaMetrics: replicaMetrics(getenv), HelpDir: getenv("PLAIN_TEAM_HELP_DIR"),
 		Mail: MailConfig{Daily: atoiOr(getenv("PLAIN_TEAM_MAIL_DAILY"), 2)}}, db, nil, nil, nil)
 	out := &cliOut{w: stdout, json: c.flags["json"] == "1"}
 	switch cmd {
 	case "status":
-		err = t.cmdStatus(out, getenv)
+		err = t.cmdStatus(out, gate)
 	case "feedback":
 		err = t.cmdFeedback(out, c)
 	case "new-device":
 		err = t.cmdNewDevice(out)
 	default:
-		err = fmt.Errorf("unknown command %q (run, status, feedback, new-device)", cmd)
+		err = fmt.Errorf("unknown command %q (run, status, check-config, feedback, new-device)", cmd)
 	}
 	if err != nil {
 		// As plain-server's commands (docs/moderation-cli.md, "Rules"):
@@ -181,8 +187,9 @@ func (t *Team) replicated(at time.Time) bool {
 }
 
 // cmdStatus is plain-team status: the heartbeat (state, stream, last row,
-// last error), the queues, today's mail and the assistant's spend.
-func (t *Team) cmdStatus(o *cliOut, getenv func(string) string) error {
+// last error), the queues, today's mail, the AI gate (team_aigate.go) and
+// the assistant's spend.
+func (t *Team) cmdStatus(o *cliOut, gate aiGateVerdict) error {
 	var hb heartbeatFile
 	hbOK := false
 	if b, err := os.ReadFile(t.cfg.DBPath + ".heartbeat.json"); err == nil && json.Unmarshal(b, &hb) == nil {
@@ -216,9 +223,10 @@ func (t *Team) cmdStatus(o *cliOut, getenv func(string) string) error {
 		"mail_sent_today": t.sentOn(t.day()),
 		"mail_daily":      t.daily(),
 		"ai_off":          t.cfg.AIOff,
+		"ai_gate":         gate,
 		"ai":              nil,
 	}
-	if s, err := statusOfAssistant(context.Background(), t.db, getenv); err == nil && s != nil {
+	if s, err := statusOfAssistant(context.Background(), t.db, t.cfg.AIOff); err == nil && s != nil {
 		st["ai"] = s
 	} else if err != nil {
 		st["ai"] = map[string]any{"error": err.Error()}
@@ -245,8 +253,8 @@ func (t *Team) cmdStatus(o *cliOut, getenv func(string) string) error {
 	if !hbOK {
 		st["state"] = "no heartbeat"
 	}
-	text := fmt.Sprintf("%s (healthy: %v)\nlast sent %s, last report %s\nqueues %v\nmail today %d of %d\n",
-		st["state"], healthy, msShow(lastSent), msShow(lastReport), queues, st["mail_sent_today"], t.daily())
+	text := fmt.Sprintf("%s (healthy: %v)\nlast sent %s, last report %s\nqueues %v\nmail today %d of %d\n%s\n",
+		st["state"], healthy, msShow(lastSent), msShow(lastReport), queues, st["mail_sent_today"], t.daily(), gate.line())
 	if hb.LastError != "" {
 		text += "last error: " + hb.LastError + "\n"
 	}
@@ -551,6 +559,13 @@ func runTeam(path string, getenv func(string) string, stderr io.Writer) int {
 		logger.Print("plain-team: ", err)
 		return 1
 	}
+	// The production AI gate, logged once: a failing eval record keeps the
+	// AI off and the bot running, never a failed start.
+	gate := aiGate(getenv)
+	if gate.gated() {
+		cfg.AIOff = true
+	}
+	logger.Print("plain-team: ", gate.line())
 	db, err := openDB(path)
 	if err != nil {
 		logger.Print("plain-team: open the state: ", err)

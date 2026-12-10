@@ -2,6 +2,8 @@
 
 The bot sends the model the articles its search picks. The gate: the article a question needs is among those sent, for at least 98 % of questions the search was not tuned on.
 
+The bar blocks two things only: turning the assistant's AI on in production (the bot's production AI gate, `plain-team check-config`; `docs/research/team-friend-design.md` §12.2), and this lane's "done". It never blocks a TestFlight build.
+
 ## Where it stands
 
 BM25 over title, keys and body, k=3:

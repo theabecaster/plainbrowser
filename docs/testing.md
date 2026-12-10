@@ -169,9 +169,9 @@ Plain Team's AI answers are tested through the dev bot, never with a key on a Ma
 - **Smoke** (`go run ./cmd/plain-team-eval -suite smoke`): the rows marked smoke, a few cents.
   Run it after any change to the prompt, the model or the help; `-record-smoke` then writes
   `tools/plain-friends/eval/last-smoke.json`.
-- **Full** (`-suite full -tier release`): every row, graded by the release grader, before a
-  TestFlight build whose prompt, model or help changed. It exits 3 (STALE) until a passing full
-  release run records the hashes with `-record`.
+- **Full** (`-suite full -tier release`): every row, graded by the release grader, after a
+  change to the prompt, the model or the help. It exits 3 (STALE) until a passing full release run
+  records the hashes with `-record`.
 - `-dry` runs the runner against an in-process fake bot, offline, at no cost; `go test` covers it.
 - Release rows (`eval/cases/releases.jsonl`, gate `release_pass`) carry a `build`: one of the
   fixture builds in `tools/plain-friends/assist/evalfixtures.json` (month 00, which no real
@@ -186,8 +186,23 @@ The dev bot serves only what is deployed on dev, so the live eval runs after the
 - `check.sh --merge` says when the change touches `tools/plain-friends/assist/`,
   `tools/plain-friends/help/` or `docs/help/`.
 - Once dev is deployed, run the smoke eval with `-record-smoke` and commit `last-smoke.json`.
-- `scripts/testflight.sh` refuses a build until the hashes (`plain-team-eval hashes`) match
-  `last-smoke.json`: "Plain Team's prompt, model or help changed since the last passing smoke eval".
+
+**No eval number blocks a TestFlight build** (the lead, 2026-12-10). `scripts/testflight.sh` checks
+only Plain Team's release notes (`docs/help/releases/next.md` not empty), builds the help and the
+notes, and holds the help to the lead's `--diff`/`--approve`. The risk is the assistant's AI
+answering in production, so the bars sit on the production bot instead:
+- The image carries `eval/gates.json`, `eval/last-smoke.json` and `eval/last-retrieval.json`
+  (`deploy/Dockerfile`, in `/usr/local/share/plain-team/eval`).
+- When the AI would be on in production (`PLAIN_TEAM_ENV` not `dev`, `PLAIN_TEAM_AI` not `off`,
+  `PLAIN_TEAM_AI_KEY` set), the bot needs both records: `last-retrieval.json` for its own
+  `PLAIN_TEAM_RETRIEVAL` mode, at or above the bar (`thresholds.retrieval`, 98 %), at the image's
+  `help-dev.json` hash; and `last-smoke.json` at the bot's prompt hash, model and help hash.
+- A record missing, stale or under the bar keeps the AI off: the app answers from its own help,
+  and reports and replies work as before. The bot never exits over it. It logs the reason once at
+  start, `plain-team status` shows it (`ai_gate`), and `plain-team check-config [--json]` exits 1.
+- The dev bot (`PLAIN_TEAM_ENV=dev`) is never gated, so the evals run there.
+- Tests: `go test -run 'TestAIGate|TestTeamCheckConfig|TestTeamStatusShowsTheGate' .` in
+  `tools/plain-friends`.
 
 **Retrieval** (`PLAIN_TEAM_RETRIEVAL`: `bm25` in production, `hybrid` or `embed` on dev):
 - **Offline gate** (`check.sh --lint`, `go test ./eval/`): the bot's BM25 over the tuning cases
@@ -204,8 +219,7 @@ The dev bot serves only what is deployed on dev, so the live eval runs after the
   is measured once. `-dry` runs it in process.
 - **The 98 % bar** is on the deployed retrieval. `-retrieval -mode bm25 -record` on dev (the
   repository's whole set, 3 articles, no question falling back) writes that mode's rate and help
-  hash to `eval/last-retrieval.json`. `scripts/testflight.sh` runs `plain-team-eval
-  retrieval-gate`. It refuses a build when production's mode (`production_retrieval` in
-  `eval/gates.json`, `bm25`) has no record, its record's help hash is stale, or its rate is under
-  98 %. While production is `bm25` and `bm25` is under 98 %, TestFlight is blocked until the bar
-  is met. The message says exactly that.
+  hash to `eval/last-retrieval.json`. The production bot holds its own `PLAIN_TEAM_RETRIEVAL` mode
+  to it (above): no record, a stale help hash or a rate under 98 % keeps production's AI off,
+  never a TestFlight build. `plain-team-eval retrieval-gate` previews that check from a checkout,
+  for production's mode as `production_retrieval` in `eval/gates.json` names it.

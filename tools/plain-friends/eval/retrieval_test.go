@@ -8,7 +8,8 @@
 // when BM25 falls below its recorded
 // baseline (retrieval-baseline.json). The 98 % bar (gates.json) is on the
 // deployed retrieval, measured on dev by plain-team-eval -retrieval -record
-// (last-retrieval.json), which testflight.sh checks. After a deliberate
+// (last-retrieval.json), which the production bot checks before its AI
+// answers (plain-team check-config). After a deliberate
 // change to the cases or the help, re-record the baseline:
 //
 //	go test ./eval/ -run TestRetrievalGate -args -record-baseline

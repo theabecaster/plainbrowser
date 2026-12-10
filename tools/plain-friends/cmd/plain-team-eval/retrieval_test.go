@@ -199,9 +199,9 @@ func TestLastRetrievalKeepsOtherModes(t *testing.T) {
 	}
 }
 
-// The TestFlight gate: production's mode, its recorded rate, at the current
-// help, at or above the bar. While production is bm25 under the bar,
-// TestFlight is blocked, and the message says so.
+// The preview of the production bot's retrieval check: production's mode,
+// its recorded rate, at the current help, at or above the bar. Under it,
+// production's AI stays off (never TestFlight), and the message says so.
 func TestRetrievalGate(t *testing.T) {
 	g := &Gates{Thresholds: map[string]float64{"retrieval": 0.98}}
 	rec := func(mode string, rate float64, help string) LastRetrieval {
@@ -215,7 +215,7 @@ func TestRetrievalGate(t *testing.T) {
 	}{
 		{"none", "", LastRetrieval{}, "has no recorded run"},
 		{"stale", "bm25", rec("bm25", 0.99, "old"), "the help changed"},
-		{"under", "", rec("bm25", 0.967, "h"), "While production is bm25, TestFlight stays blocked until bm25 meets the bar"},
+		{"under", "", rec("bm25", 0.967, "h"), "finds the needed article for 96.7 % of questions (96 of 100, 2026-12-10); the bar is 98 %"},
 		{"another mode meets it, production does not", "bm25", rec("hybrid", 0.99, "h"), "has no recorded run"},
 		{"pass", "bm25", rec("bm25", 0.98, "h"), ""},
 		{"hybrid in production", "hybrid", rec("hybrid", 0.985, "h"), ""},
@@ -226,7 +226,7 @@ func TestRetrievalGate(t *testing.T) {
 		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
 			t.Errorf("%s: %q", c.name, got)
 		}
-		if got != "" && !strings.HasPrefix(got, "TestFlight is blocked") {
+		if got != "" && !strings.HasPrefix(got, "Production AI stays off") {
 			t.Errorf("%s: %q", c.name, got)
 		}
 	}
@@ -238,7 +238,7 @@ func TestRetrievalGate(t *testing.T) {
 	last := filepath.Join(dir, "last-retrieval.json")
 	var so, se bytes.Buffer
 	e := env{stdout: &so, stderr: &se, now: time.Now}
-	if code := runRetrievalGate([]string{"-gates", gates, "-last-retrieval", last, "-help", "../../help/help-dev.json"}, e); code != exitFail || !strings.Contains(se.String(), "TestFlight is blocked") {
+	if code := runRetrievalGate([]string{"-gates", gates, "-last-retrieval", last, "-help", "../../help/help-dev.json"}, e); code != exitFail || !strings.Contains(se.String(), "Production AI stays off") {
 		t.Fatalf("no record: %d %s", code, se.String())
 	}
 	h, _ := currentHashes("../../help/help-dev.json")

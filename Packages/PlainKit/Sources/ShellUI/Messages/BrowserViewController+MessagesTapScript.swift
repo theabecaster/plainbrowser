@@ -336,13 +336,13 @@ extension BrowserViewController {
         return .init(rect: rect, opacity: opacity, root: root.bounds, moved: moved.joined(separator: "+"))
     }
 
-    /// The crossfade `candidate` is drawn inside, hidden or not: a container's transition of at
-    /// least 0.15 s on its chain (Reduce Motion's form of a move), as one id per fade. Nil when none.
+    /// The crossfade `candidate` is drawn inside, hidden or not: a container's fade transition of
+    /// at least 0.15 s on its chain (Reduce Motion's form of a move), as one id per fade. Nil when none.
     private func debugFade(_ candidate: UIView?) -> String? {
         var walk = candidate
         while let current = walk, current !== view.superview {
             for key in current.layer.animationKeys() ?? [] {
-                if let fade = current.layer.animation(forKey: key) as? CATransition, fade.duration >= 0.15 {
+                if let fade = current.layer.animation(forKey: key) as? CATransition, fade.type == .fade, fade.duration >= 0.15 {
                     // Its begin time once committed; the object itself before that.
                     return fade.beginTime > 0 ? "\(key)|\(fade.beginTime)" : "\(key)|\(ObjectIdentifier(fade))"
                 }

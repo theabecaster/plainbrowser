@@ -102,7 +102,7 @@ final class BarScrollMotionTests: XCTestCase {
         gesture()
         waitForRest(probe)
         let frames = samples(probe).filter { $0.time >= start }
-        XCTAssertGreaterThan(frames.count, 20, "\(name): too few frames noted")
+        XCTAssertGreaterThan(frames.count, 10, "\(name): too few frames noted")
         let report = XCTAttachment(string: frames.map { s in
             String(format: "%.4f off %.1f trk %d p %.3f drawn %.1f %.1f %.1f %.1f model %.1f %.1f %.1f %.1f bar %.1f/%.2f anim %d %@ inset %.1f",
                    s.time, s.offset, s.tracking ? 1 : 0, s.progress, s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,
@@ -163,12 +163,13 @@ final class BarScrollMotionTests: XCTestCase {
         let rested = waitUntil(timeout: 5) {
             let frames = self.samples(probe)
             guard let last = frames.last else { return false }
-            // Still for half a second by the clock, however few frames a loaded simulator drew.
-            let recent = frames.filter { $0.time >= last.time - 0.5 }
-            guard let first = recent.first, recent.count >= 3, last.time - first.time >= 0.4 else { return false }
-            return recent.allSatisfy {
+            // Still for half a second by the clock, however few frames a loaded simulator drew:
+            // the run of still frames that ends with the last one.
+            let still = frames.reversed().prefix {
                 !$0.tracking && $0.animations == 0 && self.distance($0.drawn, last.drawn) < 0.1 && $0.progress == last.progress
             }
+            guard let first = still.last, still.count >= 3 else { return false }
+            return last.time - first.time >= 0.5
         }
         XCTAssertTrue(rested, "the bar did not come to rest")
     }

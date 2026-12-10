@@ -722,8 +722,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 // screen's rate. UIKit's own stepping of a SwiftUI animation ran at 60 Hz on a
                 // 120 Hz screen (docs/research/tab-gallery-feel.md, docs/research/hidden-rework.md).
                 Motion.animate(spring: Motion.contentSpring) {
-                    self.collectionView.layoutIfNeeded()
+                    // The history's new place first, then one layout pass there. Laid out at the
+                    // old place first, a row that is on screen at the new one lost its cell (it
+                    // was off screen in between), and a second cell slid in for it beside the
+                    // leaving one: the message drawn twice (Hide Again, Duo inner screen).
                     if wasAtEnd, pinned == nil { self.scrollToEnd(animated: false) } else { restoreAnchor() }
+                    self.collectionView.layoutIfNeeded()
                     for (cell, _) in moving { cell.settleCover() }
                     // Cells the scroll brought in are there before the faces wait in them.
                     if glide != nil { self.collectionView.layoutIfNeeded() }

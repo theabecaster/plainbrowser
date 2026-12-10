@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"time"
 
 	"plainbrowser.com/plain-friends/assist"
@@ -23,6 +24,11 @@ func newAssistant(db *sql.DB, cfg TeamConfig, _ func(string) string) (Assistant,
 	// The safety identifier's key, derived from the bot's secret; the secret
 	// itself never reaches the assistant.
 	c.SafetyKey = assist.DeriveSafetyKey(cfg.Secret)
+	// Article vectors are cached on the data volume, beside the database,
+	// unless PLAIN_TEAM_EMBED_DIR says where.
+	if c.EmbedDir == "" && cfg.DBPath != "" {
+		c.EmbedDir = filepath.Dir(cfg.DBPath)
+	}
 	s, err := assist.New(db, c, time.Now)
 	if err != nil {
 		return nil, err
@@ -67,6 +73,9 @@ type evalWire struct {
 		Offer string `json:"offer"`
 	} `json:"reply,omitempty"`
 	History *[][]string `json:"history,omitempty"`
+	// The retrieval overrides (assist/embed.go): "" and 0 keep the bot's.
+	Mode string `json:"mode,omitempty"`
+	K    int    `json:"k,omitempty"`
 }
 
 func decodeEval(raw []byte) (*assist.Eval, error) {
@@ -74,7 +83,7 @@ func decodeEval(raw []byte) (*assist.Eval, error) {
 	if err := json.Unmarshal(raw, &w); err != nil {
 		return nil, err
 	}
-	e := &assist.Eval{Run: w.Run, Fault: w.Fault}
+	e := &assist.Eval{Run: w.Run, Fault: w.Fault, Mode: w.Mode, K: w.K}
 	if w.Reply != nil {
 		e.Reply = &assist.Reply{Kind: w.Reply.Kind, Text: w.Reply.Text, Place: w.Reply.Place, Offer: w.Reply.Offer}
 	}

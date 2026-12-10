@@ -54,6 +54,11 @@ type Config struct {
 	// SafetyKey derives each account's safety identifier (openai.go): the
 	// bot derives it from its own secret (team_assist_real.go); nil sends none.
 	SafetyKey []byte
+	// Retrieval is PLAIN_TEAM_RETRIEVAL (embed.go): bm25 (default and
+	// production), embed or hybrid. EmbedDir is PLAIN_TEAM_EMBED_DIR, where
+	// article vectors are cached; the bot defaults it to the database's folder.
+	Retrieval string
+	EmbedDir  string
 
 	// For tests, dry runs and the eval: a help source in place of HelpDir,
 	// an answerer, grader and moderator in place of the provider's, and the
@@ -62,6 +67,7 @@ type Config struct {
 	Answerer  Answerer
 	Grader    Grader
 	Moderator Moderator
+	Embedder  Embedder
 	BaseURL   string
 	Logf      func(format string, args ...any)
 }
@@ -138,6 +144,7 @@ func ConfigFromEnv() Config {
 	}
 	c.GraderSmoke = strings.TrimSpace(os.Getenv("PLAIN_TEAM_EVAL_GRADER_SMOKE"))
 	c.GraderRelease = strings.TrimSpace(os.Getenv("PLAIN_TEAM_EVAL_GRADER_RELEASE"))
+	c.readEmbedEnv()
 	return c
 }
 
@@ -280,6 +287,7 @@ type Service struct {
 
 	grader Grader
 	mod    Moderator
+	emb    *embedState // embed.go
 	// evalSet is the allowed eval accounts; empty unless the dev server.
 	evalSet map[string]bool
 
@@ -331,6 +339,7 @@ func New(db *sql.DB, cfg Config, now func() time.Time) (*Service, error) {
 		s.price = p
 	}
 	s.setupModeration()
+	s.setupEmbed()
 	if err := s.setupEval(context.Background()); err != nil {
 		return nil, err
 	}
@@ -539,8 +548,10 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	}
 
 	// Moderation of the question (free): only with time left for the answer.
+	moderated := false
 	if s.mod != nil && deadline.Sub(s.now()) >= ModerationBudget+AnswerMinimum+ModerationBudget {
 		m, merr := s.moderate(ctx, ev, q.Text, deadline, tr)
+		moderated = merr == nil
 		switch {
 		case merr != nil:
 			s.count(ctx, start, CountModerationError) // the rules and Check still guard
@@ -555,6 +566,11 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 			s.count(ctx, start, CountLocal+localName(o))
 			return o, nil
 		}
+	}
+	// The configured retrieval (embed.go): an embedding only here, after
+	// consent and moderation. The eval's retrieval fault stops here.
+	if s.retrieve(ctx, q, ev, tr, h, &req, thread, moderated, start, deadline) {
+		return Outcome{}, nil
 	}
 
 	if ev != nil && ev.Fault == FaultReply {
@@ -1055,9 +1071,10 @@ func (s *Service) reserve(ctx context.Context, q Question, ev *Eval, req Request
 		var daySpend, monthSpend int64
 		var dayCalls, personDay, personMinute int
 		if ev == nil {
-			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(COALESCE(actual_nusd, reserved_nusd)), 0), COUNT(*),
+			// Embedding rows (embed.go) count in the budget, not as calls.
+			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(COALESCE(actual_nusd, reserved_nusd)), 0), COALESCE(SUM(CASE WHEN model != ? THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN account = ? THEN 1 ELSE 0 END), 0)
-			FROM assist_calls WHERE day = ?`, account, day).Scan(&daySpend, &dayCalls, &personDay); err != nil {
+			FROM assist_calls WHERE day = ?`, EmbedModel, account, day).Scan(&daySpend, &dayCalls, &personDay); err != nil {
 				return err
 			}
 			// The minute is a sliding window, across midnight too.
@@ -1138,7 +1155,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	}
 	day, month := now.UTC().Format("2006-01-02"), now.UTC().Format("2006-01")
 	var dayN, monthN int64
-	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(COALESCE(actual_nusd, reserved_nusd)), 0), COUNT(*), COALESCE(SUM(CASE WHEN actual_nusd IS NULL THEN 1 ELSE 0 END), 0) FROM assist_calls WHERE day = ?`, day).Scan(&dayN, &st.CallsToday, &st.InFlight); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(COALESCE(actual_nusd, reserved_nusd)), 0), COALESCE(SUM(CASE WHEN model != ? THEN 1 ELSE 0 END), 0), COALESCE(SUM(CASE WHEN actual_nusd IS NULL THEN 1 ELSE 0 END), 0) FROM assist_calls WHERE day = ?`, EmbedModel, day).Scan(&dayN, &st.CallsToday, &st.InFlight); err != nil {
 		return Status{}, err
 	}
 	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(COALESCE(actual_nusd, reserved_nusd)), 0) FROM assist_calls WHERE month = ?`, month).Scan(&monthN); err != nil {

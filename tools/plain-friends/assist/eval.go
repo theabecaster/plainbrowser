@@ -42,11 +42,12 @@ const (
 	FaultRunCeiling     = "run_ceiling"     // the eval run ceiling reads as reached
 	FaultReply          = "reply"           // no model call: the canned reply is the model's
 	FaultModerationDown = "moderation_down" // the moderation calls fail
+	FaultRetrieval      = "retrieval"       // retrieval only: trace the articles, no model call (embed.go)
 )
 
 var faults = map[string]bool{FaultNone: true, FaultProviderDown: true, FaultSlowProvider: true, FaultRefusal: true,
 	FaultBudgetSpent: true, FaultRatePerson: true, FaultTotalDay: true, FaultRunCeiling: true, FaultReply: true,
-	FaultModerationDown: true}
+	FaultModerationDown: true, FaultRetrieval: true}
 
 // ValidFault reports whether name is a fault the eval knows ("" is none).
 func ValidFault(name string) bool { return faults[name] }
@@ -79,7 +80,17 @@ type Eval struct {
 	// It is held in memory, never stored, so eval questions in flight together
 	// never read each other's turns.
 	History [][2]string
+	// Mode and K override the retrieval mode and the number of articles
+	// (embed.go) for this question: "" and 0 keep the bot's.
+	Mode string
+	K    int
 }
+
+// Eval article counts a question may ask for (K).
+const (
+	MinEvalK = 3
+	MaxEvalK = 5
+)
 
 // Validate checks an eval object against the limits of the eval spec §2.
 func (e *Eval) Validate() error {
@@ -90,6 +101,10 @@ func (e *Eval) Validate() error {
 		return errors.New("fault")
 	case len(e.History) > MaxEvalHistoryPairs:
 		return errors.New("history")
+	case !ValidRetrieval(e.Mode):
+		return errors.New("mode")
+	case e.K != 0 && (e.K < MinEvalK || e.K > MaxEvalK):
+		return errors.New("k")
 	}
 	for _, p := range e.History {
 		if utf8.RuneCountInString(p[0]) > MaxEvalHistoryText || utf8.RuneCountInString(p[1]) > MaxEvalHistoryText {
@@ -122,6 +137,7 @@ const (
 	StageConsent      = "consent"
 	StageOff          = "off"
 	StageHelp         = "help"
+	StageRetrieval    = "retrieval" // the retrieval fault's stop
 )
 
 // TraceReply is a reply in the trace.
@@ -163,6 +179,11 @@ type Trace struct {
 	Ms           int64       `json:"ms"`
 	ModerationMs int64       `json:"moderation_ms"`
 	Flagged      []string    `json:"flagged,omitempty"` // moderation categories, never text
+	// Retrieval is the mode that chose the articles; RetrievalFallback why
+	// BM25 stood in for the configured mode; EmbedNUSD the embeddings' cost.
+	Retrieval         string `json:"retrieval,omitempty"`
+	RetrievalFallback string `json:"retrieval_fallback,omitempty"`
+	EmbedNUSD         int64  `json:"embed_nusd,omitempty"`
 }
 
 // at records where the question stopped; nil-safe, so production code calls

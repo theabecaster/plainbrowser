@@ -42,6 +42,13 @@ type HelpArticle struct {
 	Since  int64               `json:"since"`
 	Answer map[string]string   `json:"answer"`
 	Body   map[string]string   `json:"body"`
+	// Optional, read when present (embed.go): the title per language, the
+	// one-line context of the screen and the likely questions.
+	Titles    LangText `json:"titles"`
+	Context   LangText `json:"context"`
+	ContextES LangText `json:"context_es"`
+	Asks      LangList `json:"asks"`
+	AsksES    LangList `json:"asks_es"`
 }
 
 // text returns m[lang], else the English text.

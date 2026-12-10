@@ -96,6 +96,14 @@ func newBM25(articles []HelpArticle) *bm25Index {
 				add(k, keysWeight)
 			}
 		}
+		// The optional front matter (embed.go): context like the title, asks
+		// like the keys. An article without them indexes as before.
+		for _, lang := range []string{"en", "es"} {
+			add(a.contextIn(lang), titleWeight)
+			for _, ask := range a.asksIn(lang) {
+				add(ask, keysWeight)
+			}
+		}
 		for _, body := range a.Body {
 			add(body, bodyWeight)
 		}

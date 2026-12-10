@@ -21,14 +21,7 @@ func BuildRequest(h *Help, question, lang string, thread []Turn) Request {
 		}
 	}
 	req := Request{Lang: lang}
-	seen := map[string]bool{}
-	for _, a := range h.Retrieve(question, prev) {
-		req.Articles = append(req.Articles, a.forModel(lang))
-		if p := a.PlaceOf(); p != "" && !seen[p] && h.HasPlace(p) {
-			seen[p] = true
-			req.Places = append(req.Places, p)
-		}
-	}
+	req.useArticles(h, h.Retrieve(question, prev))
 	req.Turns = append(append([]Turn{}, thread...), Turn{Role: "user", Text: question})
 	return req
 }

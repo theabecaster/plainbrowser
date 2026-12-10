@@ -485,12 +485,29 @@ extension BrowserViewController {
             let chromeFollows = !isShowingGallery
             if chromeFollows { chromeGlass.transform = CGAffineTransform(translationX: 0, y: min(max(target, 0), 1) * Spacing.xl) }
             surface.view.isHidden = false
+            // The surface's fade is its own animation, filled backwards: it begins only once Core
+            // Animation commits it, and until then, without the fill, the surface reads (and is
+            // drawn by any reader of its presentation) at its end opacity: a fade in from
+            // nothing read whole for a frame on the 17 under Reduce Motion (2026-12-10).
+            let layer = surface.view.layer
+            let from = layer.presentation()?.opacity ?? Float(surface.view.alpha)
+            CATransaction.begin()
+            // Once the fade and the bar's are over, or cut short (a newer move, a settle).
+            CATransaction.setCompletionBlock { rest() }
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = from
+            fade.toValue = Float(target)
+            fade.duration = Motion.crossfadeDuration
+            fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            fade.fillMode = .backwards
+            surface.view.alpha = target
+            layer.add(fade, forKey: "opacity")
             UIView.animate(
                 withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]
             ) {
-                surface.view.alpha = target
                 if chromeFollows { self.setChromeGalleryProgress(target) }
-            } completion: { _ in rest() }
+            }
+            CATransaction.commit()
             return
         }
         // A fade cut short (Reduce Motion turned off mid-way) is over: the slide shows it whole.

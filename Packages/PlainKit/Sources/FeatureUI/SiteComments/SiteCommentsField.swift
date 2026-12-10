@@ -17,11 +17,18 @@ import UIKit
     /// The strip in a view of its own, so SwiftUI sizes the container and the strip keeps its
     /// own height inside it.
     let stripContainer = UIView()
+    /// Counts the strip's opens and closes, so only the latest close hides its rows.
+    private var stripCloses = 0
     private(set) lazy var mentions: MentionFieldController = makeController()
 
     /// The friends a name may still stand for (eligible: an active DM, not blocked), by the
     /// person id the tokens carry.
     private(set) var friends: [UUID: CommentFriend] = [:]
+    /// Each named person's token as picked: the words it shows and the name a post sends with
+    /// them (nil when it shows `@handle` or the name fails the sendable rules). A profile change
+    /// while composing never changes what the token sends (design §1.6); the handle is the
+    /// current one.
+    private var picked: [UUID: (shown: String, name: String?, sent: String?)] = [:]
     /// The sheet's height: the strip takes a share of it (`FixedChoices.messagesMentionListShare`).
     var room: CGFloat = 600
 
@@ -68,6 +75,8 @@ import UIKit
         strip.onPick = { [weak self] person in self?.mentions.pick(person, how: "tap") }
         strip.translatesAutoresizingMaskIntoConstraints = false
         stripContainer.clipsToBounds = true
+        stripContainer.accessibilityElementsHidden = true
+        strip.isHidden = true
         stripContainer.addSubview(strip)
         NSLayoutConstraint.activate([
             strip.topAnchor.constraint(equalTo: stripContainer.topAnchor),
@@ -84,7 +93,12 @@ import UIKit
         controller.isReadOnly = { [weak self] in !(self?.textView.isEditable ?? false) }
         controller.room = { [weak self] in self?.room ?? 0 }
         controller.isEligible = { [weak self] person in self?.friends[person.id] != nil }
-        controller.insertion = { [weak self] person in self?.friends[person.id]?.insertion ?? "@" + person.handle }
+        controller.insertion = { [weak self] person in
+            let friend = self?.friends[person.id]
+            let shown = friend?.insertion ?? "@" + person.handle
+            self?.picked[person.id] = (shown, friend?.name, friend?.name == nil ? nil : friend?.sentName)
+            return shown
+        }
         controller.plainWords = { [weak self] person in "@" + (self?.friends[person.id]?.handle ?? person.handle) }
         controller.onChangedByHand = { [weak self] in self?.changed() }
         // The model counts and checks the draft by its tokens (the counter, the page capsule).
@@ -95,6 +109,20 @@ import UIKit
         controller.onFit = { [weak self] in self?.onSize() }
         controller.onListShown = { [weak self] shown in
             guard let self else { return }
+            // A closed strip keeps its rows at no height; VoiceOver must not reach them. Out of
+            // reach at once; the rows themselves hide once the close has played (a hidden view
+            // is gone for every accessibility client, a hidden container's rows are not always).
+            self.stripContainer.accessibilityElementsHidden = !shown
+            self.stripCloses += 1
+            if shown {
+                self.strip.isHidden = false
+            } else {
+                let close = self.stripCloses
+                DispatchQueue.main.asyncAfter(deadline: .now() + Motion.contentSpring.settlingDuration) { [weak self] in
+                    guard let self, self.stripCloses == close, !self.mentions.isListShown else { return }
+                    self.strip.isHidden = true
+                }
+            }
             self.onStrip(shown, shown ? self.stripHeight() : 0)
         }
         return controller
@@ -133,8 +161,14 @@ import UIKit
     func setText(_ text: String, tokens: [CommentToken] = []) {
         guard text != self.text || !tokens.isEmpty || !mentions.tokens.isEmpty else { return }
         mentions.forgetTokens()
+        picked = [:]
         textView.text = text
         textView.typingAttributes = mentions.baseAttributes
+        let ns = text as NSString
+        for token in tokens where NSMaxRange(token.range) <= ns.length {
+            guard let id = UUID(uuidString: token.friend.accountID) else { continue }
+            picked[id] = (ns.substring(with: token.range), token.friend.name, token.friend.sentName)
+        }
         if !tokens.isEmpty {
             mentions.adopt(tokens.compactMap { token in
                 Self.person(token.friend).map { (person: Optional($0), id: $0.id, range: token.range) }
@@ -147,9 +181,25 @@ import UIKit
         onSize()
     }
 
-    /// The names in the field now, each with the friend it stands for.
+    /// The names in the field now, each with the friend it stands for: their current handle,
+    /// and the name the token shows and sends as it was picked (design §1.6), never a name the
+    /// friend set since.
     var tokens: [CommentToken] {
-        mentions.named.compactMap { person, range in friends[person.id].map { CommentToken(range: range, friend: $0) } }
+        let ns = text as NSString
+        return mentions.named.compactMap { named -> CommentToken? in
+            let range = named.range
+            guard var friend = friends[named.person.id], NSMaxRange(range) <= ns.length else { return nil }
+            let shown = ns.substring(with: range)
+            if let pick = picked[named.person.id], pick.shown == shown {
+                friend.name = pick.name
+                friend.sentName = pick.sent
+            } else if shown != friend.insertion {
+                // No record of these words (never expected): no name rather than one not shown.
+                friend.name = nil
+                friend.sentName = nil
+            }
+            return CommentToken(range: range, friend: friend)
+        }
     }
 
     /// The text as typed (marked text confirmed first) and its names: one snapshot, at Post.

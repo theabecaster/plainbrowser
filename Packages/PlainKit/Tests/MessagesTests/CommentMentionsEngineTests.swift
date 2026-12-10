@@ -391,6 +391,39 @@ import Testing
         await stop([ana, ben.device])
     }
 
+    /// Review C2 item 6: the card was built from the page read with the answer, and the claim
+    /// checked only the state, so a Try Again that left the page out between the answer and the
+    /// enqueue was overtaken: the older delivery sent the removed page. The card now carries the
+    /// reservation's page as the enqueue finds it.
+    @Test func test15e2_c2_6_aPageRemovedBetweenTheAnswerAndTheEnqueueIsNeverSent() async throws {
+        let (ana, friends, remote) = try await scene()
+        let ben = friends[0]
+        let engine = ana.engine
+        let id = newComment()
+        // A lost answer: the rows wait with the page, and the reconcile finds the comment.
+        await post(ana, draft(id, friends)) { .failure(.offline) }
+        #expect(await pages(ana, id) == [Self.page])
+        let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
+        remote.keep(stored)
+        // Between the reconcile's selection and its enqueue, Try Again freezes the same draft
+        // with the page left out.
+        let retry = draft(id, friends, page: nil)
+        await engine.setCommentMentionBeforeEnqueue { _ = await engine.freezeCommentMentions(retry) }
+        await engine.commentMentionsUpkeep()
+        await engine.setCommentMentionBeforeEnqueue(nil)
+        #expect(await pages(ana, id) == [nil])
+        #expect(await states(ana, id) == [ben.id: .queued])
+        try await eventually("ben has the card") { await mentionCards(ben.device, in: ben.dm).count == 1 }
+        let card = try #require(await mentionCards(ben.device, in: ben.dm).first)
+        #expect(card.commentMention != nil && card.commentMention?.page == nil, "the removed page never leaves")
+        #expect(await mentionCards(ana, in: ben.dm).first?.commentMention?.page == nil)
+        // Try Again's own answer sends nothing more.
+        await post(ana, retry) { .success(stored) }
+        try await settled(ana, ben)
+        #expect(await mentionCards(ben.device, in: ben.dm).count == 1)
+        await stop([ana, ben.device])
+    }
+
     /// Review C1 item 2: the card went in through the composer's path, which deletes the
     /// chat's saved draft.
     @Test func test10f_c1_2_aMentionCardKeepsTheDraft() async throws {

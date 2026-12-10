@@ -797,6 +797,13 @@ extension BrowserViewController: HelpPlaceOpening {
             if arguments.contains("-PlainOpen") {
                 await self?.waitForTests(seconds: 15) { $0.currentTab?.isLoading == false && $0.pageAddress != nil }
             }
+            // `-PlainSeedSitePermissions`: the seeded answers reach the page's site from the
+            // database after launch; Site Settings lists the permission only once they have.
+            if arguments.contains("-PlainSeedSitePermissions") {
+                await self?.waitForTests(seconds: 15) { browser in
+                    browser.currentTab.map { !browser.session.pool.rememberedPermissions(for: $0).isEmpty } ?? false
+                }
+            }
             // `-PlainHelpPlaceRegularFallback`: a private tab open (`-PlainOpenPrivate`), then back
             // on a lone empty regular tab, so the switcher fades in (no card to zoom into).
             if arguments.contains("-PlainHelpPlaceRegularFallback"), let self {

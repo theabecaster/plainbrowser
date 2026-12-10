@@ -173,6 +173,8 @@ struct ResetProofTests {
         let (old, new) = try await phones(server)
         let account = try #require(ID16(uuidString: await old.accountID))
         let oldToken = try #require(try old.secrets.read(.session))
+        // In the background, the old phone hears nothing of the end by itself.
+        await old.engine.setActive(false)
         await server.setProofOnReplace(true)
         try await new.engine.replaceAccountKey()
         old.secrets.refusesWrite = Self.refusing(["vault", "signOut"])
@@ -194,6 +196,8 @@ struct ResetProofTests {
         let (old, new) = try await phones(server)
         let account = try #require(ID16(uuidString: await old.accountID))
         let oldToken = try #require(try old.secrets.read(.session))
+        // In the background, the old phone hears nothing of the end by itself.
+        await old.engine.setActive(false)
         await server.setProofOnReplace(true)
         try await new.engine.replaceAccountKey()
         let bare = APIError.http(status: 401, code: "session_invalid", body: Data(#"{"error":"session_invalid","message":""}"#.utf8), retryAfter: nil)
@@ -211,6 +215,8 @@ struct ResetProofTests {
     @Test func aTokenAskedAboutThatIsNoProofGoes() async throws {
         let server = FakeServer()
         let (old, new) = try await phones(server)
+        // In the background, the old phone hears nothing of the end by itself.
+        await old.engine.setActive(false)
         try await new.engine.replaceAccountKey()
         let bare = APIError.http(status: 401, code: "session_invalid", body: Data(#"{"error":"session_invalid","message":""}"#.utf8), retryAfter: nil)
         await old.engine.handleSessionError(bare)
@@ -244,6 +250,10 @@ struct ResetProofTests {
         )
         config.baseURL = Self.base
         let engine = MessagesEngine(config)
+        // The launch: the vault's first read runs the new install's check, which keeps the old
+        // session as a pending sign-out; the retry sends it.
+        await engine.boot()
+        await engine.checkEndedAccount()
         await engine.retryPendingSignOut()
         #expect(try Self.proofs(old.secrets, account) == [oldToken])
         #expect(PendingSignOuts.read(in: directory).isEmpty)

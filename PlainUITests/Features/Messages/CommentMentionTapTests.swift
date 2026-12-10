@@ -109,7 +109,8 @@ final class CommentMentionTapTests: XCTestCase {
         XCTAssertTrue(words.exists, "the routed comment: the one the card names")
         let list = app.scrollViews["siteComments.list"].firstMatch
         let field = app.descendants(matching: .any)["siteComments.field"].firstMatch
-        // Each named, with what does carry the identifier, so a failure says which and why.
+        // Each named, with what does carry the identifier, so a failure says which and why (an
+        // identifier around them once stood in for both).
         func carriers(_ id: String) -> String {
             app.descendants(matching: .any).matching(identifier: id).allElementsBoundByIndex
                 .map { "\($0.elementType.rawValue)@\($0.frame)" }.joined(separator: ", ")

@@ -144,6 +144,9 @@ struct SiteCommentsComposer: View {
                 field: model.field, maxHeight: CGFloat(lines) * UIFont.preferredFont(forTextStyle: .body).lineHeight,
                 focusRequests: model.focusRequests, isEditable: !model.isPosting, takeFocus: { model.takeFocusRequest() }
             )
+                // Also set on the text view itself; said here too, so no identifier around it can
+                // stand in for it.
+                .accessibilityIdentifier("siteComments.field")
                 // The prompt in the secondary ink, not the fainter system placeholder: an empty
                 // field that looks dimmed reads as one that can't be used.
                 .overlay(alignment: .topLeading) {

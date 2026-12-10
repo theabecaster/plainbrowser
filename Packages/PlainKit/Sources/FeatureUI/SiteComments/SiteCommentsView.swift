@@ -67,6 +67,10 @@ public struct SiteCommentsView: View {
             ))
             .onAppear { model.personShown(shown) }
         }
+        // A container of its own: an identifier on a plain SwiftUI container is handed down to
+        // the elements inside, and it replaced the list's and the comment field's own (the list's
+        // scroll view and the field's text view both read `siteCommentsSheet` to XCUITest).
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("siteCommentsSheet")
     }
 

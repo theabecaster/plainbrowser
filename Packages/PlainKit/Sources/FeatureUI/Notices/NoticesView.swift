@@ -212,12 +212,8 @@ struct NoticeEntryView: View {
             Text(NoticeWording.banStops).font(.subheadline).foregroundStyle(Style.ink)
         }
         if let rule = NoticeWording.rule(notice.rule), notice.state == .active {
-            RuleLine(rule: rule, terms: environment.termsURL)
-        }
-        // A ban's "For messages you sent." under its rule, which it qualifies (never under
-        // "Your comments are hidden.", where it read as that sentence's reason).
-        if notice.kind == .ban, notice.state == .active, let basis = NoticeWording.basis(notice.basis) {
-            Text(basis).font(.subheadline).foregroundStyle(Style.inkSecondary)
+            // A ban's rule says where it was broken: "Harassment in messages you sent · Rules".
+            RuleLine(rule: notice.kind == .ban ? NoticeWording.banRule(rule, basis: notice.basis) : rule, terms: environment.termsURL)
         }
         if let decided = NoticeWording.decided(notice) {
             Text(decided).font(.footnote).foregroundStyle(Style.inkSecondary)

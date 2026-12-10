@@ -14999,6 +14999,11 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
   in a Plain tab, the Passport closing first (`PassportHost.onOpenURL`); production shows
   plainbrowser.com/support (`FixedChoices.messagesSupportURL`, tested). The send arrow is cut in
   the card's color: white on the dark accent was 2:1.
+- **Design round 3 (lead): the ban says where the rule was broken, in plain words.** "For
+  messages you sent." (and ", for messages you sent." after the reason) did not say what it was
+  about. The rule and the place now read as one phrase: "Reason: Harassment in messages you
+  sent." on the banned Passport, and "Harassment in messages you sent · Rules" as the list's rule
+  line; "…in comments you posted", "…on this account". No line of its own.
 - **The toast under a top bar rides the keyboard:** a cold launch into search on an iPad or the
   Duo open put the address keyboard over the toast's place (the safe area's bottom), so a
   claimed notice toast was never seen. `toastLow` now pins to the keyboard layout guide, whose

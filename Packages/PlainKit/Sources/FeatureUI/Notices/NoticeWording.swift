@@ -50,33 +50,23 @@ nonisolated enum NoticeWording {
 
     static var banStops: String { String(localized: "You can't use Messages or post comments. Your comments are hidden.") }
 
-    static func basis(_ basis: ModerationNotice.Basis?) -> String? {
+    /// A ban's rule and where it was broken, in plain words: "Harassment in messages you sent".
+    /// The list's rule line and the banned Passport's reason say the same thing (lead's design
+    /// note: a line of its own, "For messages you sent.", did not say what it was about).
+    static func banRule(_ rule: String, basis: ModerationNotice.Basis?) -> String {
         switch basis {
-        case .comments?: String(localized: "For comments you posted.")
-        case .messages?: String(localized: "For messages you sent.")
-        case .account?: String(localized: "For how the account was used.")
-        default: nil
+        case .comments?: String(localized: "\(rule) in comments you posted")
+        case .messages?: String(localized: "\(rule) in messages you sent")
+        case .account?: String(localized: "\(rule) on this account")
+        default: rule
         }
     }
 
-    /// The banned Passport's reason line: the rule by its name and what was acted on, in the
-    /// design's words (§3), as one sentence. Under "Your comments are hidden." a line of its own
-    /// ("For messages you sent.") read as if it qualified that sentence (lead's design note).
+    /// The banned Passport's reason line: the rule by its name and where it was broken, as one
+    /// sentence; "breaking Plain's rules" when the rule's name is not known.
     static func banReason(rule: String?, basis: ModerationNotice.Basis?) -> String {
-        guard let rule else {
-            switch basis {
-            case .comments?: return String(localized: "Reason: breaking Plain's rules, for comments you posted.")
-            case .messages?: return String(localized: "Reason: breaking Plain's rules, for messages you sent.")
-            case .account?: return String(localized: "Reason: breaking Plain's rules, for how the account was used.")
-            default: return String(localized: "Reason: breaking Plain's rules.")
-            }
-        }
-        switch basis {
-        case .comments?: return String(localized: "Reason: \(rule), for comments you posted.")
-        case .messages?: return String(localized: "Reason: \(rule), for messages you sent.")
-        case .account?: return String(localized: "Reason: \(rule), for how the account was used.")
-        default: return String(localized: "Reason: \(rule).")
-        }
+        let named = banRule(rule ?? String(localized: "breaking Plain's rules"), basis: basis)
+        return String(localized: "Reason: \(named).")
     }
 
     static func appealBy(_ date: Date) -> String { String(localized: "Appeal by \(Self.date(date))") }

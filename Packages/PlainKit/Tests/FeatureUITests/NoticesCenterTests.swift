@@ -496,12 +496,13 @@ import Testing
         #expect(NoticeWording.support(PassportEnvironment.dev.supportURL) == "Questions: dev.plainbrowser.com/support")
     }
 
-    /// The banned Passport's reason says the rule and what was acted on in one sentence.
+    /// The banned Passport's reason and the list's rule line say where the rule was broken.
     @Test func theBanReasonSaysWhatWasActedOn() {
-        #expect(NoticeWording.banReason(rule: "Harassment", basis: .messages) == "Reason: Harassment, for messages you sent.")
-        #expect(NoticeWording.banReason(rule: "Harassment", basis: .comments) == "Reason: Harassment, for comments you posted.")
+        #expect(NoticeWording.banReason(rule: "Harassment", basis: .messages) == "Reason: Harassment in messages you sent.")
+        #expect(NoticeWording.banReason(rule: "Harassment", basis: .comments) == "Reason: Harassment in comments you posted.")
         #expect(NoticeWording.banReason(rule: "Harassment", basis: nil) == "Reason: Harassment.")
-        #expect(NoticeWording.banReason(rule: nil, basis: .account) == "Reason: breaking Plain's rules, for how the account was used.")
+        #expect(NoticeWording.banReason(rule: nil, basis: .account) == "Reason: breaking Plain's rules on this account.")
+        #expect(NoticeWording.banRule("Spam and scams", basis: .account) == "Spam and scams on this account")
         #expect(NoticeWording.banReason(rule: "Harassment", basis: .unknown("x")) == "Reason: Harassment.")
     }
 }

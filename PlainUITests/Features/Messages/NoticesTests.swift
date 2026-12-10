@@ -132,7 +132,7 @@ final class NoticesTests: XCTestCase {
         let app = launchPassport("banned", notices: "banned")
         XCTAssertTrue(app.descendants(matching: .any)["bannedNotice"].waitFor(timeout: 10))
         XCTAssertTrue(app.staticTexts["You can't use Messages or post comments. Your comments are hidden."].waitFor(timeout: 10))
-        let reason = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Reason: Harassment, for messages you sent.")).firstMatch
+        let reason = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Reason: Harassment in messages you sent.")).firstMatch
         XCTAssertTrue(reason.waitFor(timeout: 5), "the rule and what it was for, in one line")
         let review = app.buttons["notice.appeal"]
         XCTAssertTrue(review.waitFor(timeout: 5), "Ask for a Review opens the appeal")

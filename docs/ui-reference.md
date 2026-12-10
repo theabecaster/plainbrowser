@@ -659,13 +659,13 @@ Design: `docs/research/mod-notices-design.md` §3, §4 (on `mod-notices`); contr
 | Passport row, screen title | Notices |
 | Entry titles | Comment Removed · Comment Hidden · Account Closed · Decision Reversed · Report Reviewed · Notice (a kind this build doesn't know) |
 | Who decided | A person at Plain decided this. · Hidden after reports. A person will decide. (automatic hold) · A person at Plain will decide. (a hold by hand) |
-| A ban | You can't use Messages or post comments. Your comments are hidden. · For messages you sent. · For comments you posted. · For how the account was used. (in the list, under the rule it qualifies) |
+| A ban | You can't use Messages or post comments. Your comments are hidden. · Harassment in messages you sent · Rules (the rule line says where it was broken: "…in comments you posted", "…on this account") |
 | The rule | <Rule> · Rules (Rules opens the terms; rules 10 and 11 now named: Others' work, Explicit content in public) |
 | Standing | Appeal · Appeal by Mar 9 · Appeal sent Dec 9 · Plain kept its decision. · This broke the rule named above. · Plain looked at the comments around it. · “<note>” · Your comment is back. · Your account is open again. · You deleted this comment. · Questions: plainbrowser.com/support |
 | A report's outcome | Plain acted on it. · No rule was broken. |
 | The field | What did Plain get wrong? (prompt) · Cancel · Send Appeal / Sending (VoiceOver) · <n> characters left (VoiceOver) |
 | A failed send | Couldn't send. Try again. · You're offline. · You can appeal again at 4:30 PM. (another day: "…again Dec 10, 4:30 PM.") |
 | The screen | Couldn't load. · You're offline. · Try Again |
-| Banned Passport | Reason: Harassment, for messages you sent. (the rule and what was acted on, one line; "…for comments you posted.", "…for how the account was used.", or "Reason: Harassment." without Notices) · Think it's a mistake? Ask for a Review (opens the field; the support page when Notices can't) · Notices |
+| Banned Passport | Reason: Harassment in messages you sent. (the rule and where it was broken, one line; "…in comments you posted.", "…on this account.", or "Reason: Harassment." without Notices) · Think it's a mistake? Ask for a Review (opens the field; the support page when Notices can't) · Notices |
 | Toasts (Show) | Plain closed your account · Plain removed your comment on example.com · Plain restored your comment on example.com · Plain reversed its decision on your comment · Your account is open again · Plain answered your appeal |
 | Push (server's, shown as is) | An update about your account |

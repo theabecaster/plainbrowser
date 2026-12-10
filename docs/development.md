@@ -175,8 +175,10 @@ never use a larger runner label (`-large`, `-xlarge`), which is billed. Why and 
   finished that work long ago, and their pools are wider.
 - The app and package builds use Xcode's compilation cache (`PLAIN_BUILD_SETTINGS`, folder
   `PLAIN_CAS`), kept between runs with `actions/cache`: one entry per job kind and commit, saved
-  by `dev`'s pushes and the nightly run (on `main`, whose caches every branch can read). A lane's
-  `ci/**` runs read them and never save their own.
+  by `dev`'s pushes, the nightly run (on `main`, whose caches every branch can read) and a lane's
+  `--tier2` run. A `ci/<lane>` branch reads only its own and `main`'s, so a lane's tier-2 run saves
+  for its next one, and `scripts/ci.sh` deletes all but the lane's newest entry of each kind, so
+  lanes never fill the repository's cache space.
 - Logs and artifacts are public while the run exists. Print and upload only what the repository
   already shows. Failure results are kept 3 days at most.
 - What stays on the test Macs and this Mac: anything that needs Device Hub (the Duo's real inner

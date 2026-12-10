@@ -168,10 +168,11 @@ jobs:
           {
             echo "ref=$ref"
             echo "skip=$skip"
-            # The compilation caches are saved by dev's pushes and the nightly only; a lane's ci/**
-            # runs (--tier2 too) only read them: a ci/** branch's own caches serve no other branch
-            # and would push useful ones out of the repository's cache space.
-            if [[ $REF == refs/heads/dev ]] || [[ $EVENT != push ]]; then echo "save_cache=true"; else echo "save_cache=false"; fi
+            # The compilation caches are saved by dev's runs, a tier-2 run and the nightly (on main,
+            # whose caches every branch can read); a lane's other ci/** runs only read them. A
+            # ci/** branch reads its own and main's, never dev's, so a lane's tier-2 run saves for
+            # the lane's next one; scripts/ci.sh keeps only the lane's newest of each kind.
+            if (( tier == 2 )) || [[ $EVENT != push ]]; then echo "save_cache=true"; else echo "save_cache=false"; fi
             echo "slow=$slow"
             echo "package_ios=$package_ios"
             echo "unit=$(jq -r 'if .unit == false then "false" else "true" end' "$req")"
@@ -196,6 +197,8 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.plan.outputs.ref }}
       - name: swift test (PlainKit)
+        # Ends before the job (30): the failure upload after it gets its time.
+        timeout-minutes: 24
         shell: zsh {0}
         env:
           SLOW: ${{ needs.plan.outputs.slow }}
@@ -264,6 +267,8 @@ jobs:
           key: cas-package-ios-${{ needs.plan.outputs.ref }}
           restore-keys: cas-package-ios-
       - name: PlainKit tests on an iOS simulator
+        # Ends before the job (90): the failure upload after it gets its time.
+        timeout-minutes: 80
         shell: zsh {0}
         env:
           SLOW: ${{ needs.plan.outputs.slow }}
@@ -368,6 +373,7 @@ jobs:
           key: cas-app-${{ needs.plan.outputs.ref }}
           restore-keys: cas-app-
       - name: Build for testing
+        timeout-minutes: 25
         run: |
           export PLAIN_BUILD_SETTINGS="COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH=$PLAIN_CAS"
           scripts/build.sh || { tail -60 build/build.log; exit 1; }
@@ -380,6 +386,8 @@ jobs:
           path: ${{ env.PLAIN_CAS }}
           key: cas-app-${{ needs.plan.outputs.ref }}
       - name: Smoke
+        # With the build (25) ends before the job (120): the failure upload gets its time.
+        timeout-minutes: 85
         shell: zsh {0}
         run: |
           set -euo pipefail
@@ -515,6 +523,8 @@ jobs:
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
       - name: Matrix row
+        # Ends before the job (90): the failure upload after it gets its time.
+        timeout-minutes: 80
         shell: zsh {0}
         # No Device Hub on a hosted runner: the Duo's inner rows use the resizable window, and
         # summary.txt says so. The sheets are made where the rows are brought together (scripts/ci.sh).

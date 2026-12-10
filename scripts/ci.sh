@@ -132,6 +132,19 @@ save_run() {
   for name in ${(f)names}; do
     gh run download $run -R $repo -n $name -D $part/artifacts/$name >/dev/null 2>&1 || return 1
   done
+  # A test job that failed uploads its results (Keep the failure's results): one missing (the job
+  # ran out of time or lost its runner first) keeps the run, whose page may still say why.
+  local job want missing=()
+  for job in ${(f)"$(awk -F'\t' '$1 == "failure" || $1 == "timed_out" { print $2 }' $part/jobs.txt)"}; do
+    case $job in
+      unit|package-ios) want=$job ;;
+      smoke\ *) want=${${(s: :)job}[4]}-${${(s: :)job}[2]}-${${${(s: :)job}[3]}%%/*} ;;
+      matrix\ *) want=matrix-${job#matrix } ;;
+      *) continue ;;
+    esac
+    (( ${${(f)names}[(Ie)$want]} )) || missing+=$want
+  done
+  (( ! $#missing )) || { print -u2 "ci: run $run has no results for: $missing"; return 1; }
   rm -rf $dir && mv $part $dir || return 1
   print -u2 "ci: saved run $run's logs and artifacts to $dir (failures.txt first)"
 }
@@ -175,8 +188,24 @@ record_tier2() {
   print -r -- "$(date +%Y-%m-%dT%H:%M) $lane(ci) 2 $source_tree $source_sha $result" >> ${file:A} || return 1
   print -u2 "ci: tier 2 $result recorded for ${source_sha:0:10} (scripts/check.sh --status)"
 }
+# The lane's compilation caches (a --tier2 run saves them on ci/<lane>): all but the newest of
+# each kind are deleted, so lanes never fill the repository's cache space. A failure only warns.
+prune_caches() {
+  local listed id key seen=()
+  listed=$(gh cache list -R $repo --ref refs/heads/$branch --sort created_at --order desc --limit 100 \
+    --json id,key -q '.[] | "\(.id) \(.key)"' 2>/dev/null) || { print -u2 "ci: could not list $branch's caches"; return 0; }
+  for id key in ${=listed}; do
+    if (( ${seen[(Ie)${key%-*}]} )); then
+      gh cache delete $id -R $repo >/dev/null 2>&1 || print -u2 "ci: could not delete cache $key"
+    else
+      seen+=${key%-*}
+    fi
+  done
+}
+
 cleanup_remote() {
   (( pushed )) || return 0
+  prune_caches
   # --keep keeps the branch and the run; its flaky tests and verdict are still recorded.
   if (( keep )); then
     if [[ -n ${run:-} ]]; then

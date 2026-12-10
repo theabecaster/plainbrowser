@@ -175,8 +175,10 @@ as `<lane>(ci)`), so `scripts/check.sh --status` sees it; with these limits:
   `scripts/ci.sh` writes its failed steps' logs (`failed.log`) and the whole log (`run.log`),
   the failing and flaky tests and their lines (`failures.txt`), the job table and every
   artifact the run lists (the result bundles, build and warm-up logs) to
-  `build/ci-runs/<lane>-<run>/` and prints the path. If any of them can't be saved, the run is
-  kept and its link printed. Flaky tests also go into `build/flaky.log`, as `check.sh`'s do. A
+  `build/ci-runs/<lane>-<run>/` and prints the path. If any of them can't be saved, or a test
+  job that failed left no results (it ran out of time or lost its runner first), the run is
+  kept and its link printed. Each test step ends before its job's time limit, so a failure's
+  upload still runs. Flaky tests also go into `build/flaky.log`, as `check.sh`'s do. A
   run whose log has a `ci-save:` line (the simulator warm-up needed another try, or failed) is
   saved the same way. A clean pass is deleted unsaved; `--keep` keeps any run.
 - **The account runs at most 5 macOS jobs at once**, shared by every lane and `dev`'s own runs (a

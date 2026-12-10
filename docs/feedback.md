@@ -26,6 +26,19 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   - Design: docs/research/team-assistant-next.md. The privacy text, the consent card's device sentence, the device ask lines and the button words await his approval; production variables stay off until then.
 - **Embeddings retrieval, on dev first (owner, 2026-12-10):** approved "Yes, on dev first", behind PLAIN_TEAM_RETRIEVAL=bm25|embed. Dev uses embed; production stays bm25 until he sees the fresh-set number. The cost counts inside the existing dev limit. A fresh, unseen set of at least 300 questions, locked by hash, is measured once at the end. docs/decisions.md, "Plain Team's retrieval".
 - **The assistant knows the whole app (owner, 2026-12-10):** "the assistant must know details about the UI and functionality of the app and answer users questions properly on how to use the app etc plus all the other features i asked you for the assistant". This means: the help covers every user-facing feature and screen of the current app (where each thing is, the exact control names, the steps), mapped from the code; retrieval is measured (the needed article is among the 3 sent) and gated; and every feature gets "how do I" and "where is" eval cases in English and Spanish. Being built on branch `team-friend-design`.
+- **The bottom bar stutters while scrolling, on a regular iPhone (owner, 2026-12-09, a TestFlight
+  tester's video beside Basement Browser):** "it is sort of the handling of the conversion of the
+  bar as we scroll." Fixed on branch `bar-scroll-stutter`, for the next TestFlight once merged.
+  The video showed it: once the bar reached the small pill, a short spring of its own widened the
+  pill to the row and held the pill's place on screen while it ran, so the pill froze for about
+  ten frames and then jumped (down and away as it hid, or up to full size as the bar came back,
+  after the buttons were already out). Now the pill follows the scroll on every frame, in one
+  motion: it keeps its place while the buttons drop away (by a third of the collapse), then widens
+  to the row with the finger, and back the same way; nothing runs after the finger, and the host
+  ends whole in the small pill. A spring for the widening was built and recorded beside it and
+  rejected (it moved the pill on its own, up to 54 pt a frame). docs/decisions.md, "The bar's
+  collapse follows the finger".
+
 - **Archive after a day by default (owner, 2026-12-09):** "change the default clean up for tabs to one day, I like it better." Built on branch `tab-cleanup-day`, not merged: `FixedChoices.defaultArchiveAfter` is One Day. Owner, asked about testers with One Week saved: "everyone gets one day": a one-time change at first launch turns a saved One Week into One Day and touches no other value. The first pass archives every tab idle for a day at once (up to the archive room of 1,000 tabs, longest idle first; the switcher says "N tabs archived · Show"); they stay in Archived Tabs for 30 days. Decision: "Archive after a day by default, again".
 - **A thread's order differs between the two phones after a request (tester, 2026-12-09):**
   someone wrote first while their request waited; the other side accepted and replied; the

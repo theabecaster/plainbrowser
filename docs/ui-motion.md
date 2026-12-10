@@ -231,6 +231,11 @@ For a thing that becomes its full view: a photo bubble into the viewer, a post c
   `.opacity`; only opacity rides `Motion.crossfadeAnimation`. Read
   `@Environment(\.accessibilityReduceMotion)` to choose.
 - A zoom becomes a 0.2 s crossfade between source and destination; nothing scales.
+- What the finger moves still moves with it: the bar's collapse as the page scrolls (the pill's
+  place, width and the host's crossover) tracks the finger frame by frame, as the page under it
+  does; motion the user drives is not motion shown to them. What runs after the finger lifts (the
+  snap, the hide, the reveal) crossfades. docs/decisions.md, "The bar's collapse follows the
+  finger".
 - Symbol effects off. Loops stop and show their resting state.
 - Haptics that report something stay, timed with the crossfade: `success`, `failed`, `close`,
   `nothingThere`, `threshold`, a celebration's outcome. They carry the meaning the motion no

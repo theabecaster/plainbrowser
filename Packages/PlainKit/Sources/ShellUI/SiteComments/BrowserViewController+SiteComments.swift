@@ -236,6 +236,8 @@ extension BrowserViewController {
 
         let model = makeSiteCommentsModel(host: host, openAt: openAt)
         siteCommentsUI.model = model
+        // Comment mentions: Messages' friends, counts and pending Deletes, and this tab's page.
+        let wiring = wireCommentMentions(model)
         weak var sheet: UISheetPresentationController?
         let hosting = UIHostingController(rootView: SiteCommentsView(model: model) {
             // Writing wants the room: the field's focus moves a phone's sheet to large.
@@ -260,6 +262,7 @@ extension BrowserViewController {
             if let registration { self.unregisterForTraitChanges(registration) }
             // The draft stays for this host while the app runs; never on disk.
             if let model { self.siteCommentsUI.drafts[host] = model.draft.isEmpty ? nil : model.draft }
+            wiring?.stop()
             self.endSiteCommentsOpen("closed")
             mentionOpen?.end("cancelled")
         }
@@ -392,9 +395,26 @@ extension BrowserViewController {
                 )
             }
         }
-        let client = LiveSiteCommentsClient(feed: feed)
+        let client = LiveSiteCommentsClient(feed: feed, mentions: messages)
         siteCommentsUI.client = client
         return client
+    }
+
+    /// Ties a live sheet to Messages and to the tab it opened over (comment mentions,
+    /// `SiteCommentsMentionWiring`). The page is the tab's committed address (`savedURL`: a
+    /// navigation that has not committed leaves it), the article's with Reader open; a private
+    /// tab gives none. Nil for a scripted sheet (UI tests), which sets its own.
+    private func wireCommentMentions(_ model: SiteCommentsModel) -> SiteCommentsMentionWiring? {
+        #if DEBUG
+        if SiteCommentsFixtures.requested != nil { return nil }
+        #endif
+        guard let messages = siteCommentsUI.hooks.messages else { return nil }
+        let tab = currentTab
+        return SiteCommentsMentionWiring(model: model, messages: messages) { [weak self, weak tab] in
+            guard let tab else { return (nil, false) }
+            let reading = self.flatMap { $0.currentTab === tab && $0.isShowingReader ? $0.engineUI.reader.articleURL : nil }
+            return (reading ?? tab.savedURL, tab.isPrivate)
+        }
     }
 
     /// Who is looking, from Messages' account: a Passport with a handle writes; a banned account

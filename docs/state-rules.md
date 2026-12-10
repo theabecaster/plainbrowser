@@ -773,7 +773,7 @@ Code: `MentionFieldController` (shared with chats), `SiteCommentsField`, `SiteCo
 
 Signposts: `comments.mention.suggest` (interval), `comments.mention.pick`, `comments.mention.send`,
 `comments.mention.open`, `comments.mention.remove`, `comments.mention.unsend` (intervals unless
-marked).
+marked), `comments.mention.leaveOutPage` (event: the page capsule's `xmark`).
 
 ### Messages: mentions (2026-12-09, group-mentions lane)
 

@@ -319,7 +319,7 @@ extension BrowserViewController {
             }
             tabsUI.toast.hide(animated: true)
             endAddressEditing()
-            show(tab)
+            showPicked(tab)
         }
     }
 }

@@ -169,7 +169,7 @@ extension BrowserViewController {
             guard !ids.isEmpty, let tab = session.tabs.selected else { return Haptic.nothingThere.play() }
             Haptic.tap.play(in: view)
             endAddressEditing()
-            show(tab)
+            showPicked(tab)
         }
     }
 
@@ -190,6 +190,7 @@ extension BrowserViewController {
             guard let fallback else { return }
             session.tabs.store.endFallback(fallback.id)
             updateButtons()
+            givePageItsRoom(for: .outside)
             beginAddressEditing()
         case .addTab(let dropsFallback):
             // The new tab stays whatever its field does next: closing the field untouched leaves it
@@ -202,7 +203,7 @@ extension BrowserViewController {
             } else {
                 tab = session.tabs.newTab(isPrivate: isPrivate)
             }
-            show(tab)
+            showPicked(tab)
             beginAddressEditing()
             if dropsFallback, let fallback { dropEmptyTab(fallback) }
         }
@@ -257,7 +258,7 @@ extension BrowserViewController {
     /// A bar swipe landed on `tab`: it takes the page. `cover`, the picture that stood in for a tab
     /// without a web view, stays over the page until the restored page has loaded.
     func completeTabSwipe(to tab: Tab, cover: UIView?) {
-        show(tab)
+        showPicked(tab)
         guard let cover else { return }
         holdCover(cover, over: tab)
     }
@@ -409,7 +410,7 @@ extension BrowserViewController {
                         tabsUI.gallery?.reloadTabs(animated: false)
                         galleryOpenTab(tab.id)
                     } else {
-                        show(tab)
+                        showPicked(tab)
                     }
                 }
             },
@@ -448,7 +449,7 @@ extension BrowserViewController {
                 // The toast's button has no other answer than the page coming back (haptics plan, §4.7).
                 Haptic.tap.play(in: view)
                 endAddressEditing()
-                show(tab)
+                showPicked(tab)
             }
         }
     }

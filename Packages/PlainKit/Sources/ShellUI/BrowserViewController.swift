@@ -1349,6 +1349,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// address: if its site can't be found, Plain corrects it, offers sites or searches
     /// (`+DidYouMean`).
     func load(_ url: URL, kind: VisitKind = .link, typed: String? = nil) {
+        // A page asked for: what covers the page gives way (a post beside the chat, Full Width).
+        givePageItsRoom(for: .outside)
         // A new address replaces the page the launch picture shows.
         dropLaunchCover(animated: true)
         let tab = tabForSubmittedAddress()

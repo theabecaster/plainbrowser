@@ -14543,6 +14543,13 @@ stays on the Messages sheet; it should dismiss then and just show me the link I 
   post also steps the pane to Narrow and the page comes out from under it; a page for a split's
   other pane closes the side pane. Rejected: another patch per door (the class kept coming
   back one door at a time).
+  - The doors are two funnels plus the outside ones: `load` (an address, a suggestion, the
+    start screen's sites) and `showPicked` (a tab picked in the sidebar or the strip, the
+    switcher, a key, a bar swipe, Switch to Window, Reopen Closed Tab, New Tab). A tab that
+    changes by itself (one closed, a sync, a launch) uses `show` alone and moves nothing.
+  - A page picked in a split's covered second pane closes the side pane, as Open in Other Pane
+    does. Full Width no longer outlives a page the user asks to see: before, typing an address
+    or picking a tab under it loaded the page out of sight (Codex round 38, second round 9).
 - **Coming back.** Messages keeps its place: the surface's controller stays, so opening Messages
   again is the same chat where it was.
 - **Tests.** `MessagesButtonTapsTests/testALinkFromAChatGivesThePageBack` (at rest, while

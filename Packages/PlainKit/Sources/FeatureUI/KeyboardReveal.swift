@@ -177,18 +177,23 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
     /// sheet rises over the keyboard on a wide screen); then the focused field into view.
     @objc private func keyboardDidMove(_ note: Notification) {
         keyboard = Self.keyboardFrame(note)
+        // Gone below the screen: no keyboard, so a window that moves later has nothing to refit.
+        if let keyboard, let screen = view.window?.screen, keyboard.minY >= screen.bounds.maxY - 1 {
+            self.keyboard = nil
+        }
         refit()
     }
 
     /// The room for the keyboard where the sheet stands now, laid out at once, then the focused
-    /// field into view against that layout (not the one before it). Only at rest: when the
-    /// keyboard settles, after a turn or fold, when the window moves; never per frame.
+    /// field into view against that layout (not the one before it, even when the room was set
+    /// already and its layout is still to come). Only at rest: when the keyboard settles, after a
+    /// turn or fold, when a window moves or resizes over the keyboard; never for a sheet's drag.
     private func refit() {
         let room = keyboardRoom()
         if let foot, abs(foot.constant + room) > 0.5 {
             foot.constant = -room
-            view.layoutIfNeeded()
         }
+        view.layoutIfNeeded()
         revealFocusedField()
     }
 

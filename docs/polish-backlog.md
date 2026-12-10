@@ -21,6 +21,19 @@ New items go under "Open" or "New".
 
 ## New
 
+### Keyboard sheets (2026-12-10, signin-sheet-stutter)
+
+- **Edit Profile's sheet does not move when dragged** from its header with the keyboard up (iPhone
+  17 simulator, 220 pt and 160 pt drags): neither the sheet nor its page moves, on origin/dev
+  (01ae568d) as on the branch, so `SheetDragTests` leaves the profile scene out. Not SwipeBack's
+  full-width pop: with a direction check added in a probe its delegate was never asked during
+  the drag. Cause not found yet; the other Passport screens drag.
+- **Site Comments' sheet** (`SiteCommentsView.swift`, `sheetHeight` from geometry under SwiftUI's
+  keyboard room) is the same per-frame loop the sign-in had while dragged with the keyboard up.
+  Not measured; trace it with `-PlainSheetTrace` and fit it like `KeyboardFittingSheet`.
+- **A dragged keyboard sheet that springs back ends editing** (the keyboard goes), on origin/dev
+  as on the branch. Check whether UIKit's sheet does this for every sheet before keeping it.
+
 ### Open Copied Link (2026-12-09, copied-link-row design round)
 
 - At the accessibility text sizes the title truncates beside Paste ("Open Copie…" at AX3, even

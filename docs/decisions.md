@@ -15148,7 +15148,10 @@ the keyboard out; this seems like a huge bug". Two per-frame loops, both in
   where the sheet stands then; a form sheet that rose over the keyboard (iPad, the Duo's inner
   screen) gets it again once the keyboard is at rest, and a turn or fold once the transition ends.
   Rejected: freezing the guide only while a drag runs (UIKit says nothing about a sheet's drag;
-  guessing it from frames is the per-frame work this removes).
+  guessing it from frames is the per-frame work this removes). A window moved over a still
+  keyboard (Stage Manager) refits from the scene's geometry, and only the keyboard of the
+  sheet's own screen counts (a keyboard notification names its screen; a second display has its
+  own).
 - **No keyboard room of SwiftUI's own in the sheet.** Its root ignores the keyboard region
   (`KeyboardFree`), and so does each screen of a navigation stack in it (`keyboardFittedPage()`,
   a no-op outside the sheet, keyed on an environment value the sheet sets). Dragged, the content
@@ -15161,11 +15164,16 @@ the keyboard out; this seems like a huge bug". Two per-frame loops, both in
   comes back with a tap on the field. Not changed here.
 - **Proof:** `SheetDragTests` drags the sheet with the keyboard up (220 pt slow, 160 pt quick) on
   the sign-in's email, code and username and Add Friends' search, and fails when the content's
-  height changes or the page's bodies run while it moves (`-PlainSheetTrace`, Debug builds:
+  height changes or the page's bodies run while it moves or just after. Where the page stands
+  scrolled to keep the field above the keyboard (the Duo's outer screen, the code), the first
+  drag takes the page to its top and the sheet stays, as UIKit's sheets do; the trace records
+  the page's scroll too, so that drag is checked as well, and the same drag again moves the
+  sheet (`-PlainSheetTrace`, Debug builds:
   counts, not times, so it holds on a loaded Mac). iPhone 17 simulator, the email's slow drag:
   before, 9 height changes, 304 bodies and 9 late frames in 34, the main thread busy up to
   333 ms in a frame; after the first fix alone, 0 height changes but 428 bodies, up to 250 ms;
   after both, 0, 0 and 0 late in 69, busy at most 6 ms. Strips and numbers:
   `build/signin-sheet-stutter-proof/` (gitignored).
 - **Edit Profile's pushed screen** holds the sheet still under the same drag (before and after),
-  so it has no drag to trace; it gets the same keyboard rule.
+  so it has no drag to trace; it gets the same keyboard rule. The cause is open
+  (docs/polish-backlog.md, "Keyboard sheets").

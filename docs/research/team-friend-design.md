@@ -1397,6 +1397,19 @@ records the hashes in `tools/plain-friends/eval/last-smoke.json`. `scripts/testf
 a build until `plain-team-eval hashes` matches that file. The offline gates (retrieval, help-eval)
 run on every check.
 
+**Retrieval gates (2026-12-10, proposal built on tfd-embed; the lead decides).** Retrieval is
+`PLAIN_TEAM_RETRIEVAL`: `bm25` (production, the default), `embed` or `hybrid` (RRF, k = 60,
+top 20 of each list) on dev (`docs/decisions.md`, "Plain Team's retrieval").
+- The offline gate stays BM25. It fails only when BM25 on the tuning cases falls below
+  `eval/retrieval-baseline.json` (written with `-record-baseline`).
+- The 98 % bar moves to the deployed retrieval. `plain-team-eval -retrieval -record` on dev
+  writes the mode's rate and help hash to `eval/last-retrieval.json`. The bot traces the
+  articles it would send and makes no model call.
+- `testflight.sh` (`plain-team-eval retrieval-gate`) refuses a build when production's mode
+  (`production_retrieval` in `gates.json`) has no record, a stale help hash, or a rate under 98 %.
+  While production is `bm25`, TestFlight is blocked until the bar is met.
+- A set kept outside the repository is measured once: `-cases PATH -lock SHA256 -once MARKER`.
+
 ## 13. Build plan
 
 ### 13.1 Steps (each shippable; S under a day, M one to two days, L three to five)

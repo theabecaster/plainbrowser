@@ -2,6 +2,8 @@
 title: Plain went somewhere else, or searched instead
 title_es: Plain fue a otro sitio o buscó en su lugar
 keys: { en: [did you mean, went to instead, searched instead, typo, misspelled address, wrong site, corrected address, can't find site, why did it search, why did it go to a different site, mistyped, mistyped address, typed wrong, suggested sites], es: [quisiste decir, fue a otro sitio, buscó en su lugar, error al escribir, dirección mal escrita, por qué buscó, escribí mal, me equivoqué al escribir, sitios sugeridos, página con opciones] }
+context: { en: "After a mistyped address: why Plain picked a site or searched for you.", es: "Tras una dirección mal escrita: por qué Plain eligió un sitio o buscó." }
+asks: { en: ["i typed a site and it searched instead", "plain took me to the wrong site", "my typo went somewhere else", "why did it search google", "it opened a different website", "how do i go to the exact address", "page asks me did you mean", "autocorrect for web addresses"], es: ["escribi un sitio y busco en vez de abrirlo", "plain me llevo al sitio equivocado", "mi error fue a otro sitio", "por que busco en google", "abrio un sitio distinto", "como voy a la direccion exacta"] }
 place: none
 kind: problem
 since: 2612091530

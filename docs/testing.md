@@ -188,3 +188,24 @@ The dev bot serves only what is deployed on dev, so the live eval runs after the
 - Once dev is deployed, run the smoke eval with `-record-smoke` and commit `last-smoke.json`.
 - `scripts/testflight.sh` refuses a build until the hashes (`plain-team-eval hashes`) match
   `last-smoke.json`: "Plain Team's prompt, model or help changed since the last passing smoke eval".
+
+**Retrieval** (`PLAIN_TEAM_RETRIEVAL`: `bm25` in production, `hybrid` or `embed` on dev):
+- **Offline gate** (`check.sh --lint`, `go test ./eval/`): the bot's BM25 over the tuning cases
+  (`eval/cases`) must not fall below `eval/retrieval-baseline.json`. After a deliberate change to
+  the cases or the help, re-record it: `go test ./eval/ -run TestRetrievalGate -args -record-baseline`.
+  `go test -v ./eval/` also prints the rate per language at 3, 4 and 5 articles, for the bot's
+  BM25 and for BM25 with each article's context and asks.
+- **Deployed rate** (`-retrieval`): the dev bot retrieves through its production code and traces
+  the article ids; no model call, the cost is embeddings only (eval ledger). It prints the rate per
+  language and the misses. `-mode bm25|embed|hybrid` and `-k 3|4|5` override the bot's mode and
+  article count for the eval account only. `-cases PATH` takes a file or a folder outside the
+  repository. `-lock SHA256` refuses a set whose hash differs. `-once MARKER` refuses a set the
+  marker names already (unless `-force`), and names it before the first question, so a locked set
+  is measured once. `-dry` runs it in process.
+- **The 98 % bar** is on the deployed retrieval. `-retrieval -mode bm25 -record` on dev (the
+  repository's whole set, 3 articles, no question falling back) writes that mode's rate and help
+  hash to `eval/last-retrieval.json`. `scripts/testflight.sh` runs `plain-team-eval
+  retrieval-gate`. It refuses a build when production's mode (`production_retrieval` in
+  `eval/gates.json`, `bm25`) has no record, its record's help hash is stale, or its rate is under
+  98 %. While production is `bm25` and `bm25` is under 98 %, TestFlight is blocked until the bar
+  is met. The message says exactly that.

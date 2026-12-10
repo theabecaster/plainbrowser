@@ -2,6 +2,8 @@
 title: Browse for Me: an answer from several sites
 title_es: Browse for Me: una respuesta de varios sitios
 keys: { en: [browse for me, ask a question, answer from the web, research, binoculars, ai search, summarize search], es: [buscar por mí, pregunta, respuesta de varios sitios] }
+context: { en: "Address bar: ask a question and get one answer written from several sites.", es: "Barra de direcciones: haz una pregunta y recibe una respuesta de varios sitios." }
+asks: { en: ["answer my question from several websites", "research something for me", "get an answer with sources", "don't make me open ten links", "ask the browser a question", "where is the binoculars button", "why can't i find the ai search", "find out something without searching myself"], es: ["respondeme con varios sitios", "investiga algo por mi", "una respuesta con fuentes", "no quiero abrir diez enlaces", "hacerle una pregunta al navegador", "donde esta el boton de los binoculares"] }
 place: none
 kind: howto
 since: 2612091530

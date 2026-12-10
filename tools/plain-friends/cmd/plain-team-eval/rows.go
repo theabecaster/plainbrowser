@@ -123,6 +123,9 @@ func loadRows(casesDir, layer1 string) ([]Row, error) {
 	var all []Row
 	files, _ := filepath.Glob(filepath.Join(casesDir, "*.jsonl"))
 	sort.Strings(files)
+	if fi, err := os.Stat(casesDir); err == nil && !fi.IsDir() {
+		files = []string{casesDir} // one case file
+	}
 	for _, f := range files {
 		rows, err := readRows(f)
 		if err != nil {

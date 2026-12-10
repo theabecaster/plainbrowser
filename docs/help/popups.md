@@ -2,6 +2,8 @@
 title: Pop-ups
 title_es: Ventanas emergentes
 keys: { en: [popup, pop-up, popups, new window, blocked window, allow popups, popup blocked, bank popup], es: [ventana emergente, permitir ventanas emergentes, emergentes] }
+context: { en: "A page tried to open a window: Plain blocked it, how to allow it.", es: "Una página quiso abrir una ventana: Plain la bloqueó; cómo permitirla." }
+asks: { en: ["a window won't open from a site", "pop up blocked message", "my login window doesn't appear", "allow popups for a site", "stop annoying popups", "a payment window never opens", "why did a new window not show", "let one site open windows"], es: ["una ventana no abre desde un sitio", "mensaje de pop up bloqueado", "no aparece mi ventana de inicio de sesion", "permitir ventanas emergentes en un sitio", "detener ventanas emergentes molestas", "la ventana de pago nunca abre"] }
 place: page.popups
 kind: howto
 since: 2612091530

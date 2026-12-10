@@ -2,6 +2,8 @@
 title: Who can read my messages
 title_es: Quién puede leer mis mensajes
 keys: { en: [encrypted, end-to-end, who can read, can plain read, message privacy, secure messages, server], es: [cifrado, quién puede leer, plain lee mis mensajes, seguridad] }
+context: { en: "Messages: who can read your chats and what the server sees.", es: "Messages: quién puede leer tus chats y qué ve el servidor de Plain." }
+asks: { en: ["can anyone read my chats", "is it encrypted", "does plain see my messages", "who has access to what i write", "what does the server know about me", "is my chat safe", "does abe read my messages", "are photos private too"], es: ["alguien puede leer mis chats", "esta cifrado", "plain ve mis mensajes", "quien tiene acceso a lo que escribo", "que sabe el servidor de mi", "es seguro mi chat"] }
 place: none
 kind: privacy
 since: 2612091530

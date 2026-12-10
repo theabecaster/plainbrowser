@@ -15481,3 +15481,7 @@ the screen.
 - More keys: they overfit.
 - More articles per answer (k=5 reached 95.7 %): still short, and more for the model to sort through.
 - A local embedding model: a second runtime in the bot.
+
+**As built (tfd-embed, 2026-12-10).**
+- `dimensions` 512 of the model's 1,536. That makes the cache and each question's scoring a third of the size; the eval measures the effect. Changing it re-keys the cache.
+- Article vectors are cached on the bot's data volume, beside the database (`/data`). `PLAIN_TEAM_EMBED_DIR` moves the cache. Each file is `plain-team-embed-<key>.json`, where key = sha256(the help file's sha256, the model, the dimensions, the text version).

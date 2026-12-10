@@ -2,6 +2,8 @@
 title: Keyboard shortcuts
 title_es: Atajos de teclado
 keys: { en: [keyboard shortcuts, shortcuts, hardware keyboard, keys, command key, hotkeys, cmd, ipad keyboard, magic keyboard], es: [atajos de teclado, atajos, teclado, tecla command, teclas rápidas] }
+context: { en: "A connected keyboard: key combinations for tabs, find and more.", es: "Con teclado conectado: combinaciones de teclas para pestañas y más." }
+asks: { en: ["new tab with the keyboard", "close a tab without touching the screen", "use plain with a bluetooth keyboard", "reopen a closed tab from the keyboard", "what does command l do", "jump to tab number three", "zoom with keys", "list of keys for plain"], es: ["pestaña nueva con el teclado", "cerrar una pestaña sin tocar la pantalla", "usar plain con teclado bluetooth", "reabrir una pestaña con el teclado", "que hace command l", "saltar a la pestaña tres"] }
 place: none
 kind: howto
 since: 2612091530

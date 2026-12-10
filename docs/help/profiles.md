@@ -2,6 +2,8 @@
 title: Profiles: work and personal
 title_es: Perfiles: trabajo y personal
 keys: { en: [profile, profiles, work tabs, personal, separate tabs, separate accounts, two accounts], es: [perfiles, perfil, trabajo, pestañas separadas] }
+context: { en: "Tabs: keep work and personal browsing apart with separate profiles.", es: "Pestañas: separa el trabajo y lo personal con perfiles distintos." }
+asks: { en: ["separate work and personal browsing", "sign into two accounts on one site", "different logins for work", "keep family tabs apart", "multiple users in one browser", "make a second set of bookmarks", "how do i switch between work and home", "delete a profile"], es: ["separar el trabajo y lo personal al navegar", "entrar con dos cuentas en un sitio", "sesiones distintas para el trabajo", "separar las pestañas de la familia", "varios usuarios en un navegador", "tener otra lista de marcadores"] }
 place: tabs.switcher
 kind: howto
 since: 2612091530

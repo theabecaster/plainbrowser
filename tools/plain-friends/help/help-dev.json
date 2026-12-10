@@ -41,6 +41,30 @@
      "política de privacidad"
     ]
    },
+   "context": {
+    "en": "Settings, About: your version, support, source code and legal pages.",
+    "es": "Settings, About: tu versión, soporte, código fuente y textos legales."
+   },
+   "asks": {
+    "en": [
+     "what version of plain do i have",
+     "where do i find the privacy policy",
+     "is plain open source",
+     "where is the support link",
+     "where are the terms of use",
+     "can i see the source code",
+     "who made the music at the start",
+     "how do i tell a friend about plain"
+    ],
+    "es": [
+     "que version de plain tengo",
+     "donde esta la politica de privacidad",
+     "plain es de codigo abierto",
+     "donde esta el enlace de soporte",
+     "donde estan los terminos de uso",
+     "como le recomiendo plain a un amigo"
+    ]
+   },
    "place": "settings.about",
    "kind": "about",
    "since": 2612091530,
@@ -80,6 +104,30 @@
      "marcador",
      "marcar página",
      "añadir a marcadores"
+    ]
+   },
+   "context": {
+    "en": "Any page: save it as a favorite so it is one tap away later.",
+    "es": "Cualquier página: guárdala como favorito para abrirla rápido después."
+   },
+   "asks": {
+    "en": [
+     "how do i save a page so it's one tap away",
+     "how do i bookmark this site",
+     "add a site to favorites from another app",
+     "unfavorite the page i'm on",
+     "add this site to my favorites",
+     "how do i keep my favorite sites handy",
+     "star this page",
+     "a site i visit every day, one tap away"
+    ],
+    "es": [
+     "como guardo una pagina para abrirla rapido",
+     "como pongo un sitio en favoritos",
+     "guardar una pagina desde otra app",
+     "quitar de favoritos esta pagina",
+     "tener a la mano mis sitios favoritos",
+     "como marco este sitio"
     ]
    },
    "place": "page.favorite",
@@ -131,6 +179,30 @@
      "amigos cerca"
     ]
    },
+   "context": {
+    "en": "Messages: find people and become friends before you chat.",
+    "es": "Messages: encuentra gente y hazte su amigo antes de chatear."
+   },
+   "asks": {
+    "en": [
+     "how do i add someone to chat with",
+     "how do i find my friend on plain",
+     "add a friend who is next to me",
+     "share my code so friends can add me",
+     "someone sent me a request",
+     "why does my friend say requested",
+     "nearby says local network is off",
+     "how do i accept a friend request"
+    ],
+    "es": [
+     "como agrego a un amigo",
+     "como me encuentra mi amigo en plain",
+     "agregar a alguien que esta a mi lado",
+     "como comparto mi codigo",
+     "alguien me mando una solicitud",
+     "como acepto una solicitud de amistad"
+    ]
+   },
    "place": "messages.addFriends",
    "kind": "howto",
    "since": 2612091530,
@@ -171,6 +243,30 @@
      "desactivar ia"
     ]
    },
+   "context": {
+    "en": "Chat with Plain Team: stop questions going to an AI, or let them.",
+    "es": "Chat con Plain Team: evita que tus preguntas vayan a una IA, o permítelo."
+   },
+   "asks": {
+    "en": [
+     "stop sending my questions to an ai",
+     "turn off ai in this chat",
+     "which ai company gets my questions",
+     "what gets sent along with my question",
+     "what is that card asking about ai",
+     "how do i turn ai answers back on",
+     "i tapped continue and want to undo it",
+     "keep my questions on my phone"
+    ],
+    "es": [
+     "como apago la ia en este chat",
+     "no quiero que mis preguntas vayan a una ia",
+     "que empresa de ia recibe mis preguntas",
+     "que es esa tarjeta sobre ia",
+     "como vuelvo a prender la ia",
+     "como dejo mis preguntas solo en mi iphone"
+    ]
+   },
    "place": null,
    "kind": "privacy",
    "since": 2612091530,
@@ -204,6 +300,30 @@
      "ícono",
      "icono de la app",
      "cambiar ícono"
+    ]
+   },
+   "context": {
+    "en": "Settings, App Icon: pick how Plain looks on your Home Screen.",
+    "es": "Settings, App Icon: elige cómo se ve Plain en tu pantalla de inicio."
+   },
+   "asks": {
+    "en": [
+     "how do i change the look of the plain icon",
+     "different icon color on my home screen",
+     "make the app icon dark",
+     "pick another icon",
+     "can i customize plain's icon",
+     "change the picture of the app",
+     "what icons does plain have",
+     "put the light icon back"
+    ],
+    "es": [
+     "como cambio el icono de plain",
+     "otro color para el icono",
+     "poner el icono oscuro",
+     "puedo personalizar el icono",
+     "que iconos tiene plain",
+     "como cambio la imagen de la app"
     ]
    },
    "place": "settings.appIcon",
@@ -249,6 +369,30 @@
      "pedir revisión"
     ]
    },
+   "context": {
+    "en": "Account closed or comment removed: why it happened and how to ask a person.",
+    "es": "Cuenta cerrada o comentario quitado: por qué pasó y cómo pedir revisión."
+   },
+   "asks": {
+    "en": [
+     "why was my account closed",
+     "i got banned by mistake",
+     "how do i appeal a ban",
+     "my comment disappeared",
+     "who decides if i get banned",
+     "can i get my account back",
+     "is a robot banning people",
+     "talk to a person about my account"
+    ],
+    "es": [
+     "por que cerraron mi cuenta",
+     "me banearon por error",
+     "como apelo un baneo",
+     "mi comentario desaparecio",
+     "quien decide si me banean",
+     "puedo recuperar mi cuenta"
+    ]
+   },
    "place": null,
    "kind": "about",
    "since": 2612091530,
@@ -289,6 +433,30 @@
      "tema",
      "colores",
      "color de la app"
+    ]
+   },
+   "context": {
+    "en": "Settings, Appearance: light or dark for Plain's own screens, not sites.",
+    "es": "Settings, Appearance: claro u oscuro para las pantallas de Plain, no los sitios."
+   },
+   "asks": {
+    "en": [
+     "make the app dark",
+     "switch plain to light mode",
+     "match my phone's dark mode",
+     "the menus are too bright",
+     "night mode for the app",
+     "why are websites still white",
+     "change the app colors",
+     "plain is dark but i want it light"
+    ],
+    "es": [
+     "poner la app en modo oscuro",
+     "cambiar plain a modo claro",
+     "que siga el modo de mi iphone",
+     "los menus se ven muy claros",
+     "por que los sitios siguen blancos",
+     "cambiar los colores de la app"
     ]
    },
    "place": "settings.appearance",
@@ -341,6 +509,30 @@
      "evitar que se archiven"
     ]
    },
+   "context": {
+    "en": "Settings, Archive Tabs: how long a tab sits before it is archived.",
+    "es": "Settings, Archive Tabs: cuánto tiempo pasa antes de archivar una pestaña."
+   },
+   "asks": {
+    "en": [
+     "turn off tab archiving",
+     "stop plain from archiving tabs",
+     "keep my tabs open forever",
+     "how long before a tab gets archived",
+     "my tabs close themselves too soon",
+     "change when tabs get archived",
+     "archive tabs after a week instead",
+     "make tabs stay open longer"
+    ],
+    "es": [
+     "que las pestañas duren mas abiertas",
+     "que plain no archive pestañas",
+     "dejar mis pestañas abiertas para siempre",
+     "cuanto tarda en archivar una pestaña",
+     "cambiar cuando se archivan",
+     "mis pestañas se cierran solas muy pronto"
+    ]
+   },
    "place": "settings.archiveTabs",
    "kind": "howto",
    "since": 2612091530,
@@ -390,16 +582,40 @@
      "pestañas que desaparecieron"
     ]
    },
+   "context": {
+    "en": "Tabs menu: find a tab Plain put away after you left it alone.",
+    "es": "Menú de Tabs: encuentra una pestaña que Plain guardó por no usarla."
+   },
+   "asks": {
+    "en": [
+     "where did my tabs go",
+     "why did my tabs disappear",
+     "get back a tab i had last week",
+     "how do i open an old tab",
+     "find a page i had open before",
+     "search my old tabs",
+     "are my archived tabs deleted",
+     "it says tabs archived, where are they"
+    ],
+    "es": [
+     "donde se fueron mis pestañas",
+     "por que desaparecieron mis pestañas",
+     "recuperar una pestaña de la semana pasada",
+     "como abro una pestaña vieja",
+     "buscar entre mis pestañas viejas",
+     "se borran mis pestañas viejas"
+    ]
+   },
    "place": "tabs.archived",
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Tabs you haven't opened in a week move to the archive. Touch and hold Tabs, then Archived Tabs, and tap one to open it again.",
-    "es": "Las pestañas que no abres desde hace un tiempo pasan al archivo. Mantén pulsado Tabs y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, Search Archive busca; mantén pulsada una fila para Open, Copy Link o Delete."
+    "en": "Tabs you haven't opened in a day move to the archive (you can pick a longer time). Touch and hold Tabs, then Archived Tabs, and tap one to open it again.",
+    "es": "Las pestañas que no abres en un día pasan al archivo (puedes elegir más tiempo). Mantén pulsado Tabs y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, Search Archive busca; mantén pulsada una fila para Open, Copy Link o Delete."
    },
    "body": {
-    "en": "Tabs you haven't opened in a week move to the archive. Touch and hold Tabs, then Archived Tabs, and tap one to open it again.\n\nThey're also in the tab switcher's More. Archived tabs are deleted after 30 days. To change when tabs move, or turn it off: Settings › Archive Tabs.\n\nOn a new tab's start screen, tap Archive. After tabs move, the tab switcher says how many, like 3 tabs archived, with Show. In the archive, type in Search Archive; touch and hold a row for Open, Copy Link or Delete.",
-    "es": "Las pestañas que no abres desde hace un tiempo pasan al archivo. Mantén pulsado Tabs y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, Search Archive busca; mantén pulsada una fila para Open, Copy Link o Delete."
+    "en": "Tabs you haven't opened in a day move to the archive (you can pick a longer time). Touch and hold Tabs, then Archived Tabs, and tap one to open it again.\n\nThey're also in the tab switcher's More. Archived tabs are deleted after 30 days. To change when tabs move, or turn it off: Settings › Archive Tabs.\n\nOn a new tab's start screen, tap Archive. After tabs move, the tab switcher says how many, like 3 tabs archived, with Show. In the archive, type in Search Archive; touch and hold a row for Open, Copy Link or Delete.",
+    "es": "Las pestañas que no abres en un día pasan al archivo (puedes elegir más tiempo). Mantén pulsado Tabs y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, Search Archive busca; mantén pulsada una fila para Open, Copy Link o Delete."
    },
    "changed": []
   },
@@ -436,6 +652,30 @@
      "eliminar dirección",
      "dirección vieja",
      "editar dirección"
+    ]
+   },
+   "context": {
+    "en": "Settings, AutoFill: save your address once and fill forms fast.",
+    "es": "Settings, AutoFill: guarda tu dirección una vez y llena formularios rápido."
+   },
+   "asks": {
+    "en": [
+     "fill in my address automatically",
+     "stop typing my address on forms",
+     "save my shipping address",
+     "how do i change my saved address",
+     "remove my saved address",
+     "my address doesn't show above the keyboard",
+     "does my address sync to my ipad",
+     "save the address i just typed in a form"
+    ],
+    "es": [
+     "llenar mi direccion automaticamente",
+     "no quiero escribir mi direccion cada vez",
+     "guardar mi direccion de envio",
+     "como cambio mi direccion guardada",
+     "borrar mi direccion",
+     "se sincroniza mi direccion"
     ]
    },
    "place": "settings.autofill",
@@ -487,6 +727,30 @@
      "rellenar tarjeta"
     ]
    },
+   "context": {
+    "en": "Settings, AutoFill: save a card so checkout forms fill with Face ID.",
+    "es": "Settings, AutoFill: guarda una tarjeta y llena el pago con Face ID."
+   },
+   "asks": {
+    "en": [
+     "can plain remember my credit card",
+     "pay faster at checkout",
+     "is my card safe in plain",
+     "why does it ask for the security code",
+     "scan my card with the camera",
+     "delete my saved card",
+     "card won't fill on a site",
+     "face id for card payments"
+    ],
+    "es": [
+     "plain puede recordar mi tarjeta",
+     "pagar mas rapido",
+     "es segura mi tarjeta en plain",
+     "por que me pide el codigo de seguridad",
+     "escanear mi tarjeta con la camara",
+     "borrar mi tarjeta guardada"
+    ]
+   },
    "place": "settings.autofill",
    "kind": "howto",
    "since": 2612091530,
@@ -525,6 +789,30 @@
      "historial de la pestaña",
      "lista de atrás",
      "saltar atrás"
+    ]
+   },
+   "context": {
+    "en": "Bar: touch and hold Back to see and jump to this tab's earlier pages.",
+    "es": "Barra: mantén presionado Back para ver y saltar a páginas anteriores."
+   },
+   "asks": {
+    "en": [
+     "go back several pages at once",
+     "see the pages i visited in this tab",
+     "jump back to a page i just left",
+     "skip back without tapping many times",
+     "go forward again after going back",
+     "where did i come from",
+     "return to the first page in this tab",
+     "list of pages in one tab"
+    ],
+    "es": [
+     "volver varias paginas de una vez",
+     "ver las paginas que visite en esta pestaña",
+     "saltar a una pagina anterior",
+     "como regreso sin tocar muchas veces",
+     "de donde vine",
+     "lista de paginas de una pestaña"
     ]
    },
    "place": null,
@@ -595,6 +883,30 @@
      "me está acosando"
     ]
    },
+   "context": {
+    "en": "Chats and comments: stop someone, or tell Plain about bad behavior.",
+    "es": "Chats y comentarios: detén a alguien o avisa a Plain de mala conducta."
+   },
+   "asks": {
+    "en": [
+     "someone is harassing me",
+     "how do i stop a person from messaging me",
+     "report a rude message",
+     "will they know i blocked them",
+     "report a scam",
+     "someone is sending me spam",
+     "who do i tell about a threat",
+     "report a bad comment on a site"
+    ],
+    "es": [
+     "alguien me esta acosando",
+     "como evito que me escriba una persona",
+     "reportar un mensaje ofensivo",
+     "sabra que lo bloquee",
+     "reportar una estafa",
+     "alguien me manda spam"
+    ]
+   },
    "place": null,
    "kind": "howto",
    "since": 2612091530,
@@ -628,6 +940,30 @@
      "página bloqueada",
      "abrir de todos modos",
      "enlace bloqueado"
+    ]
+   },
+   "context": {
+    "en": "A page Plain stopped: why it did that and how to open it anyway.",
+    "es": "Una página que Plain detuvo: por qué y cómo abrirla de todos modos."
+   },
+   "asks": {
+    "en": [
+     "plain won't let me open a page",
+     "plain says it blocked a site",
+     "i need the page anyway",
+     "the site only shows ads",
+     "how do i get past the block",
+     "undo allowing a blocked page",
+     "open page plain refused",
+     "why does it say blocked"
+    ],
+    "es": [
+     "plain no me deja abrir una pagina",
+     "plain dice que bloqueo un sitio",
+     "necesito la pagina de todos modos",
+     "como paso el bloqueo",
+     "deshacer el permiso de una pagina",
+     "por que dice bloqueado"
     ]
    },
    "place": "page.contentBlocking",
@@ -664,6 +1000,30 @@
      "buscar por mí",
      "pregunta",
      "respuesta de varios sitios"
+    ]
+   },
+   "context": {
+    "en": "Address bar: ask a question and get one answer written from several sites.",
+    "es": "Barra de direcciones: haz una pregunta y recibe una respuesta de varios sitios."
+   },
+   "asks": {
+    "en": [
+     "answer my question from several websites",
+     "research something for me",
+     "get an answer with sources",
+     "don't make me open ten links",
+     "ask the browser a question",
+     "where is the binoculars button",
+     "why can't i find the ai search",
+     "find out something without searching myself"
+    ],
+    "es": [
+     "respondeme con varios sitios",
+     "investiga algo por mi",
+     "una respuesta con fuentes",
+     "no quiero abrir diez enlaces",
+     "hacerle una pregunta al navegador",
+     "donde esta el boton de los binoculares"
     ]
    },
    "place": null,
@@ -727,6 +1087,30 @@
      "fijar arriba"
     ]
    },
+   "context": {
+    "en": "Messages list: keep a chat at the top, quiet it or remove it.",
+    "es": "Lista de Messages: deja un chat arriba, siléncialo o quítalo."
+   },
+   "asks": {
+    "en": [
+     "keep my best friend's chat at the top",
+     "stop a chat from buzzing me",
+     "get rid of a chat",
+     "how do i silence a group",
+     "mark a chat as unread",
+     "clean up my chat list",
+     "a conversation i don't want anymore",
+     "quiet a chat for an hour"
+    ],
+    "es": [
+     "dejar el chat de mi mejor amigo arriba",
+     "que un chat deje de sonar",
+     "quitar un chat",
+     "como silencio un grupo",
+     "marcar un chat como no leido",
+     "ordenar mi lista de chats"
+    ]
+   },
    "place": "messages",
    "kind": "howto",
    "since": 2612091530,
@@ -763,6 +1147,30 @@
      "borrar cookies",
      "borrar caché",
      "borrar datos"
+    ]
+   },
+   "context": {
+    "en": "Settings, Clear History and Data: wipe history, cookies and site data.",
+    "es": "Settings, Clear History and Data: borra historial, cookies y datos de sitios."
+   },
+   "asks": {
+    "en": [
+     "delete everything plain remembers",
+     "log me out of all sites",
+     "erase my browsing traces",
+     "start fresh with the browser",
+     "clear cookies",
+     "remove history from all my devices",
+     "wipe history and cookies together",
+     "a site is stuck on old data"
+    ],
+    "es": [
+     "borrar todo lo que plain recuerda",
+     "cerrar mi sesion en todos los sitios",
+     "borrar mis rastros de navegacion",
+     "empezar de cero",
+     "borrar las cookies",
+     "borrar historial y cookies de una vez"
     ]
    },
    "place": "settings.clearHistory",
@@ -813,6 +1221,30 @@
      "cerrar otras pestañas"
     ]
    },
+   "context": {
+    "en": "Tabs button menu: close one tab, the others, or all of them at once.",
+    "es": "Menú del botón Tabs: cierra una pestaña, las demás o todas a la vez."
+   },
+   "asks": {
+    "en": [
+     "i have too many tabs open",
+     "close everything at once",
+     "close all but this one",
+     "i closed all my tabs by mistake",
+     "clean up my tabs",
+     "shut a tab without opening the switcher",
+     "how do i get rid of tabs fast",
+     "close all private tabs"
+    ],
+    "es": [
+     "tengo demasiadas pestañas abiertas",
+     "cerrar todo de una vez",
+     "cerrar todas menos esta",
+     "cerre todas por error",
+     "limpiar mis pestañas",
+     "como cierro pestañas rapido"
+    ]
+   },
    "place": "tabs.switcher",
    "kind": "howto",
    "since": 2612091530,
@@ -852,6 +1284,30 @@
      "advertencia de seguridad",
      "visitar de todos modos",
      "certificado vencido"
+    ]
+   },
+   "context": {
+    "en": "Warning page: a site could not prove who it is, what to do next.",
+    "es": "Página de aviso: un sitio no pudo probar quién es, y qué hacer."
+   },
+   "asks": {
+    "en": [
+     "it says this connection isn't private",
+     "warning before opening a site",
+     "is it safe to continue",
+     "why do i get a security warning",
+     "all my sites show a warning",
+     "should i tap visit anyway",
+     "red warning page",
+     "my bank shows a privacy warning"
+    ],
+    "es": [
+     "dice que la conexion no es privada",
+     "aviso antes de abrir un sitio",
+     "es seguro continuar",
+     "por que sale una advertencia de seguridad",
+     "todos mis sitios muestran un aviso",
+     "debo tocar visit anyway"
     ]
    },
    "place": null,
@@ -897,6 +1353,30 @@
      "anuncios"
     ]
    },
+   "context": {
+    "en": "Site Settings: a site broke because of blocking, turn it off for that site.",
+    "es": "Site Settings: un sitio falla por el bloqueo; apágalo solo en ese sitio."
+   },
+   "asks": {
+    "en": [
+     "a website is not working right",
+     "the page looks broken",
+     "the checkout button does nothing",
+     "a video won't play on one site",
+     "the site works in safari but not here",
+     "blocker is breaking a page",
+     "login on a site fails",
+     "page loads blank"
+    ],
+    "es": [
+     "un sitio no funciona bien",
+     "la pagina se ve rota",
+     "el boton de pago no hace nada",
+     "un video no carga en un sitio",
+     "funciona en safari pero aqui no",
+     "el bloqueador me rompe una pagina"
+    ]
+   },
    "place": "page.contentBlocking",
    "kind": "problem",
    "since": 2612091530,
@@ -933,6 +1413,30 @@
      "aceptar cookies"
     ]
    },
+   "context": {
+    "en": "Site Settings: Plain answers cookie popups; show one for a site if needed.",
+    "es": "Site Settings: Plain contesta los avisos de cookies; muéstralo si lo necesitas."
+   },
+   "asks": {
+    "en": [
+     "where did the cookie popups go",
+     "a site needs me to accept cookies",
+     "stop cookie notices",
+     "why don't i see cookie consent",
+     "i can't tick the cookie box",
+     "does plain accept cookies for me",
+     "site wants cookie choices",
+     "consent banner is missing"
+    ],
+    "es": [
+     "a donde se fueron los avisos de cookies",
+     "un sitio me pide aceptar cookies",
+     "quitar avisos de cookies",
+     "por que no veo el aviso de cookies",
+     "plain acepta cookies por mi",
+     "falta el aviso de consentimiento"
+    ]
+   },
    "place": "page.cookieBanners",
    "kind": "howto",
    "since": 2612091530,
@@ -966,6 +1470,30 @@
      "navegador predeterminado",
      "abrir enlaces en plain",
      "en vez de safari"
+    ]
+   },
+   "context": {
+    "en": "iPhone Settings: make links from other apps open in Plain.",
+    "es": "Ajustes del iPhone: que los enlaces de otras apps abran en Plain."
+   },
+   "asks": {
+    "en": [
+     "open links from other apps in plain",
+     "make plain my first choice browser",
+     "links open in safari instead",
+     "replace safari with plain for links",
+     "use plain for everything",
+     "set the default web app",
+     "how do i change my default browser",
+     "tapping a link in messages opens the wrong app"
+    ],
+    "es": [
+     "abrir enlaces de otras apps en plain",
+     "hacer a plain mi navegador principal",
+     "los enlaces abren en safari",
+     "poner plain en lugar de safari",
+     "usar plain para todo",
+     "como cambio mi navegador predeterminado"
     ]
    },
    "place": null,
@@ -1008,6 +1536,30 @@
      "borrar mis datos"
     ]
    },
+   "context": {
+    "en": "Passport: remove your Messages account and what it holds.",
+    "es": "Passport: elimina tu cuenta de Messages y lo que guarda."
+   },
+   "asks": {
+    "en": [
+     "how do i close my account",
+     "remove all my data from plain",
+     "i want to leave messages for good",
+     "erase my username",
+     "stop having an account",
+     "will my friends keep my messages",
+     "does deleting remove my browsing",
+     "it asks for an email code to delete"
+    ],
+    "es": [
+     "como cierro mi cuenta",
+     "borrar todos mis datos de plain",
+     "quiero salirme de messages para siempre",
+     "borrar mi nombre de usuario",
+     "mis amigos se quedan con mis mensajes",
+     "me pide un codigo para borrar mi cuenta"
+    ]
+   },
    "place": "passport.deleteAccount",
    "kind": "howto",
    "since": 2612091530,
@@ -1041,6 +1593,30 @@
      "versión de escritorio",
      "sitio de escritorio",
      "versión completa"
+    ]
+   },
+   "context": {
+    "en": "Site Settings: ask a site for its full computer version.",
+    "es": "Site Settings: pide a un sitio su versión completa de computadora."
+   },
+   "asks": {
+    "en": [
+     "show the computer version of a site",
+     "the mobile site is missing things",
+     "request desktop site",
+     "site keeps sending me to the mobile page",
+     "i can't find a button on the mobile page",
+     "get the full website",
+     "switch back to the phone version",
+     "site looks stripped down"
+    ],
+    "es": [
+     "ver la version de computadora de un sitio",
+     "al sitio movil le faltan cosas",
+     "pedir sitio de escritorio",
+     "el sitio me manda a la version movil",
+     "no encuentro un boton en la version movil",
+     "volver a la version del telefono"
     ]
    },
    "place": "page.desktopSite",
@@ -1082,6 +1658,30 @@
      "micrófono",
      "hablar",
      "voz"
+    ]
+   },
+   "context": {
+    "en": "Address bar: say your search out loud instead of typing it.",
+    "es": "Barra de direcciones: di tu búsqueda en voz alta en vez de escribirla."
+   },
+   "asks": {
+    "en": [
+     "search by talking",
+     "type with my voice",
+     "microphone in the search bar",
+     "can i speak instead of type",
+     "voice search",
+     "where is the mic button",
+     "the microphone icon is gone",
+     "talk to search the web"
+    ],
+    "es": [
+     "buscar hablando",
+     "dictar en vez de escribir",
+     "microfono en la barra de busqueda",
+     "puedo hablar en vez de escribir",
+     "busqueda por voz",
+     "donde esta el boton del microfono"
     ]
    },
    "place": null,
@@ -1134,6 +1734,30 @@
      "página con opciones"
     ]
    },
+   "context": {
+    "en": "After a mistyped address: why Plain picked a site or searched for you.",
+    "es": "Tras una dirección mal escrita: por qué Plain eligió un sitio o buscó."
+   },
+   "asks": {
+    "en": [
+     "i typed a site and it searched instead",
+     "plain took me to the wrong site",
+     "my typo went somewhere else",
+     "why did it search google",
+     "it opened a different website",
+     "how do i go to the exact address",
+     "page asks me did you mean",
+     "autocorrect for web addresses"
+    ],
+    "es": [
+     "escribi un sitio y busco en vez de abrirlo",
+     "plain me llevo al sitio equivocado",
+     "mi error fue a otro sitio",
+     "por que busco en google",
+     "abrio un sitio distinto",
+     "como voy a la direccion exacta"
+    ]
+   },
    "place": null,
    "kind": "problem",
    "since": 2612091530,
@@ -1180,6 +1804,30 @@
      "archivos descargados",
      "descargar archivo",
      "cancelar descarga"
+    ]
+   },
+   "context": {
+    "en": "More menu: files you downloaded, where they live, how to stop one.",
+    "es": "Menú More: archivos que descargaste, dónde están y cómo cancelar uno."
+   },
+   "asks": {
+    "en": [
+     "where did my download go",
+     "find the file i saved",
+     "download a pdf from a link",
+     "cancel a download in progress",
+     "download failed how do i retry",
+     "how do i delete a downloaded file",
+     "open a file after it finishes",
+     "how do i download something"
+    ],
+    "es": [
+     "donde quedo mi descarga",
+     "encontrar el archivo que guarde",
+     "descargar un pdf de un enlace",
+     "cancelar una descarga en curso",
+     "fallo la descarga como reintento",
+     "como borro un archivo descargado"
     ]
    },
    "place": "downloads",
@@ -1235,6 +1883,30 @@
      "cuánto tiempo para editar",
      "límite para editar",
      "corregir mensaje"
+    ]
+   },
+   "context": {
+    "en": "A chat message you sent: fix a typo or take it back.",
+    "es": "Un mensaje que enviaste: corrige un error o retíralo."
+   },
+   "asks": {
+    "en": [
+     "i made a typo in my message",
+     "take back a message i sent",
+     "sent it to the wrong person",
+     "delete a message for everyone",
+     "change what i wrote",
+     "undo a message",
+     "how long can i edit",
+     "what does edited mean"
+    ],
+    "es": [
+     "me equivoque al escribir un mensaje",
+     "retirar un mensaje que mande",
+     "lo mande a la persona equivocada",
+     "borrar un mensaje para todos",
+     "cambiar lo que escribi",
+     "cuanto tiempo puedo editar"
     ]
    },
    "place": null,
@@ -1296,6 +1968,30 @@
      "marcador"
     ]
    },
+   "context": {
+    "en": "More menu: your saved sites and imported bookmarks, one list.",
+    "es": "Menú More: tus sitios guardados y marcadores importados, en una lista."
+   },
+   "asks": {
+    "en": [
+     "where are my bookmarks",
+     "rearrange my saved sites",
+     "rename a saved page",
+     "copy the link of a saved site",
+     "favorites list is empty",
+     "how do i delete a bookmark",
+     "move a favorite to the top",
+     "open my saved sites from the address bar"
+    ],
+    "es": [
+     "donde estan mis marcadores",
+     "reordenar mis sitios guardados",
+     "cambiar el nombre de una pagina guardada",
+     "mi lista de favoritos esta vacia",
+     "como borro un marcador",
+     "abrir mis sitios guardados desde la barra"
+    ]
+   },
    "place": "favorites",
    "kind": "howto",
    "since": 2612091530,
@@ -1332,6 +2028,30 @@
      "buscar en la página",
      "buscar texto",
      "encontrar palabra"
+    ]
+   },
+   "context": {
+    "en": "More menu: look for a word on the page you are reading.",
+    "es": "Menú More: busca una palabra en la página que estás leyendo."
+   },
+   "asks": {
+    "en": [
+     "search for a word on this page",
+     "find text in a long article",
+     "ctrl f on iphone",
+     "jump to a word on the page",
+     "how do i look for a phrase",
+     "find a name in a page",
+     "it says no matches",
+     "search inside the page"
+    ],
+    "es": [
+     "buscar una palabra en esta pagina",
+     "encontrar texto en un articulo largo",
+     "como busco una frase en la pagina",
+     "saltar a una palabra",
+     "buscar un nombre en la pagina",
+     "buscar dentro de la pagina"
     ]
    },
    "place": "page.find",
@@ -1380,6 +2100,30 @@
      "pantallas de bienvenida"
     ]
    },
+   "context": {
+    "en": "The welcome screens shown once when you first open Plain.",
+    "es": "Las pantallas de bienvenida que salen una vez al abrir Plain por primera vez."
+   },
+   "asks": {
+    "en": [
+     "can i see the welcome screens again",
+     "i skipped the intro by mistake",
+     "how do i replay the tutorial",
+     "what were those first screens",
+     "intro never shows again",
+     "where is the onboarding",
+     "i missed the setup steps",
+     "bring back the tour"
+    ],
+    "es": [
+     "puedo ver otra vez las pantallas de bienvenida",
+     "me salte la introduccion por error",
+     "como repito el tutorial",
+     "que eran esas primeras pantallas",
+     "la introduccion ya no sale",
+     "como vuelvo a ver el recorrido"
+    ]
+   },
    "place": null,
    "kind": "howto",
    "since": 2612091530,
@@ -1422,6 +2166,30 @@
      "salir de un grupo"
     ]
    },
+   "context": {
+    "en": "Group chat info: take someone out, add people, or leave yourself.",
+    "es": "Info del grupo: quita a alguien, agrega gente o sal tú."
+   },
+   "asks": {
+    "en": [
+     "kick someone out of a group",
+     "i want out of this group chat",
+     "remove a member from the group",
+     "how do i leave a group",
+     "who is the group admin",
+     "why can't i remove someone",
+     "add one more person to the group",
+     "can i still read a group after leaving"
+    ],
+    "es": [
+     "sacar a alguien de un grupo",
+     "quiero salirme de este grupo",
+     "quitar a un miembro del grupo",
+     "como dejo un grupo",
+     "quien es el administrador del grupo",
+     "por que no puedo quitar a alguien"
+    ]
+   },
    "place": "messages",
    "kind": "howto",
    "since": 2612091530,
@@ -1457,6 +2225,30 @@
      "etiquetar",
      "arroba",
      "avisar a alguien"
+    ]
+   },
+   "context": {
+    "en": "Group chat: tag a person so they see your message.",
+    "es": "Chat de grupo: etiqueta a una persona para que vea tu mensaje."
+   },
+   "asks": {
+    "en": [
+     "tag someone in a group",
+     "get one person's attention in a group",
+     "ping a friend in the chat",
+     "how do i at someone",
+     "notify a muted friend",
+     "name a person in my message",
+     "mention in a one to one chat",
+     "tag people"
+    ],
+    "es": [
+     "etiquetar a alguien en un grupo",
+     "llamar la atencion de una persona del grupo",
+     "avisar a un amigo en el chat",
+     "como arroba a alguien",
+     "avisar a alguien que silencio el grupo",
+     "nombrar a una persona en mi mensaje"
     ]
    },
    "place": null,
@@ -1514,6 +2306,30 @@
      "crear un grupo"
     ]
    },
+   "context": {
+    "en": "Messages: start a chat with several friends, name it, set its photo.",
+    "es": "Messages: crea un chat con varios amigos, ponle nombre y foto."
+   },
+   "asks": {
+    "en": [
+     "make a chat with a few friends",
+     "start a group",
+     "how many people fit in a group",
+     "give the group a name",
+     "set a picture for the group chat",
+     "create a family chat",
+     "who can change the group name",
+     "add a photo to our group"
+    ],
+    "es": [
+     "hacer un chat con varios amigos",
+     "crear un grupo",
+     "cuantas personas caben en un grupo",
+     "ponerle nombre al grupo",
+     "poner una foto al grupo",
+     "crear un chat familiar"
+    ]
+   },
    "place": "messages.new",
    "kind": "howto",
    "since": 2612091530,
@@ -1566,6 +2382,30 @@
      "cosas ocultas"
     ]
    },
+   "context": {
+    "en": "Site Settings: remove annoying parts of one site, like banners and popups.",
+    "es": "Site Settings: quita partes molestas de un sitio, como banners y avisos."
+   },
+   "asks": {
+    "en": [
+     "remove an annoying banner from a site",
+     "hide the ad box on a page",
+     "get rid of a sticky video box",
+     "make a page cleaner",
+     "block part of a page",
+     "something keeps covering the text",
+     "bring back what i hid",
+     "declutter one website"
+    ],
+    "es": [
+     "quitar un banner molesto de un sitio",
+     "ocultar un anuncio en una pagina",
+     "algo tapa el texto",
+     "limpiar una pagina",
+     "recuperar lo que oculte",
+     "como quito algo que me estorba al leer"
+    ]
+   },
    "place": "page.siteSettings",
    "kind": "howto",
    "since": 2612091530,
@@ -1607,6 +2447,30 @@
      "mensaje oculto",
      "mostrar todo",
      "volver a ocultar"
+    ]
+   },
+   "context": {
+    "en": "Chat messages: cover private ones until you unlock them.",
+    "es": "Mensajes del chat: cubre los privados hasta que los desbloquees."
+   },
+   "asks": {
+    "en": [
+     "keep my photos private in a chat",
+     "someone might see my screen",
+     "cover a message with a blur",
+     "require face id to see messages",
+     "hide pictures in one chat",
+     "how do i reveal a hidden message",
+     "cover a conversation from nosy people",
+     "make a chat secret"
+    ],
+    "es": [
+     "mantener mis fotos privadas en un chat",
+     "alguien puede ver mi pantalla",
+     "cubrir un mensaje",
+     "pedir face id para ver mensajes",
+     "ocultar fotos en un chat",
+     "como muestro un mensaje oculto"
     ]
    },
    "place": null,
@@ -1657,6 +2521,30 @@
      "mi historial"
     ]
    },
+   "context": {
+    "en": "More menu: pages you visited, to search, reopen or delete.",
+    "es": "Menú More: páginas que visitaste, para buscar, abrir o borrar."
+   },
+   "asks": {
+    "en": [
+     "find a site i visited yesterday",
+     "what did i look at last week",
+     "delete one thing from my history",
+     "search the pages i went to",
+     "i lost a page i saw",
+     "clear the last hour of browsing",
+     "where is my browsing list",
+     "remove a site from my past"
+    ],
+    "es": [
+     "encontrar un sitio que visite ayer",
+     "que vi la semana pasada",
+     "borrar una cosa de mi historial",
+     "buscar las paginas que visite",
+     "perdi una pagina que vi",
+     "borrar la ultima hora de navegacion"
+    ]
+   },
    "place": "history",
    "kind": "howto",
    "since": 2612091530,
@@ -1694,6 +2582,30 @@
      "no sincroniza",
      "la sincronización no funciona",
      "almacenamiento lleno"
+    ]
+   },
+   "context": {
+    "en": "Notice at startup: iCloud has no room, so syncing stopped.",
+    "es": "Aviso al abrir: iCloud no tiene espacio y la sincronización se detuvo."
+   },
+   "asks": {
+    "en": [
+     "plain says my icloud is full",
+     "my tabs stopped syncing",
+     "storage is full warning",
+     "why isn't sync working",
+     "not enough space for syncing",
+     "how do i free up icloud",
+     "my favorites don't match my ipad",
+     "message about running out of space"
+    ],
+    "es": [
+     "plain dice que mi icloud esta lleno",
+     "mis pestañas dejaron de sincronizar",
+     "aviso de almacenamiento lleno",
+     "por que no sincroniza",
+     "no hay espacio para sincronizar",
+     "como libero espacio en icloud"
     ]
    },
    "place": null,
@@ -1736,6 +2648,30 @@
      "icloud",
      "otros dispositivos",
      "pestañas del ipad"
+    ]
+   },
+   "context": {
+    "en": "Your devices: what follows you on iCloud and how to stop it.",
+    "es": "Tus dispositivos: qué te sigue con iCloud y cómo detenerlo."
+   },
+   "asks": {
+    "en": [
+     "open my iphone tabs on my ipad",
+     "will my bookmarks show on other devices",
+     "is my history shared between devices",
+     "stop sharing my data with icloud",
+     "do private tabs sync",
+     "see tabs from my other phone",
+     "how do i turn sync off",
+     "where is my reading list on my ipad"
+    ],
+    "es": [
+     "abrir en mi ipad las pestañas del iphone",
+     "mis marcadores salen en otros dispositivos",
+     "se comparte mi historial entre dispositivos",
+     "dejar de compartir mis datos con icloud",
+     "las pestañas privadas se sincronizan",
+     "ver pestañas de mi otro telefono"
     ]
    },
    "place": null,
@@ -1786,6 +2722,30 @@
      "no funciona importar"
     ]
    },
+   "context": {
+    "en": "Settings, Import from Another Browser: the exact buttons, in order.",
+    "es": "Settings, Import from Another Browser: los botones exactos, en orden."
+   },
+   "asks": {
+    "en": [
+     "where do i save the safari export",
+     "which file do i pick to import",
+     "import asks for a file how do i get one",
+     "pick which profile's history to bring",
+     "export from safari button",
+     "step by step import from safari",
+     "what do i tap after export",
+     "import is taking a while"
+    ],
+    "es": [
+     "donde guardo lo que exporte de safari",
+     "que archivo elijo para importar",
+     "importar pide un archivo como lo consigo",
+     "elegir de que perfil traer el historial",
+     "paso a paso para importar desde safari",
+     "que toco despues de exportar"
+    ]
+   },
    "place": "settings.import",
    "kind": "howto",
    "since": 2612091530,
@@ -1834,6 +2794,30 @@
      "cambiar de navegador"
     ]
    },
+   "context": {
+    "en": "Settings, Import from Another Browser: bring bookmarks and history from Safari or Chrome.",
+    "es": "Settings, Import from Another Browser: trae marcadores e historial de Safari o Chrome."
+   },
+   "asks": {
+    "en": [
+     "move from safari to plain",
+     "bring over my bookmarks from chrome",
+     "where is the import option",
+     "import my history",
+     "will my passwords come over",
+     "get my reading list from safari",
+     "what gets imported",
+     "start using plain without losing my stuff"
+    ],
+    "es": [
+     "pasarme de safari a plain",
+     "traer mis marcadores de chrome",
+     "donde esta la opcion de importar",
+     "importar mi historial",
+     "se importan mis contraseñas",
+     "traer mi lista de lectura de safari"
+    ]
+   },
    "place": "settings.import",
    "kind": "howto",
    "since": 2612091530,
@@ -1873,6 +2857,30 @@
      "quitar música",
      "sonido",
      "bocina"
+    ]
+   },
+   "context": {
+    "en": "Welcome screens: the speaker button that turns the music off.",
+    "es": "Pantallas de bienvenida: el botón de bocina que apaga la música."
+   },
+   "asks": {
+    "en": [
+     "music is playing when i open the app",
+     "how do i turn off the intro music",
+     "silence the welcome sound",
+     "turn the welcome music back on",
+     "the app is loud when i first open it",
+     "speaker button with a slash",
+     "where is the sound button",
+     "stop the sound at startup"
+    ],
+    "es": [
+     "suena musica al abrir la app",
+     "como apago la musica de inicio",
+     "silenciar el sonido de bienvenida",
+     "volver a prender la musica de inicio",
+     "el boton de bocina con una raya",
+     "donde esta el boton de sonido"
     ]
    },
    "place": null,
@@ -1915,6 +2923,30 @@
      "mi amigo no ve mis mensajes"
     ]
    },
+   "context": {
+    "en": "Chat with a friend who got a new phone: why messages wait for Accept.",
+    "es": "Chat con un amigo que cambió de teléfono: por qué esperan los mensajes."
+   },
+   "asks": {
+    "en": [
+     "chat says my friend's code changed",
+     "my friend got a new phone and now it says not delivered",
+     "what does key changed mean",
+     "why does a chat ask me to accept",
+     "my friend can't get my messages after i changed phones",
+     "is my friend's code different now",
+     "check a friend's code in person",
+     "message waiting for review"
+    ],
+    "es": [
+     "dice que cambio el codigo de mi amigo",
+     "mi amigo cambio de telefono y dice not delivered",
+     "que significa que cambio la llave",
+     "por que un chat me pide aceptar",
+     "mi amigo no recibe mis mensajes desde mi telefono nuevo",
+     "revisar el codigo de un amigo en persona"
+    ]
+   },
    "place": null,
    "kind": "howto",
    "since": 2612091530,
@@ -1955,6 +2987,30 @@
      "teclas rápidas"
     ]
    },
+   "context": {
+    "en": "A connected keyboard: key combinations for tabs, find and more.",
+    "es": "Con teclado conectado: combinaciones de teclas para pestañas y más."
+   },
+   "asks": {
+    "en": [
+     "new tab with the keyboard",
+     "close a tab without touching the screen",
+     "use plain with a bluetooth keyboard",
+     "reopen a closed tab from the keyboard",
+     "what does command l do",
+     "jump to tab number three",
+     "zoom with keys",
+     "list of keys for plain"
+    ],
+    "es": [
+     "pestaña nueva con el teclado",
+     "cerrar una pestaña sin tocar la pantalla",
+     "usar plain con teclado bluetooth",
+     "reabrir una pestaña con el teclado",
+     "que hace command l",
+     "saltar a la pestaña tres"
+    ]
+   },
    "place": null,
    "kind": "howto",
    "since": 2612091530,
@@ -1988,6 +3044,30 @@
      "salir de privado",
      "dejar el modo privado",
      "volver a pestañas normales"
+    ]
+   },
+   "context": {
+    "en": "Private tabs: step back to your regular tabs.",
+    "es": "Pestañas privadas: vuelve a tus pestañas normales."
+   },
+   "asks": {
+    "en": [
+     "how do i get out of private mode",
+     "go back to my normal tabs",
+     "where did my regular tabs go",
+     "exit incognito",
+     "i am stuck in private browsing",
+     "switch from private to regular",
+     "do private tabs close when i leave",
+     "stop browsing privately"
+    ],
+    "es": [
+     "como salgo del modo privado",
+     "volver a mis pestañas normales",
+     "donde estan mis pestañas normales",
+     "salir de incognito",
+     "estoy atorado en navegacion privada",
+     "cambiar de privado a normal"
     ]
    },
    "place": "tabs.private",
@@ -2041,6 +3121,30 @@
      "compartir enlace"
     ]
    },
+   "context": {
+    "en": "Touch and hold a link on a page: open, copy, share or download it.",
+    "es": "Mantén presionado un enlace en una página: abrirlo, copiarlo o compartirlo."
+   },
+   "asks": {
+    "en": [
+     "open a link without leaving this page",
+     "copy the address of a link",
+     "open a link in a new tab",
+     "links to email addresses have no preview",
+     "preview a link before opening",
+     "share a link without opening it",
+     "open a link in the background",
+     "what happens when i hold a link"
+    ],
+    "es": [
+     "abrir un enlace sin salir de esta pagina",
+     "copiar la direccion de un enlace",
+     "abrir un enlace en otra pestaña",
+     "por que un enlace de correo no tiene vista previa",
+     "ver un enlace antes de abrirlo",
+     "abrir un enlace en segundo plano"
+    ]
+   },
    "place": null,
    "kind": "howto",
    "since": 2612091530,
@@ -2077,6 +3181,30 @@
      "quitar vista previa",
      "pegar enlace",
      "enviar enlace como texto"
+    ]
+   },
+   "context": {
+    "en": "Messages: the card that shows when you paste a post link.",
+    "es": "Messages: la tarjeta que sale al pegar el enlace de una publicación."
+   },
+   "asks": {
+    "en": [
+     "a box appears when i paste a link",
+     "send a link without the picture",
+     "remove the preview card before sending",
+     "why does my link turn into a card",
+     "just the text of a link",
+     "pasting a tiktok link adds a card",
+     "how do i stop link cards",
+     "instagram link sends as a big card"
+    ],
+    "es": [
+     "sale una caja al pegar un enlace",
+     "enviar un enlace sin la imagen",
+     "quitar la tarjeta antes de enviar",
+     "por que mi enlace se vuelve tarjeta",
+     "solo el texto del enlace",
+     "mandar un enlace de instagram sin tarjeta"
     ]
    },
    "place": null,
@@ -2135,6 +3263,30 @@
      "leer el artículo en voz alta",
      "escuchar artículo",
      "pauso la lectura"
+    ]
+   },
+   "context": {
+    "en": "More menu: have an article read to you, even with the phone locked.",
+    "es": "Menú More: que te lean un artículo, incluso con el teléfono bloqueado."
+   },
+   "asks": {
+    "en": [
+     "read this article out loud",
+     "listen to a page while i drive",
+     "have the web page read to me",
+     "text to speech for articles",
+     "make it read faster",
+     "skip to the next paragraph",
+     "keep listening with the screen locked",
+     "what are the headphones in the bar"
+    ],
+    "es": [
+     "leer este articulo en voz alta",
+     "escuchar una pagina mientras manejo",
+     "que me lean la pagina",
+     "texto a voz para articulos",
+     "que lea mas rapido",
+     "saltar al siguiente parrafo"
     ]
    },
    "place": "page.listen",
@@ -2198,6 +3350,30 @@
      "amigo nuevo"
     ]
    },
+   "context": {
+    "en": "Messages: what to do when a message shows Not sent or Not delivered.",
+    "es": "Messages: qué hacer si un mensaje dice Not sent o Not delivered."
+   },
+   "asks": {
+    "en": [
+     "my message won't send",
+     "text stuck on sending",
+     "why is there a red mark on my message",
+     "retry a message that failed",
+     "what does sends when they accept mean",
+     "messages not going out offline",
+     "messages says i'm offline at the top",
+     "remove a message that never went"
+    ],
+    "es": [
+     "mi mensaje no se envia",
+     "mensaje atorado en sending",
+     "por que sale una marca roja en mi mensaje",
+     "reintentar un mensaje que fallo",
+     "que significa que se envia cuando acepte",
+     "los mensajes no salen sin conexion"
+    ]
+   },
    "place": null,
    "kind": "problem",
    "since": 2612091530,
@@ -2233,6 +3409,30 @@
      "quién puede leer",
      "plain lee mis mensajes",
      "seguridad"
+    ]
+   },
+   "context": {
+    "en": "Messages: who can read your chats and what the server sees.",
+    "es": "Messages: quién puede leer tus chats y qué ve el servidor de Plain."
+   },
+   "asks": {
+    "en": [
+     "can anyone read my chats",
+     "is it encrypted",
+     "does plain see my messages",
+     "who has access to what i write",
+     "what does the server know about me",
+     "is my chat safe",
+     "does abe read my messages",
+     "are photos private too"
+    ],
+    "es": [
+     "alguien puede leer mis chats",
+     "esta cifrado",
+     "plain ve mis mensajes",
+     "quien tiene acceso a lo que escribo",
+     "que sabe el servidor de mi",
+     "es seguro mi chat"
     ]
    },
    "place": null,
@@ -2304,6 +3504,30 @@
      "configurar mensajes"
     ]
    },
+   "context": {
+    "en": "Bar, Messages: sign up, pick a username and get started chatting.",
+    "es": "Barra, Messages: regístrate, elige un usuario y empieza a chatear."
+   },
+   "asks": {
+    "en": [
+     "how do i start chatting",
+     "make an account for messages",
+     "pick a username",
+     "i didn't get the email code",
+     "sign in with my apple account",
+     "do i need an account to browse",
+     "what's that dot on the messages button",
+     "typed the wrong email"
+    ],
+    "es": [
+     "como empiezo a chatear",
+     "crear una cuenta para messages",
+     "elegir un nombre de usuario",
+     "no me llego el codigo del correo",
+     "entrar con mi cuenta de apple",
+     "necesito cuenta para navegar"
+    ]
+   },
    "place": "messages",
    "kind": "howto",
    "since": 2612091530,
@@ -2349,6 +3573,30 @@
      "menú de tres puntos"
     ]
    },
+   "context": {
+    "en": "The three dots in the bar: everything you can do with the page.",
+    "es": "Los tres puntos de la barra: todo lo que puedes hacer con la página."
+   },
+   "asks": {
+    "en": [
+     "where is the menu",
+     "what can i do with this page",
+     "where did a button go",
+     "where are the three dots",
+     "menu with share and find",
+     "how do i see all the options",
+     "where are settings",
+     "what is in the dots menu"
+    ],
+    "es": [
+     "donde esta el menu",
+     "que puedo hacer con esta pagina",
+     "a donde se fue un boton",
+     "donde estan los tres puntos",
+     "encontrar las opciones de una pagina",
+     "donde estan los ajustes"
+    ]
+   },
    "place": "page.menu",
    "kind": "howto",
    "since": 2612091530,
@@ -2386,6 +3634,30 @@
      "escribir a un amigo",
      "mandar un mensaje",
      "escribirle a alguien"
+    ]
+   },
+   "context": {
+    "en": "Messages: begin a one-to-one chat with a friend.",
+    "es": "Messages: empieza un chat de uno a uno con un amigo."
+   },
+   "asks": {
+    "en": [
+     "how do i text a friend",
+     "start talking to someone",
+     "write to a person for the first time",
+     "my friend isn't in the list",
+     "begin a conversation",
+     "where is the compose button",
+     "message someone new",
+     "can i chat with a stranger"
+    ],
+    "es": [
+     "como le escribo a un amigo",
+     "empezar a hablar con alguien",
+     "escribirle a una persona por primera vez",
+     "mi amigo no sale en la lista",
+     "empezar una conversacion",
+     "puedo chatear con un desconocido"
     ]
    },
    "place": "messages.new",
@@ -2439,6 +3711,30 @@
      "buscando tus mensajes"
     ]
    },
+   "context": {
+    "en": "Messages after switching iPhones: getting your chats onto the new one.",
+    "es": "Messages tras cambiar de iPhone: cómo pasar tus chats al nuevo."
+   },
+   "asks": {
+    "en": [
+     "i got a new iphone and my chats are gone",
+     "move messages to new phone",
+     "it says setting up messages",
+     "messages is on too many devices",
+     "start over without old chats",
+     "will my friends know i switched",
+     "how do i get my conversations back",
+     "restore chats on new device"
+    ],
+    "es": [
+     "compre un iphone nuevo y no estan mis chats",
+     "pasar mensajes al telefono nuevo",
+     "dice setting up messages",
+     "messages esta en demasiados dispositivos",
+     "empezar de nuevo sin los chats viejos",
+     "como recupero mis conversaciones"
+    ]
+   },
    "place": "passport",
    "kind": "howto",
    "since": 2612091530,
@@ -2490,6 +3786,30 @@
      "escribir una dirección"
     ]
    },
+   "context": {
+    "en": "Tabs: open a blank page to search or type an address.",
+    "es": "Pestañas: abre una página en blanco para buscar o escribir una dirección."
+   },
+   "asks": {
+    "en": [
+     "how do i open another page",
+     "start a fresh page",
+     "open a second site without losing this one",
+     "where is the plus button",
+     "make a new tab",
+     "where do i type a new search",
+     "add another tab quickly",
+     "open a blank page"
+    ],
+    "es": [
+     "como abro otra pagina",
+     "empezar una pagina nueva",
+     "abrir un segundo sitio sin perder este",
+     "donde esta el boton de mas",
+     "hacer una pestaña nueva",
+     "donde escribo una busqueda nueva"
+    ]
+   },
    "place": "page.menu",
    "kind": "howto",
    "since": 2612091530,
@@ -2522,6 +3842,30 @@
      "carpetas",
      "carpetas de favoritos",
      "organizar marcadores"
+    ]
+   },
+   "context": {
+    "en": "Favorites: why there are no folders and how to order them.",
+    "es": "Favorites: por qué no hay carpetas y cómo ordenarlos."
+   },
+   "asks": {
+    "en": [
+     "can i organize bookmarks in folders",
+     "where are my bookmark folders",
+     "group my saved sites",
+     "create a folder for work sites",
+     "my chrome folders are gone",
+     "make a subfolder in favorites",
+     "categories for saved pages",
+     "why is everything in one list"
+    ],
+    "es": [
+     "puedo organizar marcadores en carpetas",
+     "donde estan mis carpetas de marcadores",
+     "agrupar mis sitios guardados",
+     "crear una carpeta para el trabajo",
+     "mis carpetas de chrome desaparecieron",
+     "subcarpetas para mis favoritos"
     ]
    },
    "place": "favorites",
@@ -2560,6 +3904,30 @@
      "instalar extensión"
     ]
    },
+   "context": {
+    "en": "Why Plain has no add-ons, and what it does by itself instead.",
+    "es": "Por qué Plain no tiene complementos y qué hace por sí solo."
+   },
+   "asks": {
+    "en": [
+     "can i install an ad blocker add on",
+     "does plain support chrome extensions",
+     "safari extensions in plain",
+     "install a browser plugin",
+     "is there an extension store",
+     "do i need an adblock app",
+     "how do i add extra features",
+     "userscripts support"
+    ],
+    "es": [
+     "puedo instalar un bloqueador de anuncios",
+     "plain soporta extensiones de chrome",
+     "extensiones de safari en plain",
+     "instalar un plugin del navegador",
+     "hay tienda de extensiones",
+     "necesito una app de adblock"
+    ]
+   },
    "place": null,
    "kind": "absent",
    "since": 2612091530,
@@ -2592,6 +3960,30 @@
     "es": [
      "página de inicio",
      "poner página de inicio"
+    ]
+   },
+   "context": {
+    "en": "Why Plain has no homepage, and what a new tab shows instead.",
+    "es": "Por qué Plain no tiene página de inicio y qué muestra una pestaña nueva."
+   },
+   "asks": {
+    "en": [
+     "set google as my home page",
+     "change the page that opens first",
+     "make a custom start page",
+     "where is the homepage setting",
+     "open my favorite site when i start",
+     "new tab opens search how to change",
+     "start with a specific website",
+     "home button"
+    ],
+    "es": [
+     "poner google como mi pagina de inicio",
+     "cambiar la pagina que abre primero",
+     "pagina de inicio personalizada",
+     "donde esta el ajuste de pagina de inicio",
+     "abrir mi sitio favorito al empezar",
+     "boton de inicio"
     ]
    },
    "place": null,
@@ -2631,6 +4023,30 @@
      "android"
     ]
    },
+   "context": {
+    "en": "Where Plain runs: iPhone and iPad only, no Mac or Android.",
+    "es": "Dónde corre Plain: solo iPhone y iPad, sin Mac ni Android."
+   },
+   "asks": {
+    "en": [
+     "is there a mac version",
+     "plain for windows",
+     "can i use plain on my laptop",
+     "android version of plain",
+     "plain on my computer",
+     "use it on my ipad too",
+     "will plain come to other platforms",
+     "where can i install plain"
+    ],
+    "es": [
+     "hay version para mac",
+     "plain para windows",
+     "puedo usar plain en mi laptop",
+     "version de plain para android",
+     "plain en mi computadora",
+     "tambien puedo usarlo en mi ipad"
+    ]
+   },
    "place": null,
    "kind": "absent",
    "since": 2612091530,
@@ -2664,6 +4080,30 @@
      "horario",
      "al atardecer",
      "automático de noche"
+    ]
+   },
+   "context": {
+    "en": "Appearance: why there is no night timer, and how to get one.",
+    "es": "Appearance: por qué no hay horario nocturno y cómo lograrlo."
+   },
+   "asks": {
+    "en": [
+     "switch to dark at night automatically",
+     "schedule dark mode",
+     "dark mode at sunset",
+     "auto switch between light and dark",
+     "timer for night theme",
+     "follow time of day",
+     "turn dark on in the evening",
+     "set hours for dark mode"
+    ],
+    "es": [
+     "cambiar a oscuro de noche automaticamente",
+     "programar el modo oscuro",
+     "modo oscuro al atardecer",
+     "cambio automatico entre claro y oscuro",
+     "que se ponga oscuro solo en la noche",
+     "poner horario para modo oscuro"
     ]
    },
    "place": "settings.appearance",
@@ -2702,6 +4142,30 @@
      "proxy",
      "cambiar país",
      "wifi público"
+    ]
+   },
+   "context": {
+    "en": "Why Plain has no VPN, and what to use if you want one.",
+    "es": "Por qué Plain no tiene VPN y qué usar si quieres una."
+   },
+   "asks": {
+    "en": [
+     "hide my ip address",
+     "does plain have a vpn",
+     "browse anonymously",
+     "change my location online",
+     "protect me on public wifi",
+     "can i use a vpn with plain",
+     "built in proxy",
+     "mask my traffic"
+    ],
+    "es": [
+     "ocultar mi direccion ip",
+     "plain tiene vpn",
+     "navegar de forma anonima",
+     "cambiar mi ubicacion en linea",
+     "protegerme en wifi publico",
+     "puedo usar una vpn con plain"
     ]
    },
    "place": null,
@@ -2744,6 +4208,30 @@
      "es seguro este sitio"
     ]
    },
+   "context": {
+    "en": "Address bar: what the Not Secure label means for the page you're on.",
+    "es": "Barra de direcciones: qué significa Not Secure en la página actual."
+   },
+   "asks": {
+    "en": [
+     "it says not secure",
+     "is this site dangerous",
+     "should i type my password here",
+     "why is there a warning next to the address",
+     "can people see what i type",
+     "site without a lock",
+     "is the page safe to shop on",
+     "http site warning"
+    ],
+    "es": [
+     "dice not secure",
+     "es peligroso este sitio",
+     "debo escribir mi contraseña aqui",
+     "por que hay una advertencia junto a la direccion",
+     "pueden ver lo que escribo",
+     "sitio sin candado"
+    ]
+   },
    "place": null,
    "kind": "problem",
    "since": 2612091530,
@@ -2778,6 +4266,30 @@
      "responder sin abrir",
      "pantalla de bloqueo",
      "responder desde las notificaciones"
+    ]
+   },
+   "context": {
+    "en": "Message notification: answer without opening Plain.",
+    "es": "Notificación de mensaje: responde sin abrir Plain."
+   },
+   "asks": {
+    "en": [
+     "answer a text from the lock screen",
+     "reply without opening the app",
+     "answer while using another app",
+     "respond from the banner",
+     "write back from a notification",
+     "how do i answer fast",
+     "hold the notification to reply",
+     "answer a friend without leaving my game"
+    ],
+    "es": [
+     "responder un mensaje desde la pantalla bloqueada",
+     "contestar sin abrir la app",
+     "contestar mientras uso otra app",
+     "responder desde el banner",
+     "escribir desde una notificacion",
+     "contestar a un amigo sin salir de mi juego"
     ]
    },
    "place": null,
@@ -2841,6 +4353,30 @@
      "vibrar"
     ]
    },
+   "context": {
+    "en": "Passport, Notifications: get alerts for new messages or quiet them.",
+    "es": "Passport, Notifications: recibe avisos de mensajes nuevos o siléncialos."
+   },
+   "asks": {
+    "en": [
+     "i don't get alerts for new messages",
+     "turn on message alerts",
+     "why do messages come quietly",
+     "stop sounds from plain",
+     "notifications are off",
+     "alert when friends reply",
+     "how do i know someone wrote me",
+     "i miss messages"
+    ],
+    "es": [
+     "no me llegan avisos de mensajes nuevos",
+     "activar avisos de mensajes",
+     "por que los mensajes llegan en silencio",
+     "quitar sonidos de plain",
+     "las notificaciones estan apagadas",
+     "como se cuando alguien me escribio"
+    ]
+   },
    "place": "passport.notifications",
    "kind": "howto",
    "since": 2612091530,
@@ -2880,6 +4416,30 @@
      "portapapeles"
     ]
    },
+   "context": {
+    "en": "Address bar: open the link you just copied with one tap.",
+    "es": "Barra de direcciones: abre con un toque el enlace que acabas de copiar."
+   },
+   "asks": {
+    "en": [
+     "paste and go",
+     "open a link i copied",
+     "why does plain ask to paste",
+     "go to the address in my clipboard",
+     "skip typing a copied url",
+     "the copied link row",
+     "open what i copied from an email",
+     "quick way to visit a copied link"
+    ],
+    "es": [
+     "pegar e ir",
+     "abrir un enlace que copie",
+     "por que plain pide pegar",
+     "ir a la direccion de mi portapapeles",
+     "no escribir una url copiada",
+     "abrir lo que copie de un correo"
+    ]
+   },
    "place": null,
    "kind": "howto",
    "since": 2612091530,
@@ -2915,6 +4475,30 @@
      "páginas oscuras",
      "todas las páginas en modo oscuro",
      "modo oscuro para webs"
+    ]
+   },
+   "context": {
+    "en": "Settings, Page Appearance: make every website dark, light or original.",
+    "es": "Settings, Page Appearance: pon todos los sitios oscuros, claros u originales."
+   },
+   "asks": {
+    "en": [
+     "make all websites dark",
+     "white pages hurt my eyes at night",
+     "dark mode for every site",
+     "turn every page light",
+     "stop making every website dark",
+     "what is the card asking about dark",
+     "show every site in its original colors",
+     "default dark for the web"
+    ],
+    "es": [
+     "poner todos los sitios en oscuro",
+     "las paginas blancas me lastiman los ojos de noche",
+     "ver todos los sitios con sus colores originales",
+     "poner todas las paginas claras",
+     "que ya no ponga oscuros todos los sitios",
+     "que es esa tarjeta del modo oscuro"
     ]
    },
    "place": "settings.pageAppearance",
@@ -2957,6 +4541,30 @@
      "luna"
     ]
    },
+   "context": {
+    "en": "Address bar moon: make one site dark or light without touching others.",
+    "es": "Luna de la barra: pon un solo sitio oscuro o claro sin afectar a los demás."
+   },
+   "asks": {
+    "en": [
+     "one site is too bright",
+     "make just this site dark",
+     "this website looks wrong in dark",
+     "where is the moon icon",
+     "undo dark on a site",
+     "the page turned dark by itself",
+     "only change this website",
+     "dark changed every site when i only wanted one"
+    ],
+    "es": [
+     "un sitio brilla demasiado",
+     "poner oscuro solo este sitio",
+     "este sitio se ve mal en oscuro",
+     "donde esta el icono de la luna",
+     "quitar el modo oscuro de un sitio",
+     "la pagina se puso oscura sola"
+    ]
+   },
    "place": "page.appearance",
    "kind": "howto",
    "since": 2612091530,
@@ -2995,6 +4603,30 @@
      "el sitio tardó demasiado",
      "página de error",
      "los datos móviles están apagados para plain"
+    ]
+   },
+   "context": {
+    "en": "Error lines on a page that won't open and what each one means.",
+    "es": "Líneas de error en una página que no abre y qué significa cada una."
+   },
+   "asks": {
+    "en": [
+     "the page won't load",
+     "it says you're offline",
+     "can't find this site",
+     "page took too long",
+     "site isn't answering",
+     "wifi off for plain",
+     "blank page with an error",
+     "why is the website down"
+    ],
+    "es": [
+     "la pagina no carga",
+     "dice you're offline",
+     "can't find this site",
+     "la pagina tardo mucho",
+     "el sitio no responde",
+     "el wifi esta apagado para plain"
     ]
    },
    "place": null,
@@ -3037,6 +4669,30 @@
      "cerrar panel",
      "dos páginas",
      "lado a lado"
+    ]
+   },
+   "context": {
+    "en": "Wide screens: show a second page beside the first.",
+    "es": "Pantallas anchas: muestra una segunda página junto a la primera."
+   },
+   "asks": {
+    "en": [
+     "see two websites at once",
+     "put pages side by side",
+     "use both screens of my duo",
+     "show a link beside what i'm reading",
+     "where is other pane in the menu",
+     "open this link next to my page",
+     "swap the two pages",
+     "close the second page on the side"
+    ],
+    "es": [
+     "ver dos sitios a la vez",
+     "poner paginas lado a lado",
+     "usar las dos pantallas de mi duo",
+     "cambiar de lugar las dos paginas",
+     "cerrar la segunda pagina",
+     "abrir este enlace junto a mi pagina"
     ]
    },
    "place": null,
@@ -3085,6 +4741,30 @@
      "invitación",
      "contacto",
      "modelo 3d"
+    ]
+   },
+   "context": {
+    "en": "Pages that offer a pass, event, contact or 3D model.",
+    "es": "Páginas que ofrecen un pase, evento, contacto o modelo 3D."
+   },
+   "asks": {
+    "en": [
+     "add a boarding pass to wallet",
+     "save a calendar invite from a site",
+     "add a contact from a web page",
+     "why doesn't a ticket show in downloads",
+     "open a 3d model in my room",
+     "add to apple wallet button",
+     "an event file opens on its own",
+     "put a coupon in wallet"
+    ],
+    "es": [
+     "agregar un pase de abordar a wallet",
+     "guardar una invitacion de un sitio en el calendario",
+     "agregar un contacto desde una pagina",
+     "por que un boleto no sale en descargas",
+     "abrir un modelo 3d en mi cuarto",
+     "boton para agregar a apple wallet"
     ]
    },
    "place": null,
@@ -3146,6 +4826,30 @@
      "mi perfil"
     ]
    },
+   "context": {
+    "en": "Messages: your account card, name, photo and code to add friends.",
+    "es": "Messages: tu tarjeta de cuenta, nombre, foto y código para amigos."
+   },
+   "asks": {
+    "en": [
+     "change my profile picture",
+     "how do i change my name",
+     "what's on the back of my card",
+     "where do i manage my messages account",
+     "show my username",
+     "update the picture friends see",
+     "what is the card with my number",
+     "see when i joined"
+    ],
+    "es": [
+     "cambiar mi foto de perfil",
+     "como cambio mi nombre",
+     "que hay atras de mi tarjeta",
+     "donde administro mi cuenta de messages",
+     "ver mi nombre de usuario",
+     "desde cuando tengo cuenta"
+    ]
+   },
    "place": "passport",
    "kind": "howto",
    "since": 2612091530,
@@ -3194,6 +4898,30 @@
      "no rellena la contraseña"
     ]
    },
+   "context": {
+    "en": "Logins: why Plain stores no passwords and what fills them in.",
+    "es": "Inicios de sesión: por qué Plain no guarda contraseñas y qué las llena."
+   },
+   "asks": {
+    "en": [
+     "where does plain save my passwords",
+     "autofill my login",
+     "see my saved password",
+     "does plain have a password manager",
+     "passkeys on plain",
+     "use my 1password",
+     "password won't fill",
+     "how do i change a saved password"
+    ],
+    "es": [
+     "donde guarda plain mis contraseñas",
+     "llenar mi inicio de sesion",
+     "ver mi contraseña guardada",
+     "plain tiene administrador de contraseñas",
+     "llaves de acceso en plain",
+     "usar mi gestor de contraseñas"
+    ]
+   },
    "place": null,
    "kind": "absent",
    "since": 2612091530,
@@ -3235,6 +4963,30 @@
      "la página pide fotos"
     ]
    },
+   "context": {
+    "en": "Site Settings: let a site use your camera, microphone or location.",
+    "es": "Site Settings: deja que un sitio use tu cámara, micrófono o ubicación."
+   },
+   "asks": {
+    "en": [
+     "a site can't use my camera",
+     "allow the microphone for a video call",
+     "stop a website asking for my location",
+     "i said no by accident and now it won't work",
+     "take back camera access",
+     "why is location blocked",
+     "what can this site see",
+     "a site can't hear me on a call"
+    ],
+    "es": [
+     "un sitio no puede usar mi camara",
+     "permitir el microfono para una videollamada",
+     "que un sitio deje de pedir mi ubicacion",
+     "dije que no por error y ya no funciona",
+     "quitar el acceso a la camara",
+     "por que esta bloqueada la ubicacion"
+    ]
+   },
    "place": "page.permissions",
    "kind": "howto",
    "since": 2612091530,
@@ -3271,6 +5023,30 @@
      "muchas fotos",
      "cuadrícula de fotos",
      "ver todas las fotos"
+    ]
+   },
+   "context": {
+    "en": "Chat: several photos in one message, shown as a stack.",
+    "es": "Chat: varias fotos en un mensaje, mostradas como una pila."
+   },
+   "asks": {
+    "en": [
+     "photos are stacked on top of each other",
+     "how do i see all the photos someone sent",
+     "open one picture from a bunch",
+     "why are my photos piled up",
+     "spread out photos",
+     "go through the pictures one by one",
+     "collapse the photos again",
+     "grid of pictures in chat"
+    ],
+    "es": [
+     "las fotos estan una sobre otra",
+     "como veo todas las fotos que me mandaron",
+     "abrir una foto de varias",
+     "por que mis fotos estan apiladas",
+     "desplegar las fotos",
+     "pasar las fotos una por una"
     ]
    },
    "place": null,
@@ -3323,6 +5099,30 @@
      "compartir foto"
     ]
    },
+   "context": {
+    "en": "Chat: attach photos, videos or files, and save what you get.",
+    "es": "Chat: adjunta fotos, videos o archivos y guarda lo que recibes."
+   },
+   "asks": {
+    "en": [
+     "send a picture to a friend",
+     "share a video in chat",
+     "how big can a file be",
+     "attach a pdf",
+     "tap to load in a chat",
+     "save a photo someone sent me",
+     "take a photo and send it",
+     "no longer available on a picture"
+    ],
+    "es": [
+     "mandar una foto a un amigo",
+     "compartir un video en el chat",
+     "de que tamaño puede ser un archivo",
+     "adjuntar un pdf",
+     "tap to load en un chat",
+     "guardar una foto que me mandaron"
+    ]
+   },
    "place": null,
    "kind": "howto",
    "since": 2612091530,
@@ -3356,6 +5156,30 @@
      "control de pantalla bloqueada",
      "botón de acción",
      "añadir un control"
+    ]
+   },
+   "context": {
+    "en": "Control Center or Lock Screen: one press to search or go private.",
+    "es": "Centro de control o pantalla bloqueada: un toque para buscar o ir privado."
+   },
+   "asks": {
+    "en": [
+     "open plain from the lock screen",
+     "one press to search from anywhere",
+     "private tab from control center",
+     "put plain on the action button",
+     "plain button in control center",
+     "lock screen button for a private tab",
+     "start a private tab without opening the app",
+     "add plain to control center"
+    ],
+    "es": [
+     "abrir plain desde la pantalla bloqueada",
+     "un boton para buscar desde cualquier lado",
+     "pestaña privada desde el centro de control",
+     "poner plain en el boton de accion",
+     "abrir una pestaña privada sin entrar a la app",
+     "agregar plain al centro de control"
     ]
    },
    "place": null,
@@ -3401,6 +5225,30 @@
      "persona real"
     ]
    },
+   "context": {
+    "en": "This chat: who answers you, where answers come from, and what reaches Abe.",
+    "es": "Este chat: quién te responde, de dónde salen las respuestas y qué le llega a Abe."
+   },
+   "asks": {
+    "en": [
+     "who am i talking to here",
+     "is this a robot",
+     "who is plain team",
+     "does abe read what i write here",
+     "what is this chat",
+     "where does my question go",
+     "can i delete this chat",
+     "where do your answers come from"
+    ],
+    "es": [
+     "con quien hablo aqui",
+     "esto es un robot",
+     "quien es plain team",
+     "abe lee lo que escribo aqui",
+     "que es este chat",
+     "de donde sacas tus respuestas"
+    ]
+   },
    "place": null,
    "kind": "about",
    "since": 2612091530,
@@ -3436,6 +5284,30 @@
      "ventana emergente",
      "permitir ventanas emergentes",
      "emergentes"
+    ]
+   },
+   "context": {
+    "en": "A page tried to open a window: Plain blocked it, how to allow it.",
+    "es": "Una página quiso abrir una ventana: Plain la bloqueó; cómo permitirla."
+   },
+   "asks": {
+    "en": [
+     "a window won't open from a site",
+     "pop up blocked message",
+     "my login window doesn't appear",
+     "allow popups for a site",
+     "stop annoying popups",
+     "a payment window never opens",
+     "why did a new window not show",
+     "let one site open windows"
+    ],
+    "es": [
+     "una ventana no abre desde un sitio",
+     "mensaje de pop up bloqueado",
+     "no aparece mi ventana de inicio de sesion",
+     "permitir ventanas emergentes en un sitio",
+     "detener ventanas emergentes molestas",
+     "la ventana de pago nunca abre"
     ]
    },
    "place": "page.popups",
@@ -3479,6 +5351,30 @@
      "vista de publicación",
      "abrir como pestaña",
      "compartir publicación"
+    ]
+   },
+   "context": {
+    "en": "Instagram, TikTok and other posts: the clean view and the original page.",
+    "es": "Publicaciones de Instagram, TikTok y otras: vista limpia y página original."
+   },
+   "asks": {
+    "en": [
+     "why does an instagram link look different",
+     "open a tiktok in the real app",
+     "see the original post page",
+     "link from a friend opens a simple view",
+     "show website for a post",
+     "where did the instagram page go",
+     "open a post in the instagram app",
+     "keep a post as a tab"
+    ],
+    "es": [
+     "por que un enlace de instagram se ve distinto",
+     "abrir un tiktok en la app real",
+     "ver la pagina original de la publicacion",
+     "el enlace de un amigo abre una vista sencilla",
+     "donde quedo la pagina de instagram",
+     "abrir una publicacion en la app de instagram"
     ]
    },
    "place": null,
@@ -3528,6 +5424,30 @@
      "rastrearme"
     ]
    },
+   "context": {
+    "en": "Settings, Privacy Report: how many trackers Plain stopped for you.",
+    "es": "Settings, Privacy Report: cuántos rastreadores detuvo Plain por ti."
+   },
+   "asks": {
+    "en": [
+     "how many trackers were blocked",
+     "what is plain protecting me from",
+     "which sites tried to track me",
+     "proof that blocking works",
+     "see what plain stopped this month",
+     "tracker count for this page",
+     "do private tabs show in the report",
+     "is this report sent anywhere"
+    ],
+    "es": [
+     "cuantos rastreadores se bloquearon",
+     "de que me protege plain",
+     "que sitios intentaron rastrearme",
+     "prueba de que el bloqueo funciona",
+     "ver que detuvo plain este mes",
+     "cuantos rastreadores tiene esta pagina"
+    ]
+   },
    "place": "settings.privacyReport",
    "kind": "howto",
    "since": 2612091530,
@@ -3568,6 +5488,30 @@
      "venden mis datos",
      "wifi público",
      "mis datos están seguros"
+    ]
+   },
+   "context": {
+    "en": "What stays on your phone, what leaves it, and what Plain collects.",
+    "es": "Qué se queda en tu teléfono, qué sale de él y qué junta Plain."
+   },
+   "asks": {
+    "en": [
+     "does plain track me",
+     "what data does plain collect",
+     "do you sell my information",
+     "where does my history go",
+     "is plain private",
+     "who can see my browsing",
+     "does plain use my data for ads",
+     "what leaves my phone"
+    ],
+    "es": [
+     "plain me rastrea",
+     "que datos junta plain",
+     "venden mi informacion",
+     "a donde va mi historial",
+     "plain es privado",
+     "quien puede ver lo que navego"
     ]
    },
    "place": null,
@@ -3624,6 +5568,30 @@
      "abrir una pestaña privada"
     ]
    },
+   "context": {
+    "en": "Tabs: browse without a trace, locked with Face ID when you leave.",
+    "es": "Pestañas: navega sin dejar rastro, con bloqueo de Face ID al salir."
+   },
+   "asks": {
+    "en": [
+     "browse without saving history",
+     "incognito mode",
+     "open a private window",
+     "why does it ask face id for private tabs",
+     "private tabs need my passcode",
+     "turn off the private lock",
+     "open a link privately",
+     "private browsing is locked"
+    ],
+    "es": [
+     "navegar sin guardar historial",
+     "modo incognito",
+     "abrir una ventana privada",
+     "por que pide face id para las pestañas privadas",
+     "pestañas privadas bloqueadas",
+     "abrir un enlace en privado"
+    ]
+   },
    "place": "tabs.private",
    "kind": "howto",
    "since": 2612091530,
@@ -3659,6 +5627,30 @@
      "perfil",
      "trabajo",
      "pestañas separadas"
+    ]
+   },
+   "context": {
+    "en": "Tabs: keep work and personal browsing apart with separate profiles.",
+    "es": "Pestañas: separa el trabajo y lo personal con perfiles distintos."
+   },
+   "asks": {
+    "en": [
+     "separate work and personal browsing",
+     "sign into two accounts on one site",
+     "different logins for work",
+     "keep family tabs apart",
+     "multiple users in one browser",
+     "make a second set of bookmarks",
+     "how do i switch between work and home",
+     "delete a profile"
+    ],
+    "es": [
+     "separar el trabajo y lo personal al navegar",
+     "entrar con dos cuentas en un sitio",
+     "sesiones distintas para el trabajo",
+     "separar las pestañas de la familia",
+     "varios usuarios en un navegador",
+     "tener otra lista de marcadores"
     ]
    },
    "place": "tabs.switcher",
@@ -3706,6 +5698,30 @@
      "reacciono a un mensaje"
     ]
    },
+   "context": {
+    "en": "Chat: answer a message with an emoji.",
+    "es": "Chat: responde a un mensaje con un emoji."
+   },
+   "asks": {
+    "en": [
+     "put a heart on a message",
+     "thumbs up a message",
+     "react without writing",
+     "add an emoji to what a friend said",
+     "take back a reaction",
+     "how do i like a message",
+     "double tap to react",
+     "send a quick emoji"
+    ],
+    "es": [
+     "poner un corazon a un mensaje",
+     "dar un pulgar arriba a un mensaje",
+     "reaccionar sin escribir",
+     "agregar un emoji a lo que dijo un amigo",
+     "quitar una reaccion",
+     "como le doy me gusta a un mensaje"
+    ]
+   },
    "place": null,
    "kind": "howto",
    "since": 2612091530,
@@ -3746,6 +5762,30 @@
      "copia sin conexión",
      "guardar artículo",
      "leer más tarde"
+    ]
+   },
+   "context": {
+    "en": "More menu: keep an article to read later, even offline.",
+    "es": "Menú More: guarda un artículo para leerlo después, incluso sin conexión."
+   },
+   "asks": {
+    "en": [
+     "save an article for later",
+     "read this on the plane",
+     "keep a page offline",
+     "how do i save without bookmarking",
+     "come back to this page tonight",
+     "read it when i have wifi",
+     "it says showing your saved copy",
+     "save an article from another app to read later"
+    ],
+    "es": [
+     "guardar un articulo para despues",
+     "leer esto en el avion",
+     "conservar una pagina sin conexion",
+     "guardar sin hacer un marcador",
+     "volver a esta pagina esta noche",
+     "leerlo cuando tenga wifi"
     ]
    },
    "place": "page.readLater",
@@ -3810,6 +5850,30 @@
      "ocultar que leí"
     ]
    },
+   "context": {
+    "en": "Passport, Read Receipts: who sees when you read, and the status words.",
+    "es": "Passport, Read Receipts: quién ve cuándo lees y qué significan los estados."
+   },
+   "asks": {
+    "en": [
+     "don't let friends see that i read their message",
+     "what does delivered mean",
+     "how do i know they read it",
+     "hide the seen status",
+     "who has read my group message",
+     "turn off blue ticks",
+     "what is the difference between sent and read",
+     "stop showing that i'm online"
+    ],
+    "es": [
+     "que mis amigos no vean que lei su mensaje",
+     "que significa delivered",
+     "como se si lo leyeron",
+     "ocultar el visto",
+     "quien leyo mi mensaje de grupo",
+     "que diferencia hay entre sent y read"
+    ]
+   },
    "place": "passport.readReceipts",
    "kind": "howto",
    "since": 2612091530,
@@ -3858,6 +5922,30 @@
      "leo un artículo"
     ]
    },
+   "context": {
+    "en": "More menu: strip an article down to its text without clutter.",
+    "es": "Menú More: deja un artículo solo en texto, sin estorbos."
+   },
+   "asks": {
+    "en": [
+     "remove ads and clutter from an article",
+     "make the page easy to read",
+     "clean view of a long article",
+     "how do i change the font size in reader",
+     "no reader button on this page",
+     "read without distractions",
+     "plain text version of a page",
+     "why is reader missing"
+    ],
+    "es": [
+     "quitar anuncios y estorbos de un articulo",
+     "hacer la pagina facil de leer",
+     "vista limpia de un articulo largo",
+     "como cambio el tamaño de letra en reader",
+     "no hay boton de reader en esta pagina",
+     "leer sin distracciones"
+    ]
+   },
    "place": "page.reader",
    "kind": "howto",
    "since": 2612091530,
@@ -3889,6 +5977,30 @@
     "es": [
      "lista de lectura",
      "páginas guardadas"
+    ]
+   },
+   "context": {
+    "en": "More menu: pages you saved for later, to open, search or clear.",
+    "es": "Menú More: páginas guardadas para después, para abrir, buscar o quitar."
+   },
+   "asks": {
+    "en": [
+     "where are the articles i saved",
+     "find a page i saved last week",
+     "mark an article as read",
+     "delete from my saved list",
+     "search my saved pages",
+     "what's unread in my list",
+     "where did read later put it",
+     "clean up what i saved"
+    ],
+    "es": [
+     "donde estan los articulos que guarde",
+     "encontrar una pagina que guarde la semana pasada",
+     "marcar un articulo como leido",
+     "borrar de mi lista guardada",
+     "buscar entre mis paginas guardadas",
+     "que no he leido en mi lista"
     ]
    },
    "place": "readingList",
@@ -3934,6 +6046,30 @@
      "refrescar"
     ]
    },
+   "context": {
+    "en": "Reload button: force a fresh copy when a page looks old or stuck.",
+    "es": "Botón de recargar: fuerza una copia nueva si la página se ve vieja."
+   },
+   "asks": {
+    "en": [
+     "the page is showing old content",
+     "force a fresh load",
+     "refresh doesn't fix the page",
+     "site changed but i see the old one",
+     "clear the cache for one page",
+     "hard refresh on iphone",
+     "page is stuck on an old version",
+     "the update is not showing"
+    ],
+    "es": [
+     "la pagina muestra contenido viejo",
+     "forzar una carga nueva",
+     "recargar no arregla la pagina",
+     "el sitio cambio pero veo el viejo",
+     "borrar el cache de una pagina",
+     "recarga forzada en iphone"
+    ]
+   },
    "place": null,
    "kind": "howto",
    "since": 2612091530,
@@ -3970,6 +6106,30 @@
      "reabrir pestaña",
      "cerré una pestaña",
      "recuperar pestaña"
+    ]
+   },
+   "context": {
+    "en": "Tab closed by accident: bring it right back.",
+    "es": "Cerraste una pestaña por error: recupérala al instante."
+   },
+   "asks": {
+    "en": [
+     "i closed a tab by mistake",
+     "bring back the page i just closed",
+     "undo closing a tab",
+     "recover a closed website",
+     "the notice disappeared too fast",
+     "restore my last tab",
+     "get back the page i closed an hour ago",
+     "can i reopen a private tab"
+    ],
+    "es": [
+     "cerre una pestaña por error",
+     "recuperar la pagina que acabo de cerrar",
+     "deshacer el cierre de una pestaña",
+     "recuperar un sitio cerrado",
+     "el aviso desaparecio muy rapido",
+     "restaurar mi ultima pestaña"
     ]
    },
    "place": "tabs.menu",
@@ -4014,6 +6174,30 @@
      "contestar a un mensaje"
     ]
    },
+   "context": {
+    "en": "Chat: answer one specific message and show what you're replying to.",
+    "es": "Chat: responde a un mensaje en concreto y muestra a cuál contestas."
+   },
+   "asks": {
+    "en": [
+     "answer one message in a busy group",
+     "quote what a friend said",
+     "respond to an older message",
+     "show which message i'm replying to",
+     "reply to a photo",
+     "swipe to answer",
+     "how do i quote someone",
+     "see the time of each message"
+    ],
+    "es": [
+     "contestar un mensaje en un grupo con mucho movimiento",
+     "citar lo que dijo un amigo",
+     "responder a un mensaje anterior",
+     "mostrar a cual mensaje respondo",
+     "responder a una foto",
+     "ver la hora de cada mensaje"
+    ]
+   },
    "place": null,
    "kind": "howto",
    "since": 2612091530,
@@ -4050,6 +6234,30 @@
      "problema",
      "sugerencia",
      "comentarios"
+    ]
+   },
+   "context": {
+    "en": "Chat with Plain Team: tell Abe about a bug or send feedback.",
+    "es": "Chat con Plain Team: cuéntale a Abe de un error o manda tu opinión."
+   },
+   "asks": {
+    "en": [
+     "i found a bug",
+     "something in the app is broken",
+     "tell the developer something",
+     "send feedback about plain",
+     "what do you get when i report",
+     "i have a suggestion",
+     "contact the person who made this",
+     "what does send to abe share"
+    ],
+    "es": [
+     "encontre un error",
+     "algo de la app esta roto",
+     "decirle algo al desarrollador",
+     "mandar comentarios sobre plain",
+     "que reciben cuando reporto",
+     "tengo una sugerencia"
     ]
    },
    "place": null,
@@ -4090,6 +6298,30 @@
      "resumen malo",
      "resumen engañoso",
      "denunciar resumen"
+    ]
+   },
+   "context": {
+    "en": "Summary sheet: flag a summary that is wrong or harmful.",
+    "es": "Hoja de resumen: marca un resumen que está mal o es dañino."
+   },
+   "asks": {
+    "en": [
+     "the summary got it wrong",
+     "report a bad summary",
+     "summary says something offensive",
+     "flag an incorrect ai summary",
+     "what is the little flag",
+     "why is send greyed out",
+     "the summary lied about the article",
+     "does reporting share my account"
+    ],
+    "es": [
+     "el resumen se equivoco",
+     "reportar un mal resumen",
+     "el resumen dice algo ofensivo",
+     "marcar un resumen incorrecto",
+     "que es la banderita",
+     "por que send esta gris"
     ]
    },
    "place": null,
@@ -4142,6 +6374,30 @@
      "imágenes"
     ]
    },
+   "context": {
+    "en": "Pages: keep a picture in Photos or copy it to paste elsewhere.",
+    "es": "Páginas: guarda una imagen en Fotos o cópiala para pegarla en otro lado."
+   },
+   "asks": {
+    "en": [
+     "save a picture from a website",
+     "download an image to my photos",
+     "copy a photo to paste in a message",
+     "keep a meme",
+     "grab a picture from a page",
+     "save an image that is also a link",
+     "get the pic out of a site",
+     "put a web image in my camera roll"
+    ],
+    "es": [
+     "guardar una imagen de un sitio",
+     "descargar una imagen a mis fotos",
+     "copiar una foto para pegarla en un mensaje",
+     "quedarme con un meme",
+     "sacar una imagen de una pagina",
+     "pasar una imagen web a mi carrete"
+    ]
+   },
    "place": null,
    "kind": "howto",
    "since": 2612091530,
@@ -4180,6 +6436,30 @@
      "buscar conversación",
      "buscar personas",
      "buscar en mis conversaciones"
+    ]
+   },
+   "context": {
+    "en": "Messages: find a chat by name or by a word from its last message.",
+    "es": "Messages: encuentra un chat por nombre o por una palabra del último mensaje."
+   },
+   "asks": {
+    "en": [
+     "find a conversation fast",
+     "look for a friend in my chats",
+     "search for a word in my messages",
+     "where is the search in messages",
+     "can i search old messages",
+     "no conversations match",
+     "find the chat with my mom",
+     "list is too long to scroll"
+    ],
+    "es": [
+     "encontrar una conversacion rapido",
+     "buscar a un amigo en mis chats",
+     "buscar una palabra en mis mensajes",
+     "donde esta la busqueda en messages",
+     "puedo buscar mensajes viejos",
+     "encontrar el chat con mi mama"
     ]
    },
    "place": null,
@@ -4223,6 +6503,30 @@
      "cambiar buscador"
     ]
    },
+   "context": {
+    "en": "Settings, Search Engine: choose who answers searches from the bar.",
+    "es": "Settings, Search Engine: elige quién responde las búsquedas de la barra."
+   },
+   "asks": {
+    "en": [
+     "use duckduckgo instead of google",
+     "change what happens when i search",
+     "switch to a private search",
+     "use my own search site",
+     "make bing the default",
+     "which searches are available",
+     "search with kagi",
+     "stop google searches"
+    ],
+    "es": [
+     "usar duckduckgo en vez de google",
+     "cambiar lo que pasa al buscar",
+     "pasar a una busqueda privada",
+     "usar mi propio sitio de busqueda",
+     "poner bing como predeterminado",
+     "cuales buscadores hay"
+    ]
+   },
    "place": "settings.searchEngine",
    "kind": "howto",
    "since": 2612091530,
@@ -4259,6 +6563,30 @@
      "pantalla de inicio",
      "pantalla bloqueada",
      "buscar desde inicio"
+    ]
+   },
+   "context": {
+    "en": "Home Screen or Lock Screen: a widget that starts a search in one tap.",
+    "es": "Pantalla de inicio o bloqueo: un widget que inicia una búsqueda de un toque."
+   },
+   "asks": {
+    "en": [
+     "add a search box to my home screen",
+     "search from my home screen",
+     "put a plain widget on my phone",
+     "plain widget for the lock screen",
+     "widget sizes",
+     "tap a widget to open a favorite",
+     "home screen search bar like google's",
+     "how do i add the search bar to my screen"
+    ],
+    "es": [
+     "poner una caja de busqueda en mi pantalla de inicio",
+     "buscar desde mi pantalla de inicio",
+     "poner un widget de plain en mi telefono",
+     "abrir un favorito desde un widget",
+     "tamaños del widget",
+     "como pongo la barra de busqueda en mi pantalla"
     ]
    },
    "place": null,
@@ -4298,6 +6626,30 @@
      "mandar a un amigo",
      "enviar enlace",
      "mandar esta página"
+    ]
+   },
+   "context": {
+    "en": "More menu: send the page you're on to a friend as a chat message.",
+    "es": "Menú More: manda la página que ves a un amigo como mensaje de chat."
+   },
+   "asks": {
+    "en": [
+     "send this site to a friend",
+     "share a page in chat",
+     "message a link to my sister",
+     "send an article to two people",
+     "write a note with a page",
+     "why is send missing",
+     "send an article to a friend without copying the link",
+     "forward a page"
+    ],
+    "es": [
+     "mandar este sitio a un amigo",
+     "compartir una pagina por chat",
+     "enviarle un enlace a mi hermana",
+     "mandar un articulo a dos personas",
+     "escribir una nota con una pagina",
+     "por que falta send"
     ]
    },
    "place": "page.send",
@@ -4342,6 +6694,30 @@
      "desde otra app",
      "compartir a plain",
      "enviar más tarde"
+    ]
+   },
+   "context": {
+    "en": "Other apps' share sheet: send to Plain friends or save to Plain.",
+    "es": "Hoja de compartir de otras apps: manda a amigos de Plain o guarda en Plain."
+   },
+   "asks": {
+    "en": [
+     "send a link from another app to a friend on plain",
+     "share a tweet to plain",
+     "send a youtube video to a friend without opening plain",
+     "plain missing in the share sheet",
+     "no friends show when i share",
+     "share sheet says sign in to messages",
+     "share failed try again",
+     "send later from outside plain"
+    ],
+    "es": [
+     "mandar un enlace de otra app a un amigo de plain",
+     "compartir algo de instagram a plain",
+     "mandar un video a un amigo sin abrir plain",
+     "plain no sale al compartir",
+     "no salen amigos al compartir",
+     "dice que inicie sesion en messages"
     ]
    },
    "place": null,
@@ -4403,6 +6779,30 @@
      "imprimo una página"
     ]
    },
+   "context": {
+    "en": "More menu: share a link, print, save as PDF or add to Home Screen.",
+    "es": "Menú More: comparte un enlace, imprime, guarda en PDF o agrega al inicio."
+   },
+   "asks": {
+    "en": [
+     "print this page",
+     "save a page as a pdf",
+     "put a website on my home screen",
+     "share the address of a page",
+     "copy the link to a page",
+     "send a page through airdrop",
+     "add a site to my home screen like an app",
+     "why did the link lose the tracking part"
+    ],
+    "es": [
+     "imprimir esta pagina",
+     "guardar una pagina como pdf",
+     "poner un sitio en mi pantalla de inicio",
+     "compartir la direccion de una pagina",
+     "copiar el enlace de una pagina",
+     "mandar una pagina por airdrop"
+    ]
+   },
    "place": "page.share",
    "kind": "howto",
    "since": 2612091530,
@@ -4445,6 +6845,30 @@
      "automatización"
     ]
    },
+   "context": {
+    "en": "Siri and Shortcuts: actions that open tabs, search and favorites.",
+    "es": "Siri y Shortcuts: acciones para abrir pestañas, buscar y favoritos."
+   },
+   "asks": {
+    "en": [
+     "ask siri to search in plain",
+     "automate opening a site",
+     "open a favorite with my voice",
+     "make a shortcut for a private tab",
+     "voice command for a new tab",
+     "what can siri do with plain",
+     "add plain to an automation",
+     "say hey siri to browse"
+    ],
+    "es": [
+     "pedirle a siri que busque en plain",
+     "automatizar la apertura de un sitio",
+     "abrir un favorito con mi voz",
+     "hacer un atajo para una pestaña privada",
+     "comando de voz para una pestaña nueva",
+     "que puede hacer siri con plain"
+    ]
+   },
    "place": null,
    "kind": "howto",
    "since": 2612091530,
@@ -4479,6 +6903,30 @@
      "dejar de traducir",
      "idioma original",
      "quitar traducción"
+    ]
+   },
+   "context": {
+    "en": "Translated pages: switch back to the page's own language.",
+    "es": "Páginas traducidas: vuelve al idioma original de la página."
+   },
+   "asks": {
+    "en": [
+     "undo the translation",
+     "see the page in its original language",
+     "stop translating this tab",
+     "translation is wrong show me the real text",
+     "turn translation off",
+     "the next pages keep translating",
+     "go back to the foreign text",
+     "page is still translated"
+    ],
+    "es": [
+     "deshacer la traduccion",
+     "ver la pagina en su idioma original",
+     "dejar de traducir esta pestaña",
+     "la traduccion esta mal quiero el texto real",
+     "apagar la traduccion",
+     "las siguientes paginas se siguen traduciendo"
     ]
    },
    "place": "page.translate",
@@ -4528,6 +6976,30 @@
      "al lado de la página"
     ]
    },
+   "context": {
+    "en": "Wide screens: keep Reader, Find, History or Messages next to the page.",
+    "es": "Pantallas anchas: Reader, Find, History o Messages junto a la página."
+   },
+   "asks": {
+    "en": [
+     "chat while browsing",
+     "keep my messages next to the page",
+     "see history beside the page",
+     "make the panel wider",
+     "panel is covering my page",
+     "close the panel with reader and history",
+     "read and search at once on ipad",
+     "keyboard shortcut to open the side panel"
+    ],
+    "es": [
+     "chatear mientras navego",
+     "tener mis mensajes junto a la pagina",
+     "ver el historial al lado de la pagina",
+     "hacer el panel mas ancho",
+     "el panel tapa mi pagina",
+     "cerrar el panel lateral"
+    ]
+   },
    "place": null,
    "kind": "howto",
    "since": 2612091530,
@@ -4563,6 +7035,30 @@
      "salir de mensajes"
     ]
    },
+   "context": {
+    "en": "Passport: leave your Messages account on this iPhone.",
+    "es": "Passport: sal de tu cuenta de Messages en este iPhone."
+   },
+   "asks": {
+    "en": [
+     "log out of messages",
+     "leave my account on this phone",
+     "stop messages on this iphone",
+     "will signing out erase my chats",
+     "do i keep my account if i log out",
+     "does browsing still work if i sign out",
+     "remove my chats from this device",
+     "get out of my chat account"
+    ],
+    "es": [
+     "cerrar sesion en messages",
+     "salir de mi cuenta en este telefono",
+     "dejar messages en este iphone",
+     "si cierro sesion se borran mis chats",
+     "si salgo sigo teniendo mi cuenta",
+     "sigue funcionando el navegador si cierro sesion"
+    ]
+   },
    "place": "passport.signOut",
    "kind": "howto",
    "since": 2612091530,
@@ -4596,6 +7092,30 @@
      "no se publica",
      "enlace no permitido",
      "ya publicaste esto"
+    ]
+   },
+   "context": {
+    "en": "Site Comments: the reason shown when your comment is refused.",
+    "es": "Site Comments: el motivo que aparece cuando tu comentario es rechazado."
+   },
+   "asks": {
+    "en": [
+     "my comment is rejected",
+     "why can't i post a comment",
+     "it says i already posted this",
+     "comment with a link won't send",
+     "commenting is paused",
+     "wait a little while to post again",
+     "the arrow button does nothing",
+     "can't write on a site"
+    ],
+    "es": [
+     "me rechazan el comentario",
+     "por que no puedo publicar un comentario",
+     "dice que ya publique esto",
+     "un comentario con enlace no se envia",
+     "los comentarios estan pausados",
+     "el boton de la flecha no hace nada"
     ]
    },
    "place": null,
@@ -4646,6 +7166,30 @@
      "comentar en una página"
     ]
    },
+   "context": {
+    "en": "Address bar bubble: the public thread every website has in Plain.",
+    "es": "Burbuja de la barra: el hilo público que cada sitio tiene en Plain."
+   },
+   "asks": {
+    "en": [
+     "read what other people say about a website",
+     "leave a comment on a site",
+     "public chat for every page",
+     "who sees my comments",
+     "reply to someone's comment",
+     "send a comment to a friend",
+     "like a comment",
+     "what is the speech bubble"
+    ],
+    "es": [
+     "leer lo que otros dicen de un sitio",
+     "dejar un comentario en un sitio",
+     "chat publico para cada pagina",
+     "quien ve mis comentarios",
+     "responder el comentario de alguien",
+     "que es la burbuja de la barra"
+    ]
+   },
    "place": "page.comments",
    "kind": "howto",
    "since": 2612091530,
@@ -4684,6 +7228,30 @@
      "solo para este sitio",
      "ajustes de este sitio",
      "para un sitio"
+    ]
+   },
+   "context": {
+    "en": "More menu: the choices Plain remembers for one website.",
+    "es": "Menú More: las opciones que Plain recuerda para un sitio."
+   },
+   "asks": {
+    "en": [
+     "change something just for one site",
+     "where are the options for this website",
+     "does plain remember my choices",
+     "reset choices for a site",
+     "what settings can a site have",
+     "where do i find zoom and popups",
+     "per site options",
+     "one place for site options"
+    ],
+    "es": [
+     "cambiar algo solo para un sitio",
+     "donde estan las opciones de este sitio",
+     "plain recuerda mis opciones",
+     "restablecer las opciones de un sitio",
+     "que ajustes puede tener un sitio",
+     "opciones por sitio"
     ]
    },
    "place": "page.siteSettings",
@@ -4730,6 +7298,30 @@
      "lado a lado",
      "separar pestañas",
      "intercambiar lados"
+    ]
+   },
+   "context": {
+    "en": "Wide screens: drag one tab onto another to see both side by side.",
+    "es": "Pantallas anchas: arrastra una pestaña sobre otra para verlas juntas."
+   },
+   "asks": {
+    "en": [
+     "two tabs stuck together in the sidebar",
+     "join two tabs into one split",
+     "drag a tab onto another",
+     "separate tabs that are split",
+     "flip left and right tabs",
+     "close just one half of a split",
+     "undo a split tab",
+     "combine tabs in the tab strip"
+    ],
+    "es": [
+     "dos pestañas pegadas en la barra lateral",
+     "unir dos pestañas",
+     "arrastrar una pestaña sobre otra",
+     "separar pestañas divididas",
+     "cambiar de lado las pestañas",
+     "cerrar solo una mitad"
     ]
    },
    "place": null,
@@ -4779,6 +7371,30 @@
      "pauso la lectura"
     ]
    },
+   "context": {
+    "en": "Address bar headphones: pause or stop a page being read aloud.",
+    "es": "Audífonos de la barra: pausa o detén una página que se lee en voz alta."
+   },
+   "asks": {
+    "en": [
+     "make it stop talking",
+     "pause the reading",
+     "the page is still reading aloud",
+     "stop the voice reading the page",
+     "how do i quiet the article",
+     "turn off read aloud",
+     "resume reading after a pause",
+     "it won't stop reading to me"
+    ],
+    "es": [
+     "que deje de hablar",
+     "pausar la lectura",
+     "la pagina sigue leyendo en voz alta",
+     "callar la voz que lee la pagina",
+     "como paro la lectura",
+     "seguir leyendo despues de pausar"
+    ]
+   },
    "place": "page.listen",
    "kind": "howto",
    "since": 2612091530,
@@ -4823,6 +7439,30 @@
      "resumo una página"
     ]
    },
+   "context": {
+    "en": "More menu: a short summary of an article, written on your iPhone.",
+    "es": "Menú More: un resumen corto del artículo, escrito en tu iPhone."
+   },
+   "asks": {
+    "en": [
+     "give me the short version of an article",
+     "tldr of this page",
+     "summarize a long post",
+     "where is the summary button",
+     "summary option is missing",
+     "pinch to summarize",
+     "what pages were used for the summary",
+     "does it need apple intelligence"
+    ],
+    "es": [
+     "dame la version corta de un articulo",
+     "resumen de esta pagina",
+     "resumir una publicacion larga",
+     "donde esta el boton de resumen",
+     "no aparece la opcion de resumen",
+     "para resumir necesito apple intelligence"
+    ]
+   },
    "place": "page.summarize",
    "kind": "howto",
    "since": 2612091530,
@@ -4861,6 +7501,30 @@
      "cuenta diferente",
      "usar una cuenta nueva",
      "otro correo"
+    ]
+   },
+   "context": {
+    "en": "Signing in with another account: what switching deletes on this phone.",
+    "es": "Entrar con otra cuenta: qué borra el cambio en este teléfono."
+   },
+   "asks": {
+    "en": [
+     "it says this is a different account",
+     "sign in with another email",
+     "what happens to my chats if i switch",
+     "use a new account",
+     "cancel switching accounts",
+     "why did my sign in not match",
+     "will my old messages be lost",
+     "different account warning"
+    ],
+    "es": [
+     "dice que es una cuenta diferente",
+     "entrar con otro correo",
+     "que pasa con mis chats si cambio",
+     "usar una cuenta nueva",
+     "mejor no cambiar de cuenta",
+     "por que no coincide mi inicio de sesion"
     ]
    },
    "place": null,
@@ -4904,6 +7568,30 @@
      "cambiar a ventana"
     ]
    },
+   "context": {
+    "en": "Address bar: jump to a page you already have open instead of a copy.",
+    "es": "Barra de direcciones: salta a una página que ya tienes abierta."
+   },
+   "asks": {
+    "en": [
+     "stop opening the same page twice",
+     "go to an open tab by typing its name",
+     "which tab was that site in",
+     "find an open tab fast",
+     "search my open tabs",
+     "avoid duplicate tabs",
+     "it says switch to window when i type a site",
+     "the row that says switch to tab"
+    ],
+    "es": [
+     "no abrir la misma pagina dos veces",
+     "ir a una pestaña abierta escribiendo su nombre",
+     "en que pestaña estaba ese sitio",
+     "encontrar una pestaña abierta rapido",
+     "buscar entre mis pestañas abiertas",
+     "evitar pestañas repetidas"
+    ]
+   },
    "place": null,
    "kind": "howto",
    "since": 2612091530,
@@ -4945,6 +7633,30 @@
      "disposición de pestañas",
      "pestañas al lado",
      "barra lateral"
+    ]
+   },
+   "context": {
+    "en": "Settings, Tab Layout: tabs above the page or in a side list.",
+    "es": "Settings, Tab Layout: pestañas sobre la página o en una lista lateral."
+   },
+   "asks": {
+    "en": [
+     "put tabs on the side",
+     "move the tab bar",
+     "tabs in a sidebar",
+     "vertical tabs",
+     "tab list is greyed out",
+     "change where my tabs show",
+     "hide the tab list on the side",
+     "show tab names"
+    ],
+    "es": [
+     "poner las pestañas a un lado",
+     "mover la barra de pestañas",
+     "pestañas en una barra lateral",
+     "pestañas verticales",
+     "la lista de pestañas esta en gris",
+     "cambiar donde salen mis pestañas"
     ]
    },
    "place": "settings.tabLayout",
@@ -5013,6 +7725,30 @@
      "mantener apretado pestañas"
     ]
    },
+   "context": {
+    "en": "Tabs button: see all your open pages and close or find them.",
+    "es": "Botón Tabs: ve todas tus páginas abiertas, ciérralas o búscalas."
+   },
+   "asks": {
+    "en": [
+     "see all my open pages",
+     "how do i switch tabs",
+     "close tabs from the overview",
+     "what are the two squares in the bar",
+     "go to the next tab quickly",
+     "where is the tab overview",
+     "swipe to close a page",
+     "list of everything i have open"
+    ],
+    "es": [
+     "ver todas mis paginas abiertas",
+     "como cambio de pestaña",
+     "cerrar pestañas desde la vista general",
+     "que son los dos cuadritos de la barra",
+     "pasar rapido a la siguiente pestaña",
+     "donde esta la vista general de pestañas"
+    ]
+   },
    "place": "tabs.switcher",
    "kind": "howto",
    "since": 2612091530,
@@ -5073,6 +7809,30 @@
      "mantener presionado pestañas"
     ]
    },
+   "context": {
+    "en": "Touch and hold Tabs: shortcuts for new, previous, next and close.",
+    "es": "Mantén presionado Tabs: atajos para nueva, anterior, siguiente y cerrar."
+   },
+   "asks": {
+    "en": [
+     "what happens if i hold the tabs button",
+     "quick tab actions",
+     "go to previous tab fast",
+     "hidden menu on the tabs button",
+     "what is show all tabs",
+     "tab shortcuts without opening the overview",
+     "all tab options in one place",
+     "menu when i press and hold the squares"
+    ],
+    "es": [
+     "que pasa si dejo presionado el boton de tabs",
+     "acciones rapidas de pestañas",
+     "ir rapido a la pestaña anterior",
+     "menu escondido en el boton de tabs",
+     "que hace show all tabs",
+     "todas las opciones de pestañas en un lugar"
+    ]
+   },
    "place": null,
    "kind": "howto",
    "since": 2612091530,
@@ -5108,6 +7868,30 @@
      "términos",
      "edad",
      "qué está permitido"
+    ]
+   },
+   "context": {
+    "en": "Settings, About: the rules for using Plain and what gets enforced.",
+    "es": "Settings, About: las reglas para usar Plain y qué se aplica."
+   },
+   "asks": {
+    "en": [
+     "what is not allowed in plain",
+     "how old do i need to be",
+     "can two people share an account",
+     "what gets people banned",
+     "rules for using messages",
+     "can i make a fake account",
+     "what happens if i break the rules",
+     "is harassment allowed"
+    ],
+    "es": [
+     "que no se permite en plain",
+     "cuantos años necesito tener",
+     "dos personas pueden compartir una cuenta",
+     "por que banean a la gente",
+     "reglas para usar messages",
+     "puedo hacer una cuenta falsa"
     ]
    },
    "place": null,
@@ -5164,6 +7948,30 @@
      "página en otro idioma"
     ]
    },
+   "context": {
+    "en": "More menu: read a page in a language you don't know, offline.",
+    "es": "Menú More: lee una página en un idioma que no conoces, sin conexión."
+   },
+   "asks": {
+    "en": [
+     "this site is in another language",
+     "translate a foreign page",
+     "read a japanese website",
+     "does translation work offline",
+     "where is the translate button",
+     "it asked if i want to translate",
+     "page in spanish i can't read",
+     "make the page english"
+    ],
+    "es": [
+     "este sitio esta en otro idioma",
+     "traducir una pagina extranjera",
+     "leer un sitio en japones",
+     "la traduccion funciona sin conexion",
+     "donde esta el boton de traducir",
+     "pagina en ingles que no entiendo"
+    ]
+   },
    "place": "page.translate",
    "kind": "howto",
    "since": 2612091530,
@@ -5205,6 +8013,30 @@
      "quitar de bloqueados"
     ]
    },
+   "context": {
+    "en": "Passport, Blocked: let someone message you again.",
+    "es": "Passport, Blocked: deja que alguien vuelva a escribirte."
+   },
+   "asks": {
+    "en": [
+     "i blocked someone by mistake",
+     "let a person message me again",
+     "see who i blocked",
+     "take someone off my blocked list",
+     "make up with a friend and unblock",
+     "will they know i unblocked",
+     "where is my block list",
+     "undo a block"
+    ],
+    "es": [
+     "bloquee a alguien por error",
+     "dejar que una persona me escriba otra vez",
+     "ver a quien bloquee",
+     "quitar a alguien de mi lista de bloqueados",
+     "desbloquear a un amigo",
+     "donde esta mi lista de bloqueados"
+    ]
+   },
    "place": "passport",
    "kind": "howto",
    "since": 2612091530,
@@ -5240,6 +8072,30 @@
      "qué hay de nuevo",
      "nueva versión",
      "actualización"
+    ]
+   },
+   "context": {
+    "en": "Chat answer: the biggest changes in Plain 1.0.",
+    "es": "Respuesta del chat: los cambios principales de Plain 1.0."
+   },
+   "asks": {
+    "en": [
+     "what changed in the latest update",
+     "new features",
+     "what is new in plain",
+     "did you add something",
+     "what's different in this version",
+     "what can plain do now",
+     "recent changes",
+     "release notes"
+    ],
+    "es": [
+     "que cambio en la ultima actualizacion",
+     "funciones nuevas",
+     "que hay de nuevo en plain",
+     "agregaron algo",
+     "que es diferente en esta version",
+     "que puede hacer plain ahora"
     ]
    },
    "place": null,
@@ -5281,6 +8137,30 @@
      "cambiar de ventana"
     ]
    },
+   "context": {
+    "en": "iPad: open a second Plain window with its own tabs.",
+    "es": "iPad: abre una segunda ventana de Plain con sus propias pestañas."
+   },
+   "asks": {
+    "en": [
+     "open a second window",
+     "two windows of plain on my ipad",
+     "switch between windows",
+     "new window shortcut",
+     "why can't i open a window on iphone",
+     "have two sets of tabs at once on my ipad",
+     "how many tabs in each window",
+     "move to another window"
+    ],
+    "es": [
+     "abrir una segunda ventana",
+     "dos ventanas de plain en mi ipad",
+     "cambiar entre ventanas",
+     "atajo para ventana nueva",
+     "por que no puedo abrir una ventana en iphone",
+     "tener dos grupos de pestañas en mi ipad"
+    ]
+   },
    "place": null,
    "kind": "howto",
    "since": 2612091530,
@@ -5318,6 +8198,30 @@
      "letra más grande",
      "ampliar",
      "zoom"
+    ]
+   },
+   "context": {
+    "en": "Site Settings: make a site's text bigger or smaller and keep it.",
+    "es": "Site Settings: agranda o reduce el texto de un sitio y recuérdalo."
+   },
+   "asks": {
+    "en": [
+     "text is too small on this site",
+     "make the writing bigger",
+     "i have to squint to read this site",
+     "zoom in on one website",
+     "go back to normal size",
+     "will plain remember the zoom",
+     "make it smaller",
+     "set a bigger size that sticks for this site"
+    ],
+    "es": [
+     "el texto es muy pequeño en este sitio",
+     "hacer la letra mas grande",
+     "tengo que forzar la vista para leer",
+     "hacer zoom solo en este sitio",
+     "volver al tamaño normal",
+     "plain recuerda el zoom"
     ]
    },
    "place": "page.zoom",

@@ -2,6 +2,8 @@
 title: A site doesn't work right
 title_es: Un sitio no funciona bien
 keys: { en: [site broken, website broken, video won't play, page not working, button doesn't work, adblock, ad blocker, ads, turn off blocking, disable blocking, content blocking, trackers], es: [sitio no funciona, video no se reproduce, bloqueo de anuncios, desactivar bloqueo, anuncios] }
+context: { en: "Site Settings: a site broke because of blocking, turn it off for that site.", es: "Site Settings: un sitio falla por el bloqueo; apágalo solo en ese sitio." }
+asks: { en: ["a website is not working right", "the page looks broken", "the checkout button does nothing", "a video won't play on one site", "the site works in safari but not here", "blocker is breaking a page", "login on a site fails", "page loads blank"], es: ["un sitio no funciona bien", "la pagina se ve rota", "el boton de pago no hace nada", "un video no carga en un sitio", "funciona en safari pero aqui no", "el bloqueador me rompe una pagina"] }
 place: page.contentBlocking
 kind: problem
 since: 2612091530

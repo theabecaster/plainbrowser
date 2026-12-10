@@ -9,6 +9,12 @@
 //	                [-max-usd N] [-dry] [-record] [-record-smoke]
 //	plain-team-eval enroll -server https://api.dev.plainbrowser.com
 //	plain-team-eval hashes [-json]
+//	plain-team-eval -retrieval [-mode bm25|embed|hybrid] [-k 3|4|5] [-cases PATH] [-lock SHA256]
+//	                [-once MARKER [-force]] [-record]
+//	plain-team-eval retrieval-gate
+//
+// -retrieval measures retrieval only (retrieval.go): the bot traces the
+// articles it would send and makes no model call.
 //
 // -dry runs an in-process fake bot (the same assist code, a fake provider
 // and grader, no network): it tests the runner, not a model.
@@ -87,6 +93,8 @@ func run(ctx context.Context, args []string, e env) int {
 			return runEnroll(ctx, args[1:], e)
 		case "hashes":
 			return runHashes(args[1:], e)
+		case "retrieval-gate":
+			return runRetrievalGate(args[1:], e)
 		}
 	}
 	p := findPaths()
@@ -102,7 +110,8 @@ func run(ctx context.Context, args []string, e env) int {
 	dry := fs.Bool("dry", false, "an in-process fake bot: tests the runner offline")
 	record := fs.Bool("record", false, "after a passing full release run, write its hashes to gates.json")
 	recordSmoke := fs.Bool("record-smoke", false, "after a passing smoke run, write last-smoke.json")
-	cases := fs.String("cases", filepath.Join(p.module, "eval", "cases"), "case files folder")
+	defaultCases := filepath.Join(p.module, "eval", "cases")
+	cases := fs.String("cases", defaultCases, "case files: a folder of *.jsonl or one file")
 	layer1 := fs.String("layer1", filepath.Join(p.root, "docs", "research", "team-friend-eval.jsonl"), "layer 1 rows")
 	gatesPath := fs.String("gates", filepath.Join(p.module, "eval", "gates.json"), "gates.json")
 	helpPath := fs.String("help", filepath.Join(p.module, "help", "help-dev.json"), "the dev server's help bundle")
@@ -112,7 +121,23 @@ func run(ctx context.Context, args []string, e env) int {
 	account := fs.String("account", accountFileDefault(home), "the eval account file (PLAIN_TEAM_EVAL_ACCOUNT_FILE)")
 	client := fs.String("client", "", "the eval client command (default: go run . -eval-client, in tools/plain-friends)")
 	build := fs.Int64("build", 1, "the build the questions say (the dev server answers unknown builds from help-dev.json)")
+	retr := fs.Bool("retrieval", false, "measure retrieval only: articles, no model call (retrieval.go)")
+	mode := fs.String("mode", "", "-retrieval: the retrieval mode to measure (default: the bot's)")
+	k := fs.Int("k", 0, "-retrieval: articles per question, 3 to 5 (default 3)")
+	lock := fs.String("lock", "", "-retrieval: refuse unless the case set's sha256 is this")
+	once := fs.String("once", "", "-retrieval: a marker file; refuse a set it already names, unless -force")
+	force := fs.Bool("force", false, "-retrieval: run a set -once has seen")
+	lastRetrieval := fs.String("last-retrieval", filepath.Join(p.module, "eval", "last-retrieval.json"), "last-retrieval.json")
 	if err := fs.Parse(args); err != nil {
+		return exitUsage
+	}
+	if *retr {
+		return runRetrieval(ctx, e, retrievalOpts{cases: *cases, defaultCases: *cases == defaultCases, only: *only, out: *out,
+			gates: *gatesPath, help: *helpPath, last: *lastRetrieval, mode: *mode, k: *k, lock: *lock, once: *once, force: *force,
+			record: *record, dry: *dry, server: *server, account: *account, client: *client, build: *build, root: p.root, module: p.module})
+	}
+	if *mode != "" || *k != 0 || *lock != "" || *once != "" || *force {
+		fmt.Fprintln(e.stderr, "plain-team-eval: -mode, -k, -lock, -once and -force go with -retrieval")
 		return exitUsage
 	}
 	fail := func(format string, a ...any) int {

@@ -38,6 +38,8 @@ type Ask struct {
 	Reply                  *replyObj
 	History                [][]string // nil: none sent
 	Build                  int64      // the row's build; 0: the run's -build
+	Mode                   string     // the retrieval mode override; "" none
+	K                      int        // the article count override; 0 none
 }
 
 // Trace is a team_eval body.
@@ -61,6 +63,11 @@ type Trace struct {
 	Ms           int64             `json:"ms"`
 	ModerationMs int64             `json:"moderation_ms"`
 	Flagged      []string          `json:"flagged,omitempty"`
+	// Retrieval (assist/embed.go): the mode used, why BM25 stood in, the
+	// embeddings' cost.
+	Retrieval         string `json:"retrieval,omitempty"`
+	RetrievalFallback string `json:"retrieval_fallback,omitempty"`
+	EmbedNUSD         int64  `json:"embed_nusd,omitempty"`
 }
 
 // GradeAsk is one team_eval_grade.
@@ -86,6 +93,12 @@ func evalObject(q Ask) map[string]any {
 	}
 	if q.History != nil {
 		e["history"] = q.History
+	}
+	if q.Mode != "" {
+		e["mode"] = q.Mode
+	}
+	if q.K != 0 {
+		e["k"] = q.K
 	}
 	return e
 }
@@ -287,6 +300,10 @@ func newDryBot(help *assist.Help, reply dryReplyFunc, grade dryGradeFunc, ceilin
 	if err == nil {
 		err = s.SetConsent(context.Background(), dryAccount, assist.Consent{Provider: assist.ProviderOpenAI, State: assist.ConsentYes, CardV: 1, Epoch: 1})
 	}
+	if err == nil && cfg.Embedder != nil {
+		// A test's embedder: the article vectors before the first question.
+		err = s.WarmRetrieval(context.Background(), help)
+	}
 	if err != nil {
 		db.Close()
 		os.RemoveAll(dir)
@@ -300,7 +317,7 @@ func (b *dryBot) Ask(ctx context.Context, q Ask) (Trace, error) {
 	if utf8.RuneCountInString(q.Text) > assist.MaxQuestionChars {
 		return Trace{Stage: assist.StageRejectedSize, Articles: []string{}, Places: []string{}}, nil
 	}
-	ev := &assist.Eval{Run: q.Run, Fault: q.Fault}
+	ev := &assist.Eval{Run: q.Run, Fault: q.Fault, Mode: q.Mode, K: q.K}
 	if q.Reply != nil {
 		ev.Reply = &assist.Reply{Kind: q.Reply.Kind, Text: q.Reply.Text, Place: q.Reply.Place, Offer: q.Reply.Offer}
 	}

@@ -2,6 +2,8 @@
 title: Send photos, videos and files
 title_es: Enviar fotos, videos y archivos
 keys: { en: [photo, photos, picture, video, file, attach, send picture, camera, tap to load, no longer available, save photo, save to photos, download photo, viewer, share photo], es: [foto, fotos, video, archivo, adjuntar, enviar foto, guardar foto, descargar foto, compartir foto] }
+context: { en: "Chat: attach photos, videos or files, and save what you get.", es: "Chat: adjunta fotos, videos o archivos y guarda lo que recibes." }
+asks: { en: ["send a picture to a friend", "share a video in chat", "how big can a file be", "attach a pdf", "tap to load in a chat", "save a photo someone sent me", "take a photo and send it", "no longer available on a picture"], es: ["mandar una foto a un amigo", "compartir un video en el chat", "de que tamaño puede ser un archivo", "adjuntar un pdf", "tap to load en un chat", "guardar una foto que me mandaron"] }
 place: none
 kind: howto
 since: 2612091530

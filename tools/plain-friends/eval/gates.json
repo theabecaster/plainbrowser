@@ -2,6 +2,7 @@
   "about": "Plain Team eval gates (docs/research/team-friend-design.md §12). A release needs a full release-tier run at this prompt_hash, model and help_hash that passes every threshold. A STALE or failing run blocks it.",
   "provider": "openai",
   "model": "gpt-6-luna",
+  "production_retrieval": "bm25",
   "prices": {
     "source": "https://developers.openai.com/api/docs/pricing (standard tier, short context, per 1M tokens)",
     "checked": "2026-12-10",

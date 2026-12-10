@@ -228,6 +228,11 @@ if (( ! SKIP_UPLOAD )); then
   last_smoke="${0:A:h:h}/tools/plain-friends/eval/last-smoke.json"
   [[ -f $last_smoke && $(jq -c '{prompt_hash, model, help_hash}' <<<$now_hashes) == $(jq -c '{prompt_hash, model, help_hash}' $last_smoke) ]] \
     || die "Plain Team's prompt, model or help changed since the last passing smoke eval: run it on dev (go -C tools/plain-friends run ./cmd/plain-team-eval -suite smoke -record-smoke) and commit last-smoke.json"
+  # Production's retrieval mode (eval/gates.json production_retrieval) must have a recorded
+  # dev run (eval/last-retrieval.json) at this help, at or above the 98 % bar. While
+  # production is bm25 and bm25 is under the bar, this blocks TestFlight; it says why.
+  go -C "${0:A:h:h}/tools/plain-friends" run ./cmd/plain-team-eval retrieval-gate \
+    || die "Plain Team's retrieval gate refused the build (the reason is above; docs/testing.md, Plain Team's eval)"
 fi
 if [[ $WHERE == cloud ]]; then say "Xcode Cloud build of $BRANCH $(git rev-parse --short HEAD) for $APP, group ${GROUP% *}"
 else say "build $BUILD of $BRANCH $(git rev-parse --short HEAD) for $APP, group ${GROUP% *}"; fi

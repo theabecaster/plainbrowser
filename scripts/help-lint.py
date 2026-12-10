@@ -510,6 +510,30 @@ def hb_text(a):
     return open(path, encoding="utf-8").read().split("<!-- es -->", 1)[0]
 
 
+CONTEXT_MAX, ASK_MAX, ASKS_MAX = 120, 100, {"en": 10, "es": 8}
+
+
+def context_asks_problems(a, shown_checks=None):
+    """The optional `context` line and `asks` questions of one article."""
+    out, where = [], f"{a['id']}.md"
+    for lang in ("en", "es"):
+        c = a.get("context", {}).get(lang, "")
+        if "context" in a and not c:
+            out.append(f"{where}: context has no {lang} line")
+        if len(c) > CONTEXT_MAX:
+            out.append(f"{where}: context ({lang}) has {len(c)} characters, max {CONTEXT_MAX}")
+        asks = a.get("asks", {}).get(lang, [])
+        if len(asks) > ASKS_MAX[lang]:
+            out.append(f"{where}: {len(asks)} {lang} asks, max {ASKS_MAX[lang]}")
+        for q in asks:
+            if len(q) > ASK_MAX:
+                out.append(f"{where}: ask {q!r} has {len(q)} characters, max {ASK_MAX}")
+        if shown_checks:
+            for t in ([c] if c else []) + asks:
+                shown_checks(f"{where} ({lang} context/asks)", t)
+    return out
+
+
 def self_test():
     """Rules 6 and 7 on made-up rows and notes: each case must give (or not give) the problem it names."""
     import tempfile
@@ -595,6 +619,17 @@ def self_test():
             if not ok:
                 failed += 1
                 print(f"help lint self-test: FAIL {name}: got {got}", file=sys.stderr)
+    long_a = {"id": "x", "context": {"en": "c" * 121, "es": "ok"},
+              "asks": {"en": ["q"] * 11 + ["q" * 101], "es": ["q"] * 9}}
+    got = context_asks_problems(long_a)
+    for want in ("context (en) has 121", "12 en asks, max 10", "has 101 characters", "9 es asks, max 8"):
+        if not any(want in g for g in got):
+            failed += 1
+            print(f"help lint self-test: FAIL context/asks {want!r}: got {got}", file=sys.stderr)
+    if context_asks_problems({"id": "x", "context": {"en": "a", "es": "b"}, "asks": {"en": ["q"], "es": ["q"]}}):
+        failed += 1
+        print("help lint self-test: FAIL a good context/asks gave problems", file=sys.stderr)
+    cases_all += 2
     print(f"help lint self-test: {cases_all - failed}/{cases_all} pass")
     return 1 if failed else 0
 
@@ -711,6 +746,7 @@ def main():
         for lang in ("en", "es"):
             if not a["keys"][lang]:
                 problems.append(f"{where}: no {lang} keys")
+        problems += context_asks_problems(a, shown_checks)
 
     # lines and phrases
     for lang in ("en", "es"):

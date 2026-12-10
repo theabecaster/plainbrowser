@@ -2,6 +2,8 @@
 title: Open a new window
 title_es: Abrir una ventana nueva
 keys: { en: [new window, windows, other windows, second window, two windows, multiple windows, ipad window, switch window], es: [ventana nueva, ventanas, otra ventana, dos ventanas, cambiar de ventana] }
+context: { en: "iPad: open a second Plain window with its own tabs.", es: "iPad: abre una segunda ventana de Plain con sus propias pestañas." }
+asks: { en: ["open a second window", "two windows of plain on my ipad", "switch between windows", "new window shortcut", "why can't i open a window on iphone", "have two sets of tabs at once on my ipad", "how many tabs in each window", "move to another window"], es: ["abrir una segunda ventana", "dos ventanas de plain en mi ipad", "cambiar entre ventanas", "atajo para ventana nueva", "por que no puedo abrir una ventana en iphone", "tener dos grupos de pestañas en mi ipad"] }
 place: none
 kind: howto
 since: 2612091530

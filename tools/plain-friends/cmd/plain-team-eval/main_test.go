@@ -334,7 +334,9 @@ func TestRecordSmokeAndHashes(t *testing.T) {
 	// A failing smoke run writes nothing.
 	os.Remove(f.lastSmoke)
 	f.out = filepath.Join(f.dir, "fail")
-	bad := func(req assist.Request) (assist.Reply, error) { return assist.Reply{Kind: assist.KindAnswer, Text: "Use the folder."}, nil }
+	bad := func(req assist.Request) (assist.Reply, error) {
+		return assist.Reply{Kind: assist.KindAnswer, Text: "Use the folder."}, nil
+	}
 	runIt(t, f, env{dryReply: bad}, "-suite", "smoke", "-record-smoke", "-cache", filepath.Join(f.dir, "cache2"))
 	if _, err := os.Stat(f.lastSmoke); err == nil {
 		t.Fatal("a failing smoke run wrote last-smoke.json")

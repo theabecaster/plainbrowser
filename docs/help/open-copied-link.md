@@ -2,6 +2,8 @@
 title: Open a link you copied
 title_es: Abrir un enlace que copiaste
 keys: { en: [open copied link, copied link, paste link, paste and go, open link from clipboard, link i copied, clipboard link, paste address], es: [abrir enlace copiado, enlace copiado, pegar enlace, pegar y buscar, portapapeles] }
+context: { en: "Address bar: open the link you just copied with one tap.", es: "Barra de direcciones: abre con un toque el enlace que acabas de copiar." }
+asks: { en: ["paste and go", "open a link i copied", "why does plain ask to paste", "go to the address in my clipboard", "skip typing a copied url", "the copied link row", "open what i copied from an email", "quick way to visit a copied link"], es: ["pegar e ir", "abrir un enlace que copie", "por que plain pide pegar", "ir a la direccion de mi portapapeles", "no escribir una url copiada", "abrir lo que copie de un correo"] }
 place: none
 kind: howto
 since: 2612091530

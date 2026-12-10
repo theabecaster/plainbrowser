@@ -2,6 +2,8 @@
 title: Reading List
 title_es: Lista de lectura
 keys: { en: [reading list, saved pages, read later list, saved articles, offline articles], es: [lista de lectura, páginas guardadas] }
+context: { en: "More menu: pages you saved for later, to open, search or clear.", es: "Menú More: páginas guardadas para después, para abrir, buscar o quitar." }
+asks: { en: ["where are the articles i saved", "find a page i saved last week", "mark an article as read", "delete from my saved list", "search my saved pages", "what's unread in my list", "where did read later put it", "clean up what i saved"], es: ["donde estan los articulos que guarde", "encontrar una pagina que guarde la semana pasada", "marcar un articulo como leido", "borrar de mi lista guardada", "buscar entre mis paginas guardadas", "que no he leido en mi lista"] }
 place: readingList
 kind: howto
 since: 2612091530

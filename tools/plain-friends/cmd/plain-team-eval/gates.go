@@ -23,6 +23,10 @@ type Gates struct {
 	Ceilings   Ceilings                   `json:"ceilings"`
 	Thresholds map[string]float64         `json:"thresholds"`
 	Release    Recorded                   `json:"release"`
+	// ProductionRetrieval is the retrieval mode production runs
+	// (PLAIN_TEAM_RETRIEVAL there): retrieval-gate holds its last recorded
+	// rate to thresholds.retrieval. Empty means bm25.
+	ProductionRetrieval string `json:"production_retrieval"`
 }
 
 // Ceilings are the eval's spend caps in dollars.

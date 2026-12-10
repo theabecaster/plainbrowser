@@ -87,8 +87,9 @@ if ! python3 -I scripts/help-lint.py --self-test || ! python3 -I scripts/help-li
   print -u2 "check.sh: fix docs/help first (scripts/help-lint.py; scripts/help-build.sh compiles the bundle)"
   exit 2
 fi
-# The retrieval gate: each eval case's article is among the three the bot sends the model
-# (tools/plain-friends/eval). Offline: the bot's own retrieval over the committed bundle.
+# The offline retrieval gate: BM25 (the bot's own search over the committed bundle) must not
+# fall below its recorded baseline (tools/plain-friends/eval/retrieval-baseline.json). The 98 %
+# bar is on the deployed retrieval, measured on dev; testflight.sh checks it.
 if ! command -v go >/dev/null; then
   print -u2 "check.sh: Go is needed for Plain Team's retrieval gate (brew install go)"
   exit 2
@@ -98,7 +99,7 @@ if ! python3 -I tools/plain-friends/eval/check_cases.py --all >/dev/null; then
   exit 2
 fi
 if ! (cd tools/plain-friends && go test -count=1 ./eval/ >/dev/null); then
-  print -u2 "check.sh: the retrieval gate failed: cd tools/plain-friends && go test -v ./eval/"
+  print -u2 "check.sh: the retrieval gate failed (BM25 fell below its baseline): cd tools/plain-friends && go test -v ./eval/"
   exit 2
 fi
 # Fixed sleeps in tests only go down: a sleep before a check fails on a loaded test Mac.
@@ -133,7 +134,7 @@ if (( tier == 2 )); then
   eval_paths=(tools/plain-friends/assist/ tools/plain-friends/help/ docs/help/)
   touched=$( { git diff --name-only "${base:-dev}...HEAD"; git status --porcelain --untracked-files=all | cut -c4-; } \
     | grep -E "^(${(j:|:)eval_paths})" || true)
-  [[ -n $touched ]] && print "check: Plain Team's prompt, model or help changed: once dev is deployed, run the smoke eval (go -C tools/plain-friends run ./cmd/plain-team-eval -suite smoke -record-smoke) and commit tools/plain-friends/eval/last-smoke.json; TestFlight waits for it"
+  [[ -n $touched ]] && print "check: Plain Team's prompt, model or help changed: once dev is deployed, run the smoke eval (go -C tools/plain-friends run ./cmd/plain-team-eval -suite smoke -record-smoke) and commit tools/plain-friends/eval/last-smoke.json, then the retrieval run (-retrieval -mode bm25 -record) and commit last-retrieval.json; TestFlight waits for both"
 fi
 
 # host: the test Mac's alias, for what this prints and the queue; ssh_host: what rsync gets.

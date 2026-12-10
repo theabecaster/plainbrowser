@@ -2,6 +2,8 @@
 title: Summarize a page
 title_es: Resumir una página
 keys: { en: [summarize, summary, tldr, short version, key points, apple intelligence, pinch, turn on apple intelligence, summarize missing, no summarize, summarise, summarizing], es: [resumir, resumen, resumen de la página, activar apple intelligence, no aparece resumir, resumo una página] }
+context: { en: "More menu: a short summary of an article, written on your iPhone.", es: "Menú More: un resumen corto del artículo, escrito en tu iPhone." }
+asks: { en: ["give me the short version of an article", "tldr of this page", "summarize a long post", "where is the summary button", "summary option is missing", "pinch to summarize", "what pages were used for the summary", "does it need apple intelligence"], es: ["dame la version corta de un articulo", "resumen de esta pagina", "resumir una publicacion larga", "donde esta el boton de resumen", "no aparece la opcion de resumen", "para resumir necesito apple intelligence"] }
 place: page.summarize
 kind: howto
 since: 2612091530

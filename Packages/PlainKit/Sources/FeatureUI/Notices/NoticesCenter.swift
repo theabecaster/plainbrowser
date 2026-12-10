@@ -251,33 +251,14 @@ public final class NoticesCenter {
         do {
             let page = try await client.list()
             guard generation == self.generation, epoch == listEpoch else { return }
-            var list = page.notices.compactMap { merged($0, at: started) }
-            var cursor = page.next
-            // The range already loaded is read again, page by page: the list never shrinks under
-            // the person (a push while they are far down it), and an open field further down
-            // stays. A page that fails stops there; scrolling to the end tries it again.
-            let loaded = notices.count
-            while list.count < loaded, let before = cursor {
-                guard let more = try? await client.list(before: before) else { break }
-                guard generation == self.generation, epoch == listEpoch else { return }
-                let known = Set(list.map(\.id))
-                list += more.notices.filter { !known.contains($0.id) }.compactMap { merged($0, at: started) }
-                cursor = more.next
-            }
             lastRead = now()
             listFresh = true
             availability = .available
-            notices = list
-            next = cursor
+            notices = page.notices.compactMap { merged($0, at: started) }
+            next = page.next
             unseenTotal = page.unseen
             line = nil
-            // Appeals open on entries that moved on lose their field (their draft stays). An
-            // entry past what was read says nothing: its field stays for when it loads again.
-            appeals = appeals.filter { id, state in
-                if state == .sending { return true }
-                if let entry = notice(id) { return entry.canAppeal }
-                return cursor != nil
-            }
+            pruneAppeals()
         } catch {
             guard generation == self.generation, !Task.isCancelled else { return }
             listFresh = false
@@ -285,8 +266,23 @@ public final class NoticesCenter {
         }
     }
 
-    /// The next page, as the list scrolls to its end.
+    /// Appeals open on entries that moved on lose their field (their draft stays). An entry no
+    /// page read so far holds, while more pages follow, says nothing of itself: its field stays
+    /// for when its page loads again (a read again brings the first page only), so a push while
+    /// the person writes far down the list never closes what they write.
+    private func pruneAppeals() {
+        appeals = appeals.filter { id, state in
+            if state == .sending { return true }
+            if let entry = notice(id) { return entry.canAppeal }
+            return next != nil
+        }
+    }
+
+    /// The next page, as the list scrolls to its end. A read of the list under way goes first:
+    /// its first page and cursor replace the list, so a page asked with the old cursor would
+    /// add to a list that is gone.
     public func loadMore() async {
+        if let reading { await reading.value }
         guard let cursor = next, !isLoadingMore else { return }
         let generation = self.generation
         let started = nextTick()
@@ -300,6 +296,7 @@ public final class NoticesCenter {
             let known = Set(notices.map(\.id))
             notices += page.notices.filter { !known.contains($0.id) }.compactMap { merged($0, at: started) }
             next = page.next
+            pruneAppeals()
         } catch {
             // A page of an older list (the list was read again meanwhile) says nothing of this one.
             guard generation == self.generation, epoch == listEpoch, !Task.isCancelled else { return }

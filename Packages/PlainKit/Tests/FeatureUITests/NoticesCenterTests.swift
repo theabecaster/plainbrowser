@@ -113,21 +113,27 @@ import Testing
         #expect(center.notices.count == 60 && center.next == nil)
     }
 
-    /// A forced read while the list is past its first page (a push while the person is far down
-    /// it) reads the loaded range again: nothing shrinks, and an open field there stays.
-    @Test func aReadAgainKeepsTheLoadedRangeAndItsOpenField() async {
+    /// A read again while the person writes an appeal past the first page (a push while they
+    /// are far down the list): the list is the first page again, and the field stays open with
+    /// its draft for when its page loads again. An entry that moved on there loses its field.
+    @Test func aReadAgainKeepsAnOpenFieldPastTheFirstPage() async {
         let (server, center) = Self.make()
         for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
         await center.becameActive()
         await center.loadMore()
         let far = center.notices[55].id
+        let gone = center.notices[56].id
         center.startAppeal(far)
-        #expect(center.appeals[far] == .editing)
-        let before = await server.calls.filter { $0 == "list" }.count
+        center.startAppeal(gone)
+        center.drafts[far] = "It was my own shop, not spam."
         await center.refresh(force: true)
-        #expect(center.notices.count == 60 && center.next == nil)
-        #expect(center.appeals[far] == .editing)
-        #expect(await server.calls.filter { $0 == "list" }.count == before + 2, "both pages read again")
+        #expect(center.notices.count == 50 && center.notice(far) == nil)
+        #expect(center.appeals[far] == .editing && center.drafts[far] == "It was my own shop, not spam.")
+        #expect(!center.canSend(far), "nothing is sent for an entry not on screen")
+        await server.operatorChanges(gone, toast: false) { $0.state = .reversed; $0.restored = true }
+        await center.loadMore()
+        #expect(center.appeals[far] == .editing && center.canSend(far))
+        #expect(center.appeals[gone] == nil, "the reversed entry's field closed")
     }
 
     // MARK: The toast

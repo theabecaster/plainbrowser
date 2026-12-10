@@ -314,6 +314,26 @@ import Testing
         await pair.stop()
     }
 
+    /// The ban's status asked (the account update in front, an activation) and the person
+    /// signs out before the answer: the answer is not the device's standing now, and nothing of
+    /// the old account resumes.
+    @Test func aBanStatusAnsweredAfterSignOutChangesNothing() async throws {
+        let pair = try await Pair.make()
+        await pair.server.ban("ana", rule: 3)
+        await pair.server.endStreams(with: "revoked")
+        try await eventually("banned") { await pair.ana.probe.account == .banned }
+        await pair.server.unban("ana")
+        await pair.server.hold("/v1/account/status")
+        let asking = Task { try await pair.ana.engine.banRule() }
+        try await eventually("asked") { await pair.server.waitingCount("/v1/account/status") >= 1 }
+        await pair.ana.engine.signOut()
+        try await eventually("signed out") { await pair.ana.probe.account == .signedOut }
+        await pair.server.release("/v1/account/status")
+        await #expect(throws: MessagesError.self) { try await asking.value }
+        #expect(await pair.ana.probe.account == .signedOut)
+        await pair.stop()
+    }
+
     /// A late error for a session this device no longer holds never ends the current one.
     @Test func aLateErrorForAnOldTokenIsIgnored() async throws {
         let pair = try await Pair.make(activate: false)

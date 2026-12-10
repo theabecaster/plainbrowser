@@ -1476,6 +1476,9 @@ extension MessagesEngine {
         guard let token else { throw MessagesError.notSignedIn }
         do {
             let status: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: token)
+            // Signed out, or another account, while the answer was on its way: it is not this
+            // account's standing (as `streamRevoked`).
+            guard self.token == token else { throw MessagesError.notSignedIn }
             let banned = status.state == "banned"
             if session?.banned != banned || session?.bannedRule != status.rule {
                 session?.banned = banned

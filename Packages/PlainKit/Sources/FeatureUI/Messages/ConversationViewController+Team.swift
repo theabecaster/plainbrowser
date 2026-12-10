@@ -119,7 +119,7 @@ struct TeamReportEditor: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            List {
                 Section {
                     // The limits hold while typing: what shows is exactly what goes.
                     TextField("Subject", text: $subject)
@@ -136,18 +136,20 @@ struct TeamReportEditor: View {
                         }
                         .accessibilityIdentifier("team.report.words")
                 } footer: {
-                    Text("\(line)\n\(TeamWording.reportFooter)")
+                    Text("\(line)\n\(TeamWording.reportFooter)").foregroundStyle(.secondary)
                 }
+                .paperRows()
             }
+            .listStyle(.insetGrouped)
+            .paperSheet()
             .navigationTitle(TeamWording.reportTitle)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { done(nil, nil) } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(TeamWording.sendToAbe) { done(subject, words) }
-                        .disabled(words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        .accessibilityIdentifier("team.report.editSend")
-                }
+            .sheetTitle(TeamWording.reportTitle) {
+                Button("Cancel") { done(nil, nil) }
+            } trailing: {
+                Button("Send") { done(subject, words) }
+                    .fontWeight(.semibold)
+                    .disabled(words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("team.report.editSend")
             }
         }
     }

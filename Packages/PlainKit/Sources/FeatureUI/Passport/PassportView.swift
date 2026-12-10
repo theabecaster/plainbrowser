@@ -161,15 +161,6 @@ struct PassportHomeView: View {
     @Bindable var coordinator: PassportCoordinator
     var onDone: () -> Void
 
-    /// A safety row's place id (team-friend-design §6.2): Read Receipts and Notifications are
-    /// places a card may open; Blocked keeps its own id, which no card names.
-    static func placeID(ofEntry id: String) -> String {
-        switch id {
-        case "messages.readReceipts": "passport.readReceipts"
-        case "messages.notifications": "passport.notifications"
-        default: id
-        }
-    }
 
     @State private var showsBack = false
     @State private var tilt = PassportTilt()
@@ -276,7 +267,10 @@ struct PassportHomeView: View {
 
                 if !coordinator.entries.isEmpty || notificationsValue != nil {
                     Section {
-                        ForEach(coordinator.entries) { entry in
+                        // Each row's identity in the list is its place id, the id `placeMarkRow`
+                        // gives it: a scroll to a row the list has not made yet (below the fold)
+                        // finds it by that id.
+                        ForEach(coordinator.entries, id: \.placeMarkID) { entry in
                             Button { coordinator.entry = entry } label: {
                                 LabeledContent {
                                     HStack(spacing: Spacing.xs) {
@@ -286,7 +280,7 @@ struct PassportHomeView: View {
                                 } label: { row(entry.title, entry.systemImage) }
                             }
                             .accessibilityIdentifier("passportEntry." + entry.id)
-                            .placeMarkRow(Self.placeID(ofEntry: entry.id))
+                            .placeMarkRow(entry.placeMarkID)
                         }
                         // Only when notifications can't arrive as asked: the row is the way back. Not
                         // asked yet, it asks; after a no, Plain's notification settings.

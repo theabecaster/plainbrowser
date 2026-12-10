@@ -32,6 +32,19 @@ public struct PassportEntry: Identifiable {
     }
 }
 
+extension PassportEntry {
+    /// The row's place id (team-friend-design §6.2): Read Receipts and Notifications are places a
+    /// card may open; Blocked keeps its own id, which no card names. The row's identity in the
+    /// Passport's list too.
+    var placeMarkID: String {
+        switch id {
+        case "messages.readReceipts": "passport.readReceipts"
+        case "messages.notifications": "passport.notifications"
+        default: id
+        }
+    }
+}
+
 /// A short line over the Passport with at most one button: the camera is off, or restricted.
 struct PassportToast: Equatable, Identifiable {
     var message: String

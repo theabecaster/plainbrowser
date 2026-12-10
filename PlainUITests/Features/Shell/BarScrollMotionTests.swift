@@ -61,7 +61,7 @@ final class BarScrollMotionTests: XCTestCase {
             point(0.5).press(forDuration: 0.05, thenDragTo: point(0.62), withVelocity: .slow, thenHoldForDuration: 0.4)
         }
         // A held finger with the bar midway: it stays where the finger left it, then snaps on release.
-        check("held midway", probe, state) {
+        check("held midway", probe, state, holdsMidway: true) {
             point(0.6).press(forDuration: 0.05, thenDragTo: point(0.57), withVelocity: .slow, thenHoldForDuration: 1.0)
         }
         // A fast flick: the bar collapses, the coast hides it.
@@ -163,7 +163,7 @@ final class BarScrollMotionTests: XCTestCase {
     /// motion they are meant to check (1 the small pill, past the widening; 2 hidden). `returns`:
     /// the progress it must come back to (0, the bar out).
     private func check(_ name: String, _ probe: XCUIElement, _ state: XCUIElement, reaches: Double? = nil, returns: Double? = nil,
-                       notesInterruption: Bool = false, gesture: () -> Void) {
+                       notesInterruption: Bool = false, holdsMidway: Bool = false, gesture: () -> Void) {
         let start = CACurrentMediaTime()
         gesture()
         waitForRest(state)
@@ -263,6 +263,28 @@ final class BarScrollMotionTests: XCTestCase {
             }
         }
         let span = (frames.last?.time ?? 0) - (frames.first?.time ?? 0)
+        if holdsMidway {
+            // The finger held still with the bar between expanded and the pill: the bar holds
+            // still too, for most of the hold (no spring toward either end under the finger).
+            var best: ArraySlice<Sample> = []
+            var start = 0
+            for i in frames.indices {
+                let s = frames[i]
+                let still = s.tracking && s.progress > 0.02 && s.progress < 0.98
+                    && (i == start || abs(s.offset - frames[i - 1].offset) < 0.5)
+                if !still { start = i + 1; continue }
+                if i + 1 - start > best.count { best = frames[start...i] }
+            }
+            let span = (best.last?.time ?? 0) - (best.first?.time ?? 0)
+            XCTAssertGreaterThan(span, 0.5, "\(name): the finger never held the bar midway for half a second")
+            // The drawn rect is a frame behind: its first two frames may still show the drag.
+            best = best.dropFirst(2)
+            let ps = best.map(\.progress), ws = best.map(\.drawn.width), xs = best.map(\.drawn.minX), ys = best.map(\.drawn.minY)
+            func range(_ v: [Double]) -> Double { (v.max() ?? 0) - (v.min() ?? 0) }
+            XCTAssertLessThan(range(ps), 0.005, "\(name): the bar moved under a still finger (progress)")
+            XCTAssertLessThan(max(range(ws.map { Double($0) }), range(xs.map { Double($0) }), range(ys.map { Double($0) })), 1,
+                              "\(name): the bar moved under a still finger (drawn)")
+        }
         if notesInterruption {
             // A touch that began while the bar or the page still moved.
             let interrupted = frames.indices.dropFirst(2).contains { i in

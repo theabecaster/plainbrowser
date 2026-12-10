@@ -92,6 +92,8 @@ public final class NoticesCenter {
     @ObservationIgnored private var lastRead: Date?
     @ObservationIgnored private var reading: Task<Void, Never>?
     @ObservationIgnored private var readingID = 0
+    /// A forced refresh came while a read ran: that read reads once more before it ends.
+    @ObservationIgnored private var rereadOwed = false
     /// A toast is being claimed (one at a time).
     @ObservationIgnored private var claiming = false
     /// Counts claims: only the claim that set `claiming` clears it.
@@ -217,26 +219,28 @@ public final class NoticesCenter {
     public func refresh(force: Bool = false) async {
         // One read at a time: a caller that comes while one runs takes its answer. A forced one
         // (a push, a ban, Try Again) may know of a change that read was asked too early to see:
-        // once it ends, it reads again, one read shared by every forced caller that waited on it.
-        let asked = readingID
-        let generation = self.generation
+        // the read under way then reads once more before it ends, one more read for every forced
+        // caller that came meanwhile. Whoever waits on it (a page asked meanwhile too) waits for
+        // that one as well.
         if let reading {
+            if force { rereadOwed = true }
             await reading.value
-            // Signed out, another account, or a server without Notices meanwhile: nothing more.
-            guard force, generation == self.generation else { return }
-            if readingID != asked {
-                // A read that began after this call: its answer is new enough.
-                if let newer = self.reading { await newer.value }
-                return
-            }
+            return
         }
         if !force, let lastRead, now().timeIntervalSince(lastRead) < FixedChoices.noticesRefreshInterval { return }
-        let task = Task { await read() }
-        reading = task
+        let generation = self.generation
         readingID += 1
         let mine = readingID
+        let task = Task {
+            repeat {
+                rereadOwed = false
+                await read()
+            } while rereadOwed && generation == self.generation && !Task.isCancelled
+            // Cleared as it ends, in the same step: a caller after this starts its own read.
+            if readingID == mine { reading = nil }
+        }
+        reading = task
         await task.value
-        if readingID == mine { reading = nil }
     }
 
     private func read() async {
@@ -282,7 +286,7 @@ public final class NoticesCenter {
     /// its first page and cursor replace the list, so a page asked with the old cursor would
     /// add to a list that is gone.
     public func loadMore() async {
-        // Every read under way, including one a forced caller starts as the last ends.
+        // Every read under way, with the once-more a forced caller asked of it.
         var waited = -1
         while let reading, readingID != waited {
             waited = readingID
@@ -315,6 +319,7 @@ public final class NoticesCenter {
         session += 1
         reading?.cancel()
         reading = nil
+        rereadOwed = false
         availability = .unknown
         notices = []
         next = nil

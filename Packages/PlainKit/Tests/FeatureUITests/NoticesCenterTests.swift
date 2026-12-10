@@ -136,9 +136,10 @@ import Testing
         #expect(center.appeals[gone] == nil, "the reversed entry's field closed")
     }
 
-    /// A page asked while a read runs waits for every read under way, including the one a
-    /// forced caller starts as the first ends: it never asks with the old list's cursor.
-    @Test func aPageWaitsForEveryReadUnderWay() async throws {
+    /// A page asked while a read runs waits for the read and for the once-more a forced caller
+    /// (a push) asked of it: it never asks with the old list's cursor. Both orders of the two
+    /// callers, so nothing rests on which resumes first.
+    @Test(arguments: [false, true]) func aPageWaitsForTheReadAndItsOnceMore(pageFirst: Bool) async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
         let box = CenterBox()
@@ -148,10 +149,9 @@ import Testing
             box.log.append(more ? "more" : "first")
             guard box.armed, !more, box.waiters.isEmpty, let center = box.center else { return }
             // A push (a forced read) and a scroll to the end come while this read runs.
-            box.waiters = [
-                Task { @MainActor in box.started += 1; await center.refresh(force: true) },
-                Task { @MainActor in box.started += 1; await center.loadMore() },
-            ]
+            let push = { Task { @MainActor in box.started += 1; await center.refresh(force: true) } }
+            let page = { Task { @MainActor in box.started += 1; await center.loadMore() } }
+            box.waiters = pageFirst ? [page(), push()] : [push(), page()]
             while box.started < 2 { await Task.yield() }
         }
         let center = NoticesCenter(client: NoticesClient(transport: ordered, now: { Self.now }), now: { Self.now })
@@ -161,7 +161,7 @@ import Testing
         box.armed = true
         await center.refresh(force: true)
         for waiter in box.waiters { await waiter.value }
-        #expect(box.log == ["first", "first", "more"], "the page waited for the forced read")
+        #expect(box.log == ["first", "first", "more"], "the page waited for the read and its once-more")
         #expect(center.notices.count == 60 && Set(center.notices.map(\.id)).count == 60)
     }
 

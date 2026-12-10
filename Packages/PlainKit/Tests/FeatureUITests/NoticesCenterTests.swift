@@ -855,7 +855,7 @@ import Testing
             // The waiter runs straight into loadMore's wait (nothing suspends before it): once it
             // has started, it waits on this page.
             box.waiters = [Task { @MainActor in box.started += 1; await center.loadMore() }]
-            while box.started < 1 { await Task.yield() }
+            _ = await Self.until { box.started >= 1 }
         })
         let center = NoticesCenter(client: NoticesClient(transport: ordered, now: { Self.now }), now: { Self.now })
         box.center = center
@@ -868,37 +868,57 @@ import Testing
     }
 
     /// A page asked again while an old list's page unwinds, and a read that begins meanwhile
-    /// and is still on its way when that page ends: the page waits for the read and asks with
-    /// its cursor, so the list ends whole, each entry once.
+    /// and is still on its way when that page ends: no page is asked while that read is on its
+    /// way (its cursor would be the old list's); the page waits for the read, then asks, and
+    /// the list ends whole, each entry once.
     @Test func aPageAskedDuringAReadUsesThatReadsCursor() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
         let box = CenterBox()
         let ordered = Ordered(server: server, before: { url in
-            // The second read waits at the server until the test lets it in.
-            guard box.armed, box.started >= 1, url.path.hasSuffix("/notices"), url.query?.contains("before") != true else { return }
-            box.log.append("gated")
-            while !box.release { await Task.yield() }
+            guard box.armed else { return }
+            if url.query?.contains("before") == true {
+                guard box.hooked else { return }
+                // A page while the second read is held: asked with the old list's cursor.
+                box.log.append(box.release ? "page" : "page during the read")
+                box.release = true
+            } else if box.started >= 1 {
+                // The second read waits at the server until the test lets it in.
+                box.log.append("gated")
+                _ = await Self.until { box.release }
+            }
         }, after: { url in
             guard box.armed, !box.hooked, url.query?.contains("before") == true, let center = box.center else { return }
             box.hooked = true
             await center.refresh(force: true)
             box.waiters = [Task { @MainActor in box.started += 1; await center.loadMore() }]
-            while box.started < 1 { await Task.yield() }
-            // New entries, so the next read's pages are not this one's; that read begins now.
+            _ = await Self.until { box.started >= 1 }
             for index in 0..<5 { await server.add(Self.removed(id: "m\(index)"), seen: true) }
             box.waiters.append(Task { @MainActor in await center.refresh(force: true) })
-            while !box.log.contains("gated") { await Task.yield() }
+            _ = await Self.until { box.log.contains("gated") }
         })
         let center = NoticesCenter(client: NoticesClient(transport: ordered, now: { Self.now }), now: { Self.now })
         box.center = center
         await center.refresh(force: true)
         box.armed = true
         await center.loadMore()
+        // Time for a page that would not wait for the read to reach the server.
+        for _ in 0..<200 { await Task.yield() }
         box.release = true
         for waiter in box.waiters { await waiter.value }
-        #expect(box.hooked)
+        #expect(box.hooked && box.log.contains("gated"))
+        #expect(!box.log.contains("page during the read"), "\(box.log)")
         #expect(center.notices.count == 65 && Set(center.notices.map(\.id)).count == 65, "the list whole, each entry once")
+    }
+
+    /// Yields until `condition` holds, at most `limit` times (a broken handshake fails the test
+    /// rather than hanging it).
+    @MainActor private static func until(limit: Int = 10_000, _ condition: () -> Bool) async -> Bool {
+        for _ in 0..<limit {
+            if condition() { return true }
+            await Task.yield()
+        }
+        return condition()
     }
 
     /// The account push tapped while Plain was not in front, its open never coming (a sign-out

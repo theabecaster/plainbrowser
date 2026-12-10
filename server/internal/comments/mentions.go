@@ -90,12 +90,15 @@ func parseMentions(raw, body string, member jsontext.Value) ([]mentionIn, error)
 	slices.SortFunc(list, func(a, b mentionIn) int { return cmp.Compare(a.S, b.S) })
 	seen := map[ids.ID]bool{}
 	end := 0
-	for _, m := range list {
+	for i, m := range list {
 		if m.AccountID == ids.Nil || seen[m.AccountID] || m.S < end || m.L > len(units)-m.S || units[m.S] != '@' {
 			return nil, httpx.ErrMalformed
 		}
+		// A name that breaks a name rule is dropped, never a fault: the name
+		// is the friend's choice, and an honest client cannot always tell
+		// (a name the server reads as a link). The handle shows instead.
 		if m.Name != nil && !mentionNameOK(*m.Name) {
-			return nil, httpx.ErrMalformed
+			list[i].Name = nil
 		}
 		seen[m.AccountID] = true
 		end = m.S + m.L
@@ -194,9 +197,22 @@ func handleUnitBefore(u uint16) bool {
 }
 
 // handleUnitAfter: a character that would continue the handle after it
-// (protocol §8: letters, digits and '_'; a trailing '.' ends a handle).
+// (protocol §8: letters, digits and '_'; a '.' continues it only when a
+// handle character follows, so "@robin." ends the handle but
+// "@robin.garcia" is another handle).
 func handleUnitAfter(u uint16) bool {
 	return u < 0x80 && (unicode.IsLetter(rune(u)) || unicode.IsDigit(rune(u)) || u == '_')
+}
+
+// continuesHandle: the units from i on continue a handle that ends at i.
+func continuesHandle(units []uint16, i int) bool {
+	if i >= len(units) {
+		return false
+	}
+	if units[i] == '.' {
+		return i+1 < len(units) && handleUnitAfter(units[i+1])
+	}
+	return handleUnitAfter(units[i])
 }
 
 // storeMentions keeps each mention that is eligible (§1.1): the account is
@@ -206,12 +222,16 @@ func handleUnitAfter(u uint16) bool {
 // its current handle at a handle's boundaries, outside every link. One
 // that is not is dropped and the comment keeps its words. The caller holds
 // the accounts' locks (lockMentioned).
-func storeMentions(ctx context.Context, tx pgx.Tx, comment, author ids.ID, body string, list []mentionIn) error {
+//
+// Names are filtered only on the eligible mentions, so a mention that is
+// dropped anyway never asks the filter or spends the writer's counter.
+func (s *Service) storeMentions(ctx context.Context, tx pgx.Tx, now time.Time, comment, author ids.ID, body string, list []mentionIn) error {
 	if len(list) == 0 {
 		return nil
 	}
 	units := utf16.Encode([]rune(body))
 	links := ParseLinks(body)
+	var eligible []mentionIn
 	for _, m := range list {
 		var handle string
 		err := tx.QueryRow(ctx, `SELECT a.handle FROM accounts a
@@ -233,6 +253,13 @@ func storeMentions(ctx context.Context, tx pgx.Tx, comment, author ids.ID, body 
 		if !spellsHandle(units, m.S, m.L, handle) || insideLink(links, m.S, m.L) {
 			continue
 		}
+		eligible = append(eligible, m)
+	}
+	kept, err := s.filterMentionNames(ctx, tx, now, author, eligible)
+	if err != nil {
+		return err
+	}
+	for _, m := range kept {
 		if _, err := tx.Exec(ctx, `INSERT INTO comment_mentions (comment_id, account_id, s, l, name) VALUES ($1, $2, $3, $4, $5)`,
 			comment, m.AccountID, m.S, m.L, m.Name); err != nil {
 			return err
@@ -241,17 +268,32 @@ func storeMentions(ctx context.Context, tx pgx.Tx, comment, author ids.ID, body 
 	return nil
 }
 
-// spellsHandle: units[s:s+l] is "@" and handle (ASCII case ignored), with
-// no handle character just before it or just after it.
+// spellsHandle: units[s:s+l] is "@" and handle, ASCII letters' case
+// ignored and nothing else folded (no Unicode look-alike such as U+017F
+// for "s"), with no handle character just before it and nothing that
+// continues a handle just after it.
 func spellsHandle(units []uint16, s, l int, handle string) bool {
-	words := string(utf16.Decode(units[s : s+l]))
-	if !strings.EqualFold(words, "@"+handle) {
+	want := "@" + handle
+	if l != len(want) {
 		return false
+	}
+	for i := range l {
+		u, w := units[s+i], uint16(want[i])
+		if u >= 0x80 || w >= 0x80 || asciiLower(u) != asciiLower(w) {
+			return false
+		}
 	}
 	if s > 0 && handleUnitBefore(units[s-1]) {
 		return false
 	}
-	return s+l == len(units) || !handleUnitAfter(units[s+l])
+	return !continuesHandle(units, s+l)
+}
+
+func asciiLower(u uint16) uint16 {
+	if 'A' <= u && u <= 'Z' {
+		return u + 'a' - 'A'
+	}
+	return u
 }
 
 func insideLink(links []Link, s, l int) bool {

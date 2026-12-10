@@ -225,14 +225,24 @@ func TestMentionRangeMustSpellHandle(t *testing.T) {
 		{"hi x@robin", "@robin"},               // continues before
 		{"hi a.@robin", "@robin"},              // a dot before continues a handle
 		{"see https://x.com/@robin", "@robin"}, // inside a link
+		{"hi @robin.garcia", "@robin"},         // a dot then a handle character: another handle
+		{"hi @ROBİN", "@ROBİN"},                // no Unicode folding (U+0130)
 	} {
 		r := e.want(e.postMentions(ana, host, c.body, mention(rob, c.body, c.words, "R")), 201, "")
 		if l, _ := mentionsOf(r.Body); len(l) != 0 {
 			t.Errorf("%q: stored", c.body)
 		}
 	}
+	// No Unicode look-alike folds to ASCII: U+017F for "s".
+	sam := e.old("sam")
+	e.friends(ana, sam)
+	body := "hi @ſam"
+	r := e.want(e.postMentions(ana, host, body, mention(sam, body, "@ſam", "S")), 201, "")
+	if l, _ := mentionsOf(r.Body); len(l) != 0 {
+		t.Errorf("%q: stored", body)
+	}
 	// Case ignored, a trailing dot and punctuation end it.
-	for _, body := range []string{"hi @Robin", "bye @robin.", "(@robin)"} {
+	for _, body := range []string{"hi @Robin", "bye @robin.", "(@robin)", "@robin. Next"} {
 		r := e.want(e.postMentions(ana, host, body, mention(rob, body, map[bool]string{true: "@Robin", false: "@robin"}[body == "hi @Robin"], "R")), 201, "")
 		if l, _ := mentionsOf(r.Body); len(l) != 1 {
 			t.Errorf("%q: dropped: %s", body, r.Raw)
@@ -267,14 +277,16 @@ func TestMentionStructure(t *testing.T) {
 	e.want(e.postMentions(ana, host, "@aa", map[string]any{"account_id": people[0].id, "s": int64(9223372036854775807), "l": 2}), 400, "malformed")
 	e.want(e.postMentions(ana, host, "@aa", map[string]any{"account_id": people[0].id, "s": 0, "l": int64(9223372036854775807)}), 400, "malformed")
 	e.want(e.postMentions(ana, host, "@aa", map[string]any{"account_id": people[0].id, "s": -1, "l": 3}), 400, "malformed")
-	for _, bad := range []string{"", " Ana", "Ana ", "a\nb", "Robin\u2028Admin", "Robin\u2029Admin", "a‮b", "see www.example.com", string(make([]rune, 65))} {
-		if bad == string(make([]rune, 65)) {
-			bad = ""
-			for i := 0; i < 65; i++ {
-				bad += "a"
-			}
+	// A name that breaks a name rule is dropped, never a fault: the post
+	// is stored and the handle shows (a friend may pick "Robin.dev").
+	for _, bad := range []string{"", " Ana", "Ana ", "a\nb", "Robin\u2028Admin", "Robin\u2029Admin", "a\u202eb", "see www.example.com", "Robin.dev", strings.Repeat("a", 65)} {
+		r := e.want(e.postMentions(ana, host, "@aa", mention(people[0], "@aa", "@aa", bad)), 201, "")
+		if l, _ := mentionsOf(r.Body); len(l) != 1 || l[0]["name"] != nil {
+			t.Errorf("name %q: %s", bad, r.Raw)
 		}
-		e.want(e.postMentions(ana, host, "@aa", mention(people[0], "@aa", "@aa", bad)), 400, "malformed")
+	}
+	if e.count(`SELECT coalesce(sum(n), 0)::int FROM rate_limits WHERE bucket = 'mention_name_dropped'`) != 0 {
+		t.Fatal("a broken name spent the filter counter")
 	}
 	// S4a: leading spaces are trimmed; the range moves with them.
 	r := e.want(e.postMentions(ana, host, "   @aa hi ", map[string]any{"account_id": people[0].id, "s": 3, "l": 3, "name": "A"}), 201, "")
@@ -339,6 +351,13 @@ func TestMentionNameFiltered(t *testing.T) {
 	cy := e.old("cy")
 	e.friends(ana, cy)
 	e.exec(`UPDATE rate_limits SET n = 9 WHERE bucket = 'mention_name_dropped' AND key = $1`, ana.id[:])
+	// A mention dropped as not eligible never asks the filter.
+	stranger := e.old("stranger")
+	b5 := "hey @stranger"
+	e.want(e.postMentions(ana, host, b5, mention(stranger, b5, "@stranger", "Frobnitz")), 201, "")
+	if dropped() != 9 {
+		t.Fatal("an ineligible mention spent the counter")
+	}
 	b4 := "@robin and @cy"
 	r = e.want(e.postMentions(ana, host, b4, mention(rob, b4, "@robin", "Frobnitz"), mention(cy, b4, "@cy", "Cy")), 201, "")
 	if l, _ := mentionsOf(r.Body); len(l) != 2 || l[0]["name"] != nil || l[1]["name"] != nil {

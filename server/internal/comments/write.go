@@ -295,11 +295,7 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		kept, err := s.filterMentionNames(ctx, tx, now, sess.Account, mentions)
-		if err != nil {
-			return err
-		}
-		if err := storeMentions(ctx, tx, req.ID, sess.Account, body, kept); err != nil {
+		if err := s.storeMentions(ctx, tx, now, req.ID, sess.Account, body, mentions); err != nil {
 			return err
 		}
 		if out, err = scanComment(tx.QueryRow(ctx, commentSelect+` WHERE c.id = $1`, req.ID)); err != nil {

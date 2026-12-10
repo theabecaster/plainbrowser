@@ -281,7 +281,7 @@ extension BrowserViewController {
         if isEditingAddress { endAddressEditing() }
         let tab = session.tabs.tab(id)
         let focusBefore = session.tabs.focusedPane
-        showPicked(tab)
+        show(tab)
         if session.tabs.focusedPane != focusBefore { updatePaneLooks() }
         collapseFloatingSidebar()
     }

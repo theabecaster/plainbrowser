@@ -422,7 +422,7 @@ extension BrowserViewController: GalleryHost {
         dropGalleryTransition()
         let tab = session.tabs.tab(id)
         // A card of the list the switcher shows: the pick that may move the window to its profile.
-        showPicked(tab, pickingProfile: true)
+        show(tab, pickingProfile: true)
         setChromeHiddenForGallery(false, animated: true)
         let generation = tabsUI.galleryGeneration
         // After `show`: the tab's web view is attached and carries the page's insets.
@@ -571,7 +571,7 @@ extension BrowserViewController: GalleryHost {
             tab = session.tabs.newTab(isPrivate: isPrivate, profile: profile)
         }
         // The gallery's New Tab is a pick in the list it shows: the window may move to its profile.
-        showPicked(tab, pickingProfile: true)
+        show(tab, pickingProfile: true)
         // Straight to the search field: it rises over the fading gallery.
         dismissGalleryFading()
         beginAddressEditing()

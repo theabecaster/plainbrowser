@@ -766,15 +766,12 @@ extension BrowserViewController {
     ///   the layout draws it (mid-resize the resize's own layout, no spring of its own);
     /// - a link or a post from a chat also steps the pane down to Narrow, and the page comes out
     ///   from under it (owner, 2026-12-07);
-    /// - a page asked for in a split's other pane closes the side pane, which covers it, and so
-    ///   does a page picked in the covered pane.
+    /// - a page asked for in a split's other pane closes the side pane, which covers it.
     ///
-    /// The doors: a link from another app or window and every command from outside (`.outside`),
-    /// a page the user picks or asks for in this window (`showPicked`: a tab from the sidebar, the
-    /// strip, the switcher, a key, Switch to Window, Reopen Closed Tab, New Tab; `load`: an
-    /// address or a suggestion submitted, the start screen's sites), a chat's link or card
-    /// (`.chat`), a post's viewer (`.post`), the pane's own Find, Reader and History (`.pane`), a
-    /// split's other pane (`.otherPane`).
+    /// Inside the window, Messages' own coverings need no door: the surface covers every control
+    /// that could ask, and the post viewer goes with any other tab (`show`) or address (`load`).
+    /// A tab picked or an address typed under Full Width stays out of sight, as the state rules
+    /// say ("The page with the pane over the whole width"): that rule is not this function's.
     ///
     /// Owner, 2026-12-09: "it stays on the Messages sheet; it should dismiss then and just show
     /// me the link I clicked in a tab." Not for a page that stays inside Messages (the post viewer
@@ -794,12 +791,6 @@ extension BrowserViewController {
         if ask == .otherPane {
             // In a split the pane covers the second page (`DuoLayout.sidePaneCoversSecondPane`),
             // and with the whole width both: the page would open out of sight (second round 7).
-            return closeSidePane(animated: animated)
-        }
-        // A page picked in a split's second pane, which the pane covers there: the pane closes
-        // for it, as for one opened there (`.otherPane`). A pane's own page is the first one.
-        if ask != .pane, ask != .post, session.tabs.shownSplit != nil, session.tabs.focusedPane == 1,
-           duo.layout?.sidePaneCoversSecondPane == true {
             return closeSidePane(animated: animated)
         }
         let fromChat = (ask == .chat || ask == .post) && isMessagesInPane
@@ -858,16 +849,6 @@ extension BrowserViewController {
             page.alpha = 1
             page.transform = .identity
         }
-    }
-
-    /// The user picked `tab` (a row in the sidebar or the strip, a card in the switcher, a key,
-    /// Switch to Window, Reopen Closed Tab, New Tab): it shows, and gets its room, the tab already
-    /// on screen too. A tab that changes by itself (one closed, a sync) uses `show` alone.
-    func showPicked(_ tab: Tab, pickingProfile: Bool = false) {
-        show(tab, pickingProfile: pickingProfile)
-        // Refused (another profile's tab): nothing was asked to show.
-        guard currentTab === tab else { return }
-        givePageItsRoom(for: .outside)
     }
 
     /// A link in the pane's Reader or a History row: it opens in the page, which comes back

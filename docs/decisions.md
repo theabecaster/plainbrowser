@@ -14543,13 +14543,16 @@ stays on the Messages sheet; it should dismiss then and just show me the link I 
   post also steps the pane to Narrow and the page comes out from under it; a page for a split's
   other pane closes the side pane. Rejected: another patch per door (the class kept coming
   back one door at a time).
-  - The doors are two funnels plus the outside ones: `load` (an address, a suggestion, the
-    start screen's sites) and `showPicked` (a tab picked in the sidebar or the strip, the
-    switcher, a key, a bar swipe, Switch to Window, Reopen Closed Tab, New Tab). A tab that
-    changes by itself (one closed, a sync, a launch) uses `show` alone and moves nothing.
-  - A page picked in a split's covered second pane closes the side pane, as Open in Other Pane
-    does. Full Width no longer outlives a page the user asks to see: before, typing an address
-    or picking a tab under it loaded the page out of sight (Codex round 38, second round 9).
+  - Its boundary is what Messages and the lane's owner request put over the page: the surface,
+    the post viewer, and Full Width for the doors the owner named (a chat's link, a page from
+    outside the window, Switch to Window from another window). Inside the window the surface
+    covers every control that could ask, and the post viewer goes with any other tab (`show`)
+    or address (`load`). Tried and reverted (ba51b7ef3): ending Full Width for every tab picked
+    or address typed. It changed the state rules' Full Width row ("kept out of sight; the bar
+    acts on the page the pane serves", on dev before this lane) and each review found more doors
+    (gallery exits, mode switches, drag to split, Browse for Me): a browser-wide rule, not this
+    lane's. Whether Full Width (or a split half under the pane) should end when the user picks
+    a tab or types an address is an owner question, filed with the lead (2026-12-10).
 - **Coming back.** Messages keeps its place: the surface's controller stays, so opening Messages
   again is the same chat where it was.
 - **Tests.** `MessagesButtonTapsTests/testALinkFromAChatGivesThePageBack` (at rest, while

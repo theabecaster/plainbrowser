@@ -397,7 +397,8 @@ public final class PassportHost {
             case "notices-motion":
                 // Notices opening from the Passport and closing, on their own: a test's tap waits
                 // until the motion is over, so a frame strip could not see it (NoticesCaptureTests).
-                try? await Task.sleep(for: .seconds(2))
+                // The push waits 7 s: on a loaded simulator the strip has started 6.5 s after launch.
+                try? await Task.sleep(for: .seconds(7))
                 coordinator.path = [.notices]
                 try? await Task.sleep(for: .seconds(4))
                 coordinator.path = []

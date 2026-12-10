@@ -140,7 +140,9 @@ final class NoticesCaptureTests: XCTestCase {
         // `notices-motion`): a tap here would wait until the push was over before the first frame.
         let home = passport("notices-motion", notices: "notices", extra: ["-PlainAnimationSpeed", "0.25"])
         _ = home.buttons["passportNotices"].waitFor(timeout: 15)
-        strip("strip-open", seconds: 9)
+        // The scene pushes 7 s after launch and pops 4 s later; 14 s covers both from any start
+        // up to 6.5 s.
+        strip("strip-open", seconds: 14)
         home.terminate()
 
         // The banned Passport as the ban's entry arrives: the reason gains where the rule was

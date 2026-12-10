@@ -156,6 +156,13 @@ actor FakeServer: MessagesTransport {
     private var settingsHistory: [String: [Data]] = [:]
     /// Every list each account published, in order (api §4 `devices/history`), by account name.
     private var lists: [String: [[String: Any]]] = [:]
+    /// Account keys a replacement retired: as the server (devices.go), a retired key signs
+    /// nothing ever again, for any account.
+    private var retiredKeys: Set<Bytes32> = []
+    private func signedByRetiredKey(_ list: Any?) -> Bool {
+        guard let key = Self.parsedList(list as? [String: Any])?.list.accountKey else { return false }
+        return retiredKeys.contains(key)
+    }
     /// The account's read position per conversation (`account_read`, api §7), by account name.
     private var accountReads: [String: [ID16: UInt64]] = [:]
     /// Queue rows a device lost to the 30-day expiry (api §6 `expired_through`).
@@ -767,6 +774,7 @@ actor FakeServer: MessagesTransport {
             return (200, ["account": accountJSON(me)])
         case ("POST", "account") where path == "/v1/account/identity":
             guard let device = (body["device_id"] as? String).flatMap(ID16.init(uuidString:)) else { return error(400, "malformed") }
+            if signedByRetiredKey(body["list"]) { return error(400, "bad_signature") }
             me.list = body["list"] as? [String: Any]
             noteList(me.list, of: session.name)
             logList(session.name, me.list)
@@ -779,6 +787,8 @@ actor FakeServer: MessagesTransport {
             guard let device = (body["device_id"] as? String).flatMap(ID16.init(uuidString:)) else { return error(400, "malformed") }
             // A repeat from the device the session is bound to (a lost answer retried) changes nothing.
             if session.device == device { return (200, ["version": Self.listVersion(me.list)]) }
+            if signedByRetiredKey(body["list"]) { return error(400, "bad_signature") }
+            if path.hasSuffix("replace"), let old = Self.parsedList(me.list)?.list.accountKey { retiredKeys.insert(old) }
             let before = Self.listDevices(me.list)
             me.list = body["list"] as? [String: Any]
             noteList(me.list, of: session.name)
@@ -809,6 +819,7 @@ actor FakeServer: MessagesTransport {
             announceList(of: session.name, except: device)
             return (200, ["version": Self.listVersion(me.list)])
         case ("PUT", "account") where path == "/v1/account/devices":
+            if signedByRetiredKey(body["list"]) { return error(400, "bad_signature") }
             let before = Self.listDevices(me.list)
             me.list = body["list"] as? [String: Any]
             noteList(me.list, of: session.name)
@@ -1259,6 +1270,11 @@ extension FakeServer {
     }
 
     static func listVersion(_ list: [String: Any]?) -> UInt64 { parsedList(list)?.list.version ?? 1 }
+
+    /// The key the account's newest list is signed by.
+    func headAccountKey(_ account: ID16) -> Bytes32? {
+        lists.values.compactMap { Self.parsedList($0.last) }.first { $0.list.accountID == account }?.list.accountKey
+    }
 
     static func parsedList(_ list: [String: Any]?) -> SignedDeviceList? {
         guard let dl = (list?["dl"] as? String).flatMap(Base64URL.decode), let sig = (list?["sig"] as? String).flatMap(Base64URL.decode) else { return nil }

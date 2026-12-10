@@ -223,6 +223,19 @@ extension MessageItem {
     var keyChange: MessageItem.KeyChange? { if case .notice(.keyChanged(let change)) = content { change } else { nil } }
 }
 
+/// iCloud Keychain held several account keys where a test reads the one it expects.
+struct SeveralAccountKeys: Error { let count: Int }
+
+extension SecretStore {
+    /// The account key iCloud Keychain holds (tests): nil when none, an error when several, so a
+    /// test that reads "the" key never picks one of many by chance.
+    func accountKey(_ account: ID16) throws -> AccountKey? {
+        let keys = try accountKeys(account)
+        guard keys.count <= 1 else { throw SeveralAccountKeys(count: keys.count) }
+        return keys.first
+    }
+}
+
 /// A device's Keychain under iCloud Keychain: the account key, the one item that syncs, is in
 /// `cloud`, which the person's devices share; the rest is this device's own.
 final class SyncedSecretStore: SecretStore, @unchecked Sendable {
@@ -239,6 +252,7 @@ final class SyncedSecretStore: SecretStore, @unchecked Sendable {
     func write(_ item: SecretItem, _ value: Data) throws { try store(item).write(item, value) }
     func delete(_ item: SecretItem) throws { try store(item).delete(item) }
     func prekeyIDs() throws -> [ID16] { try local.prekeyIDs() }
+    func syncedAccountKeyIDs(_ account: ID16) throws -> [Bytes32] { try cloud.syncedAccountKeyIDs(account) }
     func deleteDeviceItems() throws { try local.deleteDeviceItems() }
 }
 

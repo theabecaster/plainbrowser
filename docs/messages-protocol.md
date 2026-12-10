@@ -69,9 +69,17 @@ Rules:
 
 1. Every item is a `kSecClassGenericPassword` with `kSecUseDataProtectionKeychain` true,
    `kSecAttrService` `<bundle-prefix>.messages`, `kSecAttrAccount` one of `account-key.<account
-   id hex>`, `device-key`, `prekey.<prekey id hex>`, `session`, `push-secret`, `snapshot-key`,
-   and `kSecValueData` the raw 32-byte value. Plain Dev and Plain use different bundle prefixes
-   and access groups. **[app]**
+   id hex>.<public key hex>`, `account-key.<account id hex>`, `device-key`, `prekey.<prekey id
+   hex>`, `session`, `push-secret`, `snapshot-key`, and `kSecValueData` the raw 32-byte value.
+   Plain Dev and Plain use different bundle prefixes and access groups. **[app]**
+   Each account key has its own synced item, named by its public key, written once and never
+   written over: iCloud Keychain merges two devices' writes to one item by the last one, so a
+   single item could end up holding a key the server had already retired, on every device. The
+   key that serves is the one whose public key signs the server's list. Builds before 2026-12-10
+   kept one item per account (`account-key.<account id hex>`): it is still read as one of the
+   keys, and written for those builds only while it is empty or holds the key a Start Fresh just
+   retired. A Start Fresh deletes the retired key's own item; a key retired another way (a late
+   answer settled after a newer Start Fresh) may stay, unused, as the server refuses it for good.
 2. The account key is reachable by the app only, never by an extension: no extension needs it, so
    a compromised extension process cannot rewrite the device list. It is `WhenUnlocked` because
    only foreground user actions use it (sign-up, adding or removing a device, replacing it). This
@@ -328,7 +336,7 @@ one) never replaces the key by itself:
    or an emailed code) and sends the same replacement again.
 4. **The new key reaches iCloud only after the server takes it.** It is made and kept as a
    device-only Keychain item (`pending-account-key.<id>`) until the replacement is accepted;
-   only then is it written as the account key, which syncs. Written first, a refused replacement
+   only then is it written as an account key (its own item, rule 1), which syncs. Written first, a refused replacement
    would overwrite the real key on the person's other devices. A replacement whose answer was
    lost is recognized on the next try (the server's list holds this device) and the key synced
    then.
@@ -425,13 +433,15 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    dropped, and the device's entry goes at the account's next enrollment. Every other erase of
    the session (a sign-out finished at launch, a switch to another account) deletes it too.
    A Start Fresh on this device keeps its new key device-only too (marked made, with the key it
-   replaced), and if exactly the replaced key comes back through iCloud Keychain, writes its own
-   back. A joined key that still signs the list is written over only after the server takes the
+   replaced); a late copy of the replaced key in iCloud Keychain sits beside the new key's own
+   item and never displaces it, and if that item is missing the device writes it back. A joined key that still signs the list is written over only after the server takes the
    replacement: a refused Start Fresh leaves it, and once setup finishes with the account's key,
    nothing of the refused one stays. A new key goes to iCloud Keychain only once a list read at
-   that moment is signed by it (another phone may have started fresh since the server's yes), and
-   only while iCloud Keychain still holds what it held before that read: a key that came
-   meanwhile is newer, and the next read decides. A Start Fresh whose answer was lost, or came
+   that moment is signed by it (another phone may have started fresh since the server's yes);
+   a newer key another phone wrote meanwhile keeps its own item, and the list says which serves.
+   A pending key that does not sign the list is sent again until the server says which it is:
+   refused as retired (`bad_signature` on the device's own list), it goes and a new key is made.
+   A Start Fresh whose answer was lost, or came
    after Sign Out, is settled by the sign-out with its token before the session ends: the key
    that signs the list goes to iCloud Keychain, any other is dropped, and without an answer the
    sign-out waits for its next try. A session that can no longer ask proves nothing: the key

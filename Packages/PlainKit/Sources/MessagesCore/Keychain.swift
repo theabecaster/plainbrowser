@@ -150,6 +150,29 @@ public struct KeychainSecretStore: SecretStore {
         }.sorted()
     }
 
+    public func syncedAccountKeyIDs(_ account: ID16) throws -> [Bytes32] {
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecUseDataProtectionKeychain: true,
+            kSecAttrService: configuration.service,
+            kSecAttrAccessGroup: configuration.appGroup,
+            kSecAttrSynchronizable: true,
+            kSecReturnAttributes: true,
+            kSecMatchLimit: kSecMatchLimitAll,
+        ]
+        guard process == .app else { throw SecretStoreError.appOnly }
+        var out: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &out)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess else { throw SecretStoreError.keychain(status) }
+        let prefix = "account-key.\(account.hex)."
+        let rows = out as? [[CFString: Any]] ?? []
+        return rows.compactMap { row -> Bytes32? in
+            guard let name = row[kSecAttrAccount] as? String, name.hasPrefix(prefix) else { return nil }
+            return Hex.decode(String(name.dropFirst(prefix.count))).flatMap(Bytes32.init)
+        }.sorted { $0.hex < $1.hex }
+    }
+
     /// Whether any account key is here (this device's, or one iCloud Keychain synced from another
     /// device), without knowing its account: the update intro's check (messages-update-intro.md
     /// §1.2). Reads attributes only, never the key.

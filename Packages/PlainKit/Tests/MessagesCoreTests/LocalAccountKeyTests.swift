@@ -19,7 +19,7 @@ import Testing
         #expect(local.key.publicKey == key.publicKey)
         #expect(local.provenance == .joined)
         // The iCloud slot is untouched.
-        #expect(try store.accountKey(account) == nil)
+        #expect(try store.accountKeys(account).isEmpty)
         // An extension never reads it.
         #expect(throws: SecretStoreError.appOnly) { try store.view(as: .appExtension).read(.localAccountKey(account)) }
     }

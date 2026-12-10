@@ -95,6 +95,11 @@ nonisolated final class FreshInstallSecrets: SecretStore, @unchecked Sendable {
         return try base.prekeyIDs()
     }
 
+    func syncedAccountKeyIDs(_ account: ID16) throws -> [Bytes32] {
+        checkInstall()
+        return try base.syncedAccountKeyIDs(account)
+    }
+
     func deleteDeviceItems() throws {
         checkInstall()
         try base.deleteDeviceItems()

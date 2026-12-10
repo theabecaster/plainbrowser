@@ -604,11 +604,9 @@ extension MessagesEngine {
         for account in accountsWaitingForSignOut() where session?.accountID != account.uuidString {
             let pending: AccountKey?
             let local: LocalAccountKey?
-            let before: AccountKey?
             do {
                 pending = try config.secrets.read(.pendingAccountKey(account)).map { try AccountKey(seed: $0) }
                 local = try config.secrets.localAccountKey(account)
-                before = try config.secrets.accountKey(account)
             } catch {
                 return false
             }
@@ -632,9 +630,8 @@ extension MessagesEngine {
                 continue
             }
             if let head, let serving = candidates.first(where: { $0.publicKey == head.list.accountKey }) {
-                // A key that came to iCloud Keychain meanwhile is newer than this list: the next
-                // try reads it again.
-                guard (try? promoteAccountKey(serving, account: account, ifStill: before)) == true else { return false }
+                let replaced: Bytes32? = if let local, local.key == serving, case .made(let r) = local.provenance { r } else { nil }
+                do { try promoteAccountKey(serving, account: account, retiring: replaced) } catch { return false }
             }
             try? config.secrets.delete(.pendingAccountKey(account))
         }
@@ -659,47 +656,42 @@ extension MessagesEngine {
         return local.provenance == .joined
     }
 
-    /// The key a Start Fresh on this device replaced came back through iCloud Keychain (a late
-    /// copy, J12), or iCloud Keychain has no key at all (one a sign-out kept here unsettled): this
-    /// device writes its own key there, only if it still signs the head.
+    /// A key this device made by Start Fresh signs the server's list, and iCloud Keychain has no
+    /// item for it (its write failed, or a sign-out kept it here unsettled): this device writes
+    /// it there.
     func repairSyncedAccountKey() async {
         guard let token, let session, session.enrolled, let account = ID16(uuidString: session.accountID),
-              let local = try? config.secrets.localAccountKey(account), case .made(let replaced) = local.provenance
+              let local = try? config.secrets.localAccountKey(account), case .made(let replaced) = local.provenance,
+              case .success(nil) = Result(catching: { try config.secrets.accountKey(account, signing: local.key.publicKey) })
         else { return }
-        // iCloud Keychain holds exactly the replaced key (a late copy), or none (a key this phone
-        // kept from a sign-out that could not settle it).
-        let synced = (try? config.secrets.accountKey(account)) ?? nil
-        guard synced == nil || synced?.publicKey == replaced else { return }
         let epoch = sessionEpoch
         guard let current: Wire.DevicesResponse = try? await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token),
-              let head = try? current.list?.parsed(), head.isSignedByOwnKey, head.list.accountKey == local.key.publicKey
+              let head = try? current.list?.parsed(), head.isSignedByOwnKey, head.list.accountKey == local.key.publicKey,
+              sessionEpoch == epoch, self.token == token,
+              let again = try? config.secrets.localAccountKey(account), again.key == local.key
         else { return }
-        // Checked again after the request: the same sign-in, the same made key, and still exactly
-        // the replaced key in iCloud Keychain, or none (a newer key that came meanwhile is never
-        // written over).
-        guard sessionEpoch == epoch, self.token == token,
-              let again = try? config.secrets.localAccountKey(account), again.key == local.key, again.provenance == local.provenance,
-              ((try? config.secrets.accountKey(account)) ?? nil).map({ $0.publicKey == replaced }) ?? true
-        else { return }
-        try? promoteAccountKey(local.key, account: account, ifStill: synced)
+        try? promoteAccountKey(local.key, account: account, retiring: replaced)
     }
 
     /// This device's account key: the one that signs the list it pinned, from iCloud Keychain or
     /// its own copy (joined or made); without a pin, iCloud Keychain's, else its own.
     func ownAccountKey(_ account: ID16) -> AccountKey? {
-        let synced = (try? config.secrets.accountKey(account)).flatMap { $0 }
         let local = (try? config.secrets.localAccountKey(account)).flatMap { $0 }?.key
         if let pinned = trust[account]?.head.list.accountKey {
-            if synced?.publicKey == pinned { return synced }
+            if let synced = (try? config.secrets.accountKey(account, signing: pinned)).flatMap({ $0 }) { return synced }
             if local?.publicKey == pinned { return local }
         }
-        return synced ?? local
+        // No pin: this device's own, else the only key iCloud Keychain holds, else the older
+        // builds' single item.
+        let synced = (try? config.secrets.accountKeys(account)) ?? []
+        let legacy = (try? config.secrets.read(.accountKey(account))).flatMap { $0 }.flatMap { try? AccountKey(seed: $0) }
+        return local ?? (synced.count == 1 ? synced[0] : legacy)
     }
 
     /// This device's account key that signs `wanted`: the iCloud Keychain copy or this device's
     /// own (a joined or made key).
     func accountKeyMatching(_ wanted: Bytes32, account: ID16) throws -> AccountKey? {
-        if let key = try config.secrets.accountKey(account), key.publicKey == wanted { return key }
+        if let key = try config.secrets.accountKey(account, signing: wanted) { return key }
         if let local = try config.secrets.localAccountKey(account), local.key.publicKey == wanted { return local.key }
         return nil
     }

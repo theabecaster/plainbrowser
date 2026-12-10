@@ -377,9 +377,6 @@ extension MessagesEngine {
         let asked = session.keyAsked == true && !replaceKey && setupStep == .keyMissing
         if !asked { setSetupStep(.publishing) }
         emit(.account(accountState))
-        // What iCloud Keychain holds before the list is read: a key that comes meanwhile is newer
-        // than the list, and nothing this enrollment learns from it writes over that key.
-        let syncedBefore = try config.secrets.accountKey(account)
         let current: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
         try stillCurrent(epoch, token)
 
@@ -411,7 +408,10 @@ extension MessagesEngine {
         self.session = stored
         saveSession()
 
-        var accountKey = try config.secrets.accountKey(account)
+        // The key iCloud Keychain holds that signs the server's list (it may hold others: keys
+        // retired since, or one newer than this read); with no list yet, the one it holds.
+        var accountKey = try serverHead.map { try config.secrets.accountKey(account, signing: $0.list.accountKey) }
+            ?? config.secrets.accountKeys(account).first
         // This device's own copy (a key a scan brought, or one it made by Start Fresh) serves when
         // it is the one the server's list is signed by (key-recovery-design §7.3).
         let local = try? config.secrets.localAccountKey(account)
@@ -479,7 +479,7 @@ extension MessagesEngine {
             // A replacement the server took while its answer was lost (taken up above): its key
             // syncs now.
             if let pendingKey, accountKey?.publicKey == pendingKey.publicKey {
-                try promoteAccountKey(pendingKey, account: account, ifStill: syncedBefore)
+                try promoteAccountKey(pendingKey, account: account)
             }
             if accountKey?.publicKey != serverHead.list.accountKey { accountKey = nil }
         } else if let serverHead {
@@ -523,6 +523,10 @@ extension MessagesEngine {
                 // Set Up Again (protocol §6): a new account key, held on this device only until
                 // the server takes it. Contacts see "identity changed"; the other devices of
                 // the old list are signed out and told why (auth §7.6).
+                // A pending key that does not sign the list was never taken, is still on its way,
+                // or was taken and retired since by another phone's Start Fresh. It is sent again
+                // until the server says which: a new key now could cost the one a late request
+                // makes the account's. Refused as retired, it goes, and a new key is made (below).
                 let newKey = pendingKey ?? AccountKey()
                 try config.secrets.write(.pendingAccountKey(account), newKey.signing.seed)
                 // This device's own copy, with the key it replaces, before anything is sent: a
@@ -543,15 +547,26 @@ extension MessagesEngine {
                 signed = try SignedDeviceList(signing: list, with: newKey)
                 prekeys = try makePrekeys(account: account, device: deviceID, listVersion: list.version, key: key, existing: [])
                 try saveEnrollmentPrekeys(prekeys, epoch: epoch, token: token)
-                try await sendEnrollment(token: token) { () async throws(APIError) in
-                    try await self.api.run(
-                        "POST", "/v1/account/identity/replace", token: token,
-                        body: Wire.IdentityRequest(
-                            deviceID: deviceID, accountKey: newKey.publicKey, list: Wire.SignedList(signed),
-                            prekeys: prekeys.map(Wire.SignedPK.init)
-                        ),
-                        idempotencyKey: idempotency
-                    )
+                do {
+                    try await sendEnrollment(token: token) { () async throws(APIError) in
+                        try await self.api.run(
+                            "POST", "/v1/account/identity/replace", token: token,
+                            body: Wire.IdentityRequest(
+                                deviceID: deviceID, accountKey: newKey.publicKey, list: Wire.SignedList(signed),
+                                prekeys: prekeys.map(Wire.SignedPK.init)
+                            ),
+                            idempotencyKey: idempotency
+                        )
+                    }
+                } catch let error as APIError where error.code == "bad_signature" && newKey == pendingKey {
+                    // The list is this device's own, signed as it should be: the server refuses
+                    // only the key, which it retired (devices.go), for good. The key goes from
+                    // this device, and this Start Fresh runs again with a new one (the refusal
+                    // already cleared the request's device and idempotency key).
+                    try stillCurrent(epoch, token)
+                    try? config.secrets.delete(.pendingAccountKey(account))
+                    if let held = try? config.secrets.localAccountKey(account), held.key == newKey { try? config.secrets.deleteLocalAccountKey(account) }
+                    return try await enroll(replaceKey: true)
                 }
                 // Signed out while the answer was on its way: this session writes nothing more.
                 // The new key stays pending, unresolved; the sign-out's pass settles it with its
@@ -561,21 +576,18 @@ extension MessagesEngine {
                 // since: the key reaches iCloud Keychain only once a list read now is signed by
                 // it, as every key that goes there (a lost answer, a sign-out's pass). No answer:
                 // it stays pending, and the next try reads the list first.
-                let before = try config.secrets.accountKey(account)
                 let now: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
                 try stillCurrent(epoch, token)
                 guard let head = try now.list?.parsed(), head.isSignedByOwnKey, head.list.accountKey == newKey.publicKey else {
                     try? config.secrets.delete(.pendingAccountKey(account))
                     throw MessagesError.server(code: "replaced_since")
                 }
-                // This device keeps its own copy too, with the key it replaced (§7.3): a late copy
-                // of that key in iCloud Keychain is written over again, and a joined key is
-                // forgotten. A key that reached iCloud Keychain while the list was read is newer
-                // than that list: it stays, and the next enrollment reads the list again.
+                // This device keeps its own copy too, with the key it replaced (§7.3), and a joined
+                // key is forgotten. The new key gets its own item in iCloud Keychain, which nothing
+                // writes over; the replaced key, retired by the server's yes, leaves it.
                 try config.secrets.storeMade(newKey, replacing: serverHead.list.accountKey, account: account)
-                guard try promoteAccountKey(newKey, account: account, ifStill: before) else {
-                    throw MessagesError.server(code: "replaced_since")
-                }
+                try promoteAccountKey(newKey, account: account, retiring: serverHead.list.accountKey)
+                try? config.secrets.forgetRetiredAccountKey(serverHead.list.accountKey, account: account)
                 accountKey = newKey
             }
         } else {
@@ -715,7 +727,7 @@ extension MessagesEngine {
         if let pendingKey {
             // The key this enrollment signed with is a Start Fresh's that never settled (kept
             // from an earlier sign-in): it signs the list now, so it syncs.
-            if pendingKey.publicKey == signer { _ = try? promoteAccountKey(pendingKey, account: account, ifStill: syncedBefore) }
+            if pendingKey.publicKey == signer { try? promoteAccountKey(pendingKey, account: account) }
             else { try? config.secrets.delete(.pendingAccountKey(account)) }
         }
         if let held = try? config.secrets.localAccountKey(account), held.key.publicKey != signer {
@@ -762,7 +774,7 @@ extension MessagesEngine {
         let deadline = nowMs + UInt64(asked ? 0 : max(0, config.accountKeyWait) * 1000)
         if !asked { setSetupStep(.waitingForKey) }
         while true {
-            if let key = try config.secrets.accountKey(account), key.publicKey == wanted {
+            if let key = try config.secrets.accountKey(account, signing: wanted) {
                 setSetupStep(.publishing)
                 return key
             }
@@ -780,7 +792,7 @@ extension MessagesEngine {
         guard sessionEpoch == epoch, let session, session.keyAsked == true, !session.enrolled, !session.invalid, !session.banned else { return }
         if setupStep == .publishing || setupStep == .waitingForKey { setSetupStep(.keyMissing) }
         guard setupStep == .keyMissing, let wanted = keyWanted else { return }
-        if let key = try? config.secrets.accountKey(wanted.account), key.publicKey == wanted.key { return }
+        if (try? config.secrets.accountKey(wanted.account, signing: wanted.key)) != nil { return }
         watchForAccountKey()
     }
 
@@ -820,24 +832,19 @@ extension MessagesEngine {
         }
         // Start Fresh is under way: its answer decides.
         guard enrollTask == nil else { return true }
-        guard let key = try? config.secrets.accountKey(account), key.publicKey == wanted else { return true }
+        guard (try? config.secrets.accountKey(account, signing: wanted)) != nil else { return true }
         keyWatch = nil
         await resume()
         return false
     }
 
-    /// A new account key, read as signing the server's list, becomes the account key and syncs;
-    /// only while iCloud Keychain still holds what it held before that list was read (`before`),
-    /// or this key. A key another phone wrote there meanwhile is newer than the list and is never
-    /// written over: false, and the next read of the list decides. Every key that goes to iCloud
-    /// Keychain goes through here.
-    @discardableResult
-    func promoteAccountKey(_ key: AccountKey, account: ID16, ifStill before: AccountKey?) throws -> Bool {
-        let now = try config.secrets.accountKey(account)
-        guard now?.publicKey == before?.publicKey || now?.publicKey == key.publicKey else { return false }
-        try config.secrets.store(key, account: account)
+    /// A new account key, read as signing the server's list, syncs: its own item in iCloud
+    /// Keychain, beside any other key there (a newer one another phone wrote meanwhile stays, and
+    /// the list says which serves). Then the pending copy goes. `retiring`: the key it replaced,
+    /// when known (for older builds' single item).
+    func promoteAccountKey(_ key: AccountKey, account: ID16, retiring: Bytes32? = nil) throws {
+        try config.secrets.store(key, account: account, retiring: retiring)
         try? config.secrets.delete(.pendingAccountKey(account))
-        return true
     }
 
     /// The enrollment's prekeys are kept with the session before they are sent: a lost answer

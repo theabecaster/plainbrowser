@@ -90,7 +90,17 @@ public struct PrekeyPrivate: Hashable, Sendable {
 /// One secret Messages keeps in the Keychain. The table of protocol §4, as code: each item's
 /// account name, access group, accessibility and whether it syncs follow from its case.
 public enum SecretItem: Hashable, Sendable {
+    /// The account key as builds before 2026-12-10 kept it: one item per account, written over
+    /// at each Start Fresh. Still read as one of the keys iCloud Keychain holds, and written for
+    /// those builds only while it is empty or holds the key a Start Fresh just retired; never
+    /// trusted on its own (see `syncedAccountKey`).
     case accountKey(ID16)
+    /// One account key in iCloud Keychain, named by its public key: written once, never written
+    /// over. Two phones that start fresh at once each add their own; iCloud Keychain merges
+    /// writes to one item by the last one, so a single item could end up holding a key the
+    /// server had already retired, on every device. Which key serves is the server's list's
+    /// to say: the one whose public key signs it.
+    case syncedAccountKey(ID16, Bytes32)
     case deviceKey
     case prekey(ID16)
     case session
@@ -129,6 +139,7 @@ public enum SecretItem: Hashable, Sendable {
     public var account: String {
         switch self {
         case .accountKey(let id): "account-key.\(id.hex)"
+        case .syncedAccountKey(let id, let key): "account-key.\(id.hex).\(key.hex)"
         case .deviceKey: "device-key"
         case .prekey(let id): "prekey.\(id.hex)"
         case .session: "session"
@@ -167,7 +178,10 @@ public enum SecretItem: Hashable, Sendable {
     public var synchronizable: Bool { isAccountKey }
 
     var isAccountKey: Bool {
-        if case .accountKey = self { true } else { false }
+        switch self {
+        case .accountKey, .syncedAccountKey: true
+        default: false
+        }
     }
 }
 
@@ -189,17 +203,21 @@ public protocol SecretStore: Sendable {
     func delete(_ item: SecretItem) throws
     /// The ids of the prekeys this device still holds.
     func prekeyIDs() throws -> [ID16]
+    /// The public keys of the account's own account-key items in iCloud Keychain
+    /// (`SecretItem.syncedAccountKey`), read from their names only.
+    func syncedAccountKeyIDs(_ account: ID16) throws -> [Bytes32]
     /// Sign Out (protocol §4 rule 4): deletes every `ThisDeviceOnly` item and never the account
     /// key, because deleting a synchronizable item deletes it on every device of the Apple Account.
     func deleteDeviceItems() throws
 }
 
 extension SecretStore {
-    /// Delete Account (rule 4): the device items, and the account key too.
+    /// Delete Account (rule 4): the device items, and every account key too.
     public func deleteEverything(account: ID16) throws {
         try deleteDeviceItems()
         try delete(.pendingAccountKey(account))
         try deleteLocalAccountKey(account)
+        for key in try syncedAccountKeyIDs(account) { try delete(.syncedAccountKey(account, key)) }
         try delete(.accountKey(account))
     }
 
@@ -230,8 +248,45 @@ extension SecretStore {
         try delete(.replacedAccountKey(account))
     }
 
-    public func accountKey(_ account: ID16) throws -> AccountKey? {
-        try read(.accountKey(account)).map { try AccountKey(seed: $0) }
+    /// Every account key iCloud Keychain holds for the account: its own items, then the item
+    /// older builds wrote, each key once.
+    public func accountKeys(_ account: ID16) throws -> [AccountKey] {
+        var keys = try syncedAccountKeyIDs(account).compactMap { id -> AccountKey? in
+            guard let seed = try read(.syncedAccountKey(account, id)) else { return nil }
+            let key = try AccountKey(seed: seed)
+            // The item's name is derived from the key; an item that disagrees is not that key.
+            return key.publicKey == id ? key : nil
+        }
+        if let legacy = try read(.accountKey(account)).map({ try AccountKey(seed: $0) }), !keys.contains(where: { $0.publicKey == legacy.publicKey }) {
+            keys.append(legacy)
+        }
+        return keys
+    }
+
+    /// The account key iCloud Keychain holds whose public key is `publicKey`.
+    public func accountKey(_ account: ID16, signing publicKey: Bytes32) throws -> AccountKey? {
+        if let seed = try read(.syncedAccountKey(account, publicKey)), let key = try? AccountKey(seed: seed), key.publicKey == publicKey {
+            return key
+        }
+        if let legacy = try read(.accountKey(account)).map({ try AccountKey(seed: $0) }), legacy.publicKey == publicKey { return legacy }
+        return nil
+    }
+
+    /// Puts an account key into iCloud Keychain: its own item, which nothing writes over. The
+    /// item older builds read gets it too while that item is empty or holds `retired`, a key this
+    /// device knows the server retired (best effort: only those builds read it alone).
+    public func store(_ key: AccountKey, account: ID16, retiring retired: Bytes32? = nil) throws {
+        try write(.syncedAccountKey(account, key.publicKey), key.signing.seed)
+        let legacy = try? read(.accountKey(account)).flatMap { try? AccountKey(seed: $0) }
+        if legacy == nil || (retired != nil && legacy?.publicKey == retired) {
+            try? write(.accountKey(account), key.signing.seed)
+        }
+    }
+
+    /// Takes a key the server retired out of iCloud Keychain, on every device: it can never sign
+    /// again. The older builds' item is left (it may hold a newer key by now).
+    public func forgetRetiredAccountKey(_ publicKey: Bytes32, account: ID16) throws {
+        try delete(.syncedAccountKey(account, publicKey))
     }
 
     public func deviceKey() throws -> DeviceKey? { try read(.deviceKey).map { try DeviceKey(seed: $0) } }
@@ -243,7 +298,6 @@ extension SecretStore {
         return key.prekeyID == id ? key : nil
     }
 
-    public func store(_ key: AccountKey, account: ID16) throws { try write(.accountKey(account), key.signing.seed) }
     public func store(_ key: DeviceKey) throws { try write(.deviceKey, key.signing.seed) }
     public func store(_ key: PrekeyPrivate) throws { try write(.prekey(key.prekeyID), key.raw) }
 }
@@ -316,6 +370,13 @@ public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
     public func prekeyIDs() throws -> [ID16] {
         withItems { items in
             items.keys.compactMap { if case .prekey(let id) = $0 { id } else { nil } }.sorted()
+        }
+    }
+
+    public func syncedAccountKeyIDs(_ account: ID16) throws -> [Bytes32] {
+        if process == .appExtension { throw SecretStoreError.appOnly }
+        return withItems { items in
+            items.keys.compactMap { if case .syncedAccountKey(account, let key) = $0 { key } else { nil } }.sorted { $0.hex < $1.hex }
         }
     }
 

@@ -130,12 +130,14 @@ private struct PlaceMarkRow: ViewModifier {
     func body(content: Content) -> some View {
         Group {
             if isRow {
+                // The wash is a rounded highlight behind the row's content, inside its card (a
+                // row's own background view does not redraw for a change of state: the tint never
+                // showed there), and it pulses with the content.
                 content
+                    .background(wash.padding(.horizontal, -Spacing.m).padding(.vertical, -Spacing.s)
+                        .clipShape(.rect(cornerRadius: Radius.large)))
                     .scaleEffect(scale)
-                    .listRowBackground(ZStack {
-                        isNight ? Color(uiColor: Palette.nightLifted) : Style.card
-                        wash
-                    })
+                    .listRowBackground(isNight ? Color(uiColor: Palette.nightLifted) : Style.card)
                     .listRowSeparatorTint(Style.hairline)
                     .listSectionSeparatorTint(Style.hairline)
             } else {

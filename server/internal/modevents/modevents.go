@@ -665,7 +665,9 @@ func Retract(ctx context.Context, tx pgx.Tx, e *Event, now time.Time) error {
 	if _, err := tx.Exec(ctx, `UPDATE mod_events SET state = 'retracted', changed_at = $2 WHERE id = $1`, e.ID, now); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE mod_outbox SET state = 'cancelled', outcome = 'retracted', done_at = $2
+	if _, err := tx.Exec(ctx, `UPDATE mod_outbox SET done_at = $2,
+			state = CASE WHEN cardinality(pushed_to) > 0 THEN 'sent' ELSE 'cancelled' END,
+			outcome = CASE WHEN cardinality(pushed_to) > 0 THEN 'partial' ELSE 'retracted' END
 		WHERE event_id = $1 AND state = 'pending'`, e.ID, now); err != nil {
 		return err
 	}
@@ -688,7 +690,9 @@ func Close(ctx context.Context, tx pgx.Tx, e *Event, now time.Time) error {
 	if _, err := tx.Exec(ctx, `UPDATE mod_appeals SET state = 'withdrawn', answered_at = $2 WHERE event_id = $1 AND state = 'waiting'`, e.ID, now); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE mod_outbox SET state = 'cancelled', outcome = 'closed', done_at = $2
+	if _, err := tx.Exec(ctx, `UPDATE mod_outbox SET done_at = $2,
+			state = CASE WHEN cardinality(pushed_to) > 0 THEN 'sent' ELSE 'cancelled' END,
+			outcome = CASE WHEN cardinality(pushed_to) > 0 THEN 'partial' ELSE 'closed' END
 		WHERE event_id = $1 AND state = 'pending'`, e.ID, now); err != nil {
 		return err
 	}

@@ -123,6 +123,17 @@ func TestBackfillWaitsForUnban(t *testing.T) {
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
+	// The backfill waits at the account's row, its first lock: it holds
+	// nothing the unban takes after it (the decisions, the sanctions), so
+	// the two can never wait on each other. NOWAIT fails if it did.
+	if !finished {
+		for _, q := range []string{`SELECT 1 FROM mod_events WHERE account_id = $1 FOR UPDATE NOWAIT`,
+			`SELECT 1 FROM sanctions WHERE account_id = $1 FOR UPDATE NOWAIT`, `SELECT 1 FROM account_guard WHERE account_id = $1 FOR UPDATE NOWAIT`} {
+			if _, err := tx.Exec(ctx, q, ana.id); err != nil {
+				t.Fatalf("the waiting backfill holds a lock the unban takes later: %v", err)
+			}
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}

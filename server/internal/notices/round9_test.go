@@ -674,3 +674,19 @@ func TestAPartialPushCountsAndStaysSent(t *testing.T) {
 		t.Fatalf("partial rows after an outage: %d sent", n)
 	}
 }
+
+// A push one device took, still retrying another, when its decision closes
+// (the author deletes the comment): it ends sent, partial, not cancelled.
+func TestAPartialPushEndsSentWhenItsDecisionCloses(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	c := e.post(ana, "held, then deleted")
+	e.mustOps("comments", "hold", c.String(), "--account", "@ana")
+	ev := e.commentEvent(c)
+	e.exec(`INSERT INTO mod_outbox (event_id, account_id, rev, channel, not_before, created_at, pushed_to, first_pushed_at)
+		VALUES ($1::uuid, $2, 1, 'push', $3, $3, ARRAY[$4]::uuid[], $3)`, ev.ID, ana.id, e.clock.Now(), ana.device)
+	e.want(e.call("DELETE", "/v1/comments/"+c.String(), ana.token, nil), 204, "")
+	if got := e.str(`SELECT state || ' ' || outcome FROM mod_outbox WHERE event_id::text = $1`, ev.ID); got != "sent partial" {
+		t.Fatalf("a delivered push after its decision closed: %s", got)
+	}
+}

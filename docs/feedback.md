@@ -4,6 +4,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Show the page under Full Width or a covered split half (owner decision, 2026-12-10): open.**
+  When Messages (or any side pane section) has the whole width, or a split's half is under the
+  pane, and the user types an address, picks a tab, opens New Tab or uses Switch to Window, the
+  page comes into view ("Show the page"). This supersedes the state rules' line "page kept out
+  of sight under Full Width; the bar acts on it". Its own lane after `msg-button-taps` lands:
+  every door calls `givePageItsRoom(for:)`; the doors found so far are listed in that lane's
+  handoff (address submit and suggestions, sidebar/strip/keys/switcher tab picks, gallery card,
+  gallery New Tab and its fallback branch, the gallery's automatic exit (must not), mode
+  switches, Leave Private, Reopen Closed (menu, key, toast, address field), archived restore,
+  bar swipe, drag to split and VoiceOver Split With, Browse for Me sources and Search Instead).
+
 - **A link opened while Messages was up stayed on Messages (owner, 2026-12-09):** fixed on branch
   `msg-button-taps` (its last commits), for the next TestFlight once merged. A page that takes
   the screen closes Messages where it covers the page; the pane beside the page stays

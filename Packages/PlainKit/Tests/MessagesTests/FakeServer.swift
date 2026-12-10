@@ -677,7 +677,7 @@ actor FakeServer: MessagesTransport {
             if let rule = banned[session.name] { return (200, ["state": "banned", "rule": rule]) }
             return (200, ["state": "active"])
         }
-        if banned[session.name] != nil { return error(403, "account_banned") }
+        if banned[session.name] != nil, !statusOnlyBans.contains(session.name) { return error(403, "account_banned") }
 
         switch (method, parts.count >= 2 ? parts[1] : "") {
         case ("PUT", "account") where path == "/v1/account/handle":
@@ -1209,6 +1209,10 @@ extension FakeServer {
     }
 
     func ban(_ name: String, rule: Int) { banned[name] = rule }
+    /// Accounts whose ban shows only in the status answer: nothing else is refused, so no
+    /// refusal starts a status ask of the phone's own (tests that hold status answers).
+    private var statusOnlyBans: Set<String> = []
+    func banShowsOnlyInStatus(_ name: String) { statusOnlyBans.insert(name) }
     func unban(_ name: String) { banned[name] = nil }
 }
 

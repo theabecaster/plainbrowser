@@ -343,12 +343,13 @@ import Testing
     /// answer ("banned") arrives after the newer one's ("active") and says nothing, so a lifted
     /// ban stays lifted.
     @Test func anOvertakenBanStatusNeverBansAgain() async throws {
-        // Ana closed (sign-up starts her loops by itself): her loops and the work they left
-        // have ended and she is not active, so lifting the ban starts nothing, and nothing of hers
-        // is refused or asks for her status but these calls. The one answer held is `older`'s.
+        // Ana's ban shows only in the status answer, so no refusal starts a status ask of her
+        // own; and she is closed (sign-up starts her loops by itself), so lifting the ban starts
+        // nothing. Every status ask is this test's, and the one answer held is `older`'s.
         let pair = try await Pair.make(activate: false)
         try await pair.ana.engine.closeForTest()
         try await pair.ben.engine.closeForTest()
+        await pair.server.banShowsOnlyInStatus("ana")
         let path = "/v1/account/status"
         let asked = await pair.server.count(path)
         await pair.server.ban("ana", rule: 3)
@@ -379,6 +380,7 @@ import Testing
         let pair = try await Pair.make(activate: false)
         try await pair.ana.engine.closeForTest() // as above: every status ask is this test's
         try await pair.ben.engine.closeForTest()
+        await pair.server.banShowsOnlyInStatus("ana")
         let path = "/v1/account/status"
         let asked = await pair.server.count(path)
         await pair.server.ban("ana", rule: 3)

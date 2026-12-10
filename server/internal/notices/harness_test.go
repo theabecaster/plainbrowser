@@ -287,19 +287,25 @@ func (e *env) refused(want string, args ...string) {
 }
 
 // snapshot is every moderation row that a refused command must not
-// change.
+// change, whole rows (counts, times and revisions included), and the number
+// of operator log rows.
 func (e *env) snapshot() string {
 	e.t.Helper()
 	var s string
 	if err := e.app.Pool.QueryRow(context.Background(), `SELECT concat_ws('|',
-		(SELECT string_agg(id || state || coalesce(body, '-'), ',' ORDER BY id) FROM comments),
-		(SELECT string_agg(id || kind || coalesce(phase, '-') || state || rev || toast_rev || seen_rev || silent, ',' ORDER BY id) FROM mod_events),
-		(SELECT string_agg(event_id || phase || state, ',' ORDER BY event_id, phase) FROM mod_appeals),
-		(SELECT string_agg(event_id || channel || rev || state, ',' ORDER BY id) FROM mod_outbox),
-		(SELECT string_agg(kind || ':' || report_id || ':' || event_id, ',' ORDER BY kind, report_id, event_id) FROM report_holds),
+		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM comments t),
+		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM comment_lifts t),
+		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM mod_events t),
+		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM mod_targets t),
+		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM mod_appeals t),
+		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM mod_outbox t),
+		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM report_holds t),
+		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM report_keeps t),
+		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM comment_reports t),
+		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM reports t),
 		(SELECT string_agg(id || coalesce(banned_at::text, '-'), ',' ORDER BY id) FROM accounts),
-		(SELECT count(*) FROM sanctions),
-		(SELECT string_agg(id || state || coalesce(outcome, '-'), ',' ORDER BY id) FROM comment_reports))`).Scan(&s); err != nil {
+		(SELECT string_agg(t::text, ',' ORDER BY t::text) FROM sanctions t),
+		(SELECT count(*) FROM ops_log))`).Scan(&s); err != nil {
 		e.t.Fatal(err)
 	}
 	return s

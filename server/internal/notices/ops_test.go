@@ -454,8 +454,19 @@ func TestAPreviousBuildsRestoreAndHoldIsANewDecision(t *testing.T) {
 	e.exec(`INSERT INTO ops_log (at, command, rule, note) VALUES ($1, 'comments remove', 2, $2)`, e.clock.Now(), d.String())
 	e.refused("a previous build restored it", "comments", "restore", d.String(), "--account", "@ana", "--rev", "1")
 	e.refused("a previous build restored it", "comments", "unsilence", d.String(), "--account", "@ana", "--rev", "1")
-	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "removed 1") || !strings.Contains(out, "events reversed 1") {
-		t.Fatalf("backfill of the removal: %s", out)
+	// A silent removal (rule 6) the previous build restored and removed again: a delayed
+	// unsilence of it is refused for that, not for being quiet.
+	q := e.post(ana, "bulk words")
+	e.mustOps("comments", "remove", q.String(), "--account", "@ana", "--rule", "6", "--silent", "--reason", "bulk spam")
+	e.clock.Advance(time.Hour)
+	e.exec(`UPDATE comments SET state = 'visible' WHERE id = $1`, q)
+	e.exec(`INSERT INTO ops_log (at, command, note) VALUES ($1, 'comments restore', $2)`, e.clock.Now(), q.String())
+	e.clock.Advance(time.Hour)
+	e.exec(`UPDATE comments SET state = 'removed' WHERE id = $1`, q)
+	e.exec(`INSERT INTO ops_log (at, command, rule, note) VALUES ($1, 'comments remove', 2, $2)`, e.clock.Now(), q.String())
+	e.refused("a previous build restored it", "comments", "unsilence", q.String(), "--account", "@ana", "--rev", "1")
+	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "removed 2") || !strings.Contains(out, "events reversed 2") {
+		t.Fatalf("backfill of the removals: %s", out)
 	}
 	if e.str(`SELECT state FROM mod_events WHERE id::text = $1`, old.ID) != "reversed" ||
 		e.str(`SELECT phase || ':' || rule::text FROM mod_events WHERE comment_id = $1 AND state = 'active'`, d) != "removed:2" {

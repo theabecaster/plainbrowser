@@ -35,6 +35,9 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CATALOG = "Localization/Localizable.xcstrings"
 INFOPLIST_CATALOG = "Plain/InfoPlist.xcstrings"
+# Siri and Spotlight phrases of the App Shortcuts (Plain/Intents/PlainIntents.swift): their own catalog,
+# keys with ${applicationName} and ${parameter} tokens, as App Intents reads them.
+SHORTCUTS_CATALOG = "Plain/AppShortcuts.xcstrings"
 INFOPLIST = "Plain/Info.plist"
 NOT_SHOWN = "Localization/not-shown.txt"
 PENDING = "Localization/pending.txt"
@@ -177,6 +180,12 @@ LOCALIZED_BEFORE = re.compile(
     r'\.searchable\([^()]*prompt:|\.navigationSubtitle\(|\.accessibilityInputLabels\(\[|\bdefaultValue:)\s*$')
 # A localized call whose literal comes after other words: `Text(flag ? "A" : "B")`, `String(localized: x ? "A" : "B")`.
 LOCALIZED_TERNARY = re.compile(r'(?:\bText\(|String\(\s*localized:|Button\(|Label\()[^()"]*\?\s*(?:"[^"]*"\s*:\s*)?$')
+# App Intents text: a LocalizedStringResource the framework takes, its interpolations ${name} tokens.
+INTENT_BEFORE = re.compile(
+    r'(?:\bIntentDescription\(|\bSummary\(|:\s*TypeDisplayRepresentation\s*=|@Parameter\(\s*title:|\bshortTitle:|'
+    r'\bDisplayRepresentation\(\s*title:)\s*$')
+INTENT_CASES = re.compile(r'caseDisplayRepresentations\b[^=]*=\s*\[[^\]]*$')
+SHORTCUT_PHRASES = re.compile(r'\bphrases:\s*\[[^\]]*$')
 VERBATIM_BEFORE = re.compile(r'(?:Text\(\s*verbatim:|verbatim:)\s*$')
 # Code, not words for a person: the literal is a key, name, id, format, query or log.
 NOT_SHOWN_BEFORE = re.compile(
@@ -269,6 +278,11 @@ def classify(src, lit, lparams):
     """'key' (a catalog key), 'verbatim', 'code' (never shown), 'words' (shown, not localized), or None."""
     before = src[max(0, lit.start - 160):lit.start]
     line_before = before.split("\n")[-1]
+    if SHORTCUT_PHRASES.search(src[max(0, lit.start - 600):lit.start]):
+        return "phrase"
+    if INTENT_BEFORE.search(line_before) or (re.search(r'^\s*\.\w+:\s*$', line_before)
+                                             and INTENT_CASES.search(src[max(0, lit.start - 600):lit.start])):
+        return "intent"
     if LOCALIZED_BEFORE.search(line_before) or LOCALIZED_TERNARY.search(line_before):
         return "key"
     if VERBATIM_BEFORE.search(line_before):
@@ -404,6 +418,7 @@ class Scan:
         self.words = []          # (file, line, text): shown words not going through the catalog
         self.literal_keys = {}   # key-shaped literals the extractor cannot see (typed keys): text -> exprs
         self.all_literals = set()
+        self.phrases = {}        # App Shortcut phrase -> (file, line)
         for rel in self.files:
             src = open(os.path.join(ROOT, rel), encoding="utf-8").read()
             dbg = debug_ranges(src)
@@ -415,6 +430,11 @@ class Scan:
                 kind = classify(src, lit, self.lparams)
                 if kind == "key":
                     self.literal_keys.setdefault(text, (rel, lit.line, lit.exprs))
+                elif kind == "intent":
+                    self.all_literals.add(intent_text(lit))
+                    self.literal_keys.setdefault(intent_text(lit), (rel, lit.line, []))
+                elif kind == "phrase":
+                    self.phrases.setdefault(intent_text(lit), (rel, lit.line))
                 elif kind == "words":
                     self.words.append((rel, lit.line, lit.text.replace("\x00", "\\(…)")))
         for k, (rel, line, exprs) in self.literal_keys.items():
@@ -436,6 +456,15 @@ def guess_spec(expr):
     if re.search(r'(?i)(percent|ratio|fraction|progress)$', e):
         return "%lf"
     return "%@"
+
+
+def intent_text(lit):
+    """App Intents' form of a literal: `\\(.applicationName)` and `\\(\\.$url)` become ${applicationName}, ${url}."""
+    i = iter(lit.exprs)
+    def token(_):
+        e = next(i, "").strip()
+        return "${" + re.sub(r'^\\?\.?\$?', "", e).lstrip(".$") + "}"
+    return re.sub("\x00", token, unescape(lit.text))
 
 
 def concrete_key(extracted, exprs):
@@ -553,8 +582,14 @@ def cmd_sync(args):
         print(f"added: {key!r}" + ("  (format specifiers guessed from the code: `scripts/l10n.py verify` checks them after a build)" if guessed else ""))
     for k in removed:
         print(f"removed (no code uses it): {k!r}")
+    shortcuts = load(SHORTCUTS_CATALOG)
+    for k in sorted(set(scan.phrases) - set(shortcuts["strings"])):
+        shortcuts["strings"][k] = {}
+        print(f"added phrase: {k!r} ({SHORTCUTS_CATALOG})")
     if not args.dry_run:
         save(CATALOG, cat)
+        if scan.phrases:
+            save(SHORTCUTS_CATALOG, shortcuts)
     print(f"l10n sync: {len(added)} added, {len(removed)} removed, {len(strings)} keys" + (" (dry run)" if args.dry_run else ""))
     if added:
         print("Give each new key its Spanish in Localization/Localizable.xcstrings (docs/localization.md).")
@@ -656,6 +691,21 @@ def cmd_lint(args):
         if k not in plist:
             problems.append(f"(c) {INFOPLIST_CATALOG}: {k} is not in {INFOPLIST}")
         check_translation(k, e, problems, set())
+    # AppShortcuts.xcstrings: the Siri and Spotlight phrases.
+    phrases = load(SHORTCUTS_CATALOG)["strings"]
+    for k, (rel, line) in sorted(scan.phrases.items()):
+        if k not in phrases:
+            problems.append(f"(a) {rel}:{line}: App Shortcut phrase not in {SHORTCUTS_CATALOG}: {k!r}: run scripts/l10n.py sync")
+    for k, e in sorted(phrases.items()):
+        if k not in scan.phrases:
+            problems.append(f"(c) {SHORTCUTS_CATALOG}: no code uses this phrase: {k!r}")
+            continue
+        check_translation(k, e, problems, pend)
+        tokens = sorted(re.findall(r"\$\{\w+\}", k))
+        for lang in LANGS:
+            for name, val, _ in units(e.get("localizations", {}).get(lang, {})):
+                if sorted(re.findall(r"\$\{\w+\}", val)) != tokens:
+                    problems.append(f"(d) {SHORTCUTS_CATALOG}: the phrase's tokens differ: {k!r}: {val!r}")
     # The pending list only names what is still there.
     for p in sorted(pend):
         if p[0] == "key" and p[1] in strings and all(st == "translated" for lang in LANGS for _, _, st in units(strings[p[1]].get("localizations", {}).get(lang, {})) or [("", "", "")]) and strings[p[1]].get("localizations", {}).get("es"):

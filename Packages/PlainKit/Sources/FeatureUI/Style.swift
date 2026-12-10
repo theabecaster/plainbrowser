@@ -171,7 +171,12 @@ struct SheetHeader<Leading: View, Trailing: View>: View {
         // Duo's outer screen) Done meets the cards' edge beside it instead of 16 pt further in.
         .padding(.leading, max(0, margin - safeInsets.leading))
         .padding(.trailing, max(0, margin - safeInsets.trailing))
-        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safeInsets = $0 }
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: {
+            #if DEBUG
+            SheetDragTrace.body("headerInsets")
+            #endif
+            safeInsets = $0
+        }
         .padding(.top, 12)
         .padding(.bottom, 6)
         .background { SheetGround().ignoresSafeArea(edges: [.top, .horizontal]) }

@@ -718,6 +718,9 @@ struct PassportSignInForm: View {
     /// Keeps the open field in view: the whole form when it fits over the keyboard (the intro's Not
     /// Now with it), else the field with its line and the controls under it.
     private func keepInView(_ field: PassportFormField?, after delay: TimeInterval) {
+        #if DEBUG
+        SheetDragTrace.body("keep")
+        #endif
         fit.pending?.cancel()
         guard let field, let scroll else {
             if slack != 0 { withAnimation(reveal) { slack = 0 } }

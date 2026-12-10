@@ -18,6 +18,9 @@ extension View {
         onScrollGeometryChange(for: CGFloat.self) { geometry in
             max(0, geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom)
         } action: { _, height in
+            #if DEBUG
+            SheetDragTrace.body("room")
+            #endif
             room.wrappedValue = height
         }
     }

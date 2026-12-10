@@ -68,6 +68,7 @@ enum SheetDragTrace {
         var contentHeight: CGFloat
         var busyMs: Double
         var bodies: Int
+        var names: [String: Int]
         var layouts: Int
     }
 
@@ -99,7 +100,7 @@ enum SheetDragTrace {
         let y = layer.convert(layer.bounds, to: window.layer).minY
         let count = bodies.values.reduce(0, +)
         let frame = Frame(time: link.timestamp, frameLength: link.targetTimestamp - link.timestamp, sheetY: y,
-                          contentHeight: content.bounds.height, busyMs: busy * 1000, bodies: count, layouts: layouts)
+                          contentHeight: content.bounds.height, busyMs: busy * 1000, bodies: count, names: bodies, layouts: layouts)
         busy = 0
         bodies = [:]
         layouts = 0
@@ -143,10 +144,12 @@ enum SheetDragTrace {
             previous = frame
         }
         let busy = run.map(\.busyMs).sorted()
+        let names = run.reduce(into: [String: Int]()) { total, frame in total.merge(frame.names, uniquingKeysWith: +) }
+        let byName = names.keys.sorted().map { "\($0):\(names[$0] ?? 0)" }.joined(separator: ",")
         let summary = String(
-            format: "run=%d frames=%d heightChanges=%d bodies=%d layouts=%d late=%d busyMedianMs=%.2f busyMaxMs=%.2f busyTotalMs=%.1f",
+            format: "run=%d frames=%d heightChanges=%d bodies=%d layouts=%d late=%d busyMedianMs=%.2f busyMaxMs=%.2f busyTotalMs=%.1f which=%@",
             runs, run.count, heightChanges, run.map(\.bodies).reduce(0, +), run.map(\.layouts).reduce(0, +), late,
-            busy[busy.count / 2], busy.last ?? 0, busy.reduce(0, +)
+            busy[busy.count / 2], busy.last ?? 0, busy.reduce(0, +), (byName.isEmpty ? "-" : byName) as NSString
         )
         NSLog("PLAINSHEETTRACE %@", summary)
         let mark = element ?? {

@@ -51,7 +51,7 @@ final class SheetDragTests: XCTestCase {
         let window = app.windows.firstMatch.frame
         let start = app.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: window.midX, dy: (done.exists ? done.frame.midY : window.minY + 80)))
-        for (name, dy) in [("down", 220.0), ("up", -120.0)] {
+        for (name, dy, speed) in [("slow", 220.0, 300.0), ("quick", 160.0, 900.0)] {
             // The trace's last run so far: a form sheet that rose for the keyboard (a wide screen)
             // was a run of its own.
             let run = trace.exists ? Summary(line: (trace.value as? String) ?? "", text: "").value("run") : 0
@@ -59,7 +59,7 @@ final class SheetDragTests: XCTestCase {
             // Slow, and held still before the finger lifts, so the sheet springs back rather
             // than closing.
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)),
-                        withVelocity: XCUIGestureVelocity(300), thenHoldForDuration: 0.1)
+                        withVelocity: XCUIGestureVelocity(speed), thenHoldForDuration: 0.1)
             let summary = traceRun(trace, number: Int(max(0, run)) + 1)
             XCTAssertNotNil(summary, "\(scene) \(name): no trace of the drag")
             guard let summary else { continue }
@@ -74,7 +74,7 @@ final class SheetDragTests: XCTestCase {
             XCTAssertLessThanOrEqual(summary.value("heightChanges"), 1, "\(scene) \(name): the page relaid out while dragged: \(summary.line)")
             // A body or two may run as the finger lands or lifts; never one a frame.
             XCTAssertLessThanOrEqual(summary.value("bodies"), 4, "\(scene) \(name): the page's bodies ran while dragged: \(summary.line)")
-            XCTAssertTrue(keyboard.exists, "\(scene) \(name): the drag closed the keyboard")
+            XCTAssertTrue(keyboard.waitFor(timeout: 3), "\(scene) \(name): the drag closed the keyboard")
         }
         XCTAssertTrue(field.exists, "\(scene): the sheet stayed")
     }

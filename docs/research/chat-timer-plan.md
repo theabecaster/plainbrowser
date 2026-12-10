@@ -1568,7 +1568,7 @@ failure, and every seed was searched completely to these depths. Answers: depth 
 held, 8 from the other seeds. Reminders: 8 from every seed. Cards: 9 from nothing held, and 8 or 9
 from the rest, with C14 (f) both ways. People: 9 from every seed, both ways. That is 1.3 to 3.7
 million distinct states per seed, every one checked, plus a completion check on about one state in
-31. Random walks covered 20,000 walks of 60 events from each seed, with C14 (f) both ways (9.6
+31. Random walks covered 20,000 walks of 60 events from each seed, with C14 (f) both ways (4.8
 million states each way), with every event family enabled. `tablesMatchPlan` and `coverage` pass:
 every modeled row was reached. The slow tier (`PLAIN_SLOW_TESTS=1`) searches to depth 14 with a
 cap of 60 million and 200,000 walks per seed.

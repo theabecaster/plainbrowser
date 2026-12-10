@@ -57,6 +57,28 @@ extension XCUIElement {
         waitUntil(timeout: timeout) { !exists }
     }
 
+    /// Taps a text field and waits until it has the keyboard focus. On a busy host the first tap
+    /// right after a sheet opens can leave the field without focus (Add Friends, 2026-12-10, on
+    /// dev too). Then it keeps a screenshot of that moment, prints `FOCUSRETRY`, waits for the
+    /// field to hold still and taps once more. Returns whether the field has the focus.
+    @discardableResult
+    func tapToFocus(timeout: TimeInterval = 2) -> Bool {
+        let hasFocus = NSPredicate(format: "hasKeyboardFocus == true")
+        let focused = { hasFocus.evaluate(with: self) }
+        tap()
+        if waitUntil(timeout: timeout, focused) { return true }
+        XCTContext.runActivity(named: "The first tap did not focus \(identifier)") { activity in
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = "focus-miss-\(identifier)"
+            shot.lifetime = .keepAlways
+            activity.add(shot)
+        }
+        print("FOCUSRETRY \(identifier)")
+        waitForStableFrame()
+        tap()
+        return waitUntil(timeout: timeout, focused)
+    }
+
     /// Waits until the element exists and its frame stays the same over two looks `interval`
     /// apart (an animation that moves it has ended). Returns whether it settled within `timeout`.
     /// For checks that read a frame after a spring or a sheet's slide.

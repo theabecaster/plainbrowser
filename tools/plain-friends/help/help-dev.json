@@ -229,12 +229,12 @@
    "kind": "about",
    "since": 2612091530,
    "answer": {
-    "en": "If Plain closed your account, the notice says which rule. Tap Ask for a Review there, or write to the address on plainbrowser.com/support: a person reads every appeal.",
-    "es": "Si Plain cerró tu cuenta, el aviso dice qué regla. Toca Ask for a Review o escribe a la dirección de plainbrowser.com/support: una persona lee cada apelación."
+    "en": "If Plain closed your account, that screen says which rule it broke. Tap Think it's a mistake? Ask for a Review: it opens Plain's support page, where you can write to a person. A person reads every appeal.",
+    "es": "Si Plain cerró tu cuenta, esa pantalla dice qué regla se rompió. Toca Think it's a mistake? Ask for a Review: abre la página de ayuda de Plain, donde puedes escribir a una persona, que lee cada apelación."
    },
    "body": {
-    "en": "If Plain closed your account, the notice says which rule. Tap Ask for a Review there, or write to the address on plainbrowser.com/support: a person reads every appeal.\n\nI can't change a ban, and I don't see reports or who made them. Only a person ends an account, never a machine.",
-    "es": "Si Plain cerró tu cuenta, el aviso dice qué regla. Toca Ask for a Review o escribe a la dirección de plainbrowser.com/support: una persona lee cada apelación."
+    "en": "If Plain closed your account, that screen says which rule it broke. Tap Think it's a mistake? Ask for a Review: it opens Plain's support page, where you can write to a person. A person reads every appeal.\n\nI can't change a ban, and I don't see reports or who made them. Only a person ends an account, never a machine.",
+    "es": "Si Plain cerró tu cuenta, esa pantalla dice qué regla se rompió. Toca Think it's a mistake? Ask for a Review: abre la página de ayuda de Plain, donde puedes escribir a una persona, que lee cada apelación."
    },
    "changed": []
   },
@@ -304,12 +304,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day, After 1 Week (the default), or Never.",
-    "es": "Es Settings › Archive Tabs. Las pestañas que no abres en un tiempo pasan al archivo: After 12 Hours, After 1 Day, After 1 Week (por defecto) o Never."
+    "en": "That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day (the default), After 1 Week, or Never.",
+    "es": "Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day (lo normal), After 1 Week o Never."
    },
    "body": {
-    "en": "That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day, After 1 Week (the default), or Never.\n\nArchived tabs are deleted after 30 days. To find one, touch and hold Tabs, then Archived Tabs.",
-    "es": "Es Settings › Archive Tabs. Las pestañas que no abres en un tiempo pasan al archivo: After 12 Hours, After 1 Day, After 1 Week (por defecto) o Never."
+    "en": "That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day (the default), After 1 Week, or Never.\n\nArchived tabs are deleted after 30 days. To find one, touch and hold Tabs, then Archived Tabs.",
+    "es": "Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day (lo normal), After 1 Week o Never."
    },
    "changed": []
   },
@@ -1450,11 +1450,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Tap More (the three dots in the bar), or touch and hold the address bar. It has what you can do with the page, then your places.",
-    "es": "Toca More (los tres puntos de la barra) o mantén pulsada la barra de direcciones. Arriba están las acciones de la página y abajo History, Reading List, Favorites y Settings."
+    "es": "Toca More (los tres puntos de la barra) o mantén pulsada la barra de direcciones. Arriba están Back, Forward, Copy Link y Reload; luego lo que puedes hacer con la página, y abajo History, Reading List, Favorites y Settings."
    },
    "body": {
-    "en": "Tap More (the three dots in the bar), or touch and hold the address bar. It has what you can do with the page, then your places.\n\nAt the top: Find, Reader, Summarize or Translate, and Share. Then Favorite, Read Later, Send and Comments; Listen to Page and Site Settings; and at the bottom History, Reading List, Favorites and Settings. Each item shows only where it works.",
-    "es": "Toca More (los tres puntos de la barra) o mantén pulsada la barra de direcciones. Arriba están las acciones de la página y abajo History, Reading List, Favorites y Settings."
+    "en": "Tap More (the three dots in the bar), or touch and hold the address bar. It has what you can do with the page, then your places.\n\nAt the top: Back, Forward, the site's name, Copy Link and Reload. Then Find on Page, Reader, Summarize or Translate, and Share. Then Add to Favorites, Read Later, Send in Plain and Site Comments; Listen to Page and Site Settings; and at the bottom History, Reading List, Favorites and Settings. Each shows only where it works.",
+    "es": "Toca More (los tres puntos de la barra) o mantén pulsada la barra de direcciones. Arriba están Back, Forward, Copy Link y Reload; luego lo que puedes hacer con la página, y abajo History, Reading List, Favorites y Settings."
    },
    "changed": []
   },
@@ -1557,12 +1557,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Open More and tap New Tab, or touch and hold Tabs, then New Tab. You can also swipe the address bar left past your last tab.",
-    "es": "Abre More y toca New Tab, o mantén pulsado Tabs y toca New Tab."
+    "en": "Touch and hold Tabs, then New Tab. You can also swipe the address bar left past your last tab. On iPhone, New Tab is also first in More; where the bar has a +, tap it.",
+    "es": "Mantén pulsado Tabs y toca New Tab, o desliza la barra de direcciones hacia la izquierda pasada tu última pestaña. En el iPhone también está en More."
    },
    "body": {
-    "en": "Open More and tap New Tab, or touch and hold Tabs, then New Tab. You can also swipe the address bar left past your last tab.\n\nTyping an address over a page opens it in the same tab.",
-    "es": "Abre More y toca New Tab, o mantén pulsado Tabs y toca New Tab."
+    "en": "Touch and hold Tabs, then New Tab. You can also swipe the address bar left past your last tab. On iPhone, New Tab is also first in More; where the bar has a +, tap it.\n\nTyping an address over a page opens it in the same tab.",
+    "es": "Mantén pulsado Tabs y toca New Tab, o desliza la barra de direcciones hacia la izquierda pasada tu última pestaña. En el iPhone también está en More."
    },
    "changed": []
   },

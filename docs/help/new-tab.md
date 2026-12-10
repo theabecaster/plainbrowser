@@ -7,8 +7,8 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-Open More and tap New Tab, or touch and hold Tabs, then New Tab. You can also swipe the address bar left past your last tab.
+Touch and hold Tabs, then New Tab. You can also swipe the address bar left past your last tab. On iPhone, New Tab is also first in More; where the bar has a +, tap it.
 
 Typing an address over a page opens it in the same tab.
 <!-- es -->
-Abre More y toca New Tab, o mantén pulsado Tabs y toca New Tab.
+Mantén pulsado Tabs y toca New Tab, o desliza la barra de direcciones hacia la izquierda pasada tu última pestaña. En el iPhone también está en More.

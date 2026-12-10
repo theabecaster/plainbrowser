@@ -7,8 +7,8 @@ kind: about
 since: 2612091530
 changed: {}
 ---
-If Plain closed your account, the notice says which rule. Tap Ask for a Review there, or write to the address on plainbrowser.com/support: a person reads every appeal.
+If Plain closed your account, that screen says which rule it broke. Tap Think it's a mistake? Ask for a Review: it opens Plain's support page, where you can write to a person. A person reads every appeal.
 
 I can't change a ban, and I don't see reports or who made them. Only a person ends an account, never a machine.
 <!-- es -->
-Si Plain cerró tu cuenta, el aviso dice qué regla. Toca Ask for a Review o escribe a la dirección de plainbrowser.com/support: una persona lee cada apelación.
+Si Plain cerró tu cuenta, esa pantalla dice qué regla se rompió. Toca Think it's a mistake? Ask for a Review: abre la página de ayuda de Plain, donde puedes escribir a una persona, que lee cada apelación.

@@ -7,8 +7,8 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day, After 1 Week (the default), or Never.
+That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day (the default), After 1 Week, or Never.
 
 Archived tabs are deleted after 30 days. To find one, touch and hold Tabs, then Archived Tabs.
 <!-- es -->
-Es Settings › Archive Tabs. Las pestañas que no abres en un tiempo pasan al archivo: After 12 Hours, After 1 Day, After 1 Week (por defecto) o Never.
+Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day (lo normal), After 1 Week o Never.

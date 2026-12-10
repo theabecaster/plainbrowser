@@ -189,6 +189,9 @@ final class ChatHeaderView: UIView {
         button.configuration = configuration
         button.contentHorizontalAlignment = alignment
         button.maximumContentSizeCategory = .accessibilityMedium
+        // A word is never broken ("Do ne" at the largest text size on an iPhone SE, 2026-12-10):
+        // the title in the middle gives way first.
+        if title != nil { button.setContentCompressionResistancePriority(.required - 1, for: .horizontal) }
         button.accessibilityLabel = label
         button.accessibilityIdentifier = identifier
         button.showsLargeContentViewer = true
@@ -1225,6 +1228,7 @@ final class ListEmptyView: UIView {
     private let label = UILabel()
     private var setup: ChatSetup?
     private var sideInsets: [NSLayoutConstraint] = []
+    private let scroll = UIScrollView()
 
     var showsAction = false {
         didSet { layoutButton() }
@@ -1277,20 +1281,42 @@ final class ListEmptyView: UIView {
         stack.setCustomSpacing(Spacing.s, after: title)
         stack.setCustomSpacing(Spacing.xl, after: label)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+        // Scrolls when its words outgrow the screen (an iPhone SE at the largest text size cut
+        // the setup's words short and put Start Fresh below the screen, 2026-12-10); centred,
+        // and still, when they fit.
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.alwaysBounceVertical = false
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.keyboardDismissMode = .interactive
+        scroll.accessibilityIdentifier = "messages.emptyScroll"
+        addSubview(scroll)
+        scroll.addSubview(stack)
+        let content = scroll.contentLayoutGuide, frame = scroll.frameLayoutGuide
         // A word of the button's title is never broken: it keeps its width over the side insets
         // (the iPad's side pane, 2026-12-10: "Star t Fres h").
         button.setContentCompressionResistancePriority(.required - 1, for: .horizontal)
         sideInsets = [
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.sideInset(for: bounds.width)),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.sideInset(for: bounds.width)),
+            stack.leadingAnchor.constraint(equalTo: frame.leadingAnchor, constant: Self.sideInset(for: bounds.width)),
+            stack.trailingAnchor.constraint(equalTo: frame.trailingAnchor, constant: -Self.sideInset(for: bounds.width)),
         ]
         sideInsets.forEach { $0.priority = .defaultHigh + 10 }
+        let centred = stack.centerYAnchor.constraint(equalTo: content.centerYAnchor, constant: -Spacing.xl)
+        centred.priority = .defaultHigh
+        let fits = content.heightAnchor.constraint(equalTo: frame.heightAnchor)
+        fits.priority = .defaultLow
         NSLayoutConstraint.activate(sideInsets + [
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -Spacing.xl),
-            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
-            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: Spacing.l),
-            stack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: Spacing.l),
+            scroll.topAnchor.constraint(equalTo: topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            content.widthAnchor.constraint(equalTo: frame.widthAnchor),
+            content.heightAnchor.constraint(greaterThanOrEqualTo: frame.heightAnchor),
+            fits,
+            centred,
+            stack.centerXAnchor.constraint(equalTo: frame.centerXAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: frame.leadingAnchor, constant: Spacing.l),
+            stack.topAnchor.constraint(greaterThanOrEqualTo: content.topAnchor, constant: Spacing.l),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -Spacing.l),
         ])
     }
 

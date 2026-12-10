@@ -393,7 +393,10 @@ public final class TeamChat {
                     // card already waiting takes this one too, so there is never a second card.
                     if let open = entries.lastIndex(where: { $0.consent?.answer == nil && $0.consent?.provider == provider }) {
                         let held = entries[open].consent?.held ?? []
-                        entries[open].consent?.later = (entries[open].consent?.later ?? []) + [text]
+                        // Read before the write: an optional chain's write starts before its
+                        // right side runs, so reading `entries` there is a conflicting access.
+                        let later = (entries[open].consent?.later ?? []) + [text]
+                        entries[open].consent?.later = later
                         // One asker per question, unknown for those of an older card.
                         entries[open].consent?.askers = held.map(\.asker) + [asker]
                         save()

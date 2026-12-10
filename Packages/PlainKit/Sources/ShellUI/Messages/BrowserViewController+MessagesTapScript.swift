@@ -100,15 +100,20 @@ extension BrowserViewController {
                 // Each of Messages' views, as drawn: never a jump, never in or out of sight in place.
                 let surfaceMotion = DebugDrawnMotion(name: "surface")
                 let paneMotion = DebugDrawnMotion(name: "pane")
-                let watch = DebugFrameWatch { [weak self] time in
+                let watch = DebugFrameWatch { [weak self] frameTime in
                     guard let self else { return }
+                    // When it is read: what is drawn belongs to now, not to the frame's timestamp.
+                    // A spring run on the main thread (UIKit's SwiftUI springs, SpringDriver) is
+                    // where a stalled main thread last put it, and Core Animation computes the
+                    // presentation for the moment it is asked.
+                    let time = CACurrentMediaTime()
                     if debugMessagesButtonSelected != isMessagesOpen { mid = "differed" }
                     frame += 1
                     let root = view.layer.presentation()
                     let surface = debugDrawn(messagesUI.surface?.view, in: root)
-                    surfaceMotion.add(time, surface, travel: root?.bounds.height ?? 0, frame: frame)
+                    surfaceMotion.add(time, surface, travel: root?.bounds.height ?? 0, frame: frame, frameTime: frameTime)
                     let pane = sidePaneUI.controller?.section == .messages ? debugDrawn(sidePaneUI.controller?.view, in: root) : nil
-                    paneMotion.add(time, pane, travel: debugPaneTravel, frame: frame)
+                    paneMotion.add(time, pane, travel: debugPaneTravel, frame: frame, frameTime: frameTime)
                 }
                 // History before the first tap: what was drawn as the run began.
                 for _ in 0..<50 where watch.frames < 3 {
@@ -396,7 +401,9 @@ private final class DebugFrameWatch: NSObject {
 ///
 /// The springs that move Messages (`Motion`: 0.32 s at the fastest, ω = 2π / 0.32, no bounce or
 /// 0.1 when flicked) bound each pair of frames, for a travel L (the window's height for the
-/// surface; the pane's slide or the divider's span for the pane) and the frames' real time dt.
+/// surface; the pane's slide or the divider's span for the pane) and the time dt between two
+/// reads (not the display link's timestamps: a stalled main thread reads, and its springs draw,
+/// later than the frame's timestamp says).
 /// A spring's acceleration is ω²·x + 2ζω·v for its distance x to the target (at most L) and speed v:
 /// - Speed: no edge faster than ω·L (from rest a spring peaks near 0.37·ω·L).
 /// - Acceleration: an edge's average speed over a frame differs from the frame before's by at most
@@ -454,15 +461,18 @@ private final class DebugDrawnMotion {
         self.name = name
     }
 
-    func add(_ time: CFTimeInterval, _ sample: Sample?, travel: CGFloat, frame: Int) {
+    /// - Parameters:
+    ///   - time: when the sample was read.
+    ///   - frameTime: the display link's timestamp, for the trace only (how late the read was).
+    func add(_ time: CFTimeInterval, _ sample: Sample?, travel: CGFloat, frame: Int, frameTime: CFTimeInterval) {
         let previous = last
         last = (time, sample)
-        let read = CACurrentMediaTime()
+        let stamp = "f\(frame)@\(Int((time * 1000).truncatingRemainder(dividingBy: 100_000)))+\(Int(((time - frameTime) * 1000).rounded()))"
         recent.append(
             sample.map { now in
                 let e = now.edges.map { String(Int($0.rounded())) }.joined(separator: ",")
-                return "f\(frame)@\(Int((time * 1000).truncatingRemainder(dividingBy: 100_000)))r+\(Int(((read - time) * 1000).rounded()))[\(e)]o\(Self.text(now.opacity))\(now.moved.isEmpty ? "" : "{" + now.moved + "}")"
-            } ?? "f\(frame)@\(Int((time * 1000).truncatingRemainder(dividingBy: 100_000)))nil"
+                return stamp + "[\(e)]o\(Self.text(now.opacity))\(now.moved.isEmpty ? "" : "{" + now.moved + "}")"
+            } ?? stamp + "nil"
         )
         if recent.count > 5 { recent.removeFirst() }
         guard let previous else { return }

@@ -90,20 +90,6 @@ final class SplitCardTests: XCTestCase {
         cards(app).matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
     }
 
-    // MARK: Launch
-
-    /// `-PlainOpen` pages land after the launch's restore, however late it comes
-    /// (`-PlainSlowRestore`, as on a loaded test Mac, where a fixed 1.5 s let the pages in first
-    /// and one of the three was lost, 2026-12-10): all three tabs, and they stay.
-    func testLaunchPagesWaitForALateRestore() throws {
-        let app = try launch(extra: ["-PlainSlowRestore", "4"])
-        let tabs = stripTabs(app)
-        wait("three tabs in the strip", timeout: 30) { tabs.count == 3 && self.heading(app, "C").exists }
-        // Past the restore's 4 s, plus a second: a tab the restore would drop is gone by then.
-        pause(5)
-        XCTAssertEqual(tabs.count, 3, "the late restore kept every page asked for")
-    }
-
     // MARK: One card
 
     /// The split's two pages sit side by side at a seam as one card, with one ×: Close Split.

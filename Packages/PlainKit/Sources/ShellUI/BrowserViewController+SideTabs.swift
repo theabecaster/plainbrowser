@@ -637,16 +637,6 @@ extension BrowserViewController {
         }
     }
 
-    /// Debug builds only (`-PlainSlowRestore <seconds>`): holds the launch's restore back that
-    /// long, as a loaded test Mac does, so a UI test can check that what waits for the restore
-    /// (`debugWaitForLaunch`) does wait (`SplitCardTests.testLaunchPagesWaitForALateRestore`).
-    static func debugSlowRestore() async {
-        let arguments = ProcessInfo.processInfo.arguments
-        guard let index = arguments.firstIndex(of: "-PlainSlowRestore"), arguments.indices.contains(index + 1),
-              let seconds = Double(arguments[index + 1]), seconds > 0 else { return }
-        try? await Task.sleep(for: .seconds(seconds))
-    }
-
     /// Debug builds only (`-PlainPrivate`): an empty private tab once the session is up, or
     /// `pages` in private tabs, for screenshots of private states where the UI can't be driven
     /// (a resizable window standing in for the Duo's inner screen).

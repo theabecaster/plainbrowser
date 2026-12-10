@@ -501,7 +501,7 @@ func TestABanThePreviousBuildBannedAgainIsRepaired(t *testing.T) {
 func TestAReportThePreviousBuildClosedGetsItsEntry(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
-	e.exec(`UPDATE schema_migrations SET applied_at = $1 WHERE version = 31`, e.clock.Now())
+	e.exec(`UPDATE schema_migrations SET applied_at = $1 WHERE name = 'mod_notices'`, e.clock.Now())
 	e.clock.Advance(time.Minute)
 	entries := func(r ids.ID) int {
 		return e.count(`SELECT count(*) FROM mod_events WHERE kind = 'report' AND report_id = $1 AND account_id = $2`, r, ben.id)
@@ -536,7 +536,7 @@ func TestAReportThePreviousBuildClosedGetsItsEntry(t *testing.T) {
 func TestABackfillCorrectsAnOutcomeThePreviousBuildChanged(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
-	e.exec(`UPDATE schema_migrations SET applied_at = $1 WHERE version = 31`, e.clock.Now())
+	e.exec(`UPDATE schema_migrations SET applied_at = $1 WHERE name = 'mod_notices'`, e.clock.Now())
 	e.clock.Advance(time.Minute)
 	outcome := func(r ids.ID) string {
 		return e.str(`SELECT coalesce(outcome, '') FROM mod_events WHERE kind = 'report' AND report_id = $1 AND account_id = $2`, r, ben.id)
@@ -777,7 +777,7 @@ func TestAReportersEntryGoesWithItsReportsTime(t *testing.T) {
 	r3 := e.report(ben, d3)
 	e.clock.Advance(91 * day)
 	e.exec(`UPDATE comment_reports SET state = 'closed', outcome = 'no_action', closed_at = $2 WHERE id = $1`, r3, e.clock.Now())
-	e.exec(`UPDATE schema_migrations SET applied_at = $1 WHERE version = 31`, e.clock.Now().Add(-time.Hour))
+	e.exec(`UPDATE schema_migrations SET applied_at = $1 WHERE name = 'mod_notices'`, e.clock.Now().Add(-time.Hour))
 	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "reporters' entries added or corrected 0") {
 		t.Fatalf("backfill wrote an old report's entry: %s", out)
 	}

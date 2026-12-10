@@ -979,7 +979,7 @@ const ReportEntryKeep = 90 * 24 * time.Hour
 // close at the soonest) is never written again. Only reports that arrived
 // in the last 90 days: an older one's entry would already be gone.
 func ReportEntryTargets(ctx context.Context, q db.Querier, now time.Time) ([]ReportEntryTarget, error) {
-	rows, err := q.Query(ctx, `WITH since AS (SELECT greatest(applied_at, $1::timestamptz - interval '30 days') AS t FROM schema_migrations WHERE version = 31)
+	rows, err := q.Query(ctx, `WITH since AS (SELECT greatest(applied_at, $1::timestamptz - interval '30 days') AS t FROM schema_migrations WHERE name = 'mod_notices')
 		SELECT 'message', r.report_id FROM reports r, since WHERE r.state = 'closed' AND r.closed_at >= since.t
 			AND r.received_at > $1::timestamptz - interval '90 days'
 			AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'report' AND e.report_kind = 'message' AND e.report_id = r.report_id AND e.account_id = r.reporter

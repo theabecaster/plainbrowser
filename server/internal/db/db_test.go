@@ -307,6 +307,20 @@ func TestRetriesExhaustedIsUnavailable(t *testing.T) {
 	}
 }
 
+// modNoticesAt is the index of the moderation notices migration (named
+// mod_notices, whatever its number): the tests of that migration run
+// everything before it, then it. Renumbering it needs no change here.
+func modNoticesAt(t *testing.T, ms []db.Migration) int {
+	t.Helper()
+	for i, m := range ms {
+		if m.Name == "mod_notices" {
+			return i
+		}
+	}
+	t.Fatal("no mod_notices migration")
+	return 0
+}
+
 // prodVersion is the migration production stands at (docs/messages-prod-deploy.md §9):
 // server-prod = 01ae568d. Move it, and productionSums, after each promotion.
 const prodVersion = 30
@@ -547,7 +561,7 @@ func TestModNoticesMigrationTakesNoTableLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if err := db.Migrate(ctx, pool, ms[:30]); err != nil {
+	if err := db.Migrate(ctx, pool, ms[:modNoticesAt(t, ms)]); err != nil {
 		t.Fatal(err)
 	}
 	account := [16]byte{0xAC, 9}
@@ -631,7 +645,7 @@ func TestModNoticesMigrationHoldsOnlyReportsThatStay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if err := db.Migrate(ctx, pool, ms[:30]); err != nil {
+	if err := db.Migrate(ctx, pool, ms[:modNoticesAt(t, ms)]); err != nil {
 		t.Fatal(err)
 	}
 	author, reporter := [16]byte{0xAC, 3}, [16]byte{0xAC, 4}
@@ -720,7 +734,7 @@ func TestModNoticesMigrationHoldsBothReportsOfAnAmbiguousBan(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if err := db.Migrate(ctx, pool, ms[:30]); err != nil {
+	if err := db.Migrate(ctx, pool, ms[:modNoticesAt(t, ms)]); err != nil {
 		t.Fatal(err)
 	}
 	banned, reporter := [16]byte{0xAC, 5}, [16]byte{0xAC, 6}

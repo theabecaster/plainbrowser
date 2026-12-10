@@ -355,6 +355,59 @@ struct NewDeviceJoinTests {
         #expect(try new.secrets.read(.pendingAccountKey(account)) == nil)
     }
 
+    /// The list read that checks a delivered answer fails for a while (503): the answer waits on
+    /// the server and opens once the list reads again; nobody scans again.
+    @Test func aDeliveredAnswerOutlastsAListReadThatFails() async throws {
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server, fast: true)
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        let blob = "/v1/account/joins/mine/blob"
+        await server.hold(blob)
+        let allowing = Task { try? await old.engine.allowJoin(try await old.engine.inspectJoin(text: text)) }
+        defer { allowing.cancel() }
+        try await eventually("the answer delivered") { await server.count("PUT /v1/account/joins/") > 0 }
+        await server.refuse("GET /v1/accounts/", times: 1000, status: 503, code: "unavailable")
+        let polls = await server.count(blob)
+        await server.release(blob)
+        // The new phone opened the answer, could not check it, and looked again.
+        try await eventually("looked again") { await server.count(blob) >= polls + 2 }
+        await server.refuse("GET /v1/accounts/", times: 0, status: 503, code: "unavailable")
+        try await eventually("ready") { await new.probe.account.isReady }
+        #expect(await server.count("DELETE /v1/account/joins/") == 0, "the answer was dropped")
+    }
+
+    /// Start Fresh times out on the phone while the server still runs it, and Sign Out reads the
+    /// list before it lands: the key, which the server then makes the account's, is kept, and the
+    /// next sign-in here sets up with it and syncs it.
+    @Test func aStartFreshLandingDuringSignOutKeepsItsKey() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "join-inflight-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let newCloud = InMemorySecretStore()
+        let (_, new) = try await phoneWithoutTheKey(server, oldCloud: InMemorySecretStore(), newCloud: newCloud, directory: directory)
+        let account = try #require(ID16(uuidString: await new.accountID))
+        let replace = "/v1/account/identity/replace", signOut = "/v1/auth/sign-out"
+        await server.deferRequests(replace)
+        await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
+        let pending = try #require(try new.secrets.read(.pendingAccountKey(account)))
+        // The sign-out reads the list (still the old key's), then the replacement lands before
+        // the sign-out does.
+        await server.hold(signOut)
+        await new.engine.signOut()
+        try await eventually("the sign-out on its way") { await server.waitingCount(signOut) > 0 }
+        await server.commitDeferred()
+        #expect(await server.headAccountKey(account)?.raw == (try AccountKey(seed: pending)).publicKey.raw)
+        await server.release(signOut)
+        await new.engine.leavingTask?.value
+        #expect(try new.secrets.read(.pendingAccountKey(account)) == pending, "the account's only key went with the sign-out")
+
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("ready with the kept key") { await new.probe.account.isReady }
+        #expect(try newCloud.accountKey(account)?.signing.seed == pending)
+        #expect(try new.secrets.read(.pendingAccountKey(account)) == nil)
+    }
+
     /// Start Fresh's answer lost, then another phone starts fresh, which retires that key and ends
     /// this phone's session. Signed in again, this phone's Start Fresh makes a new key: the
     /// retired one, still pending here, would be refused for good.

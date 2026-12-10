@@ -536,7 +536,24 @@ actor FakeServer: MessagesTransport {
 
     // MARK: Transport
 
+    /// Requests the server takes later, while the device hears a timeout now: a transaction
+    /// still running after the device gave up on it.
+    private var deferredPaths: Set<String> = []
+    private var deferred: [URLRequest] = []
+    func deferRequests(_ path: String) { deferredPaths.insert(path) }
+    /// The deferred requests land now, in order; later ones are taken at once again.
+    func commitDeferred() async {
+        deferredPaths = []
+        let pending = deferred
+        deferred = []
+        for request in pending { _ = try? await answer(request) }
+    }
+
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if let path = request.url?.path, deferredPaths.contains(where: { path.contains($0) }) {
+            deferred.append(request)
+            throw URLError(.timedOut)
+        }
         let answer = try await answer(request)
         let path = request.url?.path ?? ""
         if let key = heldAnswerPaths.first(where: { path.contains($0) }) {

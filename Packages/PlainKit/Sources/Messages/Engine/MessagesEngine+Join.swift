@@ -176,7 +176,16 @@ extension MessagesEngine {
                 if status == 200, let answer = try? Wire.decode(Wire.JoinBlob.self, from: data),
                    let join = joins.active.first(where: { $0.code.join.bytes == answer.joinID.data })
                 {
-                    if await finishJoin(join, answer: answer, account: account, token: token, run: run, epoch: epoch) { return }
+                    switch await finishJoin(join, answer: answer, account: account, token: token, run: run, epoch: epoch) {
+                    case true?: return
+                    case nil:
+                        // The list could not be read just now: the answer waits on the server,
+                        // and the next look opens it again.
+                        guard joinCurrent(run, epoch) else { return }
+                        await config.sleep(FixedChoices.messagesJoinPoll)
+                        continue
+                    case false?: break
+                    }
                     guard joinCurrent(run, epoch) else { return }
                     failed = true
                     joins.active = [] // a new code next round
@@ -257,8 +266,9 @@ extension MessagesEngine {
     }
 
     /// Opens the answer, checks it, keeps the key and enrolls. False: it did not open or check
-    /// (the join is ended as failed, and the screen shows a new code).
-    private func finishJoin(_ join: ActiveJoin, answer: Wire.JoinBlob, account: ID16, token: String, run: Int, epoch: Int) async -> Bool {
+    /// (the join is ended as failed, and the screen shows a new code). Nil: the list it checks
+    /// against could not be read (no answer, a limit, the server down); nothing is dropped.
+    private func finishJoin(_ join: ActiveJoin, answer: Wire.JoinBlob, account: ID16, token: String, run: Int, epoch: Int) async -> Bool? {
         let joinPath = "/v1/account/joins/\(Base64URL.encode(join.code.join.bytes))"
         do {
             let sealed = DeviceJoin.Sealed(enc: try answer.enc.bytes32(), blob: answer.blob.data)
@@ -282,6 +292,8 @@ extension MessagesEngine {
             session?.joinCheckpointHash = payload.checkpoint.listHash.hex
             saveSession()
             try config.secrets.storeJoined(key, account: account)
+        } catch let error as APIError where error.isUnknownOutcome || error.status == 429 || (error.status ?? 0) >= 500 {
+            return nil
         } catch {
             try? await api.run("DELETE", joinPath + "?reason=failed", token: token)
             Signposts.signposter.emitEvent(Signposts.joinFailed)
@@ -595,11 +607,13 @@ extension MessagesEngine {
     /// A Start Fresh whose answer never came, or came after Sign Out, left a key only this phone
     /// holds, and the server's list may be signed by it. Before a sign-out ends the session that
     /// can ask, the list is read: a key that signs it goes to iCloud Keychain (no one else holds
-    /// it, and a key made here stays there), one that does not is dropped; the account gone, it
-    /// is dropped too. False when the list could not be read, or the key not written: the
-    /// sign-out waits for its next try. A session that can no longer ask proves nothing: the keys
-    /// stay on this phone, off the sign-out's list, for the account's next sign-in here (its
-    /// enrollment uses a key that signs the list and drops one that does not).
+    /// it, and a key made here stays there); the account gone, the keys are dropped. False when
+    /// the list could not be read, or the key not written: the sign-out waits for its next try.
+    /// Anything else proves nothing (a key the list is not signed by may still be on its way to
+    /// the server; a session that can no longer ask): the keys stay on this phone, off the
+    /// sign-out's list, for the account's next sign-in here, whose enrollment reads the list
+    /// with a session no earlier request can outlast, uses a key that signs it and drops one
+    /// that does not.
     func settleUnresolvedKeys(token: String) async -> Bool {
         for account in accountsWaitingForSignOut() where session?.accountID != account.uuidString {
             let pending: AccountKey?
@@ -629,7 +643,15 @@ extension MessagesEngine {
                 keepUntilSignedInAgain(account)
                 continue
             }
-            if let head, let serving = candidates.first(where: { $0.publicKey == head.list.accountKey }) {
+            if let head {
+                guard let serving = candidates.first(where: { $0.publicKey == head.list.accountKey }) else {
+                    // Not the list's key now proves nothing: a Start Fresh still on its way to the
+                    // server can make it the key after this read, as late as the sign-out itself.
+                    // It stays here until this account signs in again, when the list is read
+                    // with that session (no request of this one can land after it).
+                    keepUntilSignedInAgain(account)
+                    continue
+                }
                 let replaced: Bytes32? = if let local, local.key == serving, case .made(let r) = local.provenance { r } else { nil }
                 do { try promoteAccountKey(serving, account: account, retiring: replaced) } catch { return false }
             }

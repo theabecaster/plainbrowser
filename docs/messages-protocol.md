@@ -443,10 +443,13 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    refused as retired (`bad_signature` on the device's own list), it goes and a new key is made.
    A Start Fresh whose answer was lost, or came
    after Sign Out, is settled by the sign-out with its token before the session ends: the key
-   that signs the list goes to iCloud Keychain, any other is dropped, and without an answer the
-   sign-out waits for its next try. A session that can no longer ask proves nothing: the key
-   stays on the phone until the account signs in there again, and that enrollment uses it if it
-   signs the list, as it uses any key of this phone's own that does. A
+   that signs the list goes to iCloud Keychain, and without an answer the sign-out waits for its
+   next try. A key the list is not signed by proves nothing (the Start Fresh may still be on its
+   way to the server and land before the sign-out), nor does a session that can no longer ask:
+   the key stays on the phone until the account signs in there again, and that enrollment, which
+   reads the list with a session no earlier request can outlast, uses it if it signs the list
+   and drops it if not. Only a gone account drops it at the sign-out. A transient failure
+   reading the list that checks a delivered join answer keeps the answer; it opens again later. A
    replacement elsewhere deletes this device's copy, whatever its provenance; a removal
    elsewhere deletes a joined one. A joined key whose list no longer chains from its checkpoint
    is dropped, and setup asks again.

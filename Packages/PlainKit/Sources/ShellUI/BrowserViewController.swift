@@ -792,9 +792,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         wantsHorizontalBars ? .disabled : .automatic
     }
 
-    /// Light over the private start screen, which is always drawn dark; otherwise the system's.
+    /// Light over the private start screen, which is always drawn dark; otherwise the system's,
+    /// also where the side pane's paper is under the status items (`holdsStatusItems`).
     override public var preferredStatusBarStyle: UIStatusBarStyle {
-        tabsUI.prefersLightStatusBar ? .lightContent : .default
+        tabsUI.prefersLightStatusBar && !sidePaneUI.holdsStatusItems ? .lightContent : .default
     }
 
     /// Hidden while the top bar is collapsed where the status items share its row (the Duo's
@@ -2387,10 +2388,16 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         let isTabLayoutAvailable = duo.layout?.tabLayoutAvailable ?? false
         // AutoFill's first address starts with the name the user already gave Plain (the Passport's).
         sheets.autoFillModel?.suggestedName = autoFillSuggestedName
-        present(
-            sheets.settings(isTabLayoutAvailable: isTabLayoutAvailable) { [weak self] in self?.closeSheet() },
-            signpost: Signposts.settingsOpen
-        )
+        let shown = Signposts.signposter.beginInterval(Signposts.settingsShow)
+        let sheet = sheets.settings(isTabLayoutAvailable: isTabLayoutAvailable, passport: settingsPassport()) { [weak self] in
+            self?.closeSheet()
+        }
+        guard let sheet, presentedViewController == nil else {
+            return Signposts.signposter.endInterval(Signposts.settingsShow, shown)
+        }
+        present(sheet, signpost: Signposts.settingsOpen, shown: {
+            Signposts.signposter.endInterval(Signposts.settingsShow, shown)
+        })
     }
 
     func showHistory() {
@@ -2433,12 +2440,15 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
     }
 
-    func present(_ controller: UIViewController?, signpost: StaticString, onClose: (() -> Void)? = nil) {
+    /// - Parameter shown: runs once the sheet is on screen and settled.
+    func present(
+        _ controller: UIViewController?, signpost: StaticString, onClose: (() -> Void)? = nil, shown: (() -> Void)? = nil
+    ) {
         guard let controller, presentedViewController == nil else { return }
         Signposts.signposter.emitEvent(signpost)
         controller.presentationController?.delegate = self
         sheetClosed = onClose
-        present(controller, animated: true)
+        present(controller, animated: true, completion: shown)
     }
 
     /// Dismisses the feature sheet, then runs `completion` and the sheet's close action.

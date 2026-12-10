@@ -639,7 +639,7 @@ extension NotificationsTests {
         #expect(result.sent == [targets[0]] && result.failed == [.init(target: targets[1], reason: .notSaved)])
         #expect(store.waitingCount == 1)
         #expect(ShareTargets.outcome(result)
-            == "Couldn't send to Trip. Free up space on your iPhone, then try again.\nSent to Ana.")
+            == "Couldn't send to Trip. Free up space, then try again.\nSent to Ana.")
 
         // A folder that takes no writes: every pick fails whole, nothing half-written is left.
         let fm = FileManager.default
@@ -647,7 +647,7 @@ extension NotificationsTests {
         let none = await session.write(.init(url: nil, text: "y"), to: targets)
         #expect(none.sent.isEmpty && none.failed.map(\.reason) == [.notSaved, .notSaved])
         #expect(try fm.contentsOfDirectory(atPath: store.directory.path).count == 1)
-        #expect(ShareTargets.outcome(none) == "Couldn't send to Ana and Trip. Free up space on your iPhone, then try again.")
+        #expect(ShareTargets.outcome(none) == "Couldn't send to Ana and Trip. Free up space, then try again.")
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: store.directory.path)
     }
 }

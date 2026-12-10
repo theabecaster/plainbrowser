@@ -1,83 +1,58 @@
-package comments
+package wordlist
 
 import (
 	"slices"
-	"strings"
 	"testing"
 )
 
-// The bundled list loads: 249 entries, sorted, none a duplicate of another
-// once folded, and none folding to nothing.
-func TestBlockedWordsFileLoads(t *testing.T) {
-	entries := listLines(blockedWordsFile)
+// The built-in list loads: 249 entries, sorted, and it passes every check
+// a configured list passes (Check: none folds to nothing or duplicates
+// another once folded, every entry is refused in its three forms, no
+// innocent sentence is refused). The test names no entry, so the list stays
+// in one file.
+func TestBuiltinListPassesCheck(t *testing.T) {
+	entries := Builtin()
 	if len(entries) != 249 {
 		t.Fatalf("entries: %d, want 249", len(entries))
 	}
 	if !slices.IsSorted(entries) {
 		t.Fatal("blocked-words.txt is not sorted (LC_ALL=C sort)")
 	}
-	seen := map[string]int{}
-	for i, e := range entries {
-		key := strings.Join(filterWords(e), " ")
-		if key == "" {
-			t.Fatalf("entry %d folds to nothing", i)
-		}
-		if prev, dup := seen[key]; dup {
-			t.Fatalf("entries %d and %d are the same once folded", prev, i)
-		}
-		seen[key] = i
+	checked, err := Check(builtinFile)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if newWordFilter(entries).empty() {
-		t.Fatal("the bundled filter is empty")
+	if !slices.Equal(checked, entries) {
+		t.Fatal("Check and Builtin read the file differently")
+	}
+	if NewFilter(entries).Empty() {
+		t.Fatal("the built-in filter is empty")
 	}
 }
 
-// Every bundled entry is refused inside a sentence, shouted, with accents
-// and as its plural. The test names no entry, so the list stays in one file.
-func TestBlockedWordsRefuseEveryEntry(t *testing.T) {
-	entries := listLines(blockedWordsFile)
-	f := newWordFilter(entries)
+// Every built-in entry is refused inside a sentence, shouted, with accents
+// and as its plural, and every innocent sentence passes. Check runs the same
+// on any list; this names the forms in the failure.
+func TestBuiltinRefusesEveryEntry(t *testing.T) {
+	entries := Builtin()
+	f := NewFilter(entries)
 	for i, e := range entries {
-		for _, body := range []string{
-			"well, " + e + "!",
-			"WELL " + strings.ToUpper(e) + ".",
-			"(" + e + "s)",
-		} {
-			if !f.match(body) {
-				t.Errorf("entry %d not refused in form %d", i, len(body)-len(e))
+		for k, body := range Forms(e) {
+			if !f.Match(body) {
+				t.Errorf("entry %d not refused in form %d", i, k+1)
 			}
 		}
 	}
-}
-
-// Ordinary sentences pass the bundled list, including words that hold an
-// entry inside them (the Scunthorpe problem) and everyday Spanish.
-func TestBlockedWordsPassInnocentText(t *testing.T) {
-	f := newWordFilter(listLines(blockedWordsFile))
-	for _, body := range []string{
-		"Scunthorpe United won at home.",
-		"A classic case: the assistant from Sussex and Essex passed the bass.",
-		"Middlesex, Penistone and Clitheroe are towns; Hancock is a name.",
-		"Dickens wrote cocktail scenes; the therapist read the analysis.",
-		"Spices, grapefruit, shiitake and a cumulative title petition.",
-		"Summa cum laude. My Maine Coon is a big black cat.",
-		"This site sucks, what the hell, damn paywall.",
-		"Hard-core fans, a skyscraper basement, Matsushita documents.",
-		"Compré una computadora; la disputa sobre su reputación sigue.",
-		"El imputado pidió perdón. Feliz año nuevo, Concha.",
-		"Pásame el martillo. La pinche cocina está en el sótano.",
-		"Me pidió un trío de canciones y un cuento de hadas.",
-		"I am a U.S. citizen; see p. 3 of the A B C guide.",
-	} {
-		if f.match(body) {
-			t.Errorf("refused an innocent sentence: %q", body)
+	for i, body := range Innocent {
+		if f.Match(body) {
+			t.Errorf("refused innocent sentence %d: %q", i+1, body)
 		}
 	}
 }
 
 // The matching rules, on a made-up list.
 func TestWordFilterRules(t *testing.T) {
-	f := newWordFilter([]string{"Zz-Bad Token", "badword", "frotz", "pañal", "glorp ix"})
+	f := NewFilter([]string{"Zz-Bad Token", "badword", "frotz", "pañal", "glorp ix"})
 	for _, tc := range []struct {
 		body string
 		want bool
@@ -108,15 +83,15 @@ func TestWordFilterRules(t *testing.T) {
 		{"glorp", false},              // half a phrase
 		{"", false},
 	} {
-		if got := f.match(tc.body); got != tc.want {
+		if got := f.Match(tc.body); got != tc.want {
 			t.Errorf("match(%q) = %v, want %v", tc.body, got, tc.want)
 		}
 	}
 	// +es only after the endings that take it.
-	if g := newWordFilter([]string{"spic"}); g.match("spices") || !g.match("spics") {
+	if g := NewFilter([]string{"spic"}); g.Match("spices") || !g.Match("spics") {
 		t.Error("+es after c")
 	}
-	if newWordFilter(nil).match("anything") || newWordFilter([]string{"#", "  "}).match("#") {
+	if NewFilter(nil).Match("anything") || NewFilter([]string{"#", "  "}).Match("#") {
 		t.Error("an empty filter refused text")
 	}
 }

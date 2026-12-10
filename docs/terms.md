@@ -1,6 +1,6 @@
 # Terms of Use
 
-Updated December 6, 2026.
+Updated December 9, 2026.
 
 These terms apply when you use Plain's Messages and Site Comments. Browsing with Plain needs no account and no agreement beyond the app's license. By creating or using an account, you agree to them.
 
@@ -40,7 +40,7 @@ Plain does not tolerate objectionable content or abusive users. In Messages and 
 ## Your content
 
 - What you write is yours. Comments you post in Site Comments are public, with your handle, and you let Plain store and show them to anyone who opens that site's comments, until you delete them.
-- Plain may remove content and suspend or end accounts that break these terms or the law.
+- Plain may remove content and suspend or end accounts that break these terms or the law. Only a person bans an account, never a machine. An account that never picks a handle is deleted after 30 days.
 
 ## Changes and contact
 

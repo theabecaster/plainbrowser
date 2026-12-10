@@ -43,7 +43,7 @@ server, and only when you use them. See [docs/privacy.md](docs/privacy.md) for d
 
 ## Status
 
-Plain is in development and in public beta on TestFlight.
+Plain is in active development. New builds come out often.
 
 ## Feedback
 

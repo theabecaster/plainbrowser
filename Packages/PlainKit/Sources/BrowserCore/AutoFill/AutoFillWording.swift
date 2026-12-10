@@ -114,12 +114,10 @@ public enum AutoFillRules {
         return [count(addresses, "address", "addresses"), count(cards, "card", "cards")].compactMap { $0 }.joined(separator: ", ")
     }
 
-    // The footers never name Face ID or the iPhone: the same words are right on a phone with
-    // Touch ID and on an iPad.
-    public static let settingsFooter = "Plain fills addresses and cards into forms with a tap."
-    public static let addressesFooter = "Addresses sync with iCloud Keychain."
-    public static let cardsFooter = "Cards stay on this device. iOS confirms it’s you before one is filled or shown, and Plain never saves the security code."
-    /// Under a card's own fields: the list before it already said where cards live.
-    public static let cardEditorFooter = "Plain never saves the security code."
-    public static let noPasscodeFooter = "Set a passcode on this device to save cards."
+    // No footers explain AutoFill (owner, 2026-12-09: "just provide the feature"): how it works,
+    // where cards live and what syncs are the privacy policy's (docs/ui-reference.md, "Settings").
+    /// The one line Settings > AutoFill shows, and only on a device with no passcode: the state
+    /// where cards can't be saved and the user can change that. Never names Face ID or the
+    /// iPhone: the same words are right with Touch ID and on an iPad.
+    public static let noPasscodeLine = "Set a passcode to save cards."
 }

@@ -149,6 +149,10 @@ public final class Tab: Identifiable {
     /// show. Memory only, kept with the tab (not its web view, which may be discarded): a new
     /// tab, or another post, shows Post View again.
     @ObservationIgnored var postViewWebsiteWanted: Set<String> = []
+    /// The load in this tab is a link from outside Plain (`markArrivedFromOutside`), until the
+    /// user navigates in the tab: it and its redirects load the real page, never Post View
+    /// (`PostViewRules.Navigation.isFromOutside`).
+    @ObservationIgnored var arrivedFromOutside = false
     /// The post (`PostViewRules.websiteKey`) whose open Post View put in History, until the
     /// tab's next reported page: Show Website's load of that very post is the same open, not a
     /// second visit. On the tab, not its slot, so a slot discarded meanwhile keeps it.
@@ -224,6 +228,13 @@ public final class Tab: Identifiable {
 
     public func load(_ url: URL) {
         pool?.load(url, in: self)
+    }
+
+    /// The load just started in this tab is a link from outside Plain (another app, a widget,
+    /// Shortcuts, Spotlight, Handoff). Call it after the load: every navigation the user starts
+    /// clears it.
+    public func markArrivedFromOutside() {
+        arrivedFromOutside = true
     }
 
     public func goBack() {

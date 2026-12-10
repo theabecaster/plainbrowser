@@ -33,6 +33,7 @@ import (
 	"plainbrowser.com/server/internal/mail"
 	"plainbrowser.com/server/internal/nearby"
 	"plainbrowser.com/server/internal/ratelimit"
+	"plainbrowser.com/server/internal/reportalerts"
 	"plainbrowser.com/server/internal/web"
 	"plainbrowser.com/server/internal/webauthn"
 )
@@ -112,6 +113,9 @@ func Start(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	}
 	if cfg.Env == "prod" && deps.Bucket == nil {
 		return nil, errors.New("app: prod needs a bucket")
+	}
+	if len(cfg.BlockedWords.Entries) == 0 {
+		return nil, errors.New("app: no word list; build the config with config.Load (or set BlockedWords)")
 	}
 	a := &App{cfg: cfg, deps: deps, Health: health.New(), Stats: &httpx.Stats{}}
 	a.streamCtx, a.streamCancel = context.WithCancel(context.Background())
@@ -483,7 +487,7 @@ func (a *App) buildAuth() error {
 	}, deps.Log)
 	// Site Comments: the same binary and database (site-comments §11).
 	a.Auth.BanStep, a.Auth.UnbanStep = comments.BanTx, comments.UnbanTx
-	a.Cmts = comments.New(a.Pool, deps.Clock, deps.Log, a.Auth, cfg.RateKey)
+	a.Cmts = comments.New(a.Pool, deps.Clock, deps.Log, a.Auth, cfg.RateKey, cfg.BlockedWords)
 	a.Cmts.OwnerPush = a.Devs.OwnerReportPush
 	a.Jobs.Add(jobs.Job{Name: "expire_comments", Interval: 24 * time.Hour, Run: a.Cmts.Expire})
 	// People Nearby (docs/research/nearby.md): tokens live minutes; the sweep keeps the table small.
@@ -527,6 +531,29 @@ func (a *App) buildAuth() error {
 	}})
 	a.Jobs.Add(jobs.Job{Name: "report_reminder", Interval: time.Hour, Run: a.Devs.RemindReports})
 	a.Jobs.Add(jobs.Job{Name: "expire_reports", Interval: 24 * time.Hour, Run: a.Devs.ExpireReports})
+	// Report alerts and the automatic hold (moderation §6.1a, §5.5).
+	rules := cfg.ReportAlerts
+	if rules == (config.ReportAlerts{}) {
+		rules = config.DefaultReportAlerts()
+	}
+	alerts := &reportalerts.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Mail: deps.Mail, Rules: rules}
+	_, off := deps.Mail.(mail.Off)
+	_, logged := deps.Mail.(mail.Log)
+	switch {
+	case cfg.ReportAlertEmail == "":
+		deps.Log.Info("report alerts: no email (PLAIN_REPORT_ALERT_EMAIL is not set); see plain-server reports summary")
+	case off || logged:
+		// Log mode sends nothing: alerts would be marked sent unseen.
+		deps.Log.Warn("report alerts: no email (PLAIN_MAIL is off or log)")
+	default:
+		alerts.To = cfg.ReportAlertEmail
+		deps.Log.Info("report alerts: email on")
+	}
+	a.Cmts.Hold = alerts.HoldRule()
+	wake := func() { a.Jobs.Wake("report_alerts") }
+	a.Cmts.ReportStored, a.Devs.ReportStored, a.AIRep.ReportStored = wake, wake, wake
+	a.Jobs.Add(jobs.Job{Name: "report_alerts", Interval: time.Minute, Run: alerts.Alert})
+	a.Jobs.Add(jobs.Job{Name: "report_digest", Interval: time.Hour, Run: alerts.Digest})
 	a.Jobs.Add(jobs.Job{Name: "expire_limits", Interval: time.Hour, Run: func(ctx context.Context) error {
 		if err := a.Devs.ExpireTyping(ctx); err != nil {
 			return err

@@ -445,6 +445,7 @@
       "classes": [
         "AppearanceTests",
         "FeatureSheetTests",
+        "SettingsCaptureTests",
         "EmptyTabCardTests/testNewTabCardFollowsTheAppearance"
       ]
     },
@@ -678,13 +679,19 @@
         "HiddenMessagesCaptureTests",
         "KeyboardLayoutTests",
         "SignedOutPassportTests",
+        "PassportDeleteAccountTests",
+        "NewPhoneStartFreshTests",
         "KeyboardReturnTests",
         "MessageMenuKeyboardTests",
+        "MessageHoldTests",
         "MessagesMediaCaptureTests",
+        "MessagesPasteTests",
         "PostViewerCaptureTests",
         "MessagesTypingCaptureTests",
         "MessagesMediaPerfTests",
-        "PostPreviewCaptureTests"
+        "PostPreviewCaptureTests",
+        "CommentPersonTests",
+        "CommentPersonCaptureTests"
       ]
     },
     "autofill": {

@@ -41,7 +41,9 @@ public final class PassportHomeModel {
     public var asksForEmailCode = false
     public private(set) var emailCodePurpose = CodePurpose.delete
     public var emailCodeText = ""
-    /// Set Up on This iPhone is running (review B3).
+    /// The line over the code field when it asks again: a code that didn't match, or not 6 digits.
+    public private(set) var emailCodeHint: String?
+    /// Start Fresh is running (review B3).
     public private(set) var isSettingUpAgain = false
     public private(set) var setUpFailure: PassportFailure?
     public private(set) var leaveFailure: PassportFailure?
@@ -61,6 +63,8 @@ public final class PassportHomeModel {
     @ObservationIgnored private var listener: Task<Void, Never>?
     @ObservationIgnored private var emailCodeAnswer: CheckedContinuation<String?, Never>?
     @ObservationIgnored private var isClosed = false
+    /// Delete Account while it runs: Cancel and closing the Passport stop it (`cancelDelete`).
+    @ObservationIgnored private var deleteWork: Task<Void, any Error>?
 
     public init(
         service: any PassportService, authorizer: any PassportAuthorizing, environment: PassportEnvironment = .current(),
@@ -272,28 +276,64 @@ public final class PassportHomeModel {
 
     /// Delete Account, behind a fresh sign-in: one system sheet when the last one is not recent
     /// (docs/messages-auth.md §8), so a phone left unlocked can't erase an identity.
+    /// Every step before the deletion itself can be stopped (`cancelDelete`): the Apple sheet, the
+    /// code being sent, the code alert, the code being checked. Nothing on screen is ever left
+    /// waiting with no way out (owner, 2026-12-09: the code alert could not be answered).
     public func deleteAccount() async {
-        guard leaving == nil else { return }
+        // One fresh sign-in at a time: Set Up on This iPhone shares the code alert.
+        guard leaving == nil, !isSettingUpAgain else { return }
         leaving = .delete
         leaveFailure = nil
         let interval = Signposts.signposter.beginInterval(Signposts.passportLeave, "delete")
-        do {
+        let work = Task { @MainActor [self] in
+            // Stopped before it began (Cancel, or the Passport closed): nothing is asked.
+            try Task.checkCancellation()
+            guard !isClosed else { throw PassportFailure.cancelled }
             do {
-                try await service.deleteAccount()
+                try await deleteOnServer()
             } catch MessagesError.reauthRequired {
                 try await reauthenticate(for: .delete)
-                try await service.deleteAccount()
+                try Task.checkCancellation()
+                try await deleteOnServer()
             }
+        }
+        deleteWork = work
+        do {
+            try await work.value
             forget()
         } catch {
-            let failure = PassportFailure(error, isOnline: isOnline())
+            let failure = work.isCancelled ? .cancelled : PassportFailure(error, isOnline: isOnline())
             if failure != .cancelled {
                 leaveFailure = failure
                 Haptic.failed.play()
             }
         }
+        deleteWork = nil
+        emailCodeHint = nil
         Signposts.signposter.endInterval(Signposts.passportLeave, interval)
         leaving = nil
+    }
+
+    /// The deletion itself. Once asked it runs to the server's answer even if the person cancels
+    /// meanwhile (its own task, which a cancel does not reach), so this phone never keeps an
+    /// account the server deleted. The person confirmed it before it was asked.
+    private func deleteOnServer() async throws {
+        let service = service
+        try await Task { @MainActor [self] in
+            // Checked where the request starts, with no wait between: a cancel that came while
+            // this task was queued still stops it.
+            guard !isClosed, deleteWork?.isCancelled != true else { throw PassportFailure.cancelled }
+            try await service.deleteAccount()
+        }.value
+    }
+
+    /// Stops Delete Account at whatever step it waits on, and answers a code alert still up.
+    public func cancelDelete() {
+        if let deleteWork {
+            Signposts.signposter.emitEvent(Signposts.passportCode, "cancel")
+            deleteWork.cancel()
+        }
+        answerEmailCode(nil)
     }
 
     // MARK: Setting up (review B3, docs/messages-protocol.md §6 "Asking first")
@@ -312,17 +352,64 @@ public final class PassportHomeModel {
         return ChatSetup(service.setupStep)
     }
 
-    /// Keep Waiting: another bounded wait for the key from iCloud Keychain.
+    /// Start Fresh was tapped (here, on the Messages list, in Site Comments): the confirmation
+    /// is up. One flag, so every way in ends at the same question
+    /// (docs/research/new-device-keys.md §3.2).
+    public var asksStartFresh = false
+    /// Start Fresh was tapped outside the Passport and the Passport is opening: the confirmation
+    /// goes up once the sheet has settled (a dialog asked for during the sheet's own
+    /// presentation is dropped by the system).
+    public private(set) var wantsStartFresh = false
+
+    /// Start Fresh from outside the Passport: the Passport opens with the confirmation up.
+    public func askStartFresh() {
+        Signposts.signposter.emitEvent(Signposts.passportSetUp, "askStartFresh")
+        wantsStartFresh = true
+    }
+
+    /// Start Fresh tapped on the Passport itself; `othersAsk`: the screen's Sign Out or Delete
+    /// Account confirmation is up, so nothing is asked over it.
+    public func startFreshTapped(othersAsk: Bool = false) {
+        wantsStartFresh = false
+        if canAskStartFresh, !othersAsk { asksStartFresh = true }
+    }
+
+    /// Nothing else holds the screen: no Start Fresh running, no Sign Out or Delete Account
+    /// running, no code alert up. The confirmation and the code alert sit on the same screen and
+    /// only one can show (Delete Account's code alert, owner 2026-12-09).
+    private var canAskStartFresh: Bool {
+        setupStep == .keyMissing && !isSettingUpAgain && leaving == nil && !asksForEmailCode
+    }
+
+    /// The choice is gone (the key came, setup finished, the Passport closed): nothing is asked
+    /// later on its behalf.
+    public func startFreshSettled() {
+        wantsStartFresh = false
+        asksStartFresh = false
+    }
+
+    /// The Passport's home is on screen and settled: the confirmation that was asked for, if
+    /// the choice is still there to make and nothing else is asking (`othersAsk`: the screen's
+    /// own Sign Out or Delete Account confirmation is up). Dropped, not deferred: Start Fresh
+    /// stays first on the screen.
+    public func showStartFreshIfWanted(othersAsk: Bool = false) {
+        guard wantsStartFresh else { return }
+        wantsStartFresh = false
+        if canAskStartFresh, !othersAsk { asksStartFresh = true }
+    }
+
+    /// Try Again (too many devices): setup runs once more.
     public func keepWaiting() {
         Signposts.signposter.emitEvent(Signposts.passportSetUp, "keepWaiting")
         setUpFailure = nil
         service.retrySetup()
     }
 
-    /// Set Up on This iPhone, confirmed: a new account key, behind a fresh sign-in when the one
+    /// Start Fresh, confirmed: a new account key, behind a fresh sign-in when the one
     /// that brought the person here is older than 5 minutes.
     public func setUpAgain() async {
-        guard !isSettingUpAgain else { return }
+        // One fresh sign-in at a time: Delete Account shares the code alert.
+        guard !isSettingUpAgain, leaving == nil else { return }
         isSettingUpAgain = true
         setUpFailure = nil
         let interval = Signposts.signposter.beginInterval(Signposts.passportSetUp, "setUpAgain")
@@ -330,7 +417,13 @@ public final class PassportHomeModel {
             do {
                 try await service.replaceAccountKey()
             } catch MessagesError.reauthRequired {
+                // The choice was made for this account: one that changed while the person
+                // proved it is never started fresh on its behalf.
+                let chosen = service.account.account?.id
                 try await reauthenticate(for: .setUp)
+                // Closed while the code was checked: the new key waits for the person.
+                guard !isClosed else { throw PassportFailure.cancelled }
+                guard let chosen, service.account.account?.id == chosen, setupStep == .keyMissing else { throw MessagesError.notSignedIn }
                 try await service.replaceAccountKey()
             }
         } catch {
@@ -349,7 +442,7 @@ public final class PassportHomeModel {
         switch setUpFailure {
         case nil: nil
         case .offline?, .unreachable?, .rateLimited?, .tooManyDevices?: setUpFailure?.line
-        default: "Couldn't set up Messages. Try again."
+        default: MessagesWording.startFreshFailed
         }
     }
 
@@ -358,6 +451,8 @@ public final class PassportHomeModel {
         switch leaveFailure {
         case nil: nil
         case .offline?, .unreachable?, .rateLimited?: leaveFailure?.line
+        case .codeExpired?: "That code has expired. Tap Delete Account for a new one."
+        case .codeNotSent?: leaveFailure?.line
         default: "Couldn't delete the account."
         }
     }
@@ -369,17 +464,43 @@ public final class PassportHomeModel {
             // build that signed in with one reauthenticates with Apple, which works when it has
             // Apple linked; otherwise the server refuses and the line says so.
             let nonce = try await service.appleNonce(.reauth)
-            try await service.reauthenticateWithApple(try await authorizer.apple(nonce: nonce))
+            try Task.checkCancellation()
+            let credential = try await authorizer.apple(nonce: nonce)
+            try Task.checkCancellation()
+            try await service.reauthenticateWithApple(credential)
         case .email?:
+            try Task.checkCancellation()
             try await service.emailReauthStart()
             // The Passport closed while the code went out: no alert to answer.
+            try Task.checkCancellation()
             guard !isClosed else { throw PassportFailure.cancelled }
-            emailCodeText = ""
             emailCodePurpose = purpose
-            asksForEmailCode = true
-            let code = await withCheckedContinuation { emailCodeAnswer = $0 }
-            guard let code, !code.isEmpty else { throw PassportFailure.cancelled }
-            try await service.emailReauthFinish(code: code)
+            emailCodeHint = nil
+            defer { emailCodeHint = nil }
+            // Asked until a code works, the person cancels, or the server stops taking tries
+            // (`email_code_expired` after 5 wrong codes, a limit): those end with the line.
+            while true {
+                // Asking again: after the last alert has gone, or the new one is not shown.
+                if emailCodeHint != nil { try await Task.sleep(for: FixedChoices.passportCodeAskAgainAfter) }
+                // The Passport closed or the step was cancelled meanwhile: never an alert for no one.
+                guard !isClosed, !Task.isCancelled else { throw PassportFailure.cancelled }
+                emailCodeText = ""
+                asksForEmailCode = true
+                let code = await withCheckedContinuation { emailCodeAnswer = $0 }
+                guard let code, !code.isEmpty, !Task.isCancelled, !isClosed else { throw PassportFailure.cancelled }
+                guard code.count == Self.emailCodeDigits else {
+                    emailCodeHint = Self.codeHintLength
+                    continue
+                }
+                do {
+                    try await service.emailReauthFinish(code: code)
+                    return
+                } catch {
+                    try Task.checkCancellation()
+                    guard PassportFailure(error, isOnline: isOnline()) == .codeWrong else { throw error }
+                    emailCodeHint = Self.codeHintWrong
+                }
+            }
         case .development?, nil:
             throw PassportFailure.signIn
         }
@@ -388,7 +509,8 @@ public final class PassportHomeModel {
     /// The Passport is closing: a code alert still waiting is answered with Cancel.
     public func closing() {
         isClosed = true
-        answerEmailCode(nil)
+        startFreshSettled()
+        cancelDelete()
     }
 
     /// The Passport is on screen (again).
@@ -399,8 +521,17 @@ public final class PassportHomeModel {
         asksForEmailCode = false
         let answer = emailCodeAnswer
         emailCodeAnswer = nil
-        answer?.resume(returning: code.map { String($0.filter(\.isNumber).prefix(6)) })
+        if answer != nil {
+            if code == nil { Signposts.signposter.emitEvent(Signposts.passportCode, "cancel") } else { Signposts.signposter.emitEvent(Signposts.passportCode, "code") }
+        }
+        // Digits only (a pasted "123 456" works); a code of another length is asked again.
+        answer?.resume(returning: code.map { String($0.filter(\.isASCII).filter(\.isNumber)) })
     }
+
+    /// The server's codes, emailed and App Review's fixed ones alike, are 6 digits.
+    static let emailCodeDigits = 6
+    static let codeHintWrong = "That code didn't match. Try again."
+    static let codeHintLength = "Enter the 6-digit code."
 
     /// Sign-out drops what this phone held for the account.
     private func forget() {
@@ -423,6 +554,10 @@ public final class PassportFoundModel: Identifiable {
         case link
         /// A handle typed in Add a Friend.
         case search
+        /// A commenter tapped in Site Comments (docs/decisions.md, "Site Comments: a tap on a
+        /// person"): the card opens from what this phone already knows, with no request; only
+        /// the card's button reaches the server, as the same action by username would.
+        case comment
     }
 
     public enum Phase: Equatable, Sendable {
@@ -434,11 +569,16 @@ public final class PassportFoundModel: Identifiable {
 
     public let code: PassportCode
     public let source: Source
+    /// The commenter as the thread named them (account and username); nil for every other source.
+    public let commenter: Friend?
     public private(set) var phase = Phase.checking
     /// "Checking…", once the wait is noticeable.
     public private(set) var isSlow = false
     public private(set) var isActing = false
     public private(set) var actionFailed = false
+    /// What a commenter's action met, said in its own words (a limit, offline), in place of
+    /// "Couldn't add @ana.".
+    public private(set) var actionLine: String?
     /// The card was closed: an action still on its way opens nothing.
     @ObservationIgnored public private(set) var isDismissed = false
 
@@ -457,12 +597,50 @@ public final class PassportFoundModel: Identifiable {
         self.source = source
         self.service = service
         self.isOnline = isOnline ?? { PassportReachability.shared.isOnline }
+        commenter = nil
+    }
+
+    /// A commenter's card: `person` is the comment's author id and username, nothing more. The
+    /// card shows at once from the lists this phone keeps (friends, requests, blocks); no lookup
+    /// runs until its button is tapped.
+    public init(commenter person: Friend, service: any PassportService, isOnline: (@Sendable () -> Bool)? = nil) {
+        code = PassportCode(handle: person.handle)
+        source = .comment
+        commenter = Friend(id: person.id, handle: person.handle)
+        self.service = service
+        self.isOnline = isOnline ?? { PassportReachability.shared.isOnline }
+        phase = .found(Self.known(commenter!, service: service))
+    }
+
+    /// Where the user stands with `person`, from this phone's own lists: blocked, a friend (with
+    /// their conversation and the name they gave), or neither. Requests are read live by
+    /// `isRequested` and `theirRequest`. A stranger's name is never known here: a request
+    /// shows a name only once it is accepted, so the card shows the username alone.
+    static func known(_ person: Friend, service: any PassportService) -> PassportCheck {
+        let id = person.id.lowercased()
+        let friend = service.friends.first { $0.id.lowercased() == id }
+        let blocked = friend?.isBlocked == true || service.blockedAccountIDs.contains { $0.lowercased() == id }
+        var shown = Friend(id: person.id, handle: person.handle)
+        if let friend, !blocked {
+            shown.name = friend.name
+            shown.conversationID = friend.conversationID
+        }
+        shown.isBlocked = blocked
+        return PassportCheck(friend: shown, verified: false, state: blocked ? .blocked : friend != nil ? .contact : .new)
+    }
+
+    /// The check the card stands on: for a commenter, worked out again from the lists each time
+    /// it is read, so a block, an accept or an unblock elsewhere shows at once.
+    private var current: PassportCheck? {
+        guard case .found(let check) = phase else { return nil }
+        guard let commenter else { return check }
+        return Self.known(commenter, service: service)
     }
 
     public var handle: String { code.handle }
 
     private var person: String {
-        if case .found(let check) = phase, let name = check.friend.name, !name.isEmpty { return name }
+        if let name = current?.friend.name, !name.isEmpty { return name }
         return "@" + handle
     }
 
@@ -494,21 +672,27 @@ public final class PassportFoundModel: Identifiable {
 
     /// The line under the name: their username, and where things stand.
     public var subtitle: String? {
-        let name: String? = if case .found(let check) = phase { check.friend.name } else { nil }
+        let name = current?.friend.name
         let state: String? = acceptedHere ? AddFriendsWording.friends : isRequested ? AddFriendsWording.requested : nil
         return AddFriendsWording.line(name, handle: handle, state: state)
     }
 
     /// The account asked this person and they have not answered.
     private var isRequested: Bool {
-        if requestedConversation != nil { return true }
-        guard case .found(let check) = phase else { return false }
-        return service.requests.contains { $0.direction == .outgoing && !$0.isGroup && $0.from.id.lowercased() == check.friend.id.lowercased() }
+        // Accepted while the card is open: friends now, no longer "Requested".
+        if commenter != nil, current?.state == .contact { return false }
+        return requestedConversation != nil || ourRequest != nil
+    }
+
+    /// This account's request to them, waiting for their answer.
+    private var ourRequest: FriendRequest? {
+        guard let check = current else { return nil }
+        return service.requests.first { $0.direction == .outgoing && !$0.isGroup && $0.from.id.lowercased() == check.friend.id.lowercased() }
     }
 
     /// Their request to this account, when they sent one.
     private var theirRequest: FriendRequest? {
-        guard case .found(let check) = phase else { return nil }
+        guard let check = current else { return nil }
         return service.requests.first { $0.direction == .incoming && !$0.isGroup && $0.from.id.lowercased() == check.friend.id.lowercased() }
     }
 
@@ -517,7 +701,9 @@ public final class PassportFoundModel: Identifiable {
     }
 
     public var action: Action? {
-        guard case .found(let check) = phase else { return nil }
+        guard let check = current else { return nil }
+        // Blocked wins over a request either way: the request stays unanswered until Unblock.
+        if commenter != nil, check.state == .blocked { return .unblock }
         if acceptedHere || isRequested { return .message }
         switch check.state {
         case .new: return theirRequest != nil ? .accept : .add
@@ -548,7 +734,9 @@ public final class PassportFoundModel: Identifiable {
         switch phase {
         case .checking: return isSlow ? AddFriendsWording.checking : nil
         case .failed(let line, _, _): return line
-        case .found(let check):
+        case .found:
+            guard let check = current else { return nil }
+            if let actionLine { return actionLine }
             if actionFailed { return AddFriendsWording.couldntAdd(handle) }
             if verifyFailed { return AddFriendsWording.couldntVerify(handle) }
             switch check.state {
@@ -574,6 +762,14 @@ public final class PassportFoundModel: Identifiable {
     /// The check: the lookup, the lists and the trust table, off the main thread, bounded to
     /// `FixedChoices.scanCheckTimeout`. A haptic only when the verdict waited on the network.
     public func check() async {
+        // A commenter's card stands on this phone's lists: nothing is looked up to show it.
+        if let commenter {
+            attempt += 1
+            actionFailed = false
+            actionLine = nil
+            phase = .found(Self.known(commenter, service: service))
+            return
+        }
         attempt += 1
         let mine = attempt
         phase = .checking
@@ -633,10 +829,12 @@ public final class PassportFoundModel: Identifiable {
     /// the card: "Requested" or "Friends", then Message). Unblock runs the check again; Scan Again
     /// and Try Again are the view's.
     public func act(n: String?) async -> String? {
-        guard case .found(let check) = phase, !isActing, let action else { return nil }
+        guard let check = current, !isActing, let action else { return nil }
         isActing = true
         actionFailed = false
+        actionLine = nil
         defer { isActing = false }
+        if commenter != nil { return await actOnCommenter(check, action: action) }
         let interval = Signposts.signposter.beginInterval(Signposts.scannerAction)
         defer { Signposts.signposter.endInterval(Signposts.scannerAction, interval) }
         let started = ContinuousClock.now
@@ -682,6 +880,101 @@ public final class PassportFoundModel: Identifiable {
             actionFailed = true
             Haptic.failed.play()
             return nil
+        }
+    }
+
+    // MARK: A commenter's card
+
+    /// The card's button for a commenter. Every step is the one Add Friends takes for a typed
+    /// username: a lookup by username right before Add (it counts against the server's 60 an
+    /// hour), the account it finds must be the commenter's, and the request is the ordinary one
+    /// (the server's new-people limit: 20 a day in an account's first week, 50 after; one message
+    /// until they answer). Nothing about the
+    /// comment or the site goes with it.
+    private func actOnCommenter(_ check: PassportCheck, action: Action) async -> String? {
+        let interval = Signposts.signposter.beginInterval(Signposts.commentsPersonAction, "\(Self.signpostName(action), privacy: .public)")
+        defer { Signposts.signposter.endInterval(Signposts.commentsPersonAction, interval) }
+        let started = ContinuousClock.now
+        var step = MessagesLimit.lookups
+        do {
+            switch action {
+            case .unblock:
+                try await service.unblock(accountID: check.friend.id)
+                return nil
+            case .accept:
+                guard let request = theirRequest else { return nil }
+                try await service.accept(request)
+                acceptedConversation = request.id
+                if ContinuousClock.now - started > .milliseconds(120) { Haptic.success.play() }
+                announceToVoiceOver(AddFriendsWording.friends)
+                return nil
+            case .message:
+                if let conversation = requestedConversation ?? acceptedConversation ?? ourRequest?.id ?? check.friend.conversationID {
+                    return isDismissed ? nil : conversation
+                }
+                // A friend whose conversation is not on this phone yet: the engine opens it.
+                let fresh = try await freshCheck(of: check.friend)
+                step = .requests
+                let conversation = try await service.add(fresh, n: nil)
+                return isDismissed ? nil : conversation
+            case .add:
+                let fresh = try await freshCheck(of: check.friend)
+                step = .requests
+                let conversation = try await service.add(fresh, n: nil)
+                requestedConversation = conversation
+                if ContinuousClock.now - started > .milliseconds(120) { Haptic.success.play() }
+                announceToVoiceOver(AddFriendsWording.requested)
+                return nil
+            case .acceptKey, .scanAgain, .tryAgain:
+                return nil
+            }
+        } catch {
+            let failure = error as? PassportFailure ?? PassportFailure(error, isOnline: isOnline())
+            switch failure {
+            case .notFound:
+                // The account is gone (deleted or ended since the thread loaded): a calm line,
+                // no button.
+                phase = .failed(line: AddFriendsWording.noAccount(handle), canRetry: false, invites: false)
+            case .rateLimited(let seconds): actionLine = step.message(retryAfter: seconds)
+            case .offline: actionLine = MessagesWording.offline
+            case .unreachable: actionLine = MessagesWording.unreachable
+            default: actionFailed = true
+            }
+            Haptic.failed.play()
+            return nil
+        }
+    }
+
+    /// A line the card's host says on it (a block that did not go through).
+    func say(_ line: String) {
+        actionLine = line
+        Haptic.failed.play()
+    }
+
+    /// The lookup Add needs (the engine acts only on a current check). It must find the
+    /// commenter's own account: a username that changed hands since the thread loaded is
+    /// refused, never added. A block or an account not ready shows on the card instead.
+    private func freshCheck(of person: Friend) async throws -> PassportCheck {
+        let service = service
+        let code = PassportCode(handle: person.handle)
+        let fresh = try await withPassportTimeout(FixedChoices.scanCheckTimeout) { try await service.check(code, scanned: false) }
+        guard fresh.friend.id.lowercased() == person.id.lowercased() else { throw PassportFailure.notFound }
+        switch fresh.state {
+        case .new, .contact, .devicesChanged: return fresh
+        case .notReady:
+            actionLine = AddFriendsWording.notReady(person.handle)
+            throw PassportFailure.cancelled
+        default: throw PassportFailure.notAllowed
+        }
+    }
+
+    private static func signpostName(_ action: Action) -> String {
+        switch action {
+        case .add: "add"
+        case .message: "message"
+        case .accept: "accept"
+        case .unblock: "unblock"
+        case .acceptKey, .scanAgain, .tryAgain: "other"
         }
     }
 }

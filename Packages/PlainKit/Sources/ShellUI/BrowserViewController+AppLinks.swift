@@ -52,6 +52,8 @@ extension BrowserViewController {
         } else {
             tab.load(url)
         }
+        // Its own page, never Post View: the link came from outside Plain (owner, 2026-12-09).
+        tab.markArrivedFromOutside()
         return tab
     }
 

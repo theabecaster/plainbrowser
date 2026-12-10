@@ -366,3 +366,19 @@ Why the bar's Messages button could disagree with the screen, and what makes tha
   bar (iPad) gets every tap whatever its configuration's image does.
 - **Not verified:** the exact iOS version of `updateProperties()` from a primary page (the
   observation page names it beside iOS 26); what objc.io wrote on this.
+
+## A share extension's height (checked 2026-12-09)
+
+- **A custom share extension's sheet has only the large detent.** Its view controller's
+  `sheetPresentationController` detents and `preferredContentSize` are ignored on iPhone (Apple
+  Frameworks Engineer, developer forums thread 694643, November 2021; no later change found).
+- **`modalPresentationStyle = .overFullScreen`, set in the principal view controller's
+  initializers** (the host reads it before the view loads; `viewDidLoad` is too late), makes the
+  host present the extension over the full screen with no sheet: the extension draws its own dim,
+  card, swipe to dismiss and tap outside, and pins its card to `keyboardLayoutGuide`. Open-source
+  extensions still shipping it: eai04191/scia (2026-11-23), ZhFahim/anchor (2026-10-28).
+  Plain's card: docs/decisions.md, "Share sheet: a card sized to its content".
+- **A clear view inside the system sheet no longer shows the host app** on iOS 26: the sheet
+  stays opaque white (developer forums 806117, FB20934974, 2025-11 to 2026-04).
+- `NSExtensionActionWantsFullScreenPresentation` is an action-extension key; one report (developer
+  forums 756469, June 2024) says a share extension ignores it.

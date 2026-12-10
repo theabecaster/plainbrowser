@@ -270,6 +270,7 @@ final class CopiedLinkWatcher {
 
     /// The offer for the focused field, unless it was used, is stale, or is the page on screen.
     func offer(excluding page: URL?) -> Offer? {
+        if Self.fixtureForeignLink { return Offer(changeCount: -1, url: nil) }
         guard let offer = offerNow, offer.changeCount != usedCount,
               Date.now.timeIntervalSince(firstSeen) < FixedChoices.copiedLinkFreshness
         else { return nil }
@@ -318,5 +319,17 @@ final class CopiedLinkWatcher {
     func markUsed() {
         usedCount = offerNow?.changeCount ?? checkedCount
     }
+
+    /// `-PlainFixtureForeignLink` (Debug builds in the simulator, captures): another app's link
+    /// is always on offer, so the row shows with its Paste button, which isolated runs otherwise
+    /// never show (their pasteboard is private). There the button is drawn but inert, and a paste
+    /// is refused (`SuggestionRow.paste(itemProviders:)`): the general pasteboard stays out of reach.
+    static let fixtureForeignLink: Bool = {
+        #if DEBUG && targetEnvironment(simulator)
+        ProcessInfo.processInfo.arguments.contains("-PlainFixtureForeignLink")
+        #else
+        false
+        #endif
+    }()
 }
 #endif

@@ -162,6 +162,7 @@ func (f *Friend) newDevice() {
 	f.st.DeviceKeySeed = seed()
 	f.st.Prekeys = nil
 	f.st.LastQ = 0 // a new device has a new queue, numbered from 1
+	f.rx.acked = 0
 }
 
 // makePrekeys signs n more consecutive 7-day windows after the last one

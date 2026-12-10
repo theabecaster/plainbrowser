@@ -15,6 +15,9 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     var onSendAttachments: (String, [ChatAttachmentDraft]) -> Void = { _, _ in }
     /// The + menu picked where to add from.
     var onAttach: (ComposerAttachSource) -> Void = { _ in }
+    /// Photos or videos were pasted into the field ("paste") or dropped on the composer ("drop"):
+    /// they join the tray as picked ones do. Nil where the composer takes words only.
+    var onMedia: (([NSItemProvider], String) -> Void)?
     /// An item left the tray (its ×): its copy can go.
     var onRemoveAttachment: (ChatAttachmentDraft) -> Void = { _ in }
     /// The text changed by hand (for the draft).
@@ -87,6 +90,9 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         textView.isScrollEnabled = false
         textView.delegate = self
         textView.onHardwareReturn = { [weak self] in self?.send() }
+        textView.takesMedia = { [weak self] in self?.takesMedia ?? false }
+        textView.onMedia = { [weak self] providers in self?.onMedia?(providers, "paste") }
+        addInteraction(UIDropInteraction(delegate: self))
         textView.accessibilityIdentifier = "chat.composer.field"
         textView.accessibilityLabel = MessagesWording.messagePlaceholder
         placeholder.text = MessagesWording.messagePlaceholder
@@ -389,8 +395,15 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         onSend(trimmed, card)
     }
 
+    /// Counts the messages written here: it moves when the composer is emptied (a send, a
+    /// read-only chat) and when an edit begins. What is pasted is for the message being written
+    /// then, and photos that are ready after it moved are dropped.
+    private(set) var messageCount = 0
+
     /// After a send: an empty field, nothing above it.
     func reset() {
+        messageCount += 1
+        textView.dropPendingWords()
         sendWait?.cancel()
         sendWait = nil
         cardBuilding = false
@@ -420,6 +433,10 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         for action in actions { action.accessibilityIdentifier = "chat.attach.\(action.title.lowercased())" }
         return UIMenu(children: actions)
     }
+
+    /// Whether a paste or a drop may add photos and videos: where + shows (the composer can send
+    /// and no edit is under way).
+    var takesMedia: Bool { onMedia != nil && !isReadOnly && !isEditingMessage }
 
     /// Photos and videos still free in the next message (10 at most, protocol §9).
     var mediaSlotsLeft: Int { max(0, FixedChoices.messagesMaxMediaItems - attachments.filter { $0.kind != .file }.count) }
@@ -471,6 +488,8 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         isEditingMessage = true
         contextRow.show(symbol: "pencil", title: MessagesWording.editing, detail: original)
         sendButton.configuration?.image = UIImage(systemName: "checkmark")
+        messageCount += 1
+        textView.dropPendingWords()
         // An edit changes words only: nothing to add.
         attachSlot.isHidden = true
         tray.isHidden = true
@@ -606,6 +625,23 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     }
 }
 
+// A photo or a video dragged from another app (iPad) lands in the tray, as a pasted one does.
+// Words dragged onto the field stay the text view's own.
+extension ChatComposerView: UIDropInteractionDelegate {
+    func dropInteraction(_ interaction: UIDropInteraction, canHandle session: any UIDropSession) -> Bool {
+        takesMedia && session.items.contains { ChatAttachmentPicking.isMedia($0.itemProvider) }
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: any UIDropSession) -> UIDropProposal {
+        UIDropProposal(operation: takesMedia ? .copy : .cancel)
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
+        guard takesMedia else { return }
+        onMedia?(session.items.map(\.itemProvider).filter(ChatAttachmentPicking.isMedia), "drop")
+    }
+}
+
 /// Opens once: the first of the card and the wait's end lets Send go.
 @MainActor
 private final class SendGate {
@@ -732,9 +768,14 @@ private final class ComposerTrayItem: UIView {
             let image = UIImageView()
             image.contentMode = .scaleAspectFill
             image.clipsToBounds = true
-            image.frame = CGRect(x: 0, y: 0, width: side, height: side)
-            image.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            // Pinned to the square: a frame with flexible sides grew to twice the square once the
+            // item got its size (it starts at zero), and showed only the picture's top leading quarter.
+            image.translatesAutoresizingMaskIntoConstraints = false
             addSubview(image)
+            NSLayoutConstraint.activate([
+                image.topAnchor.constraint(equalTo: topAnchor), image.bottomAnchor.constraint(equalTo: bottomAnchor),
+                image.leadingAnchor.constraint(equalTo: leadingAnchor), image.trailingAnchor.constraint(equalTo: trailingAnchor),
+            ])
             if let data = draft.thumb {
                 Task { [weak image] in
                     let decoded = await Task.detached { ChatPictures.decodeSmall(data, maxPixels: Int(side * 3)) }.value
@@ -790,8 +831,21 @@ private final class ComposerTrayItem: UIView {
 /// rule), Shift-Return or Option-Return makes a new line, and the on-screen keyboard's Return makes
 /// a new line. Key commands, which only hardware keyboards send, ahead of the text system; text
 /// still being composed (marked text, as in Japanese input) keeps Return to confirm it.
+///
+/// Paste takes photos and videos too (the edit menu's Paste, Command-V): they go to `onMedia`,
+/// for the tray, and words pasted beside them go into the field. A plain text view offers no
+/// Paste at all while the pasteboard holds only a picture. The pasteboard's content is read on
+/// the person's Paste only; whether Paste shows is judged by its kinds (`holdsMedia`).
 final class ComposerTextView: UITextView {
     var onHardwareReturn: () -> Void = {}
+    /// Whether photos and videos may be pasted now (not in an edit, not where words only go).
+    var takesMedia: () -> Bool = { false }
+    /// The pasted photos' and videos' providers, in the pasteboard's order.
+    var onMedia: ([NSItemProvider]) -> Void = { _ in }
+    /// The pasteboard Paste reads (tests give their own).
+    var pasteboard: UIPasteboard = .pasted
+    /// Which message the pasted words are for (`dropPendingWords`).
+    private var pasteGeneration = 0
 
     override var keyCommands: [UIKeyCommand]? {
         let send = UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(returnSends))
@@ -806,7 +860,47 @@ final class ComposerTextView: UITextView {
             // Composing: the text system's own Return confirms the text.
             return markedTextRange == nil && isEditable
         }
+        if action == #selector(paste(_:)), isEditable, takesMedia(), pasteboard.holdsMedia { return true }
         return super.canPerformAction(action, withSender: sender)
+    }
+
+    override func paste(_ sender: Any?) {
+        guard isEditable, takesMedia(), pasteboard.holdsMedia else { return super.paste(sender) }
+        // The providers say what kinds they hold; their data is read off the main thread.
+        let providers = pasteboard.itemProviders
+        guard providers.contains(where: ChatAttachmentPicking.isMedia) else { return super.paste(sender) }
+        take(providers)
+    }
+
+    /// What was pasted, some of it photos or videos: those go to the tray, the words to the field.
+    func take(_ providers: [NSItemProvider]) {
+        let media = providers.filter(ChatAttachmentPicking.isMedia)
+        guard !media.isEmpty else { return }
+        onMedia(media)
+        // An item that is a picture goes as the picture alone (a copied web image also carries
+        // its address); items that are only words go into the field, where the caret is.
+        let words = ItemProviders(list: providers.filter { !ChatAttachmentPicking.isMedia($0) })
+        guard !words.list.isEmpty else { return }
+        // The words are for the text as it was at the paste, where the caret was: a message that
+        // went, an edit begun or the text changed meanwhile, and they are not added.
+        let before = text ?? ""
+        let range = selectedTextRange
+        let generation = pasteGeneration
+        Task { [weak self] in
+            // Read off the main thread, as the photos are.
+            let pasted = await Task.detached(priority: .userInitiated) { await ChatAttachmentPicking.words(from: words.list) }.value
+            guard let self, !pasted.isEmpty, generation == self.pasteGeneration, self.isEditable, self.takesMedia(),
+                  self.text == before, self.markedTextRange == nil
+            else { return }
+            if let range { self.selectedTextRange = range }
+            self.insertText(pasted)
+        }
+    }
+
+    /// The message the paste was for is gone (sent, or an edit began): the words of every paste
+    /// still being read are not added.
+    func dropPendingWords() {
+        pasteGeneration += 1
     }
 
     @objc private func returnSends() { onHardwareReturn() }

@@ -2141,7 +2141,11 @@ public final class WebViewPool {
                 return
             }
             self.trustExceptions.allow(trust, forHost: hostName)
+            // The same navigation, tried again: a link from outside stays one (the flag is
+            // already off when the user navigated while the question was up).
+            let fromOutside = tab.arrivedFromOutside
             tab.load(url)
+            if fromOutside { tab.arrivedFromOutside = true }
         }
     }
 }

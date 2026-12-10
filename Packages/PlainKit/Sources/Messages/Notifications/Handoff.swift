@@ -559,7 +559,7 @@ public enum ShareTargets {
         }
         let unsaved = failed(.notSaved)
         if !unsaved.isEmpty {
-            lines.append("Couldn't send to \(names(unsaved)). Free up space on your iPhone, then try again.")
+            lines.append("Couldn't send to \(names(unsaved)). Free up space, then try again.")
         }
         if !result.sent.isEmpty, !result.failed.isEmpty { lines.append("Sent to \(names(result.sent)).") }
         return lines.joined(separator: "\n")

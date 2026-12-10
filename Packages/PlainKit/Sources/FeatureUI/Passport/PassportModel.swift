@@ -195,6 +195,8 @@ public protocol PassportService: AnyObject, Observable {
     var requests: [FriendRequest] { get }
     /// People with an accepted DM (not waiting for an accept either way).
     var friends: [Friend] { get }
+    /// Every account this one blocked, friends or not. Compare ids without case.
+    var blockedAccountIDs: Set<String> { get }
     /// `k` of this account's key (22 base64url characters); nil before the keys are published.
     var codeFingerprint: String? { get }
     var signInMethod: SignInMethod? { get }
@@ -253,7 +255,7 @@ public protocol PassportService: AnyObject, Observable {
     /// Setting up this device (review B3): where it stands, and the person's choice when the
     /// account key did not arrive.
     var setupStep: MessagesSetupStep { get }
-    /// Set Up on This iPhone: a new account key. Throws `.reauthRequired` like Delete Account.
+    /// Start Fresh: a new account key. Throws `.reauthRequired` like Delete Account.
     func replaceAccountKey() async throws
     /// Keep Waiting.
     func retrySetup()
@@ -281,8 +283,13 @@ public final class PassportFixtureService: PassportService {
         public var takenHandles: Set<String> = ["ana", "ben", "leo", "admin"]
         /// Thrown by the next call of any kind, once.
         public var nextFailure: MessagesError?
+        /// Thrown by the next call whose name starts with the key, once (`emailReauthStart`,
+        /// `emailReauthFinish`, `deleteAccount`...): a failure at one step of a flow.
+        public var failOn: [String: MessagesError] = [:]
         /// Every call waits this long first (a slow network, for the captures).
         public var delay: Duration = .zero
+        /// The calls whose name starts with the key wait this long first: one slow step.
+        public var delayOn: [String: Duration] = [:]
         /// The sign-in is an existing account's: it comes back with its handle.
         public var existingHandle: String?
         /// People a check finds, by handle.
@@ -300,7 +307,7 @@ public final class PassportFixtureService: PassportService {
         /// The profile an existing account's sign-in restores; `needsName` when it has none
         /// this device can read.
         public var restoredProfile = MessagesProfile()
-        /// Set Up on This iPhone asks for a fresh sign-in first.
+        /// Start Fresh asks for a fresh sign-in first.
         public var setUpNeedsReauth = false
         public init() {}
     }
@@ -349,6 +356,8 @@ public final class PassportFixtureService: PassportService {
     public private(set) var profile = MessagesProfile()
     public var requests: [FriendRequest] = []
     public var friends: [Friend] = []
+    /// The people this account blocked: the script's blocked people at first.
+    public var blockedAccountIDs: Set<String> = []
     public private(set) var codeFingerprint: String?
     public private(set) var signInMethod: SignInMethod?
     public var unsentCount = 0
@@ -380,6 +389,7 @@ public final class PassportFixtureService: PassportService {
         person(8, "newbie", nil, .notReady)
         person(9, "max", "Max", .blocked, blocked: true)
         script.people = people
+        blockedAccountIDs = Set(people.values.filter(\.friend.isBlocked).map(\.friend.id))
     }
 
     /// A signed-in fixture, as the captures show it.
@@ -401,7 +411,8 @@ public final class PassportFixtureService: PassportService {
         )
         leo.text = "Hey, it's Leo from the climbing gym. This is the trail."
         leo.card = MessageCard(
-            url: URL(string: "https://www.alltrails.com/trail/us/california/mist-trail")!, title: "Mist Trail to Vernal Fall",
+            // A made-up site: this scene is in the App Store screenshots, which show no real brand.
+            url: URL(string: "https://longwalk.example/trails/mist-ridge")!, title: "Mist Ridge Loop",
             imageAspect: 16.0 / 9.0, imageFile: fixtureCardPicture()
         )
         service.requests = [
@@ -434,8 +445,14 @@ public final class PassportFixtureService: PassportService {
     private func step(_ name: String) async throws {
         calls.append(name)
         if script.delay > .zero { try? await Task.sleep(for: script.delay) }
+        if let key = script.delayOn.keys.sorted().first(where: { name.hasPrefix($0) }), let delay = script.delayOn[key] {
+            try? await Task.sleep(for: delay)
+        }
         if let failure = script.nextFailure {
             script.nextFailure = nil
+            throw failure
+        }
+        if let key = script.failOn.keys.sorted().first(where: { name.hasPrefix($0) }), let failure = script.failOn.removeValue(forKey: key) {
             throw failure
         }
     }
@@ -634,6 +651,7 @@ public final class PassportFixtureService: PassportService {
 
     public func unblock(accountID: String) async throws {
         try await step("unblock")
+        blockedAccountIDs.remove(accountID)
         for (handle, var person) in script.people where person.friend.id == accountID {
             person.friend.isBlocked = false
             person.state = .contact

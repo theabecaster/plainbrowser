@@ -52,6 +52,8 @@ breaks. `plain-server check-config` runs that check alone (section 9).
 | `PLAIN_RESEND_API_KEY` | New Resend key (section 6) (required) |
 | `PLAIN_SUPPORT_EMAIL` | The published support address, as on dev (required) |
 | `PLAIN_DB_VOLUME_BYTES` | The Postgres volume size in bytes (required; the `disk` check) |
+| `PLAIN_BLOCKED_WORDS` | The Site Comments word list, private: base64 of the gzip of the list (required; section 10). `builtin` runs the public built-in list. Malformed or unset: the deploy stops before migrating |
+| `PLAIN_REPORT_ALERT_EMAIL` | Optional. The operator's address for report alerts and the daily digest (moderation §6.1a). Unset: no email, one start log line says so. It must receive mail; see `docs/moderation-cli.md`, "Receiving mail at plainbrowser.com" |
 | `GET_PLAIN_URL` | The public TestFlight link (later the App Store link). Unset: `/get` says Plain isn't available yet |
 | `RAILWAY_HEALTHCHECK_TIMEOUT_SEC` | Unset (300) |
 
@@ -63,7 +65,7 @@ Leave unset (the prod defaults are right): `PORT` (Railway sets it), `PLAIN_ADDR
 `PLAIN_MAIL_FROM` (`Plain <signin@plainbrowser.com>`), `PLAIN_MAIL_DAILY_BUDGET` (90),
 `PLAIN_STORAGE_BUDGET_BYTES` (50 GiB), `PLAIN_HISTORY_READ_ACCOUNT_BYTES` (256 MiB a day),
 `PLAIN_HISTORY_READ_TOTAL_BYTES` (4 GiB a day; review N17), `PLAIN_DB_MAX_CONNS`, `PLAIN_LOG_LEVEL`,
-`PLAIN_SHUTDOWN_GRACE_S`, `GET_PLAIN_AUTO`.
+`PLAIN_SHUTDOWN_GRACE_S`, `GET_PLAIN_AUTO`, `PLAIN_AUTO_HOLD_REPORTERS` (3; moderation §5.5).
 
 Set while the app is in App Review (and kept for later submissions): `PLAIN_REVIEW_EMAIL`,
 `PLAIN_REVIEW_CODE`, `PLAIN_REVIEW_TEAM_EMAIL`, `PLAIN_REVIEW_TEAM_CODE`, from
@@ -173,7 +175,7 @@ Then in a TestFlight build, on a phone:
    and a photo both ways.
 3. Lock one phone and send to it: the notification arrives.
 4. Open an invite link and a `plainbrowser.com/@username` link from Messages: each opens Plain.
-5. `railway ssh -- plain-server status`: every job `ok`; the next day `expire_history` too.
+5. `railway ssh -- ./plain-server status`: every job `ok`; the next day `expire_history` too.
 
 ## 9. Promoting the server (`server-prod`)
 
@@ -237,8 +239,9 @@ scripts/test.sh -race ./...
 #    still works; 0018 waits out a busy accounts table instead of failing.
 scripts/test.sh -v -run 'TestUpgradeFromProduction|TestProductionMigrationsUnchanged|TestMigrationWaitsOutAnAccountWrite' ./internal/db/
 # 5. Optional: production's variables parse (both keys, every required setting). Nothing is
-#    printed but "config ok" or the names of what is wrong; the database is not opened. A bad
-#    key fails the deploy before migrating anyway, so this only saves a failed deploy.
+#    printed but "config ok" and the word list's source, count and hash (section 10), or the
+#    names of what is wrong; the database is not opened. A bad key fails the deploy before
+#    migrating anyway, so this only saves a failed deploy. Required for section 10's step 2.
 railway run --environment production --service plain-server -- go run ./cmd/plain-server check-config
 cd ~/plainbrowser && wt remove promote-check; git branch -D promote-check 2>/dev/null   # nothing left behind
 ```
@@ -272,3 +275,137 @@ done
 
 Then section 8's checks, and on a TestFlight build: Read Receipts on one phone shows on the
 other; a second phone signed in to the account gets the history.
+
+## 10. The private word list (`PLAIN_BLOCKED_WORDS`)
+
+Production's Site Comments word list is private configuration, not code
+(`docs/research/private-tuning-design.md`; decisions 2026-12-09). The server reads
+`PLAIN_BLOCKED_WORDS` once, at start, in `config.Load`, before the database. So a change to the
+variable does nothing until a deploy or redeploy, and a malformed or missing value stops that
+deploy before it migrates while the old deployment keeps serving.
+
+Rules for every step:
+- **Never print, paste or commit the list or the value.** The only things to read and compare
+  are the entry count and the 12-digit hash. `server/scripts/blocked-words-encode.sh` writes the
+  value to a file with mode 600 and prints only those; the start log and `check-config` print
+  `word list: source=env entries=<n> sha256=<hash>`.
+- **Never pipe the encoder into Railway.** Encode to a file first; a failed encoder must never
+  set an empty value.
+- **The list's home is the private operator repository** (`tuning/blocked-words.txt`), never
+  this one. `tuning/DEPLOYED` records the commit and hash of the list production last
+  **started** with, written only after a proven start, so its newest entry is always the last
+  good list.
+- The value file is throwaway: make it in a fresh temp folder and delete it after the set.
+- Each refused test post counts toward the account's 10 `blocked_text` refusals a day; past
+  them every post of that account answers "You can post again in …" until midnight UTC.
+
+The steps: 0 and 1 change nothing that serves. 2 is the promotion that reads the variable. 3
+(shrinking the public list) waits for the lead's word. 4 is every later list change.
+
+### Step 0: the private list (no production change)
+
+```sh
+cd ~/plainbrowser && git fetch origin
+sha=<the commit to promote: holds the PLAIN_BLOCKED_WORDS change, not the shrink>
+# A checkout of $sha: the encoder and check-config below are its code.
+wt switch --create words-check --base $sha --no-cd
+w=~/plainbrowser/.claude/worktrees/words-check
+# The built-in list at $sha holds production's entries (249; the headers differ): prints
+# "same list". Nothing is printed from either file.
+entries() { git show "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | grep -v -e '^#' -e '^$'; }
+cmp -s <(entries origin/server-prod:server/internal/comments/blocked-words.txt) \
+  <(entries $sha:server/internal/wordlist/blocked-words.txt) && echo "same list"
+# The private list: production's 249 plus one canary, a made-up token no list holds, so a
+# refusal of it can only come from the variable.
+list=<private repo>/tuning/blocked-words.txt
+git show origin/server-prod:server/internal/comments/blocked-words.txt > "$list"
+printf 'plaincanary%s\n' "$(openssl rand -hex 4)" >> "$list"
+# Encode. Prints "words: entries=250 sha256=<hash>"; refuses a list that fails the loader, a
+# folded duplicate, an entry not refused in its three forms, or a refused innocent sentence.
+vdir=$(mktemp -d)
+$w/server/scripts/blocked-words-encode.sh "$list" "$vdir/value"
+# The independent check: the same hash from the file itself, so the value holds every entry.
+sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$list" | grep -v -e '^#' -e '^$' \
+  | perl -pe 'chomp if eof' | shasum -a 256 | cut -c1-12
+```
+
+Commit the list in the private repository. Keep `$vdir` and the worktree for step 1. Note the
+canary token privately; step 2 needs it.
+
+### Step 1: set the variable, without a deploy
+
+The running build ignores the variable. Run from a directory linked to `plainbrowser-prod`:
+
+```sh
+railway status        # must name the project plainbrowser-prod; stop if not
+railway variable set PLAIN_BLOCKED_WORDS --stdin --skip-deploys -s plain-server -e production < "$vdir/value"
+rm -rf "$vdir"
+# Production's variables, parsed by the new code, without a database:
+(cd $w/server && railway run -e production -s plain-server -- go run ./cmd/plain-server check-config)
+#   config ok
+#   word list: source=env entries=250 sha256=<the hash step 0 printed>
+cd ~/plainbrowser && wt remove words-check; git branch -D words-check 2>/dev/null
+```
+
+**Back out:** `railway variable delete PLAIN_BLOCKED_WORDS -s plain-server -e production`.
+`delete` has no `--skip-deploys`: it may redeploy the running build, which ignores the variable.
+Never delete it once step 2 is live: the next start would fail (then step 4's back-out).
+
+### Step 2: promote the build that reads it
+
+Section 9's checklist and promotion with this `$sha`; its step 5 (`check-config`) is required
+for this promotion and must print step 1's line. The build still embeds the full 249, so with
+the variable it runs the 249 plus the canary. Then:
+
+```sh
+railway logs -s plain-server -e production -n 2000 --filter '"word list"'
+#   source=env entries=250 sha256=<the same hash>
+curl -s https://api.plainbrowser.com/readyz; echo        # {"status":"ok"}
+```
+
+Live, in Plain on a phone signed in to a production account the lead owns, on
+plainbrowser.com's comments:
+1. Post the canary: "This comment can't be posted." Only the variable holds it, so this proves
+   the variable is enforced.
+2. Post one word of the built-in list: refused the same way.
+3. Post a clean comment: it appears. Delete it.
+
+Then record the list's commit and hash in `tuning/DEPLOYED` (private repo).
+
+**Back out:** a deploy that fails at config never migrated and the old deployment still
+serves: fix the variable (step 1) and redeploy the failed build (`railway redeploy -s plain-server -e production`, after `railway deployment list --limit 1` shows it is $sha). After a good deploy: fix
+forward (section 9). This change adds no migration.
+
+### Step 3: the small public list (only when the lead says)
+
+A later commit swaps the embedded file for a small generic default. Promote it as in step 2.
+Proof: the same `word list` line (the list comes from the variable, so the hash does not
+change); live, the canary and one word that is in the private list and **not** in the new
+built-in list are both refused. **Back out:** revert that commit and promote.
+
+### Step 4: change the private list
+
+Remove the canary, add entries (spam phrases and variants seen in reports). Then:
+
+```sh
+vdir=$(mktemp -d)
+server/scripts/blocked-words-encode.sh "$list" "$vdir/value"      # note the new hash
+railway status                                                     # plainbrowser-prod
+railway variable set PLAIN_BLOCKED_WORDS --stdin --skip-deploys -s plain-server -e production < "$vdir/value"
+rm -rf "$vdir"
+# railway redeploy restarts the LATEST deployment as it is, even a failed or newer one. So the
+# latest (first) row must be SUCCESS and its commit origin/server-prod's head; if not, stop.
+railway deployment list -s plain-server -e production --limit 1 --json
+git rev-parse origin/server-prod
+railway redeploy -s plain-server -e production
+railway deployment list -s plain-server -e production --limit 1    # the new one: SUCCESS
+railway logs -s plain-server -e production -n 2000 --filter '"word list"'   # the new hash
+```
+
+Live: one new entry is refused. Only then record the commit and hash in `tuning/DEPLOYED`.
+
+**Back out, and a container that cannot start because the variable is gone:** check out the
+list at `DEPLOYED`'s newest entry (the last good one), then the same encode, set and redeploy.
+
+A redeploy after a promotion that has migrated is still the same build, so it is safe; never
+redeploy an older build (section 9, "Fix forward").

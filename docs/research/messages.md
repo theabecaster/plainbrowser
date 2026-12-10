@@ -362,7 +362,7 @@ Plain keeps the card and drops the force.
    in Plain); the system camera opens the link in the default browser; elsewhere a small web page
    shows the handle with an "Open in Plain" button (`plainbrowser://add/<handle>`) and the App
    Store link. `webcredentials:` for passkeys is a separate service and is not affected.
-6. The Passport lives behind your avatar in Messages, never in Settings: the card, Scan a Code,
+6. The Passport lives behind your avatar in Messages and, since 2026-12-09 (owner), behind Settings' first row too (one Passport, two ways in; docs/decisions.md, "Settings, simplified"): the card, Scan a Code,
    Share My Link, read receipts, Blocked, Devices, Sign Out, Delete Account.
 7. Age: where state law requires it, the Declared Age Range API, never a birthday field
    ([Apple](https://developer.apple.com/news/?id=8jzbigf4)).

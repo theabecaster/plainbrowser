@@ -178,12 +178,17 @@ enum SiteCommentsWording {
     static let posting = String(localized: "Posting…")
     static let signIn = String(localized: "Sign In to Comment")
     static let paused = String(localized: "Commenting is paused right now.")
-    static let settingUp = String(localized: "Messages is still setting up on this iPhone. You can comment once it's ready.")
+    /// A phone signed in but not set up yet (docs/research/new-device-keys.md §3.2): the way to
+    /// finish, in the field's place, never a sentence with nothing to tap.
+    static let settingUp = String(localized: "Finish Setting Up to Comment")
     static let deleted = String(localized: "Deleted comment")
     static let gone = String(localized: "This comment is no longer here.")
     static let moreReplies = String(localized: "More Replies")
     static let hideReplies = String(localized: "Hide Replies")
     static let tryAgain = String(localized: "Try Again")
+    /// The username's VoiceOver label, and its hint where a tap opens the person.
+    static func commenter(_ handle: String) -> String { String(localized: "@\(handle), commenter") }
+    static let openHint = String(localized: "Double-tap to open.")
 
     static func replying(to handle: String) -> String { String(localized: "Replying to @\(handle)") }
     static func replies(_ count: Int) -> String {

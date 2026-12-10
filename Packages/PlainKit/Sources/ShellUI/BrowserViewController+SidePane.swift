@@ -58,6 +58,9 @@ final class SidePaneUIState {
     /// The page shows although the layout has the pane take over: a drag or a settle is giving
     /// the width back.
     var revealsPage = false
+    /// The status items sit over the open pane (its header shares their row or sits under them):
+    /// they take the pane's paper's style, not the dark private start screen's light one.
+    var holdsStatusItems = false
     /// The divider between the page and the pane: its handle, drag, settle and keys.
     var divider: SidePaneDividerController?
 }
@@ -213,6 +216,7 @@ extension BrowserViewController {
         // A divider drag or settle places the pane itself (`dragColumn`), as the edge swipe does.
         let column = sidePaneUI.dragColumn ?? (sidePaneUI.isRequested ? layout.sidePaneColumn : nil)
         guard let column else {
+            setSidePaneHoldsStatusItems(false)
             if !sidePaneUI.isAnimating { controller.view.isHidden = true }
             panes.slots[1].view.isHidden = false
             if panes.view.accessibilityElementsHidden { panes.view.accessibilityElementsHidden = false }
@@ -242,7 +246,9 @@ extension BrowserViewController {
             setConstant(sidePaneUI.leading, column.minX - acrossFold)
             setConstant(sidePaneUI.width, column.width + acrossFold)
             controller.setLeadingInset(acrossFold)
-            controller.setHeaderTop(sidePaneHeaderTop(column: column, layout: layout))
+            let placement = sidePaneHeaderPlacement(column: column, layout: layout, pane: controller)
+            controller.setHeaderPlacement(placement)
+            setSidePaneHoldsStatusItems(sidePaneUI.isRequested && sidePaneCoversStatusItems(column))
         }
         // The hairline shows wherever the pane's paper meets the page.
         controller.setSeparatorHidden(false)
@@ -257,17 +263,38 @@ extension BrowserViewController {
         sidePaneUI.divider?.place(column: sidePaneUI.isRequested ? column : nil, layout: layout)
     }
 
-    /// Level with the top bar's row beside it; under the row where the bar is over the column (the
-    /// pane with the whole width, or dragged past the page's minimum); under the status items where
-    /// they sit over the column (the Duo's clock and battery in the top-trailing corner).
-    func sidePaneHeaderTop(column: CGRect, layout: DuoLayout) -> CGFloat {
-        let geometry = makeTopGeometry(stripHeight: 0)
+    /// Where the pane's header sits (`SidePaneHeaderPlacement`): on the top bar's row beside it;
+    /// under the row where the bar is over the column (the pane with the whole width, or dragged
+    /// past the page's minimum); where the status items sit over the column (the Duo's clock and
+    /// battery in the top-trailing corner), on their row too, ending before them, wherever the
+    /// room beside them holds the whole header, else under them. `moving`: the divider is moving,
+    /// and a header under the items stays there until the rest.
+    func sidePaneHeaderPlacement(
+        column: CGRect, layout: DuoLayout, pane: SidePaneController, moving: Bool = false
+    ) -> SidePaneHeaderPlacement {
         let laneEnd = duo.laneLeading.constant + duo.laneWidth.constant
-        if layout.chromeOnTop, laneEnd > column.minX + 1 { return geometry.rowBottom + TopChromeGeometry.gap }
-        if let corner = geometry.corner, case let shown = sidePaneScreenRect(column), corner.maxX > shown.minX, corner.minX < shown.maxX {
-            return max(geometry.rowBottom, corner.maxY) + TopChromeGeometry.gap
-        }
-        return geometry.rowTop
+        return SidePaneHeaderPlacement.make(
+            geometry: makeTopGeometry(stripHeight: 0), shown: sidePaneScreenRect(column),
+            barOverColumn: layout.chromeOnTop && laneEnd > column.minX + 1, rightToLeft: sidePaneDirection < 0,
+            headerWidth: pane.headerRoom, holdsBelow: moving && pane.headerArrangement == .underStatusItems
+        )
+    }
+
+    /// The status items' corner lies over `column` (on screen): the pane's opaque paper is under
+    /// them, whatever its header does (beside them, under them, or under the bar's row while the
+    /// pane has the whole width: the pane sits over the bar's band, under its controls).
+    func sidePaneCoversStatusItems(_ column: CGRect) -> Bool {
+        guard let corner = makeTopGeometry(stripHeight: 0).corner else { return false }
+        let shown = sidePaneScreenRect(column)
+        return corner.maxX > shown.minX && corner.minX < shown.maxX
+    }
+
+    /// The clock and battery over the pane's paper take the system's style (dark on Paper in light
+    /// mode), even over a private start screen's tab, whose light style would vanish on it.
+    func setSidePaneHoldsStatusItems(_ holds: Bool) {
+        guard sidePaneUI.holdsStatusItems != holds else { return }
+        sidePaneUI.holdsStatusItems = holds
+        setNeedsStatusBarAppearanceUpdate()
     }
 
     /// The width of an active fold that ends where `column` starts (book pose: the page on one

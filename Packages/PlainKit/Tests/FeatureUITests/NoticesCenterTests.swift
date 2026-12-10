@@ -114,8 +114,8 @@ import Testing
     }
 
     /// A read again while the person writes an appeal past the first page (a push while they
-    /// are far down the list): the list is the first page again, and the field stays open with
-    /// its draft for when its page loads again. An entry that moved on there loses its field.
+    /// are far down the list): that entry stays on screen with its field and draft, and the
+    /// server is asked about it alone; one that went (retracted) goes with its field.
     @Test func aReadAgainKeepsAnOpenFieldPastTheFirstPage() async {
         let (server, center) = Self.make()
         for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
@@ -126,14 +126,32 @@ import Testing
         center.startAppeal(far)
         center.startAppeal(gone)
         center.drafts[far] = "It was my own shop, not spam."
+        await server.retract(gone)
         await center.refresh(force: true)
-        #expect(center.notices.count == 50 && center.notice(far) == nil)
+        #expect(center.notices.count == 51 && center.notice(far) != nil && center.notice(gone) == nil)
         #expect(center.appeals[far] == .editing && center.drafts[far] == "It was my own shop, not spam.")
-        #expect(!center.canSend(far), "nothing is sent for an entry not on screen")
-        await server.operatorChanges(gone, toast: false) { $0.state = .reversed; $0.restored = true }
+        #expect(center.canSend(far))
+        #expect(center.appeals[gone] == nil)
+        #expect(await server.calls.filter { $0 == "one" }.count == 2)
+        // Its page later: no second copy.
         await center.loadMore()
-        #expect(center.appeals[far] == .editing && center.canSend(far))
-        #expect(center.appeals[gone] == nil, "the reversed entry's field closed")
+        #expect(center.notices.filter { $0.id == far }.count == 1)
+    }
+
+    /// An acknowledgment that failed left placeholders on screen with Try Again; a read again
+    /// (a push) asks for them again instead of clearing the line over rows that never draw.
+    @Test func aReadAgainAsksAgainForPlaceholdersLeftOnScreen() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed())
+        await center.becameActive()
+        await server.fail("seen", with: .server)
+        let entry = try #require(center.notice("r1"))
+        center.entryAppeared(entry)
+        await center.settled()
+        #expect(center.line == .couldNotLoad && !center.isDrawable(entry))
+        await center.refresh(force: true)
+        await center.settled()
+        #expect(center.line == nil && center.isDrawable(try #require(center.notice("r1"))))
     }
 
     /// A page asked while a read runs waits for the read and for the once-more a forced caller
@@ -163,6 +181,17 @@ import Testing
         for waiter in box.waiters { await waiter.value }
         #expect(box.log == ["first", "first", "more"], "the page waited for the read and its once-more")
         #expect(center.notices.count == 60 && Set(center.notices.map(\.id)).count == 60)
+    }
+
+    /// The rules this build names are the ones it has titles for; a newer rule shows as any
+    /// newer value does (only the date and the support line).
+    @Test func aRuleThisBuildDoesNotKnowIsANewerValue() {
+        for number in ModerationNotice.knownRules { #expect(MessagesRule.title(number) != nil) }
+        #expect(MessagesRule.title(ModerationNotice.knownRules.upperBound + 1) == nil)
+        var notice = Self.removed()
+        #expect(notice.isUnderstood)
+        notice.rule = 12
+        #expect(!notice.isUnderstood && NoticeRules.standing(notice) == .support)
     }
 
     // MARK: The toast

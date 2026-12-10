@@ -477,6 +477,22 @@ struct NoticeAppealField: View {
                     .focused(focused)
                     .disabled(sending)
                     .onChange(of: center.drafts[notice.id]) { center.edited(notice.id) }
+                    // As the composers (docs/ui-reference.md, "Composers"): Return on the
+                    // on-screen keyboard makes a new line; on a hardware keyboard Return sends and
+                    // Shift-Return makes the new line. Composed text keeps its Return.
+                    .onKeyPress(.return, phases: .down) { press in
+                        // Command and Control belong to the system and the app's shortcuts.
+                        guard !KeyboardComposition.isComposing, press.modifiers.isDisjoint(with: [.command, .control]) else { return .ignored }
+                        if !press.modifiers.isDisjoint(with: [.shift, .option]) {
+                            KeyboardComposition.insertNewLine()
+                            return .handled
+                        }
+                        if center.canSend(notice.id) {
+                            focused.wrappedValue = false
+                            Task { await center.sendAppeal(notice.id) }
+                        }
+                        return .handled
+                    }
                     .padding(.horizontal, Spacing.m)
                     .padding(.vertical, Spacing.s)
                     .frame(minHeight: Self.height)

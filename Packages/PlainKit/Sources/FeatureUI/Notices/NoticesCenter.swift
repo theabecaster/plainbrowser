@@ -252,21 +252,50 @@ public final class NoticesCenter {
         let started = nextTick()
         listEpoch += 1
         let epoch = listEpoch
+        var open: [String] = []
         do {
             let page = try await client.list()
             guard generation == self.generation, epoch == listEpoch else { return }
             lastRead = now()
             listFresh = true
             availability = .available
-            notices = page.notices.compactMap { merged($0, at: started) }
+            let fresh = page.notices.compactMap { merged($0, at: started) }
+            let freshIDs = Set(fresh.map(\.id))
+            // An entry past the first page with its appeal field open stays on screen under it:
+            // the person writes there, and a push while they do never takes the field away. The
+            // server is asked about that entry alone, below.
+            open = notices.filter { !freshIDs.contains($0.id) && appeals[$0.id] != nil }.map(\.id)
+            notices = fresh + notices.filter { open.contains($0.id) }
             next = page.next
             unseenTotal = page.unseen
-            line = nil
+            // Placeholders on screen that a failed acknowledgment left: asked again, and the
+            // line (with Try Again) stays until they are.
+            let stuck = line == nil ? [] : unacknowledged.filter { onScreen.contains($0.id) }
+            if stuck.isEmpty {
+                line = nil
+            } else {
+                asked.formUnion(stuck.map(\.id))
+                askSoon()
+            }
             pruneAppeals()
         } catch {
             guard generation == self.generation, !Task.isCancelled else { return }
             listFresh = false
             handle(error, line: true)
+        }
+        // Each open field's entry as the server has it now: one that moved on closes its field,
+        // one that went (retracted) goes with it. No answer keeps it as it is.
+        for id in open {
+            let asked = nextTick()
+            do {
+                let entry = try await client.one(id)
+                guard generation == self.generation else { return }
+                put(entry, at: asked)
+            } catch {
+                guard generation == self.generation else { return }
+                if error == .notFound { remove(id, at: asked) }
+            }
+            pruneAppeals()
         }
     }
 

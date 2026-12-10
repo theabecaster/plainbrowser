@@ -110,8 +110,13 @@ public struct ModerationNotice: Identifiable, Hashable, Sendable {
         if case .unknown? = appeal?.state { return false }
         if case .unknown? = appeal?.answer { return false }
         if kind == .report, outcome == nil { return false }
+        if let rule, !Self.knownRules.contains(rule) { return false }
         return true
     }
+
+    /// The rules this build can name: Messages' nine and Site Comments' two (FeatureUI's
+    /// `MessagesRule`; a test keeps the two in step). A newer rule shows as a newer value does.
+    public static let knownRules = 1...11
 
     /// What the appeal route names as this decision's phase: the comment's phase, or "ban".
     public var appealPhase: String? {

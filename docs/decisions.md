@@ -15038,6 +15038,18 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
     stayed unreachable.
   - An appeal's 404 keeps the field sending while the server is asked what happened. Before, it
     showed a failure for a moment and allowed a second send.
+- **Review rounds 11 to 16 (Codex), a toast owed across a quit.** Each round found another way to
+  lose or repeat the kept toast, so it was redesigned rather than patched: one kept toast (a toast
+  held for later, or a claim under way at the revision it sends) ends only on positive evidence.
+  That is the toast shown, its entry's row drawn (at each revision), or the server's word that the
+  entry moved on, was never counted seen, or is gone. An entry past the pages read is read on to,
+  page by page, before anything else decides; a 404 while doing so means Notices are off, and the
+  toast stays. The toast belongs to the account's session, not to the request counter a 404
+  bumps. Accepted limit: past `noticesToastPages` (3) pages, a one-entry 404 decides "gone". The
+  server answers 404 `not_found` both for a gone entry and for Notices turned off (messages-api
+  §12b), so only an operator switching Notices off in the instant of that one read, on an account
+  with over 150 entries, could drop a toast. Telling the two apart needs a distinct server error
+  (the server lane's spec).
 - **The banned Passport's buttons move with the ban's entry.** The strip showed Sign Out and
   Delete Account jump 41 pt in one frame while the notice above eased in. The animation now sits
   on the stack that holds both.

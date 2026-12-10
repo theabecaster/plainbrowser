@@ -539,13 +539,22 @@ public final class NoticesCenter {
         (toldAt[id] ?? -1) > tick
     }
 
-    /// A held toast still tells the decision as it stands: from the list, or, for an entry past
-    /// the pages read since (found on a later page, the list read again from its start), from
-    /// the server, so a decision that moved on meanwhile never toasts. Nil: the server couldn't
-    /// say, and the toast stays kept. False only on the server's word: the entry moved on, was
-    /// never counted seen, or is gone while Notices are on.
+    /// A held toast still tells the decision as it stands. The list is the evidence: an entry
+    /// past the pages read since is read on to, page by page, until it is found or the list ends
+    /// (gone). Past `noticesToastPages` pages, the entry's own answer decides. Nil: the server
+    /// couldn't say (offline, failing, or Notices turned off), and the toast stays kept. False
+    /// only on the server's word: the entry moved on, was never counted seen, or is gone.
     private func stillStands(_ held: Toast) async -> Bool? {
         guard held.session == session else { return false }
+        var pages = 0
+        while notice(held.id) == nil, removedAt[held.id] == nil, next != nil, pages < FixedChoices.noticesToastPages {
+            let before = notices.count
+            await loadMore()
+            guard held.session == session else { return false }
+            // Notices off (a 404 on the page), a page that failed, or a read already under way.
+            guard availability == .available, !pageFailed, notices.count > before || next == nil else { return nil }
+            pages += 1
+        }
         if notice(held.id) != nil || removedAt[held.id] != nil || next == nil { return stillCurrent(held) }
         let now: ModerationNotice
         do {
@@ -553,31 +562,7 @@ public final class NoticesCenter {
         } catch {
             guard held.session == session else { return false }
             switch error {
-            case .notFound:
-                // Gone, or Notices turned off (§12b: every route answers 404 then): the list says
-                // which, as for an appeal.
-                do {
-                    let page = try await client.list()
-                    guard held.session == session else { return false }
-                    if let listed = page.notices.first(where: { $0.id == held.id }) {
-                        now = listed
-                    } else if page.next == nil {
-                        // Every entry read, and not one of them: gone.
-                        return false
-                    } else {
-                        // Notices are on (they may have just come back): the entry's own answer
-                        // says now.
-                        do {
-                            now = try await client.one(held.id)
-                        } catch {
-                            guard held.session == session else { return false }
-                            return error == .notFound ? false : nil
-                        }
-                    }
-                } catch {
-                    if case .unavailable = error, held.session == session { handle(error, line: false) }
-                    return held.session == session ? nil : false
-                }
+            case .notFound: return false
             default:
                 // Offline, the server failing, or the session needing a sign-in again (a sign-out's
                 // reset ends the toast): kept.

@@ -802,8 +802,8 @@ import Testing
         }
         let box = CenterBox()
         let hooked = Hooked(server: server) { path in
-            // The one-entry read that checks the kept toast.
-            guard path.hasSuffix("/notices/r1"), let center = box.center else { return }
+            // The page read that checks the kept toast.
+            guard box.hooked, path.hasSuffix("/notices"), let center = box.center else { return }
             center.told(["r1"])
         }
         let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now }, defaults: defaults)
@@ -811,7 +811,8 @@ import Testing
         await center.becameActive()
         center.hold(try #require(await center.claimToast()))
         await center.becameActive()
-        #expect(center.notice("r1") == nil, "past the first page: checked with the server")
+        #expect(center.notice("r1") == nil, "past the first page: read on to")
+        box.hooked = true
         #expect(await center.claimToast() == nil)
         #expect(center.heldToast == nil && defaults.dictionary(forKey: NoticesCenter.pendingKey) == nil)
     }
@@ -920,9 +921,9 @@ import Testing
         #expect(await center.claimToast()?.id == "r1")
     }
 
-    /// The one-entry check meets Notices off, and they are back for the list: the entry, past the
-    /// first page, is asked for again, and its toast shows.
-    @Test func aNotFoundThatWasNoticesOffIsAskedAgainOnceTheyAreBack() async throws {
+    /// A kept toast past the first page is read on to (no one-entry check), and Notices going
+    /// off during that read keeps it (review round 16: a 404 alone can't tell off from gone).
+    @Test func aKeptToastPastTheFirstPageIsReadOnToAndSurvivesNoticesOff() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(ModerationNotice(id: "r1", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now.addingTimeInterval(-3600), host: "example.com", text: "x"), toast: true)
         for i in 0..<50 {
@@ -930,14 +931,10 @@ import Testing
         }
         let box = CenterBox()
         let hooked = Hooked(server: server) { path in
-            guard box.hooked else { return }
-            if path.hasSuffix("/notices/r1") {
-                box.ones += 1
-                // Off for the first check only.
-                await server.setRoutesOff(box.ones == 1)
-            } else if path.hasSuffix("/notices") {
-                await server.setRoutesOff(false)
-            }
+            guard box.hooked, path.hasSuffix("/notices") else { return }
+            box.ones += 1
+            // Off for the first page read of the check only.
+            await server.setRoutesOff(box.ones == 1)
         }
         let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now })
         await center.becameActive()
@@ -945,8 +942,11 @@ import Testing
         await center.becameActive()
         #expect(center.notice("r1") == nil)
         box.hooked = true
+        #expect(await center.claimToast() == nil)
+        #expect(center.heldToast?.id == "r1" && center.availability == .unavailable)
+        await center.becameActive()
         #expect(await center.claimToast()?.id == "r1")
-        #expect(box.ones == 2)
+        #expect(await !server.calls.contains("one"), "found by reading on")
     }
 
     // MARK: Wording

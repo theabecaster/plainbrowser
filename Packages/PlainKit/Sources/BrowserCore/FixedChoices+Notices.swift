@@ -27,7 +27,8 @@ extension FixedChoices {
     /// The open's toast looks this many pages deep for an unseen entry that deserves one: the
     /// server lists waiting appeals and every unseen entry first, 50 a page, so fifty quiet ones
     /// (holds, report outcomes) could push a removal to the second page and keep it from ever
-    /// being told. Three pages is a read or two more only for such an account.
+    /// being told. Three pages is a read or two more only for such an account. A toast kept for a
+    /// later open is looked for as deep before the entry's own answer decides.
     public static let noticesToastPages = 3
     /// The person's own comment shows this many lines on an entry; a tap shows it whole.
     public static let noticesTextLines = 6

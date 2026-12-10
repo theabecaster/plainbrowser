@@ -590,6 +590,31 @@ import Testing
         #expect(await server.acknowledged.map(\.rev) == [1, 2, 3])
     }
 
+    /// The toast's claim moves on to a newer revision while a sheet came up: the newer revision
+    /// is not acknowledged (nobody would see it, and its window would start unseen).
+    @Test func aToastClaimStopsWhenItCanNoLongerShow() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(id: "a"), toast: true)
+        await center.becameActive()
+        await server.holdSeen(true)
+        let free = Flag(true)
+        let claim = Task { await center.claimToast(eligible: { free.value }) }
+        do {
+            #expect(try await Self.held(server, 1), "the claim's first round went")
+            await server.operatorChanges("a") { $0.rule = 6 }
+            free.value = false
+        } catch {
+            await server.holdSeen(false)
+            await server.releaseSeen()
+            throw error
+        }
+        await server.holdSeen(false)
+        await server.releaseSeen()
+        #expect(await claim.value == nil, "no toast while something is over the page")
+        #expect(await server.acknowledged.map(\.rev) == [1], "the newer revision is not acknowledged")
+        #expect(center.line == nil)
+    }
+
     /// An appeal answered "at the next open": reads while Notices is still in front do not
     /// bring it; the first read after Plain left the front does.
     @Test func anAnswerAfterLeavingWaitsForTheNextOpen() async throws {
@@ -2061,4 +2086,10 @@ private actor ListWatch: NoticesTransport {
         if request.url?.path.hasSuffix("/notices") == true, let state = await read() { states.append(state) }
         return try await server.accountData(for: request)
     }
+}
+
+/// A switch a test flips on the main actor.
+@MainActor private final class Flag {
+    var value: Bool
+    init(_ value: Bool) { self.value = value }
 }

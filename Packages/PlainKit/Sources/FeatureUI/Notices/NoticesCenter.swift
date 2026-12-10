@@ -554,7 +554,7 @@ public final class NoticesCenter {
             // was never read. By entry, at the revision held now: a read that moved one on
             // meanwhile keeps its placeholder up, and the newer revision is what will be drawn.
             let entries = self.notices.filter { ids.contains($0.id) && self.onScreen.contains($0.id) && !self.isDrawable($0) }
-            if !entries.isEmpty { await self.acknowledge(entries, onScreen: true) }
+            if !entries.isEmpty { await self.acknowledge(entries, stillShown: { [weak self] in self?.onScreen.contains($0) ?? false }) }
             // Only this call's own end: a screen closed and opened again meanwhile has its own.
             guard self.askingID == mine else { return }
             self.asking = nil
@@ -589,7 +589,7 @@ public final class NoticesCenter {
     /// Try Again: the placeholders on screen are asked for again.
     public func retryOnScreen() async {
         let entries = unacknowledged.filter { onScreen.contains($0.id) }
-        if !entries.isEmpty { await acknowledge(entries, onScreen: true) }
+        if !entries.isEmpty { await acknowledge(entries, stillShown: { [weak self] in self?.onScreen.contains($0) ?? false }) }
     }
 
     /// Waits for the acknowledgment under way, if any (the open's signpost ends with it).
@@ -607,18 +607,19 @@ public final class NoticesCenter {
     /// answer lost to a closed screen or a quit may still have counted it seen, and a later open
     /// then owes its toast.
     ///
-    /// `onScreen`: the rows asked for are the list's placeholders, so each batch and each round
-    /// sends only those still on screen (`entryDisappeared`): a row scrolled away before its newer
-    /// revision is asked never has that revision counted seen, nor its appeal window started.
+    /// `stillShown`: whether an entry asked for can still be seen (a list row still on screen,
+    /// `entryDisappeared`; the toast still free to show). Each batch and each round sends only
+    /// those: an entry nobody can see by then never has its newer revision counted seen, nor its
+    /// appeal window started.
     @discardableResult
     public func acknowledge(
-        _ entries: [ModerationNotice], onScreen: Bool = false, asking: (([ModerationNotice.Key]) -> Void)? = nil
+        _ entries: [ModerationNotice], stillShown: (@MainActor (String) -> Bool)? = nil, asking: (([ModerationNotice.Key]) -> Void)? = nil
     ) async -> Bool {
         let generation = self.generation
         var pending = entries.map(\.key)
         var owed: [Toast] = []
         for _ in 0..<FixedChoices.noticesSeenRounds {
-            if onScreen { pending.removeAll { !self.onScreen.contains($0.id) } }
+            if let stillShown { pending.removeAll { !stillShown($0.id) } }
             if pending.isEmpty { break }
             var newer: [ModerationNotice.Key] = []
             for start in stride(from: 0, to: pending.count, by: FixedChoices.noticesSeenBatch) {
@@ -626,7 +627,7 @@ public final class NoticesCenter {
                 // nobody can read is never counted seen, nor its appeal window started.
                 guard !Task.isCancelled else { return false }
                 var batch = Array(pending[start..<min(start + FixedChoices.noticesSeenBatch, pending.count)])
-                if onScreen { batch.removeAll { !self.onScreen.contains($0.id) } }
+                if let stillShown { batch.removeAll { !stillShown($0.id) } }
                 if batch.isEmpty { continue }
                 if let asking { asking(batch) } else { owed = owe(batch, replacing: owed) }
                 let answer: [ModerationNotice]
@@ -662,8 +663,8 @@ public final class NoticesCenter {
             }
             pending = newer
         }
-        // A row that left the screen in the last round is not owed.
-        if onScreen { pending.removeAll { !self.onScreen.contains($0.id) } }
+        // An entry nobody can see any more after the last round is not owed.
+        if let stillShown { pending.removeAll { !stillShown($0.id) } }
         // A server that kept moving past the last round: Try Again asks once more.
         line = pending.isEmpty ? nil : .couldNotLoad
         // Acknowledged entries whose window did not open after all lose their field.
@@ -707,7 +708,7 @@ public final class NoticesCenter {
     /// The one toast of this open, if an entry deserves one (the gravest: a closed account, a
     /// removal, then answers): acknowledged first, so it is never shown for an entry the server
     /// retracted, and never again once seen. Nil when there is none or the server did not agree.
-    public func claimToast(eligible: @MainActor () -> Bool = { true }) async -> Toast? {
+    public func claimToast(eligible: @escaping @MainActor () -> Bool = { true }) async -> Toast? {
         guard availability == .available, !toldThisOpen, !claiming else { return nil }
         // Bound to this session and this claim: a claim that outlives a sign-out never joins the
         // next account's, nor ends its lock.
@@ -758,7 +759,9 @@ public final class NoticesCenter {
         // the entry waits for the next free moment.
         guard eligible() else { return nil }
         var spending: Toast?
-        let agreed = await acknowledge([candidate]) { [self] keys in
+        // Each later round too: a sheet or Plain leaving the front while a round was on its way
+        // stops the newer revision's acknowledgment (its window would start unseen).
+        let agreed = await acknowledge([candidate], stillShown: { _ in eligible() }) { [self] keys in
             guard generation == self.generation else { return }
             if let spending { release(spending) }
             spending = nil

@@ -819,6 +819,16 @@ Where the build differs from the text above, and why:
   names, and a report id a reporter's entry, a hold or a keep names (`409 id_reused`, or
   `report_conflict` for a Messages report). `reports close` checks under the report's lock that
   the report it read (reporter, received time) is the one locked.
+- Review 14: report revisions come from one sequence (no two reports share one, so a stale
+  `--rev` never matches a report sent again under its id); a ban locks the report it rests on
+  inside its transaction and refuses one purged or sent again since the command read it, before
+  the deletion-list object is written; a new hold, removal or ban of a target that had a decision
+  needs its last revision (`target_rev`, `ban_rev`); the backfill ends a ban decision that is not
+  the account's ban now (a previous build's unban and ban during a deploy) as reversed and gives
+  the ban its own, and an answer or a send of such a decision is refused or cancelled until then;
+  a repeated `reports close`, and the backfill, give reporters the entries of reports a previous
+  build closed during the deploy; a push retry goes only to the devices that missed it
+  (`mod_outbox.pushed_to`).
 - `--mistake` retracts only while no app ever acknowledged any revision of the decision
   (`seen_rev = 0`), not only the current one: a person who saw "Comment Hidden" is told of the
   reversal.

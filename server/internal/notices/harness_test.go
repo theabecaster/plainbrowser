@@ -395,3 +395,25 @@ func (e *env) runJob(name string) {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+// crev and mrev are a comment report's and a Messages report's revision
+// now, as reports show says it (one sequence for every report).
+func (e *env) crev(id ids.ID) int {
+	return e.count(`SELECT rev FROM comment_reports WHERE id = $1`, id)
+}
+
+// targetRev is comments show's target_rev and account history's ban_rev:
+// what a new decision on a target that had one passes as --rev.
+func (e *env) commentRev(c ids.ID) string {
+	return itoa(e.count(`SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE comment_id = $1 AND kind = 'comment'), 0),
+		coalesce((SELECT rev FROM mod_targets WHERE target = 'c:' || $1::text), 0))`, c))
+}
+
+func (e *env) banRev(u *user) string {
+	return itoa(e.count(`SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE account_id = $1 AND kind = 'ban'), 0),
+		coalesce((SELECT rev FROM mod_targets WHERE target = 'b:' || $1::text), 0))`, u.id))
+}
+
+func (e *env) mrev(id ids.ID) int {
+	return e.count(`SELECT rev FROM reports WHERE report_id = $1`, id)
+}

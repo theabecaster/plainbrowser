@@ -11,6 +11,13 @@ Changes for a client after the third code review (2026-12-09): every `Report` ha
 `reports close` needs `--rev` (capability `report_rev`); `appeals reverse` of a comment's
 decision no longer needs the bucket; `notices backfill` is safe at any time and also runs daily.
 
+Changes for a client after the fourteenth code review (2026-12-10): a `Report`'s `rev` comes
+from one sequence for every report (still rising, no longer starting at 1); a hold or removal of
+a comment with no active decision, and a ban of an account not banned now, need `--rev` when the
+target had a decision before: `comments show --json`'s `target_rev`, `account history --json`'s
+`ban_rev` (capability `target_rev`); `notices backfill` also gives reporters the entries of
+reports a previous build closed during a deploy.
+
 ## Rules
 
 - `--json` is a flag without a value, anywhere on the command line. With it the command prints
@@ -57,7 +64,7 @@ never removed within `v` 1.
 
 ```json
 {"v": 1, "version": "<commit or dev>", "env": "prod" | "dev",
- "capabilities": ["b64", "sites", "guards", "targets", "appeals", "silent", "mistake", "history", "report_rev", "report_kind", "notices"],
+ "capabilities": ["b64", "sites", "guards", "targets", "appeals", "silent", "mistake", "history", "report_rev", "report_kind", "target_rev", "notices"],
  "tells": ["app", "push", "email"]}
 ```
 
@@ -73,6 +80,7 @@ never removed within `v` 1.
 | `history` | `account history`, `Repeat` on `reports show`, `comments show`, `appeals show` |
 | `report_rev` | every `Report` has `rev`, and `reports close` needs `--rev <rev>` (below). Without it (an older server) send no `--rev` |
 | `report_kind` | `reports show`, `close` and `hold` take `--kind message\|comment\|ai` (the `Report`'s `kind`), and refuse an id that names reports of two kinds without it. Send it always; without the capability (an older server) send none |
+| `target_rev` | `comments show --json` has `target_rev`, `account history --json` has `ban_rev`: a target's last decision's revision (0: never had one). A `comments hold` or `comments remove` with no active decision, and a `ban` of an account not banned now, pass it as `--rev` when it is above 0; without the capability (an older server) send none |
 | `notices` | listed only while the app's routes are on: a person is told in the app. `tells` names the channels: `[]` (off: nobody is told now; the decision waits for the routes), `["app"]`, or `["app", "push", "email"]` |
 
 Without `--json` it prints the names, one a line.
@@ -99,7 +107,9 @@ Report = {
   "outcome": null | "no_action" | "banned" | "removed",
   "rev": 1,                         // the report's revision: pass as reports close --rev. It rises
                                     // whenever its state or outcome changes (a close, or a comment
-                                    // move that closes it), by any build
+                                    // move that closes it), by any build. One sequence serves every
+                                    // report, so no two share one (a report purged and sent again
+                                    // under its id never takes the old one's)
   "received_at": "<time>",
   "age_s": 3600,
   "category": 1..5 | null,          // message and comment: 1 child safety, 2 threats or self-harm,
@@ -192,6 +202,8 @@ A quick look: counts by kind and state, and open reports by age. Human output is
   "comment": Comment,
   "parent": Comment | null,           // for a reply
   "reports": [CommentReport, …],      // every report of the comment, oldest first
+  "target_rev": 0,                    // the comment's last decision's revision, 0 if none: --rev
+                                      // for a hold or removal when no decision is active
   "event": null | {                   // the comment's active decision: pass its rev as --rev
     "id": "<uuid>", "rev": 2, "phase": "hidden" | "removed", "state": "active", "silent": false,
     "shown_at": "<time>" | null,      // when an app first showed the current decision
@@ -330,6 +342,7 @@ keeps getting these so I can ban them"). It informs; nothing acts on it.
 
 ```json
 {"v": 1, "now": "<time>", "account": Account, "deleted": false, "banned": true,
+ "ban_rev": 2,                        // the last ban decision's revision, 0 if none: --rev for a ban
  "counts": {"holds": 0, "removals": 3, "silent_removals": 0, "bans": 1, "unbans": 0,
             "appeals": {"waiting": 1, "upheld": 0, "reversed": 0, "withdrawn": 0}},
  "counts_12m": {"holds": 2, "removals": 3, "bans": 1, "unbans": 0},
@@ -352,8 +365,10 @@ Nothing changed` on stderr with exit 1. Every change below:
 - **names its target** (design §5): `--account <a>` is the comment's author or the decision's
   account as the operator read it (`@handle`, account id, or `none` for a comment whose author's
   account is gone); `--rev <n>` is the revision of the active decision as read (`comments show
-  --json`'s `event.rev`, `Appeal.rev`). A wrong account, a missing `--rev` where a decision
-  exists, a `--rev` where none exists, or a stale one changes nothing;
+  --json`'s `event.rev`, `Appeal.rev`), or for a hold, removal or ban with no active decision, the
+  target's last decision's revision (`target_rev`, `ban_rev`) when it had one: a delayed command
+  never decides again after a reversal it did not see. A wrong account, a missing `--rev` where a
+  decision exists or existed, a `--rev` where none ever existed, or a stale one changes nothing;
 - runs in **one transaction** with its decision: no hold, removal, restore, ban or unban commits
   without its decision, and no decision without its action;
 - prints `<id>: <what>` first (the lines below), then the handle, site, time, the first 80
@@ -365,11 +380,11 @@ Nothing changed` on stderr with exit 1. Every change below:
 |---|---|---|
 | `reports close <id> --outcome no_action\|banned --rev <n> [--note <text>]` | `closed: <outcome>  rev <n>` | `closed: <outcome>  rev <n> (already; nothing changed)` (exit 0, whatever `--rev`); another outcome with a stale `--rev` is refused: `the report is at revision n, not m` |
 | `reports hold <id> on\|off --reason <text>` | `hold on\|off` | sets the same. `off` on a report a decision still rests on keeps it until that decision's hold ends |
-| `comments hold <id> --account <a>` | `<id>: held …` | `<id>: already held; nothing changed` (exit 0) |
+| `comments hold <id> --account <a> [--rev <n>]` | `<id>: held …` | `<id>: already held; nothing changed` (exit 0) |
 | `comments remove <id> --account <a> --rule <1-11> [--rev <n>] [--silent --reason <text>]` | `<id>: removed (rule n) …` | refused: `the comment is already removed` (or `deleted`) |
 | `comments restore <id> --account <a> [--rev <n>] [--mistake]` | `<id>: visible …` | refused: `it is visible` |
 | `comments unsilence <id> --account <a> --rev <n>` | `<id>: unsilenced …` | refused: `only an active silent removal` |
-| `ban <account_id\|@handle> --rule <1-11> (--report <id> \| --comment-report <id> \| --reason <text>)` | `<id>: banned (rule n)  @handle  decision <id> rev 1  at <time>` | `<id>: already banned (rule n)` (exit 0; only a missing `banned/` object is written again). Another rule: refused, unban first |
+| `ban <account_id\|@handle> --rule <1-11> (--report <id> \| --comment-report <id> \| --reason <text>) [--rev <n>]` | `<id>: banned (rule n)  @handle  decision <id> rev 1  at <time>` | `<id>: already banned (rule n)` (exit 0; only a missing `banned/` object is written again). Another rule: refused, unban first. A report purged or sent again since it was read: refused |
 | `unban <account_id\|@handle> [--rev <n>] [--mistake]` | `<id>: unbanned  @handle  decision <id> …` | `<id>: not banned` (exit 0; a leftover `banned/` object is removed and said) |
 | `appeals uphold <event_id> --account <a> --rev <n> [--answer kept\|rule\|context] [--note <text>] [--rule <1-11>]` | `<event_id>: upheld …` | refused: `no appeal of the current decision waits` |
 | `appeals reverse <event_id> --account <a> --rev <n> [--note <text>]` | `<event_id>: reversed …` | refused: `no appeal of the current decision waits` |

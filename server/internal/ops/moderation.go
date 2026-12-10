@@ -15,6 +15,7 @@ import (
 	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/modevents"
 )
 
 // The moderation terminal app's commands and the --json forms
@@ -470,7 +471,12 @@ func (e *Env) commentsShowJSON(ctx context.Context, s string) error {
 		}
 		rep = &r
 	}
-	return e.printJSON(map[string]any{"now": jt(now), "comment": c, "parent": parent, "reports": reports, "event": ev, "author_repeat": rep})
+	targetRev, err := modevents.CommentRev(ctx, e.Pool, id)
+	if err != nil {
+		return err
+	}
+	return e.printJSON(map[string]any{"now": jt(now), "comment": c, "parent": parent, "reports": reports, "event": ev, "target_rev": targetRev,
+		"author_repeat": rep})
 }
 
 // commentsHeld is `comments held [--json]`: every held comment, oldest

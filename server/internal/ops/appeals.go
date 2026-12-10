@@ -698,11 +698,15 @@ func (e *Env) accountHistory(ctx context.Context, who string) error {
 		return err
 	}
 	rep := repeatMark{Holds12m: c12.Holds, Removals12m: c12.Removals, Bans12m: c12.Bans}
+	banRev, err := modevents.BanRev(ctx, e.Pool, id)
+	if err != nil {
+		return err
+	}
 	if e.JSON {
 		return e.printJSON(map[string]any{"now": jt(now), "account": e.acct(ctx, id), "deleted": deleted, "banned": banned,
-			"counts": c, "counts_12m": c12, "repeat": rep, "events": hist, "sanctions": sanc})
+			"ban_rev": banRev, "counts": c, "counts_12m": c12, "repeat": rep, "events": hist, "sanctions": sanc})
 	}
-	e.printf("%s  %s  deleted: %v  banned: %v\n", e.handleOf(ctx, id), id, deleted, banned)
+	e.printf("%s  %s  deleted: %v  banned: %v  ban rev: %d\n", e.handleOf(ctx, id), id, deleted, banned, banRev)
 	if t := rep.text(); t != "" {
 		e.printf("%s\n", t)
 	}

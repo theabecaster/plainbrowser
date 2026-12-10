@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/ids"
@@ -441,7 +442,7 @@ func (e *Env) commentReportHold(ctx context.Context, r *commentReport, onOff, re
 
 // commentReportForBan checks `ban --comment-report`: the reported
 // comment's author must be the account.
-func (e *Env) commentReportForBan(ctx context.Context, id string, account ids.ID) (*ids.ID, error) {
+func (e *Env) commentReportForBan(ctx context.Context, id string, account ids.ID) (*auth.Evidence, error) {
 	r, err := e.commentReport(ctx, id)
 	if err != nil {
 		return nil, err
@@ -452,5 +453,5 @@ func (e *Env) commentReportForBan(ctx context.Context, id string, account ids.ID
 	if r.Author == nil || *r.Author != account {
 		return nil, fmt.Errorf("refused: the reported comment was not written by that account. Nothing changed")
 	}
-	return &r.ID, nil
+	return &auth.Evidence{ID: r.ID, Reporter: r.Reporter, Received: r.Created}, nil
 }

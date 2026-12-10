@@ -109,7 +109,8 @@ func (s *Service) sendOne(ctx context.Context, o outRow) error {
 			return err
 		}
 		var state string
-		if err := tx.QueryRow(ctx, `SELECT state FROM mod_outbox WHERE id = $1 FOR UPDATE`, o.id).Scan(&state); err != nil {
+		var pushedTo []ids.ID
+		if err := tx.QueryRow(ctx, `SELECT state, pushed_to FROM mod_outbox WHERE id = $1 FOR UPDATE`, o.id).Scan(&state, &pushedTo); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}
@@ -134,6 +135,15 @@ func (s *Service) sendOne(ctx context.Context, o outRow) error {
 				AND (at > $3 OR (at = $3 AND id > $2)))`, ev.Account, ev.ID, ev.At).Scan(&later); err != nil {
 				return err
 			}
+			if !later && ev.State == modevents.StateActive {
+				// An active ban that is not the account's ban now (a
+				// previous build's unban and ban): the backfill repairs it.
+				current, err := modevents.BanIsCurrent(ctx, tx, ev)
+				if err != nil {
+					return err
+				}
+				later = !current
+			}
 			if later {
 				return finish("cancelled", "moved_on")
 			}
@@ -146,6 +156,7 @@ func (s *Service) sendOne(ctx context.Context, o outRow) error {
 		}
 		var sendErr error
 		var outcome string
+		var took []ids.ID
 		switch o.channel {
 		case "push":
 			var sent int
@@ -156,7 +167,7 @@ func (s *Service) sendOne(ctx context.Context, o outRow) error {
 			if sent >= pushesPerDay {
 				return finish("cancelled", "day_limit")
 			}
-			outcome, tokensGone, sendErr = s.push(ctx, tx, o.account, now)
+			outcome, took, tokensGone, sendErr = s.push(ctx, tx, o.account, pushedTo, now)
 		case "email":
 			outcome, sendErr = s.email(ctx, tx, ev, now)
 		default:
@@ -167,17 +178,26 @@ func (s *Service) sendOne(ctx context.Context, o outRow) error {
 				return err
 			}
 		}
+		pushedTo = append(pushedTo, took...)
 		switch {
 		case sendErr == nil && outcome == "sent":
 			return finish("sent", "sent")
+		case sendErr == nil && len(pushedTo) > 0:
+			// The devices left are gone or refuse it: the ones that took it
+			// count.
+			return finish("sent", "sent")
 		case sendErr == nil:
 			return finish("cancelled", outcome)
+		case now.Sub(o.created) > retryFor && len(pushedTo) > 0:
+			return finish("sent", "partial")
 		case now.Sub(o.created) > retryFor:
 			return finish("failed", outcome)
 		}
-		// 1, 4, 16, 64 minutes, then every 4 hours, for a day.
+		// A device that could not take it is tried again, the ones that
+		// did are not: 1, 4, 16, 64 minutes, then every 4 hours, for a day.
 		wait := min(time.Minute<<(2*min(o.tries, 4)), 4*time.Hour)
-		_, err = tx.Exec(ctx, `UPDATE mod_outbox SET tries = tries + 1, not_before = $2, outcome = $3 WHERE id = $1`, o.id, now.Add(wait), "retry:"+outcome)
+		_, err = tx.Exec(ctx, `UPDATE mod_outbox SET tries = tries + 1, not_before = $2, outcome = $3, pushed_to = $4 WHERE id = $1`,
+			o.id, now.Add(wait), "retry:"+outcome, pushedTo)
 		return err
 	})
 	// A token APNs called gone is forgotten after the commit, only if it is
@@ -195,17 +215,21 @@ func (s *Service) sendOne(ctx context.Context, o outRow) error {
 }
 
 // push sends the plain alert to every signed-in device of the account
-// with a push token. "sent" when one device took it; "no_device" when
-// there is none; an error when every device failed and a retry may help.
-func (s *Service) push(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) (string, []gone, error) {
+// with a push token, except the ones in done (they took it on an earlier
+// try). It returns the devices that took it now. "sent" when every device
+// left took it, or was gone or refused it with at least one taking it;
+// "no_device" when there is none left; an error when a device failed and a
+// retry may help (the ones that took it are returned all the same).
+func (s *Service) push(ctx context.Context, tx pgx.Tx, account ids.ID, done []ids.ID, now time.Time) (string, []ids.ID, []gone, error) {
 	if s.Push == nil {
-		return "no_push", nil, nil
+		return "no_push", nil, nil, nil
 	}
 	rows, err := tx.Query(ctx, `SELECT device_id, push_token, push_environment FROM devices
 		WHERE account_id = $1 AND in_list AND signed_out_at IS NULL AND push_token IS NOT NULL AND push_environment IS NOT NULL
-		ORDER BY device_id`, account)
+			AND NOT (device_id = ANY($2))
+		ORDER BY device_id`, account, done)
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	type dev struct {
 		id         ids.ID
@@ -216,14 +240,15 @@ func (s *Service) push(ctx context.Context, tx pgx.Tx, account ids.ID, now time.
 		return d, r.Scan(&d.id, &d.token, &d.env)
 	})
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	if len(devs) == 0 {
-		return "no_device", nil, nil
+		return "no_device", nil, nil, nil
 	}
 	payload, _ := json.Marshal(map[string]any{"aps": map[string]any{"alert": map[string]any{"body": PushBody}}})
 	var tokensGone []gone
-	delivered, retry := false, false
+	var took []ids.ID
+	retry := false
 	// One 10-second limit for all the account's devices: the decision's
 	// lock is held while they go.
 	sctx, cancel := context.WithTimeout(ctx, sendTimeout)
@@ -235,7 +260,7 @@ func (s *Service) push(ctx context.Context, tx pgx.Tx, account ids.ID, now time.
 		case err != nil:
 			retry = true
 		case res.OK():
-			delivered = true
+			took = append(took, d.id)
 		case res.TokenGone():
 			tokensGone = append(tokensGone, gone{d.id, d.token})
 		case res.Retryable() || res.AuthFailed():
@@ -243,12 +268,12 @@ func (s *Service) push(ctx context.Context, tx pgx.Tx, account ids.ID, now time.
 		}
 	}
 	switch {
-	case delivered:
-		return "sent", tokensGone, nil
 	case retry:
-		return "apns", tokensGone, errors.New("push: no device took it")
+		return "apns", took, tokensGone, errors.New("push: a device could not take it")
+	case len(took) > 0:
+		return "sent", took, tokensGone, nil
 	}
-	return "rejected", tokensGone, nil
+	return "rejected", took, tokensGone, nil
 }
 
 // email sends the ban, unban or ban-answer email, text only, to the

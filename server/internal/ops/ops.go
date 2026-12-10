@@ -93,7 +93,7 @@ plain-server capabilities [--json]   (what this build offers to a client of the 
 plain-server reports list|show <id>|summary [--json] [--database <url>]   (Messages, comment and AI summary reports; show, close and hold take --kind message|comment|ai when an id names two kinds)
 plain-server reports close <id> --outcome no_action|banned --rev <n> [--note <text>]   (--rev: the report's revision as read; the same outcome again: no change)
 plain-server reports hold <id> on|off --reason <text>
-plain-server ban <account_id|@handle> --rule <1-11> (--report <id> | --comment-report <id> | --reason <text>)   (--report: rules 1-9; a banned account: no change)
+plain-server ban <account_id|@handle> --rule <1-11> (--report <id> | --comment-report <id> | --reason <text>) [--rev <n>]   (--report: rules 1-9; a banned account: no change; --rev: an account banned before, its ban_rev)
 plain-server unban <account_id|@handle> [--rev <n>] [--mistake]   (not banned: no change)
 plain-server invite mint [--count n] | invite hold <@handle> | invite release <@handle>
 plain-server away <RFC 3339 time>|off
@@ -102,9 +102,10 @@ plain-server accounts cap [<n>]   (no number: show max_accounts and the active a
 plain-server account history <account_id|@handle> [--json] [--database <url>]   (holds, removals, bans and appeals of one account)
 plain-server moderators add|remove <@handle>
 plain-server comments show <id> | comments held | comments sites [--json] [--database <url>]
-plain-server comments hold <id> --account <a> | comments remove <id> --account <a> --rule <1-11> [--rev <n>] [--silent --reason <text>]
+plain-server comments hold <id> --account <a> [--rev <n>] | comments remove <id> --account <a> --rule <1-11> [--rev <n>] [--silent --reason <text>]
 plain-server comments restore <id> --account <a> [--rev <n>] [--mistake] | comments unsilence <id> --account <a> --rev <n>
-    (<a>: the comment's author as read, @handle, account id or none; --rev: the decision's revision when it has one)
+    (<a>: the comment's author as read, @handle, account id or none; --rev: the decision's revision when it has one, or for a
+    hold or removal with none active, the comment's last decision's (comments show --json: target_rev) when it had one)
 plain-server comments host <host> open|slow|off [--reason <text>]
 plain-server comments optout <host> add|remove [--note <text>]
 plain-server comments mode on|read-only|off
@@ -693,6 +694,12 @@ func (e *Env) closeReport(ctx context.Context, c closing, outcome, note string, 
 			return errors.New("refused: the report changed since you read it (read it again). Nothing changed")
 		}
 		if same = state == "closed" && was != nil && *was == outcome; same {
+			// A repeat changes nothing, but gives the reporter the entry a
+			// previous build's close (during the deploy) never wrote: a
+			// no-op when it is there.
+			if c.reporter != nil {
+				return modevents.ReportOutcome(ctx, tx, c.kind(), *c.reporter, c.id, c.received, c.host, outcome == "banned", now)
+			}
 			return nil
 		}
 		if after != *rev {
@@ -816,7 +823,7 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 	if err != nil {
 		return err
 	}
-	var reportID *ids.ID
+	var reportID *auth.Evidence
 	if report != "" {
 		if rule > maxMessagesRule {
 			return errors.New("refused: rules 10 and 11 are Site Comments rules; a Messages report bans under rules 1 to 9. Nothing changed")
@@ -834,7 +841,7 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 		if !devices.SupportsBan(ctx, e.Pool, &req, r.Reporter, id) {
 			return errors.New("refused: the report holds no chosen item that verifies and was sent by that account. Nothing changed")
 		}
-		reportID = &r.ID
+		reportID = &auth.Evidence{ID: r.ID, Reporter: r.Reporter, Received: r.Received}
 	} else if commentReport != "" {
 		// The comment report is the evidence: the reported comment's author
 		// must be the account (site-comments §10).
@@ -857,7 +864,11 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 	case commentReport != "":
 		basis = "comments"
 	}
-	res, err := e.Auth.Ban(ctx, id, rule, reportID, basis, e.operator())
+	rev, err := optRev(flags)
+	if err != nil {
+		return err
+	}
+	res, err := e.Auth.Ban(ctx, id, rule, reportID, rev, basis, e.operator())
 	if err != nil {
 		return err
 	}
@@ -869,7 +880,11 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 	if res.Result != "banned" {
 		return nil // nothing changed: no second log row
 	}
-	return e.logRow(ctx, "ban", &id, reportID, &rule, reason)
+	var logged *ids.ID
+	if reportID != nil {
+		logged = &reportID.ID
+	}
+	return e.logRow(ctx, "ban", &id, logged, &rule, reason)
 }
 
 // unban is moderation 7.6, with the ban's decision (design §5): --rev

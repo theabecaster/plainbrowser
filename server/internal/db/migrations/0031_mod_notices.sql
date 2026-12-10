@@ -133,6 +133,8 @@ CREATE TABLE mod_outbox (
     state      text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'sent', 'failed', 'cancelled')),
     outcome    text,
     tries      integer NOT NULL DEFAULT 0,
+    -- The devices that took a push: a retry goes to the others only.
+    pushed_to  uuid[] NOT NULL DEFAULT '{}',
     created_at timestamptz NOT NULL,
     done_at    timestamptz,
     UNIQUE (event_id, rev, channel)

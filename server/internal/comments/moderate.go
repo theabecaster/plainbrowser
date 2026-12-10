@@ -25,7 +25,8 @@ type Target struct {
 	// Account is the comment's author; nil means "none" (the author's
 	// account is gone).
 	Account *ids.ID
-	// Rev is the revision of the comment's active decision; nil when the
+	// Rev is the revision of the comment's active decision, or with none
+	// active its last decision's (comments show's target_rev); nil when the
 	// operator saw none.
 	Rev *int
 	// By is who decides (PLAIN_OPERATOR), recorded on the event.
@@ -191,7 +192,7 @@ func Hold(ctx context.Context, pool db.Beginner, id ids.ID, t Target) (*Result, 
 		if c.State != "visible" {
 			return errors.New("refused: only a visible comment can be held; this one is " + c.State + ". Nothing changed")
 		}
-		if err := modevents.CheckRev(ev, t.Rev); err != nil {
+		if err := checkTarget(ctx, tx, c.ID, ev, t.Rev); err != nil {
 			return err
 		}
 		if err := setState(ctx, tx, c, root, "held"); err != nil {
@@ -268,6 +269,21 @@ func AutoHold(ctx context.Context, pool db.Beginner, id ids.ID, rule HoldRule, n
 	return held, err
 }
 
+// checkTarget checks the operator's --rev for a hold or a removal: the
+// active decision's revision, or with none active, the comment's last
+// decision's (none when it never had one): a delayed command never decides
+// again after a restore it did not see.
+func checkTarget(ctx context.Context, tx pgx.Tx, comment ids.ID, ev *modevents.Event, rev *int) error {
+	if ev != nil {
+		return modevents.CheckRev(ev, rev)
+	}
+	last, err := modevents.CommentRev(ctx, tx, comment)
+	if err != nil {
+		return err
+	}
+	return modevents.CheckNew(last, rev)
+}
+
 // Silent is a silent removal's two requirements (design §3): rule 6 and
 // the operator's written reason.
 type Silent struct {
@@ -295,7 +311,7 @@ func Remove(ctx context.Context, pool db.Beginner, id ids.ID, t Target, rule int
 		if c.State != "visible" && c.State != "held" {
 			return errors.New("refused: the comment is already " + c.State + ". Nothing changed")
 		}
-		if err := modevents.CheckRev(ev, t.Rev); err != nil {
+		if err := checkTarget(ctx, tx, c.ID, ev, t.Rev); err != nil {
 			return err
 		}
 		if silent != nil {

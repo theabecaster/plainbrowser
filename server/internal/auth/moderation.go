@@ -82,6 +82,12 @@ func lockForSanction(ctx context.Context, tx pgx.Tx, id ids.ID) (a *account, inv
 	return a, inviter, caseTags, caseHandle, caseHandleTag, hasCase, nil
 }
 
+// Evidence is the report a ban rests on, as the ban command read it.
+type Evidence struct {
+	ID, Reporter ids.ID
+	Received     time.Time
+}
+
 // BanResult is what Ban did.
 type BanResult struct {
 	// Result is "banned", or "already banned" (nothing changed).
@@ -97,11 +103,13 @@ type BanResult struct {
 // decision (E6) and its notices. It is safe to repeat: an account already
 // banned under the same rule changes nothing (the banned/ object is only
 // written again if it is missing); under another rule it is refused (an
-// unban comes first). report is the report the ban rests on, or nil;
-// basis is what the ban was for ("messages", "comments", "account"); by
-// is who decided. Only the ban command calls it (the source test in
+// unban comes first). report is the report the ban rests on, as the
+// command read and checked it, or nil; basis is what the ban was for
+// ("messages", "comments", "account"); rev is the account's last ban
+// decision's revision as read (nil when it never had one); by is who
+// decided. Only the ban command calls it (the source test in
 // ops/invariant_test.go).
-func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID, basis, by string) (BanResult, error) {
+func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *Evidence, rev *int, basis, by string) (BanResult, error) {
 	// docs/terms.md's rules: 1 to 9 everywhere, 10 and 11 in Site Comments.
 	if rule < 1 || rule > 11 {
 		return BanResult{}, errors.New("the rule is 1 to 11")
@@ -133,6 +141,16 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID, 
 				}
 				return s.rewriteBanObject(ctx, tx, a, handle)
 			}
+			// An account banned before names its last ban decision's
+			// revision (account history's ban_rev): a delayed ban never
+			// closes it again after an unban it did not see.
+			last, err := modevents.BanRev(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if err := modevents.CheckNew(last, rev); err != nil {
+				return err
+			}
 			if tags, _, err = s.methodTags(ctx, tx, id); err != nil {
 				return err
 			}
@@ -163,15 +181,11 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID, 
 			res.Result = "already banned"
 			return nil
 		}
-		// 3. The deletion-list object, before the database changes.
-		obj := BannedObject{V: 1, AccountID: id, At: now.UnixMilli(), Rule: rule, Handle: handle, HandleTag: handleTag, Tags: []B64{}}
-		for _, t := range tags {
-			obj.Tags = append(obj.Tags, t)
+		var reportID *ids.ID
+		if report != nil {
+			reportID = &report.ID
 		}
-		if err := s.putObject(ctx, bannedKey(id), obj); err != nil {
-			return errors.New("the bucket did not confirm the write; nothing changed in the database. The write may have landed: run status")
-		}
-		// 4. The ban.
+		// 3. The ban.
 		for _, t := range tags {
 			if _, err := tx.Exec(ctx, `INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, $2, $3) ON CONFLICT (tag) DO NOTHING`, t, id, now); err != nil {
 				return err
@@ -207,7 +221,7 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID, 
 			// lifted the ban) is repaired first, so the new one can be
 			// recorded.
 			if report != nil {
-				if err := modevents.KeepReports(ctx, tx, modevents.ReportKindOf(basis), []ids.ID{*report}, now); err != nil {
+				if err := modevents.KeepReports(ctx, tx, modevents.ReportKindOf(basis), []ids.ID{report.ID}, now); err != nil {
 					return err
 				}
 			}
@@ -219,6 +233,29 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID, 
 				}
 			}
 		}
+		// The report, locked now (after the comments, in modevents' lock
+		// order), is the one the command checked: not purged since, nor
+		// purged and sent again under its id. Otherwise nothing is written,
+		// the object included.
+		if report != nil {
+			same, err := modevents.ReportIs(ctx, tx, modevents.ReportKindOf(basis), report.ID, report.Reporter, report.Received)
+			if err != nil {
+				return err
+			}
+			if !same {
+				return errors.New("refused: the report is gone or changed since it was read (read it again). Nothing changed")
+			}
+		}
+		// 4. The deletion-list object, written before the commit: a failure
+		// rolls the ban back; a crash after it leaves an object that ban
+		// (a repeat) or unban settles.
+		obj := BannedObject{V: 1, AccountID: id, At: now.UnixMilli(), Rule: rule, Handle: handle, HandleTag: handleTag, Tags: []B64{}}
+		for _, t := range tags {
+			obj.Tags = append(obj.Tags, t)
+		}
+		if err := s.putObject(ctx, bannedKey(id), obj); err != nil {
+			return errors.New("the bucket did not confirm the write; nothing changed in the database. The write may have landed: run status")
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM pending_cases WHERE account_id = $1`, id); err != nil {
 			return err
 		}
@@ -228,13 +265,13 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID, 
 			reportKind = &k
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO sanctions (account_id, kind, rule, report_id, report_kind, at) VALUES ($1, 'ban', $2, $3, $4, $5)`,
-			id, rule, report, reportKind, now); err != nil {
+			id, rule, reportID, reportKind, now); err != nil {
 			return err
 		}
 		if a == nil {
 			return nil // a deleted account: the record, nobody to tell
 		}
-		res.Event, err = modevents.RecordBan(ctx, tx, modevents.NewBan{Account: id, Rule: rule, Basis: basis, By: by, Report: report, Now: now})
+		res.Event, err = modevents.RecordBan(ctx, tx, modevents.NewBan{Account: id, Rule: rule, Basis: basis, By: by, Report: reportID, Now: now})
 		return err
 	})
 	return res, err
@@ -373,6 +410,13 @@ func (s *Service) Unban(ctx context.Context, id ids.ID, u Unbanning) (UnbanResul
 		if u.Event != nil && (ev == nil || ev.ID != *u.Event) {
 			return errors.New("refused: that decision is not the account's standing ban (read it again). Nothing changed")
 		}
+		if u.Event != nil {
+			if current, err := modevents.BanIsCurrent(ctx, tx, ev); err != nil {
+				return err
+			} else if !current {
+				return modevents.ErrBanMoved
+			}
+		}
 		if err := modevents.CheckRev(ev, u.Rev); err != nil {
 			return err
 		}
@@ -457,6 +501,11 @@ func (s *Service) UpholdBan(ctx context.Context, account, event ids.ID, rev int,
 		}
 		if err := modevents.CheckRev(ev, &rev); err != nil {
 			return err
+		}
+		if current, err := modevents.BanIsCurrent(ctx, tx, ev); err != nil {
+			return err
+		} else if !current {
+			return modevents.ErrBanMoved
 		}
 		if err := modevents.Uphold(ctx, tx, ev, code, note, by, s.now()); err != nil {
 			return err

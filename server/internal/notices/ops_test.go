@@ -289,9 +289,10 @@ func TestReportCloseRepeat(t *testing.T) {
 	ana, ben := e.user("ana"), e.user("ben")
 	c := e.post(ana, "x")
 	r := e.report(ben, c)
-	e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", "1")
+	read := itoa(e.crev(r))
+	e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", read)
 	before := e.snapshot()
-	if out := e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", "1"); !strings.Contains(out, "already") {
+	if out := e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", read); !strings.Contains(out, "already") {
 		t.Fatalf("repeat: %s", out)
 	}
 	if e.snapshot() != before || e.count(`SELECT count(*) FROM ops_log WHERE command = 'reports close no_action'`) != 1 ||
@@ -310,7 +311,7 @@ func TestRevisionsOutliveRetention(t *testing.T) {
 	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
 	e.mustOps("unban", "@ana", "--rev", "1")
 	e.exec(`DELETE FROM mod_events WHERE account_id = $1`, ana.id) // as retention does
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "y")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "y", "--rev", e.banRev(ana))
 	if ev := e.banEvent(ana); ev.Rev != 3 {
 		t.Fatalf("a new ban after retention starts at rev %d", ev.Rev)
 	}

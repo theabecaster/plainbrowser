@@ -340,7 +340,40 @@ func RecordComment(ctx context.Context, tx pgx.Tx, a NewComment) (*Event, error)
 // or one account's bans, and a command retried after a lost answer cannot
 // match a newer decision with the revision it read of an older one.
 // mod_targets keeps the last revision of decisions that were deleted.
+// CommentRev and BanRev are a target's revision now: its last decision's,
+// kept past that decision's deletion (mod_targets); 0 when it never had
+// one. A change that makes a new decision on a target with an earlier one
+// names it (CheckNew), so a delayed command never decides again after a
+// reversal it did not see.
+func CommentRev(ctx context.Context, q db.Querier, comment ids.ID) (int, error) {
+	n, err := nextRevQ(ctx, q, `comment_id = $1 AND kind = 'comment'`, comment)
+	return n - 1, err
+}
+
+func BanRev(ctx context.Context, q db.Querier, account ids.ID) (int, error) {
+	n, err := nextRevQ(ctx, q, `account_id = $1 AND kind = 'ban'`, account)
+	return n - 1, err
+}
+
+// CheckNew is CheckRev for a change that makes a new decision (none is
+// active): last is the target's revision (CommentRev, BanRev).
+func CheckNew(last int, rev *int) error {
+	switch {
+	case last == 0 && rev != nil:
+		return errors.New("refused: there is no active decision now (read it again). Nothing changed")
+	case last > 0 && rev == nil:
+		return fmt.Errorf("refused: an earlier decision on this ended at revision %d; pass --rev %d after reading it. Nothing changed", last, last)
+	case last > 0 && *rev != last:
+		return fmt.Errorf("refused: the last decision is at revision %d, not %d (read it again). Nothing changed", last, *rev)
+	}
+	return nil
+}
+
 func nextRev(ctx context.Context, tx pgx.Tx, where string, arg any) (int, error) {
+	return nextRevQ(ctx, tx, where, arg)
+}
+
+func nextRevQ(ctx context.Context, tx db.Querier, where string, arg any) (int, error) {
 	target := "b:"
 	if strings.HasPrefix(where, "comment_id") {
 		target = "c:"
@@ -427,6 +460,33 @@ func reportTable(kind string) *ReportTable {
 // ReportTable is one table of reports a decision can rest on: its
 // report_keeps kind and its id column.
 type ReportTable struct{ Kind, Table, ID string }
+
+// ReportIs locks a report (FOR KEY SHARE: retention's delete waits for the
+// transaction) and says whether it is the one read before: there, from that
+// reporter, received at that time. A client picks a report's id, so a
+// report purged and sent again under it is another report.
+func ReportIs(ctx context.Context, tx pgx.Tx, kind string, id, reporter ids.ID, received time.Time) (bool, error) {
+	col := ""
+	switch kind {
+	case ReportMessage:
+		col = "received_at"
+	case ReportComment:
+		col = "created_at"
+	default:
+		return false, fmt.Errorf("modevents: no report kind %q", kind)
+	}
+	t := reportTable(kind)
+	var by ids.ID
+	var at time.Time
+	err := tx.QueryRow(ctx, `SELECT reporter, `+col+` FROM `+t.Table+` WHERE `+t.ID+` = $1 FOR KEY SHARE`, id).Scan(&by, &at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return by == reporter && at.Equal(received), nil
+}
 
 // ReportTables are the reports a decision can rest on. Their ids are
 // unique only within their own table.
@@ -839,11 +899,14 @@ func ReportOutcome(ctx context.Context, tx pgx.Tx, kind string, reporter, report
 // Counts is what a backfill did.
 type Counts struct {
 	Bans, Hidden, Removed, Reversed, Orphans, Closed, HeldToRemoved int64
+	// ReportEntries: reporters' entries for reports a previous build closed
+	// during the deploy (ReportEntryTargets).
+	ReportEntries int64
 }
 
 func (c Counts) String() string {
-	return fmt.Sprintf("ban events added %d, hidden %d, removed %d; events reversed %d, closed %d; events of deleted accounts removed %d; holds that became removals %d",
-		c.Bans, c.Hidden, c.Removed, c.Reversed, c.Closed, c.Orphans, c.HeldToRemoved)
+	return fmt.Sprintf("ban events added %d, hidden %d, removed %d; events reversed %d, closed %d; events of deleted accounts removed %d; holds that became removals %d; reporters' entries added %d",
+		c.Bans, c.Hidden, c.Removed, c.Reversed, c.Closed, c.Orphans, c.HeldToRemoved, c.ReportEntries)
 }
 
 // Add sums two counts.
@@ -855,6 +918,80 @@ func (c *Counts) Add(o Counts) {
 	c.Orphans += o.Orphans
 	c.Closed += o.Closed
 	c.HeldToRemoved += o.HeldToRemoved
+	c.ReportEntries += o.ReportEntries
+}
+
+// ReportEntryTarget is a closed report whose reporter has no entry.
+type ReportEntryTarget struct {
+	Kind string
+	ID   ids.ID
+}
+
+// ReportEntryTargets reads, without locks, the reports closed since this
+// feature's migration (0031) whose reporter has no entry: a previous build
+// closed them during the deploy, and only this build writes entries.
+func ReportEntryTargets(ctx context.Context, q db.Querier) ([]ReportEntryTarget, error) {
+	rows, err := q.Query(ctx, `WITH since AS (SELECT applied_at FROM schema_migrations WHERE version = 31)
+		SELECT 'message', r.report_id FROM reports r, since WHERE r.state = 'closed' AND r.closed_at >= since.applied_at
+			AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'report' AND e.report_kind = 'message' AND e.report_id = r.report_id AND e.account_id = r.reporter)
+		UNION ALL SELECT 'comment', r.id FROM comment_reports r, since WHERE r.state = 'closed' AND r.closed_at >= since.applied_at
+			AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'report' AND e.report_kind = 'comment' AND e.report_id = r.id AND e.account_id = r.reporter)
+		ORDER BY 1, 2`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (ReportEntryTarget, error) {
+		var t ReportEntryTarget
+		return t, r.Scan(&t.Kind, &t.ID)
+	})
+}
+
+// BackfillReportEntry gives one closed report's reporter its entry, in
+// reports close's lock order: the reporter's account, the report, then the
+// entry. A report gone, reopened or given its entry since is left alone.
+func BackfillReportEntry(ctx context.Context, tx pgx.Tx, t ReportEntryTarget, now time.Time) (Counts, error) {
+	var c Counts
+	table, col, received, host := "reports", "report_id", "received_at", "NULL::text"
+	if t.Kind == ReportComment {
+		table, col, received, host = "comment_reports", "id", "created_at", "host"
+	}
+	var reporter ids.ID
+	err := tx.QueryRow(ctx, `SELECT reporter FROM `+table+` WHERE `+col+` = $1`, t.ID).Scan(&reporter)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return c, nil
+	}
+	if err != nil {
+		return c, err
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR KEY SHARE`, reporter); err != nil {
+		return c, err
+	}
+	var state string
+	var outcome *string
+	var at time.Time
+	var where *string
+	var by ids.ID
+	err = tx.QueryRow(ctx, `SELECT state, outcome, reporter, `+received+`, `+host+` FROM `+table+` WHERE `+col+` = $1 FOR SHARE`, t.ID).
+		Scan(&state, &outcome, &by, &at, &where)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return c, nil
+	}
+	if err != nil {
+		return c, err
+	}
+	if state != "closed" || outcome == nil || by != reporter {
+		return c, nil
+	}
+	var has bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM mod_events WHERE kind = 'report' AND report_kind = $1 AND report_id = $2 AND account_id = $3)`,
+		t.Kind, t.ID, reporter).Scan(&has); err != nil || has {
+		return c, err
+	}
+	if err := ReportOutcome(ctx, tx, t.Kind, reporter, t.ID, at, where, *outcome != "no_action", now); err != nil {
+		return c, err
+	}
+	c.ReportEntries++
+	return c, nil
 }
 
 // The backfill (design §6) gives every standing restriction its decision
@@ -881,13 +1018,33 @@ type Targets struct {
 	Comments []ids.ID
 }
 
+// BanIsCurrent says whether an active ban decision is the account's ban
+// now: banned at the decision's time under its rule. A previous build,
+// during a deploy, can lift a ban and ban again (or under another rule)
+// without touching decisions; until the backfill repairs that, the old
+// decision is neither answered nor sent. The caller holds the account's
+// row.
+func BanIsCurrent(ctx context.Context, tx pgx.Tx, e *Event) (bool, error) {
+	var current bool
+	err := tx.QueryRow(ctx, `SELECT coalesce(banned_at = $2 AND ban_rule IS NOT DISTINCT FROM $3, false) FROM accounts WHERE id = $1`,
+		e.Account, e.At, e.Rule).Scan(&current)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return current, err
+}
+
+// ErrBanMoved refuses an answer to a ban decision that is not the account's
+// ban now (BanIsCurrent).
+var ErrBanMoved = errors.New("refused: the account's ban changed since this decision (a previous build lifted it or banned again); run notices backfill, then read it again. Nothing changed")
+
 // FindTargets reads the targets, without locks.
 func FindTargets(ctx context.Context, q db.Querier, now time.Time) (Targets, error) {
 	var t Targets
 	rows, err := q.Query(ctx, `SELECT a.id FROM accounts a WHERE a.banned_at IS NOT NULL
 			AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.account_id = a.id AND e.kind = 'ban' AND e.state = 'active')
 		UNION SELECT e.account_id FROM mod_events e JOIN accounts a ON a.id = e.account_id
-			WHERE e.kind = 'ban' AND e.state = 'active' AND a.banned_at IS NULL
+			WHERE e.kind = 'ban' AND e.state = 'active' AND (a.banned_at IS NULL OR e.at <> a.banned_at OR e.rule IS DISTINCT FROM a.ban_rule)
 		ORDER BY 1`)
 	if t.Bans, err = collectIDs(rows, err); err != nil {
 		return t, err
@@ -970,6 +1127,16 @@ func BackfillBan(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) 
 	ev, err := ActiveBan(ctx, tx, account)
 	if err != nil {
 		return c, err
+	}
+	if banned != nil && ev != nil && (!ev.At.Equal(*banned) || ev.Rule == nil || rule == nil || *ev.Rule != *rule) {
+		// The decision is of an earlier ban: a previous build lifted it and
+		// banned again, or changed the rule. It ends as reversed, and the
+		// ban now gets its own decision below.
+		c.Reversed++
+		if err := RepairStaleBan(ctx, tx, ev, now); err != nil {
+			return c, err
+		}
+		ev = nil
 	}
 	switch {
 	case banned == nil && ev != nil:

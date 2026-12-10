@@ -3,6 +3,7 @@ package notices_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"plainbrowser.com/server/internal/apns"
+	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/ids"
 )
 
@@ -52,7 +55,7 @@ func TestAReusedReportIDNeverReachesAnotherReportersEntry(t *testing.T) {
 	ana, ben, cy := e.user("ana"), e.user("ben"), e.user("cy")
 	c := e.post(ana, "reported, closed")
 	r := e.report(ben, c)
-	e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", "1")
+	e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", itoa(e.crev(r)))
 	if e.count(`SELECT count(*) FROM mod_events WHERE kind = 'report' AND report_id = $1 AND account_id = $2`, r, ben.id) != 1 {
 		t.Fatal("ben has no entry")
 	}
@@ -66,7 +69,7 @@ func TestAReusedReportIDNeverReachesAnotherReportersEntry(t *testing.T) {
 	// taken before it), its close reaches its own reporter's entry only.
 	e.exec(`INSERT INTO comment_reports (id, comment_id, reporter, category, host, author, body_copy, created_at)
 		VALUES ($1, $2, $3, 4, $4, $5, 'x', $6)`, r, d, cy.id, host, ana.id, e.clock.Now())
-	e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", "1")
+	e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", itoa(e.crev(r)))
 	if e.count(`SELECT count(*) FROM mod_events WHERE kind = 'report' AND report_id = $1 AND account_id = $2`, r, cy.id) != 1 {
 		t.Fatal("cy's report has no entry: the close reached ben's")
 	}
@@ -147,7 +150,7 @@ func TestAReopeningNeverArrivesAfterANewBan(t *testing.T) {
 	e.seen(ana, ev.ID, ev.Rev)
 	e.mustOps("unban", "@ana", "--rev", itoa(ev.Rev))
 	e.clock.Advance(time.Minute) // the reopening is held for 10 minutes
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "y")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "y", "--rev", e.banRev(ana))
 	e.clock.Advance(10 * time.Minute)
 	e.runJob("mod_notices")
 	for _, m := range e.mail.Sent() {
@@ -192,7 +195,7 @@ func TestARemovalKeepsAReportClosedWhileHeld(t *testing.T) {
 	c := e.post(ana, "held, its report closed, removed late")
 	r := e.report(ben, c)
 	e.mustOps("comments", "hold", c.String(), "--account", "@ana")
-	e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", "1")
+	e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", itoa(e.crev(r)))
 	ev := e.commentEvent(c)
 	e.clock.Advance(170 * day)
 	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "2", "--rev", itoa(ev.Rev))
@@ -360,6 +363,7 @@ func TestACloseRefusesAReportReplacedUnderIt(t *testing.T) {
 			}
 			first := e.clock.Now()
 			insert(e.app.Pool, ben, first)
+			read := e.mrev(x)
 			tx, err := e.app.Pool.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
@@ -379,7 +383,7 @@ func TestACloseRefusesAReportReplacedUnderIt(t *testing.T) {
 			}
 			done := make(chan error, 1)
 			go func() {
-				_, err := e.ops("reports", "close", x.String(), "--outcome", "no_action", "--rev", "1")
+				_, err := e.ops("reports", "close", x.String(), "--outcome", "no_action", "--rev", itoa(read))
 				done <- err
 			}()
 			waited := false
@@ -405,12 +409,154 @@ func TestACloseRefusesAReportReplacedUnderIt(t *testing.T) {
 			if err := tx.Commit(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if err := <-done; err == nil || !strings.Contains(err.Error(), "refused") {
+			// The identity check refuses, before the revision (another
+			// report's, from the one sequence) is even compared.
+			want := "changed since you read it"
+			if tc.lockAt == "report" {
+				want = "is gone"
+			}
+			if err := <-done; err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("the close: %v", err)
 			}
 			if e.str(`SELECT state FROM reports WHERE report_id = $1`, x) != "open" {
 				t.Fatal("the new report was closed with the old one's revision")
 			}
 		})
+	}
+}
+
+// The fixes after the fourteenth review (independent, adversarial).
+
+// A ban rests on the report the command checked: purged since, or purged
+// and sent again under its id, the ban is refused and nothing is written,
+// the deletion-list object included.
+func TestABanRefusesEvidenceGoneOrReplaced(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	ana, ben, cy := e.user("ana"), e.user("ben"), e.user("cy")
+	c := e.post(ana, "reported")
+	r := e.report(ben, c)
+	read := auth.Evidence{ID: r, Reporter: ben.id}
+	if err := e.app.Pool.QueryRow(ctx, `SELECT created_at FROM comment_reports WHERE id = $1`, r).Scan(&read.Received); err != nil {
+		t.Fatal(err)
+	}
+	// Sent again under its id by cy after a purge.
+	e.exec(`DELETE FROM comment_reports WHERE id = $1`, r)
+	e.clock.Advance(time.Minute)
+	e.exec(`INSERT INTO comment_reports (id, comment_id, reporter, category, host, author, body_copy, created_at)
+		VALUES ($1, $2, $3, 4, $4, $5, 'x', $6)`, r, c, cy.id, host, ana.id, e.clock.Now())
+	before := e.snapshot()
+	if _, err := e.app.Auth.Ban(ctx, ana.id, 2, &read, nil, "comments", "owner"); err == nil || !strings.Contains(err.Error(), "gone or changed") {
+		t.Fatalf("a replaced report: %v", err)
+	}
+	if e.snapshot() != before {
+		t.Fatal("a refused ban changed something")
+	}
+	// Purged, nothing in its place.
+	e.exec(`DELETE FROM comment_reports WHERE id = $1`, r)
+	before = e.snapshot()
+	if _, err := e.app.Auth.Ban(ctx, ana.id, 2, &read, nil, "comments", "owner"); err == nil || !strings.Contains(err.Error(), "gone or changed") {
+		t.Fatalf("a purged report: %v", err)
+	}
+	if e.snapshot() != before || e.count(`SELECT count(*) FROM accounts WHERE id = $1 AND banned_at IS NOT NULL`, ana.id) != 0 {
+		t.Fatal("a refused ban changed something")
+	}
+	if _, err := e.bucket.Get(ctx, "banned/"+ana.id.String()+".json"); err == nil {
+		t.Fatal("a refused ban wrote its object")
+	}
+}
+
+// A previous build, during a deploy, lifts a ban and bans again under
+// another rule without touching decisions. The old decision is neither
+// answered nor sent; the backfill ends it as reversed and gives the ban
+// now its own decision.
+func TestABanThePreviousBuildBannedAgainIsRepaired(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	e.mustOps("ban", "@ana", "--rule", "2", "--reason", "spam")
+	old := e.str(`SELECT id::text FROM mod_events WHERE account_id = $1 AND kind = 'ban'`, ana.id)
+	e.clock.Advance(time.Hour)
+	e.exec(`UPDATE accounts SET banned_at = NULL, ban_rule = NULL WHERE id = $1`, ana.id)
+	e.exec(`UPDATE accounts SET banned_at = $2, ban_rule = 3 WHERE id = $1`, ana.id, e.clock.Now())
+	e.exec(`INSERT INTO sanctions (account_id, kind, rule, at) VALUES ($1, 'ban', 3, $2)`, ana.id, e.clock.Now())
+	e.refused("ban changed since this decision", "appeals", "uphold", old, "--account", "@ana", "--rev", "1", "--answer", "kept")
+	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "ban events added 1") || !strings.Contains(out, "events reversed 1") {
+		t.Fatalf("backfill: %s", out)
+	}
+	if e.str(`SELECT state FROM mod_events WHERE id = $1`, old) != "reversed" {
+		t.Fatal("the old decision still stands")
+	}
+	if e.count(`SELECT count(*) FROM mod_events e JOIN accounts a ON a.id = e.account_id
+		WHERE e.account_id = $1 AND e.kind = 'ban' AND e.state = 'active' AND e.rule = 3 AND e.at = a.banned_at`, ana.id) != 1 {
+		t.Fatal("the ban now has no decision of its own")
+	}
+	// Nothing left to repair.
+	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "ban events added 0") || !strings.Contains(out, "events reversed 0") {
+		t.Fatalf("a second backfill repaired again: %s", out)
+	}
+}
+
+// A report a previous build closed during the deploy gets its reporter's
+// entry: from the backfill, and from a repeat of the same close.
+func TestAReportThePreviousBuildClosedGetsItsEntry(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	e.exec(`UPDATE schema_migrations SET applied_at = $1 WHERE version = 31`, e.clock.Now())
+	e.clock.Advance(time.Minute)
+	entries := func(r ids.ID) int {
+		return e.count(`SELECT count(*) FROM mod_events WHERE kind = 'report' AND report_id = $1 AND account_id = $2`, r, ben.id)
+	}
+	c := e.post(ana, "x")
+	r := e.report(ben, c)
+	e.exec(`UPDATE comment_reports SET state = 'closed', outcome = 'no_action', closed_at = $2 WHERE id = $1`, r, e.clock.Now())
+	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "reporters' entries added 1") || entries(r) != 1 {
+		t.Fatalf("backfill: %s", out)
+	}
+	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "reporters' entries added 0") || entries(r) != 1 {
+		t.Fatalf("second backfill: %s", out)
+	}
+	d := e.post(ana, "y")
+	r2 := e.report(ben, d)
+	e.exec(`UPDATE comment_reports SET state = 'closed', outcome = 'no_action', closed_at = $2 WHERE id = $1`, r2, e.clock.Now())
+	if out := e.mustOps("reports", "close", r2.String(), "--outcome", "no_action", "--rev", itoa(e.crev(r2))); !strings.Contains(out, "already") || entries(r2) != 1 {
+		t.Fatalf("repeat close: %s (entries %d)", out, entries(r2))
+	}
+}
+
+// A push one device took and another could not: the retry goes to the
+// one that could not, never again to the one that took it.
+func TestAPushRetriesOnlyTheDeviceThatMissedIt(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	other := ids.NewV4()
+	otherToken := fmt.Sprintf("%064x", other[:])
+	e.exec(`INSERT INTO devices (device_id, account_id, device_key, added_in, push_token, push_environment)
+		VALUES ($1, $2, '\x02', 1, $3, 'production')`, other, ana.id, otherToken)
+	down := true
+	e.push.SetRespond(func(i int, env apns.Environment, n apns.Notification) (apns.Result, error) {
+		if n.Token == otherToken && down {
+			return apns.Result{Status: 503, Reason: "ServiceUnavailable"}, nil
+		}
+		return apns.Result{Status: 200}, nil
+	})
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	ev := e.banEvent(ana)
+	e.clock.Advance(10 * time.Minute)
+	e.runJob("mod_notices")
+	if e.str(`SELECT state || ' ' || outcome FROM mod_outbox WHERE event_id::text = $1 AND channel = 'push'`, ev.ID) != "pending retry:apns" {
+		t.Fatal("a device that missed the push was not tried again")
+	}
+	down = false
+	e.clock.Advance(2 * time.Minute)
+	e.runJob("mod_notices")
+	if e.str(`SELECT state FROM mod_outbox WHERE event_id::text = $1 AND channel = 'push'`, ev.ID) != "sent" {
+		t.Fatal("the retry did not finish the row")
+	}
+	sends := map[string]int{}
+	for _, s := range e.push.Sent() {
+		sends[s.N.Token]++
+	}
+	if sends[otherToken] != 2 || sends[fmt.Sprintf("%064x", ana.device[:])] != 1 {
+		t.Fatalf("sends by device: %v", sends)
 	}
 }

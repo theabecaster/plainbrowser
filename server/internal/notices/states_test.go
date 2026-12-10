@@ -196,7 +196,11 @@ func TestE4RestoreHold(t *testing.T) {
 	}
 	// With an appeal waiting. A new decision on the same comment starts
 	// past the old one's revisions (3), so an old --rev never matches it.
-	e.mustOps("comments", "hold", c.String(), "--account", "@ana")
+	// It names the comment's last revision (2), so a delayed hold sent
+	// before the restore never holds it again.
+	e.refused("pass --rev 2", "comments", "hold", c.String(), "--account", "@ana")
+	e.refused("revision 2, not 1", "comments", "hold", c.String(), "--account", "@ana", "--rev", "1")
+	e.mustOps("comments", "hold", c.String(), "--account", "@ana", "--rev", "2")
 	ev = e.commentEvent(c)
 	if ev.Rev != 3 {
 		t.Fatalf("second decision's rev %d", ev.Rev)
@@ -360,7 +364,7 @@ func TestE8Mistake(t *testing.T) {
 	}
 	// Once a push left: a ban's mistake is a reversal, also after the
 	// outbox rows aged out (told_at stays).
-	e.mustOps("ban", "@ben", "--rule", "6", "--reason", "y")
+	e.mustOps("ban", "@ben", "--rule", "6", "--reason", "y", "--rev", e.banRev(ben))
 	e.clock.Advance(11 * time.Minute)
 	e.runJob("mod_notices")
 	e.exec(`DELETE FROM mod_outbox WHERE account_id = $1`, ben.id)
@@ -368,8 +372,10 @@ func TestE8Mistake(t *testing.T) {
 	if bev = e.banEvent(ben); bev.State != "reversed" {
 		t.Fatalf("sent ban's mistake: %+v", bev)
 	}
-	// A retried unban of the first ban never lifts a newer one.
-	e.mustOps("ban", "@ben", "--rule", "6", "--reason", "z")
+	// A retried unban of the first ban never lifts a newer one, and a
+	// retried ban sent before that unban never closes the account again.
+	e.refused("pass --rev 3", "ban", "@ben", "--rule", "6", "--reason", "z")
+	e.mustOps("ban", "@ben", "--rule", "6", "--reason", "z", "--rev", e.banRev(ben))
 	e.refused("revision 4, not 3", "unban", "@ben", "--rev", "3")
 	e.refused("--mistake is only for", "comments", "hold", d.String(), "--account", "@ana", "--mistake")
 }

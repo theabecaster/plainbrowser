@@ -2,7 +2,11 @@
 -- whenever the report's state or outcome changes, by any build (the
 -- trigger also counts the previous build's closes during the deploy
 -- overlap). `reports close --rev` must name it, so a delayed close never
--- overwrites a newer one.
+-- overwrites a newer one. Revisions come from one sequence, at insert and
+-- at each change, so no two reports ever share one: a client picks a
+-- report's id, and a report purged and sent again under that id never
+-- takes a revision an operator read of the old one (rows from before this
+-- migration keep 1; the sequence starts at 2).
 --
 -- Its own migration, so its ACCESS EXCLUSIVE locks on the three report
 -- tables are held only for these few statements: a NOT NULL column with a
@@ -22,11 +26,15 @@ ALTER TABLE ai_reports ADD COLUMN rev integer NOT NULL DEFAULT 1;
 -- report is then looked for in both tables. A nullable column with no
 -- default: no table rewrite.
 ALTER TABLE sanctions ADD COLUMN report_kind text;
+CREATE SEQUENCE report_revs START 2;
 CREATE FUNCTION report_rev() RETURNS trigger AS $$
 BEGIN
-    NEW.rev := OLD.rev + 1;
+    NEW.rev := nextval('report_revs');
     RETURN NEW;
 END $$ LANGUAGE plpgsql;
+CREATE TRIGGER reports_rev_first BEFORE INSERT ON reports FOR EACH ROW EXECUTE FUNCTION report_rev();
+CREATE TRIGGER comment_reports_rev_first BEFORE INSERT ON comment_reports FOR EACH ROW EXECUTE FUNCTION report_rev();
+CREATE TRIGGER ai_reports_rev_first BEFORE INSERT ON ai_reports FOR EACH ROW EXECUTE FUNCTION report_rev();
 CREATE TRIGGER reports_rev BEFORE UPDATE ON reports FOR EACH ROW
     WHEN (OLD.state IS DISTINCT FROM NEW.state OR OLD.outcome IS DISTINCT FROM NEW.outcome) EXECUTE FUNCTION report_rev();
 CREATE TRIGGER comment_reports_rev BEFORE UPDATE ON comment_reports FOR EACH ROW

@@ -3,6 +3,7 @@ package notices_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -172,13 +173,16 @@ func TestReportCloseNeedsRev(t *testing.T) {
 	ana, ben := e.user("ana"), e.user("ben")
 	c := e.post(ana, "x")
 	r := e.report(ben, c)
+	r0 := e.crev(r)
 	e.refused("--rev <n> is needed", "reports", "close", r.String(), "--outcome", "no_action")
-	e.refused("revision 1, not 2", "reports", "close", r.String(), "--outcome", "no_action", "--rev", "2")
-	if out := e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", "1"); !strings.Contains(out, "rev 2") {
-		t.Fatalf("close: %s", out)
+	e.refused(fmt.Sprintf("revision %d, not %d", r0, r0+1), "reports", "close", r.String(), "--outcome", "no_action", "--rev", itoa(r0+1))
+	out := e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", itoa(r0))
+	r1 := e.crev(r)
+	if r1 <= r0 || !strings.Contains(out, fmt.Sprintf("rev %d", r1)) {
+		t.Fatalf("close: %s (rev %d, then %d)", out, r0, r1)
 	}
 	before := e.snapshot()
-	if out := e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", "1"); !strings.Contains(out, "already") {
+	if out := e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", itoa(r0)); !strings.Contains(out, "already") {
 		t.Fatalf("repeat: %s", out)
 	}
 	if e.snapshot() != before || e.count(`SELECT count(*) FROM ops_log WHERE command = 'reports close no_action'`) != 1 ||
@@ -188,26 +192,51 @@ func TestReportCloseNeedsRev(t *testing.T) {
 	// A comment move closes a report too, and so moves its revision.
 	d := e.post(ana, "y")
 	r2 := e.report(ben, d)
+	read := e.crev(r2)
 	e.mustOps("comments", "remove", d.String(), "--account", "@ana", "--rule", "2")
-	e.refused("revision 2, not 1", "reports", "close", r2.String(), "--outcome", "no_action", "--rev", "1")
+	e.refused(fmt.Sprintf("revision %d, not %d", e.crev(r2), read), "reports", "close", r2.String(), "--outcome", "no_action", "--rev", itoa(read))
 	// Ana is banned on the first report and it is closed as banned at
-	// revision 2.
+	// its revision now.
 	e.mustOps("ban", "@ana", "--rule", "2", "--comment-report", r.String())
-	e.mustOps("reports", "close", r.String(), "--outcome", "banned", "--rev", "2")
-	// The no_action close typed before (at revision 2) arrives late.
-	e.refused("revision 3, not 2", "reports", "close", r.String(), "--outcome", "no_action", "--rev", "2")
+	e.mustOps("reports", "close", r.String(), "--outcome", "banned", "--rev", itoa(r1))
+	// The no_action close typed before (at that revision) arrives late.
+	e.refused(fmt.Sprintf("revision %d, not %d", e.crev(r), r1), "reports", "close", r.String(), "--outcome", "no_action", "--rev", itoa(r1))
 	if e.str(`SELECT outcome FROM comment_reports WHERE id = $1`, r) != "banned" || e.str(`SELECT outcome FROM mod_events WHERE report_id = $1`, r) != "acted" {
 		t.Fatal("the newer outcome was overwritten")
 	}
 	// A Messages report closed by the previous build (its SQL, without a
-	// revision): the trigger moves the revision all the same.
+	// revision): the triggers give it one and move it all the same.
 	m := ids.NewV7(e.clock.Now())
 	e.exec(`INSERT INTO reports (reporter, report_id, reporter_device, conversation_id, category, manifest_hash, request, reported, items, received_at)
 		VALUES ($1, $2, $3, $4, 4, '\x00', '{}', ARRAY[$5]::uuid[], 1, $6)`, ben.id, m, ben.device, ids.NewV4(), ana.id, e.clock.Now())
+	m0 := e.mrev(m)
 	e.exec(`UPDATE reports SET state = 'closed', outcome = 'banned', closed_at = $2 WHERE report_id = $1`, m, e.clock.Now())
-	e.refused("revision 2, not 1", "reports", "close", m.String(), "--outcome", "no_action", "--rev", "1")
-	if out := e.mustOps("reports", "show", m.String(), "--json"); !strings.Contains(out, `"rev":2`) {
+	m1 := e.mrev(m)
+	e.refused(fmt.Sprintf("revision %d, not %d", m1, m0), "reports", "close", m.String(), "--outcome", "no_action", "--rev", itoa(m0))
+	if out := e.mustOps("reports", "show", m.String(), "--json"); !strings.Contains(out, fmt.Sprintf(`"rev":%d`, m1)) {
 		t.Fatalf("show --json has no rev: %s", out)
+	}
+}
+
+// Revisions come from one sequence: no two reports share one, so a report
+// purged and sent again under its id never takes the revision an operator
+// read of the old one (review 14), in any of the three tables.
+func TestReportRevisionsAreNeverShared(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	c := e.post(ana, "x")
+	r := e.report(ben, c)
+	old := e.crev(r)
+	e.exec(`DELETE FROM comment_reports WHERE id = $1`, r)
+	e.exec(`INSERT INTO comment_reports (id, comment_id, reporter, category, host, author, body_copy, created_at)
+		VALUES ($1, $2, $3, 4, $4, $5, 'x', $6)`, r, c, ben.id, host, ana.id, e.clock.Now())
+	if e.crev(r) == old {
+		t.Fatal("a report sent again took the old one's revision")
+	}
+	e.refused(fmt.Sprintf("revision %d, not %d", e.crev(r), old), "reports", "close", r.String(), "--outcome", "no_action", "--rev", itoa(old))
+	if e.count(`SELECT count(DISTINCT rev) FROM (SELECT rev FROM comment_reports UNION ALL SELECT rev FROM reports UNION ALL SELECT rev FROM ai_reports) x`) !=
+		e.count(`SELECT (SELECT count(*) FROM comment_reports) + (SELECT count(*) FROM reports) + (SELECT count(*) FROM ai_reports)`) {
+		t.Fatal("two reports share a revision")
 	}
 }
 

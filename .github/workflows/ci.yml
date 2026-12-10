@@ -301,7 +301,9 @@ jobs:
           fi
           exit $rc
       - name: Save the compilation cache
-        if: always() && needs.plan.outputs.save_cache == 'true'
+        # Also after failed tests (the build was good); not in a cancelled run, which a newer run
+        # replaces: saving 260 MB there kept a runner from the queue for minutes.
+        if: ${{ !cancelled() && needs.plan.outputs.save_cache == 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ env.PLAIN_CAS }}
@@ -362,7 +364,7 @@ jobs:
       - name: Save the compilation cache
         # One copy is enough (every device builds the same simulator app): the first job to get
         # here saves it, the others find the key taken and skip.
-        if: always() && matrix.shard == 1 && needs.plan.outputs.save_cache == 'true'
+        if: ${{ !cancelled() && matrix.shard == 1 && needs.plan.outputs.save_cache == 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ env.PLAIN_CAS }}

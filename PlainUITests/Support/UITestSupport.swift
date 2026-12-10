@@ -80,16 +80,27 @@ extension XCUIElement {
     /// Taps a button that a late keyboard can move. On the iPad simulator the full keyboard can
     /// rise a second after the typing ends and slide a form sheet up: a tap computed before the
     /// slide lands where the button was and does nothing (seen in the Notices appeal and the
-    /// banned Passport, 2026-12-10). Waits for the button to hold still, taps, and taps once more
-    /// only when `landed` stays false and the button still reads `label` (it took no tap; the
-    /// app ignores a second send while one is on its way). Returns whether `landed` came true.
+    /// banned Passport, 2026-12-10). Waits for the button to hold still and taps. It taps once
+    /// more only when the first tap changed nothing: `landed` stayed false, `failure` never
+    /// showed and the button never read anything but `label` (no send started). A send that
+    /// started and failed is never sent again here. Returns whether `landed` came true.
     @discardableResult
-    func tapWhenSettled(label: String, within timeout: TimeInterval = 3, landed: () -> Bool) -> Bool {
+    func tapWhenSettled(label: String, failure: XCUIElement, within timeout: TimeInterval = 3,
+                        landed: () -> Bool) -> Bool {
         waitForStableFrame(timeout: 3, interval: 0.3)
         tap()
-        if waitUntil(timeout: timeout, landed) { return true }
-        guard exists, isEnabled, self.label == label, !landed() else { return landed() }
+        var reacted = false
+        let outcome = waitUntil(timeout: timeout) {
+            if exists, self.label != label { reacted = true }
+            if failure.exists { reacted = true }
+            return landed()
+        }
+        if outcome { return true }
+        guard !reacted else { return landed() }
         waitForStableFrame(timeout: 3, interval: 0.3)
+        // Looked at again just before the second tap: anything that changed since means the
+        // first one took after all.
+        guard exists, isEnabled, self.label == label, !failure.exists, !landed() else { return landed() }
         tap()
         return waitUntil(timeout: timeout, landed)
     }

@@ -66,7 +66,7 @@ final class NoticesTests: XCTestCase {
         XCTAssertFalse(entry.buttons["notice.send"].isEnabled, "the arrow waits for 10 characters")
         app.typeText(" and long enough now.")
         XCTAssertTrue(entry.buttons["notice.send"].isEnabled)
-        send(entry.buttons["notice.send"]) { entry.descendants(matching: .any)["notice.waiting"].exists }
+        send(entry.buttons["notice.send"], in: entry) { entry.descendants(matching: .any)["notice.waiting"].exists }
         XCTAssertTrue(entry.descendants(matching: .any)["notice.waiting"].waitFor(timeout: 10), "the entry says Appeal sent")
         XCTAssertFalse(entry.buttons["notice.appeal"].exists, "one appeal per decision")
 
@@ -90,11 +90,11 @@ final class NoticesTests: XCTestCase {
         openNotices(app)
         let entry = noticeEntry(NoticeID.removed, in: app)
         type("It was my own shop, not spam.", into: entry, in: app)
-        send(entry.buttons["notice.send"]) { entry.staticTexts["Couldn't send. Try again."].exists }
+        send(entry.buttons["notice.send"], in: entry) { entry.staticTexts["Couldn't send. Try again."].exists }
         XCTAssertTrue(entry.staticTexts["Couldn't send. Try again."].waitFor(timeout: 10), "the failure's line")
         let field = entry.textViews["notice.field"].exists ? entry.textViews["notice.field"] : entry.textFields["notice.field"]
         XCTAssertEqual(field.value as? String, "It was my own shop, not spam.", "the words stay")
-        send(entry.buttons["notice.send"]) { entry.descendants(matching: .any)["notice.waiting"].exists }
+        send(entry.buttons["notice.send"], in: entry) { entry.descendants(matching: .any)["notice.waiting"].exists }
         XCTAssertTrue(entry.descendants(matching: .any)["notice.waiting"].waitFor(timeout: 10), "the second send goes")
     }
 
@@ -105,7 +105,7 @@ final class NoticesTests: XCTestCase {
         let entry = noticeEntry(NoticeID.removed, in: app)
         type("It was my own shop, not spam.", into: entry, in: app)
         let line = entry.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'You can appeal again'")).firstMatch
-        send(entry.buttons["notice.send"]) { line.exists }
+        send(entry.buttons["notice.send"], in: entry) { line.exists }
         XCTAssertTrue(line.waitFor(timeout: 10), "the limit's line with its time")
         XCTAssertFalse(entry.descendants(matching: .any)["notice.waiting"].exists, "nothing was sent")
     }
@@ -117,10 +117,10 @@ final class NoticesTests: XCTestCase {
         openNotices(app)
         let entry = noticeEntry(NoticeID.hidden, in: app)
         type("This was a fair point about the story.", into: entry, in: app)
-        send(entry.buttons["notice.send"]) { title(of: entry).label.hasPrefix("Comment Removed") }
+        send(entry.buttons["notice.send"], in: entry) { title(of: entry).label.hasPrefix("Comment Removed") }
         XCTAssertTrue(waitUntil(timeout: 10) { title(of: entry).label.hasPrefix("Comment Removed") }, "the removal shows in the hold's place")
         XCTAssertTrue(entry.staticTexts["Spam and scams"].exists)
-        send(entry.buttons["notice.send"]) { entry.descendants(matching: .any)["notice.waiting"].exists }
+        send(entry.buttons["notice.send"], in: entry) { entry.descendants(matching: .any)["notice.waiting"].exists }
         XCTAssertTrue(entry.descendants(matching: .any)["notice.waiting"].waitFor(timeout: 10), "sent against the removal")
     }
 
@@ -150,7 +150,7 @@ final class NoticesTests: XCTestCase {
         // The arrow is on before the tap that sends.
         let arrow = app.buttons["notice.send"]
         XCTAssertTrue(waitUntil(timeout: 5) { arrow.isEnabled && arrow.isHittable }, "the send arrow is on")
-        send(arrow) { app.descendants(matching: .any)["notice.waiting"].exists }
+        send(arrow, in: app) { app.descendants(matching: .any)["notice.waiting"].exists }
         XCTAssertTrue(app.descendants(matching: .any)["notice.waiting"].waitFor(timeout: 10), "Appeal sent")
 
         app.buttons["banned.notices"].tap()
@@ -267,8 +267,9 @@ final class NoticesTests: XCTestCase {
 
     /// The arrow's tap, made where the arrow rests: an iPad's keyboard can rise after the typing
     /// and slide the sheet under a tap (`tapWhenSettled`). The caller asserts the outcome.
-    private func send(_ arrow: XCUIElement, landed: () -> Bool) {
-        arrow.tapWhenSettled(label: "Send Appeal", landed: landed)
+    private func send(_ arrow: XCUIElement, in scope: XCUIElement, landed: () -> Bool) {
+        let failure = scope.descendants(matching: .any)["notice.failure"].firstMatch
+        arrow.tapWhenSettled(label: "Send Appeal", failure: failure, landed: landed)
     }
 
     /// Appeal, then the words into its field.

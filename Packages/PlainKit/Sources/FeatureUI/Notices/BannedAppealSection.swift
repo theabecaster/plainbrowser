@@ -55,15 +55,18 @@ struct BannedAppealSection: View {
                 .foregroundStyle(Style.accent)
                 .frame(minHeight: Metrics.tapTarget)
                 .accessibilityIdentifier("banned.notices")
+                .modifier(FadesInOnArrival(when: reduceMotion))
                 .transition(.opacity)
             }
         }
         .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: notices.ban)
         .onChange(of: notices.others.isEmpty, initial: true) { old, empty in
             guard listed == empty else { return }
-            // The first look sets it as it is; a change after it moves on the curve.
-            if old == empty { listed = !empty; return }
-            withAnimation(reduceMotion ? Motion.crossfadeAnimation : Motion.quick) { listed = !empty }
+            // The first look sets it as it is; a change after it moves on the curve. Under
+            // Reduce Motion places take their end at once and the link alone fades in
+            // (`FadesInOnArrival`, docs/ui-motion.md §4.4).
+            if old == empty || reduceMotion { listed = !empty; return }
+            withAnimation(Motion.quick) { listed = !empty }
         }
         .task {
             // The ban's entry is what this screen is for: read now unless it is already here.
@@ -121,6 +124,22 @@ struct BannedAppealSection: View {
         }
         .tint(Style.accent)
         .accessibilityIdentifier("banned.support")
+    }
+}
+
+/// Under Reduce Motion, a view that arrives fades in where it stands while what is around it
+/// takes its place at once (docs/ui-motion.md §4.4); otherwise nothing.
+private struct FadesInOnArrival: ViewModifier {
+    let when: Bool
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(!when || shown ? 1 : 0)
+            .onAppear {
+                guard when else { return }
+                withAnimation(Motion.crossfadeAnimation) { shown = true }
+            }
     }
 }
 #endif

@@ -15068,6 +15068,17 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
   (`NoticesCenter.openFromNotification` returns nil once its task is cancelled). The toast's
   signpost moved to the shell's show, so a toast owed from an earlier open counts and one held
   under a sheet does not; opening and cancelling an appeal's field get their own events.
+- **The banned Passport's Notices link arrives on an explicit animation (strip, 2026-12-10).**
+  Its arrival still stepped Sign Out and Delete Account 27 pt in one 90 ms frame at a quarter
+  speed: the value-scoped `.animation` on the stack did not carry that relayout. The link now
+  shows from local state set in `withAnimation`. Under Reduce Motion the buttons take their
+  place at once and the link alone fades in (round 23).
+- **A late iPad keyboard, not the app, made the banned appeal test flaky.** On the iPad
+  simulator the full keyboard can rise a second after the typing and slide the sheet up; a tap
+  computed before the slide lands on nothing (log: field shot without a keyboard at 12.38 s, tap
+  at 12.93 s, keyboard up at 14.15 s, no send). The Notices tests tap Send where it rests and
+  tap again only when the first changed nothing (round 23: a send that started, or failed, is
+  never sent again by the test).
 - **The banned Passport's buttons move with the ban's entry.** The strip showed Sign Out and
   Delete Account jump 41 pt in one frame while the notice above eased in. The animation now sits
   on the stack that holds both.

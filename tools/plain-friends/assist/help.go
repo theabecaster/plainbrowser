@@ -22,6 +22,9 @@ type Help struct {
 	Phrases  map[string]map[string][]string // group → language → phrases
 	Lines    map[string]map[string]string   // fixed line name → language → text
 	Strings  []string                       // optional: the build's control names
+	// Releases are the release notes the bundle holds (releases.go): only
+	// the bot's copies have them, never the app's bundle.
+	Releases []Release
 	// Hash is the sha256 of the bundle's bytes (hex), set once when a bundle
 	// is read (ParseHelpJSON); the eval trace reports it as help_hash.
 	Hash string
@@ -75,6 +78,7 @@ func ParseHelpJSON(data []byte) (*Help, error) {
 		Phrases  map[string]json.RawMessage `json:"phrases"`
 		Lines    map[string]json.RawMessage `json:"lines"`
 		Strings  []string                   `json:"strings"`
+		Releases []Release                  `json:"releases"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("help bundle: %w", err)
@@ -82,7 +86,7 @@ func ParseHelpJSON(data []byte) (*Help, error) {
 	if raw.Build < 0 || len(raw.Articles) == 0 {
 		return nil, fmt.Errorf("help bundle: bad build or no articles")
 	}
-	h := &Help{Build: raw.Build, Articles: raw.Articles, Places: raw.Places, Strings: raw.Strings,
+	h := &Help{Build: raw.Build, Articles: raw.Articles, Places: raw.Places, Strings: raw.Strings, Releases: raw.Releases,
 		Phrases: map[string]map[string][]string{}, Lines: map[string]map[string]string{}, Hash: HashBytes(data)}
 	// The shipped bundle (scripts/help-build.sh) is language first: phrases[lang][group] with
 	// small talk nested one level (phrases[lang]["smalltalk"][group]) and lines[lang][key]. Older
@@ -420,6 +424,7 @@ type DirSource struct {
 
 	mu    sync.Mutex
 	cache map[int64]*Help
+	notesCache
 }
 
 func (d *DirSource) Help(build int64) (*Help, bool) {

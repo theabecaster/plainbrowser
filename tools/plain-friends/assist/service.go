@@ -291,6 +291,50 @@ type Service struct {
 	nextRun  int
 	dropped  map[string]int // day → over-cap drops, in memory, for Status
 	droppedM sync.Mutex
+
+	// fixtures caches the release eval's fixture builds (fixtures.go), made
+	// from the dev help; only eval questions on the dev server reach it.
+	fixtures  map[fixtureKey]*Help
+	fixturesM sync.Mutex
+}
+
+type fixtureKey struct {
+	base  *Help
+	build int64
+}
+
+// fixtureHelp gives fixture build b's help, made once from base.
+func (s *Service) fixtureHelp(base *Help, b int64) (*Help, bool) {
+	s.fixturesM.Lock()
+	defer s.fixturesM.Unlock()
+	k := fixtureKey{base, b}
+	if h, ok := s.fixtures[k]; ok {
+		return h, true
+	}
+	h, ok := FixtureHelp(base, b)
+	if !ok {
+		return nil, false
+	}
+	if s.fixtures == nil {
+		s.fixtures = map[fixtureKey]*Help{}
+	}
+	s.fixtures[k] = h
+	return h, true
+}
+
+// releasesFor picks the release notes block for a question from build b
+// (releases.go): the newest notes the help source knows, or a fixture's own
+// notes. Production never shows unreleased lines.
+func (s *Service) releasesFor(h *Help, b int64, fixture bool, articles []Article) Releases {
+	notes := h.Releases
+	if ns, ok := s.cfg.Help.(NotesSource); ok && !fixture {
+		notes = ns.Notes()
+	}
+	ids := make([]string, 0, len(articles))
+	for _, a := range articles {
+		ids = append(ids, a.ID)
+	}
+	return SelectReleases(notes, b, ids, s.cfg.Dev)
 }
 
 // New creates the service and its tables (assist_*) in the shared SQLite
@@ -503,6 +547,14 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		tr.at(StageHelp, "")
 		return Outcome{}, nil
 	}
+	// A release eval question names a fixture build (fixtures.go): only an
+	// eval question, only on the dev server.
+	fixture := false
+	if ev != nil && s.cfg.Dev && IsFixtureBuild(q.Build) {
+		if fh, ok := s.fixtureHelp(h, q.Build); ok {
+			h, fixture = fh, true
+		}
+	}
 	lang := q.Lang
 	if lang != "es" {
 		lang = "en"
@@ -531,11 +583,15 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	}
 	req := BuildRequest(h, q.Text, lang, thread)
 	req.SafetyID = s.safetyID(q.Account)
+	req.Releases = s.releasesFor(h, q.Build, fixture, req.Articles)
 	if tr != nil {
 		for _, a := range req.Articles {
 			tr.Articles = append(tr.Articles, a.ID)
 		}
 		tr.Places = append(tr.Places, req.Places...)
+		for _, l := range req.Releases.Lines {
+			tr.Releases = append(tr.Releases, l.Kind+" "+l.Article)
+		}
 	}
 
 	// Moderation of the question (free): only with time left for the answer.

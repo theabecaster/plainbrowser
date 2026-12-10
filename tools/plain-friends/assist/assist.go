@@ -79,6 +79,9 @@ type Request struct {
 	// SafetyID is the asker's safety identifier (grade.go, SafetyID): sent
 	// as OpenAI's safety_identifier, never in the prompt; "" sends none.
 	SafetyID string
+	// Releases is the person's version and the newer builds' note lines
+	// (releases.go); empty for a build the notes cannot place.
+	Releases Releases
 }
 
 // Usage is what the provider billed for one answer, retry included.

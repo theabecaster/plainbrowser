@@ -79,7 +79,7 @@ func Check(r Reply, req Request, h *Help) Checked {
 	if r.Place != "" && !contains(req.Places, r.Place) {
 		return Checked{Reason: "place not among the articles' places: " + r.Place}
 	}
-	if reason := TextProblem(r.Text, h); reason != "" {
+	if reason := textProblem(r.Text, h, allowedVersions(req)); reason != "" {
 		return Checked{Reason: reason}
 	}
 	return Checked{Send: true, Kind: r.Kind, Text: r.Text, Place: r.Place, Offer: r.Offer, Model: true}
@@ -151,6 +151,20 @@ var (
 	// Obfuscated dots in a link: "example[.]com", "example dot com".
 	reDotMarks = strings.NewReplacer("[.]", ".", "(.)", ".", "{.}", ".", "[dot]", ".", "(dot)", ".")
 	reDotWord  = regexp.MustCompile(`(?i)(^|[^\p{L}\p{N}])([\p{L}\p{N}][\p{L}\p{N}-]*) (dot|punto) (\p{L}{2,6})([^\p{L}\p{N}]|$)`)
+	// A version of Plain: "Plain 1.3", "version 1.3", "versión 1.3".
+	reVersion = regexp.MustCompile(`(?i)` + wordStart + `(plain|version|versi[oó]n)\s+v?(\d+(\.\d+)+)`)
+	// "fixed in Plain 1.3": a shipped fix, allowed when 1.3 is in the notes.
+	reFixedIn = regexp.MustCompile(`(?i)(^|[^\p{L}\p{N}])(fixed|arreglad[oa]|corregid[oa])\s+(?:in|en)\s+(?:la\s+)?(?:plain|versi[oó]n|version)\s+v?(\d+(?:\.\d+)+)`)
+	// Dates: a month with a day, a month after "in", "by" or "until", a
+	// numeric date, a year. ("May" alone is a word, not a month.)
+	reDate = regexp.MustCompile(`(?i)` + wordStart + `(` +
+		`(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?)\.?\s+\d{1,2}(st|nd|rd|th)?` +
+		`|\d{1,2}(st|nd|rd|th)?\s+(of\s+)?(january|february|march|april|may|june|july|august|september|october|november|december)` +
+		`|(in|by|until|this|next|early|late)\s+(january|february|march|april|june|july|august|september|october|november|december)` +
+		`|\d{1,2}\s+de\s+(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)` +
+		`|(en|para|este|hasta|antes\s+de)\s+(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)` +
+		`|\d{1,2}/\d{1,2}(/\d{2,4})?|\d{4}-\d{2}-\d{2}|20[2-9]\d` +
+		`)` + wordEnd)
 	// A control path: steps joined by ›, or by what a model may write instead.
 	rePath = regexp.MustCompile(`\s*(›|»|→|->|>)\s*`)
 	// Sentence ends, for splitting text into sentences.
@@ -209,8 +223,11 @@ func undotLinks(t string) string {
 
 // TextProblem returns why a reply's text may not be sent, or "". The reason's
 // part before ":" is a category that is safe to log; the rest may quote the
-// model's words.
-func TextProblem(text string, h *Help) string {
+// model's words. It allows no version name: Check allows those of the
+// request's release notes and articles.
+func TextProblem(text string, h *Help) string { return textProblem(text, h, nil) }
+
+func textProblem(text string, h *Help, versions []string) string {
 	if strings.TrimSpace(text) == "" {
 		return "empty text"
 	}
@@ -237,8 +254,21 @@ func TextProblem(text string, h *Help) string {
 		}
 		return "claims to be Abe or a person"
 	}
-	if rePromise.MatchString(t) {
+	if v := UnknownVersion(t, versions); v != "" {
+		return "names a version not in the notes: " + v
+	}
+	// "Fixed in Plain 1.3" names a shipped fix, not a promise, when 1.3 is a
+	// version the notes give.
+	if rePromise.MatchString(reFixedIn.ReplaceAllStringFunc(t, func(m string) string {
+		if contains(versions, reFixedIn.FindStringSubmatch(m)[3]) {
+			return " in Plain"
+		}
+		return m
+	})) {
 		return "promises a fix or a date"
+	}
+	if reDate.MatchString(t) {
+		return "names a date"
 	}
 	if reOutcome.MatchString(t) {
 		return "promises an outcome"
@@ -250,6 +280,39 @@ func TextProblem(text string, h *Help) string {
 		return "names a place not in the build: " + name
 	}
 	return ""
+}
+
+// UnknownVersion returns the first version of Plain the text names that is not
+// in versions, or "". "iOS version 27.2" and "versión 27 de iOS" are iOS's.
+func UnknownVersion(text string, versions []string) string {
+	for _, m := range reVersion.FindAllStringSubmatchIndex(text, -1) {
+		v := text[m[6]:m[7]]
+		before := strings.ToLower(strings.TrimSpace(text[:m[4]]))
+		after := strings.ToLower(text[m[7]:])
+		if strings.HasSuffix(before, "ios") || strings.HasPrefix(after, " of ios") || strings.HasPrefix(after, " de ios") || strings.HasPrefix(after, " del ios") {
+			continue
+		}
+		if !contains(versions, v) {
+			return v
+		}
+	}
+	return ""
+}
+
+// allowedVersions are the version names a reply may say: the release notes'
+// (Releases.Versions) and any the request's articles write ("Plain 1.0 brings").
+func allowedVersions(req Request) []string {
+	out := req.Releases.Versions()
+	for _, a := range req.Articles {
+		for _, text := range []string{a.Title, a.Answer, a.Body} {
+			for _, m := range reVersion.FindAllStringSubmatch(Normalize(text), -1) {
+				if !contains(out, m[3]) {
+					out = append(out, m[3])
+				}
+			}
+		}
+	}
+	return out
 }
 
 // navVerbs lead into a place ("Open the Secret Panel", "toca Delete

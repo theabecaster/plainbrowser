@@ -14,7 +14,8 @@ struct TeamCardsShown: Equatable {
 // Plain Team's chat inside the conversation screen (docs/research/team-friend-design.md §2, §6,
 // §9.2, §10.5): what its cards do, the facts a report carries, and the report's edit sheet.
 extension ConversationViewController {
-    /// The build and the window, as a report and a question carry them: never the model (§9.2).
+    /// The build and the window, as a report and a question carry them (§9.2). A device card adds
+    /// the exact model itself (`TeamChat.deviceDetails`).
     func deviceFacts() -> TeamDeviceFacts {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "1.0"
@@ -89,6 +90,12 @@ extension ConversationViewController {
             presentReportEditor(draft, entry: message.id, line: message.team?.reportLine ?? "")
         case .consent(let yes):
             team.answerConsent(yes, entry: message.id)
+        case .device(let share):
+            // The card folds where it is, and what is below closes up with it (`teamFolds`).
+            team.update(facts: deviceFacts())
+            animateNextLayout = true
+            teamFolds = true
+            team.answerDevice(share, entry: message.id)
         }
     }
 

@@ -61,15 +61,25 @@ public struct TeamAnswer: Sendable, Equatable {
     public var offer: String?
     /// The server's word that the AI wrote it (`"ai": true`); a fixed line from the server is false.
     public var ai: Bool
+    /// Kind `device` only: why it asks for the device details (`TeamDeviceReason`); a device ask
+    /// without a known reason is not an answer at all.
+    public var reason: TeamDeviceReason?
 
-    public init(inReplyTo: String, kind: String, text: String, place: String? = nil, offer: String? = nil, ai: Bool = false) {
+    public init(
+        inReplyTo: String, kind: String, text: String, place: String? = nil, offer: String? = nil, ai: Bool = false,
+        reason: TeamDeviceReason? = nil
+    ) {
         self.inReplyTo = inReplyTo
         self.kind = kind
         self.text = text
         self.place = place
         self.offer = offer
         self.ai = ai
+        self.reason = reason
     }
+
+    /// The kind of a device ask (docs/research/team-assistant-next.md §2).
+    public static let deviceKind = "device"
 
     /// A `team_a` body's bytes; nil for anything else or anything out of bounds.
     public static func parse(_ bytes: Data) -> TeamAnswer? {
@@ -81,10 +91,52 @@ public struct TeamAnswer: Sendable, Equatable {
         else { return nil }
         let text = MessageText.sanitized(raw)
         guard (1...1000).contains(text.unicodeScalars.count) else { return nil }
+        // A device ask names why it asks; one with no reason the app knows is dropped.
+        let reason = TeamBodies.shortString(o, "reason", max: 16).flatMap(TeamDeviceReason.init(rawValue:))
+        if kind == deviceKind, reason == nil { return nil }
         return TeamAnswer(
             inReplyTo: reply, kind: kind, text: text, place: TeamBodies.shortString(o, "place", max: 64),
-            offer: TeamBodies.shortString(o, "offer", max: 16), ai: (try? o.bool("ai")) == true
+            offer: TeamBodies.shortString(o, "offer", max: 16), ai: (try? o.bool("ai")) == true,
+            reason: kind == deviceKind ? reason : nil
         )
+    }
+}
+
+/// Why Plain Team's assistant asks for the device details: whether a feature is in the person's
+/// version, something that depends on the screen or model, or a problem it cannot look into
+/// without them. The words it asks with are fixed per reason, never the model's.
+public enum TeamDeviceReason: String, Sendable, Codable, CaseIterable {
+    case version, screen, problem
+}
+
+/// The device details a device card shows and, after Share, sends (`team_device`): exactly these,
+/// fixed when the card is made.
+public struct TeamDeviceDetails: Sendable, Hashable, Codable {
+    public var version: String
+    public var build: Int
+    public var ios: String
+    /// The exact model ("iPhone 17 Pro"), or the hardware identifier when the app does not know
+    /// its name (`TeamDeviceModels`).
+    public var model: String
+    /// `phone-small`, `phone-large`, `tablet`.
+    public var device: String
+    /// `en` or `es`: the language of the question it answers.
+    public var lang: String
+
+    public init(version: String, build: Int, ios: String, model: String, device: String, lang: String) {
+        self.version = version
+        self.build = build
+        self.ios = ios
+        self.model = model
+        self.device = device
+        self.lang = lang
+    }
+
+    /// The rows the card shows, one per detail, in the order they go: "Plain 1.3 (2612101200)",
+    /// "iOS 27.2", "iPhone 17 Pro", "English".
+    public var rows: [String] {
+        let language = Locale(identifier: "en").localizedString(forLanguageCode: lang) ?? lang
+        return ["Plain \(version) (\(build))", "iOS \(ios)", model, language]
     }
 }
 
@@ -106,7 +158,7 @@ public struct TeamReport: Sendable, Equatable, Codable {
     public var version: String
     public var build: Int
     public var ios: String
-    /// `phone-small`, `phone-large` or `tablet`: never the model.
+    /// `phone-small`, `phone-large` or `tablet`: a report carries no model.
     public var device: String
     public var lang: String
 
@@ -122,7 +174,7 @@ public struct TeamReport: Sendable, Equatable, Codable {
     }
 }
 
-/// The person's bodies to Plain Team (§18): `team_report`, `team_q`, `team_consent`. Class
+/// The person's bodies to Plain Team (§18): `team_report`, `team_q`, `team_consent`, `team_device`. Class
 /// `control`, notify `none`, sealed to Plain Team's devices only.
 public enum TeamBodies {
     static func shortString(_ o: JSONObjectReader, _ name: String, max: Int) -> String? {
@@ -149,13 +201,30 @@ public enum TeamBodies {
         ])
     }
 
+    /// `can`: the cards this build can show beyond an answer's (`device`: the device card), so
+    /// Plain Team never asks a build for something it cannot show.
     public static func question(
-        id: String, text: String, build: Int, lang: String, provider: String, epoch: Int, expires: Int, max: Int
+        id: String, text: String, build: Int, lang: String, provider: String, epoch: Int, expires: Int, max: Int, can: [String] = []
     ) -> Data {
-        json([
+        var object: [String: Any] = [
             "t": "team_q", "v": 1, "id": id, "text": clean(text, max: max), "build": build, "lang": lang, "provider": provider,
             "epoch": epoch, "expires": expires,
+        ]
+        if !can.isEmpty { object["can"] = can }
+        return json(object)
+    }
+
+    /// The device card's Share: exactly the details it showed, for the ask of question `inReplyTo`.
+    public static func device(_ d: TeamDeviceDetails, inReplyTo: String) -> Data {
+        json([
+            "t": "team_device", "v": 1, "in_reply_to": inReplyTo, "version": d.version, "build": d.build, "ios": d.ios, "model": d.model,
+            "device": d.device, "lang": d.lang,
         ])
+    }
+
+    /// The device card's Not Now: nothing but the choice.
+    public static func deviceDeclined(inReplyTo: String) -> Data {
+        json(["t": "team_device", "v": 1, "in_reply_to": inReplyTo, "declined": true])
     }
 
     public enum ConsentState: String, Sendable { case yes, no, off }
@@ -165,6 +234,6 @@ public enum TeamBodies {
     }
 
     /// The kinds Plain Team's bodies use, for the receive path's checks.
-    public static let personKinds: Set<String> = ["team_report", "team_q", "team_consent"]
+    public static let personKinds: Set<String> = ["team_report", "team_q", "team_consent", "team_device"]
     public static let answerKind = "team_a"
 }

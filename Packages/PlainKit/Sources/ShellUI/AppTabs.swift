@@ -28,6 +28,8 @@ public final class AppTabs {
     /// The write that follows `loading`, which every save on leaving before it ends waits for
     /// (`flush`).
     private(set) var flushAfterLoad: Task<Void, Never>?
+    /// The saves waiting for `flushAfterLoad` (AppTabsLoadTests).
+    private(set) var flushWaiters = 0
     /// The saved session is in the store.
     private(set) var isLoaded = false
     /// The saved profile list was read (not a failed read standing in as empty), so data of
@@ -169,7 +171,9 @@ public final class AppTabs {
                 flushAfterLoad = nil
             }
             flushAfterLoad = write
+            flushWaiters += 1
             await write.value
+            flushWaiters -= 1
             return
         }
         await store.flush()

@@ -63,7 +63,11 @@ with_timeout_group() {
     my $secs = shift;
     my $pid = fork() // die "fork: $!";
     if ($pid == 0) { setpgrp(0, 0); exec @ARGV or die "exec: $!"; }
+    my $ending = 0;
     my $end = sub {
+      # Once: the first reason stands (a TERM just before the limit stays 143).
+      return if $ending++;
+      alarm 0;
       kill "TERM", -$pid;
       for (1 .. 100) { last if waitpid(-$pid, 1) == -1 && !kill(0, -$pid); select(undef, undef, undef, 0.1); }
       kill "KILL", -$pid;
@@ -210,9 +214,10 @@ sim_boot_quiet() {
 # in 25 minutes. Leaves the simulator booted; the time goes to stderr.
 sim_warm_screen_time() {
   local udid=$1 start=$EPOCHSECONDS tries=0 rc left; shift
-  xcrun simctl boot $udid 2>/dev/null || true
-  with_timeout 900 xcrun simctl bootstatus $udid -b >/dev/null || { print -u2 "sim: the simulator did not boot"; return 1; }
   mkdir -p build
+  xcrun simctl boot $udid 2>/dev/null || true
+  with_timeout 900 xcrun simctl bootstatus $udid -b >/dev/null \
+    || { print -u2 "sim: the simulator did not boot"; sim_warm_save "the warm-up's simulator did not boot"; return 1; }
   while (( EPOCHSECONDS - start < 1500 )); do
     (( ++tries ))
     rc=0

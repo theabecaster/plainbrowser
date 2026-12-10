@@ -57,20 +57,23 @@ import Testing
             await app.flush()
             saved.isSet = true
         }
-        // Tasks on the main actor run in turn, so a few turns bring the save into its wait: the
-        // write after the load is set up, and the save has not ended.
-        for _ in 0..<200 where app.flushAfterLoad == nil { await Task.yield() }
-        #expect(app.flushAfterLoad != nil)
+        // The save reaches its wait for the write after the load (bounded: a save that never
+        // gets there fails here, and the gate still opens below).
+        for _ in 0..<10_000 where app.flushWaiters < 1 { await Task.yield() }
+        #expect(app.flushWaiters == 1)
+        let write = app.flushAfterLoad
+        #expect(write != nil)
         #expect(!saved.isSet)
         // Leaving again meanwhile waits for the same write (its own background task holds until
-        // it is done). The main actor runs its jobs in the order they were queued, so the yields
-        // below run this task up to its wait.
+        // it is done).
         let again = Flag()
         let second = Task {
             await app.flush()
             again.isSet = true
         }
-        for _ in 0..<200 { await Task.yield() }
+        for _ in 0..<10_000 where app.flushWaiters < 2 && !again.isSet { await Task.yield() }
+        #expect(app.flushWaiters == 2)
+        #expect(app.flushAfterLoad == write)
         #expect(!again.isSet)
         #expect(!saved.isSet)
         await gate.open()

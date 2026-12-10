@@ -58,7 +58,10 @@ final class HelpPlaceCaptureTests: XCTestCase {
     /// From Messages on screen to well after the mark: every frame the runner can take.
     private func strip(_ id: String, name: String, pages: [String] = []) {
         let app = launch(id, pages: pages, speed: "0.2")
-        XCTAssertTrue(app.descendants(matching: .any)["messages"].firstMatch.waitFor(timeout: 60), "Messages shows")
+        // A page's place can leave Messages before the first poll on a fast simulator: the strip
+        // starts at Messages or, failing that, already on the way to the place.
+        let messages = app.descendants(matching: .any)["messages"].firstMatch
+        XCTAssertTrue(waitUntil(timeout: 60) { messages.exists || probe(app, id) }, "Messages or the place shows")
         let start = Date()
         var frame = 0
         var markedAt: Date?

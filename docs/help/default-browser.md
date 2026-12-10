@@ -2,6 +2,8 @@
 title: Make Plain your default browser
 title_es: Plain como navegador predeterminado
 keys: { en: [default browser, open links in plain, set default, instead of safari, links open in safari, default app], es: [navegador predeterminado, abrir enlaces en plain, en vez de safari] }
+context: { en: "iPhone Settings: make links from other apps open in Plain.", es: "Ajustes del iPhone: que los enlaces de otras apps abran en Plain." }
+asks: { en: ["open links from other apps in plain", "make plain my first choice browser", "links open in safari instead", "switch from safari to plain", "use plain for everything", "set the default web app", "how do i change my default browser", "tapping a link in messages opens the wrong app"], es: ["abrir enlaces de otras apps en plain", "hacer a plain mi navegador principal", "los enlaces abren en safari", "cambiar de safari a plain", "usar plain para todo", "como cambio mi navegador predeterminado"] }
 place: none
 kind: howto
 since: 2612091530

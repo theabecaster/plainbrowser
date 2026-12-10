@@ -2,6 +2,8 @@
 title: What you can do with a link
 title_es: Qué puedes hacer con un enlace
 keys: { en: [link menu, long press link, touch and hold link, open in new tab, open in background, open link in other pane, open in new window, open link in private tab, copy link, share link, download file, open link without leaving, open link beside page, open link next to page, link side by side], es: [menú de enlace, mantener pulsado enlace, abrir en nueva pestaña, abrir en segundo plano, copiar enlace, abrir en otra ventana, descargar archivo, abrir enlace sin salir, abrir enlace al lado, compartir enlace] }
+context: { en: "Touch and hold a link on a page: open, copy, share or download it.", es: "Mantén pulsado un enlace en una página: abrirlo, copiarlo o compartirlo." }
+asks: { en: ["open a link without leaving this page", "copy the address of a link", "open a link in a private tab", "download the file behind a link", "preview a link before opening", "send a link to someone", "open a link in the background", "what happens when i hold a link"], es: ["abrir un enlace sin salir de esta pagina", "copiar la direccion de un enlace", "abrir un enlace en una pestaña privada", "descargar el archivo de un enlace", "ver un enlace antes de abrirlo", "abrir un enlace en segundo plano"] }
 place: none
 kind: howto
 since: 2612091530

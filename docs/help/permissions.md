@@ -2,6 +2,8 @@
 title: Camera, microphone and location for a site
 title_es: Cámara, micrófono y ubicación para un sitio
 keys: { en: [permission, location, camera, microphone, allow location, site asked, motion, said no to location, denied permission], es: [permisos, ubicación, cámara, micrófono, permitir ubicación, la página pide fotos] }
+context: { en: "Site Settings: let a site use your camera, microphone or location.", es: "Site Settings: deja que un sitio use tu cámara, micrófono o ubicación." }
+asks: { en: ["a site can't use my camera", "allow the microphone for a video call", "stop a website asking for my location", "i said no by accident and now it won't work", "take back camera access", "why is location blocked", "what can this site see", "video call has no sound"], es: ["un sitio no puede usar mi camara", "permitir el microfono para una videollamada", "que un sitio deje de pedir mi ubicacion", "dije que no por error y ya no funciona", "quitar el acceso a la camara", "por que esta bloqueada la ubicacion"] }
 place: page.permissions
 kind: howto
 since: 2612091530

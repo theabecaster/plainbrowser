@@ -2,6 +2,8 @@
 title: Open Plain from Control Center or the Lock Screen
 title_es: Abrir Plain desde el Centro de control o la pantalla bloqueada
 keys: { en: [control center, lock screen control, action button, search in plain, add a control], es: [centro de control, control de pantalla bloqueada, botón de acción, añadir un control] }
+context: { en: "Control Center or Lock Screen: one press to search or go private.", es: "Centro de control o pantalla bloqueada: un toque para buscar o ir privado." }
+asks: { en: ["open plain from the lock screen", "button to start a search quickly", "private tab from control center", "put plain on the action button", "quick launch for search", "shortcut button on my phone", "start a private tab without opening the app", "add plain to control center"], es: ["abrir plain desde la pantalla bloqueada", "boton para empezar una busqueda rapido", "pestaña privada desde el centro de control", "poner plain en el boton de accion", "atajo para buscar rapido", "agregar plain al centro de control"] }
 place: none
 kind: howto
 since: 2612091530

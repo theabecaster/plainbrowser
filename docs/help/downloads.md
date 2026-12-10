@@ -2,6 +2,8 @@
 title: Downloads
 title_es: Descargas
 keys: { en: [download, downloads, downloaded file, where is my file, files app, saved file, my downloads, downloaded files, find download, cancel download, download failed, downloading], es: [descargas, archivo descargado, dónde está mi archivo, lo que descargué, descargué, mis descargas, dónde encuentro mis descargas, archivos descargados, descargar archivo, cancelar descarga] }
+context: { en: "More menu: files you downloaded, where they live, how to stop one.", es: "Menú More: archivos que descargaste, dónde están y cómo cancelar uno." }
+asks: { en: ["where did my download go", "find the file i saved", "save a pdf to my phone", "cancel a download in progress", "download failed how do i retry", "how do i delete a downloaded file", "open a file after it finishes", "how do i download something"], es: ["donde quedo mi descarga", "encontrar el archivo que guarde", "guardar un pdf en mi telefono", "cancelar una descarga en curso", "fallo la descarga como reintento", "como borro un archivo descargado"] }
 place: downloads
 kind: howto
 since: 2612091530

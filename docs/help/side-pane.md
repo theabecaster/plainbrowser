@@ -2,6 +2,8 @@
 title: The side pane
 title_es: El panel lateral
 keys: { en: [side pane, side panel, history beside page, find beside page, reader beside page, messages beside page, pane width, wider, narrower, full width, divider, resize pane, ipad sidebar], es: [panel lateral, ancho del panel, más ancho, más estrecho, divisor, historial al lado, mensajes al lado, al lado de la página] }
+context: { en: "Wide screens: keep Reader, Find, History or Messages next to the page.", es: "Pantallas anchas: Reader, Find, History o Messages junto a la página." }
+asks: { en: ["chat while browsing", "keep my messages next to the page", "see history beside the page", "make the panel wider", "panel is covering my page", "hide the side panel", "read and search at once on ipad", "keyboard shortcut for the sidebar"], es: ["chatear mientras navego", "tener mis mensajes junto a la pagina", "ver el historial al lado de la pagina", "hacer el panel mas ancho", "el panel tapa mi pagina", "ocultar el panel lateral"] }
 place: none
 kind: howto
 since: 2612091530

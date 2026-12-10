@@ -2,6 +2,8 @@
 title: Plain blocked a page
 title_es: Plain bloqueó una página
 keys: { en: [blocked page, page blocked, stopped this page, open anyway, can't open link, blocked link], es: [página bloqueada, abrir de todos modos, enlace bloqueado] }
+context: { en: "A page Plain stopped: why it did that and how to open it anyway.", es: "Una página que Plain detuvo: por qué y cómo abrirla de todos modos." }
+asks: { en: ["why won't this page open", "plain says it blocked a site", "i need the page anyway", "the site only shows ads", "how do i get past the block", "undo allowing a blocked page", "open page plain refused", "why does it say blocked"], es: ["por que no abre esta pagina", "plain dice que bloqueo un sitio", "necesito la pagina de todos modos", "como paso el bloqueo", "deshacer el permiso de una pagina", "por que dice bloqueado"] }
 place: page.contentBlocking
 kind: problem
 since: 2612091530

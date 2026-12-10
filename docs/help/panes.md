@@ -2,6 +2,8 @@
 title: Open a page in the other pane
 title_es: Abrir una página en el otro panel
 keys: { en: [other pane, open in other pane, swap panes, close pane, two pages, side by side, second page, split link, ipad panes, duo panes], es: [otro panel, abrir en el otro panel, intercambiar paneles, cerrar panel, dos páginas, lado a lado] }
+context: { en: "Wide screens: show a second page beside the first.", es: "Pantallas anchas: muestra una segunda página junto a la primera." }
+asks: { en: ["see two websites at once", "put pages side by side", "compare two pages", "use two screens in the browser", "split the screen", "open this link next to my page", "swap the two sides", "close one side"], es: ["ver dos sitios a la vez", "poner paginas lado a lado", "comparar dos paginas", "usar dos pantallas en el navegador", "dividir la pantalla", "abrir este enlace junto a mi pagina"] }
 place: none
 kind: howto
 since: 2612091530

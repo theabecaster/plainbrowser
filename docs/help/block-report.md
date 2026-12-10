@@ -2,6 +2,8 @@
 title: Block or report someone
 title_es: Bloquear o denunciar a alguien
 keys: { en: [block, report, harassment, spam, abuse, unwanted messages, stop messaging me, someone keeps messaging, creep, report reasons, why report, report a comment, nearby messages, scam, child safety, will they know i blocked, block someone, report a message, harassing, bullying, bothering me, blocked, blocking], es: [bloquear, denunciar, reportar, acoso, spam, que deje de escribirme, motivo de la denuncia, denunciar comentario, estafa, denuncio un mensaje, denunciar un mensaje, reportar mensaje, denunciar a alguien, bloqueo a alguien, bloquear a una persona, me molesta, me acosa, se entera, me está acosando] }
+context: { en: "Chats and comments: stop someone, or tell Plain about bad behavior.", es: "Chats y comentarios: detén a alguien o avisa a Plain de mala conducta." }
+asks: { en: ["someone is harassing me", "how do i stop a person from messaging me", "report a rude message", "will they know i blocked them", "report a scam", "someone is sending me spam", "who do i tell about a threat", "report a bad comment on a site"], es: ["alguien me esta acosando", "como evito que me escriba una persona", "reportar un mensaje ofensivo", "sabra que lo bloquee", "reportar una estafa", "alguien me manda spam"] }
 place: none
 kind: howto
 since: 2612091530

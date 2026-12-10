@@ -22,7 +22,7 @@ An article is docs/help/<id>.md:
     La respuesta en español, con los nombres de los controles en inglés, como en la pantalla.
 
 The bundle (§18, extended with `changed`, `phrases` and `lines`):
-    {"build": n, "articles": [{id, title, titles{en,es}, keys{en,es}, place|null, kind, since,
+    {"build": n, "articles": [{id, title, titles{en,es}, keys{en,es}, context{en,es}?, asks{en[],es[]}?, place|null, kind, since,
      answer{en,es}, body{en,es}, changed[{build, note}]}], "places": [ids], "phrases": {...},
      "lines": {...}}
 
@@ -80,6 +80,24 @@ def _keys(value, where):
     return out
 
 
+def _quoted(value, where, name, many):
+    """{ en: "a", es: "b" } (many: { en: ["a", "b"], es: [...] }) -> {"en": ..., "es": ...}"""
+    v = value.strip()
+    if not (v.startswith("{") and v.endswith("}")):
+        raise HelpError(f"{where}: {name} must be {{ en: ..., es: ... }}")
+    s = r'"(?:[^"\\]|\\.)*"'
+    pat = rf"\s*(en|es)\s*:\s*(\[\s*(?:{s}\s*,?\s*)*\]|{s})\s*,?"
+    body, pos, out = v[1:-1], 0, {}
+    for m in re.finditer(pat, body):
+        if m.start() != pos:
+            break
+        pos = m.end()
+        out[m.group(1)] = json.loads(m.group(2))
+    if body[pos:].strip() or set(out) != set(LANGS) or any(isinstance(x, list) != many for x in out.values()):
+        raise HelpError(f"{where}: cannot read {name}: use {{ en: ..., es: ... }} with {'lists' if many else 'one quoted line'}")
+    return out
+
+
 def _changed(value, where):
     """{ 2612110900: "note", ... } -> [{"build": n, "note": s}], sorted by build."""
     v = value.strip()
@@ -132,7 +150,7 @@ def parse_article(path):
     for k in need:
         if k not in meta:
             raise HelpError(f"{where}: front matter needs {k}")
-    extra = set(meta) - set(need)
+    extra = set(meta) - set(need) - {"context", "asks"}
     if extra:
         raise HelpError(f"{where}: unknown front matter {sorted(extra)}")
     if meta["kind"] not in KINDS:
@@ -151,6 +169,8 @@ def parse_article(path):
         "title": meta["title"],
         "titles": {"en": meta["title"], "es": meta["title_es"]},
         "keys": _keys(meta["keys"], where),
+        **({"context": _quoted(meta["context"], where, "context", False)} if "context" in meta else {}),
+        **({"asks": _quoted(meta["asks"], where, "asks", True)} if "asks" in meta else {}),
         "place": None if meta["place"] == "none" else meta["place"],
         "kind": meta["kind"],
         "since": int(meta["since"]),

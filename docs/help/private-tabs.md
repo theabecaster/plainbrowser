@@ -2,6 +2,8 @@
 title: Private tabs
 title_es: Pestañas privadas
 keys: { en: [private, private tab, incognito, private browsing, no history, secret tab, lock private tabs, face id private, browse privately, private mode, without a trace, leave no trace, don't save history, switch to private, go to private tabs, private tabs], es: [privado, pestaña privada, incógnito, navegación privada, modo privado, modo incógnito, navegar en privado, sin dejar rastro, sin historial, ir a pestañas privadas, cambiar a privado, abrir una pestaña privada] }
+context: { en: "Tabs: browse without a trace, locked with Face ID when you leave.", es: "Pestañas: navega sin dejar rastro, con bloqueo de Face ID al salir." }
+asks: { en: ["browse without saving history", "incognito mode", "open a private window", "why does it ask face id for private tabs", "private tabs locked", "turn off the private lock", "open a link privately", "private browsing is locked"], es: ["navegar sin guardar historial", "modo incognito", "abrir una ventana privada", "por que pide face id para las pestañas privadas", "pestañas privadas bloqueadas", "abrir un enlace en privado"] }
 place: tabs.private
 kind: howto
 since: 2612091530

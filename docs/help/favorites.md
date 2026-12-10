@@ -2,6 +2,8 @@
 title: Favorites, and bookmarks you imported
 title_es: Favorites y marcadores importados
 keys: { en: [favorites, bookmarks, imported bookmarks, find bookmarks, saved sites, where are my bookmarks, safari bookmarks, rename favorite, delete favorite, remove favorite, reorder favorites, change order of favorites, rearrange favorites, edit favorites, move a favorite, favorites in address bar, favourites, favourite], es: [favoritos, marcadores, marcadores importados, dónde están mis marcadores, renombrar favorito, cambiar el nombre de un favorito, editar favoritos, borrar favorito, eliminar favorito, ordenar favoritos, cambiar el orden de favoritos, mover favoritos, sitios guardados, quitar un favorito, marcador] }
+context: { en: "More menu: your saved sites and imported bookmarks, one list.", es: "Menú More: tus sitios guardados y marcadores importados, en una lista." }
+asks: { en: ["where are my bookmarks", "rearrange my saved sites", "rename a saved page", "my bookmarks from chrome are flat", "favorites list is empty", "how do i delete a bookmark", "reorder favorites", "open my saved sites from the address bar"], es: ["donde estan mis marcadores", "reordenar mis sitios guardados", "cambiar el nombre de una pagina guardada", "mi lista de favoritos esta vacia", "como borro un marcador", "abrir mis sitios guardados desde la barra"] }
 place: favorites
 kind: howto
 since: 2612091530

@@ -2,6 +2,8 @@
 title: Sign in with a different account
 title_es: Entrar con otra cuenta
 keys: { en: [different account, switch account, another account, use a new account, different email, use this account, wrong account, other account, sign in again], es: [otra cuenta, cambiar de cuenta, cuenta diferente, usar una cuenta nueva, otro correo] }
+context: { en: "Signing in with another account: what switching deletes on this phone.", es: "Entrar con otra cuenta: qué borra el cambio en este teléfono." }
+asks: { en: ["it says this is a different account", "sign in with another email", "what happens to my chats if i switch", "use a new account", "stay as i was", "why did my sign in not match", "will my old messages be lost", "different account warning"], es: ["dice que es una cuenta diferente", "entrar con otro correo", "que pasa con mis chats si cambio", "usar una cuenta nueva", "quedarme como estaba", "por que no coincide mi inicio de sesion"] }
 place: none
 kind: problem
 since: 2612091530

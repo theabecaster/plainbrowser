@@ -2,6 +2,8 @@
 title: Messages on a new iPhone
 title_es: Messages en un iPhone nuevo
 keys: { en: [new phone, new iphone, setting up, looking for your messages, messages missing, lost messages, start fresh, restore messages, reinstall, too many devices, try again, device limit, setting up messages, stuck setting up], es: [teléfono nuevo, iphone nuevo, mensajes perdidos, empezar de cero, reinstalar, demasiados dispositivos, setting up messages, no avanza, se queda cargando, configurando mensajes, buscando tus mensajes] }
+context: { en: "Messages after switching iPhones: getting your chats onto the new one.", es: "Messages tras cambiar de iPhone: cómo pasar tus chats al nuevo." }
+asks: { en: ["i got a new iphone and my chats are gone", "move messages to new phone", "it says setting up messages", "messages is on too many devices", "start over without old chats", "will my friends know i switched", "how do i get my conversations back", "restore chats on new device"], es: ["compre un iphone nuevo y no estan mis chats", "pasar mensajes al telefono nuevo", "dice setting up messages", "messages esta en demasiados dispositivos", "empezar de nuevo sin los chats viejos", "como recupero mis conversaciones"] }
 place: passport
 kind: howto
 since: 2612091530

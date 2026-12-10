@@ -2,6 +2,8 @@
 title: What's new in Plain
 title_es: Novedades de Plain
 keys: { en: [whats new, new features, latest version, update, release notes, new in this version, what changed], es: [novedades, qué hay de nuevo, nueva versión, actualización] }
+context: { en: "Chat answer: the biggest changes in Plain 1.0.", es: "Respuesta del chat: los cambios principales de Plain 1.0." }
+asks: { en: ["what changed in the latest update", "new features", "what is new in plain", "did you add something", "what's different in this version", "what can plain do now", "recent changes", "release notes"], es: ["que cambio en la ultima actualizacion", "funciones nuevas", "que hay de nuevo en plain", "agregaron algo", "que es diferente en esta version", "que puede hacer plain ahora"] }
 place: none
 kind: about
 since: 2612091530

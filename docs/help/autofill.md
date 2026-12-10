@@ -2,6 +2,8 @@
 title: AutoFill: addresses and cards
 title_es: AutoFill: direcciones y tarjetas
 keys: { en: [autofill, credit card, save card, payment card, fill forms, address, shipping address, scan card, debit card], es: [autocompletar, tarjeta, guardar tarjeta, dirección, rellenar formularios, llenar tarjeta, llenar formularios, página de pago, pagar, tarjeta de crédito, tarjeta de débito, escanear tarjeta, datos de la tarjeta, rellenar tarjeta] }
+context: { en: "Settings, AutoFill: save a card so checkout forms fill with Face ID.", es: "Settings, AutoFill: guarda una tarjeta y llena el pago con Face ID." }
+asks: { en: ["can plain remember my credit card", "pay faster at checkout", "is my card safe in plain", "why does it ask for the security code", "scan my card with the camera", "delete my saved card", "card won't fill on a site", "face id for card payments"], es: ["plain puede recordar mi tarjeta", "pagar mas rapido", "es segura mi tarjeta en plain", "por que me pide el codigo de seguridad", "escanear mi tarjeta con la camara", "borrar mi tarjeta guardada"] }
 place: settings.autofill
 kind: howto
 since: 2612091530

@@ -2,6 +2,8 @@
 title: Translate a page
 title_es: Traducir una página
 keys: { en: [translate, translation, another language, foreign language, english, translate page, page in another language, translate to english, spanish, french, german, chinese, foreign page, translating, translated], es: [traducir, traducción, otro idioma, traducir página, traduzco una página, página en inglés, inglés, en otro idioma, traducir al español, idioma, francés, alemán, página en otro idioma] }
+context: { en: "More menu: read a page in a language you don't know, offline.", es: "Menú More: lee una página en un idioma que no conoces, sin conexión." }
+asks: { en: ["this site is in another language", "translate a foreign page", "read a japanese website", "does translation work offline", "where is the translate button", "it asked if i want to translate", "page in spanish i can't read", "make the page english"], es: ["este sitio esta en otro idioma", "traducir una pagina extranjera", "leer un sitio en japones", "la traduccion funciona sin conexion", "donde esta el boton de traducir", "pagina en ingles que no entiendo"] }
 place: page.translate
 kind: howto
 since: 2612091530

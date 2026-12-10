@@ -2,6 +2,8 @@
 title: Make a site's text bigger
 title_es: Agrandar el texto de un sitio
 keys: { en: [zoom, text size, bigger text, smaller text, font size, make text bigger, zoom in, text too small, zooming], es: [tamaño de texto, letra más grande, ampliar, zoom] }
+context: { en: "Site Settings: make a site's text bigger or smaller and keep it.", es: "Site Settings: agranda o reduce el texto de un sitio y recuérdalo." }
+asks: { en: ["text is too small on this site", "make the writing bigger", "my eyes hurt reading this", "zoom in on one website", "go back to normal size", "will plain remember the zoom", "make it smaller", "page is hard to read"], es: ["el texto es muy pequeño en este sitio", "hacer la letra mas grande", "me duelen los ojos al leer esto", "acercar un solo sitio", "volver al tamaño normal", "plain recuerda el zoom"] }
 place: page.zoom
 kind: howto
 since: 2612091530

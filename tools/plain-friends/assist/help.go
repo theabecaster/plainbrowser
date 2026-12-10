@@ -34,14 +34,17 @@ type Help struct {
 
 // HelpArticle is one article of the bundle.
 type HelpArticle struct {
-	ID     string              `json:"id"`
-	Title  string              `json:"title"`
-	Keys   map[string][]string `json:"keys"`
-	Place  *string             `json:"place"`
-	Kind   string              `json:"kind"`
-	Since  int64               `json:"since"`
-	Answer map[string]string   `json:"answer"`
-	Body   map[string]string   `json:"body"`
+	ID    string              `json:"id"`
+	Title string              `json:"title"`
+	Keys  map[string][]string `json:"keys"`
+	// Context is one line on where the article lives; Asks are questions it answers. Both optional.
+	Context map[string]string   `json:"context,omitempty"`
+	Asks    map[string][]string `json:"asks,omitempty"`
+	Place   *string             `json:"place"`
+	Kind    string              `json:"kind"`
+	Since   int64               `json:"since"`
+	Answer  map[string]string   `json:"answer"`
+	Body    map[string]string   `json:"body"`
 }
 
 // text returns m[lang], else the English text.

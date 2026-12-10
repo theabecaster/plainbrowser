@@ -2,6 +2,8 @@
 title: The first-launch screens
 title_es: Las pantallas de bienvenida
 keys: { en: [intro, onboarding, welcome, first launch, skip, skip intro, set as default browser, not now, show intro again, replay intro, welcome screens, introduction, let's go], es: [introducción, bienvenida, primera vez, saltar, omitir, volver a ver la introducción, pantallas de bienvenida] }
+context: { en: "The welcome screens shown once when you first open Plain.", es: "Las pantallas de bienvenida que salen una vez al abrir Plain por primera vez." }
+asks: { en: ["can i see the welcome screens again", "i skipped the intro by mistake", "how do i replay the tutorial", "what were those first screens", "intro never shows again", "where is the onboarding", "i missed the setup steps", "bring back the tour"], es: ["puedo ver otra vez las pantallas de bienvenida", "me salte la introduccion por error", "como repito el tutorial", "que eran esas primeras pantallas", "la introduccion ya no sale", "como vuelvo a ver el recorrido"] }
 place: none
 kind: howto
 since: 2612091530

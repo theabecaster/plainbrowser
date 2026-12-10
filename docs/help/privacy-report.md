@@ -2,6 +2,8 @@
 title: Privacy Report: what Plain blocked
 title_es: Privacy Report: lo que Plain bloqueó
 keys: { en: [privacy report, trackers blocked, how many trackers, blocked trackers, what was blocked, tracking, sites that track me, who tracked me, tried to track, track me, trackers on this site], es: [informe de privacidad, rastreadores bloqueados, cuántos rastreadores, qué sitios me rastrean, rastreadores, me rastrearon, rastreo, informe de rastreadores, rastreador, rastrearme] }
+context: { en: "Settings, Privacy Report: how many trackers Plain stopped for you.", es: "Settings, Privacy Report: cuántos rastreadores detuvo Plain por ti." }
+asks: { en: ["how many trackers were blocked", "what is plain protecting me from", "which sites tried to track me", "proof that blocking works", "see what plain stopped this month", "tracker count for this page", "do private tabs show in the report", "is this report sent anywhere"], es: ["cuantos rastreadores se bloquearon", "de que me protege plain", "que sitios intentaron rastrearme", "prueba de que el bloqueo funciona", "ver que detuvo plain este mes", "cuantos rastreadores tiene esta pagina"] }
 place: settings.privacyReport
 kind: howto
 since: 2612091530

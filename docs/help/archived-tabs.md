@@ -2,6 +2,8 @@
 title: Where your old tabs went
 title_es: Dónde están tus pestañas viejas
 keys: { en: [old tabs, tabs disappeared, tabs gone, lost tabs, archived tabs, missing tabs, where did my tabs go, archive, tabs moved, tabs closed by themselves, automatically closed tabs, see archive, tabs disappear, put away], es: [pestañas desaparecieron, pestañas perdidas, pestañas archivadas, dónde están mis pestañas, pestañas guardadas, ver el archivo, archivo de pestañas, recuperar pestañas archivadas, pestañas que desaparecieron] }
+context: { en: "Tabs menu: find a tab Plain put away after you left it alone.", es: "Menú de Tabs: encuentra una pestaña que Plain guardó por no usarla." }
+asks: { en: ["where did my tabs go", "why did my tabs disappear", "get back a tab i had last week", "how do i open an old tab", "find a page i had open before", "search my old tabs", "are my old tabs deleted", "tab i need is missing"], es: ["donde se fueron mis pestañas", "por que desaparecieron mis pestañas", "recuperar una pestaña de la semana pasada", "como abro una pestaña vieja", "buscar entre mis pestañas viejas", "se borran mis pestañas viejas"] }
 place: tabs.archived
 kind: howto
 since: 2612091530

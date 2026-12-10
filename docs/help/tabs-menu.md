@@ -2,6 +2,8 @@
 title: The Tabs button's menu
 title_es: El menú del botón Tabs
 keys: { en: [tabs menu, hold tabs, long press tabs, previous tab, next tab, show all tabs, close tab, close this tab, switch tabs, tab shortcuts, close current tab, last tab, go to previous tab, tab grid, tabs button, go to next tab, jump to next tab, long press tabs icon, press and hold tabs, tab before, go back a tab], es: [menú de pestañas, mantener pulsado pestañas, pestaña anterior, pestaña siguiente, cerrar pestaña, mostrar todas las pestañas, pestaña de antes, volver a la pestaña anterior, última pestaña, botón de pestañas, ir a la pestaña anterior, cuadrícula de pestañas, mantener presionado pestañas] }
+context: { en: "Touch and hold Tabs: shortcuts for new, previous, next and close.", es: "Mantén pulsado Tabs: atajos para nueva, anterior, siguiente y cerrar." }
+asks: { en: ["what happens if i hold the tabs button", "quick tab actions", "go to previous tab fast", "hidden menu on the tabs button", "where is reopen closed tab", "what is close other tabs", "all tab options in one place", "menu when i press and hold"], es: ["que pasa si mantengo el boton de tabs", "acciones rapidas de pestañas", "ir rapido a la pestaña anterior", "menu escondido en el boton de tabs", "donde esta reabrir pestaña cerrada", "todas las opciones de pestañas en un lugar"] }
 place: none
 kind: howto
 since: 2612091530

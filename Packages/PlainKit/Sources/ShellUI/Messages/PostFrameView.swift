@@ -316,7 +316,7 @@ final class PostFrameView: UIView, PostFrameSurface {
         // In the post viewer over a chat, the page becomes a tab first (`postFrameWillShowWebsite`).
         var responder: UIResponder? = next
         while let current = responder, !(current is BrowserViewController) { responder = current.next }
-        (responder as? BrowserViewController)?.postFrameWillShowWebsite(tab)
+        guard (responder as? BrowserViewController)?.postFrameWillShowWebsite(tab) ?? true else { return }
         tab.showWebsite()
     }
 }

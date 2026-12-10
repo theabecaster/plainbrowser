@@ -32,6 +32,9 @@ final class PostViewerShellState {
     var warmExpiry: Task<Void, Never>?
     /// Bumped at every open and close, so a late end of an older one is ignored.
     var generation = 0
+    /// Show Website was tapped while the viewer was still opening: it becomes a tab, and the
+    /// website loads, once the opening ends (`postFrameWillShowWebsite`).
+    var websiteWanted = false
     #if DEBUG
     /// The page's navigations when "Open as Tab" was tapped, and after the tab showed: equal
     /// means the promotion loaded nothing (the UI test reads `postViewer.promoted`'s value).
@@ -153,6 +156,7 @@ extension BrowserViewController {
                 guard let self, self.viewerUI.generation == generation else { return }
                 self.viewerUI.rules.openEnded(landed: true)
                 UIAccessibility.post(notification: .screenChanged, argument: viewerView)
+                self.postViewerShowWantedWebsite()
             }
         case .overMessages:
             guard state.zoom == nil else {
@@ -200,6 +204,7 @@ extension BrowserViewController {
             viewerView.isHidden = false
             view.bringSubviewToFront(viewerView)
             UIAccessibility.post(notification: .screenChanged, argument: viewerView)
+            postViewerShowWantedWebsite()
         case .gallery:
             // Turned back to the card mid-way: the page that had begun to load goes.
             viewer.rules.openEnded(landed: false)
@@ -315,6 +320,7 @@ extension BrowserViewController {
     /// The viewer holds no page and is off screen.
     private func clearPostViewer() {
         let viewer = viewerUI
+        viewer.websiteWanted = false
         viewer.observation?.cancel()
         viewer.observation = nil
         viewer.readyWatch?.cancel()
@@ -502,9 +508,24 @@ extension BrowserViewController {
     /// Show Website in the viewer over a chat: the page someone asked to see leaves Messages, so
     /// the viewer's page becomes a tab first (Messages over the page closes with it; beside the
     /// page it stays), then the website loads there. Post View itself stays inside Messages.
-    func postFrameWillShowWebsite(_ tab: Tab) {
-        guard tab === viewerUI.tab else { return }
-        promotePostViewer()
+    /// - Returns: whether the website loads now; false while the viewer is still opening (it
+    ///   loads, as a tab, at the opening's end).
+    func postFrameWillShowWebsite(_ tab: Tab) -> Bool {
+        let viewer = viewerUI
+        guard tab === viewer.tab else { return true }
+        if promotePostViewer() { return true }
+        guard viewer.rules.phase == .opening else { return true }
+        viewer.websiteWanted = true
+        return false
+    }
+
+    /// The viewer's opening ended on its page: a Show Website tapped during it runs now.
+    private func postViewerShowWantedWebsite() {
+        let viewer = viewerUI
+        guard viewer.websiteWanted else { return }
+        viewer.websiteWanted = false
+        guard let tab = viewer.tab, promotePostViewer() else { return }
+        tab.showWebsite()
     }
 
     @discardableResult

@@ -107,8 +107,11 @@ struct NewDeviceJoinTests {
         let text = try await shownCode(new)
         let request = try await old.engine.inspectJoin(text: text)
         // The new phone cannot fetch the answer, and so neither takes it nor gives up.
-        await server.fail("GET /v1/account/joins/", times: 100_000)
+        // (The key is matched against the path alone: one naming the method never fails it.)
+        await server.fail("/v1/account/joins/mine/blob", times: 100_000)
         #expect(try await old.engine.allowJoin(request) == .unconfirmed)
+        try await eventually("the new phone was refused") { (await server.failures["/v1/account/joins/mine/blob"] ?? 0) < 100_000 }
+        #expect(!(await new.probe.account.isReady))
     }
 
     @Test func aForgedAnswerNeverSetsUpAndAFreshCodeShows() async throws {
@@ -1361,9 +1364,10 @@ struct NewDeviceJoinTests {
         let text = try await shownCode(new)
         let request = try await old.engine.inspectJoin(text: text)
         // The new phone cannot fetch the answer: the person closes the code first.
-        await server.fail("GET /v1/account/joins/", times: 100_000)
+        await server.fail("/v1/account/joins/mine/blob", times: 100_000)
         let allowing = Task { try await old.engine.allowJoin(request) }
         try await eventually("the answer sent") { await server.count("PUT /v1/account/joins/") > 0 }
+        try await eventually("the new phone was refused") { (await server.failures["/v1/account/joins/mine/blob"] ?? 0) < 100_000 }
         await new.engine.stopJoinCode()
         #expect(try await allowing.value == .stopped)
     }

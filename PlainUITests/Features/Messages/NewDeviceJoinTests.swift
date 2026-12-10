@@ -208,7 +208,9 @@ final class NewDeviceJoinCaptureTests: XCTestCase {
             app.launch()
             _ = app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30)
             closeSearch(app)
-            XCTAssertFalse(app.keyboards.firstMatch.exists, "the address field's search is still open")
+            // A keyboard on screen (the Duo opened keeps one in the tree, off screen).
+            let keyboard = app.keyboards.firstMatch
+            XCTAssertFalse(keyboard.exists && keyboard.frame.intersects(app.windows.firstMatch.frame), "the address field's search is still open")
             pause(2)
             shot("jn-list-\(scenario)")
             app.terminate()

@@ -1158,7 +1158,6 @@ final class ListEmptyView: UIView {
     private let title = UILabel()
     private let label = UILabel()
     private var setup: ChatSetup?
-    private var sideInsets: [NSLayoutConstraint] = []
 
     var showsAction = false {
         didSet { layoutButton() }
@@ -1228,14 +1227,25 @@ final class ListEmptyView: UIView {
         stack.setCustomSpacing(Spacing.xl, after: label)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
-        sideInsets = [
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Spacing.xl * 2),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Spacing.xl * 2),
-        ]
-        NSLayoutConstraint.activate(sideInsets + [
+        // The words' column: a phone's width keeps wide margins; a narrow column (the list
+        // beside the page) gives up margin before the words go under a readable width, and
+        // never comes closer to the edges than the smallest margin. Constraints, not a width
+        // read in a layout pass: they hold at whatever width the column settles on.
+        let wide = stack.widthAnchor.constraint(equalTo: widthAnchor, constant: -Spacing.xl * 4)
+        wide.priority = .defaultLow
+        let readable = stack.widthAnchor.constraint(greaterThanOrEqualToConstant: FixedChoices.messagesSetupMinColumn)
+        readable.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: Spacing.l),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Spacing.l),
+            wide, readable,
             stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -Spacing.xl),
             stack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: Spacing.l),
         ])
+        // The words and the buttons may use the column's whole width (centered in it).
+        for view in [title, label] { view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        for view in [button, secondary] { view.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true }
     }
 
     /// Button titles wrap between words, never inside one ("Use An-oth-er De-vice" beside the
@@ -1247,17 +1257,6 @@ final class ListEmptyView: UIView {
         style.hyphenationFactor = 0
         return style
     }()
-
-    /// The list beside the page is a narrow column (about 230 points): there the margins give
-    /// the words room; a phone's width keeps the wider ones.
-    override func layoutSubviews() {
-        let inset = bounds.width < FixedChoices.messagesNarrowColumn ? Spacing.l : Spacing.xl * 2
-        if sideInsets.first?.constant != inset {
-            sideInsets[0].constant = inset
-            sideInsets[1].constant = -inset
-        }
-        super.layoutSubviews()
-    }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }

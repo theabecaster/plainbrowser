@@ -16,8 +16,9 @@ extension FixedChoices {
     /// says the new device did not finish. Enrollment takes seconds; two minutes covers a slow
     /// network without leaving the person watching a spinner for long.
     public static let messagesJoinAllowWait: TimeInterval = 120
-    /// Below this width (points) the Messages list's empty and setup view is the column beside
-    /// the page (about 230 on an iPad mini or a Duo opened), and its margins shrink to 16 so
-    /// "Use Another Device" wraps between words. Every iPhone is wider (375 and up) and keeps 48.
-    public static let messagesNarrowColumn: CGFloat = 360
+    /// The narrowest the Messages list's empty and setup words get (points) while there is room:
+    /// beside the page (a column of about 230 on an iPad mini or a Duo opened) the margins give
+    /// way down to 16 before the words go under this, so "Use Another Device" wraps between
+    /// words. Every iPhone keeps its 48-point margins (375 - 96 is still wider).
+    public static let messagesSetupMinColumn: CGFloat = 200
 }

@@ -41,6 +41,17 @@ func fastWait(for expectations: [XCTNSPredicateExpectation], timeout: TimeInterv
     return met ? .completed : .timedOut
 }
 
+/// Waits until the Passport sheet's presentation has ended (Debug builds mark its view
+/// `presented` then). A tap before that can be dropped: on a busy host the first tap on Add
+/// Friends' field missed in 4 to 8 of 40 runs, each probed miss within 0.2 s of the
+/// presentation's end and none later (2026-12-10, on origin/dev too).
+@MainActor
+@discardableResult
+func waitForPassportPresented(_ app: XCUIApplication, timeout: TimeInterval = 15) -> Bool {
+    let sheet = app.descendants(matching: .any)["passportSheet"].firstMatch
+    return waitUntil(timeout: timeout) { sheet.exists && (sheet.value as? String) == "presented" }
+}
+
 @MainActor
 extension XCUIElement {
     /// `waitForExistence(timeout:)`, fast: true at once when the element is already there, else
@@ -57,26 +68,14 @@ extension XCUIElement {
         waitUntil(timeout: timeout) { !exists }
     }
 
-    /// Taps a text field and waits until it has the keyboard focus. On a busy host the first tap
-    /// right after a sheet opens can leave the field without focus (Add Friends, 2026-12-10, on
-    /// dev too). Then it keeps a screenshot of that moment, prints `FOCUSRETRY`, waits for the
-    /// field to hold still and taps once more. Returns whether the field has the focus.
+    /// Taps a text field once and waits until it has the keyboard focus. Returns whether it has.
+    /// Tap only once the screen holding the field is up (`waitForPassportPresented`): UIKit drops
+    /// a touch that lands while a sheet's presentation is still running.
     @discardableResult
-    func tapToFocus(timeout: TimeInterval = 2) -> Bool {
+    func tapToFocus(timeout: TimeInterval = 3) -> Bool {
         let hasFocus = NSPredicate(format: "hasKeyboardFocus == true")
-        let focused = { hasFocus.evaluate(with: self) }
         tap()
-        if waitUntil(timeout: timeout, focused) { return true }
-        XCTContext.runActivity(named: "The first tap did not focus \(identifier)") { activity in
-            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-            shot.name = "focus-miss-\(identifier)"
-            shot.lifetime = .keepAlways
-            activity.add(shot)
-        }
-        print("FOCUSRETRY \(identifier)")
-        waitForStableFrame()
-        tap()
-        return waitUntil(timeout: timeout, focused)
+        return waitUntil(timeout: timeout) { hasFocus.evaluate(with: self) }
     }
 
     /// Waits until the element exists and its frame stays the same over two looks `interval`

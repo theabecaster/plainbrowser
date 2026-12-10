@@ -53,6 +53,7 @@ final class KeyboardReturnTests: XCTestCase {
         let app = launchPassport("add")
         let field = app.textFields["addFriends.field"]
         XCTAssertTrue(field.waitFor(timeout: 15))
+        XCTAssertTrue(waitForPassportPresented(app), "the Passport is up")
         XCTAssertTrue(field.tapToFocus(), "the field takes the keyboard")
         field.typeText("ab\n")
         XCTAssertTrue(app.staticTexts["addFriends.problem"].waitFor(timeout: 5), "the rule shows")

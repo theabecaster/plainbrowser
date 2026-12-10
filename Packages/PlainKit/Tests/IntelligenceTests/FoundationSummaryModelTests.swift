@@ -42,9 +42,6 @@ import Testing
         let gate = DispatchSemaphore(value: 0)
         let rescued = Atomic<Bool>(false)
         let waiting = ProcessInfo.processInfo.activeProcessorCount + 2
-        let checks = (0..<waiting).map { _ in
-            Task { await FoundationSummaryModel.offThePool { gate.wait(); return true } }
-        }
         // A guard against a frozen pool, never a measurement: it frees the checks so a broken
         // build fails here instead of hanging, and says so. Its own serial queue: GCD gives one a
         // thread when its work is due, while `DispatchQueue.global()` waits for a free core's
@@ -53,12 +50,34 @@ import Testing
             rescued.store(true, ordering: .sequentiallyConsistent)
             for _ in 0..<waiting { gate.signal() }
         }
+        // Where each check ran, and the first one's arrival: the probe below starts only once a
+        // check is blocked, so it can never pass by running before the checks.
+        let queues = Mutex<[String]>([])
+        let firstIn = Mutex<CheckedContinuation<Void, Never>?>(nil)
+        var checks: [Task<Bool, Never>] = []
+        await withCheckedContinuation { continuation in
+            firstIn.withLock { $0 = continuation }
+            checks = (0..<waiting).map { _ in
+                Task {
+                    await FoundationSummaryModel.offThePool {
+                        queues.withLock { $0.append(String(cString: __dispatch_queue_get_label(nil))) }
+                        firstIn.withLock { $0.take() }?.resume()
+                        gate.wait()
+                        return true
+                    }
+                }
+            }
+        }
         let ran = await Task.detached { true }.value
         #expect(ran && !rescued.load(ordering: .sequentiallyConsistent), "a task waited for the blocked model checks")
         if !rescued.load(ordering: .sequentiallyConsistent) {
             for _ in 0..<waiting { gate.signal() }
         }
         for check in checks { _ = await check.value }
+        // Every check waited on a queue of its own, never on a thread of Swift's pool.
+        let seen = queues.withLock { $0 }
+        #expect(seen.count == waiting)
+        #expect(!seen.contains { $0.contains("cooperative") }, "\(Set(seen))")
     }
 }
 #endif

@@ -277,6 +277,8 @@ jobs:
           source scripts/lib/sim.zsh
           mkdir -p build
           udid=$(PLAIN_SIM_QUIET=0 sim_new plain-ci-17 com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2)
+          # test.sh only deletes the simulators it made: this one is the step's.
+          trap 'xcrun simctl shutdown $udid >/dev/null 2>&1; xcrun simctl delete $udid >/dev/null 2>&1' EXIT
           sim_prepare $udid
           rc=0
           scripts/test.sh $args || rc=$?
@@ -366,6 +368,8 @@ jobs:
           # build (on 3 cores, during it, the two slowed each other down: run 48507170235).
           # scripts/test.sh takes it by its name.
           udid=$(PLAIN_SIM_QUIET=0 sim_new $PLAIN_SIM_PREFIX-$DEVICE ${=TYPES[$DEVICE]})
+          # test.sh only deletes the simulators it made: this one is the step's.
+          trap 'xcrun simctl shutdown $udid >/dev/null 2>&1; xcrun simctl delete $udid >/dev/null 2>&1' EXIT
           sim_prepare $udid
           enumerate() {
             xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan $PLAN -destination "id=$udid" \

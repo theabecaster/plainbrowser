@@ -116,9 +116,12 @@ sim_template_of() {
 # SpringBoard and the Home Screen stay. Prints nothing; the effect is checked by the caller.
 sim_quiet() {
   local udid=$1 l id; shift
-  for l in $@; do xcrun simctl spawn $udid launchctl disable system/$l >/dev/null 2>&1; done
-  for id in ${(f)"$(xcrun simctl spawn $udid pluginkit -m -A 2>/dev/null | grep -i poster | sed -E "s/^[^A-Za-z]*//; s/\(.*//")"}; do
-    xcrun simctl spawn $udid pluginkit -e ignore -i $id >/dev/null 2>&1
+  # Each one is optional: one that fails is reported and the rest go on, also under set -e.
+  for l in $@; do
+    xcrun simctl spawn $udid launchctl disable system/$l >/dev/null 2>&1 || print -u2 "sim: could not disable $l"
+  done
+  for id in ${(f)"$(xcrun simctl spawn $udid pluginkit -m -A 2>/dev/null | grep -i poster | sed -E "s/^[^A-Za-z]*//; s/\(.*//" || true)"}; do
+    xcrun simctl spawn $udid pluginkit -e ignore -i $id >/dev/null 2>&1 || print -u2 "sim: could not ignore $id"
   done
 }
 
@@ -126,9 +129,14 @@ sim_quiet() {
 # quieted as a template is when PLAIN_SIM_QUIET=1 (sim_boot_quiet). For a throwaway machine that
 # keeps no template, such as a hosted CI runner.
 sim_create_quiet() {
+  setopt localoptions localtraps
   local name=$1 type=$2 runtime=$3 udid
   udid=$(xcrun simctl create $name $type $runtime) || return 1
-  [[ ${PLAIN_SIM_QUIET:-0} == 1 ]] && sim_boot_quiet $udid
+  if [[ ${PLAIN_SIM_QUIET:-0} == 1 ]]; then
+    # Stopped during the first boot: the caller never gets the simulator's id, so it goes here.
+    trap "xcrun simctl shutdown $udid >/dev/null 2>&1; xcrun simctl delete $udid >/dev/null 2>&1; return 130" INT TERM
+    sim_boot_quiet $udid
+  fi
   print -r -- $udid
 }
 
@@ -160,19 +168,22 @@ sim_boot_quiet() {
 sim_warm_screen_time() {
   local udid=$1 start=$EPOCHSECONDS ready=0
   xcrun simctl boot $udid 2>/dev/null || true
-  with_timeout 900 xcrun simctl bootstatus $udid -b >/dev/null || { print -u2 "sim: $udid did not boot"; return 1; }
+  with_timeout 900 xcrun simctl bootstatus $udid -b >/dev/null || { print -u2 "sim: the simulator did not boot"; return 1; }
   # A closed port: the page fails at once, but its web view has asked Screen Time first.
-  xcrun simctl openurl $udid "http://127.0.0.1:9/" >/dev/null 2>&1 || true
+  with_timeout 60 xcrun simctl openurl $udid "http://127.0.0.1:9/" >/dev/null 2>&1 || true
   # At most 25 minutes: the longest first answer seen was 18.
   while (( EPOCHSECONDS - start < 1500 )); do
-    if xcrun simctl spawn $udid log show --last 30m --style compact \
+    # Each look bounded too, so a stuck log service can't outlast the deadline.
+    if with_timeout 120 xcrun simctl spawn $udid log show --last 30m --style compact \
         --predicate 'process == "ScreenTimeSettingsAgent" AND eventMessage CONTAINS "Fetched settings"' 2>/dev/null \
-        | grep -q 'Fetched settings'; then
+        | grep -F 'Fetched settings' >/dev/null; then
+      # Not grep -q: it stops reading at the first match, and under pipefail log's broken pipe
+      # would then make a found answer count as none.
       ready=1; break
     fi
     sleep 15
   done
-  xcrun simctl terminate $udid com.apple.mobilesafari >/dev/null 2>&1 || true
+  with_timeout 60 xcrun simctl terminate $udid com.apple.mobilesafari >/dev/null 2>&1 || true
   if (( ready )); then
     print -u2 "sim: Screen Time answered after $(( EPOCHSECONDS - start )) s"
   else

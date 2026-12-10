@@ -1,4 +1,5 @@
 #if os(iOS)
+import BrowserCore
 import DesignSystem
 import Observation
 import SwiftUI
@@ -20,16 +21,31 @@ public final class PlaceMarkRequest {
     /// The row that pulsed, for the debug probe.
     fileprivate(set) var marked: String?
     @ObservationIgnored fileprivate var hasReported = false
+    /// The window's width when the card was tapped: a row wider than
+    /// `FixedChoices.helpPlaceMarkScalesBelow` of it keeps the tint and does not scale (its card
+    /// would grow past its margins). 0: unknown, the row scales.
+    public let windowWidth: CGFloat
 
     /// The row the list scrolls to: the target, or a row next to it when the target is not a
     /// row of its own (a footer's words, made only once in view: scrolled to with the row's top
     /// at the list's top).
     public let scrollTarget: String?
 
-    public init(target: String, scrollTo row: String? = nil) {
+    public init(target: String, scrollTo row: String? = nil, windowWidth: CGFloat = 0) {
         self.target = target
         self.scrollTarget = row
+        self.windowWidth = windowWidth
     }
+
+    /// What the screen's triggers follow: the request itself and its token, so a new request
+    /// (a second card on a screen already showing) fires even when its token equals the last one's.
+    fileprivate struct Trigger: Equatable {
+        let request: ObjectIdentifier
+        let token: Int
+    }
+
+    fileprivate var scrollTrigger: Trigger { Trigger(request: ObjectIdentifier(self), token: scrollToken) }
+    fileprivate var pulseTrigger: Trigger { Trigger(request: ObjectIdentifier(self), token: pulseToken) }
 
     /// The screen is up: the row comes into view, then pulses.
     public func fire() {
@@ -83,8 +99,9 @@ private struct PlaceMarkScrolling: ViewModifier {
         ScrollViewReader { proxy in
             content
                 .environment(\.placeMark, request)
-                .onChange(of: request?.scrollToken) { _, token in
-                    guard let request, token != nil else { return }
+                .onChange(of: request?.scrollTrigger) { _, trigger in
+                    // A request set but not fired yet (token 0) waits for its `fire()`.
+                    guard let request, let trigger, trigger.token > 0, request.marked == nil else { return }
                     // The least scroll that shows the whole row (nil anchor): a row in view stays
                     // put. A row the list had not made yet (below the fold) is made as it scrolls
                     // in, so the pulse goes out after the scroll, and under Reduce Motion a moment
@@ -123,6 +140,7 @@ private struct PlaceMarkRow: ViewModifier {
     @Environment(\.sheetIsNight) private var isNight
     @State private var tint: Double = 0
     @State private var scale: CGFloat = 1
+    @State private var width: CGFloat = 0
     @AccessibilityFocusState private var focused: Bool
 
     private var wash: Color { Color(uiColor: PlaceMark.tint).opacity(tint) }
@@ -146,11 +164,12 @@ private struct PlaceMarkRow: ViewModifier {
                     .scaleEffect(scale)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .accessibilityFocused($focused)
         .id(id)
         // On a change, and on appearing: a row the list makes only once it scrolls in (a footer
         // below the fold) may come after the pulse was asked for. Once per request.
-        .task(id: request?.pulseToken) {
+        .task(id: request?.pulseTrigger) {
             guard let request, request.pulseToken > 0, request.target == id, request.marked == nil else { return }
             pulse(request)
         }
@@ -162,9 +181,11 @@ private struct PlaceMarkRow: ViewModifier {
         request.marked = id
         request.report(true)
         focused = true
+        // A full-width row keeps the tint alone, as `PlaceMark.show` does for UIKit's.
+        let scales = !reduceMotion && (request.windowWidth <= 0 || width < request.windowWidth * FixedChoices.helpPlaceMarkScalesBelow)
         withAnimation(PlaceMark.slowed(Motion.quick)) {
             tint = 1
-            if !reduceMotion { scale = Motion.pulseScale }
+            if scales { scale = Motion.pulseScale }
         } completion: {
             withAnimation(PlaceMark.slowed(Motion.zoomReturn)) { scale = 1 }
             withAnimation(PlaceMark.slowed(Motion.content)) { tint = 0 }

@@ -26,4 +26,7 @@ extension FixedChoices {
     /// zoom, a sheet's rise, a menu's opening, a push): `Motion.surfaceArrive` (0.38 s) and a few
     /// frames. A mark that pulses under a screen still moving is lost in the motion.
     public static let helpPlaceSettle: Double = 0.45
+    /// A mark's target wider than this share of the window keeps the tint and does not scale:
+    /// a full-width row grown by `Motion.pulseScale` would push past its card's margins.
+    public static let helpPlaceMarkScalesBelow = 0.6
 }

@@ -46,8 +46,43 @@ struct HelpPlaceDriver {
         return (app, found)
     }
 
-    /// Opens `id` and checks it was marked; where the mark is on an element with an identifier
-    /// (a sheet's tile, a menu's item, a header button), that element is on screen.
+    /// What each id must mark, written here apart from the app's routes so a wrong route or a
+    /// fallback (the control pulsing in place of its item) fails: the element's identifier (a
+    /// trailing dot: any identifier that starts with it), the place's own id for a SwiftUI row,
+    /// or "screen" for a place with nothing in it to mark. Several: the first is the item, the
+    /// rest the fallbacks the test data can honestly need (a page with no pop-up, no permission).
+    static func expectedTargets(for id: String) -> [String] {
+        switch id {
+        case "page.reader": ["menu.reader"]
+        case "page.translate": ["menu.translate"]
+        case "page.summarize": ["menu.summarize"]
+        case "page.find": ["menu.find"]
+        case "page.share": ["menu.share"]
+        case "page.favorite": ["menu.favorite"]
+        case "page.readLater": ["menu.readLater"]
+        case "page.send": ["menu.sendInPlain"]
+        case "page.comments": ["menu.siteComments"]
+        case "page.listen": ["menu.listen", "menu.listenControls"]
+        case "page.siteSettings": ["menu.siteSettings"]
+        case "page.contentBlocking": ["menu.blocking"]
+        case "page.cookieBanners": ["menu.cookieBanners", "menu.siteSettings"]
+        case "page.zoom": ["menu.zoomReset", "menu.siteSettings"]
+        case "page.popups": ["menu.popups", "menu.siteSettings"]
+        case "page.desktopSite": ["menu.desktopSite"]
+        case "page.permissions": ["menu.permission.", "menu.siteSettings"]
+        case "page.appearance": ["pageAppearance.", "menu.pageAppearance"]
+        case "tabs.private": ["galleryPrivate"]
+        case "tabs.menu": ["menu.reopenClosedTab"]
+        case "messages.new", "messages.addFriends": [id]
+        case "page.menu", "tabs.switcher", "tabs.archived", "history", "readingList", "favorites", "downloads", "messages", "passport":
+            ["screen"]
+        default: [id] // Settings' and the Passport's rows: the row's own place id.
+        }
+    }
+
+    /// Opens `id` and checks it marked what it should (`expectedTargets`); where the mark is on
+    /// an element with an identifier (a sheet's tile, a menu's item, a header button), that
+    /// element is on screen and can take a tap.
     func expectMarked(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
         let (app, probe) = open(id)
         defer { app.terminate() }
@@ -58,8 +93,12 @@ struct HelpPlaceDriver {
             return XCTFail("\(id): no mark (outcome: \(said))", file: file, line: line)
         }
         let target = probe.label
+        let expected = Self.expectedTargets(for: id)
+        let matches = expected.contains { $0.hasSuffix(".") ? target.hasPrefix($0) : target == $0 }
+        XCTAssertTrue(matches, "\(id): marked \(target), expected \(expected.joined(separator: " or "))", file: file, line: line)
         if target.hasPrefix("menu.") || target.hasPrefix("messages.") || target.hasPrefix("gallery") || target.hasPrefix("pageAppearance.") {
-            XCTAssertTrue(app.descendants(matching: .any)[target].firstMatch.exists, "\(id): \(target) is on screen", file: file, line: line)
+            let element = app.descendants(matching: .any)[target].firstMatch
+            XCTAssertTrue(element.exists && element.isHittable, "\(id): \(target) is on screen", file: file, line: line)
         }
         test.attachEveryScreen(id)
     }

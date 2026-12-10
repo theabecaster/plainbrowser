@@ -47,8 +47,27 @@ public enum PlaceMark {
         }
     }
 
+    /// A pulse playing on a target: its wash and the transform it rests at. A second pulse on the
+    /// same target takes the first's place (its wash goes, its rest is kept), so a pulse that
+    /// arrives mid-growth never takes the grown size for the rest and leaves the target large.
+    private struct Playing {
+        let rest: CGAffineTransform
+        let wash: UIView
+        let token: Int
+    }
+
+    private static var playing: [ObjectIdentifier: Playing] = [:]
+    private static var pulses = 0
+
     /// The pulse alone, on a target already in view.
     public static func pulse(_ target: UIView, place id: String, scales: Bool = true) {
+        let key = ObjectIdentifier(target)
+        let earlier = playing[key]
+        earlier?.wash.removeFromSuperview()
+        let rest = earlier?.rest ?? target.transform
+        pulses += 1
+        let token = pulses
+        let isCurrent = { playing[key]?.token == token }
         let wash = UIView(frame: target.bounds)
         wash.isUserInteractionEnabled = false
         wash.backgroundColor = tint
@@ -58,17 +77,25 @@ public enum PlaceMark {
         wash.alpha = 0
         wash.accessibilityElementsHidden = true
         target.addSubview(wash)
+        playing[key] = Playing(rest: rest, wash: wash, token: token)
         // Opacity rides its own curves under Reduce Motion too (it moves nothing).
         UIView.animate(Motion.quick, changes: { wash.alpha = 1 }, completion: {
-            UIView.animate(Motion.content, changes: { wash.alpha = 0 }, completion: { wash.removeFromSuperview() })
+            UIView.animate(Motion.content, changes: { wash.alpha = 0 }, completion: {
+                wash.removeFromSuperview()
+                if isCurrent() { playing[key] = nil }
+            })
         })
         if scales, !Motion.prefersCrossfade {
-            let rest = target.transform
             UIView.animate(Motion.quick, changes: {
                 target.transform = rest.scaledBy(x: Motion.pulseScale, y: Motion.pulseScale)
             }, completion: {
+                // A later pulse owns the target now: it returns it to the same rest itself.
+                guard isCurrent() || playing[key] == nil else { return }
                 UIView.animate(Motion.zoomReturn) { target.transform = rest }
             })
+        } else if earlier != nil {
+            // An earlier pulse's growth stops where it is: back to rest.
+            UIView.animate(Motion.zoomReturn) { target.transform = rest }
         }
         UIAccessibility.post(notification: .layoutChanged, argument: target)
         leaveProbe(beside: target, place: id, target: target.accessibilityIdentifier)
@@ -122,9 +149,13 @@ public enum PlaceMark {
                 found = found || didFind
                 return marked
             }
-            if let action = element as? UIAction, action.accessibilityIdentifier == identifier {
+            // A copy in the menu on screen: the control's own menu keeps its item as it was, so
+            // the accent goes when the menu closes.
+            if let action = element as? UIAction, action.accessibilityIdentifier == identifier, let copy = action.copy() as? UIAction {
                 found = true
-                action.image = action.image.map(accented)
+                copy.image = action.image.map(accented)
+                copy.accessibilityIdentifier = action.accessibilityIdentifier
+                return copy
             }
             return element
         }

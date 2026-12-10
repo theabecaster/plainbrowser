@@ -156,10 +156,23 @@ extension BrowserViewController: HelpPlaceOpening {
     }
     #endif
 
-    /// A sheet over the window (not the page sheet the place may open) closes first.
-    private func clearSheetsForPlace(then open: @escaping () -> Void) {
+    /// A sheet over the window (not the page sheet the place may open) closes first. One already
+    /// going still holds `presentedViewController` until its dismissal ends, so a sheet presented
+    /// meanwhile would be refused: the place waits for the end, then looks again. Every caller
+    /// checks its generation in `open`, so an Open replaced meanwhile does nothing.
+    private func clearSheetsForPlace(waits: Int = 0, then open: @escaping () -> Void) {
         if isEditingAddress { endAddressEditing() }
-        guard let sheet = presentedViewController, !sheet.isBeingDismissed else { return open() }
+        guard let sheet = presentedViewController else { return open() }
+        if sheet.isBeingDismissed {
+            guard waits < 8 else { return open() }
+            guard let transition = sheet.transitionCoordinator else {
+                // Between the dismissal's start and its coordinator: the next turn of the loop.
+                DispatchQueue.main.async { [weak self] in self?.clearSheetsForPlace(waits: waits + 1, then: open) }
+                return
+            }
+            transition.animate(alongsideTransition: nil) { [weak self] _ in self?.clearSheetsForPlace(waits: waits + 1, then: open) }
+            return
+        }
         if sheet === pageSheet {
             sheet.dismiss(animated: true, completion: open)
         } else {
@@ -172,7 +185,7 @@ extension BrowserViewController: HelpPlaceOpening {
     /// Settings, scrolled to the row, the row pulsing. On a phone it rises over Messages, and
     /// Done comes back to the chat as it was; beside the page it rises over both.
     private func openSettingsPlace(_ place: HelpPlace, generation: Int) {
-        let mark = PlaceMarkRequest(target: place.id)
+        let mark = PlaceMarkRequest(target: place.id, windowWidth: view.bounds.width)
         mark.onMarked = { [weak self] found in self?.finishPlace(found ? .marked : .missing, generation: generation) }
         clearSheetsForPlace { [weak self] in
             guard let self, self.helpPlacesUI.generation == generation else { return }
@@ -203,7 +216,9 @@ extension BrowserViewController: HelpPlaceOpening {
         }
         // Delete Account is the footer under Sign Out: the list scrolls to Sign Out's row, top
         // first, and the words under it come into view with it.
-        let mark = PlaceMarkRequest(target: place.id, scrollTo: place == .passportDeleteAccount ? HelpPlace.passportSignOut.id : nil)
+        let mark = PlaceMarkRequest(
+            target: place.id, scrollTo: place == .passportDeleteAccount ? HelpPlace.passportSignOut.id : nil, windowWidth: view.bounds.width
+        )
         mark.onMarked = { [weak self] found in self?.finishPlace(found ? .marked : .missing, generation: generation) }
         coordinator.placeMark = mark
         host.whenShown { mark.fire() }
@@ -422,7 +437,7 @@ extension BrowserViewController: HelpPlaceOpening {
 
     private func mark(_ target: UIView, place: HelpPlace, generation: Int) {
         // A full-width row grows past its card's margins: its tint alone (`PlaceMark.show`).
-        let scales = target.bounds.width < view.bounds.width * 0.6
+        let scales = target.bounds.width < view.bounds.width * FixedChoices.helpPlaceMarkScalesBelow
         PlaceMark.show(target, place: place.id, scales: scales) { [weak self] in
             self?.finishPlace(.marked, generation: generation)
         }

@@ -195,7 +195,8 @@ public final class PassportCoordinator {
     /// radio for it.
     public var nearby: PassportNearby?
     /// A Plain Team card's mark on the home's rows (`PlaceMarkRequest`), by the place's id.
-    @ObservationIgnored public var placeMark: PlaceMarkRequest?
+    /// Observed: a second card's request may replace the first on a Passport already showing.
+    public var placeMark: PlaceMarkRequest?
 
     /// A conversation to open: the host closes the Passport and shows it.
     @ObservationIgnored public var onOpenConversation: ((String) -> Void)?

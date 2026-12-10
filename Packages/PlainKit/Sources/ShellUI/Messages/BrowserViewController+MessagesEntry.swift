@@ -117,58 +117,6 @@ extension BrowserViewController {
     }
 }
 
-extension BrowserViewController {
-    /// A link or a card in a thread opened in the page beside the pane (owner, 2026-12-07: "if
-    /// I'm full screen chat I don't even realize it went"). With the pane wider than Narrow, or
-    /// with the whole width, it steps down to Narrow, so the page that
-    /// opened is plainly there; the user's resize is the undo. Either way the page arrives: it
-    /// slides out from under the pane and comes up from a dim, once (Reduce Motion: the fade
-    /// alone). Narrowing, the pane's step and the page's arrival are one move on one spring
-    /// (`Motion.surfaceArrive`; design review, 2026-12-07: as two steps it read as two).
-    func messagesMakeWayForPage() {
-        guard isMessagesInPane else { return }
-        if duo.isResizing, sidePaneUI.takesOver {
-            // Mid-resize the divider cannot move: the state gives the page its room now, and the
-            // resize's own layout draws it, as for a page arriving from outside
-            // (`showPageBesideSidePane(arriving:)`; second round 6).
-            sidePaneUI.takesOver = false
-            saveSidePaneState()
-            return
-        }
-        let signposter = Signposts.signposter
-        if FixedChoices.messagesLinkNarrowsPane, sidePaneDividerMayAct, let divider = duo.layout?.sidePaneDivider,
-           case let toWhole = sidePaneUI.takesOver || sidePaneUI.divider?.isSettlingToTakeOver == true,
-           divider.rests.count > 1 || toWhole {
-            let shown = divider.rest(for: sidePaneUI.restWidth).width
-            // Full Width still on its way counts as the whole width: the page must not end covered.
-            if toWhole || shown > .narrow {
-                signposter.emitEvent(Signposts.messagesLinkBeside, "narrowed")
-                sidePaneUI.divider?.move(
-                    to: .rest(divider.rests.count > 1 ? .narrow : divider.rests[0].width), spring: Motion.surfaceArriveSpring
-                )
-                pageArrivesFromPane()
-                return
-            }
-        }
-        signposter.emitEvent(Signposts.messagesLinkBeside, "arrival")
-        pageArrivesFromPane()
-    }
-
-    /// The page comes out from under the pane and up from a dim, on `Motion.surfaceArrive`.
-    private func pageArrivesFromPane() {
-        let page = webContainer
-        guard page.window != nil, !isShowingGallery else { return }
-        // Toward the pane: the page comes out from under it.
-        let fromPane = (view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1) * CGFloat(FixedChoices.messagesPageArrivalTravel)
-        page.alpha = CGFloat(FixedChoices.messagesPageArrivalDim)
-        if !Motion.prefersCrossfade { page.transform = CGAffineTransform(translationX: fromPane, y: 0) }
-        UIView.animate(Motion.surfaceArrive) {
-            page.alpha = 1
-            page.transform = .identity
-        }
-    }
-}
-
 /// The start screen shortcut's identifier, for its live badge.
 enum StartShortcutIDs {
     static let messages = "start.messages"

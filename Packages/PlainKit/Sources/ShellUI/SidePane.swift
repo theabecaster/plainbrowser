@@ -790,7 +790,7 @@ final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSour
     private func reveal(_ index: Int) {
         guard let page = searchedPage else { return }
         // A match is on the page: with the whole width, the page comes back beside the pane.
-        browser?.showPageBesideSidePane()
+        browser?.givePageItsRoom(for: .pane)
         current = index
         table.selectRow(at: IndexPath(row: index, section: 0), animated: true, scrollPosition: .middle)
         Task { [weak self] in

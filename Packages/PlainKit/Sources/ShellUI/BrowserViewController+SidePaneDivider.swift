@@ -727,6 +727,23 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
     }
 }
 
+/// Who asked for the page that is about to show (`BrowserViewController.givePageItsRoom`).
+enum PageAsk: Equatable {
+    /// From outside the page on screen: another app, a widget, Shortcuts, Spotlight, Handoff, a
+    /// notification, New Tab or a search from outside, a new window's page, a link's menu, a
+    /// toast's Show, a comment's link.
+    case outside
+    /// A link or a card in a chat.
+    case chat
+    /// A post's viewer takes the page area beside the chat, or becomes a tab: the viewer is the
+    /// page, and stays.
+    case post
+    /// Something in the side pane itself: a Find match, a link in its Reader, a History row.
+    case pane
+    /// A page in a split's other pane.
+    case otherPane
+}
+
 // MARK: - The browser's side
 
 extension BrowserViewController {
@@ -737,33 +754,102 @@ extension BrowserViewController {
         divider.move(to: sidePaneUI.takesOver ? .rest(sidePaneUI.restWidth) : .takeOver)
     }
 
-    /// The page is wanted (a match tapped in Find): with the whole width, the pane gives the page
-    /// back beside it.
-    /// `arriving`: a page that was asked for from outside the pane (a link from another app, a
-    /// chat's link over a sheet): the sheet, the switcher or the address field it replaces may
-    /// still be leaving, and do not hold the pane.
-    func showPageBesideSidePane(arriving: Bool = false) {
-        let mayAct = arriving
-            ? sidePaneUI.isRequested && duo.layout?.sidePaneDivider != nil && !sidePaneUI.isAnimating && !duo.isResizing
-            : sidePaneDividerMayAct
-        // Full Width still on its way counts: the page asked for now must not end covered.
-        let takesOver = sidePaneUI.takesOver || (arriving && sidePaneUI.divider?.isSettlingToTakeOver == true)
-        guard sidePaneUI.isRequested, takesOver else { return }
-        if arriving, duo.isResizing, sidePaneUI.takesOver {
-            // Mid-resize the divider cannot move: the state gives the page its room now, and the
-            // resize's own layout draws it, with no spring of its own (second round 5).
-            sidePaneUI.takesOver = false
-            saveSidePaneState()
-            return
+    /// A page someone asked for is about to show: the one way any of them gets its room
+    /// (`PageAsk` says who asked). Whatever covers the page gives way, decided here from the
+    /// state, whatever is moving at the time:
+    /// - a post's viewer (over Messages or in the page area) closes, except for `.post`, where
+    ///   the viewer is the page;
+    /// - Messages over the page (its full-screen surface) closes: the state says so, the button
+    ///   with it, and the surface goes down as the page comes in, one move;
+    /// - beside the page, a pane with the whole width (or settling to it) gives the page back:
+    ///   the divider springs it there when it can move, else the state ends Full Width now and
+    ///   the layout draws it (mid-resize the resize's own layout, no spring of its own);
+    /// - a link or a post from a chat also steps the pane down to Narrow, and the page comes out
+    ///   from under it (owner, 2026-12-07);
+    /// - a page asked for in a split's other pane closes the side pane, which covers it.
+    ///
+    /// Owner, 2026-12-09: "it stays on the Messages sheet; it should dismiss then and just show
+    /// me the link I clicked in a tab." Not for a page that stays inside Messages (the post viewer
+    /// opening over a chat), a tab opened behind the one on screen, or a tab that changes under
+    /// Messages by itself (one closed): those never call this. Messages keeps its place: opened
+    /// again, it is on the same chat, where it was. (Each way in once made room its own way, and
+    /// each in-between state was found one entry at a time: rounds SR4 to SR7.)
+    func givePageItsRoom(for ask: PageAsk, animated: Bool = true) {
+        // A card's zoom into its tab is already putting a page on screen. (The post viewer's own
+        // zoom is not: the viewer goes, below.)
+        if ask != .post, messagesUI.zoom != nil, !isShowingPostViewer { return }
+        if ask != .post {
+            dismissPostViewer()
+            if isMessagesSurfaceOpen { hideMessagesSurface(animated: animated) }
         }
-        guard mayAct else { return }
-        sidePaneUI.divider?.move(to: .rest(sidePaneUI.restWidth))
+        guard sidePaneUI.isRequested else { return }
+        if ask == .otherPane {
+            // In a split the pane covers the second page (`DuoLayout.sidePaneCoversSecondPane`),
+            // and with the whole width both: the page would open out of sight (second round 7).
+            return closeSidePane(animated: animated)
+        }
+        let fromChat = (ask == .chat || ask == .post) && isMessagesInPane
+        let narrowed = sidePaneGivesPageItsWidth(narrowing: fromChat && FixedChoices.messagesLinkNarrowsPane)
+        guard fromChat else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesLinkBeside, narrowed ? "narrowed" : "arrival")
+        pageArrivesFromPane()
+    }
+
+    /// Full Width (or the step to Narrow for a chat's page) ends: see `givePageItsRoom`. True
+    /// when the pane steps down to Narrow for it.
+    @discardableResult
+    private func sidePaneGivesPageItsWidth(narrowing: Bool) -> Bool {
+        // Full Width still on its way counts: the page asked for now must not end covered.
+        let toWhole = sidePaneUI.takesOver || sidePaneUI.divider?.isSettlingToTakeOver == true
+        let geometry = duo.layout?.sidePaneDivider
+        // A sheet, the switcher or the address field the page replaces may still be leaving:
+        // they do not hold the pane. Its own open or close and a resize do.
+        let mayMove = geometry != nil && sidePaneUI.divider != nil && !sidePaneUI.isAnimating && !duo.isResizing
+        var target: SidePaneDividerOutcome?
+        var narrowed = false
+        if toWhole { target = .rest(sidePaneUI.restWidth) }
+        if narrowing, let geometry, geometry.rests.count > 1 || toWhole {
+            let narrowest = geometry.rests.count > 1 ? SidePaneWidth.narrow : geometry.rests[0].width
+            if toWhole || geometry.rest(for: sidePaneUI.restWidth).width > .narrow {
+                target = .rest(narrowest)
+                narrowed = true
+            }
+        }
+        guard let target else { return false }
+        if mayMove {
+            sidePaneUI.divider?.move(to: target, spring: narrowing ? Motion.surfaceArriveSpring : nil)
+            return narrowed
+        }
+        // The divider cannot move now: the state gives the page its room, and the layout draws
+        // it (mid-resize, the resize's own layout; during the pane's own open, one glide).
+        if case .rest(let width) = target, duo.layout?.sidePaneCoversSecondPane != true { sidePaneUI.restWidth = width }
+        sidePaneUI.takesOver = false
+        saveSidePaneState()
+        guard !duo.isResizing else { return narrowed }
+        updateDuoLayout()
+        view.setNeedsLayout()
+        Motion.animate(Motion.sidePaneArm, changes: { self.view.layoutIfNeeded() })
+        return narrowed
+    }
+
+    /// The page comes out from under the pane and up from a dim, on `Motion.surfaceArrive`.
+    private func pageArrivesFromPane() {
+        let page = webContainer
+        guard page.window != nil, !isShowingGallery else { return }
+        // Toward the pane: the page comes out from under it.
+        let fromPane = (view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1) * CGFloat(FixedChoices.messagesPageArrivalTravel)
+        page.alpha = CGFloat(FixedChoices.messagesPageArrivalDim)
+        if !Motion.prefersCrossfade { page.transform = CGAffineTransform(translationX: fromPane, y: 0) }
+        UIView.animate(Motion.surfaceArrive) {
+            page.alpha = 1
+            page.transform = .identity
+        }
     }
 
     /// A link in the pane's Reader or a History row: it opens in the page, which comes back
     /// beside the pane if the pane had the whole width.
     func openFromSidePane(_ url: URL) {
-        showPageBesideSidePane()
+        givePageItsRoom(for: .pane)
         load(url)
     }
 

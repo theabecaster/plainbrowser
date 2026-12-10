@@ -150,7 +150,7 @@ extension BrowserViewController {
         switch placement {
         case .pageArea:
             // The pane gives the page area its room, as it did for a post's tab.
-            messagesMakeWayForPage()
+            givePageItsRoom(for: .post)
             placePostViewer(viewerView, placement)
             // Beside the chat: nothing to zoom from across the divider. A fade (ui-motion §4.2).
             signposter.endInterval(Signposts.postViewerOpenFirstFrame, firstFrame)
@@ -289,10 +289,15 @@ extension BrowserViewController {
         }
     }
 
-    /// A post shows at rest over the chat: when the window widens, it can go with Messages.
+    /// A post shows over the chat, at rest or still fading in: when the window widens, it can go
+    /// with Messages. Its place follows the layout in every phase but its zoom (whose end carries
+    /// it) and its close (asked for already), both ways: a fold brings it over Messages whatever
+    /// its phase (`layoutPostViewer`), so an unfold must take it back (second round 8: a resize
+    /// there and back during the opening fade lost the post).
     var postViewerCanMoveBesidePane: Bool {
         let viewer = viewerUI
-        guard viewer.rules.phase == .shown, viewer.placement == .overMessages, messagesUI.zoom == nil,
+        let phase = viewer.rules.phase
+        guard phase == .shown || phase == .opening, viewer.placement == .overMessages, messagesUI.zoom == nil,
               let viewerView = viewer.view, viewerView.superview === view
         else { return false }
         return !viewerView.isHidden
@@ -304,7 +309,7 @@ extension BrowserViewController {
     /// open": what was on screen is kept). The caller has already given that area its room (the
     /// pane at its rest width, the first page focused in a split), before the layout, so nothing
     /// waits on the resize; each layout pass places the viewer from here on (`layoutPostViewer`).
-    /// - Returns: false when there is no post at rest over the chat, or no pane to sit beside.
+    /// - Returns: false when there is no post over the chat to carry, or no pane to sit beside.
     func carryPostViewerBesidePane() -> Bool {
         guard postViewerCanMoveBesidePane, isMessagesInPane, let viewerView = viewerUI.view else { return false }
         viewerUI.placement = .pageArea
@@ -316,8 +321,9 @@ extension BrowserViewController {
         revealWholeBar(.postViewer)
         updatePostViewerAccessibility()
         view.setNeedsLayout()
-        // VoiceOver lands on the post where it is now (the surface's leaving spoke before).
-        UIAccessibility.post(notification: .screenChanged, argument: viewerView)
+        // VoiceOver lands on the post where it is now (the surface's leaving spoke before). Still
+        // fading in, the opening's own end speaks for it, once.
+        if viewerUI.rules.phase == .shown { UIAccessibility.post(notification: .screenChanged, argument: viewerView) }
         return true
     }
 
@@ -722,7 +728,7 @@ extension BrowserViewController {
             surface.view.isHidden = true
             setChromeHiddenForGallery(false, animated: true)
         } else if isMessagesInPane {
-            messagesMakeWayForPage()
+            givePageItsRoom(for: .post)
         }
         if let picture {
             if pictureUnderBar, panes.view.superview === view {

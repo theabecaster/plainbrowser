@@ -544,6 +544,11 @@ extension BrowserViewController {
         hold.toValue = away
         hold.duration = 3600
         hold.isRemovedOnCompletion = false
+        // Each frame's hold replaces the last one and begins only once Core Animation commits
+        // it: until then, without a backward fill, the surface reads (and hit-tests, in the
+        // shield's `doneHit`) at its resting place for a moment. It held there once, after a
+        // slow frame, on `max` (f1, 2026-12-10).
+        hold.fillMode = .both
         surface.layer.add(hold, forKey: key)
     }
 
@@ -687,24 +692,11 @@ extension BrowserViewController {
         guard let target = SiteCommentLink.target(of: url), siteCommentsHooks.messages != nil else { return false }
         // As any page asked for: over the page Messages leaves; beside it a Full Width pane gives
         // the page its room (second round 7: the site stayed covered).
-        messagesGiveWayToPage(animated: false)
+        givePageItsRoom(for: .outside, animated: false)
         openSiteComments(host: target.host, comment: target.comment)
         return true
     }
 
-    /// A page takes the screen because someone asked for it (a link tapped in a chat, in Site
-    /// Comments or on a card; a link from another app, a widget, Shortcuts, Spotlight, Handoff or
-    /// a notification; New Tab or a search from outside). Where Messages covers the page (its
-    /// full-screen surface: decided by the layout, `isMessagesSurfaceOpen`) it closes: the state
-    /// says so, the button with it, and the surface goes down as the page comes in, one move.
-    /// Where both show (the pane beside the page) Messages stays; a pane that has the whole width
-    /// gives the page back beside it. Owner, 2026-12-09: "it stays on the Messages sheet; it
-    /// should dismiss then and just show me the link I clicked in a tab."
-    ///
-    /// Not for a page that stays inside Messages (the post viewer over a chat), a tab opened
-    /// behind the one on screen, or a tab that changes under Messages by itself (one closed):
-    /// those never call this. Messages keeps its place: opened again, it is on the same chat,
-    /// where it was.
     /// Where Messages lands after a fold or an unfold shows `conversation`, or the list with
     /// none. Called while it is out of sight: only what it shows then is marked on screen.
     private static func messagesLand(_ messages: MessagesViewController?, on conversation: UUID?) {
@@ -712,34 +704,17 @@ extension BrowserViewController {
         if let conversation { messages.open(conversation, animated: false) } else { messages.showList(animated: false) }
     }
 
-    func messagesGiveWayToPage(animated: Bool = true) {
-        // A card's zoom into its tab is already putting a page on screen. (The post viewer's
-        // own zoom is not: the viewer goes with Messages, `hideMessagesSurface`.)
-        guard messagesUI.zoom == nil || isShowingPostViewer else { return }
-        if isMessagesSurfaceOpen {
-            hideMessagesSurface(animated: animated)
-        } else if isSidePaneShown {
-            // A post beside the chat closes for the page asked for, as for another tab (state
-            // rules, "The post viewer"): an arrival that fills the tab on screen shows no tab.
-            dismissPostViewer()
-            // The sheet or the switcher this page replaces is still on its way out: the pane
-            // gives the page its room all the same (the divider's own gate waits for them).
-            showPageBesideSidePane(arriving: true)
-        }
-    }
-
     /// A link in a message: a new tab over Messages' place. On a phone Messages steps aside for
-    /// it; beside the page (the pane) it stays.
+    /// it; beside the page (the pane) it stays, and gives the page its room
+    /// (`givePageItsRoom(for: .chat)`).
     private func messagesOpenLink(_ url: URL) {
         if messagesOpenSiteComment(url) { return }
-        let beside = isMessagesInPane
-        hideMessagesSurface(animated: true)
+        givePageItsRoom(for: .chat)
         // Loading before it shows, as a link from another app does: a tab that only carries its
         // address was left blank under the leaving surface (UI test, 2026-12-09).
         let tab = session.tabs.newTab(url: url)
         tab.load(url)
         show(tab)
-        if beside { messagesMakeWayForPage() }
     }
 
     // MARK: Launch
@@ -843,12 +818,11 @@ extension BrowserViewController {
         guard controller === state.surface, isMessagesSurfaceOpen else {
             // Beside the page: the conversation stays where it is.
             Signposts.signposter.emitEvent(Signposts.messagesOpenPost, "pane")
-            let beside = isMessagesInPane
+            givePageItsRoom(for: .chat)
             let tab = session.tabs.newTab(url: url)
             openPost(post.card, in: tab)
             show(tab)
             if tab.url == nil { tab.load(url) }
-            if beside { messagesMakeWayForPage() }
             return
         }
         let interval = Signposts.signposter.beginInterval(Signposts.messagesOpenPost)

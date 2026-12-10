@@ -467,7 +467,7 @@ extension BrowserViewController {
         // chat): Messages over the page gives it back. Open in Background and a new window keep
         // Messages where it is.
         let comesToFront = placement != .backgroundTab && !(placement == .newWindow && canOpenNewWindow)
-        if comesToFront { messagesGiveWayToPage() }
+        if comesToFront { givePageItsRoom(for: .outside) }
         switch placement {
         case .otherPane where canSplit:
             openInOtherPane(url, opener: tab)
@@ -489,7 +489,7 @@ extension BrowserViewController {
             new.load(url)
             tabsUI.toast.show("Opened in background", button: "Show", haptic: .tap) { [weak self, weak new] in
                 guard let self, let new, session.tabs.entry(new.id) != nil else { return }
-                messagesGiveWayToPage()
+                givePageItsRoom(for: .outside)
                 show(new)
             }
         }

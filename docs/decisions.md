@@ -14446,7 +14446,7 @@ stays on the Messages sheet; it should dismiss then and just show me the link I 
   widget, Shortcuts, Spotlight, Handoff or a notification (`arrivalTab`) closed sheets and the
   switcher but loaded under the full-screen Messages; so did a link from Site Comments or a
   card once no app took it (`openWebLink`), and New Tab or a search from outside (`perform`).
-- **Chosen: one rule at the doors a page comes through** (`messagesGiveWayToPage`), an intent to
+- **Chosen: one rule at the doors a page comes through** (now `givePageItsRoom(for:)`), an intent to
   the one state ("A control never stores the state it shows"). Where Messages covers the page
   (its full-screen surface; the layout decides, never the device) it closes: the state says so,
   the button with it, and the surface goes down as the page comes in, one move on the surface's
@@ -14527,8 +14527,22 @@ stays on the Messages sheet; it should dismiss then and just show me the link I 
   - A tab opened behind the one on screen, and a tab that changes under Messages by itself (one
     closed, a sync): never close Messages. Only a page someone asked to see does.
   - A pane with the whole width, while the sheet or the switcher the page replaces is still
-    leaving: it gives the page its room at once (`showPageBesideSidePane(arriving:)`); the
-    divider's own gate, which waits for them, is for the person's own drags and keys.
+    leaving: it gives the page its room at once; the divider's own gate, which waits for them,
+    is for the person's own drags and keys.
+- **One way in, from the state (msg-button-taps, 2026-12-10).** Each door once made room its
+  own way (`messagesGiveWayToPage`, `messagesMakeWayForPage`, `showPageBesideSidePane`, the
+  split's own close, `hideMessagesSurface` on its own), each with its own gate (the divider may
+  act, a resize, a zoom), and the post viewer's close apart from them. Four second-review rounds
+  in a row (SR4 to SR7) each found one more door that left the page covered in some in-between
+  state: mid-resize, under Full Width, under a split's covered pane, under a post beside the
+  chat. Now `givePageItsRoom(for: PageAsk)` is the only way any page asked for gets its room,
+  and it decides from the state, whatever is moving: the post viewer closes (except for
+  `.post`, where it is the page); Messages over the page closes; Full Width (or settling to it)
+  ends, by the divider's spring when it can move, else in the state at once with the layout
+  drawing it (a resize's own layout, or one glide during the pane's own open); a chat's link or
+  post also steps the pane to Narrow and the page comes out from under it; a page for a split's
+  other pane closes the side pane. Rejected: another patch per door (the class kept coming
+  back one door at a time).
 - **Coming back.** Messages keeps its place: the surface's controller stays, so opening Messages
   again is the same chat where it was.
 - **Tests.** `MessagesButtonTapsTests/testALinkFromAChatGivesThePageBack` (at rest, while

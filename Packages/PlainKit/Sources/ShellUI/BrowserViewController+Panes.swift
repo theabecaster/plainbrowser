@@ -552,7 +552,7 @@ extension BrowserViewController {
             Signposts.signposter.emitEvent(Signposts.profileKept)
             return Haptic.nothingThere.play(in: view)
         }
-        sidePaneGivesWayToOtherPane()
+        givePageItsRoom(for: .otherPane)
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.splitOpen, id: signposter.makeSignpostID(), "tab")
         defer { signposter.endInterval(Signposts.splitOpen, interval) }
@@ -569,7 +569,7 @@ extension BrowserViewController {
     /// so desktop or mobile is chosen from the pane it lands in.
     func openInOtherPane(_ url: URL, opener: Tab) {
         guard canSplit else { return }
-        sidePaneGivesWayToOtherPane()
+        givePageItsRoom(for: .otherPane)
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.splitOpen, id: signposter.makeSignpostID(), "link")
         defer { signposter.endInterval(Signposts.splitOpen, interval) }
@@ -582,13 +582,6 @@ extension BrowserViewController {
         }
         reconcilePanes(focusBefore: focusBefore)
         new.load(url)
-    }
-
-    /// In a split the side pane covers the second page (`DuoLayout.sidePaneCoversSecondPane`): a
-    /// page asked for in the other pane would open out of sight under it, so the pane closes for
-    /// it (Messages in it too: the page was asked for; second round 7).
-    private func sidePaneGivesWayToOtherPane() {
-        if sidePaneUI.isRequested { closeSidePane(animated: true) }
     }
 
     /// Closes the focused pane; its tab stays open. The other page fills the window.

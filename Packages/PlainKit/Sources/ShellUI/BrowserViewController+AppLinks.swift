@@ -73,7 +73,7 @@ extension BrowserViewController {
         let isPrivate = showsPrivateMode
         endAddressEditing()
         // The page is what was asked for: Messages over it gives it back.
-        messagesGiveWayToPage()
+        givePageItsRoom(for: .outside)
         let previous = currentTab?.id
         let tab = tabForArrivingContent(private: isPrivate)
         AppLinkCenter.shared.notePrevious(previous, for: tab)
@@ -182,7 +182,7 @@ extension BrowserViewController {
             if isShowingGallery { dismissGalleryFading() }
             endAddressEditing()
             // The link's page takes the screen: Messages over it gives it back.
-            messagesGiveWayToPage()
+            givePageItsRoom(for: .outside)
             let previous = currentTab
             // After the tab on screen, in its mode and profile; with none (the start screen), a
             // tab of the window's mode.

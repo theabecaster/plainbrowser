@@ -183,6 +183,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var hiddenHeader: HiddenVisit.HeaderAction = .none
     /// Counts the covers' moves, so each move's end touches only its own rows.
     var coverMoveCount = 0
+    /// Moves of this history under way (`apply`, settle).
+    var coverMovesRunning = 0
     var sceneObservers: [any NSObjectProtocol] = []
 
     var summary: ChatSummary? { model.summary(conversationID) }
@@ -651,7 +653,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // close up.
             let settles = zip(old, new).contains {
                 ($0.keyChange?.isPending == true && $1.keyChange?.isPending == false) || ($0.footerWaits && !$1.footerWaits)
-            } || animateNextLayout || seenMoved
+            } || animateNextLayout || seenMoved || coverMovesRunning > 0
             animateNextLayout = false
             // A reconfigure lays every visible row out in its new place at once, so a move does
             // it after its own layout pass (Hide Again jumped in one frame, docs/research/hidden-rework.md).
@@ -690,6 +692,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 let interval = reveals || covers
                     ? Signposts.signposter.beginInterval(reveals ? Signposts.messagesHiddenRevealMove : Signposts.messagesHiddenCoverMove)
                     : nil
+                // While a cover moves, any other change of these rows (a file's state, a photo's
+                // size coming in) joins the move from where it is drawn instead of snapping it.
+                coverMovesRunning += 1
                 // A Core Animation spring: the render server draws every frame of it at the
                 // screen's rate. UIKit's own stepping of a SwiftUI animation ran at 60 Hz on a
                 // 120 Hz screen (docs/research/tab-gallery-feel.md, docs/research/hidden-rework.md).
@@ -701,6 +706,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     if glide != nil { self.collectionView.layoutIfNeeded() }
                     glide?.land()
                 } completion: {
+                    self.coverMovesRunning -= 1
                     glide?.finish()
                     // This move's rows, on screen or scrolled off meanwhile (a reused one has
                     // left it); any other held cover takes its place at once.

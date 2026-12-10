@@ -591,6 +591,23 @@ import Testing
         #expect(toast.id == "r1" && toast.kind == .removed)
     }
 
+    /// Fifty newer reversals, each worth a toast, fill the first page: the removal past them is
+    /// graver, and it is the one told.
+    @Test func aRemovalPastAPageOfReversalsIsTheToast() async throws {
+        let (server, center) = Self.make()
+        await server.add(ModerationNotice(id: "r1", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now.addingTimeInterval(-3600), host: "example.com", text: "x"), toast: true)
+        for i in 0..<50 {
+            var reversal = ModerationNotice(id: "v\(i)", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now.addingTimeInterval(Double(i)), host: "example.com", text: "x")
+            reversal.state = .reversed
+            reversal.restored = true
+            await server.add(reversal, toast: true)
+        }
+        await center.becameActive()
+        #expect(center.notice("r1") == nil, "the first page is the reversals")
+        let toast = try #require(await center.claimToast())
+        #expect(toast.id == "r1" && toast.kind == .removed)
+    }
+
     /// Notices turned off while an appeal is written: the send's 404 keeps the words, and they
     /// are there when Notices come back.
     @Test func notFoundFromRoutesOffKeepsTheDraft() async {
@@ -776,6 +793,21 @@ import Testing
         #expect(center.typingIn == typing)
         center.screenClosed(mine)
         #expect(center.typingIn == nil)
+    }
+
+    /// A sign-out while the toast shows takes it down, once; its Show then opens nothing.
+    @Test func aSignOutTakesTheShownToastDown() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        let toast = try #require(await center.claimToast())
+        var downs = 0
+        center.onReset = { downs += 1 }
+        #expect(center.isThisSessions(toast))
+        center.reset()
+        center.reset()
+        #expect(downs == 1)
+        #expect(!center.isThisSessions(toast))
     }
 
     /// An acknowledgment answered with an older revision than it asked: the entry is asked again,

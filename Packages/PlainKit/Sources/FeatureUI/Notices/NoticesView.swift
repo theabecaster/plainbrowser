@@ -170,6 +170,7 @@ struct NoticeEntryView: View {
     let environment: PassportEnvironment
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var expanded = false
     /// The quote's height as shown and whole: a quote that fits shows no Show All.
     @State private var shownHeight: CGFloat = 0
@@ -177,8 +178,14 @@ struct NoticeEntryView: View {
     private var canExpand: Bool { expanded || fullHeight > shownHeight + 1 }
 
     var body: some View {
+        // From the first accessibility size the date goes under the title (docs/ui-reference.md):
+        // beside it the title would be cut to a word.
+        let stacked = typeSize.isAccessibilitySize
+        let header = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.xs))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Spacing.s))
         VStack(alignment: .leading, spacing: Spacing.s) {
-            HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
+            header {
                 HStack(spacing: Spacing.xs) {
                     Text(NoticeWording.entryTitle(notice))
                         .font(.headline)
@@ -187,7 +194,7 @@ struct NoticeEntryView: View {
                         Image(glyph: .reversed).font(.subheadline).foregroundStyle(Style.accent).accessibilityHidden(true)
                     }
                 }
-                Spacer(minLength: Spacing.s)
+                if !stacked { Spacer(minLength: Spacing.s) }
                 Text(NoticeWording.date(NoticeWording.day(of: notice)))
                     .font(.subheadline)
                     .foregroundStyle(Style.inkSecondary)

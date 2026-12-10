@@ -26,6 +26,8 @@ extension BrowserViewController {
                 return
             }
             self.tabsUI.toast.show(toast.message, button: NoticesCenter.Toast.button) {
+                // Signed out while it showed: nothing of that account to open.
+                guard center.isThisSessions(toast) else { return }
                 PassportHost.shared.present(route: .notices)
             }
             Signposts.signposter.emitEvent(Signposts.noticesToast)
@@ -34,6 +36,11 @@ extension BrowserViewController {
             center.onTold = { [weak self] ids in
                 guard let self, ids.contains(where: { $0.id == toast.id }),
                       self.tabsUI.toast.message == toast.message else { return }
+                self.tabsUI.toast.hide(animated: true)
+            }
+            // The account's session ended while it shows: its toast goes with it.
+            center.onReset = { [weak self] in
+                guard let self, self.tabsUI.toast.message == toast.message else { return }
                 self.tabsUI.toast.hide(animated: true)
             }
         }

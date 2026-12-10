@@ -76,6 +76,8 @@ public final class NoticesCenter {
     /// Notices or the ban notice drew these entries: the shell takes its notice toast away if it
     /// tells one of them, so nothing says it twice on screen.
     @ObservationIgnored public var onTold: ((Set<ModerationNotice.Key>) -> Void)?
+    /// The account's session ended (`reset`): the shell takes down the toast it shows for it.
+    @ObservationIgnored public var onReset: (() -> Void)?
     @ObservationIgnored private var toldAt: [ModerationNotice.Key: Int] = [:]
     public private(set) var isLoadingMore = false
     /// Under way: the first read, or acknowledging what the screen is about to draw.
@@ -417,6 +419,9 @@ public final class NoticesCenter {
         listFresh = false
         toldAt = [:]
         onTold = nil
+        let ended = onReset
+        onReset = nil
+        ended?()
         line = nil
         appeals = [:]
         drafts = [:]
@@ -601,6 +606,8 @@ public final class NoticesCenter {
         public var claimedAt = 0
     }
 
+    /// The toast belongs to the account signed in now (no sign-out since it was claimed).
+    public func isThisSessions(_ toast: Toast) -> Bool { toast.session == session }
 
     /// The toast still speaks for this session and this decision: checked just before it shows.
     public func stillCurrent(_ toast: Toast) -> Bool {
@@ -840,17 +847,18 @@ public final class NoticesCenter {
 
     /// The gravest unseen entry that deserves a toast, looking past the first page while the
     /// server counts unseen entries not yet read (`noticesToastPages` pages at most).
+    /// Every unseen entry is read first, as far as those pages go: a graver one (a removal) can
+    /// sit past a page of lighter ones (reversals). A page that fails leaves the gravest of those
+    /// read.
     private func toastCandidate() async -> ModerationNotice? {
         var pages = 1
-        while true {
-            if let candidate = NoticeRules.toastCandidate(notices) { return candidate }
-            let unseenHere = notices.count(where: { !$0.seen })
-            guard next != nil, unseenTotal > unseenHere, pages < FixedChoices.noticesToastPages else { return nil }
+        while next != nil, unseenTotal > notices.count(where: { !$0.seen }), pages < FixedChoices.noticesToastPages {
             let before = notices.count
             await loadMore()
-            guard notices.count > before else { return nil }
+            guard notices.count > before else { break }
             pages += 1
         }
+        return NoticeRules.toastCandidate(notices)
     }
 
     // MARK: Appeals

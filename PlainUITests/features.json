@@ -91,6 +91,7 @@
       "paths": [
         "Packages/PlainKit/Sources/ShellUI/ButtonBar.swift",
         "Packages/PlainKit/Sources/ShellUI/ChromeModel.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+ChromeProbe.swift",
         "Packages/PlainKit/Sources/ShellUI/TopBand.swift",
         "Packages/PlainKit/Sources/ShellUI/TopChrome.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+TopBar.swift",
@@ -114,7 +115,8 @@
         "WindowControlsTests",
         "TopBarOrderTests",
         "StickyHeaderTests",
-        "LargeContentViewerTests"
+        "LargeContentViewerTests",
+        "BarScrollMotionTests"
       ]
     },
     "tabs": {

@@ -87,9 +87,19 @@ final class PlainTeamCaptureTests: XCTestCase {
     }
 
     private func openPlainTeam(_ app: XCUIApplication) {
+        let list = app.descendants(matching: .any)["messages.list"].firstMatch
+        XCTAssertTrue(list.waitFor(timeout: 30), "the list shows")
+        pause(1)
+        // Wide windows open with the search field up: put it away first.
+        if app.keyboards.firstMatch.exists {
+            app.closeSearchSheet()
+            pause(1)
+        }
         let rows = app.descendants(matching: .any)
             .matching(NSPredicate(format: "(identifier == 'messages.pinned' OR identifier == 'messages.row') AND label BEGINSWITH 'Plain Team'"))
-        XCTAssertTrue(rows.firstMatch.waitFor(timeout: 15), "Plain Team is in the list")
+        // At the largest text sizes the row is further down.
+        for _ in 0..<6 where !rows.firstMatch.exists { list.swipeUp() }
+        XCTAssertTrue(rows.firstMatch.waitFor(timeout: 5), "Plain Team is in the list")
         for _ in 0..<10 {
             if let row = rows.allElementsBoundByIndex.first(where: { $0.isHittable }) {
                 row.tap()

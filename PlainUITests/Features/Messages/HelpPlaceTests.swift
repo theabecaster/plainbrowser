@@ -52,22 +52,37 @@ final class HelpPlaceTests: XCTestCase {
     /// Dark picked for the site: the pill's own control, its current choice marked.
     func testPageAppearanceInThePill() { driver.expectMarked("page.appearance+pill") }
 
-    /// Each way a mark is drawn shows on screen, then goes: UIKit's pulse (the page sheet's
-    /// Reader tile), a SwiftUI row (Settings), a SwiftUI footer's control (the Passport's Delete
-    /// Account).
-    func testMarksAreDrawn() {
+    // Each way a mark is drawn shows on screen, then goes: UIKit's pulse (the page sheet's Reader
+    // tile), a SwiftUI row (Settings), a SwiftUI footer's control (the Passport's Delete Account).
+    // One launch per test: a slowed mark is long, and three in one test passed the time allowance
+    // on a loaded test Mac.
+    func testMarksAreDrawnOnATile() {
         driver.expectVisiblyMarked("page.reader", element: "menu.reader", grows: true)
-        // A Settings row is nearly the list's width: the tint alone (`helpPlaceMarkScalesBelow`).
+    }
+
+    /// A Settings row is nearly the list's width: the tint alone (`helpPlaceMarkScalesBelow`).
+    func testMarksAreDrawnOnARow() {
         driver.expectVisiblyMarked("settings.searchEngine", element: "settings.searchEngine", grows: false)
+    }
+
+    func testMarksAreDrawnOnAFooterControl() {
         driver.expectVisiblyMarked("passport.deleteAccount", element: "passportDelete", grows: true)
     }
 
-    /// Reduce Motion: a sheet's row (SwiftUI) and a page sheet's tile (UIKit) each marked with
-    /// the tint alone, drawn, and back at rest after.
-    func testReduceMotionMarksWithTheTintAlone() {
+    // Reduce Motion: a sheet's row (SwiftUI) and a page sheet's tile (UIKit) each marked with the
+    // tint alone, drawn, and back at rest after. One launch per test, as above.
+    func testReduceMotionMarksARow() {
         driver.reduceMotion = true
         driver.expectMarked("settings.searchEngine")
+    }
+
+    func testReduceMotionMarksATile() {
+        driver.reduceMotion = true
         driver.expectMarked("page.reader")
+    }
+
+    func testReduceMotionDrawsTheTintAlone() {
+        driver.reduceMotion = true
         driver.expectVisiblyMarked("page.reader", element: "menu.reader", grows: false)
     }
 

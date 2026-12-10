@@ -132,9 +132,10 @@ extension BrowserViewController: HelpPlaceOpening {
         }
         state.interval = Signposts.signposter.beginInterval(Signposts.teamPlaceOpen, "\(place.id, privacy: .public)")
         // Checked again at the tap: the tab may have closed since the card was drawn.
-        guard place.availability(in: helpPlaceContext()) == .available else {
+        let availability = place.availability(in: helpPlaceContext())
+        guard availability == .available else {
             Haptic.nothingThere.play(in: view)
-            return finishPlace(.unavailable, generation: state.generation)
+            return finishPlace(.unavailable, generation: state.generation, detail: "at the tap: \(availability)")
         }
         let generation = state.generation
         switch place.area {
@@ -177,7 +178,8 @@ extension BrowserViewController: HelpPlaceOpening {
         }
     }
 
-    private func finishPlace(_ outcome: PlaceOutcome, generation: Int) {
+    /// - Parameter detail: why, for UI tests only (Debug builds add it to the outcome probe).
+    private func finishPlace(_ outcome: PlaceOutcome, generation: Int, detail: String? = nil) {
         let state = helpPlacesUI
         guard state.generation == generation, let interval = state.interval else { return }
         state.interval = nil
@@ -189,7 +191,7 @@ extension BrowserViewController: HelpPlaceOpening {
         }
         Signposts.signposter.endInterval(Signposts.teamPlaceOpen, interval, "\(outcome.rawValue, privacy: .public)")
         #if DEBUG
-        noteOutcomeForTests(outcome.rawValue)
+        noteOutcomeForTests(outcome.rawValue, detail: detail)
         #endif
     }
 
@@ -197,20 +199,25 @@ extension BrowserViewController: HelpPlaceOpening {
     /// UI tests read how the last Open ended (`helpPlace.outcome`), on the window itself so no
     /// sheet or surface hides it from them; its label says where Messages is (`messages` in the
     /// side pane, `messages-full` taking the whole width, `none`).
-    private func noteOutcomeForTests(_ outcome: String) {
+    /// `detail` (why it ended so) goes on a second probe, `helpPlace.outcomeDetail`, so a failing
+    /// test can say it.
+    private func noteOutcomeForTests(_ outcome: String, detail: String? = nil) {
         guard PlaceMark.leavesProbe, let window = view.window else { return }
-        let id = "helpPlace.outcome"
-        let probe = window.subviews.first { $0.accessibilityIdentifier == id } ?? {
-            let made = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
-            made.isUserInteractionEnabled = false
-            made.isAccessibilityElement = true
-            made.accessibilityIdentifier = id
-            made.alpha = 0.02
-            window.addSubview(made)
-            return made
-        }()
-        probe.accessibilityValue = outcome
-        probe.accessibilityLabel = isMessagesInPane ? (sidePaneUI.takesOver ? "messages-full" : "messages") : "none"
+        func probe(_ id: String) -> UIView {
+            window.subviews.first { $0.accessibilityIdentifier == id } ?? {
+                let made = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+                made.isUserInteractionEnabled = false
+                made.isAccessibilityElement = true
+                made.accessibilityIdentifier = id
+                made.alpha = 0.02
+                window.addSubview(made)
+                return made
+            }()
+        }
+        let ended = probe("helpPlace.outcome")
+        ended.accessibilityValue = outcome
+        ended.accessibilityLabel = isMessagesInPane ? (sidePaneUI.takesOver ? "messages-full" : "messages") : "none"
+        probe("helpPlace.outcomeDetail").accessibilityValue = detail ?? "-"
     }
     #endif
 
@@ -456,9 +463,10 @@ extension BrowserViewController: HelpPlaceOpening {
         guard helpPlacesUI.generation == generation else { return }
         // Checked again once the sheets and Messages have gone: the tab may have closed or left
         // its page meanwhile.
-        guard place.availability(in: helpPlaceContext()) == .available else {
+        let availability = place.availability(in: helpPlaceContext())
+        guard availability == .available else {
             Haptic.nothingThere.play(in: view)
-            return finishPlace(.unavailable, generation: generation)
+            return finishPlace(.unavailable, generation: generation, detail: "at the page: \(availability)")
         }
         switch place.area {
         case .pageSheet: openPageSheetPlace(place, generation: generation)
@@ -793,9 +801,9 @@ extension BrowserViewController: HelpPlaceOpening {
         let arguments = ProcessInfo.processInfo.arguments
         Task { [weak self] in
             guard let place = HelpPlace(id: id) else { self?.noteOutcomeForTests("unknown id"); return }
-            // The page asked for, loaded (at most 15 s).
+            // The page asked for, loaded (at most 30 s: a loaded test Mac's first load can take 20).
             if arguments.contains("-PlainOpen") {
-                await self?.waitForTests(seconds: 15) { $0.currentTab?.isLoading == false && $0.pageAddress != nil }
+                await self?.waitForTests(seconds: 30) { $0.currentTab?.isLoading == false && $0.pageAddress != nil }
             }
             // `-PlainSeedSitePermissions`: the seeded answers reach the page's site from the
             // database after launch; Site Settings lists the permission only once they have.
@@ -832,8 +840,9 @@ extension BrowserViewController: HelpPlaceOpening {
                     return Self.isOnScreen(control)
                 }
             }
-            // The page read: the place applies (at most 8 s; one that never does goes on as it is).
-            await self?.waitForTests(seconds: 8) { place.availability(in: $0.helpPlaceContext()) == .available }
+            // The page read: the place applies (at most 20 s, for a loaded test Mac: the page's
+            // appearance and site reads land after the load; one that never applies goes on as it is).
+            await self?.waitForTests(seconds: 20) { place.availability(in: $0.helpPlaceContext()) == .available }
             guard let self else { return }
             self.showMessages()
             // Messages up and still: its arrival played out.

@@ -69,7 +69,9 @@ struct HelpPlaceDriver {
     /// Launches the app on `id` and returns it with the mark's probe found (nil: none came).
     /// - Parameter hold: seconds a target in view waits unmarked, its probe "ready", before its
     ///   pulse (`-PlainHelpPlaceHold`); 0 plays at once.
-    func open(_ id: String, timeout: TimeInterval = 30, slowed: Bool = false, hold: Double = 0) -> (XCUIApplication, XCUIElement?) {
+    /// `timeout` bounds the whole launch: the app's hook waits up to 30 s for the page, 20 s for
+    /// the place to apply and 10 s for Messages to settle before it opens the place.
+    func open(_ id: String, timeout: TimeInterval = 75, slowed: Bool = false, hold: Double = 0) -> (XCUIApplication, XCUIElement?) {
         let app = XCUIApplication.introSeen()
         let (pages, extra) = setup(for: id)
         let place = Self.placeID(id)
@@ -179,7 +181,10 @@ struct HelpPlaceDriver {
         let outcome = app.descendants(matching: .any)["helpPlace.outcome"].firstMatch
         guard let probe else {
             test.attachEveryScreen("\(id)-no-mark")
-            let said = outcome.exists ? (outcome.value as? String ?? "?") : "none"
+            var said = outcome.exists ? (outcome.value as? String ?? "?") : "none"
+            // The app's reason, where it gave one.
+            let detail = Self.element("helpPlace.outcomeDetail", in: app)
+            if detail.exists, let why = detail.value as? String, why != "-" { said += ", \(why)" }
             return XCTFail("\(id): no mark (outcome: \(said))", file: file, line: line)
         }
         // How the Open ended, and on a wide screen where Messages is (the outcome's label).

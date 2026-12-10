@@ -217,6 +217,25 @@ import UIKit
         #expect(!visit.mayShow && visit.generation == generation)
     }
 
+    /// Unhide asks for its own lasting change: in a covered chat that ask opens nothing else, so
+    /// the next cover still asks (Codex code round 3).
+    @Test func anUnhideInACoveredChatLeavesItClosed() {
+        let a = Self.text("one", hidden: true), b = Self.text("two", hidden: true)
+        var visit = HiddenVisit()
+        // The ask for Unhide confirmed the owner (`withOwner(always:)`), then the change.
+        visit.confirm()
+        visit.unhide(a.id)
+        visit.closeIfNothingShows([a, b], hidesMedia: false)
+        #expect(!visit.mayShow, "b stays behind its ask")
+        // With something hidden on show, the chat was open already and stays so.
+        var open = HiddenVisit()
+        open.confirm()
+        open.show([b.id], in: [a, b], hidesMedia: false)
+        open.unhide(a.id)
+        open.closeIfNothingShows([a, b], hidesMedia: false)
+        #expect(open.mayShow)
+    }
+
     #if os(iOS)
     /// A row shown or hidden keeps its top where it was; one opening past the bottom rises just
     /// enough to show whole, never past the top; the history never scrolls past its ends.

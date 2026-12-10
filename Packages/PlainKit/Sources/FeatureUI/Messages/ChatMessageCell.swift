@@ -880,9 +880,12 @@ final class ChatMessageCell: UICollectionViewCell {
             if let layout, let open = onOpenMention, !message.isCovered {
                 let text = (layout.attributedText?.string ?? "") as NSString
                 var seen = Set<UUID>()
+                let id = message.id
                 for (range, mention) in layout.mentions where seen.insert(mention.person).inserted && NSMaxRange(range) <= text.length {
                     let name = text.substring(with: range)
-                    actions.append(UIAccessibilityCustomAction(name: MessagesWording.openPerson(name)) { _ in
+                    actions.append(UIAccessibilityCustomAction(name: MessagesWording.openPerson(name)) { [weak self] _ in
+                        // Held by VoiceOver: it runs only while this row still shows that message.
+                        guard let shown = self?.message, shown.id == id, !shown.isCovered else { return false }
                         open(mention)
                         return true
                     })

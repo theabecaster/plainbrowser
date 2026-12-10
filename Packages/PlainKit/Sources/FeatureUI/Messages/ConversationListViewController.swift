@@ -226,6 +226,7 @@ final class ChatHeaderView: UIView {
         }
         // Shown or not is `setTrailingShown`'s; this fade only runs on a shown control.
         guard animated, trailing.isUserInteractionEnabled else {
+            retitleFading = false
             UIView.performWithoutAnimation(change)
             if trailing.isUserInteractionEnabled {
                 // An earlier fade overtaken mid-way: the word is set, so it shows whole now.
@@ -234,10 +235,12 @@ final class ChatHeaderView: UIView {
             }
             return
         }
+        retitleFading = true
         UIView.animate(withDuration: Motion.stepFadeOut, delay: 0, options: [.curveLinear, .allowUserInteraction, .beginFromCurrentState]) {
             self.trailing.alpha = 0
         } completion: { _ in
             guard retitle == self.retitles else { return }
+            self.retitleFading = false
             UIView.performWithoutAnimation(change)
             // Hidden meanwhile (`setTrailingShown(false)`): it stays gone.
             let shown: CGFloat = self.trailing.isUserInteractionEnabled ? 1 : 0
@@ -252,6 +255,9 @@ final class ChatHeaderView: UIView {
 
     /// Counts `retitleTrailing` calls: a fade that a newer word overtook leaves the button to it.
     private var retitles = 0
+    /// A word change is fading: its opacity is the fade's, not `setTrailingShown`'s, while the
+    /// control stays shown (Codex code round 3: the show undid the fade at once).
+    private var retitleFading = false
 
     /// The trailing control's one action, replaced whole by `retitleTrailing`.
     private static let trailingAction = UIAction.Identifier("chat.header.trailing")
@@ -259,7 +265,10 @@ final class ChatHeaderView: UIView {
     /// The trailing control (a conversation's Hide Again) comes and goes in a quick fade, out of
     /// VoiceOver's and the finger's way while gone. Configure it first (`setTrailing`).
     func setTrailingShown(_ shown: Bool, animated: Bool) {
-        guard trailing.isUserInteractionEnabled != shown || (shown ? trailing.alpha < 1 : trailing.alpha > 0) else { return }
+        let changes = trailing.isUserInteractionEnabled != shown
+        guard changes || (!retitleFading && (shown ? trailing.alpha < 1 : trailing.alpha > 0)) else { return }
+        // Going away mid-fade: the fade's end leaves it gone (`retitleTrailing`).
+        if changes, !shown { retitleFading = false }
         trailing.isUserInteractionEnabled = shown
         trailing.accessibilityElementsHidden = !shown
         trailing.isAccessibilityElement = shown

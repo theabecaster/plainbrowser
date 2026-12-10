@@ -170,6 +170,23 @@ struct HiddenVoiceOverTests {
         #expect(heard.posts.allSatisfy { $0.1 === word }, "nothing else is announced")
     }
 
+    /// VoiceOver may keep a shown message's actions: after Hide Again none of them runs.
+    @Test func aShownMessagesActionsDoNothingOnceItIsCovered() async throws {
+        let (controller, window, _) = try await open()
+        defer { withExtendedLifetime(window) {} }
+        controller.hiddenVisit.confirm()
+        let cover = try #require(covered(controller).first)
+        let id = try #require(cover.message?.id)
+        #expect(cover.accessibilityActivate())
+        try await until("the message shows") { cell(id, in: controller)?.message?.isCovered == false }
+        let held = try #require(cell(id, in: controller)?.accessibilityCustomActions)
+        #expect(!held.isEmpty)
+        controller.endHiddenVisit("hideAgain")
+        try await until("covered again") { cell(id, in: controller)?.message?.isCovered == true }
+        // Who has read it is said on a cover too (its faces stay): that one may run.
+        for action in held where action.name != MessagesWording.seenByTitle { #expect(action.actionHandler?(action) == false, "\(action.name) runs on a covered message") }
+    }
+
     @Test func voiceOverOffAnnouncesNothing() async throws {
         let heard = Heard()
         let saved = ConversationViewController.voiceOver

@@ -234,6 +234,7 @@ final class HiddenMessagesTests: XCTestCase {
             let rows = traceRows(app, "show-\(place)")
             XCTAssertGreaterThan(rows.count, 20, "\(place): the trace ran")
             let tops = rows.compactMap { $0.targetTop }
+            XCTAssertGreaterThan(tops.count, 20, "\(place): the tapped row is sampled through the move")
             guard let first = tops.first else { return XCTFail("\(place): the tapped row is in the trace") }
             let drift = tops.map { abs($0 - first) }.max() ?? 0
             XCTAssertLessThanOrEqual(drift, 1, "\(place): the tapped message stays where it was (moved \(drift) pt)")
@@ -256,16 +257,25 @@ final class HiddenMessagesTests: XCTestCase {
         again.tap()
         let rows = traceRows(app, "hide-again")
         XCTAssertGreaterThan(rows.count, 20)
+        var moved = 0.0
         for (name, column) in [("offset", \TraceRow.offset), ("eye", \TraceRow.eyeTop)] {
             let values = rows.compactMap { $0[keyPath: column] }
+            XCTAssertGreaterThan(values.count, 20, "hide again: \(name) is sampled through the move")
             guard values.count > 2 else { continue }
             let steps = zip(values, values.dropFirst()).map { abs($1 - $0) }
             let total = abs(values.last! - values.first!)
+            moved = max(moved, total)
             // A move spread over the spring: no single frame carries most of it.
             if total > 20 {
                 XCTAssertLessThan(steps.max() ?? 0, total * 0.5, "hide again: \(name) moves in one motion, not a step")
             }
         }
+        // The shown messages were taller than their covers: closing them moves the history or the
+        // row under the eye, so the check above had a move to judge.
+        XCTAssertGreaterThan(moved, 20, "hide again moves something")
+        // And it ends covered.
+        XCTAssertTrue(app.buttons["chat.showAll"].firstMatch.waitFor(timeout: 4), "Show All again")
+        XCTAssertGreaterThan(visibleCovers(app).count, 0, "covers again")
     }
 
     struct TraceRow {

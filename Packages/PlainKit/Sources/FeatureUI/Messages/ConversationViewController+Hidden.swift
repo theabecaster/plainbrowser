@@ -191,6 +191,9 @@ extension ConversationViewController {
             Signposts.signposter.emitEvent(Signposts.messagesHiddenUnhide)
             let covered = self.hiddenVisit.isCovered(message, hidesMedia: self.hidesMedia)
             self.hiddenVisit.unhide(id)
+            // The ask was for this lasting change, not for the chat: with nothing hidden on show
+            // the chat stays closed, so the next cover still asks (Codex code round 3).
+            self.hiddenVisit.closeIfNothingShows(self.model.messages(in: self.conversationID), hidesMedia: self.hidesMedia)
             self.lastCovered.remove(id)
             if covered {
                 self.coverMoves[id] = false

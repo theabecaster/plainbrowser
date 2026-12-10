@@ -737,13 +737,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 if wasAtEnd, pinned == nil { scrollToEnd(animated: false) } else { restoreAnchor() }
                 reconfigureVisible()
             }
-            // The message the user showed or hid: VoiceOver reads it as it is now (what it holds,
-            // or "Hidden message"), in a crossfade too, so the answer to the double tap is heard.
-            if !moves.isEmpty, Self.voiceOver.isRunning(), let id = pinned?.id.message,
-               let cell = collectionView.visibleCells.lazy.compactMap({ $0 as? ChatMessageCell })
-                .first(where: { $0.message?.id == id && ($0.layout?.cover == nil) != (moves[id] ?? false) }) {
-                Self.voiceOver.post(.layoutChanged, cell)
-            }
         } else if newIDs.count > oldIDs.count, Array(newIDs.prefix(oldIDs.count)) == oldIDs {
             // Appended: new messages at the end.
             let added = (oldIDs.count..<newIDs.count).map { IndexPath(item: $0, section: 0) }
@@ -841,6 +834,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             collectionView.layoutIfNeeded()
             // Older messages came in above, or one went away: the same message stays under the eye.
             if wasAtEnd, pinned == nil { scrollToEnd(animated: false) } else { restoreAnchor() }
+        }
+        // The message the user showed or hid: VoiceOver reads it as it is now (what it holds, or
+        // "Hidden message"), in a crossfade or with a message arriving in the same change too, so
+        // the answer to the double tap is heard.
+        if !moves.isEmpty, Self.voiceOver.isRunning(), let id = pinned?.id.message,
+           let cell = collectionView.visibleCells.lazy.compactMap({ $0 as? ChatMessageCell })
+            .first(where: { $0.message?.id == id && ($0.layout?.cover == nil) != (moves[id] ?? false) }) {
+            Self.voiceOver.post(.layoutChanged, cell)
         }
         if let hiddenPicture { setPostPictureHidden(hiddenPicture) }
         placeTyping()
@@ -1518,7 +1519,25 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 return true
             })
         }
+        // VoiceOver may hold on to these: an action of a shown message runs only while the
+        // message still shows, so after Hide Again or a Hide from elsewhere it opens, copies or
+        // reads nothing of it (Codex code round 3). A cover's own actions always run.
+        guard !message.isCovered else { return out }
+        let id = message.id
+        for action in out {
+            let run = action.actionHandler
+            action.actionHandler = { [weak self] action in
+                guard let self, self.showsNow(id) else { return false }
+                return run?(action) ?? false
+            }
+        }
         return out
+    }
+
+    /// The message is in the history now and not covered.
+    func showsNow(_ id: UUID) -> Bool {
+        guard let index = indexByMessage[id], rows.indices.contains(index), case .bubble(_, let bubble) = rows[index].row else { return false }
+        return !bubble.message.isCovered
     }
 
     /// What the footer of a failed message calls its action: Retry, and Try Again after a Retry

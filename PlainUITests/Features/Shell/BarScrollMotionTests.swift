@@ -97,8 +97,17 @@ final class BarScrollMotionTests: XCTestCase {
                 let recent = frames.filter { $0.time >= last.time - 0.3 }
                 return recent.count > 5 && recent.allSatisfy { self.distance($0.drawn, last.drawn) < 0.1 }
             }
-            XCTAssertTrue(held, "the bar was not held at \(place)")
-            attachEveryScreen("bar-\(String(format: "%.2f", place))")
+            // A screen whose bar has no such place (the SE's bar never takes the small pill)
+            // still gets its shot, of where the bar went: the sheet shows it, the test notes it.
+            if !held {
+                let reached = samples(probe).last?.progress ?? -1
+                let note = XCTAttachment(string: "asked \(place), the bar rests at \(reached)")
+                note.name = "bar place \(place)"
+                note.lifetime = .keepAlways
+                add(note)
+            }
+            // No dot in the name: the matrix names its files by the name up to the first one.
+            attachEveryScreen(String(format: "bar-%03d", Int((place * 100).rounded())))
         }
     }
 

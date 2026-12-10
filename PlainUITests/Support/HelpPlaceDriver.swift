@@ -6,7 +6,7 @@ import XCTest
 /// Passport, `-PlainPassport installed`), and the place opens through Messages' own
 /// `helpPlaces`, as a card's Open does. The app leaves a probe where it marked
 /// (`helpPlace.mark`: value the place's id, then after `#` the mark's look and whether it came to
-/// rest; label the target's identifier).
+/// rest; label "target:" and the target's identifier).
 @MainActor
 struct HelpPlaceDriver {
     let server: TestServer
@@ -18,6 +18,12 @@ struct HelpPlaceDriver {
     var reduceMotion = false
 
     /// The place a mark's probe names (its value up to `#`).
+    /// The element with exactly this accessibility identifier. Not `[identifier]`, which also
+    /// matches labels: the mark's probe carries its target's name in its label.
+    static func element(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", identifier)).firstMatch
+    }
+
     static func probedPlace(_ probe: XCUIElement) -> String? {
         (probe.value as? String)?.split(separator: "#").first.map(String.init)
     }
@@ -197,7 +203,9 @@ struct HelpPlaceDriver {
         let look = state.replacingOccurrences(of: "rested:", with: "")
         XCTAssertTrue(["tint+scale", "tint", "accent", "screen"].contains(look), "\(id): the mark's look \(look)", file: file, line: line)
         if reduceMotion { XCTAssertFalse(look.contains("scale"), "\(id): Reduce Motion marks with the tint alone", file: file, line: line) }
-        let target = probe.label
+        // The probe's label is "target:" and the identifier (never the bare identifier: a lookup
+        // by identifier would match the probe's label too).
+        let target = probe.label.hasPrefix("target:") ? String(probe.label.dropFirst(7)) : probe.label
         let expected = Self.expectedTargets(for: id)
         let matches = expected.contains { $0.hasSuffix(".") ? target.hasPrefix($0) : target == $0 }
         XCTAssertTrue(matches, "\(id): marked \(target), expected \(expected.joined(separator: " or "))", file: file, line: line)
@@ -209,7 +217,7 @@ struct HelpPlaceDriver {
         if target == "screen", let screen = Self.screen(for: Self.placeID(id)) {
             let element = screen.hasPrefix("title:")
                 ? app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", String(screen.dropFirst(6)))).firstMatch
-                : app.descendants(matching: .any)[screen].firstMatch
+                : Self.element(screen, in: app)
             XCTAssertTrue(element.waitFor(timeout: 5), "\(id): \(screen) shows", file: file, line: line)
         }
         if let shown {
@@ -217,7 +225,7 @@ struct HelpPlaceDriver {
             // `isHittable` alone: it read false for every marked target of a phone run (menu
             // items, sheet rows, header buttons) right as the mark played, while the screenshots
             // show each one in view; it is asked below, after the mark.
-            let element = app.descendants(matching: .any)[shown].firstMatch
+            let element = Self.element(shown, in: app)
             let window = app.windows.firstMatch.frame
             let inside = window.intersection(element.frame)
             let onScreen = element.exists && !element.frame.isEmpty && inside.height >= element.frame.height / 2
@@ -245,7 +253,7 @@ struct HelpPlaceDriver {
         let (app, probe) = open(id, timeout: 60, slowed: true, hold: 4)
         defer { app.terminate() }
         guard let probe else { return XCTFail("\(id): no mark", file: file, line: line) }
-        let element = app.descendants(matching: .any)[identifier].firstMatch
+        let element = Self.element(identifier, in: app)
         XCTAssertTrue(element.waitFor(timeout: 5), "\(id): \(identifier) shows", file: file, line: line)
         XCTAssertEqual(Self.probedState(probe), "ready", "\(id): held unmarked for the baseline", file: file, line: line)
         // A margin around it: a growth reaches past its rest frame.

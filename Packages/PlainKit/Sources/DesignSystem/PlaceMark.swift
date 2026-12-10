@@ -17,6 +17,10 @@ public enum PlaceMark {
     /// value the place's id, label the target's identifier), so a test can read what was marked.
     public static var leavesProbe = false
     public static let probeIdentifier = "helpPlace.mark"
+    /// The probe's label: this, then the target's identifier. Never the bare identifier, which a
+    /// UI test's lookup by identifier also matches against labels (it found the probe, a 1 pt
+    /// view in the window's corner, in place of the target).
+    public static let probeTargetPrefix = "target:"
     /// Debug builds' frame strips (`-PlainAnimationSpeed`): how many times slower the window's
     /// animations run, so SwiftUI's marks and the waits between steps slow with them.
     public static var debugSlowdown: Double = 1
@@ -326,7 +330,7 @@ public enum PlaceMark {
             return made
         }()
         probe.accessibilityValue = id + "#" + (rested ? "rested:" : "") + look
-        probe.accessibilityLabel = target ?? ""
+        probe.accessibilityLabel = probeTargetPrefix + (target ?? "")
         #endif
     }
 

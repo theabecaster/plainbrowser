@@ -152,7 +152,7 @@ private struct PlaceMarkScrolling: ViewModifier {
                         Color.clear.frame(width: 1, height: 1)
                             .accessibilityElement()
                             .accessibilityIdentifier(PlaceMark.probeIdentifier)
-                            .accessibilityLabel(marked)
+                            .accessibilityLabel(PlaceMark.probeTargetPrefix + marked)
                             // The place, then how its mark looked and whether it came to rest
                             // (`PlaceMark`'s probe says the same for UIKit's marks).
                             .accessibilityValue(marked + "#" + (request?.rested == true ? "rested:" : "") + (request?.look ?? ""))

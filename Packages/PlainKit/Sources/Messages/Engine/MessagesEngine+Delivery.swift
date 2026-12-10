@@ -10,7 +10,11 @@ extension MessagesEngine {
     /// The stream is up: everything that waited for the network goes now. `reconnect`: not the
     /// run's first connect, whose account data `resume` already started.
     func didConnect(reconnect: Bool = true) async {
-        if reconnect { syncAccountData() }
+        if reconnect {
+            syncAccountData()
+            // A code another device showed while the stream was down: its `join` event is gone.
+            Task { await self.refreshLiveJoins() }
+        }
         // The last batch's acknowledgement, if its answer was lost: no new row would repeat it.
         await ackCommitted()
         await requeueUnanswered()

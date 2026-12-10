@@ -514,9 +514,29 @@ actor FakeServer: MessagesTransport {
         historyHeads[name] = head
     }
 
+    /// Requests whose path contains a key are answered at once (the answer is what the server
+    /// holds now) and the answer waits, undelivered, until it is released: a slow network.
+    private var heldAnswerPaths: Set<String> = []
+    private var waitingAnswers: [String: [CheckedContinuation<Void, Never>]] = [:]
+    func holdAnswers(_ path: String) { heldAnswerPaths.insert(path) }
+    func releaseAnswers(_ path: String) {
+        heldAnswerPaths.remove(path)
+        for c in waitingAnswers.removeValue(forKey: path) ?? [] { c.resume() }
+    }
+    func answersWaiting(_ path: String) -> Int { waitingAnswers[path]?.count ?? 0 }
+
     // MARK: Transport
 
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let answer = try await answer(request)
+        let path = request.url?.path ?? ""
+        if let key = heldAnswerPaths.first(where: { path.contains($0) }) {
+            await withCheckedContinuation { waitingAnswers[key, default: []].append($0) }
+        }
+        return answer
+    }
+
+    private func answer(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(path)")

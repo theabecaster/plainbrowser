@@ -36,6 +36,9 @@ struct JoinEngineState: Sendable {
     var availabilityAsk = 0
     /// The old device's side: codes other devices of the account show now.
     var pending: [String: PendingJoin] = [:]
+    /// Counts `join` and `join_ended` events: a list of live codes read meanwhile is older than
+    /// them (`refreshLiveJoins`).
+    var pendingChanges = 0
     /// Joins this device answered, by id, and how each ended (`join_ended`).
     var answered: [String: String] = [:]
     var reportedCapable = false
@@ -382,24 +385,35 @@ extension MessagesEngine {
         } catch {}
     }
 
-    /// The account's codes on screen elsewhere, for a device that opens Plain after the event.
+    /// The account's codes on screen elsewhere, for a device that opens Plain after the event or
+    /// whose stream was down when it came (`join` events are never stored, api §6).
     func refreshLiveJoins() async {
         guard let token, session?.enrolled == true else { return }
         let epoch = sessionEpoch
-        guard let live: Wire.JoinLive = try? await api.call("GET", "/v1/account/joins/live", token: token),
-              sessionEpoch == epoch, self.token == token
-        else { return }
-        let now = Date(timeIntervalSince1970: TimeInterval(nowMs) / 1000)
-        joins.pending = Dictionary(live.joins.map {
-            let id = Base64URL.encode($0.joinID.data)
-            return (id, PendingJoin(id: id, isPad: $0.kind == 2, expiresAt: now.addingTimeInterval(TimeInterval($0.expiresInS))))
-        }, uniquingKeysWith: { _, new in new })
-        emitPendingJoins()
+        // A `join` or `join_ended` event that arrives while the list is on its way is newer than
+        // the list: that list would take a new code's row away, or bring an ended one back. The
+        // list is read again (at most three times); one still overtaken changes nothing, and the
+        // events keep the rows.
+        for _ in 0..<3 {
+            let changes = joins.pendingChanges
+            guard let live: Wire.JoinLive = try? await api.call("GET", "/v1/account/joins/live", token: token),
+                  sessionEpoch == epoch, self.token == token
+            else { return }
+            guard joins.pendingChanges == changes else { continue }
+            let now = Date(timeIntervalSince1970: TimeInterval(nowMs) / 1000)
+            joins.pending = Dictionary(live.joins.map {
+                let id = Base64URL.encode($0.joinID.data)
+                return (id, PendingJoin(id: id, isPad: $0.kind == 2, expiresAt: now.addingTimeInterval(TimeInterval($0.expiresInS))))
+            }, uniquingKeysWith: { _, new in new })
+            emitPendingJoins()
+            return
+        }
     }
 
     func noteJoinEvent(_ event: Wire.JoinEvent) {
         let id = Base64URL.encode(event.joinID)
         let now = Date(timeIntervalSince1970: TimeInterval(nowMs) / 1000)
+        joins.pendingChanges += 1
         joins.pending[id] = PendingJoin(id: id, isPad: event.kind == 2, expiresAt: now.addingTimeInterval(TimeInterval(event.expiresInS)))
         emitPendingJoins()
     }
@@ -407,6 +421,7 @@ extension MessagesEngine {
     func noteJoinEnded(joinID: Data, reason: String) {
         let id = Base64URL.encode(joinID)
         if joins.answered[id] != nil { joins.answered[id] = reason }
+        joins.pendingChanges += 1
         if joins.pending.removeValue(forKey: id) != nil { emitPendingJoins() }
     }
 

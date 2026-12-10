@@ -15,8 +15,8 @@
 #                   or its ssh name; default PLAIN_TEST_HOST, else the first test Mac
 #   --base <ref>    compare with this instead of dev
 #   --lint          check PlainUITests/features.json, the Check and Wide plans, quarantine.txt,
-#                   the fixed sleeps in tests (scripts/lib/test-sleeps.txt) and Plain Team's help
-#                   (scripts/help-lint.py)
+#                   the fixed sleeps in tests (scripts/lib/test-sleeps.txt), Plain Team's help
+#                   (scripts/help-lint.py) and no AI provider's name (scripts/provider-name-lint.py)
 #   --status [rev]  whether rev (default HEAD) has a green tier-2 result; scripts/testflight.sh asks
 #
 # --merge also says when Plain Team's prompt, model or help changed: the smoke eval then runs on dev
@@ -86,6 +86,12 @@ fi
 # on a gap row before the lint trusts it.
 if ! python3 -I scripts/help-lint.py --self-test || ! python3 -I scripts/help-lint.py; then
   print -u2 "check.sh: fix docs/help first (scripts/help-lint.py; scripts/help-build.sh compiles the bundle)"
+  exit 2
+fi
+# No AI provider's name in the app's strings or its shipped help (owner, 2026-12-10): the privacy
+# policy names it. The self-test proves the matcher still finds a name before the lint trusts it.
+if ! python3 -I scripts/provider-name-lint.py --self-test || ! python3 -I scripts/provider-name-lint.py; then
+  print -u2 "check.sh: remove the provider's name (scripts/provider-name-lint.py; tools/plain-friends/assist/provider_names.txt)"
   exit 2
 fi
 # The offline retrieval gate: BM25 (the bot's own search over the committed bundle) must not

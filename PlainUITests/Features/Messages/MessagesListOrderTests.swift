@@ -79,15 +79,30 @@ final class MessagesListOrderTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = launch(["-PlainAnimationSpeed", "0.25"])
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30), "Messages opens on its list")
-        // Shots from the list's first draw until two seconds after Noor's row leads.
+        // Shot after shot with no query between them (a query takes longer than the move): the
+        // two before the first change, then 24 more.
         let start = Date()
-        var index = 0, led: Date?
-        while Date().timeIntervalSince(start) < 30 {
-            shot(String(format: "arrival-%02d", index))
-            index += 1
-            if led == nil, index % 4 == 0, topRow(in: app)?.label.hasPrefix("Noor Haddad") == true { led = Date() }
-            if let led, Date().timeIntervalSince(led) > 2 { break }
+        var before: [XCUIScreenshot] = [], after: [XCUIScreenshot] = []
+        var last: Data?
+        while Date().timeIntervalSince(start) < 30, after.count < 24 {
+            let shot = XCUIScreen.main.screenshot()
+            let data = shot.pngRepresentation
+            if after.isEmpty, let last, last != data {
+                after.append(shot)
+            } else if !after.isEmpty {
+                after.append(shot)
+            } else {
+                before = Array((before + [shot]).suffix(2))
+            }
+            last = data
         }
+        for (index, shot) in (before + after).enumerated() {
+            let attachment = XCTAttachment(screenshot: shot)
+            attachment.name = String(format: "arrival-%02d", index)
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        XCTAssertFalse(after.isEmpty, "the list changed")
     }
 
     // MARK: Helpers

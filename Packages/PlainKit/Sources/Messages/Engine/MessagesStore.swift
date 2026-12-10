@@ -282,7 +282,9 @@ final class MessagesStore: Sendable {
             // showed the time of the restore, in the order they were restored (owner,
             // 2026-12-09). Every conversation with messages takes its latest one's time again
             // (`MessagesEngine.listTime`); one with none keeps its own. Once, in the migration's
-            // transaction, before the list reads anything.
+            // transaction, before the list reads anything. First, any message whose server
+            // place is known takes it (`repairThreadOrder`): the list's time reads that order.
+            try MessagesEngine.repairThreadOrder(in: db)
             try MessagesEngine.repairListTimes(in: db)
         }
         return m

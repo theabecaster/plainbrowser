@@ -975,6 +975,14 @@ extension MessagesEngine {
         try db.execute(sql: "UPDATE conversation SET last_activity_at = \(listTime("conversation.id"))")
     }
 
+    /// A thread's order is the server's (`sort_key` = `seq`) on every phone: a message whose
+    /// place is known but still sorts as one on its way (after everything) takes its place. No
+    /// path writes that today (live two-phone tests, 2026-12-09); the repair (storage migration
+    /// `m15.list-time`) makes sure no phone keeps it from an earlier build. Idempotent.
+    nonisolated static func repairThreadOrder(in db: Database) throws {
+        try db.execute(sql: "UPDATE message SET sort_key = seq WHERE seq IS NOT NULL AND sort_key >= \(Int64(1) << 62)")
+    }
+
     /// A conversation's list time read again after a message left it (deleted for me, a send
     /// that never left taken back, a cleared history): the row falls back to the message before,
     /// the same time a phone that never had the deleted one shows. With none left it keeps its own.

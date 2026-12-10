@@ -167,6 +167,35 @@ import Testing
     }
 }
 
+/// A thread's order on a phone is the server's: a message whose place is known sorts there.
+@Suite struct ThreadOrderRepairTests {
+    @Test func aMessageWithItsPlaceKnownTakesIt() async throws {
+        let store = try MessagesStore.inMemory()
+        let pending = Int64(1) << 62
+        let keys: () async throws -> [Int64] = {
+            try await store.read { db in try Int64.fetchAll(db, sql: "SELECT sort_key FROM message ORDER BY id") }
+        }
+        try await store.write { db in
+            let contact = try db.contactID(ID16.random(), nowMs: 1)
+            try db.execute(sql: "INSERT INTO conversation (server_id, kind, state, last_activity_at, created_at) VALUES ('c', 0, 0, 1, 1)")
+            // Known place, sorted as on its way; known and sorted; truly on its way.
+            for (seq, key) in [(Int64(3), pending + 1), (4, 4), (nil, pending + 3)] as [(Int64?, Int64)] {
+                try db.execute(
+                    sql: """
+                        INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, kind, state)
+                        VALUES (1, ?, ?, ?, ?, 1, 1, 0, 1)
+                        """,
+                    arguments: [contact, ID16.random().bytes, seq, key]
+                )
+            }
+        }
+        try await store.write { db in try MessagesEngine.repairThreadOrder(in: db) }
+        #expect(try await keys() == [3, 4, pending + 3])
+        try await store.write { db in try MessagesEngine.repairThreadOrder(in: db) }
+        #expect(try await keys() == [3, 4, pending + 3])
+    }
+}
+
 /// The same rule end to end: a new phone, a reinstall and Start Fresh, against the scripted
 /// server, on one clock that moves an hour between the messages and the restore.
 @Suite(.serialized) struct ListTimeRestoreTests {

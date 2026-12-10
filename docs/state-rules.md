@@ -727,6 +727,16 @@ Rules: docs/decisions.md, "Messages: the list's order and time". Code: `Messages
 | The person scrolling, or a row's swipe actions out | The order holds; it moves once their hands are off (`messages.listReorder` "waits", then "moved") | Rows jumping under the finger |
 | Search results | Same order (newest first) | |
 
+### Messages: thread order (2026-12-09, messages-list-polish)
+
+Rules: docs/decisions.md, "Messages: the list's order and time" (its thread order point). Code: `message.sort_key`, `MessagesEngine.repairThreadOrder`. Tests: `ThreadOrderTests`, `LiveThreadOrderTests`.
+
+| Message | Its place in the thread | Never |
+|---|---|---|
+| Taken by the server (anyone's, from any phone, restored from the log) | The server's sequence: the same place on every phone | Placed by a phone's clock or by when it arrived |
+| The user's own, on its way | Last, until the server takes it; then its sequence's place | Kept last once the server has taken it |
+| Written while a request waits (after the request's one message) | Last, marked as waiting, until the accept reaches this phone; then the place the server gives it, after anything sent before it went, on both phones | A different place on the other phone |
+
 ### Messages: who has read a group message (2026-12-09, group-seen)
 
 Rules: docs/decisions.md, "Messages: who has read a group message". Code: `ChatSeenFacesView`, `ConversationViewController+Seen`, `MessagesEngine+Read` (`placeFaces`).

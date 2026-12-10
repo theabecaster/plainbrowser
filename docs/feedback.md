@@ -7,13 +7,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 - **A thread's order differs between the two phones after a request (tester, 2026-12-09):**
   someone wrote first while their request waited; the other side accepted and replied; the
   writer's phone showed the reply above their own first message, the other phone the reverse.
-  Investigated on branch `messages-list-polish`, not reproduced yet: on the scripted server a
-  request's message, words held for the accept (an Add's request), the requester away during
-  the accept, and a message sent offline all end in one order on both phones
-  (`ThreadOrderTests`). The engine orders a thread by the server's sequence alone
-  (`message.sort_key` = `seq`; the user's own message not yet taken sorts after everything).
-  Open: which `seq` the server gave the two messages (`sent_bundles` for the conversation)
-  tells whether the writer's phone kept its message unsequenced.
+  Investigated on branch `messages-list-polish` against the real server with two phones
+  (`LiveThreadOrderTests`): both phones always show one order, the server's, and the writer's
+  messages all have their place. Words written after the request's one message wait for the
+  accept and go when it reaches the writer's phone, so a reply sent before that comes first on
+  both phones. Open for the owner: whether such words should keep their place before the reply
+  (the server would have to take and number them while the request waits).
+  docs/decisions.md, "Messages: the list's order and time".
 
 - **Messages list: newest on top like iMessage; every row showed the same time after a
   reinstall; the search bar looked square once (owner, 2026-12-09):** fixed on branch

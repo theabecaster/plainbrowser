@@ -15172,5 +15172,19 @@ itself, its re-authentication and the trust policy are unchanged.
   `recountRestored`), the seen faces and Read/Delivered (from the log), pins and marked unread
   (the settings record), mutes (the server's conversation list), "You:" previews (read from the
   latest message), requests (their time is this same list time, so fixed with it): correct.
+- **A thread's order after a request (tester report, same day).** The report: someone wrote while
+  their request waited, the other side accepted and replied, and the writer's phone showed the
+  reply above their own words. Tested on the real Go server with two phones
+  (`LiveThreadOrderTests`, `server/scripts/with-local-server.sh`): a request's message; words
+  held for the accept; an Add's request; an accept by a reply; each with the writer's phone on
+  and away. Every case ends in one order on both phones, and every message of the writer's has
+  the server's place (`seq`, `sort_key` = `seq`): the guess that the held message never got its
+  place locally is wrong. What the report saw is the rule: a request allows one message; words
+  written after it wait on the writer's phone (marked as waiting, at the end) and go when the
+  accept arrives there, so a reply sent before they go comes first, on both phones. With the
+  writer's phone away the reply always wins. Ordering them before the reply on every phone would
+  need the server to take and number them while the request waits (owner decision, open).
+  Repair: the same migration first puts any message whose place is known but still sorts as one
+  on its way in its place (`repairThreadOrder`); no path writes that today.
   Drafts stay on the phone that wrote them and do not come back after a reinstall, as before.
 

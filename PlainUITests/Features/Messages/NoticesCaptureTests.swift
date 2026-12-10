@@ -23,8 +23,14 @@ final class NoticesCaptureTests: XCTestCase {
         open(app)
         pause(1.5)
         attachEveryScreen("notices-list")
-        app.swipeUp()
+        // Swipe the list itself and check it moved: a swipe on the window left the Duo inner
+        // screen's list where it was, and the capture passed with the top shown twice.
+        let list = app.descendants(matching: .any)["notices"].firstMatch
+        let first = app.descendants(matching: .any)["notice.title"].firstMatch
+        let top = first.frame.minY
+        list.swipeUp()
         pause(1)
+        XCTAssertTrue(!first.exists || first.frame.minY < top - 40, "the list scrolled")
         attachEveryScreen("notices-list-end")
         app.terminate()
 

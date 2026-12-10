@@ -55,7 +55,8 @@ extension View {
     }
 
     /// A list row that can take the mark, by the place's id. It draws the row's paper ground
-    /// itself (the same as `paperRows`) so the tint can lie on it.
+    /// itself (the same as `paperRows`) so the tint can lie on it: put it in place of
+    /// `paperRows`, never under it (the ground set around a row wins over the row's own).
     func placeMarkRow(_ id: String) -> some View {
         modifier(PlaceMarkRow(id: id, isRow: true))
     }
@@ -135,6 +136,8 @@ private struct PlaceMarkRow: ViewModifier {
                         isNight ? Color(uiColor: Palette.nightLifted) : Style.card
                         wash
                     })
+                    .listRowSeparatorTint(Style.hairline)
+                    .listSectionSeparatorTint(Style.hairline)
             } else {
                 content
                     .background(wash.padding(-Spacing.s).clipShape(.rect(cornerRadius: Radius.large)))

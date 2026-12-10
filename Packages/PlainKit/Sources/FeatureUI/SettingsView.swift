@@ -54,7 +54,7 @@ public struct SettingsView: View {
             List {
                 Group {
                     if let passport {
-                        Section { SettingsPassportRow(passport: passport) }
+                        Section { SettingsPassportRow(passport: passport) }.paperRows()
                     }
                     browsingSection
                     lookSection
@@ -70,7 +70,8 @@ public struct SettingsView: View {
                     }
                     clearSection
                 }
-                .paperRows()
+                // Every other row draws its own paper (`placeMarkRow`): a row's ground set
+                // around the rows would cover the one under the mark's tint.
             }
             .placeMarkScrolling(mark)
             .paperSheet()

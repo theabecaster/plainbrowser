@@ -247,21 +247,23 @@ final class MessagesButtonTapsTests: XCTestCase {
             XCTAssertTrue(said.contains(when == "rest" ? "phase=shown zoom=0" : "zoom=1"), "widened at the moment asked for: \(said)")
             let viewer = app.descendants(matching: .any)["postViewer"].firstMatch
             let bar = app.buttons["bar.messages"].firstMatch
+            let close = app.buttons["postViewer.close"].firstMatch
             let beside = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                guard viewer.exists, chat.exists, bar.exists, app.showsInWindow(viewer), app.showsInWindow(chat) else { return false }
+                guard viewer.exists, chat.exists, bar.exists, close.exists, app.showsInWindow(viewer), app.showsInWindow(chat) else { return false }
                 // The post fills the page area under the bar, which stays in reach (state-rules,
-                // "The post viewer"); the chat is the pane's, beside it.
+                // "The post viewer"): its header's controls start below the bar. The chat is the
+                // pane's, beside it.
                 return viewer.frame.width < window.frame.width - 100 && !chat.frame.intersects(viewer.frame.insetBy(dx: 2, dy: 2))
-                    && bar.frame.maxY <= viewer.frame.minY + 1
+                    && close.frame.minY >= bar.frame.maxY - 1
             }, object: nil)
             XCTAssertEqual(fastWait(for: [beside], timeout: 10), .completed,
-                           "the post stays open, beside the pane's chat, under the bar (\(when)): viewer \(viewer.frame), chat \(chat.frame), bar button \(bar.frame)")
+                           "the post stays open, beside the pane's chat, under the bar (\(when)): viewer \(viewer.frame), chat \(chat.frame), bar button \(bar.frame), close \(close.frame)")
             attachScreenInUse(app, "widened-\(when)")
             // The page under the post (the start page) is out of VoiceOver's reach while covered.
             let coveredPage = app.buttons["start.privateTab"].firstMatch
             XCTAssertFalse(coveredPage.exists, "the page the post covers leaves the accessibility tree (\(when))")
             // Close still works where it is now, and leaves the chat.
-            app.tapMiddle(of: app.buttons["postViewer.close"].firstMatch)
+            app.tapMiddle(of: close)
             let closed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !viewer.exists && app.showsInWindow(chat) }, object: nil)
             XCTAssertEqual(fastWait(for: [closed], timeout: 10), .completed, "Close leaves the chat beside the page (\(when))")
             XCTAssertTrue(coveredPage.waitFor(timeout: 5), "the page is VoiceOver's again once the post closes (\(when))")

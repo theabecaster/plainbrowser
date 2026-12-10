@@ -14480,24 +14480,30 @@ stays on the Messages sheet; it should dismiss then and just show me the link I 
   - A fold or unfold while the viewer's own zoom runs: Messages follows the layout at the zoom's
     end, as after a card's zoom into a tab (`messagesFollowLayout`). A post open over the chat
     goes with it into the page area beside the pane (`carryPostViewerBesidePane`), at rest or as
-    the zoom lands; VoiceOver is told once it is there. Before, the widening discarded the post
-    (Codex second round, 2026-12-10; at rest the same was true on dev). The page area is made
-    ready before the pane is laid out, so nothing waits on the resize (Codex r30: a divider move
-    is refused mid-resize): a pane left at the whole width comes back at its rest width, and in
-    a split the first page takes the focus, as `openSidePane` does, without closing the post.
-    Beside the pane the viewer is not modal for VoiceOver (it was, from its first version), so
-    the chat and the bar stay in reach; over Messages it is. It also sits under the top bar and
-    under the pane and its divider (`stackPostViewer`): before, it was in front of everything,
-    over the bar this table says stays in reach and over a pane taking the whole width (second
-    round 2, 2026-12-10; true of a post opened beside the pane on dev too). What VoiceOver
-    reaches follows what is drawn (`updatePostViewerAccessibility`, every layout pass): the page
-    the post covers leaves the tree, and the post leaves it under a pane with the whole width.
-    Placing the post brings a collapsed bar back, so it always starts under the whole bar (Codex
-    r31). After an unfold the pane's Messages resumes (`show(.messages)`): the fold had put it
-    out of sight, and the layout shows the pane again without telling it (second round 3).
-    Proof:
-    `MessagesButtonTapsTests/testWideningKeepsThePostOpen`, which lays the window out narrow
-    until the post opens (`-PlainStartNarrow`) because a test cannot unfold at a chosen moment.
+    the zoom lands, and VoiceOver is told once it is there. Before, a widening discarded the
+    post (Codex second round, 2026-12-10; at rest the same was true on dev). How it holds:
+    - The page area is made ready before the pane is laid out, so nothing waits on the resize
+      (a divider move is refused mid-resize, Codex r30): a pane left at the whole width comes
+      back at its rest width, and in a split the first page takes the focus, as `openSidePane`
+      does, without closing the post (`focusPane(_:keepingPostViewer:)`).
+    - Beside the pane the viewer lies in the page area as a page does (`placePostViewer`): just
+      over the pages, under the bar's band, strip and controls, and under the pane and its
+      divider, so the bar stays in reach (state-rules, "The post viewer") and Full Width covers
+      the post as it covers a page. Its header's controls start below the whole bar, its own
+      paper fills the space above, so a bar that collapses or tucks its strip never shows the
+      page under the post. Before, the viewer was in front of everything (second round 2; true
+      of a post opened beside the pane on dev too), and a first fix that started it under the
+      expanded bar left a strip of the page when the bar collapsed (Codex r31, r32). Placing
+      the post also brings a collapsed bar back.
+    - VoiceOver follows what is drawn (`updatePostViewerAccessibility`, every layout pass): the
+      viewer is modal only over Messages; beside the pane the page it covers leaves the tree,
+      and the post leaves it under a pane with the whole width (Codex r30, second round 3).
+    - After an unfold the pane's Messages resumes (`show(.messages)`): the fold had put it out
+      of sight, and the layout shows the pane again without telling it, so the draft and what
+      counts as read follow the chat again (second round 3).
+    Proof: `MessagesButtonTapsTests/testWideningKeepsThePostOpen` (during the zoom, at rest, and
+    with a pane left at the whole width), which lays the window out narrow until the post opens
+    (`-PlainStartNarrow`) because a test cannot unfold at a chosen moment.
   - Reduce Motion: the bar fades with Messages' surface, its place set at once, instead of
     vanishing before the 0.2 s fade (Codex second round, 2026-12-10; ui-motion §4.4).
   - A link's menu (the post viewer's page over a chat), Open in New Tab, Open in Private Tab,

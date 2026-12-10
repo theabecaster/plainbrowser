@@ -38,7 +38,16 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
     static var headerHeight: CGFloat { CGFloat(FixedChoices.postViewerHeaderHeight) }
 
     /// Where the page starts, in the viewer's own coordinates.
-    var contentTop: CGFloat { safeAreaInsets.top + Self.headerHeight }
+    var contentTop: CGFloat { headerTop + Self.headerHeight }
+
+    /// Beside the pane the viewer lies under the top bar, as a page does: its header's controls
+    /// start below the whole bar (this far from its top edge), and its paper fills the space
+    /// above them, under the bar's glass, however far the bar has collapsed. Nil: the safe area.
+    var topReserve: CGFloat? {
+        didSet { if oldValue != topReserve { setNeedsLayout() } }
+    }
+
+    private var headerTop: CGFloat { max(topReserve ?? 0, safeAreaInsets.top) }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -221,7 +230,7 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let top = standInSafeTop ?? safeAreaInsets.top
+        let top = standInSafeTop ?? headerTop
         let height = Self.headerHeight
         header.frame = CGRect(x: 0, y: 0, width: bounds.width, height: top + height)
         pageContainer.frame = CGRect(x: 0, y: top + height, width: bounds.width, height: max(0, bounds.height - top - height))

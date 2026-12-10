@@ -121,9 +121,8 @@ extension BrowserViewController {
         // Over Messages it is the screen; beside the pane the chat and the bar stay in reach,
         // for VoiceOver too.
         viewerView.accessibilityViewIsModal = placement == .overMessages
-        viewerView.frame = postViewerFrame(placement)
         view.addSubview(viewerView)
-        stackPostViewer(viewerView, placement)
+        placePostViewer(viewerView, placement)
         // Beside the pane it starts under the whole bar: a bar the page had collapsed comes
         // back, so no strip of the page shows between them.
         if placement == .pageArea { revealWholeBar(.postViewer) }
@@ -152,7 +151,7 @@ extension BrowserViewController {
         case .pageArea:
             // The pane gives the page area its room, as it did for a post's tab.
             messagesMakeWayForPage()
-            viewerView.frame = postViewerFrame(placement)
+            placePostViewer(viewerView, placement)
             // Beside the chat: nothing to zoom from across the divider. A fade (ui-motion §4.2).
             signposter.endInterval(Signposts.postViewerOpenFirstFrame, firstFrame)
             viewerView.alpha = 0
@@ -248,39 +247,42 @@ extension BrowserViewController {
     }
 
     /// Where the viewer sits in the window: all of it over Messages' surface, or the page area
-    /// when Messages is beside the page, under the top bar, which stays in reach there (the
-    /// switcher or another tab from the bar closes the viewer: state-rules, "The post viewer").
-    /// Under the whole bar: placing it there brings a collapsed bar back (`revealWholeBar`), and
-    /// the page under it cannot scroll the bar away again.
+    /// when Messages is beside the page, the whole of it, as a page fills it.
     private func postViewerFrame(_ placement: PostViewerPlacement) -> CGRect {
         switch placement {
-        case .overMessages:
-            return view.bounds
-        case .pageArea:
-            var frame = pageClip.convert(pageClip.bounds, to: view)
-            let band = duo.top.band
-            if !band.isHidden, band.superview === view {
-                let barBottom = duo.top.bandHeight.constant
-                if barBottom > frame.minY {
-                    frame.size.height = max(0, frame.maxY - barBottom)
-                    frame.origin.y = barBottom
-                }
-            }
-            return frame
+        case .overMessages: view.bounds
+        case .pageArea: pageClip.convert(pageClip.bounds, to: view)
         }
     }
 
+    /// Places the viewer: its frame, its header's start and its place among the window's views.
+    /// Beside the pane it lies under the top bar as a page does, and the bar stays in reach
+    /// (the switcher or another tab from the bar closes the viewer: state-rules, "The post
+    /// viewer"). Its header starts below the whole bar, and its own paper fills the space above,
+    /// so a bar that collapses, tucks its strip or springs back never shows the page under the
+    /// post, nor hands it a touch.
+    private func placePostViewer(_ viewerView: PostViewerView, _ placement: PostViewerPlacement) {
+        let frame = postViewerFrame(placement)
+        if viewerView.frame != frame { viewerView.frame = frame }
+        var reserve: CGFloat?
+        if placement == .pageArea, !duo.top.band.isHidden, duo.top.band.superview === view {
+            reserve = max(0, duo.top.bandHeight.constant - frame.minY)
+        }
+        if viewerView.topReserve != reserve { viewerView.topReserve = reserve }
+        stackPostViewer(viewerView, placement)
+    }
+
     /// Where the viewer sits among the window's views. Over Messages it is the screen: in front
-    /// of everything. Beside the pane it is the page area's: over the pages and the bar's band,
-    /// under the bar's controls, and under the pane and its divider, so Full Width or a drag
-    /// of the divider covers it as it covers the page.
+    /// of everything. Beside the pane it is the page area's, as a page: just over the pages,
+    /// under the bar's band, its strip, the bar's controls, and the pane and its divider, so
+    /// Full Width or a drag of the divider covers it as it covers the page.
     private func stackPostViewer(_ viewerView: PostViewerView, _ placement: PostViewerPlacement) {
         switch placement {
         case .overMessages:
             if view.subviews.last !== viewerView { view.bringSubviewToFront(viewerView) }
         case .pageArea:
-            let below = pageAreaTopView
-            guard below !== viewerView, below.superview === view,
+            let below = panes.view
+            guard below.superview === view,
                   let index = view.subviews.firstIndex(of: below), view.subviews.firstIndex(of: viewerView) != index + 1
             else { return }
             view.insertSubview(viewerView, aboveSubview: below)
@@ -309,8 +311,7 @@ extension BrowserViewController {
         // Beside the pane the chat and the bar stay in reach, for VoiceOver too.
         viewerView.accessibilityViewIsModal = false
         updateDuoLayout()
-        viewerView.frame = postViewerFrame(.pageArea)
-        stackPostViewer(viewerView, .pageArea)
+        placePostViewer(viewerView, .pageArea)
         // It starts under the whole bar: a collapsed one comes back (as when one opens here).
         revealWholeBar(.postViewer)
         updatePostViewerAccessibility()
@@ -348,11 +349,15 @@ extension BrowserViewController {
             viewerView.accessibilityViewIsModal = true
             stackPostViewer(viewerView, .overMessages)
         }
-        let frame = postViewerFrame(viewer.placement)
-        if viewerView.frame != frame { viewerView.frame = frame }
-        // Beside the pane it keeps its place in the page area's stack as views come and go
-        // (a sidebar, the tab strip).
-        if viewer.placement == .pageArea { stackPostViewer(viewerView, .pageArea) }
+        if viewer.placement == .pageArea {
+            // Beside the pane it follows the page area and the bar, and keeps its place in the
+            // page area's stack as views come and go (a sidebar, the tab strip).
+            placePostViewer(viewerView, .pageArea)
+        } else {
+            let frame = postViewerFrame(.overMessages)
+            if viewerView.frame != frame { viewerView.frame = frame }
+            if viewerView.topReserve != nil { viewerView.topReserve = nil }
+        }
     }
 
     /// The header follows the page, and the cover leaves once the page has something to show.

@@ -1,0 +1,318 @@
+#if os(iOS)
+import BrowserCore
+import Foundation
+import Testing
+import UIKit
+@testable import FeatureUI
+
+/// A message just sent shows above the composer, however the conversation's rows change and
+/// whatever the keyboard or the composer does meanwhile (owner, 2026-12-10, a group chat on the
+/// TestFlight build: "the message I just sent would go under the text field", several sends in a
+/// row, until a scroll down to the newest message). The rule: the view follows the newest message
+/// while it is at the end, or after a send; it keeps the rows under the eye while the person reads
+/// further up. These tests host the real screen in a window and change its rows the ways the
+/// service does: one message at a time, or the store's answer in one change (the 60-message window
+/// slides as a message comes in, a send and an arrival land together). The keyboard is played by
+/// the window's height: the composer rides the keyboard's guide, so the history's room changes the
+/// same way.
+@MainActor
+@Suite(.serialized) struct ConversationPinTests {
+    private let conversation = MessagesFixtureModel.Conversation.runClub
+    private let sam = ChatPerson(id: MessagesFixtureModel.id(5), name: "Sam Okafor", handle: "sam")
+    private let ivy = ChatPerson(id: MessagesFixtureModel.id(6), name: "Ivy Tran", handle: "ivy")
+    private let me = ChatPerson(id: MessagesFixtureModel.id(0), name: "Abe", handle: "abe")
+    private static let phoneHeight: CGFloat = 844
+    /// The room a phone's keyboard takes, with its suggestions bar.
+    private static let keyboard: CGFloat = 336
+
+    private struct Screen {
+        let controller: ConversationViewController
+        let model: MessagesFixtureModel
+        let window: UIWindow
+        var list: UICollectionView { controller.collectionView }
+        var distanceFromEnd: CGFloat { controller.layout.contentHeight - list.contentOffset.y - list.bounds.height }
+    }
+
+    /// A group's history: three voices, short lines and long ones, a minute and a half apart.
+    private func history(_ count: Int, startingAt first: Int = 0) -> [ChatMessage] {
+        let lines = [
+            "On my way", "Did you see the route?", "Yes", "Not yet, tonight",
+            "That makes sense. I think the second loop is better, because it keeps us off the main road until the bridge.",
+            "Ha", "Okay", "Let me check and get back to you in a bit", "👍", "Where are you?", "Two minutes away",
+        ]
+        let start = MessagesFixtureModel.referenceNow.addingTimeInterval(-90 * Double(count + first + 10))
+        return (first..<(first + count)).map { index in
+            let person = [sam, ivy, me][index % 3]
+            return ChatMessage(
+                id: MessagesFixtureModel.id(50_000 + index), sender: person, isOwn: person == me, text: lines[index % lines.count],
+                date: start.addingTimeInterval(90 * Double(index)), delivery: person == me ? .read : nil
+            )
+        }
+    }
+
+    private func incoming(_ number: Int, from person: ChatPerson? = nil, text: String = "Coffee after?") -> ChatMessage {
+        ChatMessage(
+            id: MessagesFixtureModel.id(70_000 + number), sender: person ?? sam, isOwn: false, text: text,
+            date: Date().addingTimeInterval(Double(number))
+        )
+    }
+
+    /// The group open on a phone, its newest message at the bottom, the keyboard up.
+    private func open(_ messages: [ChatMessage], keyboardUp: Bool = true) async throws -> Screen {
+        let model = MessagesFixtureModel(.standard, sendDelay: .seconds(600))
+        model.replaceHistory(messages, in: conversation)
+        let controller = ConversationViewController(conversation: conversation, model: model, host: PinHost())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: Self.phoneHeight - (keyboardUp ? Self.keyboard : 0)))
+        window.rootViewController = controller
+        window.isHidden = false
+        controller.view.frame = window.bounds
+        controller.view.layoutIfNeeded()
+        let screen = Screen(controller: controller, model: model, window: window)
+        try await settle(screen) { $0.controller.rowCount >= messages.count }
+        #expect(abs(screen.distanceFromEnd) < 0.5, "opens on the newest message: \(screen.distanceFromEnd) pt from the end")
+        return screen
+    }
+
+    /// Waits for the model's change to reach the rows (the next turn; a long history is measured
+    /// off the main thread), then for the layout that follows.
+    private func settle(_ screen: Screen, until done: (Screen) -> Bool) async throws {
+        for _ in 0..<300 where !done(screen) {
+            try await Task.sleep(for: .milliseconds(10))
+            screen.controller.view.layoutIfNeeded()
+        }
+        let arrived = done(screen)
+        #expect(arrived, "the rows did not arrive")
+        for _ in 0..<5 {
+            await Task.yield()
+            screen.controller.view.layoutIfNeeded()
+        }
+    }
+
+    private func lastRowIs(_ id: UUID) -> (Screen) -> Bool {
+        { $0.controller.rows.last?.id.message == id }
+    }
+
+    /// The finger moves the history so the newest message is `distance` below the view's bottom.
+    private func scroll(_ screen: Screen, toDistanceFromEnd distance: CGFloat) {
+        let list = screen.list
+        screen.controller.scrollViewWillBeginDragging(list)
+        list.contentOffset.y = max(0, screen.controller.layout.contentHeight - list.bounds.height - distance)
+        screen.controller.scrollViewDidScroll(list)
+        screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
+    }
+
+    /// The keyboard goes up or down: the history's room changes with it.
+    private func setKeyboard(_ screen: Screen, up: Bool) {
+        screen.window.frame.size.height = Self.phoneHeight - (up ? Self.keyboard : 0)
+        screen.controller.view.frame = screen.window.bounds
+        screen.controller.view.layoutIfNeeded()
+    }
+
+    /// Whether the row of `message` is whole between the header and the composer.
+    private func shows(_ screen: Screen, _ message: UUID) -> Bool {
+        guard let index = screen.controller.indexByMessage[message], let frame = screen.controller.layout.frame(at: index) else { return false }
+        let top = screen.list.contentOffset.y, bottom = top + screen.list.bounds.height
+        return frame.maxY <= bottom + 0.5 && frame.minY >= top - 0.5
+    }
+
+    private func describe(_ screen: Screen) -> String {
+        "\(screen.distanceFromEnd) pt of history under the composer, offset \(screen.list.contentOffset.y), view \(screen.list.bounds.height), content \(screen.controller.layout.contentHeight)"
+    }
+
+    /// Types and taps Send, as a person does.
+    private func send(_ screen: Screen, _ text: String) -> UUID? {
+        screen.controller.composer.text = text
+        screen.controller.composer.send()
+        return screen.model.messages(in: conversation).last { $0.isOwn && $0.text == text }?.id
+    }
+
+    // MARK: Sends
+
+    /// The owner's report: reading a little above the newest message with the keyboard up, Send.
+    /// The store's answer comes as one change: the window of 60 slid (its oldest message left as the
+    /// sent one came in). The sent message stays under the composer unless the view follows it.
+    @Test func aSendWhileReadingAboveShowsTheMessageWhenTheStoreAnswersInOneChange() async throws {
+        let screen = try await open(history(60))
+        scroll(screen, toDistanceFromEnd: 200)
+        for text in ["On my way", "Start without me", "Actually, wait for me"] {
+            let window = screen.model.messages(in: conversation)
+            screen.controller.composer.text = text
+            screen.controller.composer.send()
+            // The send and the store's window, in the same moment: the oldest leaves.
+            let sent = try #require(screen.model.messages(in: conversation).last)
+            screen.model.replaceHistory(Array(window.dropFirst()) + [sent], in: conversation)
+            try await settle(screen, until: lastRowIs(sent.id))
+            #expect(shows(screen, sent.id), "\(text): the sent message is under the composer: \(describe(screen))")
+            #expect(abs(screen.distanceFromEnd) < 0.5, "\(text): the view follows the newest message: \(describe(screen))")
+        }
+    }
+
+    /// Earlier pages loaded (more than one measuring window): the rows are measured off the main
+    /// thread, and the store's answer can come before the send's own rows are ready. Only the
+    /// answer's rows then show: a window that slid, never a plain append.
+    @Test func aSendInALongLoadedHistoryShowsTheMessageWhenTheStoreAnswersFirst() async throws {
+        let screen = try await open(history(260))
+        scroll(screen, toDistanceFromEnd: 160)
+        let window = screen.model.messages(in: conversation)
+        let id = try #require(send(screen, "Running late"))
+        // The model's change reaches the screen on the next turn; the store's answer right after.
+        await Task.yield()
+        let sent = try #require(screen.model.messages(in: conversation).last)
+        screen.model.replaceHistory(Array(window.dropFirst()) + [sent], in: conversation)
+        try await settle(screen, until: lastRowIs(id))
+        #expect(shows(screen, id), "the sent message is under the composer: \(describe(screen))")
+    }
+
+    /// A send and someone's message land together (a busy group): the view follows to the newest.
+    @Test func aSendAndAnArrivalTogetherShowTheNewest() async throws {
+        let screen = try await open(history(60))
+        scroll(screen, toDistanceFromEnd: 120)
+        let window = screen.model.messages(in: conversation)
+        let id = try #require(send(screen, "Same"))
+        let sent = try #require(screen.model.messages(in: conversation).last)
+        let theirs = incoming(1)
+        screen.model.replaceHistory(Array(window.dropFirst(2)) + [sent, theirs], in: conversation)
+        try await settle(screen, until: lastRowIs(theirs.id))
+        #expect(shows(screen, id), "the sent message is under the composer: \(describe(screen))")
+        #expect(shows(screen, theirs.id), "the newest message is under the composer: \(describe(screen))")
+    }
+
+    /// The usual order at the end: the bubble at once, then the store's window. Both steps keep the
+    /// newest message over the composer.
+    @Test func aSendAtTheEndStaysInViewThroughBothSteps() async throws {
+        let screen = try await open(history(60))
+        let window = screen.model.messages(in: conversation)
+        let id = try #require(send(screen, "Here"))
+        try await settle(screen, until: lastRowIs(id))
+        #expect(shows(screen, id), "the bubble at once: \(describe(screen))")
+        let sent = try #require(screen.model.messages(in: conversation).last)
+        screen.model.replaceHistory(Array(window.dropFirst()) + [sent], in: conversation)
+        try await settle(screen) { $0.controller.rows.first?.id.message != window.first?.id }
+        #expect(shows(screen, id), "after the store's window: \(describe(screen))")
+        #expect(abs(screen.distanceFromEnd) < 0.5, describe(screen))
+    }
+
+    // MARK: The composer and the keyboard
+
+    /// The field grows line by line, then empties on Send: the newest message stays over it.
+    @Test func theComposerGrowingAndEmptyingKeepsTheNewestInView() async throws {
+        let screen = try await open(history(60))
+        let newest = try #require(screen.model.messages(in: conversation).last?.id)
+        var text = "Line"
+        for _ in 0..<5 {
+            text += "\nline"
+            screen.controller.composer.text = text
+            screen.controller.view.layoutIfNeeded()
+            #expect(shows(screen, newest), "the field grew to \(screen.controller.composer.frame.height) pt: \(describe(screen))")
+        }
+        let id = try #require(send(screen, text))
+        try await settle(screen, until: lastRowIs(id))
+        screen.controller.view.layoutIfNeeded()
+        #expect(shows(screen, id), "after Send emptied the field: \(describe(screen))")
+        #expect(abs(screen.distanceFromEnd) < 0.5, describe(screen))
+    }
+
+    /// The keyboard goes down and comes back up: at the end, the newest message stays over the
+    /// composer both ways.
+    @Test func theKeyboardMovingAtTheEndKeepsTheNewestInView() async throws {
+        let screen = try await open(history(60), keyboardUp: false)
+        let newest = try #require(screen.model.messages(in: conversation).last?.id)
+        for up in [true, false, true] {
+            setKeyboard(screen, up: up)
+            #expect(shows(screen, newest), "keyboard \(up ? "up" : "down"): \(describe(screen))")
+            #expect(abs(screen.distanceFromEnd) < 0.5, describe(screen))
+        }
+    }
+
+    /// Reading further up, the keyboard coming up does not throw the view to the end, and the
+    /// messages under the eye stay where they were.
+    @Test func theKeyboardMovingWhileReadingAboveKeepsThePlace() async throws {
+        let screen = try await open(history(60), keyboardUp: false)
+        scroll(screen, toDistanceFromEnd: 400)
+        let before = screen.distanceFromEnd
+        setKeyboard(screen, up: true)
+        #expect(abs(screen.distanceFromEnd - before) < 0.5, "the newest message stays as far below: \(describe(screen))")
+        setKeyboard(screen, up: false)
+        #expect(screen.distanceFromEnd > 60, "still reading above: \(describe(screen))")
+    }
+
+    /// The finger drags the keyboard down and lets go: it springs back up. At the end the whole
+    /// time, the next message that arrives still shows.
+    @Test func aKeyboardDragThatSpringsBackKeepsFollowing() async throws {
+        let screen = try await open(history(60))
+        let list = screen.list
+        screen.controller.scrollViewWillBeginDragging(list)
+        // The keys follow the finger down, the history's room grows; the finger is at the end.
+        for step in stride(from: CGFloat(60), through: Self.keyboard, by: 60) {
+            screen.window.frame.size.height = Self.phoneHeight - Self.keyboard + step
+            screen.controller.view.frame = screen.window.bounds
+            screen.controller.view.layoutIfNeeded()
+            screen.controller.scrollViewDidScroll(list)
+        }
+        setKeyboard(screen, up: true)
+        screen.controller.scrollViewDidScroll(list)
+        screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
+        let window = screen.model.messages(in: conversation)
+        let theirs = incoming(2)
+        screen.model.replaceHistory(Array(window.dropFirst()) + [theirs], in: conversation)
+        try await settle(screen, until: lastRowIs(theirs.id))
+        #expect(shows(screen, theirs.id), describe(screen))
+    }
+
+    // MARK: Arrivals while reading
+
+    /// Someone's message arrives while the person reads further up: nothing under the eye moves,
+    /// and Jump to Latest counts it (the store's answer slid the window, as in a long group).
+    @Test func anArrivalWhileReadingAboveStaysBelowAndIsCounted() async throws {
+        let screen = try await open(history(60))
+        scroll(screen, toDistanceFromEnd: 200)
+        let top = screen.list.contentOffset.y
+        let firstShown = try #require(screen.controller.rows.indices.first { (screen.controller.layout.frame(at: $0)?.maxY ?? 0) > top })
+        let anchor = screen.controller.rows[firstShown].id
+        let anchorOnScreen = try #require(screen.controller.layout.frame(at: firstShown)).minY - top
+        let window = screen.model.messages(in: conversation)
+        let theirs = incoming(3)
+        screen.model.replaceHistory(Array(window.dropFirst()) + [theirs], in: conversation)
+        try await settle(screen, until: lastRowIs(theirs.id))
+        let index = try #require(screen.controller.rows.firstIndex { $0.id == anchor })
+        let after = try #require(screen.controller.layout.frame(at: index)).minY - screen.list.contentOffset.y
+        #expect(abs(after - anchorOnScreen) < 0.5, "the row under the eye moved by \(after - anchorOnScreen) pt")
+        #expect(!shows(screen, theirs.id))
+        #expect(screen.controller.newBelowCount == 1, "Jump to Latest counts the message below: \(screen.controller.newBelowCount)")
+        // Back down by hand: the view follows again.
+        scroll(screen, toDistanceFromEnd: 0)
+        let next = incoming(4)
+        screen.model.replaceHistory(Array(screen.model.messages(in: conversation).dropFirst()) + [next], in: conversation)
+        try await settle(screen, until: lastRowIs(next.id))
+        #expect(shows(screen, next.id), describe(screen))
+    }
+
+    /// The newest message grows after it showed (reactions, "Edited"): it stays whole.
+    @Test func theNewestGrowingInPlaceStaysWhole() async throws {
+        let screen = try await open(history(60))
+        var messages = screen.model.messages(in: conversation)
+        var last = try #require(messages.popLast())
+        last.reactions = [ChatReaction(emoji: "👍", count: 3, isMine: true), ChatReaction(emoji: "😂", count: 1, isMine: false)]
+        last.isEdited = true
+        last.text += " Also: bring water, it's going to be hot on the second half."
+        screen.model.replaceHistory(messages + [last], in: conversation)
+        try await settle(screen) { $0.controller.rows.last.map { row in
+            if case .bubble(_, let bubble) = row.row { bubble.message.isEdited } else { false }
+        } ?? false }
+        #expect(shows(screen, last.id), describe(screen))
+    }
+}
+
+@MainActor
+private final class PinHost: ConversationHost {
+    func conversation(_ conversation: ConversationViewController, openPost message: ChatMessage) {}
+    func conversation(_ conversation: ConversationViewController, openLink url: URL) {}
+    func conversationShowInfo(_ conversation: ConversationViewController) {}
+    func conversationGoBack(_ conversation: ConversationViewController) {}
+    func conversation(_ conversation: ConversationViewController, say text: String) {}
+    func conversationDidDeliverSend(_ conversation: ConversationViewController) {}
+    func conversation(_ conversation: ConversationViewController, menuItemsFor message: ChatMessage) -> [UIMenuElement] { [] }
+    var conversationCanCheckCode: Bool { false }
+    func conversation(_ conversation: ConversationViewController, checkCodeOf person: ChatPerson) {}
+}
+#endif

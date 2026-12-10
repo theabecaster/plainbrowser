@@ -4,6 +4,18 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **A message just sent went under the text field, in a group chat (owner, 2026-12-10, TestFlight
+  build, production account):** "the message I just sent would go under the text field. I
+  cancelled up and left the app and now it's fine. but id like you to look at that and ensure its
+  smooth and performant bad message scrolling shows bad quality right off the bat." Later: "just a
+  regular message and the keyboard was up, not sure how I even got it to that state. I just
+  scrolled up the thread can't remember if the keyboard went down at that point but when I came
+  back down it is sending them and scrolling perfectly fine and as I expect." So: the only group
+  chat on that account, plain text (no mention, no reply), keyboard up; several sends in a row
+  each stayed under the field; scrolling up and back down to the newest message cleared it.
+  Being worked on in branch `chat-send-scroll`, with an audit of the conversation's scrolling
+  (long chats, loading earlier messages, a message arriving while scrolling, the keyboard).
+
 - **The bottom bar stutters while scrolling, on a regular iPhone (owner, 2026-12-09, a TestFlight
   tester's video beside Basement Browser):** "it is sort of the handling of the conversion of the
   bar as we scroll." Fixed on branch `bar-scroll-stutter`, for the next TestFlight once merged.

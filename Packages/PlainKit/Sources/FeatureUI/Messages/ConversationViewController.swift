@@ -2144,6 +2144,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     /// The row count on screen, for tests.
     var rowCount: Int { rows.count }
+    /// Messages that arrived below the view (Jump to Latest's count), for tests.
+    var newBelowCount: Int { newBelow }
 }
 
 #if DEBUG

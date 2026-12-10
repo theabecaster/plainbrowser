@@ -15147,7 +15147,9 @@ unhide." Findings, numbers and the review: docs/research/hidden-rework.md.
   open and taps need no Face ID; once nothing hidden shows (Hide Again, leaving, the last shown
   message hidden or gone) the next show asks. A tap shows only what was tapped, and a message
   that arrives hidden comes covered even while others show (both the owner's, 2026-12-10;
-  `FixedChoices.messagesHiddenTapShowsAll`).
+  `FixedChoices.messagesHiddenTapShowsAll`). Face ID: the unlock lasts "Until I leave the chat",
+  one Face ID per visit, later taps show at once (the owner's own answer, 2026-12-10). Hide Again
+  and hiding the last shown message ending the unlock early is put to the owner (2026-12-10).
 - **Chosen, the place:** the message acted on (a tap, a cover's Show All, Hide, Unhide) keeps its
   top on screen; what is below makes room. One that would open past the bottom rises just enough
   to show whole, never past the top (`ConversationViewController.pinnedOffset`). Show All and

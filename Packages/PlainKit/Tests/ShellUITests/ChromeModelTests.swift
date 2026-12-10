@@ -39,6 +39,56 @@ struct ChromeGeometryTests {
         }
     }
 
+    // The phone bar on an iPhone 17 upright: a 370 pt row 16 pt in, Back's capsule and the gap
+    // (50 pt) before the pill, Tabs and More and the gap (94 pt) after it.
+    private func phoneBarPill(_ progress: CGFloat, rest: CGFloat = 226, row: CGFloat = 370, restMidX: CGFloat = 179)
+        -> (left: CGFloat, right: CGFloat, centring: CGFloat, outset: CGFloat)
+    {
+        let place = ChromeGeometry.phoneBarPill(progress: progress, restWidth: rest, rowWidth: row, restMidX: restMidX, rowMidX: 201)
+        let scale = phone.pillTransform(progress: progress).scale
+        let half = (rest / 2 + place.outset) * scale
+        let mid = restMidX + place.centring
+        return (mid - half, mid + half, place.centring, place.outset)
+    }
+
+    @Test func phoneBarPillRestsUntouchedAndEndsAcrossTheRow() {
+        let rest = phoneBarPill(0)
+        #expect(rest.centring == 0 && rest.outset == 0)
+        let pill = phoneBarPill(1)
+        // The small pill spans the row at the compact scale, about the row's centre.
+        #expect(abs((pill.right - pill.left) - 370 * ChromeGeometry.compactScale) < 0.001)
+        #expect(abs((pill.left + pill.right) / 2 - 201) < 0.001)
+        // Past the pill (hiding) it stays as it is.
+        #expect(phoneBarPill(1.5).outset == pill.outset)
+    }
+
+    @Test func phoneBarPillHoldsItsPlaceWhileTheCapsulesShow() {
+        // The capsules are in sight below `barGoneProgress`: the drawn pill keeps the place it
+        // had between them, so it never lies over one, and never shrinks first to grow later.
+        var p: CGFloat = 0
+        while p < ChromeGeometry.barGoneProgress {
+            let pill = phoneBarPill(p)
+            #expect(abs(pill.left - 66) < 0.001 && abs(pill.right - 292) < 0.001, "at \(p)")
+            p += 0.01
+        }
+    }
+
+    @Test func phoneBarPillWidthMovesOneWayAndNeverSteps() {
+        for (rest, row, restMidX) in [(CGFloat(226), CGFloat(370), CGFloat(179)), (520, 640, 300), (180, 343, 170)] {
+            let grows = row * ChromeGeometry.compactScale >= rest
+            var last = phoneBarPill(0, rest: rest, row: row, restMidX: restMidX)
+            for step in 1...1000 {
+                let pill = phoneBarPill(CGFloat(step) / 1000, rest: rest, row: row, restMidX: restMidX)
+                let width = pill.right - pill.left, lastWidth = last.right - last.left
+                // One way only: wider all along where the row is wider, else narrower all along.
+                #expect(grows ? width >= lastWidth - 0.0001 : width <= lastWidth + 0.0001)
+                // A thousandth of the collapse (0.06 pt of scroll) moves an edge well under a point.
+                #expect(abs(pill.left - last.left) < 0.5 && abs(pill.right - last.right) < 0.5)
+                last = pill
+            }
+        }
+    }
+
     @Test func collapsedPillClearsTheHomeIndicator() {
         #expect(phone.collapsedBottom == 856)
         #expect(se.collapsedBottom == se.restBottom)

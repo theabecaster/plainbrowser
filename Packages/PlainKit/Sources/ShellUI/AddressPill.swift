@@ -322,9 +322,11 @@ final class AddressPill: UIView {
             rim.topAnchor.constraint(equalTo: topAnchor),
             rim.bottomAnchor.constraint(equalTo: bottomAnchor),
         ]
+        glassLeft = glass.leftAnchor.constraint(equalTo: leftAnchor)
+        glassRight = glass.rightAnchor.constraint(equalTo: rightAnchor)
         NSLayoutConstraint.activate(drawnInsets + [
-            glass.leadingAnchor.constraint(equalTo: leadingAnchor),
-            glass.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glassLeft,
+            glassRight,
             rim.leadingAnchor.constraint(equalTo: leadingAnchor),
             rim.trailingAnchor.constraint(equalTo: trailingAnchor),
 
@@ -377,18 +379,56 @@ final class AddressPill: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        // The rim is the drawn glass's: inset from the frame on the skinny bar.
-        let inset = rimMask.lineWidth / 2
-        let shape = rim.bounds.insetBy(dx: inset, dy: inset)
-        rimMask.frame = rim.bounds
-        rimMask.path = UIBezierPath(roundedRect: shape, cornerRadius: shape.height / 2).cgPath
-        scrim.shapes = [bounds]
+        // The rim is the drawn glass's: inset from the frame on the skinny bar. Drawn again only
+        // for a new size: the collapse lays the pill out every frame while its glass widens.
+        if rimMask.frame != rim.bounds {
+            let inset = rimMask.lineWidth / 2
+            let shape = rim.bounds.insetBy(dx: inset, dy: inset)
+            rimMask.frame = rim.bounds
+            rimMask.path = UIBezierPath(roundedRect: shape, cornerRadius: shape.height / 2).cgPath
+        }
+        scrim.shapes = [drawnBounds]
         updateReloadYield()
         updateAppearanceYield()
         fitHostText()
         // The completion is the pill's view but follows the field's text.
         if addressField.showsCompletion { addressField.setNeedsLayout() }
-        addressElement.accessibilityFrameInContainerSpace = bounds
+        addressElement.accessibilityFrameInContainerSpace = drawnBounds
+    }
+
+    // MARK: The phone bar's collapse
+
+    /// The glass's sides, from the pill's (`setCollapseOutset`).
+    private var glassLeft: NSLayoutConstraint!
+    private var glassRight: NSLayoutConstraint!
+    /// How far the glass reaches past the pill's frame on each side.
+    private(set) var collapseOutset: CGFloat = 0
+
+    /// The pill's frame widened by the collapse's outset: what is drawn, and what takes a tap.
+    private var drawnBounds: CGRect { bounds.insetBy(dx: -collapseOutset, dy: 0) }
+
+    /// The phone bar's collapse widens the glass past the pill's frame, the same on both sides
+    /// (`ChromeGeometry.phoneBarPill`), frame by frame with the bar's transform: the host stays
+    /// centred in it, and the frame (and the room the host was fitted to) stays as it rests, so
+    /// the text never changes on the way. Only a change touches the layout: the pill's own
+    /// views, never the chrome around it.
+    func setCollapseOutset(_ outset: CGFloat) {
+        let outset = max(0, outset)
+        guard abs(outset - collapseOutset) > 0.01 || (outset == 0 && collapseOutset != 0) else { return }
+        collapseOutset = outset
+        glassLeft.constant = -outset
+        glassRight.constant = outset
+    }
+
+    /// The widened glass takes taps too: the collapsed pill is a tap anywhere on it.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        collapseOutset > 0 ? drawnBounds.contains(point) : super.point(inside: point, with: event)
+    }
+
+    /// VoiceOver's frame for the collapsed pill is the glass it sees, not the narrower frame.
+    override var accessibilityFrame: CGRect {
+        get { collapseOutset > 0 ? UIAccessibility.convertToScreenCoordinates(drawnBounds, in: self) : super.accessibilityFrame }
+        set { super.accessibilityFrame = newValue }
     }
 
     /// The whole host while it fits, else the site alone: "developer.apple.com" becomes
@@ -699,7 +739,17 @@ final class AddressPill: UIView {
             let interactive = alpha == 1
             if button.isUserInteractionEnabled != interactive { button.isUserInteractionEnabled = interactive }
         }
+        // Page Appearance fades with them while the bar collapses; at rest `updateLeadingGlyphs`
+        // owns its fade in and out.
+        if showsDarkPages, darkPagesButton.alpha > 0 || reloadFade < 1, darkPagesButton.alpha != reloadFade {
+            darkPagesButton.alpha = reloadFade
+        }
+        let darkPagesInteractive = reloadFade == 1
+        if darkPagesButton.isUserInteractionEnabled != darkPagesInteractive { darkPagesButton.isUserInteractionEnabled = darkPagesInteractive }
     }
+
+    /// Page Appearance shows for VoiceOver: placed, and not faded away by the collapse.
+    private var darkPagesShown: Bool { showsDarkPages && reloadFade > 0 }
 
     /// Bubbles in the ink (Night: the private glyph's light), as Reload; selected, filled in the
     /// accent (Horizon on Night), as the side pane's chosen segment is the section on screen.
@@ -882,9 +932,11 @@ final class AddressPill: UIView {
         }
     }
 
-    /// The indicator is visible: it applies, the pill rests whole, and no bar swipe is moving.
+    /// The indicator is placed: it applies and no bar swipe is moving. The bar's collapse fades it
+    /// with Reload (`setCollapse`) rather than taking it away, so the host keeps its place and its
+    /// text while the bar moves.
     private var showsDarkPages: Bool {
-        darkPagesIndicator != .hidden && !isEditing && !isCompact && !isSlidingHost && !appearanceYields
+        darkPagesIndicator != .hidden && !isEditing && !isSlidingHost && !appearanceYields
     }
 
     /// The phone bar's narrow pill: the Page Appearance glyph gives its room to the host only when
@@ -1009,7 +1061,7 @@ final class AddressPill: UIView {
         updateAccessibilityElements()
         let fades = [(messagesButton, messages), (listenButton, listen), (commentsButton, comments)].contains { button, placed in
             button.map { $0.alpha != (placed ? reloadFade : 0) } ?? false
-        } || darkPagesButton.alpha != (shows ? 1 : 0)
+        } || darkPagesButton.alpha != (shows ? reloadFade : 0)
         // Nothing to move when the glyphs and the host's room are already as wanted (every focus,
         // and the launch's, on a page without them): no forced layout of the pill then, which on
         // the launch's first frame cost a whole extra pass (docs/decisions.md, "Launch: the
@@ -1023,7 +1075,7 @@ final class AddressPill: UIView {
         }
         let changes = {
             self.applyGlyphFades()
-            self.darkPagesButton.alpha = shows ? 1 : 0
+            self.darkPagesButton.alpha = shows ? self.reloadFade : 0
             self.glass.contentView.layoutIfNeeded()
         }
         if shows { darkPagesButton.isHidden = false }
@@ -1054,7 +1106,7 @@ final class AddressPill: UIView {
             isAccessibilityElement = false
             accessibilityElements = nil
             accessibilityIdentifier = Self.identifier
-        } else if showsDarkPages || reloadShown || messagesShown || listenShown || commentsShown {
+        } else if darkPagesShown || reloadShown || messagesShown || listenShown || commentsShown {
             // Messages, Listen, Site Comments, Page Appearance, the address, then Reload or Stop:
             // left to right.
             isAccessibilityElement = false
@@ -1062,7 +1114,7 @@ final class AddressPill: UIView {
             if messagesShown, let messagesButton { elements.append(messagesButton) }
             if listenShown, let listenButton { elements.append(listenButton) }
             if commentsShown, let commentsButton { elements.append(commentsButton) }
-            if showsDarkPages { elements.append(darkPagesButton) }
+            if darkPagesShown { elements.append(darkPagesButton) }
             elements.append(addressElement)
             if reloadShown, let reloadButton { elements.append(reloadButton) }
             accessibilityElements = elements
@@ -1731,11 +1783,11 @@ final class AddressPill: UIView {
         let fade = max(0, 1 - min(max(progress, 0), 1) * 3)
         guard fade != reloadFade else { return }
         let wasShown = reloadShown
-        let glyphsWereShown = (messagesShown, listenShown, commentsShown)
+        let glyphsWereShown = (messagesShown, listenShown, commentsShown, darkPagesShown)
         reloadFade = fade
         applyReloadShown()
         applyGlyphFades()
-        if wasShown != reloadShown || glyphsWereShown != (messagesShown, listenShown, commentsShown) { updateAccessibilityElements() }
+        if wasShown != reloadShown || glyphsWereShown != (messagesShown, listenShown, commentsShown, darkPagesShown) { updateAccessibilityElements() }
     }
 
     /// The width the host may take: the capsule less its ends (the leading glyphs' room at the

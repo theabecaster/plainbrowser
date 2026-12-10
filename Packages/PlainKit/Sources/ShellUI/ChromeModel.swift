@@ -121,6 +121,32 @@ struct ChromeGeometry: Equatable {
         max(0, 1 - progress / barGoneProgress)
     }
 
+    /// The phone bar's pill (`usesSingleRow`) on its way from between the capsules to the small
+    /// pill that spans the row, at collapse `progress`: how far its centre moves toward the row's
+    /// (`centring`, before the scale) and how far its glass reaches past its laid-out frame on
+    /// each side (`outset`, in the pill's own points, before the scale). Every frame is one
+    /// continuous shape: the pill's drawn width never shrinks and then grows, it holds its place
+    /// between the capsules while they drop and fade (so it never lies over one in sight), and
+    /// once they are gone (`barGoneProgress`) it widens to the row and comes to its centre. The
+    /// laid-out frame never changes, so the page's chrome never lays out while the bar moves
+    /// (the glass alone takes the width: no spring of its own, nothing that lags the finger).
+    /// - Parameters:
+    ///   - restWidth: the pill's laid-out width between the capsules; `rowWidth` the row's.
+    ///   - restMidX, rowMidX: their centres, in the same coordinates.
+    static func phoneBarPill(
+        progress: CGFloat, restWidth: CGFloat, rowWidth: CGFloat, restMidX: CGFloat, rowMidX: CGFloat
+    ) -> (centring: CGFloat, outset: CGFloat) {
+        guard restWidth > 0, rowWidth > 0 else { return (0, 0) }
+        let p = min(max(progress, 0), 1)
+        let scale = 1 - (1 - compactScale) * p
+        // 0 until the capsules are gone, then along an ease that starts and ends at rest, so
+        // the widening starts and stops without a kink in its speed.
+        let t = min(max((p - barGoneProgress) / (1 - barGoneProgress), 0), 1)
+        let eased = t * t * (3 - 2 * t)
+        let drawnWidth = restWidth + (rowWidth * compactScale - restWidth) * eased
+        return ((rowMidX - restMidX) * eased, max(0, (drawnWidth / scale - restWidth) / 2))
+    }
+
     /// The hidden chrome's height over the page: the edge strip only. The smallest bottom inset
     /// the page sees.
     func hiddenInset(pageBottom: CGFloat) -> CGFloat {

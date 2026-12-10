@@ -977,7 +977,9 @@ this order:
    ranked together by end, soonest first, ties by key; the first 20 hold a place
    (`messagesCountdownReminderBudget`). A due request always holds its place and ranks first. An armed one below 20 is removed (none, or consumed by step 1's read-back); an
    **unarmed** candidate within 20 is **armed**: a time-interval request for `end` − server now
-   (G2); every add, here and in step 4, records `redacted` for the words it carries. An armed one within 20 is left to step 4. An add that fails (notifications off) is cleaned up
+   (G2), that interval computed from Plain's clock right before the call, never when the pass
+   decided to add, so a stalled pass never adds a request that rings late; at or past `end` the
+   add is not made, except step 4's late-grace ring; every add, here and in step 4, records `redacted` for the words it carries. An armed one within 20 is left to step 4. An add that fails (notifications off) is cleaned up
    by a removal read back as in step 1 (consumed wins over none).
 4. **Replace.** An armed request that is not due is replaced in place (a removal and an
    add under the same identifier: the removal is read back as in step 1, and when it crossed a
@@ -1551,7 +1553,8 @@ disagree, the model says what Plain does, and the prose is fixed.
   from the App Group record as it is now; C14 (b, d) an older stamp is ignored and leaves the
   content as it was, in either arrival order; C14 (e) Plain's end ends any card; C14 (f) a late
   push-to-start gets the channel's stored message (explored both ways); iOS fires a pending request
-  at its moment unless removed, keeps it across a reboot, ends live cards at a reboot and at Live
+  at its moment unless removed, applies a removal asynchronously and calls in the order made,
+  keeps it across a reboot, ends live cards at a reboot and at Live
   Activities off, and rings nothing with notifications off. Not assumed: a redraw at the
   `staleDate` (§9.1 P2c refuted it; C15).
 - **Residuals R1, R2, R3 (stated, not property failures):** exact windows and what the person sees
@@ -1593,7 +1596,14 @@ disagree, the model says what Plain does, and the prose is fixed.
   (§13.7); the delivered row goes by its own rule; the record's offset is server now minus the wall
   clock (§13.4); the stale date is written but not relied on (§13.9); a failed redraw is retried;
   removals never stall a pass and never wait for the effect lock; a pass removes under a stop mark
-  as under an NSE mark; a history gap is found only by a running Plain.
+  as under an NSE mark; a history gap is found only by a running Plain. Round 3: iOS applies a removal
+  asynchronously, so a removal is submitted and applied later, and a ring in between is R1
+  ordering (1); calls reach iOS in order; an add's interval is computed at its call; Hide acts at
+  once (R4); R's leave and Delete Conversation never end the shared channel; S's card starts after
+  a late accept; an unread action on a countdown that turns out void or not answerable is ignored
+  and its stop cleared; opening the chat removes the delivered row; the answer oracle reads only
+  history; a ring is exempt only with a witness of an R1 ordering; Plain can be suspended at any
+  moment.
 
 **Results, round 2 (2026-12-10, commit with this text; GitHub Actions, the slow tier, the
 explorer clean in 31 minutes).** Every property held. Iterative deepening with a cap of 4 million
@@ -1652,10 +1662,19 @@ This section says what closes each without the process, and what is left, with i
 - **Residual R3, for the owner.** A card shows 0:00 with a closed ring and keeps its In, Late and
   Can't buttons past zero when both hold: (a) it is a local card (tier A, or tier B before the
   push-to-start arrived), or the phone had no network at zero so the zero update has not landed;
-  and (b) Plain has not run since zero. The window ends when Plain runs, the zero update lands, or
-  the settle end lands. What the person sees: a tap on a button starts Plain in the background (the
+  and (b) no redraw since zero has taken effect (Plain not running, or running with its redraw
+  stalled or failed). A delayed or lost zero push keeps it too, network or not. The window ends
+  when a redraw or end takes effect, the zero update lands, or the settle end lands. What the person sees: a tap on a button starts Plain in the background (the
   App Intent), which answers nothing (G3) and redraws the card to "Now" or "Ended"; a Can't still
   stops this phone's reminder and card (§13.7).
+
+**Hide acts at once (model round 3).** Hide is a person's action, so it acts before anything
+else, like a stop: it removes a pending request with words without the effect lock (the pass adds
+it again redacted), removes a delivered row with words, rewrites the App Group record redacted,
+and then redraws the cards one call each. **Residual R4:** Plain killed between Hide and the card
+redraws leaves a card showing the message's words on the Lock Screen until a channel update
+redraws it (from the redacted record), Plain runs, or the card ends. A ring with words after Hide
+only happens inside R1 ordering (1) (the removal reached iOS after the fire moment).
 
 **Rings: no system mechanism makes a scheduled local notification conditional.** iOS fires a
 pending local request at its moment. It has no expiry, no condition and no hook at delivery (the

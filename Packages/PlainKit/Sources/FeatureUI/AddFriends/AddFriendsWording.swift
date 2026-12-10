@@ -10,7 +10,7 @@ nonisolated enum AddFriendsWording {
     static let friendRequests = String(localized: "Friend Requests")
     static let nearby = String(localized: "Nearby")
     static let inPerson = String(localized: "In Person")
-    static let requestedSection = String(localized: "Requested")
+    static let requestedSection = String(localized: "addFriends.section.requested", defaultValue: "Requested", comment: "Add Friends section header: the people you sent a friend request to")
 
     static let add = String(localized: "Add")
     static let accept = String(localized: "Accept")

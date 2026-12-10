@@ -1,0 +1,45 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "${applicationName} search" : {
+
+    },
+    "New ${applicationName} tab" : {
+
+    },
+    "New private tab in ${applicationName}" : {
+
+    },
+    "Open ${target} in ${applicationName}" : {
+
+    },
+    "Open a favorite in ${applicationName}" : {
+
+    },
+    "Open a new tab in ${applicationName}" : {
+
+    },
+    "Open a page in ${applicationName}" : {
+
+    },
+    "Open a private tab in ${applicationName}" : {
+
+    },
+    "Open a website in ${applicationName}" : {
+
+    },
+    "Search in ${applicationName}" : {
+
+    },
+    "Search the web in ${applicationName}" : {
+
+    },
+    "Show my ${applicationName} tabs" : {
+
+    },
+    "Show tabs in ${applicationName}" : {
+
+    }
+  },
+  "version" : "1.0"
+}

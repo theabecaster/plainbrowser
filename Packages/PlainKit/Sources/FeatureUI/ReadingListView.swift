@@ -27,7 +27,7 @@ public struct ReadingListView: View {
                     }
                 }
                 if !model.read.isEmpty {
-                    Section("Read") {
+                    Section(String(localized: "readingList.section.read", defaultValue: "Read", comment: "Reading List section header: the pages already read")) {
                         rows(model.read)
                     }
                 }

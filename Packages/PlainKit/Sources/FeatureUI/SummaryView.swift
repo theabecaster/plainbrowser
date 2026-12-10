@@ -412,7 +412,7 @@ private struct ReadingRow: View {
         switch source.state {
         case .waiting: String(localized: "Waiting")
         case .reading: String(localized: "Reading")
-        case .read: String(localized: "Read")
+        case .read: String(localized: "summary.source.read", defaultValue: "Read", comment: "A summary source's state: Plain read this page (a source)")
         case .skipped: String(localized: "Skipped")
         }
     }

@@ -38,6 +38,7 @@ extension AppDatabase {
     /// is read and kept, and only `change` is applied over it. Returns what is stored now.
     public func updateSettings(_ change: @escaping @Sendable (inout BrowserSettings) -> Void) async throws -> BrowserSettings {
         try await writer.write { db in
+            try Self.applyArchiveDay(in: db)
             var settings = try Self.readSettings(db)
             change(&settings)
             try Self.writeSettings(settings, db)
@@ -53,20 +54,26 @@ extension AppDatabase {
     /// forth. Returns whether the value changed.
     @discardableResult
     public func applyArchiveDayOnce() async throws -> Bool {
-        try await writer.write { db in
-            let marker = SettingKey.archiveDayApplied.rawValue
-            let done = try Int.fetchOne(
-                db, sql: "SELECT COUNT(*) FROM \(Schema.setting) WHERE key = ?", arguments: [marker]
-            ) ?? 0
-            guard done == 0 else { return false }
-            try db.execute(
-                sql: "UPDATE \(Schema.setting) SET value = ? WHERE key = ? AND value = ?",
-                arguments: [ArchiveAfter.oneDay.rawValue, SettingKey.archiveAfter.rawValue, ArchiveAfter.oneWeek.rawValue]
-            )
-            let changed = db.changesCount > 0
-            try db.execute(sql: "INSERT INTO \(Schema.setting) (key, value) VALUES (?, ?)", arguments: [marker, "1"])
-            return changed
-        }
+        try await writer.write { db in try Self.applyArchiveDay(in: db) }
+    }
+
+    /// The change itself, inside the caller's transaction. Every settings save runs it first, so
+    /// a pick made before the launch change could land (it failed once) is read as chosen after
+    /// it, never changed by it later.
+    @discardableResult
+    private static func applyArchiveDay(in db: Database) throws -> Bool {
+        let marker = SettingKey.archiveDayApplied.rawValue
+        let done = try String.fetchOne(
+            db, sql: "SELECT value FROM \(Schema.setting) WHERE key = ?", arguments: [marker]
+        )
+        guard done == nil else { return false }
+        try db.execute(
+            sql: "UPDATE \(Schema.setting) SET value = ? WHERE key = ? AND value = ?",
+            arguments: [ArchiveAfter.oneDay.rawValue, SettingKey.archiveAfter.rawValue, ArchiveAfter.oneWeek.rawValue]
+        )
+        let changed = db.changesCount > 0
+        try db.execute(sql: "INSERT INTO \(Schema.setting) (key, value) VALUES (?, ?)", arguments: [marker, "1"])
+        return changed
     }
 
     private static func readSettings(_ db: Database) throws -> BrowserSettings {
@@ -116,7 +123,10 @@ extension AppDatabase {
     }
 
     public func saveSettings(_ settings: BrowserSettings) async throws {
-        try await writer.write { db in try Self.writeSettings(settings, db) }
+        try await writer.write { db in
+            try Self.applyArchiveDay(in: db)
+            try Self.writeSettings(settings, db)
+        }
     }
 
     private static func writeSettings(_ settings: BrowserSettings, _ db: Database) throws {

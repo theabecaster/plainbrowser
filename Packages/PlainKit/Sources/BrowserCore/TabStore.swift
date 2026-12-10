@@ -43,6 +43,9 @@ public final class TabStore {
     /// Tabs the archive passes moved since the switcher last said so, by profile (D5 of
     /// docs/research/tab-model-2026-11-30.md): the switcher says "3 tabs archived" once, then the
     /// count clears (`takeArchiveNotice(for:)`). In memory only: a relaunch never repeats it.
+    /// True while a window's archive pass runs: the archive's room is counted once per pass, so a
+    /// second window's pass waits for the next (it covers every window's tabs anyway).
+    @ObservationIgnored public var isArchivePassRunning = false
     @ObservationIgnored public private(set) var unannouncedArchived: [ProfileID: Int] = [:]
 
     @ObservationIgnored private let persistence: (any TabPersistence)?
@@ -1145,13 +1148,15 @@ public final class TabStore {
             return IdleCandidate(id: id, lastActiveAt: entry.lastActiveAt)
         }
         guard !candidates.isEmpty else { return [] }
-        let due = Array(await Self.dueTabs(candidates, setting: setting, now: date).prefix(max(room, 0)))
-        guard !due.isEmpty else { return [] }
+        let due = await Self.dueTabs(candidates, setting: setting, now: date)
+        guard !due.isEmpty, room > 0 else { return [] }
 
         // The store may have changed during the hop: check every rule again.
         let visibleNow = visibleTabIDs
         var archived: [TabEntry] = []
         for id in due {
+            // The room counts tabs that moved, not tabs tried: a busy one does not use a slot.
+            guard archived.count < room else { break }
             guard let entry = tabs[id], !entry.isPrivate, !entry.isPinned, !visibleNow.contains(id),
                   setting.isDue(lastActive: entry.lastActiveAt, now: date), isTabInUse?(id) != true,
                   let windowID = windowOfTab[id], let index = windowIndex(windowID) else { continue }

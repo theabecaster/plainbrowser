@@ -132,6 +132,16 @@ import Testing
         #expect(try await fresh.settings().archiveAfter == .oneWeek)
     }
 
+    /// The launch change failed once, then the user picked One Week: the pick wins, the change
+    /// never runs over it later.
+    @Test func aPickBeforeAFailedChangeLandsIsNotChangedLater() async throws {
+        let database = try AppDatabase.inMemory()
+        try await seed(database, "oneWeek")
+        _ = try await database.updateSettings { $0.archiveAfter = .oneWeek }
+        #expect(try await !database.applyArchiveDayOnce())
+        #expect(try await database.settings().archiveAfter == .oneWeek)
+    }
+
     /// A kill between the value and the marker leaves neither: the value and the marker are one
     /// transaction, so the next launch starts from the saved week again.
     @Test func aWriteThatFailsMidwayLeavesNeitherTheValueNorTheMarker() async throws {

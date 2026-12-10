@@ -488,6 +488,18 @@ import Testing
         #expect(await store.archiveIdleTabs(after: .oneDay, room: 5) == [newest])
     }
 
+    /// A tab that plays media does not use a slot: the next idle one moves instead.
+    @Test func aBusyTabDoesNotUseUpTheRoom() async {
+        let store = makeStore()
+        let busy = store.open(url("busy"), inBackground: true)
+        clock.advance(3600)
+        let idle = store.open(url("idle"), inBackground: true)
+        store.open(url("shown"))
+        clock.advance(3 * 86_400)
+        store.isTabInUse = { $0 == busy }
+        #expect(await store.archiveIdleTabs(after: .oneDay, room: 1) == [idle])
+    }
+
     @Test func archiveIntervalsFollowTheSetting() async {
         let store = makeStore()
         let tab = store.open(url("a"), inBackground: true)

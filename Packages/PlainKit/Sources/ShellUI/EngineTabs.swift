@@ -644,24 +644,27 @@ final class EngineTabs {
     /// the foreground). WebKit is asked first whether hidden tabs play media, so a tab playing
     /// sound stays. Archived tabs keep their state file.
     func archiveIdleTabs(after setting: ArchiveAfter) async {
-        guard isSessionLoaded else { return }
+        guard isSessionLoaded, !store.isArchivePassRunning else { return }
+        store.isArchivePassRunning = true
+        defer { store.isArchivePassRunning = false }
         // Tabs past their 30 days leave the archive first, whatever the setting.
         store.pruneArchive()
         guard setting.interval != nil else { return refreshArchiveState() }
-        // The archive keeps `archivedTabLimit` tabs and drops the oldest past it: a pass moves
-        // only what fits, longest idle first, and leaves the rest for the next one. The count
-        // waits for the prune above to be written. Unread, nothing moves (it is tried again).
-        guard let archive = await database(), let held = try? await archive.archivedTabCount() else {
-            return refreshArchiveState()
-        }
-        let room = FixedChoices.archivedTabLimit - held
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.tabArchive, id: signposter.makeSignpostID())
         let visible = store.visibleTabIDs
         for (id, tab) in engineTabs where !visible.contains(id) && tab.tier != .discarded {
             await tab.refreshMediaState()
         }
-        let archived = await store.archiveIdleTabs(after: setting, room: room)
+        // The archive keeps `archivedTabLimit` tabs and drops the oldest past it: a pass moves
+        // only what fits, longest idle first, and leaves the rest for the next one. The count
+        // waits for the prune above and every earlier pass to be written, and is read last, with
+        // one pass at a time across windows. Unread, nothing moves (it is tried again).
+        guard let archive = await database(), let held = try? await archive.archivedTabCount() else {
+            signposter.endInterval(Signposts.tabArchive, interval, "0")
+            return refreshArchiveState()
+        }
+        let archived = await store.archiveIdleTabs(after: setting, room: FixedChoices.archivedTabLimit - held)
         for id in archived { drop(id) }
         // The count reads after the prune and the archive are written.
         refreshArchiveState()

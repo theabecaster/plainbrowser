@@ -36,6 +36,10 @@ func ParseID(s string) (ID, error) {
 		return v, err
 	}
 	copy(v[:], b)
+	// Hyphens only at the four places: 32 hex digits, nothing else.
+	if v.String() != s {
+		return ID{}, errors.New("not a lowercase uuid")
+	}
 	return v, nil
 }
 

@@ -2334,7 +2334,7 @@ Research: docs/research/groups-profiles.md.
 - **Profiles only.** A profile is its own open tabs, archive, recently closed tabs, history,
   favorites, typed-input learning, and its own website data store (cookies, logins, caches, site
   storage). Settings, per-site choices (zoom, Desktop Site, blocking, permissions), downloads and
-  private tabs belong to the app. **No tab groups:** tabs archive themselves after a week by default, so the
+  private tabs belong to the app. **No tab groups:** tabs archive themselves after a day by default (a week until 2026-12-09), so the
   list stays short, and groups are where Safari's iPhone confusion and "lost tabs" come from. Two
   logins to one site is the need people state, and only a separate store meets it.
 - **Personal is the first profile and keeps everything Plain had** (`Profile.defaultID`, fixed):
@@ -2558,6 +2558,14 @@ From docs/research/ux-audit.md, items 6, 10, 11, 12 (gallery part) and 25.
 ## Archive after a week by default (2026-11-27)
 
 The owner asked for a week instead of a day. A day archived tabs people still meant to come back to within the week; a week keeps those and still clears the clutter. People who already picked a value in Settings keep it; only the default changes (`FixedChoices.defaultArchiveAfter`).
+
+## Archive after a day by default, again (2026-12-09)
+
+The owner: "change the default clean up for tabs to one day, I like it better." `FixedChoices.defaultArchiveAfter` goes from One Week back to One Day; the 2026-11-27 entry above stays as history. "After 1 Day" was already a choice, so no choice is added. The Intro's "Tabs you leave for a day move to a searchable archive." and the App Store text follow.
+
+- **Everyone gets it (owner, 2026-12-09 night, asked whether testers with One Week saved should move too):** "everyone gets one day". A one-time change at the first launch of this build turns a saved One Week into One Day, and only that: any other saved value (12 hours, One Day, Never) can only be an explicit choice and stays. It runs once per install (`AppDatabase.applyArchiveDayOnce`, called when the shell attaches the database, off the main thread): the new value and a marker row (`archiveDayApplied`) are written in one transaction, so a kill leaves neither or both and the next launch tries again; the marker stays, so someone who picks One Week afterwards keeps it. Nothing is written for a person who never chose: the default (One Day) applies. Settings live in the device's own database and iCloud sync does not carry them (`SyncSchema` has no setting table), so two devices cannot flip the value back and forth; each runs its own change once.
+- **First pass after the update:** one pass at launch archives every tab not opened for a day, except pinned, private, empty, on-screen and media-playing tabs, and the switcher says "N tabs archived · Show" once (the existing notice counts every pass; a test pins it for a pass of 40). Tabs sit in Archived Tabs for 30 days and one tap brings one back.
+- **The 1,000-tab archive limit no longer drops tabs silently:** the archive keeps at most 1,000 tabs (`FixedChoices.archivedTabLimit`) and used to delete its oldest past that, so a big first pass could push out older archived tabs. A pass now moves only what fits (limit minus what the archive holds, counted after the 30-day prune), longest idle first, and leaves the rest open for a later pass. This holds for every pass, not only the first, so a full archive stops taking tabs until its oldest leave after 30 days.
 
 ## UX audit leftovers: legibility, landscape, Back to the opener, errors (2026-11-27)
 
@@ -15156,3 +15164,117 @@ unhide." Findings, numbers and the review: docs/research/hidden-rework.md.
   bubble: the header and the covers already say it); a timer that covers again (the moment to
   cover is leaving, not a clock); a blank cover growing first and the message fading in after it
   (the old two-step: it read as a pop).
+
+## Messages: the list's order and time (owner, 2026-12-09, messages-list-polish)
+
+- **What broke.** The owner reinstalled and every row in the Messages list showed the same time,
+  in the wrong order, while each thread showed its messages' real times. A conversation's list
+  time (`conversation.last_activity_at`) started at the time this phone wrote the row
+  (`MessagesEngine+Trust.swift`, `insertConversation`: `last_activity_at = nowMs`) and a new
+  message only raised it (`bumpConversation`: `max(last_activity_at, at)`). Messages restored from
+  the history log are older than the restore, so the restore time won for every chat. A new
+  phone, Start Fresh and the queue catching up after a reinstall wrote rows the same way.
+- **The rule, as iMessage orders.** Newest activity first: a conversation's time is the time of
+  its latest message, sent or received (Apple Support Community, "How to set Most Recent
+  iMessage on top?", discussions.apple.com/thread/254121087; pinned conversations stay above the
+  list, discussions.apple.com/thread/7802841). Reactions, edits,
+  unsends, receipts, typing and drafts do not move a row: they change no message's time, and a
+  row that jumps for a tapback reads as a new message that is not there (iOS does not document
+  what a tapback does to the order; Plain takes the calm rule). A group's rename, photo or member
+  change is a line, not a message. An unsent message keeps its place, as its bubble does. A
+  message deleted for me (or a send that never left, taken back) takes the row back to the
+  message before it: a phone restoring the history, where it is gone, shows the same, whichever
+  came first.
+- **Which time.** The server's time for the message (`server_at`, the queue row's `at`), not
+  the sender's clock: a phone with a wrong clock would otherwise put its chats on top, or below,
+  for ever (iMessage's 2018 order bug was this class, thenextweb.com/news/imessage-bug-order-
+  messages). It is also the order the thread uses (`seq`). The user's own message not yet
+  ordered leads at the time it was sent here; once the server takes it, its time replaces the
+  phone's. The thread keeps showing the sender's time; the two differ only by clock skew.
+- **Derived, stored, indexed.** `listTime` reads the latest counted message by the
+  `message_on_conversation_sort` index; every bump writes the result to `last_activity_at`, which
+  `conversation_on_list` orders. Nothing is computed per scroll. A late older message, a replay
+  and a restore of 1,000 messages give the same time. Equal times order by the row's id, newest
+  first. An empty conversation keeps the time it was made here.
+- **Repair.** Migration `m15.list-time` (`repairListTimes`, signposted
+  `messages.listTimeRepair`) dates every conversation with messages by its latest one, once, in
+  the store's open, before the list reads anything: no move on screen. Idempotent.
+- **On screen.** A move is the list's own diffable move, once; under Reduce Motion the rows
+  take their places inside one 0.2 s crossfade. While the person scrolls or has a row's swipe
+  actions out, the rows keep their places and move once their hands are off (a resting finger
+  ends with no scroll callback: the wait looks again every `messagesReorderRecheck`, 0.33 s).
+- **Search field.** It drew square once until the app came back (owner, same day). The cell read
+  the field's height for its corner radius in its own `layoutSubviews`, before Auto Layout had
+  placed the field (zero on a first pass, the old height after a text-size change). The field is
+  a capsule by `cornerConfiguration = .capsule()` now, which needs no height.
+- **Also checked after a restore:** unread counts and the dot (the account's read position,
+  `recountRestored`), the seen faces and Read/Delivered (from the log), pins and marked unread
+  (the settings record), mutes (the server's conversation list), "You:" previews (read from the
+  latest message), requests (their time is this same list time, so fixed with it): correct.
+- **A thread's order after a request (tester report, same day).** The report: someone wrote while
+  their request waited, the other side accepted and replied, and the writer's phone showed the
+  reply above their own words. Tested on the real Go server with two phones
+  (`LiveThreadOrderTests`, `server/scripts/with-local-server.sh`): a request's message; words
+  held for the accept; an Add's request; an accept by a reply; each with the writer's phone on
+  and away. Every case ends in one order on both phones, and every message of the writer's has
+  the server's place (`seq`, `sort_key` = `seq`): the guess that the held message never got its
+  place locally is wrong. Two phones showing different orders is not reproduced (open: the
+  server's `seq` for the two messages would settle it). The writer's own view matches the rule:
+  a request allows one message; words written after it wait on the writer's phone (marked as
+  waiting, at the end) and go when the accept arrives there, so a reply sent before they go
+  comes first, on both phones. With the
+  writer's phone away the reply always wins. Ordering them before the reply on every phone would
+  need the server to take and number them while the request waits (owner decision, open).
+  Repair: the same migration first puts any message whose place is known but still sorts as one
+  on its way in its place (`repairThreadOrder`); no path writes that today.
+  Drafts stay on the phone that wrote them and do not come back after a reinstall, as before.
+
+## A confirmation hangs on its control, outside its `.disabled` (owner, 2026-12-09, passport-dialog-anchor)
+
+The owner, on the Duo: Sign Out's and Delete Account's dialogs came up at the top of the screen,
+not from their buttons. Cause: `d15291a09` moved the Passport's confirmations off a section that
+is disabled while one runs onto the whole List (`PassportView.swift:341-362` on dev `7140b7f08`),
+so no dialog took a disabled state. In a regular width SwiftUI draws `confirmationDialog` as a
+popover from the view it is attached to (Apple's docs for `confirmationDialog`: "In regular size
+classes in iOS, the system renders confirmation dialogs as a popover"); the modifier has no anchor
+parameter on iOS 27.2, so the view it hangs on is its anchor. Hung on the screen, it pointed at
+the screen.
+
+- **Chosen: the dialog on the control itself, after the control's own `.disabled`.** The
+  section-wide `.disabled` became one on each control (Sign Out, Delete Account, Start Fresh),
+  and each `confirmationDialog` comes after it. `.disabled` sets the enabled state of the view it
+  wraps; a modifier outside it is outside that state, so the dialog's buttons never inherit it.
+  The single state that asks stays (`confirming`, `ask(_:)`, `canAskStartFresh`): one question
+  at a time. The code alert stays on the screen: the system centers an alert, and it must work
+  while Delete Account is disabled.
+- **Rejected: a clear zero-size anchor view in the control's background.** It works, but it
+  is a second view per control to keep in step with the control's frame, for nothing the
+  modifier's placement doesn't already give. `.disabled(false)` inside a disabled container does
+  not re-enable (SwiftUI ANDs the enabled state down the tree), so the dialog cannot simply sit
+  in the old disabled section.
+- **Start Fresh asked from outside** (the Messages list) comes from the Passport's Start Fresh
+  button: when the button is off the screen the list scrolls to it and the question waits for it
+  to show, then asks only if the choice is still there; a question left up when the button goes
+  is cleared, so nothing waits unseen and blocks Sign Out or Delete Account.
+- **Start Fresh at the accessibility text sizes is an alert.** Its question (a title and three
+  sentences) is taller there than the room above or below its button: on iPhone 17 at AX3 the
+  system laid the popover over the button, its arrow at the card below. An alert is centered and
+  scrolls its text; the same state asks (`asksStartFresh`), so one question at a time still
+  holds. Sign Out's and Delete Account's shorter questions fit beside their controls at AX3 and
+  keep the popover.
+- **The same fix elsewhere:** the banned Passport's Sign Out and Delete Account
+  (`BannedNoticeView` asks from each button, given `Questions`), History's Clear menu, and
+  Downloads' Delete File (on the row). "This is a different account" after a sign-in is an alert:
+  no control asked it.
+- **Checked, already right:** Settings' Clear History and Data (on its button, after its
+  `.disabled`); Close All Tabs (the switcher's More button, the tabs button or the menu's item as
+  `sourceItem`/`sourceView`); Close Other Tabs; a conversation's mute and delete action sheets
+  (the cell or header); the intro's Start Fresh, Use a New Account, Open Email App (each on its
+  button). Alerts, centered by the system: Block (the person card, chat info, menus), chat info's
+  Leave Group, Delete Conversation and Remove, the email-code alert. No confirmation at all:
+  Unblock in the Blocked list, Site Comments' Report (a sheet) and Delete (one's own comment).
+- **Tests:** `PassportDialogAnchorTests` (Sign Out, Delete Account, Start Fresh, banned) and
+  `NewPhoneStartFreshTests` assert the popover sits beside its control on the screen (a wide
+  screen must show it; iOS 27 shows it on the phones too, where the bottom sheet is also
+  accepted), and that each dismissal leaves the control usable; the class is in the Wide plan
+  for the iPad run.

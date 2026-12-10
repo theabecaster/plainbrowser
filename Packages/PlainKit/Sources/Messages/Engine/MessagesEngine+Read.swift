@@ -169,7 +169,7 @@ extension MessagesEngine {
                     LEFT JOIN message m ON m.id = (SELECT id FROM message WHERE conversation_id = c.id AND kind != 3 ORDER BY sort_key DESC LIMIT 1)
                     LEFT JOIN contact a ON a.id = m.author_id
                     WHERE c.state IN (0, 1, 2, 4)
-                    ORDER BY c.last_activity_at DESC
+                    ORDER BY c.last_activity_at DESC, c.id DESC
                     """,
                 arguments: [me, me]
             )

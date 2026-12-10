@@ -683,6 +683,7 @@
         "SignedOutPassportTests",
         "PassportDeleteAccountTests",
         "NewPhoneStartFreshTests",
+        "PassportDialogAnchorTests",
         "KeyboardReturnTests",
         "MessageMenuKeyboardTests",
         "MessageHoldTests",
@@ -693,7 +694,8 @@
         "MessagesMediaPerfTests",
         "PostPreviewCaptureTests",
         "CommentPersonTests",
-        "CommentPersonCaptureTests"
+        "CommentPersonCaptureTests",
+        "MessagesListOrderTests"
       ]
     },
     "autofill": {

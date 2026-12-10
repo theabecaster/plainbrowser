@@ -32,6 +32,8 @@ struct JoinEngineState: Sendable {
     var task: Task<Void, Never>?
     /// Each code screen's run; a run that is not the current one changes nothing.
     var run = 0
+    /// The newest availability check; an older answer arriving late is dropped.
+    var availabilityAsk = 0
     /// The old device's side: codes other devices of the account show now.
     var pending: [String: PendingJoin] = [:]
     /// Joins this device answered, by id, and how each ended (`join_ended`).
@@ -51,9 +53,11 @@ extension MessagesEngine {
             return
         }
         let epoch = sessionEpoch
+        joins.availabilityAsk += 1
+        let ask = joins.availabilityAsk
         do {
             let status: Wire.JoinStatus = try await api.call("GET", "/v1/account/joins/status", token: token)
-            guard sessionEpoch == epoch, self.token == token else { return }
+            guard sessionEpoch == epoch, self.token == token, joins.availabilityAsk == ask else { return }
             switch status.canJoin {
             case "ready": setJoinAvailability(.ready)
             case "update": setJoinAvailability(.update)
@@ -61,7 +65,7 @@ extension MessagesEngine {
             }
         } catch {
             // An older server (404) or no answer: nothing is offered that may not work.
-            guard sessionEpoch == epoch, self.token == token else { return }
+            guard sessionEpoch == epoch, self.token == token, joins.availabilityAsk == ask else { return }
             if error.status == 404 || error.status == 403 { setJoinAvailability(.none) }
         }
     }

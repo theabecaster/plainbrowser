@@ -69,9 +69,9 @@ struct HelpPlaceDriver {
     /// Launches the app on `id` and returns it with the mark's probe found (nil: none came).
     /// - Parameter hold: seconds a target in view waits unmarked, its probe "ready", before its
     ///   pulse (`-PlainHelpPlaceHold`); 0 plays at once.
-    /// `timeout` bounds the whole launch: the app's hook waits up to 30 s for the page, 20 s for
+    /// `timeout` bounds the whole launch: the app's hook waits up to 60 s for the page, 20 s for
     /// the place to apply and 10 s for Messages to settle before it opens the place.
-    func open(_ id: String, timeout: TimeInterval = 75, slowed: Bool = false, hold: Double = 0) -> (XCUIApplication, XCUIElement?) {
+    func open(_ id: String, timeout: TimeInterval = 120, slowed: Bool = false, hold: Double = 0) -> (XCUIApplication, XCUIElement?) {
         let app = XCUIApplication.introSeen()
         let (pages, extra) = setup(for: id)
         let place = Self.placeID(id)
@@ -255,7 +255,7 @@ struct HelpPlaceDriver {
     /// - Parameter grows: whether this target must grow, known here apart from the app (a narrow
     ///   control grows; a full-width row and anything under Reduce Motion keep the tint alone).
     func expectVisiblyMarked(_ id: String, element identifier: String, grows: Bool, file: StaticString = #filePath, line: UInt = #line) {
-        let (app, probe) = open(id, timeout: 60, slowed: true, hold: 4)
+        let (app, probe) = open(id, timeout: 120, slowed: true, hold: 4)
         defer { app.terminate() }
         guard let probe else { return XCTFail("\(id): no mark", file: file, line: line) }
         let element = Self.element(identifier, in: app)

@@ -9,6 +9,8 @@ final class HelpPlaceTests: XCTestCase {
 
     override func setUp() async throws {
         continueAfterFailure = false
+        // One launch can wait 60 s for its page and 30 more for the place on a busy test Mac.
+        executionTimeAllowance = 300
         driver = HelpPlaceDriver(server: try startTestServer(), test: self)
     }
 

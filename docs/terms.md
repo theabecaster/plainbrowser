@@ -34,14 +34,14 @@ Plain does not tolerate objectionable content or abusive users. In Messages and 
 ## If you see it
 
 - **Report** it: in Messages, long press the message (or open the chat's menu) and choose Report; in Site Comments, open the comment's menu and choose Report. **Block** the person from the chat's menu or the comment's menu: they can no longer message you, and their comments leave your view.
-- Plain reads every report and acts within 24 hours: it removes content that breaks these rules and ends the accounts of people who post it. Plain does not read your messages: it sees only what a report sends, and what you send to Plain Team (the questions you agree to send for answers with AI, and what you send with Send to Abe).
+- Plain reads every report and acts within 24 hours: it removes content that breaks these rules and ends the accounts of people who post it. Plain does not read your messages: it sees only what a report sends, and what you send to Plain Team (your choice about AI answers, the questions you agree to send for answers with AI, what you send with Send to Abe, and messages written to Plain Team from an older version of Plain).
 - Messages are end-to-end encrypted, so Plain cannot filter them; requests from people you have not accepted carry one message until you accept. Site Comments are public: Plain refuses comments with words and links it does not allow, and limits how fast anyone can post.
 
 ## Your content
 
 - What you write is yours. Comments you post in Site Comments are public, with your handle, and you let Plain store and show them to anyone who opens that site's comments, until you delete them.
 - Plain may remove content and suspend or end accounts that break these terms or the law. Only a person ends an account, never a machine.
-- Plain Team's answers are written automatically and can be wrong. What you send from it with Send to Abe is read by Plain's owner.
+- Plain Team's answers are written automatically and can be wrong. What you send to it with Send to Abe, or write to it from an older version of Plain, is read by Plain's owner.
 
 ## Changes and contact
 

@@ -749,8 +749,8 @@ nonisolated public enum TeamWording {
     public static func consentBody(provider: String) -> String {
         let info = TeamProviders.info(provider)
         let name = info?.name ?? provider
-        let days = info.map { "It keeps them \($0.days) days, with no training." } ?? ""
-        return "\(name)'s AI can answer here from Plain's help. Your questions in this chat, with your questions and its answers from the last day, go to it through Plain Team, as you type them. \(days)"
+        let days = info.map { "It keeps them up to \($0.days) days, with no training." } ?? ""
+        return "\(name)'s AI can answer here from Plain's help. Your questions in this chat, with your questions and its answers from the last day on any of your devices, go to it through Plain Team, as you type them. \(days)"
             .trimmingCharacters(in: .whitespaces)
     }
 }

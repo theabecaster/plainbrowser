@@ -281,7 +281,11 @@ import Testing
             let a = await second.texts(in: withBen), b = await second.texts(in: withCat)
             return a.count == 2 && b.count == 2
         }
-        try await eventually("the list reads it") { await times(second).count == 2 }
+        // The list's read follows the last write: it may trail the transcript by a moment.
+        try await eventually("each chat dated by its last message") {
+            let t = await times(second)
+            return t.count == 2 && t[withBen] == first[withBen] && t[withCat] == first[withCat]
+        }
         let restored = await times(second)
         #expect(restored[withBen] == first[withBen])
         #expect(restored[withCat] == first[withCat])
@@ -305,7 +309,11 @@ import Testing
             let a = await again.texts(in: withBen), b = await again.texts(in: withCat)
             return a.count == 2 && b.count == 2
         }
-        try await eventually("the list reads it") { await times(again).count == 2 }
+        // The list's read follows the last write: it may trail the transcript by a moment.
+        try await eventually("each chat dated by its last message") {
+            let t = await times(again)
+            return t.count == 2 && t[withBen] == first[withBen] && t[withCat] == first[withCat]
+        }
         let restored = await times(again)
         #expect(restored[withBen] == first[withBen])
         #expect(restored[withCat] == first[withCat])

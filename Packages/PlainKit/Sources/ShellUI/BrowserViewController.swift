@@ -164,11 +164,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     // State.
     private(set) var isEditingAddress = true
     private var didFocusAtLaunch = false
-    /// What the launch's first frame showed of the last tab: `picture` (its saved picture, decoded
-    /// in time), `late` (the picture still decoding, to fade in once it is), or `none` (no
-    /// picture: a launch to search, or nothing saved). The UI tests read it through the isolation marker, since on a
-    /// slow host the first frame is long gone when `launch()` returns.
-    public internal(set) var launchFirstFrame = "none"
+    /// The launch picture is on screen: `picture` when it was there for the first frame, `late`
+    /// when it faded in once decoded. The UI tests read it through the isolation marker
+    /// (LaunchTests), since on a slow host the first frame is long gone when `launch()` returns.
+    public var onLaunchPictureShown: ((String) -> Void)?
     private var didWarmUp = false
     /// The search sheet's open and close: one progress value, driven frame by frame (`+SearchSheet`).
     let sheetUI = SearchSheetUIState()

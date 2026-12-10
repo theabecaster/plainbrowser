@@ -625,7 +625,7 @@ shown, when available, `since` build.
 | `page.reader`, `.translate`, `.summarize`, `.find`, `.share`, `.favorite`, `.readLater`, `.send`, `.comments`, `.listen` | the page sheet | that tile, chip or row | that control shows in this state (`docs/state-rules.md` §4) |
 | `page.siteSettings` and `.contentBlocking`, `.cookieBanners`, `.zoom`, `.popups`, `.desktopSite`, `.permissions` | Site Settings | that item | a regular page is open |
 | `page.appearance` | the pill glyph's menu, else Site Settings › Appearance | the current choice | a page is open |
-| `tabs.switcher`, `tabs.private`, `tabs.archived`, `tabs.menu` | the switcher, its Private side, Archived Tabs, the tabs button's menu | Reopen Closed Tab in the menu | always |
+| `tabs.switcher`, `tabs.private`, `tabs.archived`, `tabs.menu` | the switcher, its Private side, Archived Tabs, the tabs button's menu | Reopen Closed Tab in the menu | always; the switcher and Private need a card to show (no tab of the user's: "Open a page first.") |
 | `history`, `readingList`, `favorites`, `downloads` | that place | — | always (`downloads` while its list has a row) |
 | `messages`, `messages.new`, `messages.addFriends`, `passport`, `passport.readReceipts`, `passport.notifications`, `passport.signOut`, `passport.deleteAccount` | that screen | the row | signed in |
 

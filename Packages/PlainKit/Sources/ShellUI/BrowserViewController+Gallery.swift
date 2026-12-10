@@ -93,18 +93,11 @@ extension BrowserViewController: GalleryHost {
     /// gallery"). With `interactive`, a finger drives it through the returned transition
     /// (`update(progress:)`, `finish(at:)`); nil when there is no page to zoom (the gallery fades
     /// in instead) or the gallery is already up.
-    @discardableResult
-    func presentGallery(source: StaticString, interactive: Bool = false) -> TabGalleryTransition? {
-        guard !isShowingGallery, presentedViewController == nil else { return nil }
-        // The post viewer over Messages is the screen: no switcher from under it. Beside the
-        // chat (the page area) the bar is still there, and the switcher takes the viewer's place.
-        if isShowingPostViewer {
-            guard messagesUI.viewer.placement == .pageArea else { return nil }
-            dismissPostViewer()
-        }
-        // Reachable only with a card to show (state rules §3): another tab (an empty one too), or
-        // the page on screen. The swipe up and Show All Tabs share this one condition, and the
-        // gallery never opens empty.
+    /// The list the switcher would open on, nil when it has nothing to show. Reachable only with
+    /// a card to show (state rules §3): another tab (an empty one too), or the page on screen.
+    /// The swipe up, Show All Tabs and a Plain Team card's tab places share this one condition,
+    /// and the gallery never opens empty.
+    func galleryListToOpen() -> (profile: ProfileID, showsPrivate: Bool)? {
         // The window's profile's list, or with none there (and no private tabs) the latest list of
         // another profile: the switcher then says whose it is.
         let profile = session.tabs.userTabCount(private: false) == 0 && session.tabs.userTabCount(private: true) == 0
@@ -122,6 +115,20 @@ extension BrowserViewController: GalleryHost {
                   privateCount: session.tabs.userTabCount(private: true)
               )
         else { return nil }
+        return (profile, showsPrivate)
+    }
+
+    @discardableResult
+    func presentGallery(source: StaticString, interactive: Bool = false) -> TabGalleryTransition? {
+        guard !isShowingGallery, presentedViewController == nil else { return nil }
+        // The post viewer over Messages is the screen: no switcher from under it. Beside the
+        // chat (the page area) the bar is still there, and the switcher takes the viewer's place.
+        if isShowingPostViewer {
+            guard messagesUI.viewer.placement == .pageArea else { return nil }
+            dismissPostViewer()
+        }
+        guard let opening = galleryListToOpen() else { return nil }
+        let (profile, showsPrivate) = opening
         let tabs = galleryTabs()
         tabs.setShowingProfile(profile)
         tabs.setShowingPrivateTabs(showsPrivate)

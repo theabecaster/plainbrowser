@@ -74,7 +74,13 @@ final class HelpPlaceTests: XCTestCase {
     func testTabsSwitcher() { driver.expectMarked("tabs.switcher") }
     func testTabsPrivate() { driver.expectMarked("tabs.private") }
     /// From a lone empty tab the switcher fades in (no card to zoom into): Private still opens.
-    func testTabsPrivateWhenTheSwitcherFadesIn() { driver.expectMarked("tabs.private+fade") }
+    func testTabsPrivateWhenTheSwitcherFadesIn() {
+        driver.expectMarked("tabs.private+fade") { app in
+            // The switcher went to its Private side, with the private tab.
+            XCTAssertTrue(app.buttons["galleryPrivate"].isSelected, "Private is the side shown")
+            XCTAssertEqual(app.buttons["galleryPrivate"].value as? String, "1 tab")
+        }
+    }
     func testTabsArchived() { driver.expectMarked("tabs.archived") }
     func testTabsMenu() { driver.expectMarked("tabs.menu") }
     func testHistory() { driver.expectMarked("history") }

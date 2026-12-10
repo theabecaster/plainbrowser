@@ -699,9 +699,9 @@ public final class TeamChat {
         onReportSettled?(taken)
     }
 
-    private func endReportInterval(_ client: String, _ outcome: StaticString) {
+    private func endReportInterval(_ client: String, _ outcome: String) {
         guard let interval = reportIntervals.removeValue(forKey: client) else { return }
-        Signposts.signposter.endInterval(Signposts.teamReportSend, interval, outcome)
+        Signposts.signposter.endInterval(Signposts.teamReportSend, interval, "\(outcome, privacy: .public)")
     }
 
     /// Send to Abe on a report card, with the card's subject and words as they are now (an edit

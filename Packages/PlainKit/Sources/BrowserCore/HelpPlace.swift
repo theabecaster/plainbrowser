@@ -246,10 +246,12 @@ public struct HelpPlaceContext: Sendable, Equatable {
     public var appIconChangeable: Bool
     /// The tab layout setting applies (a wide screen).
     public var tabLayoutApplies: Bool
+    /// The switcher has a card to show (a tab of the user's, or the page on screen).
+    public var switcherOpens: Bool
 
     public init(pageOpen: Bool = false, regularPage: Bool = false, signedIn: Bool = false,
                 pageSheetItems: Set<HelpPlace> = [], downloadsListed: Bool = false,
-                appIconChangeable: Bool = true, tabLayoutApplies: Bool = true) {
+                appIconChangeable: Bool = true, tabLayoutApplies: Bool = true, switcherOpens: Bool = true) {
         self.pageOpen = pageOpen
         self.regularPage = regularPage
         self.signedIn = signedIn
@@ -257,6 +259,7 @@ public struct HelpPlaceContext: Sendable, Equatable {
         self.downloadsListed = downloadsListed
         self.appIconChangeable = appIconChangeable
         self.tabLayoutApplies = tabLayoutApplies
+        self.switcherOpens = switcherOpens
     }
 }
 
@@ -293,7 +296,7 @@ extension HelpPlace {
         case .settings: self == .settingsAppIcon || self == .settingsTabLayout ? [.available, .notHere] : [.available]
         case .pageSheet: self == .pageMenu ? [.available, .needsPage] : [.available, .needsPage, .notOnThisPage]
         case .siteSettings, .pageAppearance: [.available, .needsPage, .notOnThisPage]
-        case .tabs: [.available]
+        case .tabs: self == .tabsSwitcher || self == .tabsPrivate ? [.available, .needsPage] : [.available]
         case .places: self == .downloads ? [.available, .notHere] : [.available]
         case .messages: [.available, .needsSignIn]
         }
@@ -314,6 +317,8 @@ extension HelpPlace {
             guard context.pageOpen else { return .needsPage }
             return context.regularPage ? .available : .notOnThisPage
         case .tabs:
+            // With no tab of the user's the switcher has nothing to show: a page opened is one.
+            if self == .tabsSwitcher || self == .tabsPrivate, !context.switcherOpens { return .needsPage }
             return .available
         case .places:
             if self == .downloads, !context.downloadsListed { return .notHere }

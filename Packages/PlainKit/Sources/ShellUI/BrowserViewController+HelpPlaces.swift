@@ -50,7 +50,8 @@ extension BrowserViewController: HelpPlaceOpening {
             signedIn: isSignedInToMessages,
             downloadsListed: !downloadsMenuItems().isEmpty,
             appIconChangeable: AppIcons.isSupported,
-            tabLayoutApplies: duo.layout?.tabLayoutAvailable ?? false
+            tabLayoutApplies: duo.layout?.tabLayoutAvailable ?? false,
+            switcherOpens: galleryListToOpen() != nil
         )
         guard rules.shareAndCopy, let tab = currentTab, let url = pageAddress else { return context }
         context.pageOpen = true
@@ -795,6 +796,13 @@ extension BrowserViewController: HelpPlaceOpening {
             // The page asked for, loaded (at most 15 s).
             if arguments.contains("-PlainOpen") {
                 await self?.waitForTests(seconds: 15) { $0.currentTab?.isLoading == false && $0.pageAddress != nil }
+            }
+            // `-PlainHelpPlaceRegularFallback`: a private tab open (`-PlainOpenPrivate`), then back
+            // on a lone empty regular tab, so the switcher fades in (no card to zoom into).
+            if arguments.contains("-PlainHelpPlaceRegularFallback"), let self {
+                await self.waitForTests(seconds: 15) { $0.session.tabs.userTabCount(private: true) > 0 && $0.currentTab?.isLoading == false }
+                self.show(self.session.tabs.newFallbackTab(isPrivate: false))
+                await self.waitForTests(seconds: 5) { $0.currentTab?.isPrivate == false }
             }
             // `-PlainHelpPlaceClosesTab`: a tab closed first, so Reopen Closed Tab is in the tabs menu.
             if arguments.contains("-PlainHelpPlaceClosesTab"), let self, let tab = self.currentTab {

@@ -145,15 +145,15 @@ import Testing
     @Test func everyAnswerIsAmongThePossibleOnes() {
         let flags = [false, true]
         for page in flags { for regular in flags { for signed in flags { for downloads in flags { for icon in flags { for layout in flags {
-            for items in [Set<HelpPlace>(), Set(HelpPlace.allCases)] {
+            for items in [Set<HelpPlace>(), Set(HelpPlace.allCases)] { for switcher in flags {
                 let context = HelpPlaceContext(
                     pageOpen: page, regularPage: regular, signedIn: signed, pageSheetItems: items, downloadsListed: downloads,
-                    appIconChangeable: icon, tabLayoutApplies: layout
+                    appIconChangeable: icon, tabLayoutApplies: layout, switcherOpens: switcher
                 )
                 for place in HelpPlace.allCases {
                     #expect(place.possibleAvailabilities.contains(place.availability(in: context)), "\(place.id)")
                 }
-            }
+            } }
         } } } } } }
     }
 }

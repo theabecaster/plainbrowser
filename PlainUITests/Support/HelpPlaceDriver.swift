@@ -51,6 +51,8 @@ struct HelpPlaceDriver {
         case "page.comments":
             return (["/long"], ["-PlainTestComments", "loaded", "-PlainTestCommentsHost", "nytimes.com"])
         case "tabs.switcher", "tabs.private": return (["/a", "/b"], [])
+        // A private tab, then a lone empty regular tab on screen: the switcher fades in.
+        case "tabs.private+fade": return ([], ["-PlainOpenPrivate", "http://" + server.address("/a"), "-PlainHelpPlaceRegularFallback"])
         // A tab closed first: Reopen Closed Tab is in the menu, marked.
         case "tabs.menu": return (["/a", "/b"], ["-PlainHelpPlaceClosesTab"])
         case "downloads": return (["/dl/attachment.txt", "/a"], [])
@@ -163,9 +165,11 @@ struct HelpPlaceDriver {
     /// Opens `id` and checks it marked what it should (`expectedTargets`); where the mark is on
     /// an element with an identifier (a sheet's tile, a menu's item, a header button), that
     /// element is on screen and can take a tap.
-    func expectMarked(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
+    /// - Parameter then: more checks on the app once the mark has played.
+    func expectMarked(_ id: String, then: ((XCUIApplication) -> Void)? = nil, file: StaticString = #filePath, line: UInt = #line) {
         let (app, probe) = open(id)
         defer { app.terminate() }
+        defer { if probe != nil { then?(app) } }
         let outcome = app.descendants(matching: .any)["helpPlace.outcome"].firstMatch
         guard let probe else {
             test.attachEveryScreen("\(id)-no-mark")

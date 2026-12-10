@@ -712,7 +712,7 @@ Availability is `HelpPlace.availability(in:)`, read when the card shows and agai
 | `page.menu`, `page.*` sheet items | Messages goes, then the page sheet | the page sheet's popover beside the pane | the tile, chip or row (More: none) |
 | `page.siteSettings` and its items | as above, then Site Settings' menu | as above | the item's glyph in the accent; the row when the item isn't on this page |
 | `page.appearance` | Messages goes, then the pill's Appearance menu; else Site Settings › Appearance | the same beside the pane | the current choice, or the Appearance item |
-| `tabs.switcher`, `tabs.private` | Messages goes, then the switcher (its Private side) | the same | Private: the side |
+| `tabs.switcher`, `tabs.private` | Messages goes, then the switcher (its Private side). With no tab of the user's the switcher has no card: "Open a page first." | the same | Private: the side |
 | `tabs.archived` | Messages goes, then Archived Tabs | the same | none |
 | `tabs.menu` | Messages goes, then the tabs button's menu | the same | Reopen Closed Tab; the Tabs button when nothing was closed |
 | `history`, `readingList`, `favorites`, `downloads` | Messages goes, then the sheet | the sheet; History as a sheet, so the pane keeps Messages | none |

@@ -90,10 +90,17 @@ import Testing
         #expect(HelpPlace.pageShare.availability(in: error) == .available)
     }
 
-    @Test func tabsAlwaysOpen() {
+    @Test func tabsOpenWhileTheSwitcherHasACard() {
         for place in HelpPlace.allCases where place.area == .tabs {
             #expect(place.availability(in: HelpPlaceContext()) == .available, "\(place.id)")
         }
+        // No tab of the user's: the switcher and its Private side wait for a page, Archived Tabs
+        // and the tabs menu still open.
+        let none = HelpPlaceContext(switcherOpens: false)
+        #expect(HelpPlace.tabsSwitcher.availability(in: none) == .needsPage)
+        #expect(HelpPlace.tabsPrivate.availability(in: none) == .needsPage)
+        #expect(HelpPlace.tabsArchived.availability(in: none) == .available)
+        #expect(HelpPlace.tabsMenu.availability(in: none) == .available)
     }
 
     @Test func downloadsOnlyWhileListed() {

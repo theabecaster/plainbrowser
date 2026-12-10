@@ -825,6 +825,20 @@ import Testing
         #expect(!center.isThisSessions(toast))
     }
 
+    /// The account push tapped before Plain became active: that open's activation claims no
+    /// toast (Notices are what it shows); the open after it does. Tapped while in front: only
+    /// the open under way takes none.
+    @Test(arguments: [false, true]) func aTapOnTheAccountPushTakesTheOpensToast(active: Bool) async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        if active { await center.becameActive() }
+        center.notificationTapped(active: active)
+        if !active { await center.becameActive() }
+        #expect(await center.claimToast() == nil, "no toast over Notices")
+        await center.becameActive()
+        #expect(await center.claimToast()?.id == "r1", "the next open shows it")
+    }
+
     /// An acknowledgment answered with an older revision than it asked: the entry is asked again,
     /// never left a placeholder with no Try Again.
     @Test func anOlderAcknowledgmentIsAskedAgain() async throws {

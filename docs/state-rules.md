@@ -1274,7 +1274,7 @@ each, tested (`NoticeRulesTests`, `NoticesCenterTests`, `NoticesClientTests`, `N
 | The counter | The last 100 characters before 1,000 (red past it) | Earlier |
 | "Appeal sent <date>" with the clock | The decision's appeal waits | — |
 | The answer | The decision stands after its appeal: "Plain kept its decision.", the code's line, the operator's note, the support line | — |
-| "Questions: plainbrowser.com/support" | No appeal open: the window closed, closed by the person, answered, a report's outcome, or a value this build doesn't know | — |
+| "Questions: plainbrowser.com/support" | No appeal open: the window closed, closed by the person, answered, a report's outcome, a reversal whose comment did not come back, or a value this build doesn't know | A reversal that says the comment is back or the account is open |
 | A failure's line under the field | "Couldn't send. Try again." (a server failure), "You're offline." (no route), "You can appeal again at <time>." (429); the words stay | — |
 | A decision that moved on (`409 changed`) | The new decision replaces the entry (acknowledged at once); the draft stays and the field stays open if the new decision can be appealed | — |
 | Banned Passport's appeal | The ban's entry, once acknowledged: what it was for (joined to the reason line), what the ban stops, then its standing (the review link opens the field; "Appeal sent"; the answer); the support link otherwise. Its place is held while the server is asked, so nothing swaps | — |

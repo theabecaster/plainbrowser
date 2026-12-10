@@ -143,6 +143,12 @@ public final class NoticesCenter {
     @ObservationIgnored private var removedAt: [String: Int] = [:]
     /// Bumped by each first-page read: a later page of an older list is dropped.
     @ObservationIgnored private var listEpoch = 0
+    /// Which read of the list the pages follow: the list's end asks for its next page again
+    /// when a read replaces the list (a page asked before is dropped).
+    public var pagesOf: Int { listEpoch }
+    /// The account push's tap came before Plain became active: the open about to begin shows
+    /// Notices, so it takes no toast.
+    @ObservationIgnored private var tapOpensNext = false
     /// The server's limit, by entry, until it lifts: Cancel and reopening never get around it.
     @ObservationIgnored private var limitedUntil: [String: Date] = [:]
     /// The decision each open field was written against (its phase and revision): a send names
@@ -213,13 +219,22 @@ public final class NoticesCenter {
 
     /// A new open: one toast may show again. Only an activation calls it, never an account change.
     public func beginOpen() {
-        toldThisOpen = false
+        toldThisOpen = tapOpensNext
+        tapOpensNext = false
         // What was read before this open may have changed since.
         listFresh = false
     }
 
     /// This open already shows Notices (the account push's tap): no toast on top of it.
     public func noToastThisOpen() { toldThisOpen = true }
+
+    /// The account push was tapped: from now on no toast in this open. `active` is whether
+    /// Plain was already in front; when it was not, the open it is about to begin takes none
+    /// either (its activation can come after the tap).
+    public func notificationTapped(active: Bool) {
+        toldThisOpen = true
+        if !active { tapOpensNext = true }
+    }
 
     /// Where the account update's tap opens the Passport.
     public enum NotificationOpen: Equatable, Sendable {

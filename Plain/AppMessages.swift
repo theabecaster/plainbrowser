@@ -227,6 +227,8 @@ extension AppServices {
     /// The account update's tap (docs/messages-api.md §12b): Notices on the Passport, once the
     /// window and the account are ready. Without Notices on this server, the Passport alone.
     private func openNoticesFromNotification(service: MessagesService) {
+        // No toast in this open from the tap on, even one its activation, still to come, claims.
+        notices?.notificationTapped(active: UIApplication.shared.applicationState == .active)
         notificationOpen?.cancel()
         notificationOpen = Task { @MainActor [weak self] in
             let deadline = ContinuousClock.now + .seconds(NotificationChoices.openWait)

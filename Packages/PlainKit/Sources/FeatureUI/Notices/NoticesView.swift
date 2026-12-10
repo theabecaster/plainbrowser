@@ -70,7 +70,9 @@ struct NoticesView: View {
                     } else {
                         ProgressView()
                             .frame(maxWidth: .infinity)
-                            .task { await center.loadMore() }
+                            // Again for each read of the list: a page asked of the list a read
+                            // replaced is dropped, and this one asks the new list's.
+                            .task(id: center.pagesOf) { await center.loadMore() }
                     }
                 }
                 .listRowBackground(Color.clear)
@@ -334,6 +336,9 @@ struct NoticeStandingView: View {
                 } else if restored {
                     Text(NoticeWording.commentBack).font(.subheadline).foregroundStyle(Style.ink)
                         .accessibilityIdentifier("notice.back")
+                } else {
+                    // Reversed, the comment not back (its thread expired): no entry is a dead end.
+                    SupportLink(url: environment.supportURL)
                 }
             case .reviewed:
                 VStack(alignment: .leading, spacing: Spacing.xs) {

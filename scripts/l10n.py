@@ -494,6 +494,30 @@ def fill_args(text, key):
     return re.sub(r"%(?:(\d+)\$)?arg", one, text)
 
 
+def respec_entry(entry, key):
+    """A renamed key's values with the key's specifier types, argument by argument (same order)."""
+    kinds = [re.sub(r"^%(?:\d+\$)?", "", m.group(0)) for m in SPEC_RE.finditer(key) if m.group(0) != "%%"]
+    def value(v):
+        n = 0
+        def one(m):
+            nonlocal n
+            t = m.group(0)
+            if t == "%%":
+                return t
+            pm = re.match(r"%(\d+)\$", t)
+            n += 1
+            pos = int(pm.group(1)) if pm else n
+            if pos - 1 >= len(kinds):
+                return t
+            return (f"%{pos}$" if pm else "%") + kinds[pos - 1]
+        return SPEC_RE.sub(one, v)
+    def walk(o):
+        if isinstance(o, dict):
+            return {k: (value(v) if k == "value" and isinstance(v, str) else walk(v)) for k, v in o.items()}
+        return o
+    return walk(entry)
+
+
 def concrete_key(extracted, exprs):
     i = iter(exprs)
     return re.sub(r"%arg", lambda m: guess_spec(next(i, "")), extracted)
@@ -581,7 +605,7 @@ def cmd_sync(args):
                 # A guessed specifier the compiler contradicts: renamed, translations kept.
                 right = next(e for e in exact if key_pattern(re.sub(SPEC, "%arg", c)).match(e))
                 if right not in strings:
-                    strings[right] = strings.pop(c)
+                    strings[right] = respec_entry(strings.pop(c), right)
                     print(f"renamed (the compiler's specifiers): {c!r} -> {right!r}")
     mapping, used = match_catalog(strings.keys(), code.keys())
     added, removed = [], []

@@ -387,15 +387,19 @@ public final class NoticesCenter {
     /// its first page and cursor replace the list, so a page asked with the old cursor would
     /// add to a list that is gone.
     public func loadMore() async {
-        // Every read under way, with the once-more a forced caller asked of it.
-        var waited = -1
-        while let reading, readingID != waited {
-            waited = readingID
-            await reading.value
+        while true {
+            // Every read under way, with the once-more a forced caller asked of it.
+            var waited = -1
+            while let reading, readingID != waited {
+                waited = readingID
+                await reading.value
+            }
+            // A page asked of a list a read has since replaced ends first (its answer is
+            // dropped); then everything is looked at again, as a read may have begun meanwhile.
+            guard let old = paging, old.epoch != listEpoch else { break }
+            await old.task.value
         }
-        // A page asked of a list a read has since replaced ends first (its answer is dropped);
-        // then this list's page is asked.
-        while let old = paging, old.epoch != listEpoch { await old.task.value }
+        // From here to the page's start nothing waits: its cursor and its list are of one read.
         guard !Task.isCancelled else { return }
         // This list's page is already under way: its end is this call's.
         if let current = paging {

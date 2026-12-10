@@ -852,8 +852,10 @@ import Testing
             // The server answered the page; before it arrives, a push reads the list again and
             // the list's end asks for its page once more.
             await center.refresh(force: true)
-            box.waiters = [Task { @MainActor in await center.loadMore() }]
-            for _ in 0..<20 { await Task.yield() }
+            // The waiter runs straight into loadMore's wait (nothing suspends before it): once it
+            // has started, it waits on this page.
+            box.waiters = [Task { @MainActor in box.started += 1; await center.loadMore() }]
+            while box.started < 1 { await Task.yield() }
         })
         let center = NoticesCenter(client: NoticesClient(transport: ordered, now: { Self.now }), now: { Self.now })
         box.center = center

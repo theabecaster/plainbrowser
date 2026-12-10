@@ -283,6 +283,26 @@ import UIKit
         #expect(!HiddenMessages.isCoveredQuote(try #require(reply.quote)))
     }
 
+    /// A file's details that do not fit on one line at the largest text sizes take two, and the
+    /// label shows both (design review 1, 17-ax3: "↓ XLSX · 48…" lost the size's unit).
+    @Test @MainActor func aFilesDetailsWrapAtTheLargestTextSizes() {
+        var m = ChatMessage(id: UUID(), sender: Self.ana, isOwn: false, text: "", date: Date())
+        m.file = ChatFile(name: "Race results.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", byteSize: 48_000)
+        m.file?.state = .remote
+        for category in [UIContentSizeCategory.large, .accessibilityExtraLarge, .accessibilityExtraExtraExtraLarge] {
+            let fonts = ChatFonts(category: category)
+            let layout = ChatMediaLayout(message: m, maxWidth: 300, expanded: false, fonts: fonts)
+            let label = UILabel()
+            label.font = fonts.cardMeta
+            label.numberOfLines = 2
+            label.text = "↓ " + layout.detailText
+            let needed = label.sizeThatFits(CGSize(width: layout.fileDetail.width, height: .greatestFiniteMagnitude))
+            let shown = label.textRect(forBounds: layout.fileDetail, limitedToNumberOfLines: 2)
+            #expect(shown.height >= needed.height - 0.5, "\(category.rawValue): the frame holds every line the label needs")
+            #expect(layout.size.height >= layout.fileDetail.maxY, "\(category.rawValue): inside the card")
+        }
+    }
+
     @Test @MainActor func theCoverIsOneSizeAtEveryTextSize() {
         for category in [UIContentSizeCategory.small, .large, .accessibilityExtraExtraExtraLarge] {
             let size = ChatRowLayout.coverSize(ChatFonts(category: category))

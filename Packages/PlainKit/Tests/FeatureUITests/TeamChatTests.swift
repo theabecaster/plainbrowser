@@ -39,7 +39,31 @@ import Testing
             for waiter in waiting { waiter.resume() }
         }
         func assistProvider() async -> String? { provider }
+        /// Sends wait until `releaseSends()`; looks at the outbox wait until `releaseStates()`,
+        /// answering as the outbox was when they were asked.
+        var holdsSends = false
+        var holdsStates = false
+        private(set) var sendWaiters: [CheckedContinuation<Void, Never>] = []
+        private(set) var stateWaiters: [CheckedContinuation<Void, Never>] = []
+        /// An id not sent yet is not in the outbox (as the server reads it).
+        var missingUntilSent = false
+
+        func releaseSends() {
+            holdsSends = false
+            let waiting = sendWaiters
+            sendWaiters = []
+            for waiter in waiting { waiter.resume() }
+        }
+
+        func releaseStates() {
+            holdsStates = false
+            let waiting = stateWaiters
+            stateWaiters = []
+            for waiter in waiting { waiter.resume() }
+        }
+
         func send(_ body: Data, clientID: String?, stillWanted: @escaping @MainActor () -> Bool) async throws -> String {
+            if holdsSends { await withCheckedContinuation { sendWaiters.append($0) } }
             if failSends || !stillWanted() { throw CancellationError() }
             sent.append((try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:])
             let id = clientID ?? UUID().uuidString.lowercased()
@@ -47,9 +71,12 @@ import Testing
             return id
         }
         func states(_ ids: [String]) async -> [String: TeamSendState] {
-            Dictionary(uniqueKeysWithValues: ids.filter { !unknownIDs.contains($0) }.map {
-                ($0, holdsAll || pendingIDs.contains($0) ? .pending : refusedIDs.contains($0) ? .refused : .taken)
+            let known = ids.filter { !unknownIDs.contains($0) && (!missingUntilSent || sentIDs.contains($0)) }
+            let answer = Dictionary(uniqueKeysWithValues: known.map {
+                ($0, holdsAll || pendingIDs.contains($0) ? TeamSendState.pending : refusedIDs.contains($0) ? .refused : .taken)
             })
+            if holdsStates { await withCheckedContinuation { stateWaiters.append($0) } }
+            return answer
         }
         func kinds() -> [String] { sent.compactMap { $0["t"] as? String } }
     }
@@ -193,6 +220,57 @@ import Testing
         #expect(chat.sendReport(entry: card.id, subject: "a", words: "b"))
         await until("taken") { chat.entries.first { $0.id == card.id }?.reportState == .sent }
         #expect(!chat.entries.contains { $0.text == HelpLine.tooMany.fallback })
+    }
+
+    @Test func aReportSentWhileAnotherIsLookedAtIsFollowedToSent() async {
+        let recorder = Recorder()
+        let chat = await make(recorder)
+        chat.ask("the page goes blank when I rotate")
+        await until("the first report card") { chat.entries.last?.report != nil }
+        let first = chat.entries.last!
+        recorder.holdsAll = true
+        chat.sendReport(entry: first.id, subject: "a", words: "b")
+        await until("the first queued") { recorder.sentIDs.count == 1 }
+        // The next look finds the first taken, and waits.
+        recorder.holdsAll = false
+        recorder.holdsStates = true
+        await until("a look on its way") { recorder.stateWaiters.count == 1 }
+        // A second report goes meanwhile: the look on its way never asked about it.
+        chat.ask("it is broken again")
+        await until("the second report card") { chat.entries.last?.report != nil && chat.entries.last?.id != first.id }
+        let second = chat.entries.last!
+        #expect(chat.sendReport(entry: second.id, subject: "c", words: "d"))
+        await until("the second queued") { recorder.sentIDs.count == 2 }
+        recorder.releaseStates()
+        await until("both sent") {
+            chat.entries.first { $0.id == first.id }?.reportState == .sent && chat.entries.first { $0.id == second.id }?.reportState == .sent
+        }
+    }
+
+    @Test func aLookFromBeforeTheReportWasQueuedNeverResetsIt() async {
+        let recorder = Recorder()
+        let chat = await make(recorder)
+        var failures = 0
+        chat.onReportSettled = { if !$0 { failures += 1 } }
+        chat.ask("the page goes blank when I rotate")
+        await until("the report card") { chat.entries.last?.report != nil }
+        let card = chat.entries.last!
+        recorder.missingUntilSent = true
+        recorder.holdsSends = true
+        chat.sendReport(entry: card.id, subject: "a", words: "b")
+        await until("its send on its way") { recorder.sendWaiters.count == 1 }
+        // A look at the outbox before the send lands: not there yet.
+        recorder.holdsStates = true
+        Task { await chat.refresh() }
+        await until("the look on its way") { recorder.stateWaiters.count == 1 }
+        recorder.releaseSends()
+        await until("queued") { recorder.sentIDs.count == 1 }
+        // Queuing it again now would fail: the stale "not there" must not lead to it.
+        recorder.failSends = true
+        recorder.releaseStates()
+        await until("sent") { chat.entries.first { $0.id == card.id }?.reportState == .sent }
+        #expect(failures == 0)
+        #expect(recorder.sentIDs.count == 1)
     }
 
     @Test func fiveReportsADayThenTheLine() async {

@@ -97,25 +97,38 @@ extension ConversationViewController {
         if !team.sendReport(entry: entry, subject: subject, words: words) { Haptic.nothingThere.play(in: view) }
     }
 
-    /// AI Answers was turned on in Info: Info closes, the consent card comes into view, and
-    /// VoiceOver goes to its first button, so the next step is the thing on screen.
+    /// AI Answers was turned on in this chat's Info (closed by then): the consent card comes into
+    /// view, its buttons included, and VoiceOver goes to its first button, so the next step is the
+    /// thing on screen. Anything the person does meanwhile (leaving, another screen over the chat)
+    /// cancels it.
     func showConsentCard(_ id: UUID, tries: Int = 10) {
-        guard isViewLoaded, view.window != nil else { return }
-        if presentedViewController != nil {
-            return dismiss(animated: true) { [weak self] in self?.showConsentCard(id, tries: tries) }
-        }
+        let action = teamActions
         // The card's row arrives with the next update of the chat: looked for a few times.
         guard let index = indexByMessage[id] else {
             guard tries > 0 else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.showConsentCard(id, tries: tries - 1) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                guard let self, self.teamActions == action else { return }
+                self.showConsentCard(id, tries: tries - 1)
+            }
             return
         }
-        scroll(to: id, flash: false)
-        // Once the scroll has come to rest.
+        guard isConsentCardWanted else { return }
+        collectionView.scrollToItem(at: IndexPath(item: index, section: 0), at: .centeredVertically, animated: !Motion.prefersCrossfade)
+        // Once the scroll has come to rest: the card found again by its id (the chat may have
+        // changed), its button brought in (a tall card at a large text size), and focused.
         DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.helpPlaceSettle) { [weak self] in
-            guard let self, let cell = self.collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell else { return }
-            UIAccessibility.post(notification: .screenChanged, argument: cell.teamControls.first ?? cell)
+            guard let self, self.teamActions == action, self.isConsentCardWanted, let index = self.indexByMessage[id],
+                  let cell = self.collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell,
+                  let button = cell.teamControls.first(where: { ($0 as? UIControl)?.isEnabled == true }) else { return }
+            self.collectionView.scrollRectToVisible(button.convert(button.bounds, to: self.collectionView).insetBy(dx: 0, dy: -Spacing.l), animated: false)
+            UIAccessibility.post(notification: .screenChanged, argument: button)
         }
+    }
+
+    /// The chat is on screen with nothing over it.
+    private var isConsentCardWanted: Bool {
+        isViewLoaded && view.window != nil && isSurfaceShown && presentedViewController == nil
+            && !isBeingDismissed && !isMovingFromParent
     }
 
     /// Opens a place a card names, if it can open now (checked again at the tap, §6.2).

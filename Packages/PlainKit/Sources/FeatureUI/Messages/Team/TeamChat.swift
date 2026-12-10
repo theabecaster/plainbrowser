@@ -227,6 +227,9 @@ public final class TeamChat {
     @ObservationIgnored private let helpData: @Sendable () -> Data?
     @ObservationIgnored private var waiting: [String: CloudWait] = [:]
     @ObservationIgnored private var reportsToday: [Date] = []
+    /// Which of `reportsToday` each report on its way holds, by outbox id: a report that did not
+    /// go gives back its own place, never another's.
+    @ObservationIgnored private var reserved: [String: Date] = [:]
     @ObservationIgnored private var lastAssistCheck: Date?
     /// The log on disk has been read: nothing is written before, so nothing is lost (asks that
     /// come first wait for it).
@@ -271,6 +274,7 @@ public final class TeamChat {
             entries = log.entries + entries
             consent = consent ?? log.consent
             reportsToday = log.reports
+            reserved = log.reserved ?? [:]
         }
         isLoaded = true
         if !entries.isEmpty { save() }
@@ -539,26 +543,21 @@ public final class TeamChat {
         }
     }
 
-    /// The consent card the person must answer next (AI Answers turned on in Info): the screen
-    /// closes Info and brings the card into view, with VoiceOver on it.
-    @ObservationIgnored public var onShowConsentCard: ((UUID) -> Void)?
-
     /// AI Answers in the chat's Info (§10.5): On shows the card again first; Off stops at once
     /// (questions waiting get the phone's answer, a late answer is dropped) and tells Plain Team to
     /// delete this person's AI thread.
-    public func setAIAnswers(_ on: Bool) {
-        guard let current = consent, !isClosed else { return }
+    /// - Returns: for On, the consent card the person answers next (the open one, or a new one):
+    ///   the Info that asked closes and shows it in its own chat. Nil otherwise.
+    @discardableResult
+    public func setAIAnswers(_ on: Bool) -> UUID? {
+        guard let current = consent, !isClosed else { return nil }
         if on {
-            guard let provider, isTrusted else { return }
+            guard let provider, isTrusted else { return nil }
             // One open card at a time: the open one is shown, or a new one.
-            if let open = entries.last(where: { $0.consent != nil && $0.consent?.answer == nil }) {
-                onShowConsentCard?(open.id)
-                return
-            }
+            if let open = entries.last(where: { $0.consent != nil && $0.consent?.answer == nil }) { return open.id }
             let card = TeamEntry(role: .assistant, text: TeamWording.consentTitle, consent: TeamConsentCard(provider: provider, question: ""))
             append(card)
-            onShowConsentCard?(card.id)
-            return
+            return card.id
         }
         let epoch = nextEpoch()
         consent = TeamConsent(provider: current.provider, yes: false, cardVersion: current.cardVersion, epoch: epoch)
@@ -567,6 +566,7 @@ public final class TeamChat {
         for id in Array(waiting.keys) { giveUp(id) }
         save()
         Task { _ = try? await sendNow(TeamBodies.consent(provider: current.provider, cardVersion: current.cardVersion, state: .off, epoch: epoch)) }
+        return nil
     }
 
     // MARK: Reports (§9)
@@ -590,6 +590,7 @@ public final class TeamChat {
         }
         let dayAgo = Date().addingTimeInterval(-86400)
         reportsToday = reportsToday.filter { $0 > dayAgo }
+        reserved = reserved.filter { $0.value > dayAgo }
         // Five a day per person (§9.6): the bot holds the same cap; this says it before sending.
         guard reportsToday.count < 5 else {
             append(TeamEntry(role: .assistant, text: line(.tooMany, lang)))
@@ -609,7 +610,9 @@ public final class TeamChat {
         entries[index].report = draft
         entries[index].reportState = .sending
         entries[index].reportClient = client
-        reportsToday.append(Date())
+        let now = Date()
+        reportsToday.append(now)
+        reserved[client] = now
         save()
         Task {
             guard await queueReport(draft, client: client) else {
@@ -621,7 +624,7 @@ public final class TeamChat {
                 }
                 entries[i].reportState = .ready
                 entries[i].reportClient = nil
-                if !reportsToday.isEmpty { reportsToday.removeLast() }
+                release(client)
                 if !isTrusted { append(TeamEntry(role: .assistant, text: line(.cantReach, lang))) }
                 save()
                 onReportSettled?(false)
@@ -634,10 +637,22 @@ public final class TeamChat {
         return true
     }
 
-    /// Queues a report exactly as its card showed it, under its own outbox id.
     /// Reports being queued now, by outbox id.
     @ObservationIgnored private var queuing: Set<String> = []
+    /// Counts the reports queued; `queuedAt` holds the count when each was last queued, so a
+    /// look at the outbox that began before that knows its "not there" is out of date.
+    @ObservationIgnored private var queuedCount = 0
+    @ObservationIgnored private var queuedAt: [String: Int] = [:]
 
+    /// A report that did not go gives back its own place in the day's five. One from before
+    /// places were kept by report keeps the count as it is (at most one fewer that day).
+    private func release(_ client: String) {
+        queuedAt[client] = nil
+        guard let date = reserved.removeValue(forKey: client), let i = reportsToday.firstIndex(of: date) else { return }
+        reportsToday.remove(at: i)
+    }
+
+    /// Queues a report exactly as its card showed it, under its own outbox id.
     private func queueReport(_ draft: TeamReportDraft, client: String) async -> Bool {
         queuing.insert(client)
         defer { queuing.remove(client) }
@@ -647,23 +662,39 @@ public final class TeamChat {
             device: shown.device, lang: shown.lang
         )
         let body = TeamBodies.report(report, subjectMax: FixedChoices.teamReportSubjectMaxScalars, wordsMax: FixedChoices.teamReportWordsMaxScalars)
-        return (try? await transport.send(body, clientID: client, stillWanted: { [weak self] in self.map { !$0.isClosed } ?? false })) != nil
+        let queued = (try? await transport.send(body, clientID: client, stillWanted: { [weak self] in self.map { !$0.isClosed } ?? false })) != nil
+        if queued {
+            queuedCount += 1
+            queuedAt[client] = queuedCount
+        }
+        return queued
     }
 
     @ObservationIgnored private var following = false
+    /// A report went on its way while the reports were already followed: the follow starts over.
+    @ObservationIgnored private var followAgain = false
 
     /// Looks at reports on their way while the chat lives: quickly at first, then every 15 s,
-    /// for at most ten minutes; the chat's next open looks again.
+    /// for at most ten minutes from the last report sent; the chat's next open looks again. It
+    /// ends only when no report on screen is on its way, a report sent meanwhile included.
     private func followReports() async {
-        guard !following else { return }
+        guard !following else {
+            followAgain = true
+            return
+        }
         following = true
         defer { following = false }
         let delays: [Double] = [0.5, 1, 2, 4, 8] + Array(repeating: 15, count: 38)
-        for delay in delays {
-            try? await Task.sleep(for: .seconds(delay))
-            if isClosed { return }
-            if await settleReports() { return }
-        }
+        repeat {
+            followAgain = false
+            for delay in delays {
+                try? await Task.sleep(for: .seconds(delay))
+                if isClosed { return }
+                await settleReports()
+                if !entries.contains(where: { $0.reportState == .sending }) { return }
+                if followAgain { break }
+            }
+        } while followAgain && !isClosed
     }
 
     /// Reports on their way: "Sent" only once the server took one (§7.5); one it refused is
@@ -672,11 +703,17 @@ public final class TeamChat {
     private func settleReports() async -> Bool {
         let sending = entries.filter { $0.reportState == .sending }.compactMap(\.reportClient)
         guard !sending.isEmpty, !isClosed else { return true }
+        let looked = queuedCount
         let states = await transport.states(sending)
         var open = false
         // Chosen but never queued (the app ended in between): queued now, under the same id.
         // Never one still being queued by its first send: one attempt per report at a time.
         for client in sending where states[client] == nil && !queuing.contains(client) {
+            // Queued after this look began: its "not there" is out of date, the next look sees it.
+            if (queuedAt[client] ?? 0) > looked {
+                open = true
+                continue
+            }
             guard let entry = entries.first(where: { $0.reportClient == client }), let draft = entry.report else { continue }
             if await queueReport(draft, client: client) {
                 open = true
@@ -686,13 +723,16 @@ public final class TeamChat {
             guard let i = entries.firstIndex(where: { $0.reportClient == client && $0.reportState == .sending }) else { continue }
             entries[i].reportState = .ready
             entries[i].reportClient = nil
-            if !reportsToday.isEmpty { reportsToday.removeLast() }
+            release(client)
             onReportSettled?(false)
         }
         for (client, state) in states {
             guard let i = entries.firstIndex(where: { $0.reportClient == client && $0.reportState == .sending }) else { continue }
             switch state {
             case .taken:
+                // Its place in the day's five is kept, as it went.
+                reserved[client] = nil
+                queuedAt[client] = nil
                 entries[i].reportState = .sent
                 let lang = entries[i].report?.facts?.lang ?? "en"
                 append(TeamEntry(role: .assistant, text: line(.sent, lang)))
@@ -701,7 +741,7 @@ public final class TeamChat {
                 // Not sent: ready again, and its place in the day's five is given back.
                 entries[i].reportState = .ready
                 entries[i].reportClient = nil
-                if !reportsToday.isEmpty { reportsToday.removeLast() }
+                release(client)
                 onReportSettled?(false)
             case .pending:
                 open = true
@@ -758,7 +798,7 @@ public final class TeamChat {
 
     private func save() {
         guard let logURL, isLoaded, !isClosed else { return }
-        let file = TeamLogFile(entries: entries, consent: consent, reports: reportsToday)
+        let file = TeamLogFile(entries: entries, consent: consent, reports: reportsToday, reserved: reserved)
         Task { await writer.write(file, to: logURL) }
     }
 
@@ -789,6 +829,8 @@ nonisolated struct TeamLogFile: Codable, Sendable {
     var entries: [TeamEntry]
     var consent: TeamConsent?
     var reports: [Date]
+    /// Which place each report on its way holds (absent in logs from before it).
+    var reserved: [String: Date]?
 }
 
 /// Writes the help log off the main thread, one write at a time, the newest last. The folder is

@@ -193,7 +193,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if let resolvedTeam { return resolvedTeam }
         resolvedTeam = model.team(in: conversationID)
         if resolvedTeam != nil, isViewLoaded { composer.setHelpChat() }
-        resolvedTeam?.onShowConsentCard = { [weak self] id in self?.showConsentCard(id) }
         return resolvedTeam
     }
     private var resolvedTeam: TeamChat?

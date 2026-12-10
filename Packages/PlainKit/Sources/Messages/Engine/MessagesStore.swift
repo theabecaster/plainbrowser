@@ -287,6 +287,14 @@ final class MessagesStore: Sendable {
             try MessagesEngine.repairThreadOrder(in: db)
             try MessagesEngine.repairListTimes(in: db)
         }
+        // m15 shipped (TestFlight, 2026-12-10) with two holes: a "Message unsent" placeholder
+        // restored from the log kept the unsend's server time as its own, and a chat whose only
+        // message was deleted or taken back kept that message's time. The placeholders keep only
+        // their own time now, and every list time is read again (an empty chat: when it was made).
+        m.registerMigration("m16.unsent-list-time") { db in
+            try MessagesEngine.repairUnsentPlaceholderTimes(in: db)
+            try MessagesEngine.repairListTimes(in: db)
+        }
         return m
     }
 

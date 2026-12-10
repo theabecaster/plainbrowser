@@ -198,7 +198,8 @@ let package = Package(
         // Fixtures/PostPreviews: saved page heads and oEmbed answers per platform, read from the
         // source tree (docs/research/post-previews.md); MessagesTests reads them too.
         .testTarget(name: "BrowserCoreTests", dependencies: ["BrowserCore", "PlainTestSupport"], exclude: ["Fixtures"]),
-        .testTarget(name: "MessagesTests", dependencies: ["Messages", "MessagesCore", "BrowserCore", "PlainSQLite"]),
+        // Fixtures/: store files written by earlier builds, read from the source tree (upgrade tests).
+        .testTarget(name: "MessagesTests", dependencies: ["Messages", "MessagesCore", "BrowserCore", "PlainSQLite"], exclude: ["Fixtures"]),
         // The protocol vectors and wire fixtures of docs/messages-fixtures as golden tests, read
         // from the repo; state and property tests of the protocol's rules. macOS.
         .testTarget(name: "MessagesCoreTests", dependencies: ["MessagesCore", "BrowserCore"]),

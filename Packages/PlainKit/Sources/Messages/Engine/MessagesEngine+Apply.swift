@@ -951,8 +951,9 @@ extension MessagesEngine {
     /// on its way at the time it was sent here. Lines about the group (a rename, a new photo) are
     /// not messages and do not count; reactions, receipts, typing and drafts are not rows here.
     /// An unsent message keeps its place, as its "Message unsent" bubble does. With no message
-    /// yet (a new friend, an accepted request, a group just made) the row keeps the time it has:
-    /// when it was made here.
+    /// (a new friend, an accepted request, a group just made, or its only message deleted or a
+    /// send taken back) the row takes the time it was made here (`created_at`), never the time of
+    /// a message that is gone.
     nonisolated static func listTime(_ column: String) -> String {
         let pending = Int64(1) << 62
         let system = StoredMessageKind.system.rawValue
@@ -962,7 +963,7 @@ extension MessagesEngine {
                 AND m.sort_key < \(pending) AND m.kind != \(system) ORDER BY m.sort_key DESC LIMIT 1), 0),
               coalesce((SELECT max(m.sent_at) FROM message m WHERE m.conversation_id = \(column)
                 AND m.sort_key >= \(pending) AND m.kind != \(system)), 0)
-            ), 0), last_activity_at)
+            ), 0), created_at)
             """
     }
 
@@ -983,9 +984,26 @@ extension MessagesEngine {
         try db.execute(sql: "UPDATE message SET sort_key = seq WHERE seq IS NOT NULL AND sort_key >= \(Int64(1) << 62)")
     }
 
+    /// "Message unsent" placeholders written before 2026-12-10 (storage migration
+    /// `m16.unsent-list-time`): a phone that read an unsend from the history log without its
+    /// message stored the unsend's server time as the message's (`server_at`), and the list reads
+    /// `server_at` first, so the chat was dated by the unsend, up to the 2-minute unsend window
+    /// later (or more, when the unsend left late). Such a placeholder (unsent, no sending device,
+    /// membership version 0, as both placeholder paths write it) keeps only its own time
+    /// (`sent_at`, its client id's), as the placeholder path writes it now. A message restored
+    /// from a snapshot and unsent later looks the same and is dated by its sender's clock: off by
+    /// that clock's skew at most. Idempotent.
+    nonisolated static func repairUnsentPlaceholderTimes(in db: Database) throws {
+        try db.execute(
+            sql: "UPDATE message SET server_at = NULL WHERE state = ? AND author_device IS NULL AND membership_version = 0 AND server_at IS NOT NULL",
+            arguments: [StoredMessageState.unsent.rawValue]
+        )
+    }
+
     /// A conversation's list time read again after a message left it (deleted for me, a send
     /// that never left taken back, a cleared history): the row falls back to the message before,
-    /// the same time a phone that never had the deleted one shows. With none left it keeps its own.
+    /// the same time a phone that never had the deleted one shows. With none left, the time it
+    /// was made here.
     nonisolated static func relist(_ conversation: Int64, in db: Database) throws {
         try db.execute(sql: "UPDATE conversation SET last_activity_at = \(listTime("conversation.id")) WHERE id = ?", arguments: [conversation])
     }

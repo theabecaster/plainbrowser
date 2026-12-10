@@ -15168,6 +15168,28 @@ itself, its re-authentication and the trust policy are unchanged.
 - **Repair.** Migration `m15.list-time` (`repairListTimes`, signposted
   `messages.listTimeRepair`) dates every conversation with messages by its latest one, once, in
   the store's open, before the list reads anything: no move on screen. Idempotent.
+- **Two holes in that repair (Codex review, 2026-12-10; m15 had shipped to TestFlight, so the fix
+  is a second migration, `m16.unsent-list-time`).** A chat whose only message was deleted for me,
+  or whose only send was taken back before it left, kept that message's time (an empty chat fell
+  back to the row's stored time, which the message had raised): an empty chat now takes the time
+  it was made here (`created_at`). A "Message unsent" placeholder a phone wrote while reading the
+  history log (the unsend there, its message's words forgotten) stored the unsend's server time as
+  the message's, and the list reads that time first: the chat was dated by the unsend, up to the
+  2-minute unsend window later (more if the unsend left late). Both placeholder paths (the
+  unsend from the log, and the log's own "unsent" record, which builds before this one filled from
+  such a placeholder) now keep only the message's own time, and m16 clears the server time of
+  every placeholder already stored (unsent, no sending device, membership version 0), then dates
+  every chat again. A message restored from a snapshot and unsent afterwards looks the same, so it
+  is dated by its sender's clock instead of the server's: off by that clock's skew at most, and
+  only while it is the chat's last message.
+- **Proven on the upgrade path.** `ListTimeUpgradeTests` opens a store file written by the
+  TestFlight build before the fix (tf/2612092337), through that build's own restore path (a
+  throwaway test on a checkout of the tag: chats with messages, an empty chat, a group with only
+  its own lines, a restored "Message unsent" placeholder, a message on its way; every chat dated
+  by the restore). The current store opens it as an updated phone does: m15 and m16 run once,
+  every chat takes its last message's time by the rule (an empty one its own), the list order
+  follows, nothing else in the file changes, a second open changes nothing, and the repair reads
+  the message index per chat (no scan of every message). The open took about 3 ms.
 - **On screen.** A move is the list's own diffable move, once; under Reduce Motion the rows
   take their places inside one 0.2 s crossfade. While the person scrolls or has a row's swipe
   actions out, the rows keep their places and move once their hands are off (a resting finger
@@ -15196,6 +15218,23 @@ itself, its re-authentication and the trust policy are unchanged.
   need the server to take and number them while the request waits (owner decision, open).
   Repair: the same migration first puts any message whose place is known but still sorts as one
   on its way in its place (`repairThreadOrder`); no path writes that today.
+  Second pass (2026-12-10, `LiveThreadOrderCoverageTests`, real server, comparing what each phone
+  shows): a writer offline then back, clocks nine minutes apart, a phone rebuilt from the log and
+  a reinstall, a group of three with one offline, the waiting request, the report's steps watched
+  moment by moment (writer on, in the background, offline), edits, reactions, an unsend, a key
+  change row, and 126 messages read at every page size. One order everywhere; still not
+  reproduced. Moment by moment the writer's phone shows: its first words (delivered), its next
+  words marked as waiting at the end; then, if the reply reaches it before those words have gone,
+  the reply above them (they are still on their way at the bottom), and they settle below it on
+  both phones; if the words went first (the writer's phone on: they go the moment the accept
+  reaches it), they stay above the reply on both. Either way both phones end the same; only the
+  writer saw their waiting words move below a reply. The thread screen draws the engine's order
+  as it is (`MessagesThread`, `ChatTimeline`: day lines and runs only; a bubble not yet stored is
+  added at the end until it is). Not orders, found on the way: a phone more than ten minutes
+  ahead cannot send (the message stays "sending", sealed and tried once; cause not traced; what is
+  written after it waits behind it, even once the clock is right), and a
+  phone a few minutes behind gets Not Delivered writing to a phone made minutes ago (it seals to
+  the prekey window holding its own clock, and the new phone's first starts later).
   Drafts stay on the phone that wrote them and do not come back after a reinstall, as before.
 
 ## A confirmation hangs on its control, outside its `.disabled` (owner, 2026-12-09, passport-dialog-anchor)

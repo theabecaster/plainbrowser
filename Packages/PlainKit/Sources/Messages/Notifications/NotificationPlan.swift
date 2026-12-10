@@ -234,20 +234,24 @@ public enum NotificationComposer {
         plan.madeHidingMedia = conversation.hidesMedia || marked
         plan.messageID = opened.header.clientID
         plan.madeHidden = marked
-        // A mention card (design §2.1 rules a to c, §3): its own words, category and route, only
-        // when nothing redacts the row (Hide Media says "Link", a hidden message says so).
-        if !conversation.hidesMedia, !marked, case .card(let card, _) = opened.body, let target = CommentMentionRules.target(of: card),
+        // A mention card (design §2.1 rules a to c, §3).
+        if case .card(let card, _) = opened.body, let target = CommentMentionRules.target(of: card),
            CommentMentionRules.isMentionCard(
                isDM: conversation.kind == .dm, isAccepted: conversation.state == .accepted, isRequest: conversation.state == .request,
                senderBlocked: contact.blocked
            ) {
-            plan.body = NotificationChoices.commentMentionBody(host: target.host, caption: card.caption)
-            plan.commentRoute = target.routeKey
-            plan.madeFor = snapshot.accountID
-            // A card for a comment over 24 hours old must not wake anyone (design §2.2 step 4).
+            // A card for a comment over 24 hours old must not wake anyone (design §2.2 step 4),
+            // whatever its row says: redacted rows too.
             if CommentMentionRules.isLate(comment: target.comment, nowMs: nowMs) {
                 plan.sound = false
                 plan.passive = true
+            }
+            // Its own words, category and route only when nothing redacts the row (Hide Media
+            // says "Link", a hidden message says so).
+            if !conversation.hidesMedia, !marked {
+                plan.body = NotificationChoices.commentMentionBody(host: target.host, caption: card.caption)
+                plan.commentRoute = target.routeKey
+                plan.madeFor = snapshot.accountID
             }
         }
         if isGroup {

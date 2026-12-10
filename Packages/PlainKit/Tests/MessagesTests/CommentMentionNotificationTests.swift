@@ -55,6 +55,24 @@ import Testing
         #expect(!p.sound && p.passive && p.category == "msg.cm")
     }
 
+    /// Review C1 item 11: the age downgrade held only for an unredacted row.
+    @Test func test15d_c1_11_anOldCommentsRedactedRowIsPassiveAndSilentToo() async throws {
+        let old = Self.comment(madeAt: NotificationsTests.now - 25 * 3_600_000)
+        // Hide Media: "Link".
+        let hiding = try World(dmHidesMedia: true)
+        let h = try #require(try await row(hiding, Self.card(old)))
+        #expect(h.commentRoute == nil && !h.sound && h.passive)
+        // A message marked hidden.
+        let w = try World()
+        let client = Identifiers.makeClientID(nowMs: NotificationsTests.now)
+        try w.change(w.dm) { $0.hiddenMessages = [client] }
+        let hidden = try #require(try await row(w, Self.card(old), clientID: client))
+        #expect(hidden.commentRoute == nil && !hidden.sound && hidden.passive)
+        // A fresh one under Hide Media still sounds.
+        let fresh = try #require(try await row(hiding, Self.card(Self.comment(madeAt: NotificationsTests.now - 60_000))))
+        #expect(fresh.sound && !fresh.passive)
+    }
+
     @Test func test24_inAGroupOrARequestItIsAnOrdinaryRow() async throws {
         let w = try World()
         let id = Self.comment(madeAt: NotificationsTests.now - 60_000)

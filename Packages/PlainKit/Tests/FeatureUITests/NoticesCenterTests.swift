@@ -1624,9 +1624,14 @@ import Testing
             guard path.hasSuffix("/notices/seen"), !box.hooked, let center = box.center else { return }
             box.hooked = true
             // The rows' call has left; the screen closes and Plain opens again before it lands.
+            // The open runs in a task of its own, as the shell's does: this hook runs inside the
+            // rows' call, which the closing screen cancels, and a claim made in it would see that
+            // cancellation and claim nothing (the cause of this test's earlier flaky nil).
             center.screenClosed()
-            await center.becameActive()
-            box.later = await center.claimToast()
+            box.later = await Task { @MainActor in
+                await center.becameActive()
+                return await center.claimToast()
+            }.value
         }
         let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now }, defaults: defaults)
         box.center = center

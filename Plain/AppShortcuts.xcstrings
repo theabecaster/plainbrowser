@@ -2,43 +2,134 @@
   "sourceLanguage" : "en",
   "strings" : {
     "${applicationName} search" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Búsqueda de ${applicationName}"
+          }
+        }
+      }
     },
     "New ${applicationName} tab" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nueva pestaña de ${applicationName}"
+          }
+        }
+      }
     },
     "New private tab in ${applicationName}" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nueva pestaña privada en ${applicationName}"
+          }
+        }
+      }
     },
     "Open ${target} in ${applicationName}" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir ${target} en ${applicationName}"
+          }
+        }
+      }
     },
     "Open a favorite in ${applicationName}" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir un favorito en ${applicationName}"
+          }
+        }
+      }
     },
     "Open a new tab in ${applicationName}" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir una pestaña nueva en ${applicationName}"
+          }
+        }
+      }
     },
     "Open a page in ${applicationName}" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir una página en ${applicationName}"
+          }
+        }
+      }
     },
     "Open a private tab in ${applicationName}" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir una pestaña privada en ${applicationName}"
+          }
+        }
+      }
     },
     "Open a website in ${applicationName}" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir un sitio web en ${applicationName}"
+          }
+        }
+      }
     },
     "Search in ${applicationName}" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buscar en ${applicationName}"
+          }
+        }
+      }
     },
     "Search the web in ${applicationName}" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buscar en la web con ${applicationName}"
+          }
+        }
+      }
     },
     "Show my ${applicationName} tabs" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar mis pestañas de ${applicationName}"
+          }
+        }
+      }
     },
     "Show tabs in ${applicationName}" : {
-
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar las pestañas en ${applicationName}"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

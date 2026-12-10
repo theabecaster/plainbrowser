@@ -662,17 +662,28 @@ final class MessagesServiceModel: MessagesUIModel {
     /// A group's notice row as one sentence: who did what, "you" for this account.
     nonisolated static func noticeText(_ notice: MessageItem.Notice, by actor: MessageItem.Sender) -> String {
         let who = actor.shownName
+        // "You" is its own sentence: Spanish says it as a pronoun before the verb ("te agregó"), so
+        // it can't be one more name in the list.
         func names(_ people: [MessageItem.Sender]) -> String {
-            let shown = people.map { $0.isMe ? String(localized: "you") : $0.shownName }
-            return ListFormatter.localizedString(byJoining: shown)
+            ListFormatter.localizedString(byJoining: people.filter { !$0.isMe }.map(\.shownName))
         }
+        let includesMe: ([MessageItem.Sender]) -> Bool = { $0.contains(where: \.isMe) }
+        let onlyMe: ([MessageItem.Sender]) -> Bool = { $0.allSatisfy(\.isMe) }
         switch notice {
         case .created:
             return actor.isMe ? String(localized: "You created the group.") : String(localized: "\(who) created the group.")
         case .added(let people):
-            return actor.isMe ? String(localized: "You added \(names(people)).") : String(localized: "\(who) added \(names(people)).")
+            if actor.isMe { return String(localized: "You added \(names(people)).") }
+            if includesMe(people) {
+                return onlyMe(people) ? String(localized: "\(who) added you.") : String(localized: "\(who) added you and \(names(people)).")
+            }
+            return String(localized: "\(who) added \(names(people)).")
         case .removed(let people):
-            return actor.isMe ? String(localized: "You removed \(names(people)).") : String(localized: "\(who) removed \(names(people)).")
+            if actor.isMe { return String(localized: "You removed \(names(people)).") }
+            if includesMe(people) {
+                return onlyMe(people) ? String(localized: "\(who) removed you.") : String(localized: "\(who) removed you and \(names(people)).")
+            }
+            return String(localized: "\(who) removed \(names(people)).")
         case .left:
             return actor.isMe ? String(localized: "You left the group.") : String(localized: "\(who) left the group.")
         case .renamed(let name?):

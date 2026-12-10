@@ -65,7 +65,9 @@ extension BrowserViewController {
         guard PagePopups.showsSiteSetting(allowed: allowed, heldOnPage: pool.heldPopups(in: tab)) else { return [] }
         let action = UIAction(
             title: String(localized: "Pop-ups"),
-            subtitle: allowed ? String(localized: "Allowed") : String(localized: "Blocked"),
+            subtitle: allowed
+                ? String(localized: "popups.allowed", defaultValue: "Allowed", comment: "Pop-ups menu row value: this site may open pop-ups (pop-ups, plural)")
+                : String(localized: "popups.blocked", defaultValue: "Blocked", comment: "Pop-ups menu row value: this site may not open pop-ups (pop-ups, plural)"),
             image: UIImage(glyph: .popups), state: allowed ? .on : .off
         ) { [weak self, weak tab] _ in
             guard let self, let tab else { return }

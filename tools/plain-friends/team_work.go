@@ -21,9 +21,10 @@ import (
 	"plainbrowser.com/plain-friends/proto"
 )
 
-// questionWorkers is how many questions are with the assistant at once
-// (the assistant keeps its own cap of two provider calls).
-const questionWorkers = 2
+// questionWorkers is how many questions are with the assistant at once:
+// the assistant's own cap of provider calls (PLAIN_TEAM_AI_CONCURRENCY,
+// §8.5), so a worker never waits on a slot another worker holds.
+var questionWorkers = assistWorkers()
 
 // fatal hands a worker's failed save to the receive loop, which stops the
 // process the way a failed state save does (fatal.go).

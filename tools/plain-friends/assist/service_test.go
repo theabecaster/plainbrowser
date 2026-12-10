@@ -494,3 +494,25 @@ func TestConfigFromEnv(t *testing.T) {
 		t.Fatal("formatting leaks the key")
 	}
 }
+
+// The volume knobs (§8.5): read in range, ignored out of range, and the
+// bot's question workers follow the call cap.
+func TestConfigVolumeKnobs(t *testing.T) {
+	t.Setenv("PLAIN_TEAM_AI_CONCURRENCY", "12")
+	t.Setenv("PLAIN_TEAM_AI_TOTAL_DAY", "5000")
+	if c := ConfigFromEnv(); c.MaxConcurrent != 12 || c.TotalDay != 5000 || c.Workers() != 12 {
+		t.Fatalf("%+v", c)
+	}
+	for _, bad := range []string{"0", "17", "-3", "many"} {
+		t.Setenv("PLAIN_TEAM_AI_CONCURRENCY", bad)
+		t.Setenv("PLAIN_TEAM_AI_TOTAL_DAY", bad+"0000")
+		if c := ConfigFromEnv(); c.Workers() != DefaultMaxConcurrent || c.TotalDay != 0 {
+			t.Fatalf("%s: %+v", bad, c)
+		}
+	}
+	t.Setenv("PLAIN_TEAM_AI_CONCURRENCY", "")
+	t.Setenv("PLAIN_TEAM_AI_TOTAL_DAY", "")
+	if c := ConfigFromEnv(); c.Workers() != DefaultMaxConcurrent {
+		t.Fatalf("%+v", c)
+	}
+}

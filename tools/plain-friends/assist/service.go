@@ -26,11 +26,11 @@ type Config struct {
 	DailyUSD   float64 // PLAIN_TEAM_AI_DAILY_USD, default 0.50
 	MonthlyUSD float64 // PLAIN_TEAM_AI_MONTHLY_USD, default 10
 
-	// Caps from §4.5; zero means the default.
-	MaxConcurrent   int // 2
+	// Caps from §4.5 and §8.5 (volume); zero means the default.
+	MaxConcurrent   int // PLAIN_TEAM_AI_CONCURRENCY, 4 (1 to MaxConcurrency)
 	PerPersonDay    int // 10
 	PerPersonMinute int // 3
-	TotalDay        int // 500
+	TotalDay        int // PLAIN_TEAM_AI_TOTAL_DAY, 1,000 (1 to MaxTotalDay)
 
 	// For tests, dry runs and the eval: a help source in place of HelpDir,
 	// an answerer in place of the provider, and the provider's base URL.
@@ -48,10 +48,15 @@ const SlotWait = time.Second
 const (
 	DefaultDailyUSD        = 0.50
 	DefaultMonthlyUSD      = 10.0
-	DefaultMaxConcurrent   = 2
+	DefaultMaxConcurrent   = 4
 	DefaultPerPersonDay    = 10
 	DefaultPerPersonMinute = 3
-	DefaultTotalDay        = 500
+	DefaultTotalDay        = 1000
+	// The host variables' ceilings: 16 calls at once carry the 10x launch
+	// burst (§8.5: 200 questions a minute at about 3 s each is 10 in flight);
+	// 20,000 answers a day is 10x the launch week's peak day, twice over.
+	MaxConcurrency = 16
+	MaxTotalDay    = 20000
 )
 
 // ConfigFromEnv reads the host variables. A bad number is ignored (the
@@ -70,6 +75,14 @@ func ConfigFromEnv() Config {
 			c.Off = true // a zero budget means no calls, not the default
 		}
 	}
+	// Throughput for the volume (§8.5): raised without a release; out of
+	// range or not a number keeps the default.
+	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv("PLAIN_TEAM_AI_CONCURRENCY"))); err == nil && v >= 1 && v <= MaxConcurrency {
+		c.MaxConcurrent = v
+	}
+	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv("PLAIN_TEAM_AI_TOTAL_DAY"))); err == nil && v >= 1 && v <= MaxTotalDay {
+		c.TotalDay = v
+	}
 	if v, err := strconv.ParseFloat(os.Getenv("PLAIN_TEAM_AI_MONTHLY_USD"), 64); err == nil && v >= 0 {
 		c.MonthlyUSD = v
 		if v == 0 {
@@ -77,6 +90,13 @@ func ConfigFromEnv() Config {
 		}
 	}
 	return c
+}
+
+// Workers is how many questions the bot hands the assistant at once: the
+// call cap, defaults filled.
+func (c Config) Workers() int {
+	c.fill()
+	return c.MaxConcurrent
 }
 
 // String describes the configuration without the key.

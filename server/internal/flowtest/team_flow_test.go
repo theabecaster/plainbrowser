@@ -751,3 +751,24 @@ func TestTeamWatchdogRetrySameMail(t *testing.T) {
 		t.Fatal("mailed again after the clear went")
 	}
 }
+
+// Volume (design §8.5): Plain Team answers every asker from one account, so
+// its bundle rates are ten times a person's; a person's stay as they were.
+func TestTeamSendsAtTenTimesAPersonsRate(t *testing.T) {
+	e, team, td := teamEnv(t, false)
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	e.friends(team, ana)
+	c := e.dmChat(team, td, ana)
+	for i := 0; i < 31; i++ {
+		e.want(c.send(team, td.token, protocol.ClassMessage, protocol.NotifyNormal), 200, "")
+	}
+	for i := 0; i < 30; i++ {
+		e.want(c.send(ana, ad.token, protocol.ClassMessage, protocol.NotifyNormal), 200, "")
+	}
+	e.want(c.send(ana, ad.token, protocol.ClassMessage, protocol.NotifyNormal), 429, "rate_limited")
+	for i := 31; i < 300; i++ {
+		e.want(c.send(team, td.token, protocol.ClassMessage, protocol.NotifyNormal), 200, "")
+	}
+	e.want(c.send(team, td.token, protocol.ClassMessage, protocol.NotifyNormal), 429, "rate_limited")
+}

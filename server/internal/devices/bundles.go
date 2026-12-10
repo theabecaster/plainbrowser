@@ -28,6 +28,7 @@ const (
 	messagesPerMin   = 30
 	otherPerMin      = 120
 	pingsPerMin      = 3
+	teamRateFactor   = 10
 	commitsPageLimit = 100
 )
 
@@ -440,6 +441,13 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 	kind, limit := "bundle_message", messagesPerMin
 	if b.class != protocol.ClassMessage {
 		kind, limit = "bundle_other", otherPerMin
+	}
+	// Plain Team answers every asker from one account: its rates are ten
+	// times a person's, so a launch burst at ten times today's sign-ups (200
+	// answers a minute, design §8.5) never meets them. It signs in only with
+	// its own secret (team.go).
+	if team := s.team(); team != ids.Nil && sender == team {
+		limit *= teamRateFactor
 	}
 	if err := ratelimit.Count(ctx, tx, now, sender, kind, limit, 1, ratelimit.Minute); err != nil {
 		return fail(err)

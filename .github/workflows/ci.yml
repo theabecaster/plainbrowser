@@ -84,8 +84,11 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'dev' || '' }}
-      - name: Feature map and test plans
-        run: python3 scripts/lib/check_select.py --lint
+      - name: Feature map, test plans and fixed sleeps
+        # The same gates check.sh runs first: a fixed sleep in a test fails on a loaded test Mac.
+        run: |
+          python3 scripts/lib/check_select.py --lint
+          python3 scripts/lib/test_sleeps.py
       - id: plan
         name: Read and check the request
         env:
@@ -205,7 +208,8 @@ jobs:
           exit $rc
       - name: Keep the failure's logs
         # Also when a test was FLAKY: its first failure is what explains it.
-        if: failure() || cancelled() || hashFiles('build/test/flaky.txt') != ''
+        # Also when the warm-up needed another try: its failed tries' logs (build/warm-*.log).
+        if: failure() || cancelled() || hashFiles('build/test/flaky.txt') != '' || hashFiles('build/warm-2.log') != ''
         uses: actions/upload-artifact@v7
         with:
           name: unit
@@ -291,7 +295,7 @@ jobs:
             "-only-testing:WebEngineTests/EdgeCaseTests/localHTTPLoadsWithoutWaitingOnHTTPS()" > $PLAIN_WARM_LOG 2>&1
             grep -qF "localHTTPLoadsWithoutWaitingOnHTTPS() passed" $PLAIN_WARM_LOG && exit 0
             grep -qF "localHTTPLoadsWithoutWaitingOnHTTPS() started" $PLAIN_WARM_LOG && exit 1; exit 2' warm $udid \
-            || { warm=$?; (( warm == 130 || warm == 143 )) && exit $warm; grep -hE "error:|✘|passed|failed" build/warm-*.log | grep -v "id=" | tail -15; true; }
+            || { warm=$?; (( warm == 130 || warm == 143 )) && exit $warm; { grep -hE "error:|✘|passed|failed" build/warm-*.log(N) /dev/null | grep -v "id=" | tail -15; } || true; }
           rc=0
           scripts/test.sh $args || rc=$?
           scripts/lib/ci-report.zsh "PlainKit on iOS"
@@ -310,7 +314,8 @@ jobs:
           key: cas-package-ios-${{ needs.plan.outputs.ref }}
       - name: Keep the failure's results
         # Also when a test was FLAKY: its first failure is what explains it.
-        if: failure() || cancelled() || hashFiles('build/test/flaky.txt') != ''
+        # Also when the warm-up needed another try: its failed tries' logs (build/warm-*.log).
+        if: failure() || cancelled() || hashFiles('build/test/flaky.txt') != '' || hashFiles('build/warm-2.log') != ''
         uses: actions/upload-artifact@v7
         with:
           name: package-ios
@@ -396,7 +401,7 @@ jobs:
             -only-testing:PlainUITests/ShellTests/testTypeAndGo > $PLAIN_WARM_LOG 2>&1
             grep -qF "Executed 1 test, with 0 failures" $PLAIN_WARM_LOG && exit 0
             grep -qF "testTypeAndGo]'"'"' started" $PLAIN_WARM_LOG && exit 1; exit 2' warm $udid \
-            || { warm=$?; (( warm == 130 || warm == 143 )) && exit $warm; grep -hE "error:|failed|Executed" build/warm-*.log | grep -v "id=" | tail -15; true; }
+            || { warm=$?; (( warm == 130 || warm == 143 )) && exit $warm; { grep -hE "error:|failed|Executed" build/warm-*.log(N) /dev/null | grep -v "id=" | tail -15; } || true; }
           # XCTest leaves the warm-up's app running, and the first test's launch then waits to end
           # it: 90 s and "does not have a process ID" (run 48548890173). It goes now, by launchd.
           with_timeout 120 xcrun simctl terminate $udid dev.abrahamgonzalez.plainbrowser >/dev/null 2>&1 || true
@@ -462,7 +467,8 @@ jobs:
           exit $rc
       - name: Keep the failure's results
         # Also when a test was FLAKY: its first failure is what explains it.
-        if: failure() || cancelled() || hashFiles('build/test/flaky.txt') != ''
+        # Also when the warm-up needed another try: its failed tries' logs (build/warm-*.log).
+        if: failure() || cancelled() || hashFiles('build/test/flaky.txt') != '' || hashFiles('build/warm-2.log') != ''
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.plan }}-${{ matrix.device }}-${{ matrix.shard }}

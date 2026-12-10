@@ -343,10 +343,11 @@ import Testing
     /// answer ("banned") arrives after the newer one's ("active") and says nothing, so a lifted
     /// ban stays lifted.
     @Test func anOvertakenBanStatusNeverBansAgain() async throws {
-        let pair = try await Pair.make()
+        // Never activated: no stream, no account data or history work runs in the background,
+        // so nothing of Ana's is refused or asks for her status but these calls. The one answer
+        // held is `older`'s.
+        let pair = try await Pair.make(activate: false)
         let path = "/v1/account/status"
-        // Banned through an ask of its own, not the stream: nothing of Ana's is refused or asks
-        // again in the background, and the ban stops her loops. The one answer held is `older`'s.
         await pair.server.ban("ana", rule: 3)
         #expect(try await pair.ana.engine.banRule() == 3)
         await pair.server.holdAnswers(path, of: "ana", true)
@@ -356,10 +357,10 @@ import Testing
             await pair.server.holdAnswers(path, of: "ana", false)
             await pair.server.unban("ana")
             #expect(try await pair.ana.engine.banRule() == nil)
-            try await eventually("back") { await pair.ana.probe.account.isReady }
+            #expect(await pair.ana.engine.accountState.isReady)
             await pair.server.releaseAnswers(path)
             _ = try await older.value
-            #expect(await pair.ana.probe.account.isReady, "the older answer banned the account again")
+            #expect(await pair.ana.engine.accountState.isReady, "the older answer banned the account again")
             #expect(await pair.ana.engine.session?.banned != true)
         } catch {
             await Self.letGo(path, older, pair)
@@ -371,7 +372,7 @@ import Testing
     /// The newer ask fails (offline): the older one's answer still applies, so a lifted ban is
     /// not left standing.
     @Test func anOlderStatusAnswerAppliesWhenTheNewerAskFails() async throws {
-        let pair = try await Pair.make()
+        let pair = try await Pair.make(activate: false)
         let path = "/v1/account/status"
         await pair.server.ban("ana", rule: 3)
         #expect(try await pair.ana.engine.banRule() == 3)
@@ -386,7 +387,7 @@ import Testing
             #expect(await pair.ana.engine.session?.banned == true, "nothing applied yet")
             await pair.server.releaseAnswers(path)
             _ = try await older.value
-            try await eventually("back") { await pair.ana.probe.account.isReady }
+            #expect(await pair.ana.engine.accountState.isReady && pair.ana.engine.session?.banned == false)
         } catch {
             await Self.letGo(path, older, pair)
             throw error

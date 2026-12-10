@@ -51,13 +51,16 @@ final class SheetDragTests: XCTestCase {
         let window = app.windows.firstMatch.frame
         let start = app.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: window.midX, dy: (done.exists ? done.frame.midY : window.minY + 80)))
-        for (run, (name, dy)) in [("down", 220.0), ("up", -120.0)].enumerated() {
+        for (name, dy) in [("down", 220.0), ("up", -120.0)] {
+            // The trace's last run so far: a form sheet that rose for the keyboard (a wide screen)
+            // was a run of its own.
+            let run = trace.exists ? Summary(line: (trace.value as? String) ?? "", text: "").value("run") : 0
             print("SHEETMARK \(scene)-\(name) \(Date().timeIntervalSince1970)")
             // Slow, and held still before the finger lifts, so the sheet springs back rather
             // than closing.
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)),
                         withVelocity: XCUIGestureVelocity(300), thenHoldForDuration: 0.1)
-            let summary = traceRun(trace, number: run + 1)
+            let summary = traceRun(trace, number: Int(max(0, run)) + 1)
             XCTAssertNotNil(summary, "\(scene) \(name): no trace of the drag")
             guard let summary else { continue }
             print("SHEETTRACE \(scene)-\(name) \(summary.line)")

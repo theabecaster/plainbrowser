@@ -47,7 +47,8 @@ CREATE TABLE mod_events (
     report_kind   text CHECK (report_kind IN ('message', 'comment')), -- its table (ids are unique only within one)
     outcome       text CHECK (outcome IN ('acted', 'no_action')),
     told_at       timestamptz,                   -- a push or email of it was first tried (no --mistake after)
-    seen_at       timestamptz                    -- the last acknowledgment (keeps the list's pages stable)
+    seen_at       timestamptz,                   -- the last acknowledgment (keeps the list's pages stable)
+    restores_seen bigint NOT NULL DEFAULT 0      -- a comment's: the last `comments restore` log row when it was made
 );
 CREATE UNIQUE INDEX mod_events_comment_active ON mod_events (comment_id) WHERE state = 'active' AND kind = 'comment';
 CREATE UNIQUE INDEX mod_events_ban_active ON mod_events (account_id) WHERE state = 'active' AND kind = 'ban';
@@ -76,6 +77,20 @@ BEGIN
     RETURN OLD;
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER mod_events_keep_rev BEFORE DELETE ON mod_events FOR EACH ROW EXECUTE FUNCTION mod_events_keep_rev();
+
+-- A comment decision notes the last restore of its comment in the log when
+-- it is made, by the log's own order (ids, not clocks): a later restore
+-- (a previous build knows nothing of decisions) means the restriction it
+-- stood for was lifted (modevents.CommentIsCurrent).
+CREATE FUNCTION mod_events_restores_seen() RETURNS trigger AS $$
+BEGIN
+    IF NEW.kind = 'comment' THEN
+        NEW.restores_seen := coalesce((SELECT max(l.id) FROM ops_log l
+            WHERE l.command = 'comments restore' AND l.note = NEW.comment_id::text), 0);
+    END IF;
+    RETURN NEW;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER mod_events_restores_seen BEFORE INSERT ON mod_events FOR EACH ROW EXECUTE FUNCTION mod_events_restores_seen();
 
 -- One appeal per decision: a hold and the removal after it are two.
 CREATE TABLE mod_appeals (

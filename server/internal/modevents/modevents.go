@@ -1094,17 +1094,20 @@ func BanIsCurrent(ctx context.Context, tx pgx.Tx, e *Event) (bool, error) {
 
 // CommentIsCurrent says whether an active comment decision is still the
 // comment's. A previous build knows nothing of decisions: when it restored
-// the comment after this one (its `comments restore` log row is later) and
-// then held or removed it again, this decision stands for a restriction
-// that was lifted, and the one in force now has none yet (BackfillComment
-// gives it one).
+// the comment after this one was made (a `comments restore` log row past
+// the one the decision noted, restores_seen: the log's order, never two
+// machines' clocks) and then held or removed it again, this decision stands
+// for a restriction that was lifted, and the one in force now has none yet
+// (BackfillComment gives it one). This build's own restore reverses the
+// decision in the same transaction.
 func CommentIsCurrent(ctx context.Context, tx pgx.Tx, e *Event) (bool, error) {
 	if e.Comment == nil {
 		return true, nil
 	}
 	var stale bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ops_log WHERE command = 'comments restore' AND note = $1 AND at > $2)`,
-		e.Comment.String(), e.At).Scan(&stale)
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ops_log l, mod_events e WHERE e.id = $2
+			AND l.command = 'comments restore' AND l.note = $1 AND l.id > e.restores_seen)`,
+		e.Comment.String(), e.ID).Scan(&stale)
 	return !stale, err
 }
 
@@ -1136,7 +1139,7 @@ func FindTargets(ctx context.Context, q db.Querier, now time.Time) (Targets, err
 			AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment' AND (e.state = 'active' OR e.changed_at >= l.at))
 		UNION SELECT e.comment_id FROM mod_events e JOIN comments c ON c.id = e.comment_id
 			WHERE e.kind = 'comment' AND e.state = 'active' AND c.state IN ('held', 'removed')
-			AND EXISTS (SELECT 1 FROM ops_log x WHERE x.command = 'comments restore' AND x.note = c.id::text AND x.at > e.at)
+			AND EXISTS (SELECT 1 FROM ops_log x WHERE x.command = 'comments restore' AND x.note = c.id::text AND x.id > e.restores_seen)
 		UNION SELECT e.comment_id FROM mod_events e JOIN comments c ON c.id = e.comment_id
 			WHERE e.kind = 'comment' AND e.state = 'active' AND (c.state = 'visible'
 				OR (c.state IN ('removed', 'deleted') AND c.body IS NULL)
@@ -1287,7 +1290,8 @@ func BackfillComment(ctx context.Context, tx pgx.Tx, cm Comment, now time.Time) 
 		}
 		if !current {
 			c.Reversed++
-			restored := true
+			// Not readable now: the restriction in force is the new decision.
+			restored := false
 			if _, err := Reverse(ctx, tx, ev, Reversal{Restored: &restored, By: "server", Now: now}); err != nil {
 				return c, err
 			}

@@ -403,9 +403,11 @@ func TestAPreviousBuildsRestoreAndHoldIsANewDecision(t *testing.T) {
 	e.seen(ana, first.ID, 1)
 	e.want(e.appeal(ana, first.ID, "hidden", 1, "This was a fair comment."), 200, "")
 	// The previous build: restore, then hold again, each with its log row.
+	// Its machine's clock is behind: the restore's time is before the first
+	// hold's, and only the log's order says it came after.
 	e.clock.Advance(time.Hour)
 	e.exec(`UPDATE comments SET state = 'visible' WHERE id = $1`, c)
-	e.exec(`INSERT INTO ops_log (at, command, note) VALUES ($1, 'comments restore', $2)`, e.clock.Now(), c.String())
+	e.exec(`INSERT INTO ops_log (at, command, note) VALUES ($1, 'comments restore', $2)`, e.clock.Now().Add(-3*time.Hour), c.String())
 	e.clock.Advance(time.Hour)
 	held := e.clock.Now()
 	e.exec(`UPDATE comments SET state = 'held' WHERE id = $1`, c)
@@ -419,7 +421,7 @@ func TestAPreviousBuildsRestoreAndHoldIsANewDecision(t *testing.T) {
 	if !strings.Contains(out, "hidden 1") || !strings.Contains(out, "events reversed 1") {
 		t.Fatalf("backfill: %s", out)
 	}
-	if got := e.str(`SELECT state || ':' || restored::text FROM mod_events WHERE id::text = $1`, first.ID); got != "reversed:true" {
+	if got := e.str(`SELECT state || ':' || restored::text FROM mod_events WHERE id::text = $1`, first.ID); got != "reversed:false" {
 		t.Fatalf("the first hold's decision: %s", got)
 	}
 	// Revisions count per comment: the first decision's 1 and its reversal's 2, then 3.
@@ -430,9 +432,28 @@ func TestAPreviousBuildsRestoreAndHoldIsANewDecision(t *testing.T) {
 	if e.count(`SELECT count(*) FROM mod_events WHERE id::text = $1 AND at = $2`, now.ID, held) != 1 {
 		t.Fatal("the new decision is not dated by that build's hold")
 	}
-	// A second run changes nothing.
+	// A second run changes nothing, and the new decision is answerable.
 	if out := e.mustOps("notices", "backfill"); !strings.HasPrefix(out, "ban events added 0, hidden 0, removed 0; events reversed 0") {
 		t.Fatalf("second run: %s", out)
+	}
+	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "3", "--rev", "3")
+	// The same with a removal: this build removes, the previous build
+	// restores and removes again under another rule.
+	d := e.post(ana, "more words")
+	e.mustOps("comments", "remove", d.String(), "--account", "@ana", "--rule", "6")
+	old := e.commentEvent(d)
+	e.clock.Advance(time.Hour)
+	e.exec(`UPDATE comments SET state = 'visible' WHERE id = $1`, d)
+	e.exec(`INSERT INTO ops_log (at, command, note) VALUES ($1, 'comments restore', $2)`, e.clock.Now(), d.String())
+	e.clock.Advance(time.Hour)
+	e.exec(`UPDATE comments SET state = 'removed' WHERE id = $1`, d)
+	e.exec(`INSERT INTO ops_log (at, command, rule, note) VALUES ($1, 'comments remove', 2, $2)`, e.clock.Now(), d.String())
+	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "removed 1") || !strings.Contains(out, "events reversed 1") {
+		t.Fatalf("backfill of the removal: %s", out)
+	}
+	if e.str(`SELECT state FROM mod_events WHERE id::text = $1`, old.ID) != "reversed" ||
+		e.str(`SELECT phase || ':' || rule::text FROM mod_events WHERE comment_id = $1 AND state = 'active'`, d) != "removed:2" {
+		t.Fatal("the removal in force has no decision of its own")
 	}
 }
 

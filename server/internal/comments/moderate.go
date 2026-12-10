@@ -508,10 +508,14 @@ func onEvent(ctx context.Context, pool db.Beginner, eventID ids.ID, t Target, fn
 		if err := modevents.CheckRev(ev, t.Rev); err != nil {
 			return err
 		}
-		if current, err := modevents.CommentIsCurrent(ctx, tx, ev); err != nil {
-			return err
-		} else if !current {
-			return modevents.ErrCommentMoved
+		// Only while the comment exists: once its thread expired there is
+		// no restriction an answer could lift, and the backfill cannot reach it.
+		if c != nil {
+			if current, err := modevents.CommentIsCurrent(ctx, tx, ev); err != nil {
+				return err
+			} else if !current {
+				return modevents.ErrCommentMoved
+			}
 		}
 		return fn(tx, ev, c, root)
 	}

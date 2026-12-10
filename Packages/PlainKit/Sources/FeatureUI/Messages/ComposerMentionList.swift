@@ -106,14 +106,19 @@ final class ComposerMentionList: UIView {
 
     /// The card's height: its rows up to the limit, never past `maxHeight` (then it scrolls).
     private func fit() {
+        height.constant = fittedHeight(width: bounds.width)
+    }
+
+    /// The card's height for its rows at `width`: up to the limit, never past `maxHeight`.
+    func fittedHeight(width: CGFloat) -> CGFloat {
         // Only the rows that show are measured: a 31-person group costs four.
         let rowHeights = rows.arrangedSubviews.prefix(FixedChoices.messagesMentionRows).map {
-            $0.systemLayoutSizeFitting(CGSize(width: bounds.width, height: 0)).height
+            $0.systemLayoutSizeFitting(CGSize(width: width, height: 0)).height
         }
         let shown = rowHeights.prefix(FixedChoices.messagesMentionRows).reduce(0, +)
         // At least one row whole, so the card never shows half a person.
         let limit = max(rowHeights.first ?? 0, maxHeight)
-        height.constant = min(shown, limit).rounded(.up)
+        return min(shown, limit).rounded(.up)
     }
 
     override func updateConstraints() {

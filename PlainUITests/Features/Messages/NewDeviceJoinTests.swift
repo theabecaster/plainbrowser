@@ -45,7 +45,8 @@ final class NewDeviceJoinTests: XCTestCase {
     /// is gone.
     func testTheScanLandsAndMessagesIsReady() throws {
         let app = launchPassport("join-lands")
-        XCTAssertTrue(app.images["joinCode"].firstMatch.waitFor(timeout: 10), "no code picture")
+        // The code is one accessibility element (its picture, spoken as one label), not an image.
+        XCTAssertTrue(app.descendants(matching: .any)["joinCode"].firstMatch.waitFor(timeout: 10), "no code picture")
         // The other phone answers: the fixture moves only when told (`JoinLandingTrigger`).
         Self.post("dev.plain.join.lands")
         XCTAssertTrue(app.descendants(matching: .any)["joinBringing"].firstMatch.waitFor(timeout: 10), "no Bringing your messages")
@@ -184,16 +185,17 @@ final class NewDeviceJoinCaptureTests: XCTestCase {
         app.terminate()
 
         // The new phone: the code, the scan landing, and the key set up, each at rest.
+        // Each state is asserted before its shot: a capture of the wrong state fails the row.
         let lands = launch("join-lands")
-        _ = lands.images["joinCode"].firstMatch.waitForExistence(timeout: 10)
+        XCTAssertTrue(lands.descendants(matching: .any)["joinCode"].firstMatch.waitForExistence(timeout: 10), "no code")
         pause(2)
         shot("jn-join-lands-code")
         NewDeviceJoinTests.post("dev.plain.join.lands")
-        _ = lands.descendants(matching: .any)["joinBringing"].firstMatch.waitForExistence(timeout: 10)
+        XCTAssertTrue(lands.descendants(matching: .any)["joinBringing"].firstMatch.waitForExistence(timeout: 10), "no Bringing your messages")
         pause(1)
         shot("jn-join-lands-bringing")
         NewDeviceJoinTests.post("dev.plain.join.ready")
-        _ = lands.descendants(matching: .any)["joinCodeTitle"].firstMatch.waitForNonExistence(timeout: 10)
+        XCTAssertTrue(lands.descendants(matching: .any)["joinCodeTitle"].firstMatch.waitForNonExistence(timeout: 10), "the sheet stayed")
         pause(2)
         shot("jn-join-lands-ready")
         lands.terminate()
@@ -205,8 +207,8 @@ final class NewDeviceJoinCaptureTests: XCTestCase {
             app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list"]
             app.launch()
             _ = app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30)
-            let cancel = app.buttons["search.cancel"].firstMatch
-            if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }
+            closeSearch(app)
+            XCTAssertFalse(app.keyboards.firstMatch.exists, "the address field's search is still open")
             pause(2)
             shot("jn-list-\(scenario)")
             app.terminate()
@@ -235,7 +237,7 @@ final class NewDeviceJoinCaptureTests: XCTestCase {
 
         // The scan landing (Bringing your messages), then the key set up: the sheet and the card go.
         app = launch("join-lands", extra: ["-PlainAnimationSpeed", "0.1"])
-        _ = app.images["joinCode"].firstMatch.waitForExistence(timeout: 10)
+        XCTAssertTrue(app.descendants(matching: .any)["joinCode"].firstMatch.waitForExistence(timeout: 10), "no code")
         pause(3)
         NewDeviceJoinTests.post("dev.plain.join.lands")
         for frame in 0..<6 { shot(String(format: "jn-strip-lands-%02d", frame), every: 0.4) }
@@ -257,6 +259,17 @@ final class NewDeviceJoinCaptureTests: XCTestCase {
         app.launchArguments += ["-PlainPassport", scene] + extra
         app.launch()
         return app
+    }
+
+    /// Beside the page (a wide window) launch opens the address field's search: its handle
+    /// (bottom pill) or Cancel (top bar) closes it, else Command-period (IPadCaptureTests).
+    private func closeSearch(_ app: XCUIApplication) {
+        let close = app.buttons["search.close"].firstMatch, cancel = app.buttons["search.cancel"].firstMatch
+        _ = close.waitFor(timeout: 3) || cancel.waitFor(timeout: 1)
+        if close.exists, close.isHittable { close.tap() } else if cancel.exists, cancel.isHittable { cancel.tap() } else if app.keyboards.firstMatch.exists {
+            app.typeKey(".", modifierFlags: .command)
+        }
+        _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 5)
     }
 
     private func pause(_ seconds: TimeInterval) {

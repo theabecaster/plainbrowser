@@ -1158,6 +1158,7 @@ final class ListEmptyView: UIView {
     private let title = UILabel()
     private let label = UILabel()
     private var setup: ChatSetup?
+    private var sideInsets: [NSLayoutConstraint] = []
 
     var showsAction = false {
         didSet { layoutButton() }
@@ -1191,8 +1192,10 @@ final class ListEmptyView: UIView {
         configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var attributes = attributes
             attributes.font = UIFont.preferredFont(forTextStyle: .headline)
+            attributes.paragraphStyle = Self.wholeWords
             return attributes
         }
+        configuration.titleLineBreakMode = .byWordWrapping
         configuration.baseBackgroundColor = Palette.accentFill
         configuration.baseForegroundColor = .white
         configuration.cornerStyle = .capsule
@@ -1209,8 +1212,10 @@ final class ListEmptyView: UIView {
         plain.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var attributes = attributes
             attributes.font = UIFont.preferredFont(forTextStyle: .body)
+            attributes.paragraphStyle = Self.wholeWords
             return attributes
         }
+        plain.titleLineBreakMode = .byWordWrapping
         secondary.configuration = plain
         secondary.isHidden = true
         secondary.accessibilityIdentifier = "messages.setup.startFresh"
@@ -1223,12 +1228,35 @@ final class ListEmptyView: UIView {
         stack.setCustomSpacing(Spacing.xl, after: label)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -Spacing.xl),
+        sideInsets = [
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Spacing.xl * 2),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Spacing.xl * 2),
+        ]
+        NSLayoutConstraint.activate(sideInsets + [
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -Spacing.xl),
             stack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: Spacing.l),
         ])
+    }
+
+    /// Button titles wrap between words, never inside one ("Use An-oth-er De-vice" beside the
+    /// page).
+    private static let wholeWords: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        style.lineBreakMode = .byWordWrapping
+        style.hyphenationFactor = 0
+        return style
+    }()
+
+    /// The list beside the page is a narrow column (about 230 points): there the margins give
+    /// the words room; a phone's width keeps the wider ones.
+    override func layoutSubviews() {
+        let inset = bounds.width < FixedChoices.messagesNarrowColumn ? Spacing.l : Spacing.xl * 2
+        if sideInsets.first?.constant != inset {
+            sideInsets[0].constant = inset
+            sideInsets[1].constant = -inset
+        }
+        super.layoutSubviews()
     }
 
     @available(*, unavailable)

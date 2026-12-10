@@ -106,8 +106,10 @@ import UIKit
     @Test func everySetupStateHasItsWords() {
         for setup in [ChatSetup.publishing, .waitingForKey, .keyMissing, .tooManyDevices] {
             #expect(!MessagesWording.setupTitle(setup).isEmpty)
-            #expect(MessagesWording.setupDetail(setup).hasSuffix("."))
         }
+        // While setup works the title says it all; otherwise one line says what decides.
+        for setup in [ChatSetup.publishing, .waitingForKey] { #expect(MessagesWording.setupDetail(setup) == nil) }
+        for setup in [ChatSetup.keyMissing, .tooManyDevices] { #expect(MessagesWording.setupDetail(setup)?.hasSuffix(".") == true) }
         #expect(ChatSetup(.waitingForKey).waits)
         #expect(!ChatSetup(.keyMissing).waits)
     }

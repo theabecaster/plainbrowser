@@ -485,6 +485,8 @@ struct PassportHomeView: View {
                 // Once the scroll that brought it has settled.
                 Task {
                     try? await Task.sleep(for: .seconds(FixedChoices.passportStartFreshAskDelay))
+                    // The choice went meanwhile (the key came): nothing left to ask.
+                    guard home.wantsStartFresh, home.setup == .keyMissing else { return }
                     // Scrolled away again meanwhile: it waits for the next time it shows.
                     if startFreshShown { home.showStartFreshIfWanted(othersAsk: confirming != nil) } else { startFreshPending = true }
                 }

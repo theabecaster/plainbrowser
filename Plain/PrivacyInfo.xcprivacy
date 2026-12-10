@@ -85,7 +85,7 @@
 				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
 			</array>
 		</dict>
-		<!-- Site Comments (public), likes, and a report's note. -->
+		<!-- Site Comments (public), likes, a report's note, and the questions a person agreed to send to Plain Team for answers with AI. -->
 		<dict>
 			<key>NSPrivacyCollectedDataType</key>
 			<string>NSPrivacyCollectedDataTypeOtherUserContent</string>

@@ -1490,37 +1490,21 @@ policy must not be deployed with them.
 1. Messages, before: "…only the phones in the conversation can read it, and Plain's server
    cannot." After: the same, then "The one exception is Plain Team (below): its end of the
    conversation is Plain's own program, which reads what you send it."
-2. New bullet after "Messages: reports and blocks" (there was none before): "**Plain Team:** every
-   account starts with Plain Team as a friend, with a welcome from Plain's owner. Questions you ask
-   in that chat are answered on your phone from help that comes with Plain, and stay on that
-   phone, until you agree in that chat to answers from an AI provider, {PROVIDER}. From then on
-   each question, your earlier questions and its answers in that chat from the last day, and the
-   help they need go, encrypted, to Plain Team, which Plain runs on its own computer and which
-   sends them to {PROVIDER}. Plain adds nothing that identifies you, but what you type is sent as
-   you typed it. {PROVIDER} does not train on them and deletes them within {N} days; Plain Team
-   keeps them for a day. Choose No Thanks, or turn AI Answers off in the chat's Info, and answers
-   come only from help on your phone. When you tap Send to Abe, what the card shows (your words, a
-   subject, the version of Plain, the iOS version, your kind of device and your language) goes,
-   encrypted, to Plain Team, and from there by email to Plain's owner, who may answer in the chat,
-   including one short note when a problem you reported is fixed. A message you write to Plain
-   Team from an older version of Plain goes to Plain's owner the same way. Plain Team keeps a
-   report until 90 days after it is closed, and deletes your reports and your questions when you
-   delete your account; the email copy is deleted from Plain's owner's mailbox within 90 days, and
-   deleting your account cannot recall an email already sent. You can delete or block the chat
-   like any other."
+2. New bullet after "Messages: reports and blocks" (there was none before), as built after the legal review:
+   "**Plain Team:** every account starts with Plain Team as a friend, with a welcome from Plain's owner. Questions you ask in that chat are answered on your phone from help that comes with Plain, and stay on that phone, until you agree in that chat to answers from an AI provider, {PROVIDER}. From then on each question (as you typed it, up to 500 characters), with the version of Plain and your language, goes encrypted to Plain Team, which Plain runs on its own computer and which reads it. Plain Team sends {PROVIDER} the question, your earlier questions and its answers in that chat from the last day (from any of your devices), and the help they need; it does not send {PROVIDER} your account, your username, your name or your device. {PROVIDER} does not train on them and deletes them within {N} days. Plain Team keeps the questions and answers for a day (its backup up to 7 days longer), a record of each answer's time and cost without the words for two months, and your yes or no until you delete your account. Choose No Thanks, or turn AI Answers off in the chat's Info, and answers come only from help on your phone. When you tap Send to Abe, what the card shows (your words, a subject, the version of Plain, the iOS version, your kind of device and your language) goes, encrypted, to Plain Team, which keeps it with a report number and emails it to Plain's owner, who may answer in the chat, including one short note when a problem you reported is fixed. A message you write to Plain Team from an older version of Plain goes to Plain's owner the same way. Plain Team keeps a report until 90 days after it is closed (its backup up to 7 days longer), and deletes your reports, questions and answers when you delete your account. Plain's owner deletes report emails from his mailbox once they are 90 days old; deleting your account cannot recall an email already sent. You can delete or block the chat like any other."
 3. Who else handles it, before: "sign-in codes, and alerts about new reports to Plain's owner,
    are emailed through Resend". After: "sign-in codes, alerts about new reports to Plain's owner,
    and what you send to Plain's owner from Plain Team are emailed through Resend".
 4. Who else handles it, before: "None of them can read your messages, your account's copies or
    your iCloud data; only the messages you send in a report are readable, on Plain's server."
-   After: "Once you agree in Plain Team's chat, {PROVIDER} answers your questions there, under a
-   data processing agreement. None of them can read your messages, your account's copies or your
-   iCloud data, except what you send to Plain Team, which Plain itself reads and passes to
-   {PROVIDER} as above, and the reports Plain's owner receives by email; only the messages you
-   send in a report are readable, on Plain's server."
+   After: "Once you agree in Plain Team's chat, {PROVIDER} answers your questions there, under a data processing agreement. None of them can read your messages, your account's copies or your iCloud data, with these exceptions: the questions you agree to send, which Plain Team reads and passes to {PROVIDER} as above; what you send with Send to Abe, which Plain Team reads and Resend carries by email to Plain's owner; and the messages you send in a report, which are readable on Plain's server."
 
 **Terms, both copies**, "Your content", new bullet: "Plain Team's answers are written
 automatically and can be wrong. What you send from it with Send to Abe is read by Plain's owner."
+And in the rules, before: "Plain does not read your messages: it sees only what a report sends."
+After: "Plain does not read your messages: it sees only what a report sends, and what you send to
+Plain Team (the questions you agree to send for answers with AI, and what you send with Send to
+Abe)."
 
 **App Privacy label and review notes:** `docs/app-store-submission.md`, "Plain Team".
 

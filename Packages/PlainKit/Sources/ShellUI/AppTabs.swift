@@ -23,6 +23,10 @@ public final class AppTabs {
     public private(set) var store: TabStore
     private let database: DatabaseProvider
     private var loading: Task<Void, Never>?
+    /// `loading` has ended (with the session in, or without: no database, or a read that failed).
+    private var isLoadDone = false
+    /// A save on leaving is waiting for `loading` (`flush`).
+    private var isFlushWaitingForLoad = false
     /// The saved session is in the store.
     private(set) var isLoaded = false
     /// The saved profile list was read (not a failed read standing in as empty), so data of
@@ -153,9 +157,15 @@ public final class AppTabs {
 
     /// Writes what is waiting, once the saved session is in: until then the store has no writer,
     /// and tabs opened before it are written by the load. Call when the app moves to the
-    /// background.
+    /// background. While the read is under way one call waits for it; a later one returns at
+    /// once, since the waiting one writes the store as it is when the read is in.
     func flush() async {
-        await loading?.value
+        if let loading, !isLoadDone {
+            guard !isFlushWaitingForLoad else { return }
+            isFlushWaitingForLoad = true
+            await loading.value
+            isFlushWaitingForLoad = false
+        }
         await store.flush()
     }
 
@@ -163,16 +173,22 @@ public final class AppTabs {
     /// opened meanwhile. Later calls wait for the first.
     func load() async {
         if let loading { return await loading.value }
-        let task = Task { await performLoad() }
+        let task = Task {
+            await performLoad()
+            isLoadDone = true
+        }
         loading = task
         await task.value
     }
 
     private func performLoad() async {
         guard let database = await database() else { return }
-        let read = try? await database.loadTabSession()
-        let saved = read ?? .empty
-        areProfilesKnown = read != nil
+        // A read that failed leaves the saved session alone: a write would replace it with what
+        // the store holds, losing every saved tab it never got. The store then keeps this
+        // launch's tabs in memory only, as when the database can't open, and the next launch
+        // reads the session again.
+        guard let saved = try? await database.loadTabSession() else { return }
+        areProfilesKnown = true
         let current = store
         var session = saved
         var remapped: [WindowID: WindowID] = [:]
@@ -230,9 +246,8 @@ public final class AppTabs {
         }
         if let first = claimedWindows.first { adoptOrphans(into: first) }
         // Tabs opened before the load are in the store now; written at once, since no change may
-        // follow (the app left, or ended, right after them). Never after a read that failed: the
-        // write replaces the saved session, which the store then does not hold.
-        if !openedBeforeLoad.isEmpty, read != nil { store.save() }
+        // follow (the app left, or ended, right after them).
+        if !openedBeforeLoad.isEmpty { store.save() }
         // Off the session's critical path: nothing on screen waits for the private tabs.
         if FixedChoices.privateTabsSurviveRelaunch { privateTabs.load() }
     }

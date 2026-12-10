@@ -8,8 +8,8 @@ import Testing
 
 /// Tabs opened before the saved session is read (a link from another app at launch, or a slow
 /// first database open) are written once the session is in, with no further change needed, and a
-/// save on leaving waits for that read: ending the app right after leaving never loses them. A
-/// read that failed writes nothing: the write would replace a saved session the store never got.
+/// save on leaving waits for that read: ending the app right after leaving never loses them. After
+/// a read that failed nothing is written: a write would replace a saved session the store never got.
 @MainActor @Suite struct AppTabsLoadTests {
     @Test func tabsOpenedBeforeTheLoadAreWrittenWhenItEnds() async throws {
         let database = try AppDatabase.inMemory()
@@ -47,6 +47,9 @@ import Testing
         // turns of the main actor): it is still waiting for the load.
         for _ in 0..<200 { await Task.yield() }
         #expect(!saved.isSet)
+        // Leaving again meanwhile adds no second wait: the first save writes it all.
+        await app.flush()
+        #expect(!saved.isSet)
         await gate.open()
         await save.value
         #expect(saved.isSet)
@@ -67,12 +70,15 @@ import Testing
         let window = app.claim(saved: nil)
         _ = app.store.open(URL(string: "https://example.com/launch"), in: window)
         await app.load()
+        #expect(!app.isLoaded)
+        // A change after the failed read, and leaving: still nothing is written over it.
+        _ = app.store.open(URL(string: "https://example.com/after"), in: window)
         await app.flush()
         try await database.writer.write { db in
             try db.execute(sql: #"DELETE FROM "\#(Schema.profile)" WHERE id = 'unreadable'"#)
         }
         let session = try await database.loadTabSession()
-        #expect(session.tabs.map(\.id).contains(kept), "the saved session was not replaced")
+        #expect(session.tabs.map(\.id) == [kept], "the saved session was not replaced")
     }
 
     /// A session saved by an earlier launch, with one tab.

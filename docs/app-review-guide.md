@@ -177,10 +177,26 @@ How it works:
    a review code signs in to.
 2. The reviewer signs in with Continue with Email, the address and the code. No email is sent.
    Their phone publishes the account's first keys, as any new account does.
-3. Within about 15 seconds the bot sees the keys and opens the DM. It says hello in two lines,
-   with its profile name "Plain Team". The reviewer sees a normal conversation, not a request.
-4. The bot answers only `@plain.review`: a read receipt, typing, a short true reply, sometimes a
-   reaction. It never accepts a request and ignores everyone else.
+3. Within about 15 seconds the bot sees the keys and opens the DM. It says one hello line, with
+   its profile name "Plain Team": "Hi, this is Plain Team, an automatic account for trying
+   Messages. Send anything: text, a photo, a link." The reviewer sees a normal conversation, not a
+   request.
+4. The bot answers only `@plain.review`, with a read receipt, typing and one short line that fits
+   the kind of message (no AI, no random words; the table is `reviewWords` in
+   `tools/plain-friends/reviewreplies.go`):
+   - text: "Got your message." and the next tip, in a fixed order that repeats: send a photo; send
+     a link to see its card; touch and hold a message to react or reply; try an edit or an
+     unsend;
+   - a photo or video: "Got your photo or video."; a file: "Got your file.";
+   - a link or card: "Got the link. Its card shows on both sides.";
+   - a text that replies to a message: "Got your reply.", sent as a reply to it;
+   - the first reaction to one of its messages in a chat: it reacts back once to the
+     reviewer's last message; later reactions get nothing;
+   - a text edit: "Saw your edit."; an unsend: "Saw that you unsent a message.";
+   - any other message kind: "Got it.".
+
+   It sends no card, edit, unsend or group of its own. It never accepts a request and ignores
+   everyone else.
 5. Once, the bot posts two comments and one reply on plainbrowser.com's Site Comments. They have
    no links, because a new account can't post links for 7 days. A tap on "@plain.team" there opens
    Plain Team's person card; they are friends, so its button is Message, which opens the chat (the
@@ -279,6 +295,21 @@ Before 2026-12-09 it polled the queue every 1.5 s: about 2,300 requests an hour.
 - `sleep: never`;
 - then `OK` (exit 0), or `NOT OK` (exit 1) with the line that failed.
 
+**Roll out a new build of the bot** (the old binary stays as `.prev`; `<mac2>` as in step 4):
+
+1. Build: `cd tools/plain-friends && GOOS=darwin GOARCH=arm64 go build -o /tmp/plain-friends .`
+2. Copy: `scp /tmp/plain-friends <mac2>:/tmp/`
+3. Keep the old binary:
+   `ssh <mac2> 'cp ~/.local/bin/plain-review-friend ~/.local/bin/plain-review-friend.prev'`
+4. Install (this restarts the agent; the state is kept, so nothing is greeted twice):
+   `ssh <mac2> 'sh -s -- --review install /tmp/plain-friends' < tools/plain-friends/launchagent.sh`
+5. Health: `scripts/review-bot-status.sh` must end with `OK`; `ssh <mac2> 'sh -s -- --review logs 50'
+   < tools/plain-friends/launchagent.sh` must show "ready as @plain.team" and "event stream connected".
+6. Remove the copies: `ssh <mac2> rm /tmp/plain-friends`, and the local `/tmp/plain-friends`.
+7. **Roll back** if step 5 fails: run
+   `ssh <mac2> 'sh -s -- --review install ~/.local/bin/plain-review-friend.prev' < tools/plain-friends/launchagent.sh`
+   and check step 5 again. Once the new build has run well, remove the `.prev` file.
+
 **Restart it:** `ssh <mac2> 'sh -s -- --review restart' < tools/plain-friends/launchagent.sh`,
 or install again (step 4), which also restarts it. Logs: `ssh <mac2> 'sh -s -- --review logs 100'
 < tools/plain-friends/launchagent.sh`.
@@ -329,7 +360,7 @@ or install again (step 4), which also restarts it. Logs: `ssh <mac2> 'sh -s -- -
   `TestReviewE2E` with `PLAIN_FRIENDS_REVIEW_E2E=<url>`. It checks:
   - the reviewer signs in, publishes keys and gets the hello;
   - the DM's state is `accepted`;
-  - its own message gets a reply and a receipt;
+  - its own message gets a receipt and the first tip as a reply (the answer to a text);
   - a stranger gets nothing;
   - the comments are seeded.
 

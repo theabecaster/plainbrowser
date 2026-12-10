@@ -30,11 +30,14 @@ type ConvState struct {
 	Seqs     []int64       // the conversation seq of each commit in Chain (0: not yet known)
 	Members  []proto.Member
 	Accepted bool
-	Profiled bool // our profile body was sent here
-	Edited   bool // the one edit was done here
-	Unsent   bool // the one unsend was done here
-	Replies  int  // messages we sent here
-	Seen     int  // messages from others seen here
+	Profiled bool         // our profile body was sent here
+	Edited   bool         // the one edit was done here
+	Unsent   bool         // the one unsend was done here
+	Replies  int          // messages we sent here
+	Tips     int          // plain-text answers given in review mode (picks the next tip)
+	Reacted  bool         // review mode reacted back here once
+	LastIn   *proto.Reply `json:"-"` // review mode: the reviewer's latest message, this run only
+	Seen     int          // messages from others seen here
 	LastSeq  int64
 	Mine     []SentMessage // our recent messages, newest last
 	Names    map[string]string

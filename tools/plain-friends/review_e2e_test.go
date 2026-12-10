@@ -46,6 +46,7 @@ func TestReviewE2E(t *testing.T) {
 	type seen struct {
 		mu    sync.Mutex
 		got   map[string]int
+		texts []string
 		convs map[proto.ID]bool
 	}
 	observer := func(name string) (*Friend, *seen) {
@@ -61,6 +62,9 @@ func TestReviewE2E(t *testing.T) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			s.got[in.Body.T]++
+			if in.Body.T == "text" && in.Body.Text != nil {
+				s.texts = append(s.texts, *in.Body.Text)
+			}
 			s.convs[in.Header.ConversationID] = true
 		}
 		return p, s
@@ -123,6 +127,13 @@ func TestReviewE2E(t *testing.T) {
 	}
 	if !wait(me, ms, 30*time.Second, func() bool { return ms.got["text"] > before && ms.got["receipt"] > 0 }) {
 		t.Fatalf("no answer: %v", ms.got)
+	}
+	// The hello is one line, and a text gets the first tip.
+	ms.mu.Lock()
+	texts := append([]string(nil), ms.texts...)
+	ms.mu.Unlock()
+	if len(texts) < 2 || texts[0] != reviewWords.Hello || texts[len(texts)-1] != reviewWords.Tips[0] {
+		t.Fatalf("the words were %q", texts)
 	}
 
 	// A stranger writes to Plain Team and gets nothing back.

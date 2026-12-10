@@ -39,6 +39,10 @@ struct JoinEngineState: Sendable {
     /// Counts `join` and `join_ended` events: a list of live codes read meanwhile is older than
     /// them (`refreshLiveJoins`).
     var pendingChanges = 0
+    /// Counts reads of the list of live codes: only the newest one's answer is applied.
+    var liveReads = 0
+    /// Takes a row away when its code expires (the server's sweep sends no event).
+    var pendingExpiry: Task<Void, Never>?
     /// Joins this device answered, by id, and how each ended (`join_ended`).
     var answered: [String: String] = [:]
     var reportedCapable = false
@@ -396,9 +400,13 @@ extension MessagesEngine {
         // events keep the rows.
         for _ in 0..<3 {
             let changes = joins.pendingChanges
+            joins.liveReads += 1
+            let read = joins.liveReads
             guard let live: Wire.JoinLive = try? await api.call("GET", "/v1/account/joins/live", token: token),
                   sessionEpoch == epoch, self.token == token
             else { return }
+            // A newer read is on its way (a reconnect, the screen opening): its answer decides.
+            guard joins.liveReads == read else { return }
             guard joins.pendingChanges == changes else { continue }
             let now = Date(timeIntervalSince1970: TimeInterval(nowMs) / 1000)
             joins.pending = Dictionary(live.joins.map {
@@ -428,7 +436,23 @@ extension MessagesEngine {
     func emitPendingJoins() {
         let now = Date(timeIntervalSince1970: TimeInterval(nowMs) / 1000)
         joins.pending = joins.pending.filter { $0.value.expiresAt > now }
-        emit(.pendingJoins(joins.pending.values.sorted { $0.expiresAt < $1.expiresAt }))
+        let rows = joins.pending.values.sorted { $0.expiresAt < $1.expiresAt }
+        emit(.pendingJoins(rows))
+        // The first code to expire takes its row with it, event or not.
+        joins.pendingExpiry?.cancel()
+        joins.pendingExpiry = rows.first.map { first in
+            let epoch = sessionEpoch
+            return Task { [weak self] in
+                try? await Task.sleep(for: .seconds(max(first.expiresAt.timeIntervalSince(now), 0) + 1))
+                guard !Task.isCancelled, let self else { return }
+                await self.expirePendingJoins(epoch: epoch)
+            }
+        }
+    }
+
+    private func expirePendingJoins(epoch: Int) {
+        guard sessionEpoch == epoch else { return }
+        emitPendingJoins()
     }
 
     /// A scanned code: what the person is asked to allow, or why not.

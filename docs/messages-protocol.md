@@ -423,11 +423,14 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    before Sign Out returns, whatever is still to send. The sign-out's removal from the list and
    its leftovers use a copy held in memory for that launch only: offline, or quit first, they are
    dropped, and the device's entry goes at the account's next enrollment. Every other erase of
-   the session (a sign-out finished at launch, a switch to another account) deletes it too. A Start Fresh on this device keeps its new
-   key device-only too (marked made, with the key it replaced), and if exactly the replaced key
-   comes back through iCloud Keychain, writes its own back. A joined key that still signs the list
-   is written over only after the server takes the replacement: a refused Start Fresh leaves it.
-   A replacement elsewhere deletes this device's copy, whatever its provenance; a removal
+   the session (a sign-out finished at launch, a switch to another account) deletes it too.
+   A Start Fresh on this device keeps its new key device-only too (marked made, with the key it
+   replaced), and if exactly the replaced key comes back through iCloud Keychain, writes its own
+   back. A joined key that still signs the list is written over only after the server takes the
+   replacement: a refused Start Fresh leaves it, and once setup finishes with the account's key,
+   nothing of the refused one stays. A replacement the server takes after this device signed out
+   still goes to iCloud Keychain (no one else holds it), never to a device-only copy. A
+   replacement elsewhere deletes this device's copy, whatever its provenance; a removal
    elsewhere deletes a joined one. A joined key whose list no longer chains from its checkpoint
    is dropped, and setup asks again.
 

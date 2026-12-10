@@ -524,6 +524,8 @@ actor FakeServer: MessagesTransport {
         for c in waitingAnswers.removeValue(forKey: path) ?? [] { c.resume() }
     }
     func answersWaiting(_ path: String) -> Int { waitingAnswers[path]?.count ?? 0 }
+    /// New answers go at once again; the ones already held stay held until released.
+    func stopHoldingAnswers(_ path: String) { heldAnswerPaths.remove(path) }
 
     // MARK: Transport
 

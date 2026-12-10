@@ -161,6 +161,65 @@ struct NewDeviceJoinTests {
         #expect(await old.engine.joins.pending.isEmpty)
     }
 
+    /// Two reads of the list overlap (the screen opening, a reconnect): the older answer, landing
+    /// last, never takes away a row the newer one showed.
+    @Test func anOlderReadOfTheListNeverUndoesANewerOne() async throws {
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server)
+        await old.engine.setActive(true)
+        try await eventually("the stream") { await old.probe.connection == .connected }
+        // No stream: rows come from reads alone.
+        await server.fail("/v1/events", times: 1000)
+        await server.dropStreams()
+        let live = "/v1/account/joins/live"
+        await server.holdAnswers(live)
+        let older = Task { await old.engine.refreshLiveJoins() }
+        try await eventually("the older read on its way") { await server.answersWaiting(live) > 0 }
+        await server.stopHoldingAnswers(live)
+        await new.engine.startJoinCode(isPad: true)
+        _ = try await shownCode(new)
+        await old.engine.refreshLiveJoins()
+        try await eventually("the row from the newer read") { await old.probe.pendingJoins.first?.isPad == true }
+        await server.releaseAnswers(live)
+        await older.value
+        #expect(await old.engine.joins.pending.values.first?.isPad == true)
+    }
+
+    /// A code whose phone went away without cancelling: its row goes when the code expires, though
+    /// the server's sweep says nothing.
+    @Test func anExpiredCodesRowGoesByItself() async throws {
+        let server = FakeServer()
+        let (old, _) = try await twoPhones(server)
+        let event = try Wire.decode(Wire.JoinEvent.self, from: Data(#"{"join_id":"AAECAwQFBgcICQoLDA0ODw","kind":2,"expires_in_s":1}"#.utf8))
+        await old.engine.noteJoinEvent(event)
+        try await eventually("the row") { await old.probe.pendingJoins.first?.isPad == true }
+        try await eventually("the row gone at its expiry") { await old.probe.pendingJoins.isEmpty }
+    }
+
+    /// Start Fresh answered after Sign Out: the account's new key still reaches iCloud Keychain
+    /// (no one else holds it), and the signed-out phone keeps no copy of its own.
+    @Test func startFreshAnsweredAfterSignOutLeavesNoDeviceCopy() async throws {
+        let server = FakeServer()
+        let newCloud = InMemorySecretStore()
+        let old = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore())
+        try await old.signUp(name: "ana", handle: "ana")
+        let new = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: newCloud, keyWait: 0.1)
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("the ask") { await new.probe.setupStep == .keyMissing }
+        let account = try #require(ID16(uuidString: await new.accountID))
+        let replace = "/v1/account/identity/replace"
+        await server.holdAnswers(replace)
+        let fresh = Task { try? await new.engine.replaceAccountKey() }
+        try await eventually("the server took it") { await server.answersWaiting(replace) > 0 }
+        await new.engine.signOut()
+        await server.releaseAnswers(replace)
+        await fresh.value
+        await new.engine.leavingTask?.value
+        #expect(try new.secrets.localAccountKey(account) == nil)
+        #expect(try new.secrets.read(.pendingAccountKey(account)) == nil)
+        #expect(try newCloud.read(.accountKey(account)) != nil)
+    }
+
     /// A code shown while the old phone's stream was down: its row comes when the stream is back.
     @Test func aCodeShownWhileTheStreamWasDownComesBack() async throws {
         let server = FakeServer()
@@ -281,14 +340,19 @@ struct NewDeviceJoinTests {
     /// phone sets up with it, and nothing of the refused key stays behind.
     @Test func aRefusedStartFreshLeavesNoKeyBehind() async throws {
         let server = FakeServer()
-        let (old, new) = try await twoPhones(server)
+        let (oldCloud, newCloud) = (InMemorySecretStore(), InMemorySecretStore())
+        let old = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: oldCloud)
+        try await old.signUp(name: "ana", handle: "ana")
+        let new = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: newCloud, keyWait: 0.1)
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("the ask") { await new.probe.setupStep == .keyMissing }
         let account = try #require(ID16(uuidString: await new.accountID))
         await server.refuse("/v1/account/identity/replace", times: 1, status: 400, code: "malformed")
         await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
         #expect(try new.secrets.read(.pendingAccountKey(account)) != nil)
 
-        let key = try #require(try old.secrets.accountKey(account))
-        try new.secrets.store(key, account: account)
+        // The account's key reaches this phone's iCloud Keychain after all.
+        try newCloud.write(.accountKey(account), try #require(try oldCloud.read(.accountKey(account))))
         try await eventually("ready with the account's key") { await new.probe.account.isReady }
         #expect(try new.secrets.read(.pendingAccountKey(account)) == nil)
         #expect(try new.secrets.localAccountKey(account) == nil)

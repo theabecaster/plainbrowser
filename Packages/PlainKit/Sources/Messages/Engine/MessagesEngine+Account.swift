@@ -448,6 +448,8 @@ extension MessagesEngine {
                 accountKey = local.key
             }
         }
+        // Signed out while the list was read: nothing below may write a key for this session.
+        try stillCurrent(epoch, token)
         let pendingKey = try config.secrets.read(.pendingAccountKey(account)).map { try AccountKey(seed: $0) }
         let signed: SignedDeviceList
         var prekeys: [SignedPrekey]
@@ -541,8 +543,13 @@ extension MessagesEngine {
                 // Only now, with the server's yes, does the key reach iCloud Keychain. This device
                 // keeps its own copy too, with the key it replaced (§7.3): a late copy of that key
                 // in iCloud Keychain is written over again, and a joined key is forgotten.
-                try config.secrets.storeMade(newKey, replacing: serverHead.list.accountKey, account: account)
+                // Signed out while the answer was on its way: the account's new key still goes to
+                // iCloud Keychain (the server took it, and no one else holds it), as a key made
+                // here stays there at Sign Out; this phone keeps no copy of its own.
+                let current = (try? stillCurrent(epoch, token)) != nil
+                if current { try config.secrets.storeMade(newKey, replacing: serverHead.list.accountKey, account: account) }
                 try promoteAccountKey(newKey, account: account)
+                try stillCurrent(epoch, token)
                 accountKey = newKey
             }
         } else {
@@ -1551,6 +1558,7 @@ extension MessagesEngine {
             }
         }
         joins.task?.cancel()
+        joins.pendingExpiry?.cancel()
         joins = JoinEngineState()
         emit(.joinedKey(false))
         emit(.joinAvailability(.none))

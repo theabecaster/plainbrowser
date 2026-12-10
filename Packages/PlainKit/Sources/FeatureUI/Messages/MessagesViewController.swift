@@ -200,6 +200,12 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         navigation.setViewControllers([list, controller], animated: animated && !Motion.prefersCrossfade)
     }
 
+    /// The list is what shows: no conversation over it, nothing on its way in or out, no sheet.
+    public var isListShownAlone: Bool {
+        isViewLoaded && navigation.topViewController === list && navigation.transitionCoordinator == nil
+            && presentedViewController == nil
+    }
+
     /// Back to the list.
     public func showList(animated: Bool) {
         loadViewIfNeeded()

@@ -10,6 +10,7 @@ import WebEngine
 
 /// Plain Team's places in this window (docs/research/team-friend-design.md §6.2, §6.3): what a
 /// card shows, and its Open. One stored property on `BrowserViewController`.
+@MainActor
 final class HelpPlacesUIState {
     /// The open `team.place.open` interval: a card's tap to its mark on screen.
     var interval: OSSignpostIntervalState?
@@ -22,6 +23,14 @@ final class HelpPlacesUIState {
     var placeMark: PlaceMarkRequest?
     /// The Passport's waiter for this Open (`PassportHost.whenShown`): cancelled when it ends.
     var passportWaiter: Int?
+
+    /// The window went with an Open still in progress: its interval ends ("closed"), its mark and
+    /// waiter with it, so nothing plays later and no interval is left open.
+    isolated deinit {
+        if let interval { Signposts.signposter.endInterval(Signposts.teamPlaceOpen, interval, "closed") }
+        placeMark?.cancel()
+        if let passportWaiter { PassportHost.shared.cancelWaiter(passportWaiter) }
+    }
     /// The Settings sheet this Open presented: its mark plays only while it is the screen on top.
     weak var settingsSheet: UIViewController?
 }
@@ -372,8 +381,9 @@ extension BrowserViewController: HelpPlaceOpening {
             }
             self.afterPlaceSettles(generation) { [weak self] in
                 guard let self else { return }
-                // Messages closed meanwhile: the Open ends, nothing announced.
-                guard self.shownMessages === messages, messages.view.window != nil else {
+                // Messages closed meanwhile, or the person went on (a chat, New Message): the Open
+                // ends, nothing announced.
+                guard self.shownMessages === messages, messages.view.window != nil, messages.isListShownAlone else {
                     return self.finishPlace(.missing, generation: generation)
                 }
                 guard let identifier else {

@@ -640,6 +640,35 @@ final class PerfTests: XCTestCase {
         }
     }
 
+    /// The bottom bar's collapse and return while scrolling a long local page (a TestFlight
+    /// tester, 2026-12-09: the bar stuttered as it turned into the small pill): a slow drag that
+    /// collapses it 1:1 and lets go (its snap), a flick whose coast hides it, and a flick back up
+    /// that brings it out. Hitches over those motions, and the `toolbar.collapse` intervals.
+    func testBarCollapseHitches() throws {
+        let server = try TestServer()
+        try server.start()
+        defer { server.stop() }
+        let app = launchOnPage(server, "/long", heading: "Long Read")
+        let webView = app.webViews.firstMatch
+        let start = webView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+        let end = webView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+
+        let options = self.options
+        options.invocationOptions = [.manuallyStop]
+        let metrics: [any XCTMetric] = [
+            XCTHitchMetric(application: app),
+            XCTOSSignpostMetric(subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.toolbarCollapse)),
+        ]
+        measure(metrics: metrics, options: options) {
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+            webView.swipeUp(velocity: .fast)
+            webView.swipeDown(velocity: .fast)
+            stopMeasuring()
+            // Back to the top for the next iteration: the bar out, the page at rest.
+            for _ in 0..<4 { webView.swipeDown(velocity: .fast) }
+        }
+    }
+
     /// The element's frame once it stops moving (a zoom or scroll can outlast a fixed wait on a
     /// loaded machine), checked every 0.15 s for up to 3 s.
     private static func restingFrame(of element: XCUIElement) -> CGRect {

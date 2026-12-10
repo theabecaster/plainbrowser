@@ -65,8 +65,8 @@ fixes; restored page committed 952, 894, 822 ms. Six local pages in six tabs (UI
 each); app plus WebKit memory 837.4, 830.6, 837.5 MB. Main-thread parse per list
 (`compileTimePerList`): 7.5–37.6 ms on an idle host, 13–52 ms on a loaded one.
 
-| Date | SHA | Target | Launch ms | Field ms | Hitch ms/s | Gallery ms | Swipe ms | Last tab ms | Focus ms | Suggest ms | Link paint ms | Gallery tab ms | New tab ms | Memory MB | Heavy hitch ms/s | OS | Result |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Date | SHA | Target | Launch ms | Field ms | Hitch ms/s | Gallery ms | Swipe ms | Last tab ms | Focus ms | Suggest ms | Link paint ms | Gallery tab ms | New tab ms | Memory MB | Heavy hitch ms/s | Collapse hitch ms/s | OS | Result |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 2026-11-26 05:23 | 9b9ba4e | sim | 3353.9 | 2064.4 | n/a | pass |
 | 2026-11-26 06:16 | 6ba5947 | sim | 3578.5 | 2035.5 | n/a | pass |
 | 2026-11-26 06:33 | 2c966cc | sim | 3529.1 | 1851.1 | n/a | pass |

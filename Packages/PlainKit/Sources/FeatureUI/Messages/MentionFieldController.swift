@@ -206,15 +206,31 @@ import os
     }
 
     /// Bound: each name that could not stay becomes `@handle`, in the field's plain look, last
-    /// first so the earlier ranges hold.
+    /// first so the earlier ranges hold. The caret stays where the person was typing: a replace
+    /// leaves it after the words it put in, so it goes back, moved by each change before it.
     private func replaceLost(_ lost: [(range: NSRange, person: ChatPerson)]) {
         replacingLost = true
         let before = changeCount
+        var start = textView.selectedRange.location
+        var end = NSMaxRange(textView.selectedRange)
         for (range, person) in lost.sorted(by: { $0.range.location > $1.range.location }) {
             guard NSMaxRange(range) <= textView.textStorage.length, let whole = textRange(range) else { continue }
+            let words = plainWords(person)
             textView.typingAttributes = baseAttributes
-            textView.replace(whole, withText: plainWords(person))
+            textView.replace(whole, withText: words)
+            let length = (words as NSString).length
+            // After the name: moved by the change. Inside it: at the end of its words.
+            func moved(_ point: Int) -> Int {
+                if point >= NSMaxRange(range) { return point + length - range.length }
+                return point > range.location ? range.location + length : point
+            }
+            start = moved(start)
+            end = moved(end)
         }
+        let length = textView.textStorage.length
+        let caret = NSRange(location: min(start, length), length: max(0, min(end, length) - min(start, length)))
+        if textView.selectedRange != caret { textView.selectedRange = caret }
+        lastCaret = caret.location
         replacingLost = false
         revision += 1
         if changeCount == before { onChangedByHand() }

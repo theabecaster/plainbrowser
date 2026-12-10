@@ -18,6 +18,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         #if DEBUG
         IdleProbe.startIfRequested()
         AnimationExperiment.startIfRequested()
+        TestAnimationIdle.balanceFreedStatesIfTesting()
         TestKeyboard.keepSoftwareKeyboardIfTesting()
         #endif
         return true

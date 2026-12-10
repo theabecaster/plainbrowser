@@ -412,7 +412,7 @@ struct NoticeAppealField: View {
     private var state: NoticesCenter.AppealState? { center.appeals[notice.id] }
     private var sending: Bool { state == .sending }
     private var draft: Binding<String> {
-        Binding { center.drafts[notice.id] ?? "" } set: { center.drafts[notice.id] = $0 }
+        Binding { center.drafts[notice.id] ?? center.sentWords[notice.id] ?? "" } set: { center.drafts[notice.id] = $0 }
     }
 
     var body: some View {

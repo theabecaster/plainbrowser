@@ -53,6 +53,8 @@ public final class NoticesCenter {
     /// What the person has written, by entry id: kept through a failure, a change of decision and
     /// a closed field, until it is sent.
     public var drafts: [String: String] = [:]
+    /// The words of an appeal just sent, shown by its field while the field closes.
+    public private(set) var sentWords: [String: String] = [:]
     /// Entries whose appeal this screen just sent: "Appeal sent" lands on them.
     public private(set) var justSent: Set<String> = []
     /// Revisions this app acknowledged.
@@ -223,6 +225,7 @@ public final class NoticesCenter {
         appeals = [:]
         drafts = [:]
         justSent = []
+        sentWords = [:]
         acknowledged = []
         targets = [:]
         written = [:]
@@ -440,6 +443,8 @@ public final class NoticesCenter {
             put(answer, at: started)
             targets[id] = nil
             if answer.seen { acknowledged.insert(answer.key) }
+            // The field keeps the words while it closes, never an empty prompt for a frame.
+            sentWords[id] = drafts[id]
             drafts[id] = nil
             appeals[id] = nil
             justSent.insert(id)

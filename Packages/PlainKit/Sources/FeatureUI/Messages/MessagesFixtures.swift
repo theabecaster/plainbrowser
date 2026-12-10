@@ -63,6 +63,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// Opening Run club plays people reading on (`playSeen`), for the frame strips. Leo's
         /// key change waits, so nothing reaches him and he reads nothing.
         case seen
+        /// A message arriving (the list's order): the standard world; once a conversation has
+        /// been opened and left, Noor's conversation, the list's last row, gets "Home safe" and
+        /// moves to the top (`playArrival`), for the order's UI test and its frame strip. The test
+        /// opens a chat after it has seen the order before, so no launch time can race it.
+        case arrival
         /// Group mentions (group-mentions): the standard world with Run club muted and unread,
         /// Ivy mentioning the user (the wash, the list's `@`) and Sam mentioning Noor; a mention
         /// of Mira, who left, reads as plain words. Opening Run club plays a mention of the user
@@ -124,8 +129,38 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if scenario == .pending { buildPending() }
         if scenario == .typing { buildTyping() }
         if scenario == .seen { buildSeen() }
+        if scenario == .arrival {
+            // `-PlainMessagesArrivalAfter <seconds>`: on a timer from the start instead, for the
+            // Reduce Motion frame strip (a tap there waits a minute for the app to idle).
+            let arguments = ProcessInfo.processInfo.arguments
+            if let index = arguments.firstIndex(of: "-PlainMessagesArrivalAfter"), index + 1 < arguments.count,
+               let seconds = Double(arguments[index + 1]) {
+                playArrival(after: seconds)
+            } else {
+                arrivalPlays = true
+            }
+        }
         if scenario == .mentions { buildMentions() }
         loadPictures()
+    }
+
+    // MARK: Arrival (the `arrival` scenario)
+
+    @ObservationIgnored private var arrivalPlays = false
+    @ObservationIgnored private var arrivalPlay: Task<Void, Never>?
+
+    /// Noor's "Home safe", a minute after the made-up now, five seconds after the first
+    /// conversation opened is left (the list is back and still by then, at a quarter speed too).
+    private func playArrival(after seconds: Double = 5) {
+        guard let noor = friends.first(where: { $0.handle == "noor" }) else { return }
+        arrivalPlay = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, !Task.isCancelled else { return }
+            let message = ChatMessage(id: UUID(), sender: noor, isOwn: false, text: "Home safe", date: self.now.addingTimeInterval(60))
+            self.history[Conversation.studio, default: []].append(message)
+            self.update(Conversation.studio) { $0.unreadCount += 1 }
+            self.refreshSummary(Conversation.studio)
+        }
     }
 
     /// Friday 5 December 2026, 9:41 in the morning, local time.
@@ -143,6 +178,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if visible, typingPlays, typingPlay[conversation] == nil { playTyping(in: conversation) }
         if visible, seenPlays, conversation == Conversation.runClub, seenPlay == nil { playSeen() }
         if visible, mentionPlays, conversation == Conversation.runClub, mentionPlay == nil { playMention() }
+        if !visible, arrivalPlays, arrivalPlay == nil { playArrival() }
     }
 
     // MARK: Mentions (the `mentions` scenario)

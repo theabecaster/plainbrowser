@@ -5,6 +5,25 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 ## Open
 
 - **Archive after a day by default (owner, 2026-12-09):** "change the default clean up for tabs to one day, I like it better." Built on branch `tab-cleanup-day`, not merged: `FixedChoices.defaultArchiveAfter` is One Day. Owner, asked about testers with One Week saved: "everyone gets one day": a one-time change at first launch turns a saved One Week into One Day and touches no other value. The first pass archives every tab idle for a day at once (up to the archive room of 1,000 tabs, longest idle first; the switcher says "N tabs archived · Show"); they stay in Archived Tabs for 30 days. Decision: "Archive after a day by default, again".
+- **A thread's order differs between the two phones after a request (tester, 2026-12-09):**
+  someone wrote first while their request waited; the other side accepted and replied; the
+  writer's phone showed the reply above their own first message, the other phone the reverse.
+  Investigated on branch `messages-list-polish` against the real server with two phones
+  (`LiveThreadOrderTests`): both phones always show one order, the server's, and the writer's
+  messages all have their place; two different orders are not reproduced. Words written after the request's one message wait for the
+  accept and go when it reaches the writer's phone, so a reply sent before that comes first on
+  both phones. Open for the owner: whether such words should keep their place before the reply
+  (the server would have to take and number them while the request waits).
+  docs/decisions.md, "Messages: the list's order and time".
+
+- **Messages list: newest on top like iMessage; every row showed the same time after a
+  reinstall; the search bar looked square once (owner, 2026-12-09):** fixed on branch
+  `messages-list-polish`, for the next TestFlight once merged. A row's time and place come from
+  its latest message (the server's time for it), never from when the phone restored it; a
+  migration dates every existing row once, so phones heal without another reinstall. Reactions,
+  receipts, typing, drafts and group changes do not move a row; pins stay put; the list holds
+  still while you scroll or swipe. The search field is a capsule by its own shape now; it had
+  read its height before layout. docs/decisions.md, "Messages: the list's order and time".
 
 - **Mention people in group chats (owner, 2026-12-09):** "in group chats I should be able to tag
   group members; see how iMessage does this and replicate, but fitted to our own style and

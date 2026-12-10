@@ -710,6 +710,33 @@ Rules: docs/decisions.md, "Messages: typing indicators". Code: `ChatTypingView`,
 | Typing bubble (three dots, under the last message, the other side's edge) | Someone in the conversation is writing now: from their first keystroke until they stop, send, or 10 s pass with no new signal. A group shows the faces of who, up to three | In a request (either direction), from a blocked person, from someone whose key change waits for Accept, in a conversation this account left, with Read Receipts off, without a connection. No names, no sound, no haptic, no notification, no unread count |
 | "Typing…" / "Ana is typing…" (a list row's line; a pinned person's name line) | The same, in place of the last message, a draft or a send state, while it lasts | The same |
 
+### Messages: list order (2026-12-09, messages-list-polish)
+
+Rules: docs/decisions.md, "Messages: the list's order and time". Code: `MessagesEngine.listTime`, `ConversationListViewController.ordered`.
+
+| Event | Moves the conversation to the top / changes its time | Never |
+|---|---|---|
+| A message received, or sent by the user (any of their phones) | Yes: its time is the server's time for the message; the user's own message leads at once, at the time it was sent, and takes the server's time when it is taken | Dated by when this phone stored it (a restore, a reinstall, a new phone, Start Fresh, the queue catching up) |
+| A message arriving late, older than the newest | No | Pushes the row up or down |
+| Reaction, edit, unsend, read receipt, typing, draft, mute, a group's rename, photo or member change | No: the row keeps the time of its latest message ("Message unsent" keeps its place) | Moves the row |
+| A failed or held own message | Yes, once, when it was sent | Moves again on its own |
+| The newest message deleted for me, or a send that never left taken back | The row takes the time of the message before it | Keeps a time no message on this phone has |
+| Pinned | Stays in the pinned grid in pin order; past the grid's room, first among the rows | Reordered by activity |
+| Muted | Orders like any other | Sinks |
+| A new conversation with no message yet (a friend, an accepted request, a group just made) | Its creation time here | |
+| The person scrolling, or a row's swipe actions out | The order holds; it moves once their hands are off (`messages.listReorder` "waits", then "moved") | Rows jumping under the finger |
+| Search results | Same order (newest first) | |
+
+### Messages: thread order (2026-12-09, messages-list-polish)
+
+Rules: docs/decisions.md, "Messages: the list's order and time" (its thread order point). Code: `message.sort_key`, `MessagesEngine.repairThreadOrder`. Tests: `ThreadOrderTests`, `LiveThreadOrderTests`.
+
+| Message | Its place in the thread | Never |
+|---|---|---|
+| Taken by the server (anyone's, from any phone, restored from the log) | The server's sequence: the same place on every phone | Placed by a phone's clock or by when it arrived |
+| The user's own, on its way | Last, until the server takes it; then its sequence's place | Kept last once the server has taken it |
+| Written while a request waits (after the request's one message) | Last, marked as waiting, until the accept reaches this phone; then the place the server gives it, after anything sent before it went, on both phones | A different place on the other phone |
+
 ### Messages: who has read a group message (2026-12-09, group-seen)
 
 Rules: docs/decisions.md, "Messages: who has read a group message". Code: `ChatSeenFacesView`, `ConversationViewController+Seen`, `MessagesEngine+Read` (`placeFaces`).

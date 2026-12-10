@@ -15133,3 +15133,68 @@ itself, its re-authentication and the trust policy are unchanged.
   before iCloud Keychain delivers loses the account's synced history; two Apple IDs cannot share
   one account until step 2; a friend who never verified moves to the new key with the quiet row
   only (owner, 2026-12-06).
+
+## Messages: the list's order and time (owner, 2026-12-09, messages-list-polish)
+
+- **What broke.** The owner reinstalled and every row in the Messages list showed the same time,
+  in the wrong order, while each thread showed its messages' real times. A conversation's list
+  time (`conversation.last_activity_at`) started at the time this phone wrote the row
+  (`MessagesEngine+Trust.swift`, `insertConversation`: `last_activity_at = nowMs`) and a new
+  message only raised it (`bumpConversation`: `max(last_activity_at, at)`). Messages restored from
+  the history log are older than the restore, so the restore time won for every chat. A new
+  phone, Start Fresh and the queue catching up after a reinstall wrote rows the same way.
+- **The rule, as iMessage orders.** Newest activity first: a conversation's time is the time of
+  its latest message, sent or received (Apple Support Community, "How to set Most Recent
+  iMessage on top?", discussions.apple.com/thread/254121087; pinned conversations stay above the
+  list, discussions.apple.com/thread/7802841). Reactions, edits,
+  unsends, receipts, typing and drafts do not move a row: they change no message's time, and a
+  row that jumps for a tapback reads as a new message that is not there (iOS does not document
+  what a tapback does to the order; Plain takes the calm rule). A group's rename, photo or member
+  change is a line, not a message. An unsent message keeps its place, as its bubble does. A
+  message deleted for me (or a send that never left, taken back) takes the row back to the
+  message before it: a phone restoring the history, where it is gone, shows the same, whichever
+  came first.
+- **Which time.** The server's time for the message (`server_at`, the queue row's `at`), not
+  the sender's clock: a phone with a wrong clock would otherwise put its chats on top, or below,
+  for ever (iMessage's 2018 order bug was this class, thenextweb.com/news/imessage-bug-order-
+  messages). It is also the order the thread uses (`seq`). The user's own message not yet
+  ordered leads at the time it was sent here; once the server takes it, its time replaces the
+  phone's. The thread keeps showing the sender's time; the two differ only by clock skew.
+- **Derived, stored, indexed.** `listTime` reads the latest counted message by the
+  `message_on_conversation_sort` index; every bump writes the result to `last_activity_at`, which
+  `conversation_on_list` orders. Nothing is computed per scroll. A late older message, a replay
+  and a restore of 1,000 messages give the same time. Equal times order by the row's id, newest
+  first. An empty conversation keeps the time it was made here.
+- **Repair.** Migration `m15.list-time` (`repairListTimes`, signposted
+  `messages.listTimeRepair`) dates every conversation with messages by its latest one, once, in
+  the store's open, before the list reads anything: no move on screen. Idempotent.
+- **On screen.** A move is the list's own diffable move, once; under Reduce Motion the rows
+  take their places inside one 0.2 s crossfade. While the person scrolls or has a row's swipe
+  actions out, the rows keep their places and move once their hands are off (a resting finger
+  ends with no scroll callback: the wait looks again every `messagesReorderRecheck`, 0.33 s).
+- **Search field.** It drew square once until the app came back (owner, same day). The cell read
+  the field's height for its corner radius in its own `layoutSubviews`, before Auto Layout had
+  placed the field (zero on a first pass, the old height after a text-size change). The field is
+  a capsule by `cornerConfiguration = .capsule()` now, which needs no height.
+- **Also checked after a restore:** unread counts and the dot (the account's read position,
+  `recountRestored`), the seen faces and Read/Delivered (from the log), pins and marked unread
+  (the settings record), mutes (the server's conversation list), "You:" previews (read from the
+  latest message), requests (their time is this same list time, so fixed with it): correct.
+- **A thread's order after a request (tester report, same day).** The report: someone wrote while
+  their request waited, the other side accepted and replied, and the writer's phone showed the
+  reply above their own words. Tested on the real Go server with two phones
+  (`LiveThreadOrderTests`, `server/scripts/with-local-server.sh`): a request's message; words
+  held for the accept; an Add's request; an accept by a reply; each with the writer's phone on
+  and away. Every case ends in one order on both phones, and every message of the writer's has
+  the server's place (`seq`, `sort_key` = `seq`): the guess that the held message never got its
+  place locally is wrong. Two phones showing different orders is not reproduced (open: the
+  server's `seq` for the two messages would settle it). The writer's own view matches the rule:
+  a request allows one message; words written after it wait on the writer's phone (marked as
+  waiting, at the end) and go when the accept arrives there, so a reply sent before they go
+  comes first, on both phones. With the
+  writer's phone away the reply always wins. Ordering them before the reply on every phone would
+  need the server to take and number them while the request waits (owner decision, open).
+  Repair: the same migration first puts any message whose place is known but still sorts as one
+  on its way in its place (`repairThreadOrder`); no path writes that today.
+  Drafts stay on the phone that wrote them and do not come back after a reinstall, as before.
+

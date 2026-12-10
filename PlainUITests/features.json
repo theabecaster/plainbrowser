@@ -693,7 +693,8 @@
         "MessagesMediaPerfTests",
         "PostPreviewCaptureTests",
         "CommentPersonTests",
-        "CommentPersonCaptureTests"
+        "CommentPersonCaptureTests",
+        "MessagesListOrderTests"
       ]
     },
     "autofill": {

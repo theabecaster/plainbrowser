@@ -12,6 +12,9 @@ package main
 //     commands (team_cli.go);
 //   - team_q bodies: the assistant's answer as a team_a control body to the
 //     asking device; team_consent bodies: passed to the assistant;
+//   - team_device bodies: Share or Not Now on a device ask the bot sent
+//     (docs/research/team-assistant-next.md §2), checked and passed to the
+//     assistant, then one more answer to the question the ask was for;
 //   - account_deleted rows and a daily check: everything held for a
 //     deleted account is purged;
 //   - groups are left at once; requests are never accepted; everything
@@ -25,6 +28,7 @@ package main
 // mail in workers, the outbox on the receive loop between rows.
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -104,12 +108,19 @@ type AssistQuestion struct {
 	// Eval is the question's validated eval object (team_eval.go), nil for
 	// every question that is not from an eval account on the dev server.
 	Eval []byte
+	// CanDevice: the asking build can show the device card (team_q "can").
+	CanDevice bool
+	// FollowUp is the device ask this question follows (onDevice); "" for a
+	// question the person asked.
+	FollowUp string
 }
 
 // AssistOutcome mirrors assist.Outcome.
 type AssistOutcome struct {
 	Send                     bool
 	Kind, Text, Place, Offer string
+	// Reason is a device ask's reason (kind device): the team_a carries it.
+	Reason string
 	// Deadline, when set, is the assistant's own (§4.5); delivery never passes it.
 	Deadline time.Time
 	// AI is true only for the model's own words: the team_a gets "ai": true.
@@ -117,6 +128,37 @@ type AssistOutcome struct {
 	// Trace is the eval trace's members (team_eval.go), only for an eval question.
 	Trace map[string]any
 }
+
+// AssistDevice is optional: device details on request (assist/device.go).
+// ChooseDevice records Share or Not Now on an ask the assistant made for this
+// account and device; errDeviceRefused when there is no such ask, it was
+// chosen already, or a field is outside the closed formats. DeviceInvalid
+// counts a body dropped before it reached the assistant.
+type AssistDevice interface {
+	ChooseDevice(ctx context.Context, c DeviceChoice) (DeviceAsked, error)
+	DeviceInvalid(ctx context.Context)
+}
+
+// DeviceChoice is a team_device body, parsed (parseDevice).
+type DeviceChoice struct {
+	Account, Device, AskID string
+	Declined               bool
+	Version, IOS, Model    string
+	DeviceClass, Lang      string
+	Build                  int64
+}
+
+// DeviceAsked is what the follow-up is asked with: the ask's own provider,
+// consent epoch, build and language.
+type DeviceAsked struct {
+	Provider string
+	Epoch    int64
+	Build    int64
+	Lang     string
+}
+
+// errDeviceRefused is a team_device the assistant did not take.
+var errDeviceRefused = errors.New("team_device: refused")
 
 // AssistConsent mirrors assist.Consent.
 type AssistConsent struct {
@@ -302,6 +344,8 @@ func (t *Team) onEnvelope(ctx context.Context, f *Friend, in *Incoming) error {
 		return t.onQuestion(ctx, f, in)
 	case "team_consent":
 		return t.onConsent(ctx, f, in)
+	case "team_device":
+		return t.onDevice(ctx, f, in)
 	case "team_eval_grade":
 		return t.onEvalGrade(ctx, f, in)
 	case "text":
@@ -351,6 +395,56 @@ type teamQBody struct {
 	// Eval is the eval object (team_eval.go): read only for an eval account
 	// on the dev server, dropped for anyone else before anything is stored.
 	Eval json.RawMessage `json:"eval"`
+	// Can lists the cards the asking build can show ("device").
+	Can []string `json:"can"`
+}
+
+// teamDeviceBody is Share (every detail) or Not Now (declined) on a device
+// ask (docs/research/team-assistant-next.md §2).
+type teamDeviceBody struct {
+	T         string  `json:"t"`
+	V         *int64  `json:"v"`
+	InReplyTo string  `json:"in_reply_to"`
+	Declined  *bool   `json:"declined"`
+	Version   *string `json:"version"`
+	Build     *int64  `json:"build"`
+	IOS       *string `json:"ios"`
+	Model     *string `json:"model"`
+	Device    *string `json:"device"`
+	Lang      *string `json:"lang"`
+}
+
+// parseDevice reads a team_device body strictly: no member it does not know,
+// and either declined alone or every detail. The values' formats are the
+// assistant's to check (assist.ValidateDevice).
+func parseDevice(raw []byte) (*teamDeviceBody, error) {
+	var d teamDeviceBody
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&d); err != nil || dec.More() {
+		return nil, errors.New("json")
+	}
+	details := []bool{d.Version != nil, d.Build != nil, d.IOS != nil, d.Model != nil, d.Device != nil, d.Lang != nil}
+	all, none := true, true
+	for _, has := range details {
+		all, none = all && has, none && !has
+	}
+	switch {
+	case d.T != "team_device" || d.V == nil || *d.V != 1:
+		return nil, errors.New("v")
+	case !isUUID(d.InReplyTo):
+		return nil, errors.New("in_reply_to")
+	case d.Declined != nil && (!*d.Declined || !none):
+		return nil, errors.New("declined")
+	case d.Declined == nil && !all:
+		return nil, errors.New("details")
+	}
+	for _, s := range []*string{d.Version, d.IOS, d.Model, d.Device, d.Lang} {
+		if s != nil && !shortOK(*s, 64) {
+			return nil, errors.New("details")
+		}
+	}
+	return &d, nil
 }
 
 type teamConsentBody struct {
@@ -474,9 +568,15 @@ func (t *Team) onQuestion(ctx context.Context, f *Friend, in *Incoming) error {
 	if received <= 0 {
 		received = t.ms()
 	}
-	if _, err := t.db.Exec(`INSERT INTO questions (id, account, device, text, lang, provider, build, epoch, deadline, state, received, eval)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`, q.ID, in.Header.SenderAccount.String(), in.Header.SenderDevice.String(),
-		proto.Clean(*q.Text), q.Lang, q.Provider, *q.Build, *q.Epoch, deadline.UnixMilli(), received, nullBytes(eval)); err != nil {
+	can := 0
+	for _, c := range q.Can {
+		if c == "device" {
+			can = 1
+		}
+	}
+	if _, err := t.db.Exec(`INSERT INTO questions (id, account, device, text, lang, provider, build, epoch, deadline, state, received, eval, can)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`, q.ID, in.Header.SenderAccount.String(), in.Header.SenderDevice.String(),
+		proto.Clean(*q.Text), q.Lang, q.Provider, *q.Build, *q.Epoch, deadline.UnixMilli(), received, nullBytes(eval), can); err != nil {
 		return t.fail(f, "team_q", err)
 	}
 	select {
@@ -484,6 +584,72 @@ func (t *Team) onQuestion(ctx context.Context, f *Friend, in *Incoming) error {
 	default:
 	}
 	return nil
+}
+
+// onDevice takes Share or Not Now on a device ask (§2): valid only for an
+// ask this bot sent to this account and device, in its thread, once. The
+// choice goes to the assistant, and the question the ask was for gets one
+// more answer, as a team_a to the same question. Anything else is dropped and
+// counted.
+func (t *Team) onDevice(ctx context.Context, f *Friend, in *Incoming) error {
+	dev, ok := t.ai.(AssistDevice)
+	if t.cfg.AIOff || t.ai == nil || !ok {
+		return nil // the app answers from its own help after its wait
+	}
+	d, err := parseDevice(in.Raw)
+	if err != nil {
+		dev.DeviceInvalid(ctx)
+		return skip("team_device: malformed " + err.Error())
+	}
+	account := in.Header.SenderAccount.String()
+	if !t.askSent(d.InReplyTo, account, in.Header.SenderDevice.String()) {
+		dev.DeviceInvalid(ctx)
+		return skip("team_device: no ask sent")
+	}
+	id := "device-" + d.InReplyTo
+	if t.hasOutbox("answer-"+id) || t.count(`SELECT count(*) FROM questions WHERE id = ?`, id) > 0 {
+		return nil // taken before a restart
+	}
+	c := DeviceChoice{Account: account, Device: in.Header.SenderDevice.String(), AskID: d.InReplyTo, Declined: d.Declined != nil}
+	if !c.Declined {
+		c.Version, c.Build, c.IOS, c.Model, c.DeviceClass, c.Lang = *d.Version, *d.Build, *d.IOS, *d.Model, *d.Device, *d.Lang
+	}
+	asked, err := dev.ChooseDevice(ctx, c)
+	switch {
+	case errors.Is(err, errDeviceRefused):
+		return skip("team_device: refused") // counted by the assistant
+	case err != nil:
+		return later(fmt.Errorf("team_device: %w", err))
+	}
+	received := in.Row.At
+	if received <= 0 {
+		received = t.ms()
+	}
+	deadline := questionDeadline(t.now().Add(questionBudget), in.Row.At, t.now())
+	if _, err := t.db.Exec(`INSERT INTO questions (id, account, device, text, lang, provider, build, epoch, deadline, state, received, follow)
+		VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, 'pending', ?, ?)`, id, account, c.Device, asked.Lang, asked.Provider, asked.Build, asked.Epoch,
+		deadline.UnixMilli(), received, d.InReplyTo); err != nil {
+		return t.fail(f, "team_device", err)
+	}
+	select {
+	case t.asked <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+// askSent reports whether this bot sent a device ask for question id to this
+// account's device: its team_a went out with kind device.
+func (t *Team) askSent(id, account, device string) bool {
+	var body []byte
+	if err := t.db.QueryRow(`SELECT body FROM outbox WHERE key = ? AND account = ? AND device = ? AND kind = 'answer' AND state = 'sent'`,
+		"answer-"+id, account, device).Scan(&body); err != nil {
+		return false
+	}
+	var a struct {
+		Kind string `json:"kind"`
+	}
+	return json.Unmarshal(body, &a) == nil && a.Kind == "device"
 }
 
 // questionBudget is how long after the server took a question its answer

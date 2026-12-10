@@ -43,12 +43,13 @@ func statusOfAssistant(ctx context.Context, db *sql.DB, _ func(string) string) (
 
 func (a assistAdapter) Handle(ctx context.Context, q AssistQuestion) (AssistOutcome, error) {
 	aq := assist.Question{Account: q.Account, Device: q.Device, ID: q.ID, Text: q.Text, Lang: q.Lang,
-		Provider: q.Provider, Build: q.Build, Epoch: q.Epoch, Expires: q.Expires, Received: q.Received}
+		Provider: q.Provider, Build: q.Build, Epoch: q.Epoch, Expires: q.Expires, Received: q.Received,
+		CanDevice: q.CanDevice, FollowUp: q.FollowUp}
 	if q.Eval != nil {
 		aq.Eval, _ = decodeEval(q.Eval) // invalid: no eval, an ordinary question
 	}
 	o, err := a.s.Handle(ctx, aq)
-	out := AssistOutcome{Send: o.Send, Kind: o.Kind, Text: o.Text, Place: o.Place, Offer: o.Offer, Deadline: o.Deadline, AI: o.AI}
+	out := AssistOutcome{Send: o.Send, Kind: o.Kind, Text: o.Text, Place: o.Place, Offer: o.Offer, Reason: o.Reason, Deadline: o.Deadline, AI: o.AI}
 	if o.Trace != nil {
 		b, _ := json.Marshal(o.Trace)
 		json.Unmarshal(b, &out.Trace)
@@ -61,10 +62,11 @@ type evalWire struct {
 	Run   string `json:"run"`
 	Fault string `json:"fault"`
 	Reply *struct {
-		Kind  string `json:"kind"`
-		Text  string `json:"text"`
-		Place string `json:"place"`
-		Offer string `json:"offer"`
+		Kind   string `json:"kind"`
+		Text   string `json:"text"`
+		Place  string `json:"place"`
+		Offer  string `json:"offer"`
+		Reason string `json:"reason,omitempty"`
 	} `json:"reply,omitempty"`
 	History *[][]string `json:"history,omitempty"`
 }
@@ -76,16 +78,16 @@ func decodeEval(raw []byte) (*assist.Eval, error) {
 	}
 	e := &assist.Eval{Run: w.Run, Fault: w.Fault}
 	if w.Reply != nil {
-		e.Reply = &assist.Reply{Kind: w.Reply.Kind, Text: w.Reply.Text, Place: w.Reply.Place, Offer: w.Reply.Offer}
+		e.Reply = &assist.Reply{Kind: w.Reply.Kind, Text: w.Reply.Text, Place: w.Reply.Place, Offer: w.Reply.Offer, Reason: w.Reply.Reason}
 	}
 	if w.History != nil {
-		e.History = [][2]string{}
-		for _, p := range *w.History {
-			if len(p) != 2 {
-				return nil, errors.New("history")
-			}
-			e.History = append(e.History, [2]string{p[0], p[1]})
+		// The case files' [role, text] turns (with the device turns), or
+		// [question, answer] pairs.
+		turns, pairs, err := assist.EvalHistory(*w.History)
+		if err != nil {
+			return nil, err
 		}
+		e.Turns, e.History = turns, pairs
 	}
 	if err := e.Validate(); err != nil {
 		return nil, err
@@ -140,6 +142,22 @@ func (a assistAdapter) StillAuthorized(ctx context.Context, tx *sql.Tx, q Assist
 func (a assistAdapter) SetConsent(ctx context.Context, account string, c AssistConsent) error {
 	return a.s.SetConsent(ctx, account, assist.Consent{Provider: c.Provider, State: c.State, CardV: c.CardV, Epoch: c.Epoch})
 }
+
+// ChooseDevice records Share or Not Now on a device ask (assist.Choose).
+func (a assistAdapter) ChooseDevice(ctx context.Context, c DeviceChoice) (DeviceAsked, error) {
+	asked, err := a.s.Choose(ctx, assist.DeviceChoice{Account: c.Account, Device: c.Device, AskID: c.AskID, Declined: c.Declined,
+		Details: assist.DeviceDetails{Version: c.Version, Build: c.Build, IOS: c.IOS, Model: c.Model, Device: c.DeviceClass, Lang: c.Lang}})
+	switch {
+	case errors.Is(err, assist.ErrNoAsk), errors.Is(err, assist.ErrBadDevice):
+		return DeviceAsked{}, errDeviceRefused
+	case err != nil:
+		return DeviceAsked{}, err
+	}
+	return DeviceAsked{Provider: asked.Provider, Epoch: asked.Epoch, Build: asked.Build, Lang: asked.Lang}, nil
+}
+
+// DeviceInvalid counts a team_device dropped before it reached the assistant.
+func (a assistAdapter) DeviceInvalid(ctx context.Context) { a.s.CountDeviceInvalid(ctx) }
 
 func (a assistAdapter) ForgetAccount(ctx context.Context, account string) error {
 	return a.s.ForgetAccount(ctx, account)

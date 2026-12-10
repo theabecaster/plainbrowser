@@ -189,6 +189,13 @@ CREATE TABLE eval_grades (
   created INTEGER NOT NULL
 );
 `,
+	// 5: device details on request (team.go, onDevice): whether the asking
+	// build can show the device card, and for the follow-up after a choice,
+	// the question (the ask) it answers.
+	`
+ALTER TABLE questions ADD COLUMN can INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE questions ADD COLUMN follow TEXT NOT NULL DEFAULT '';
+`,
 }
 
 func migrate(db *sql.DB) error {

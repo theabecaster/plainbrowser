@@ -56,6 +56,7 @@ const (
 	MaxEvalRun          = 64
 	MaxEvalHistoryPairs = 5
 	MaxEvalHistoryText  = 500
+	MaxEvalHistoryTurns = 2*MaxEvalHistoryPairs + 6 // role form: 10 turns and the device turns
 	MaxEvalReplyKind    = 32
 	MaxEvalReplyText    = 2000
 	MaxEvalReplyPlace   = 128
@@ -79,6 +80,9 @@ type Eval struct {
 	// It is held in memory, never stored, so eval questions in flight together
 	// never read each other's turns.
 	History [][2]string
+	// Turns, when not nil, is the history in role form (EvalHistory), the
+	// case files' form, with the device turns; it is used instead of History.
+	Turns []EvalTurn
 }
 
 // Validate checks an eval object against the limits of the eval spec §2.
@@ -88,8 +92,14 @@ func (e *Eval) Validate() error {
 		return errors.New("run")
 	case !ValidFault(e.Fault):
 		return errors.New("fault")
-	case len(e.History) > MaxEvalHistoryPairs:
+	case len(e.History) > MaxEvalHistoryPairs, len(e.Turns) > MaxEvalHistoryTurns:
 		return errors.New("history")
+	}
+	for _, t := range e.Turns {
+		if !evalRoles[t.Role] || utf8.RuneCountInString(t.Text) > MaxEvalHistoryText || len(t.Reason) > 16 ||
+			len(t.Details.Version)+len(t.Details.IOS)+len(t.Details.Model)+len(t.Details.Device)+len(t.Details.Lang) > 200 {
+			return errors.New("history")
+		}
 	}
 	for _, p := range e.History {
 		if utf8.RuneCountInString(p[0]) > MaxEvalHistoryText || utf8.RuneCountInString(p[1]) > MaxEvalHistoryText {
@@ -100,7 +110,8 @@ func (e *Eval) Validate() error {
 		return errors.New("reply")
 	}
 	if r := e.Reply; r != nil && (utf8.RuneCountInString(r.Kind) > MaxEvalReplyKind || utf8.RuneCountInString(r.Text) > MaxEvalReplyText ||
-		utf8.RuneCountInString(r.Place) > MaxEvalReplyPlace || utf8.RuneCountInString(r.Offer) > MaxEvalReplyOffer) {
+		utf8.RuneCountInString(r.Place) > MaxEvalReplyPlace || utf8.RuneCountInString(r.Offer) > MaxEvalReplyOffer ||
+		utf8.RuneCountInString(r.Reason) > MaxEvalReplyOffer) {
 		return errors.New("reply")
 	}
 	return nil
@@ -126,10 +137,11 @@ const (
 
 // TraceReply is a reply in the trace.
 type TraceReply struct {
-	Kind  string `json:"kind"`
-	Text  string `json:"text"`
-	Place string `json:"place"`
-	Offer string `json:"offer"`
+	Kind   string `json:"kind"`
+	Text   string `json:"text"`
+	Place  string `json:"place"`
+	Offer  string `json:"offer"`
+	Reason string `json:"reason,omitempty"` // a device ask's reason
 }
 
 // TraceUsage is the provider's billed tokens.
@@ -163,6 +175,11 @@ type Trace struct {
 	Ms           int64       `json:"ms"`
 	ModerationMs int64       `json:"moderation_ms"`
 	Flagged      []string    `json:"flagged,omitempty"` // moderation categories, never text
+	// Device details on request (device.go), only while the feature is on:
+	// whether kind device was offered, and which block the prompt carried
+	// ("shared", "declined"; "" for none). Never the details themselves.
+	DeviceOffered bool   `json:"device_offered,omitempty"`
+	Device        string `json:"device,omitempty"`
 }
 
 // at records where the question stopped; nil-safe, so production code calls
@@ -176,7 +193,7 @@ func (t *Trace) at(stage, reason string) {
 // raw records the model's reply before the checks.
 func (t *Trace) raw(r Reply) {
 	if t != nil {
-		t.Raw = &TraceReply{Kind: r.Kind, Text: r.Text, Place: r.Place, Offer: r.Offer}
+		t.Raw = &TraceReply{Kind: r.Kind, Text: r.Text, Place: r.Place, Offer: r.Offer, Reason: r.Reason}
 	}
 }
 
@@ -186,6 +203,13 @@ func (t *Trace) raw(r Reply) {
 // question's articles.
 var PromptHash = sync.OnceValue(func() string {
 	return HashBytes([]byte(Instructions + "\n" + SchemaText(nil)))
+})
+
+// PromptHashDevice is PromptHash while device details on request are on: the
+// instructions with their device section and the schema with kind device.
+var PromptHashDevice = sync.OnceValue(func() string {
+	req := Request{DeviceOn: true, DeviceAsk: true}
+	return HashBytes([]byte(InstructionsFor(req) + "\n" + SchemaTextFor(req)))
 })
 
 // EvalAllowed is the one decision of who gets eval behaviour: the dev server
@@ -268,6 +292,16 @@ func scriptedThread(history [][2]string) []Turn {
 	}
 	if len(newest) > MaxThreadTurns {
 		newest = newest[:MaxThreadTurns]
+	}
+	return trimThread(newest)
+}
+
+// scriptedTurns trims role-form scripted turns (oldest first) as the stored
+// thread is trimmed.
+func scriptedTurns(turns []Turn) []Turn {
+	var newest []Turn
+	for i := len(turns) - 1; i >= 0 && len(newest) < MaxThreadTurns; i-- {
+		newest = append(newest, turns[i])
 	}
 	return trimThread(newest)
 }

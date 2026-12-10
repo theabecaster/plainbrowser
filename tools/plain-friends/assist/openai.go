@@ -48,7 +48,7 @@ func openAIBody(model string, req Request) map[string]any {
 	m := map[string]any{
 		"model": model,
 		"input": []map[string]any{
-			{"role": "system", "content": Instructions},
+			{"role": "system", "content": InstructionsFor(req)},
 			{"role": "user", "content": Prompt(req)},
 		},
 		"reasoning":         map[string]any{"effort": "none"},
@@ -58,7 +58,7 @@ func openAIBody(model string, req Request) map[string]any {
 			"type":   "json_schema",
 			"name":   "plain_help_reply",
 			"strict": true,
-			"schema": Schema(req.Places),
+			"schema": SchemaFor(req),
 		}},
 	}
 	if req.SafetyID != "" {

@@ -103,15 +103,24 @@ struct PassportTermsLine: View {
 /// fill cannot be read.
 private struct PassportMainButton: ViewModifier {
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.passportQuiet) private var quiet
 
     func body(content: Content) -> some View {
         content
             .buttonStyle(.borderedProminent)
-            .tint(IntroStyle.action)
-            .foregroundStyle(isEnabled ? Color.white : Style.inkSecondary)
+            // Under an alert, no color: the alert's material lets a bright fill under it shine
+            // through, as a blue glow behind its words or its red button (`passportQuiet`).
+            .tint(quiet ? Style.ink.opacity(0.14) : IntroStyle.action)
+            .foregroundStyle(quiet ? Style.inkSecondary : isEnabled ? Color.white : Style.inkSecondary)
             .controlSize(.large)
             .buttonBorderShape(.capsule)
+            .animation(Motion.crossfadeAnimation, value: quiet)
     }
+}
+
+extension EnvironmentValues {
+    /// An alert is up over the Passport: its main buttons lose their color until it goes.
+    @Entry var passportQuiet = false
 }
 
 /// A problem's words on paper: system red is 3.6:1 on the paper in light, so the light value is

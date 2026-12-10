@@ -50,6 +50,11 @@ layout.
 | `17-motion` | iPhone 17 | portrait | Reduce Motion | full | Plain's transitions crossfade instead (`Motion.prefersCrossfade`); the captures still reach every state. |
 | `17-contrast` | iPhone 17 | portrait | Increase Contrast | full | Glyphs and text on the glass, light and private, with the system's higher contrast (`simctl ui increase_contrast`). |
 | `17-dark-contrast` | iPhone 17 | portrait | Dark appearance, Increase Contrast | full | The same in the dark theme. |
+| `17-ax5` | iPhone 17 | portrait | text `accessibility-extra-extra-extra-large` | full | The largest text size: what switches form at the accessibility sizes (the Start Fresh alert) at its worst. |
+| `17-dark-ax3` | iPhone 17 | portrait | Dark appearance, text `accessibility-extra-large` | full | An accessibility size in the dark theme: alerts over Plain's dark screens. |
+| `17-dark-contrast-ax3` | iPhone 17 | portrait | Dark appearance, Increase Contrast, text `accessibility-extra-large` | full | The same with the system's higher contrast. |
+| `17-transparency-ax3` | iPhone 17 | portrait | Reduce Transparency, text `accessibility-extra-large` | full | Materials drawn opaque (`EnhancedBackgroundContrastEnabled`): alerts and sheets with nothing showing through. |
+| `duo-inner-ax5` | iPhone Duo, open | inner screen | text `accessibility-extra-extra-extra-large` | full | The largest text size on the widest phone screen. Test Mac with Device Hub only. |
 | `ipad-mini` | iPad mini (A20 Pro) | 744x1133 portrait | default | quick | The smallest iPad: the Duo inner screen's layout (top bar, strip) on its narrowest regular window. |
 | `ipad-mini-land` | iPad mini (A20 Pro) | 1133x744 landscape | default | full | The mini on its side: regular both ways, the rail and a split fit. |
 | `ipad-air` | iPad Air 11-inch (M4) | 820x1180 portrait | default | full | The common iPad size, upright. |

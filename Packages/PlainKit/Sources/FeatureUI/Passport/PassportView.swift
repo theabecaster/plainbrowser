@@ -465,6 +465,8 @@ struct PassportHomeView: View {
             }
         }
         .tint(Style.ink)
+        // The Start Fresh alert at the accessibility sizes: nothing bright under it.
+        .environment(\.passportQuiet, startFreshAsAlert == true)
         // On the screen, never on a row: the Delete Account row is disabled while it runs, and an
         // alert hung on it came up with its field and buttons dead (owner, 2026-12-09). A row
         // scrolled away would not show it at all (Start Fresh asks from the top).

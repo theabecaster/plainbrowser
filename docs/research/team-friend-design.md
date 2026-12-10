@@ -20,10 +20,13 @@ ready to build; layer 2 (§4.5, §10.5) is a design to build only after its own 
    friendlier"): "Hi, I'm Abe, I made Plain. Questions here get an automatic answer. If
    something's broken, tap Send to Abe and I'll read it myself."
 3. **"Abe" everywhere this feature names him:** the action is "Send to Abe", the assistant says
-   "I'll pass it to Abe" and "Not sure. I'll ask Abe.", his own replies are marked "Abe", and the
-   bug email, help articles, strings, eval and sample exchanges say Abe. Legal text (privacy
+   "I'll pass it to Abe" and "Not sure. I'll ask Abe.", and the bug email, help articles, strings, eval and sample exchanges say Abe. Legal text (privacy
    policy, terms) keeps "Plain's owner", as today. Where this document still says "Abraham" for
    something the person sees, read "Abe". On the wire his messages carry `"by": "owner"`.
+   **No byline on anything he writes** (owner, 2026-12-10, "No byline anywhere"): his report
+   replies, "fixed" lines, the welcome and his own chat replies carry no label. Only two labels
+   exist, "AI" under answers the AI wrote and "Automatic" under the other automatic answers, so a
+   message from Plain Team with no label is always his.
 4. **Existing accounts get Plain Team too,** after a week of new sign-ups without problems (§7.4).
 5. **People who reported a bug get one quiet "fixed" line when it ships,** only if they agreed to
    be contacted (§9.4).
@@ -66,7 +69,8 @@ ready to build; layer 2 (§4.5, §10.5) is a design to build only after its own 
    under his name (§9).
 5. **Honest feeling.** It talks like a warm person who knows Plain and can open things for you,
    and never claims to be one. A line under the name says "Automatic answers", and each run of
-   its answers is marked "Automatic"; only words Abraham wrote carry his name (§2, §10).
+   its answers is marked "Automatic" (or "AI" where the AI wrote it); words Abe wrote carry no
+   label (§2, §10; owner, 2026-12-10).
 6. **One honest exception to "only phones can read your messages":** Plain Team's end is Plain's
    own computer, which reads what is sent to it. The policy says so where it makes that promise
    (§10.2).
@@ -138,7 +142,7 @@ all of this. One that misses is not shipped as a lesser tier: those phones or pe
 │  │ an automatic answer right away.  │  │
 │  │ To reach me, tap Send to Abraham.│  │
 │  └──────────────────────────────────┘  │
-│   Abraham                              │
+│                                        │
 │                                        │
 │                [ how do I make sites dark ]
 │                                        │
@@ -157,9 +161,11 @@ all of this. One that misses is not shipped as a lesser tier: those phones or pe
 └────────────────────────────────────────┘
 ```
 
-- **Who wrote what, under every run of bubbles.** "Abraham" (with his photo) under words he
-  wrote: the welcome, his replies to reports, a "fixed" line he sends. "Automatic" under the
-  assistant's answers, in the same quiet place and style as a sender's name in a group. The
+- **Who wrote what, under every run of bubbles.** Nothing under words Abe wrote: the welcome,
+  his replies to reports, a "fixed" line he sends, his own replies in the chat (owner,
+  2026-12-10: "No byline anywhere"). "AI" under answers the AI wrote and "Automatic" under the
+  other automatic answers, in the same quiet place and style as a sender's name in a group; a
+  message with no label is always his. The
   assistant never says "I'm Abraham". The header line says "Automatic answers" (layer 1) or
   "Answers with AI" (layer 2 on), because "assistant" alone could mean a person.
 - **The composer** reads "Ask about Plain…". With layer 1, what the person types is answered on
@@ -1642,7 +1648,7 @@ to Plain Team's devices, no copy to the sender's other devices; strict JSON of p
 
 **Messages from Plain Team** are `text` bodies with a `team` member:
 `{"v":1,"by":"assistant"|"owner","kind":"welcome"|"answer"|"reply"|"fixed"|"notice","place":"<catalog id>","in_reply_to":"<team_q or team_report id>","fixed_in":<build>,"offer":"report"}`;
-every member but `v`, `by` and `kind` optional (`notice`: a fixed line from the bot, such as a daily limit). `by: owner` shows as "Abe". `offer: report` asks the
+every member but `v`, `by` and `kind` optional (`notice`: a fixed line from the bot, such as a daily limit). `by: owner` shows no byline (owner, 2026-12-10). `offer: report` asks the
 app to show the Send to Abe card (built on the phone from the person's own words) under the
 answer. The text always reads right without the member (older builds ignore it).
 

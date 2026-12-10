@@ -48,9 +48,8 @@ extension MessagesServiceModel {
         teamChats = [:]
     }
 
-    /// Plain Team's own messages with their marks: "Abe" under his report replies, "fixed" lines
-    /// and the welcome, nothing under his own words in the chat, "Automatic" under the rest, its
-    /// place cards. Only while its key is the shipped one; otherwise plain text with no
+    /// Plain Team's own messages with their marks: nothing under anything Abe wrote, "Automatic"
+    /// under the rest, its place cards. Only while its key is the shipped one; otherwise plain text with no
     /// card and no byline (fail closed, §6.2). A "fixed" line waits until this build has the fix.
     func plainTeamMessages(_ messages: [ChatMessage], items: [MessageItem]) -> [ChatMessage] {
         // A change in the chat reads the key again (at most every 2 s): a key that changed while

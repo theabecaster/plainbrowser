@@ -883,7 +883,7 @@ extension MessagesFixtureModel {
             text: "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. I can read this chat and may answer myself.",
             date: at(60 * 24)
         )
-        if trusted { welcome.team = ChatTeamMark(byline: .abe, isLocal: false, notice: TeamChat.readingNotice) }
+        if trusted { welcome.team = ChatTeamMark(byline: nil, isLocal: false, notice: TeamChat.readingNotice) }
         var messages = [welcome]
         var entries: [TeamEntry] = []
         if scenario == .team {
@@ -916,7 +916,7 @@ extension MessagesFixtureModel {
             entries.append(sent)
             entries.append(TeamEntry(date: at(9.5), role: .assistant, text: "Sent. Abe reads these himself."))
             var reply = ChatMessage(id: Self.id(1301), sender: team, isOwn: false, text: "Thanks for this. I'm looking at it now.", date: at(2))
-            reply.team = ChatTeamMark(byline: .abe, isLocal: false)
+            reply.team = ChatTeamMark(byline: nil, isLocal: false)
             messages.append(reply)
         }
         add(Conversation.plainTeam, title: team.name, people: [team], messages: messages, unread: scenario == .team ? 1 : 0)

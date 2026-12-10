@@ -66,13 +66,13 @@ extension TeamChat {
 
 extension ChatTeamMark {
     /// The byline under a message from Plain Team, from the mark the bot built and nothing else:
-    /// "Abe" under his report replies, "fixed" lines and the welcome; none under his own words in
-    /// the chat (`kind` chat, owner, 2026-12-10); "Automatic" under the rest. An answer to a
-    /// question (`team_a`) is never a message: it shows "AI" or "Automatic" (`TeamChat.merged`).
+    /// none under anything Abe wrote (his report replies, "fixed" lines, the welcome and his own
+    /// words in the chat: "No byline anywhere", owner, 2026-12-10), so a message with no label is
+    /// always his; "Automatic" under the rest. An answer to a question (`team_a`) is never a
+    /// message: it shows "AI" or "Automatic" (`TeamChat.merged`).
     public nonisolated static func byline(for mark: TeamMark) -> Byline? {
         switch (mark.kind, mark.by) {
-        case (.chat, _): nil
-        case (_, .owner): .abe
+        case (.chat, _), (_, .owner): nil
         default: .automatic
         }
     }

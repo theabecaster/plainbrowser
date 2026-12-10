@@ -36,7 +36,7 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertTrue(appearance.exists, "the one-question form's cards")
         for _ in 0..<4 { messages.swipeUp() }
         let bylines = app.descendants(matching: .any).matching(identifier: "team.byline")
-        XCTAssertTrue(bylines.matching(NSPredicate(format: "label == 'Abe'")).firstMatch.exists, "Abe's words carry his name")
+        XCTAssertFalse(bylines.matching(NSPredicate(format: "label == 'Abe'")).firstMatch.exists, "Abe's words carry no byline")
         XCTAssertTrue(bylines.matching(NSPredicate(format: "label == 'Automatic'")).firstMatch.exists, "automatic answers say so")
         XCTAssertTrue(app.buttons["team.report.send"].firstMatch.exists, "a report card ready")
         XCTAssertTrue(app.descendants(matching: .any)["team.report.state"].firstMatch.exists, "a report sent")

@@ -97,7 +97,7 @@ Owner requests of 2026-12-10 (docs/feedback.md). Every user-facing string here i
 - **Retention.** 30 days, deleted by the maintenance pass, on account deletion, and when the person deletes the chat.
 
 **Built (2026-12-10, branch tfd-chat-access).** What changed from the plan above:
-- His own replies in the chat show **no byline** (owner): not "AI", "Automatic", "Abe" or "human". Report replies, "fixed" lines and the welcome keep "Abe". The mark is `by: owner, kind: chat`.
+- His own replies in the chat show **no byline** (owner): not "AI", "Automatic", "Abe" or "human". Since 2026-12-10 ("No byline anywhere", owner) report replies, "fixed" lines and the welcome show none either: only "AI" and "Automatic" remain, and no label means Abe. The mark is `by: owner, kind: chat`.
 - **Notice first.** Nothing of a chat goes for him to read until the new welcome (mark `"notice": 2`) was on screen on that device, and only questions asked after that. The bot sends it once to every account it knows, under its own outbox key.
 - **Retention** is fixed at 30 days (no `PLAIN_TEAM_CHAT_DAYS`). Account deletion deletes it at once. **Deleting the chat does not:** the app tells only the person's own devices, and the bot never learns of it. No Thanks or AI Answers off deletes the AI data, not the reading log.
 - The assistant never sees the reading log. It sees his replies only for a person who said yes to AI answers: the last 3 from the last day, after that yes.
@@ -118,7 +118,7 @@ Owner requests of 2026-12-10 (docs/feedback.md). Every user-facing string here i
 **Built the same either way:**
 - **His replies** go through the existing owner path. The bot writes the mark (`by: owner`), as an encrypted text in the same chat, with the same push as any friend message.
   - No "AI" byline, no "Automatic", no "human" label.
-  - Open question: keep today's "Abe" byline (as on his report replies) or show none.
+  - Decided (owner, 2026-12-10): no "Abe" byline anywhere.
   - The byline comes only from the bot's mark. A `team_a` can only show Automatic or AI, and only the server's `"ai": true` shows AI.
   - Tests: an AI answer cannot lose its AI byline; an owner reply cannot gain it; a model reply can never write `by: owner`.
 - **The model sees his replies** as prior turns in an `<abe>` block. Rules: never contradict him, never write as him, never say a person will answer. Eval rows for each.

@@ -1054,8 +1054,6 @@ nonisolated public enum TeamWording {
     public static let automatic = "Automatic"
     /// Under each run of answers the AI wrote (owner, 2026-12-10).
     public static let ai = "AI"
-    /// Under each run of words Abe wrote.
-    public static let abe = "Abe"
     public static let composerPlaceholder = "Ask about Plain…"
     public static let sendToAbe = "Send to Abe"
     public static let edit = "Edit"

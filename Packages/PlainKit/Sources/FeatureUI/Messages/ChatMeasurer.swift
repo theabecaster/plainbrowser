@@ -342,7 +342,7 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var seenMoreText: String?
     /// Plain Team's cards inside the bubble, under its text (`TeamCardView`), in row coordinates.
     var teamCard: CGRect?
-    /// The quiet line under a run of Plain Team's messages: "Automatic" or "Abe" (design §2.1).
+    /// The quiet line under a run of Plain Team's messages: "AI" or "Automatic" (design §2.1).
     var byline: CGRect?
     var bylineText: String?
 
@@ -716,7 +716,6 @@ nonisolated enum ChatMeasurer {
         // Who wrote a run in Plain Team's chat, under its last message, where a footer sits.
         if bubble.endsRun, let byline = message.team?.byline {
             let text = switch byline {
-            case .abe: TeamWording.abe
             case .ai: TeamWording.ai
             case .automatic: TeamWording.automatic
             }

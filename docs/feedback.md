@@ -21,6 +21,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     - Chat access covers EVERY chat (option A), chosen over the recommendation. He knows every question goes to the server and is kept 30 days, including from people who said No to AI, and that the welcome and privacy text change.
     - Approved welcome: "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. I can read this chat and may answer myself."
     - His manual replies carry no byline at all.
+    - "No byline anywhere": nothing under anything he writes (report replies, "fixed" lines, the welcome, his chat replies). Keep "Automatic". Two labels remain, "AI" and "Automatic"; a message with no label is always his. The welcome's words are unchanged. Built on team-friend-design-b.
+    - The OpenAI spend limits are set on both keys (dev and production).
     - The device card shares the exact model (e.g. "iPhone 17 Pro").
     - Release notes in the public repository are fine.
   - Design: docs/research/team-assistant-next.md. The privacy text, the consent card's device sentence, the device ask lines and the button words await his approval; production variables stay off until then.

@@ -215,7 +215,7 @@ final class ChatMessageCell: UICollectionViewCell {
     }()
     private var hasTeamCardView = false
     var teamCardViewIfLoaded: TeamCardView? { hasTeamCardView && !teamCardView.isHidden ? teamCardView : nil }
-    /// "Automatic" or "Abe" under a run in Plain Team's chat.
+    /// "AI" or "Automatic" under a run in Plain Team's chat.
     private lazy var bylineLabel: UILabel = {
         let label = UILabel()
         label.textColor = Palette.inkSecondary

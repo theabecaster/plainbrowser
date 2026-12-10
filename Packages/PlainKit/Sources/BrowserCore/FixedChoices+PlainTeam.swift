@@ -4,7 +4,7 @@ import Foundation
 // (docs/research/team-friend-design.md; owner decisions of 2026-12-09 at its top).
 extension FixedChoices {
     /// The Plain Team account a server runs, and its account key: the trust anchor of §6.2. A
-    /// card, a place or an "Abe" byline on a message is honoured only when the envelope's verified
+    /// card, a place or a byline on a message is honoured only when the envelope's verified
     /// sender is this account and its pinned account key is this one; if the key ever differs,
     /// Plain Team's messages show as plain text and nothing is sent to it (fail closed). Empty
     /// until the lead creates the account on that server: then no account is Plain Team.

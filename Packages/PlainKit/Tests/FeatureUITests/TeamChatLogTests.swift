@@ -145,9 +145,10 @@ import Testing
         }
         #expect(ChatTeamMark.byline(for: try mark("owner", "chat")) == nil)
         #expect(ChatTeamMark.byline(for: try mark("assistant", "chat")) == nil)
-        #expect(ChatTeamMark.byline(for: try mark("owner", "reply")) == .abe)
-        #expect(ChatTeamMark.byline(for: try mark("owner", "fixed")) == .abe)
-        #expect(ChatTeamMark.byline(for: try mark("owner", "welcome")) == .abe)
+        // No byline anywhere on what Abe wrote (owner, 2026-12-10).
+        #expect(ChatTeamMark.byline(for: try mark("owner", "reply")) == nil)
+        #expect(ChatTeamMark.byline(for: try mark("owner", "fixed")) == nil)
+        #expect(ChatTeamMark.byline(for: try mark("owner", "welcome")) == nil)
         #expect(ChatTeamMark.byline(for: try mark("assistant", "notice")) == .automatic)
         #expect(ChatTeamMark(team: try mark("owner", "chat")).byline == nil)
         // The notice is read on Abe's welcome only.

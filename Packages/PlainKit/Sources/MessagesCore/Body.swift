@@ -148,6 +148,10 @@ public struct CardData: Equatable, Sendable {
     public let video: Bool?
     public let durationMs: UInt64?
     public let pages: UInt64?
+    /// `mention` (comment mentions, docs/research/comment-mentions-design.md §2.1): present, the
+    /// card says "you were mentioned in this comment". Nil when absent or not an object: a wrong
+    /// type here never makes the body `malformed`, the card is then an ordinary one.
+    public let mention: CardMention?
 
     /// "A `card` with only `url` (and `text`) is a card still being built."
     public var isOnlyURL: Bool {
@@ -168,6 +172,7 @@ public struct CardData: Equatable, Sendable {
         video = try o.optional("video", o.bool)
         durationMs = try o.optional("duration_ms", o.int)
         pages = try o.optional("pages", o.int)
+        mention = o.value.member(CardMention.member).flatMap(CardMention.init(json:))
     }
 }
 

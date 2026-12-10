@@ -1451,7 +1451,7 @@
     "es": "Un mensaje que no salió muestra Not sent: tócalo y luego Retry. Sin conexión, los mensajes esperan y salen al volver. Para quitar un mensaje que no salió, mantenlo pulsado y toca Delete. La línea de arriba en Messages dice qué pasa."
    },
    "body": {
-    "en": "A message that didn't go shows Not sent: tap it, then Retry. Offline, messages wait and go when you're back.\n\nSends when Ana accepts means your friend request isn't accepted yet: it goes the moment they accept. Not delivered, with Review, means a key change is waiting for your Accept.\n\nTo drop a message that didn't send, touch and hold it and tap Delete.\n\nThe line at the top of Messages says what's wrong: You're offline., Cellular data is off for Plain., or Messages can't be reached right now. Turn cellular data on for Plain in your iPhone's Settings, or try again later.",
+    "en": "A message that didn't go shows Not sent: tap it, then Retry. Offline, messages wait and go when you're back.\n\nSends when Ana accepts means your friend request isn't accepted yet: it goes the moment they accept. Not delivered, with Review, means a key change is waiting for your Accept.\n\nTo drop a message that didn't send, touch and hold it and tap Delete.\n\nThe line at the top of Messages says what's wrong: you're offline, cellular data is off for Plain, or Messages can't be reached right now. Turn on cellular data for Plain in the iPhone's Settings app, or try again later.",
     "es": "Un mensaje que no salió muestra Not sent: tócalo y luego Retry. Sin conexión, los mensajes esperan y salen al volver. Para quitar un mensaje que no salió, mantenlo pulsado y toca Delete. La línea de arriba en Messages dice qué pasa."
    },
    "changed": []
@@ -1536,7 +1536,7 @@
     "es": "Toca Messages en la barra. Continue with Apple o Continue with Email, y elige un username. Con Continue with Email te llega un código de 6 dígitos. Si no llega, mira en spam o pide un código nuevo con el botón bajo el campo."
    },
    "body": {
-    "en": "Tap Messages in the bar. Continue with Apple or Continue with Email, then pick a username: 3 to 20 letters, numbers, periods or underscores.\n\nYour name is optional. Messages are end-to-end encrypted: only the phones in the conversation can read them, except what you send Plain Team, which Plain reads. Browsing never needs an account.\n\nWith Continue with Email, we send a 6-digit code. Type it in. Not there? Look in spam (No email? Check your spam folder.), tap Open Email App, or ask for a new code with the button under the field.",
+    "en": "Tap Messages in the bar. Continue with Apple or Continue with Email, then pick a username: 3 to 20 letters, numbers, periods or underscores.\n\nYour name is optional. Messages are end-to-end encrypted: only the phones in the conversation can read them, except what you send Plain Team, which Plain reads. Browsing never needs an account.\n\nWith Continue with Email, Plain emails you a 6-digit code. Type it in. Not there? Look in your spam folder, tap Open Email App, or ask for a new code with the button under the field.",
     "es": "Toca Messages en la barra. Continue with Apple o Continue with Email, y elige un username. Con Continue with Email te llega un código de 6 dígitos. Si no llega, mira en spam o pide un código nuevo con el botón bajo el campo."
    },
    "changed": []
@@ -2264,7 +2264,7 @@
     "es": "En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje. Toca una foto para abrirla: ahí están Save, Share y Close. También puedes mantenerla pulsada y tocar Save."
    },
    "body": {
-    "en": "In a chat, tap + for Photos, Camera or Files. Up to 10 photos and videos go in one message, and files up to 100 MB. You can paste a photo too.\n\nA large video or a file shows Tap to load until you open it. Something left too long on the way shows No longer available.\n\nTap a photo or video to open it. Save, Share and Close are on the viewer; Play Video starts a video. You can also touch and hold one photo and tap Save: it goes to your photos (Saved to Photos.).",
+    "en": "In a chat, tap + for Photos, Camera or Files. Up to 10 photos and videos go in one message, and files up to 100 MB. You can paste a photo too.\n\nA large video or a file shows Tap to load until you open it. Something left too long on the way shows No longer available.\n\nTap a photo or video to open it. Save, Share and Close are on the viewer; Play Video starts a video. You can also touch and hold one photo and tap Save: it goes to your photos.",
     "es": "En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje. Toca una foto para abrirla: ahí están Save, Share y Close. También puedes mantenerla pulsada y tocar Save."
    },
    "changed": []

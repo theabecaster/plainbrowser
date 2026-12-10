@@ -11,6 +11,6 @@ In a chat, tap + for Photos, Camera or Files. Up to 10 photos and videos go in o
 
 A large video or a file shows Tap to load until you open it. Something left too long on the way shows No longer available.
 
-Tap a photo or video to open it. Save, Share and Close are on the viewer; Play Video starts a video. You can also touch and hold one photo and tap Save: it goes to your photos (Saved to Photos.).
+Tap a photo or video to open it. Save, Share and Close are on the viewer; Play Video starts a video. You can also touch and hold one photo and tap Save: it goes to your photos.
 <!-- es -->
 En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje. Toca una foto para abrirla: ahí están Save, Share y Close. También puedes mantenerla pulsada y tocar Save.

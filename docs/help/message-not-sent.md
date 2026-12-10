@@ -13,6 +13,6 @@ Sends when Ana accepts means your friend request isn't accepted yet: it goes the
 
 To drop a message that didn't send, touch and hold it and tap Delete.
 
-The line at the top of Messages says what's wrong: You're offline., Cellular data is off for Plain., or Messages can't be reached right now. Turn cellular data on for Plain in your iPhone's Settings, or try again later.
+The line at the top of Messages says what's wrong: you're offline, cellular data is off for Plain, or Messages can't be reached right now. Turn on cellular data for Plain in the iPhone's Settings app, or try again later.
 <!-- es -->
 Un mensaje que no salió muestra Not sent: tócalo y luego Retry. Sin conexión, los mensajes esperan y salen al volver. Para quitar un mensaje que no salió, mantenlo pulsado y toca Delete. La línea de arriba en Messages dice qué pasa.

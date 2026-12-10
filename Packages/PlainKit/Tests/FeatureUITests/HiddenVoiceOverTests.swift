@@ -274,6 +274,13 @@ struct HiddenHeaderWordTests {
         let (header, window) = try header()
         defer { withExtendedLifetime(window) {} }
         header.retitleTrailing(MessagesWording.showAll, identifier: "chat.showAll", animated: true) {}
+        // Mid change as drawn: the old word's fade out has a frame on screen (Codex code round 8).
+        let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
+        while (header.trailingControl.layer.presentation()?.opacity ?? 1) >= 1 {
+            guard clock.now < end else { Issue.record("the old word never began to fade"); return }
+            // The poll's interval.
+            try await Task.sleep(for: .milliseconds(5))
+        }
         header.setTrailingShown(false, animated: true)
         header.setTrailingShown(true, animated: true)
         // Whatever it draws from here on is the new word: it is set before the fade in starts,
@@ -281,7 +288,6 @@ struct HiddenHeaderWordTests {
         // with any ink shows the new word.
         #expect(word(header) == MessagesWording.showAll)
         #expect(!(header.trailingControl.layer.animationKeys() ?? []).isEmpty)
-        let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
         while (header.trailingControl.layer.presentation()?.opacity ?? 0) <= 0 {
             guard clock.now < end else { Issue.record("the word never began to show"); return }
             // The poll's interval.

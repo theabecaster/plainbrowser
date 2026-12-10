@@ -594,12 +594,9 @@ extension BrowserViewController {
     public func debugSetUp(open pages: [URL], privatePages: [URL] = [], split: Bool, tabLayout: String?, sidebar: String?) {
         guard !pages.isEmpty || !privatePages.isEmpty || sidebar != nil || tabLayout != nil else { return }
         Task { [weak self] in
-            // After launch's restore, so the pages are not merged into it.
-            try? await Task.sleep(for: .seconds(1.5))
-            // And after the saved settings, so Tab Layout does not undo the sidebar below.
-            for _ in 0..<50 where self?.data.tabLayout == nil {
-                try? await Task.sleep(for: .milliseconds(100))
-            }
+            // After launch's restore, so the pages are not merged into it, and after the saved
+            // settings, so their Tab Layout does not undo the one set here.
+            await self?.debugWaitForLaunch(settings: true)
             guard let self else { return }
             if let tabLayout, let layout = TabLayout(rawValue: tabLayout) {
                 duo.tabLayout = layout
@@ -637,6 +634,19 @@ extension BrowserViewController {
         }
     }
 
+    /// Debug builds only: returns once the launch's restore is in (`tabsUI.isLaunchDone`) and,
+    /// with `settings`, the saved settings are read (`data.tabLayout`); after 60 s at most (a
+    /// launch that never restores, e.g. under the first-run intro, still gets its pages; a
+    /// test's own waits are shorter). A fixed 1.5 s used to stand for both: on a
+    /// loaded test Mac the restore came later, the pages went in before it (one was lost) and the
+    /// stored Tab Layout then undid the asked one (Wide plan, 2026-12-10).
+    func debugWaitForLaunch(settings: Bool) async {
+        let deadline = ContinuousClock.now + .seconds(60)
+        while ContinuousClock.now < deadline, !tabsUI.isLaunchDone || (settings && data.tabLayout == nil) {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
     /// Debug builds only (`-PlainSlowRestore <seconds>`): holds the launch's restore back that
     /// long, as a loaded test Mac does, so a UI test can check that what waits for the restore
     /// (`debugWaitForLaunch`) does wait (`SplitCardTests.testLaunchPagesWaitForALateRestore`).
@@ -652,7 +662,7 @@ extension BrowserViewController {
     /// (a resizable window standing in for the Duo's inner screen).
     public func debugOpenPrivate(_ pages: [URL]) {
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1.5))
+            await self?.debugWaitForLaunch(settings: false)
             guard let self else { return }
             endAddressEditing()
             // The window's regular fallback stood for "nothing open": the private tabs replace it.

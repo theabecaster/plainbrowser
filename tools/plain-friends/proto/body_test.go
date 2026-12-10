@@ -337,10 +337,13 @@ func TestBodyAppParity(t *testing.T) {
 		}
 	}
 	for name, body := range map[string]string{
-		"resend v7":              resend(NewV7(at), uint64(at.UnixMilli())),
-		"card with a stray %":    `{"t":"card","url":"https://example.com/%"}`,
-		"card with a port":       `{"t":"card","url":"https://example.com:8443/a?b#c"}`,
-		"card with an IPv6 host": `{"t":"card","url":"https://[::1]/a"}`,
+		"resend v7":                     resend(NewV7(at), uint64(at.UnixMilli())),
+		"card with a stray %":           `{"t":"card","url":"https://example.com/%"}`,
+		"card with a port":              `{"t":"card","url":"https://example.com:8443/a?b#c"}`,
+		"card with an IPv6 host":        `{"t":"card","url":"https://[::1]/a"}`,
+		"card with an empty IP literal": `{"t":"card","url":"https://[]/"}`,
+		"card with user info":           `{"t":"card","url":"https://me:pw@example.com:443/a"}`,
+		"card with an escaped host":     `{"t":"card","url":"https://ex%41mple.com/"}`,
 		// Swift returns at the name, or the avatar, and never reads the rest.
 		"name beside no_photo null":         `{"t":"group_meta","commit":` + k32 + `,"name":"x","no_photo":null}`,
 		"no_photo beside want_photo null":   `{"t":"group_meta","commit":` + k32 + `,"no_photo":true,"want_photo":null}`,

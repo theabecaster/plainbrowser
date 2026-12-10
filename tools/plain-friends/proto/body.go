@@ -215,29 +215,66 @@ func card(o jsonObj) string {
 	return s
 }
 
-// urlHost is the host of an https URL: the authority after "https://" up
-// to the first / ? or #, without user info or port. The app asks
-// URLComponents for a host; Go's url.Parse refuses URLs that Foundation
-// takes (a stray %), so the bot only asks that a host is there.
+// urlHost is the host of an https URL as URLComponents reads it: the
+// authority after "https://" up to the first / ? or #, which must be RFC
+// 3986's ([userinfo@]host[:port], a port all digits). An IP literal keeps
+// its brackets, as Foundation's host does. "" when the authority is not
+// one. Go's url.Parse is not used: it refuses URLs Foundation takes (a
+// stray % in the path).
 func urlHost(s string) string {
 	a := strings.TrimPrefix(s, "https://")
 	if i := strings.IndexAny(a, "/?#"); i >= 0 {
 		a = a[:i]
 	}
-	if i := strings.LastIndexByte(a, '@'); i >= 0 {
+	if i := strings.IndexByte(a, '@'); i >= 0 {
+		if !uriChars(a[:i], ":") {
+			return ""
+		}
 		a = a[i+1:]
 	}
+	host, port := a, ""
 	if strings.HasPrefix(a, "[") {
-		if i := strings.IndexByte(a, ']'); i >= 0 {
-			return a[1:i]
+		end := strings.IndexByte(a, ']')
+		if end < 0 || strings.Trim(a[1:end], "0123456789abcdefABCDEF:.") != "" {
+			return ""
 		}
+		host, port = a[:end+1], a[end+1:]
+		if port != "" && port[0] != ':' {
+			return ""
+		}
+		port = strings.TrimPrefix(port, ":")
+	} else {
+		if i := strings.LastIndexByte(a, ':'); i >= 0 {
+			host, port = a[:i], a[i+1:]
+		}
+		if !uriChars(host, "") {
+			return ""
+		}
+	}
+	if strings.Trim(port, "0123456789") != "" {
 		return ""
 	}
-	if i := strings.LastIndexByte(a, ':'); i >= 0 {
-		a = a[:i]
-	}
-	return a
+	return host
 }
+
+// uriChars: RFC 3986 unreserved, sub-delims, the extra bytes given, and
+// whole %XX escapes only.
+func uriChars(s, extra string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', strings.IndexByte("-._~!$&'()*+,;=", c) >= 0,
+			strings.IndexByte(extra, c) >= 0:
+		case c == '%' && i+2 < len(s) && isHex(s[i+1]) && isHex(s[i+2]):
+			i += 2
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func isHex(c byte) bool { return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' }
 
 // attachmentRef checks one attachment ref (§9).
 func attachmentRef(o jsonObj) {

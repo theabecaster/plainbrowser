@@ -560,37 +560,6 @@ extension MessagesEngine {
         try? FileManager.default.removeItem(at: url)
     }
 
-    /// After the Sign Out's first try, a key a scan brought goes, sent or not: Sign Out promised
-    /// it, and the phone may be borrowed. Offline, what could not be sent under it is dropped, and
-    /// the device's entry stays until the account's next enrollment drops it as signed out. A key
-    /// this device made stays until its sign-out is done (it is in iCloud Keychain as well).
-    /// `tried`: the accounts listed when the pass began (`joinedKeysToForget`); a later Sign Out's
-    /// key waits for its own pass.
-    func forgetJoinedKeysAfterSignOut(_ tried: Set<String>) {
-        guard let url = forgetLocalKeyURL, let text = try? String(contentsOf: url, encoding: .utf8) else { return }
-        var rest: [String] = []
-        for hex in text.split(separator: "\n").map(String.init) {
-            guard let raw = Hex.decode(hex), let account = ID16(raw) else { continue }
-            guard let local = try? config.secrets.localAccountKey(account) else { continue }
-            if tried.contains(hex), local.provenance == .joined, session?.accountID != account.uuidString {
-                try? config.secrets.deleteLocalAccountKey(account)
-            } else {
-                rest.append(hex)
-            }
-        }
-        if rest.isEmpty {
-            try? FileManager.default.removeItem(at: url)
-        } else {
-            try? Data(rest.sorted().joined(separator: "\n").utf8).write(to: url, options: .atomic)
-        }
-    }
-
-    /// The accounts whose copy waits for a sign-out, as listed now.
-    func joinedKeysToForget() -> Set<String> {
-        guard let url = forgetLocalKeyURL, let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
-        return Set(text.split(separator: "\n").map(String.init))
-    }
-
     /// True when this device holds the key a scan brought (Sign Out asks first: it forgets it).
     func holdsJoinedKey() -> Bool {
         guard let session, let account = ID16(uuidString: session.accountID),

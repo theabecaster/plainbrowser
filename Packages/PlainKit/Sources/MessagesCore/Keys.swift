@@ -151,12 +151,14 @@ public enum SecretItem: Hashable, Sendable {
         }
     }
 
-    /// The account key is `WhenUnlocked`: only foreground user actions use it. Everything else is
-    /// `AfterFirstUnlockThisDeviceOnly`, so the NSE opens envelopes while the phone is locked and
-    /// nothing reaches a backup or another device (rules 2 and 3).
+    /// The account key is `WhenUnlocked`: only foreground user actions use it; this device's own
+    /// copies of an account key (its local copy, the key it replaced, a Start Fresh's new key) are
+    /// `WhenUnlockedThisDeviceOnly`. Everything else is `AfterFirstUnlockThisDeviceOnly`, so the
+    /// NSE opens envelopes while the phone is locked and nothing reaches a backup or another
+    /// device (rules 2 and 3).
     public var accessibility: Accessibility {
         switch self {
-        case .localAccountKey, .replacedAccountKey: .whenUnlockedThisDeviceOnly
+        case .localAccountKey, .replacedAccountKey, .pendingAccountKey: .whenUnlockedThisDeviceOnly
         default: isAccountKey ? .whenUnlocked : .afterFirstUnlockThisDeviceOnly
         }
     }

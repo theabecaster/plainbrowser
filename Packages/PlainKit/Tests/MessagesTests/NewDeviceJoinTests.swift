@@ -129,6 +129,57 @@ struct NewDeviceJoinTests {
         await #expect(throws: JoinRefusal.expired) { try await old.engine.inspectJoin(text: text) }
     }
 
+    /// The list of live codes, read before a new code was shown and delivered after the stream
+    /// told of it (a slow network, a busy phone), never takes the new code's row away; nor does
+    /// one read before a code ended bring its row back.
+    @Test func anOlderListOfCodesNeverUndoesTheStream() async throws {
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server)
+        await old.engine.setActive(true)
+        try await eventually("the stream") { await old.probe.connection == .connected }
+        let live = "/v1/account/joins/live"
+
+        // Read now (no codes), delivered after the stream's `join`.
+        await server.holdAnswers(live)
+        let early = Task { await old.engine.refreshLiveJoins() }
+        try await eventually("a list on its way") { await server.answersWaiting(live) > 0 }
+        await new.engine.startJoinCode(isPad: true)
+        _ = try await shownCode(new)
+        try await eventually("the row on the old phone") { await old.probe.pendingJoins.first?.isPad == true }
+        await server.releaseAnswers(live)
+        await early.value
+        #expect(await old.engine.joins.pending.values.first?.isPad == true)
+
+        // Read now (one code), delivered after the stream's `join_ended`.
+        await server.holdAnswers(live)
+        let late = Task { await old.engine.refreshLiveJoins() }
+        try await eventually("a list on its way") { await server.answersWaiting(live) > 0 }
+        await new.engine.stopJoinCode()
+        try await eventually("the row goes") { await old.probe.pendingJoins.isEmpty }
+        await server.releaseAnswers(live)
+        await late.value
+        #expect(await old.engine.joins.pending.isEmpty)
+    }
+
+    /// A code shown while the old phone's stream was down: its row comes when the stream is back.
+    @Test func aCodeShownWhileTheStreamWasDownComesBack() async throws {
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server)
+        await old.engine.setActive(true)
+        try await eventually("the stream") { await old.probe.connection == .connected }
+        let connects = await server.streamConnects
+        // The stream drops and cannot come back while the code is shown: its `join` reaches no one.
+        await server.fail("/v1/events", times: 1000)
+        await server.dropStreams()
+        try await eventually("a reconnect refused") { (await server.failures["/v1/events"] ?? 0) < 1000 }
+        await new.engine.startJoinCode(isPad: true)
+        _ = try await shownCode(new)
+        #expect(await old.probe.pendingJoins.isEmpty)
+        await server.fail("/v1/events", times: 0)
+        try await eventually("the stream again") { await server.streamConnects > connects }
+        try await eventually("the row on the old phone") { await old.probe.pendingJoins.first?.isPad == true }
+    }
+
     @Test func cancelEndsTheCodeAndTheRowGoes() async throws {
         let server = FakeServer()
         let (old, new) = try await twoPhones(server)
@@ -226,6 +277,24 @@ struct NewDeviceJoinTests {
     /// A phone holds only the key a scan brought and has not enrolled yet. A Start Fresh the
     /// server never takes leaves that key as it was; one it takes makes the new key this
     /// phone's own, naming the joined key as the one it replaced.
+    /// A Start Fresh the server refused, then the key comes through iCloud Keychain after all: the
+    /// phone sets up with it, and nothing of the refused key stays behind.
+    @Test func aRefusedStartFreshLeavesNoKeyBehind() async throws {
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server)
+        let account = try #require(ID16(uuidString: await new.accountID))
+        await server.refuse("/v1/account/identity/replace", times: 1, status: 400, code: "malformed")
+        await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
+        #expect(try new.secrets.read(.pendingAccountKey(account)) != nil)
+
+        let key = try #require(try old.secrets.accountKey(account))
+        try new.secrets.store(key, account: account)
+        try await eventually("ready with the account's key") { await new.probe.account.isReady }
+        #expect(try new.secrets.read(.pendingAccountKey(account)) == nil)
+        #expect(try new.secrets.localAccountKey(account) == nil)
+        #expect(try new.secrets.read(.replacedAccountKey(account)) == nil)
+    }
+
     @Test func aRefusedStartFreshKeepsTheJoinedKey() async throws {
         let server = FakeServer()
         let (old, new) = try await twoPhones(server, fast: true)
@@ -261,19 +330,31 @@ struct NewDeviceJoinTests {
 
     /// Sign Out of a phone a scan let in, offline: the key goes after the sign-out's first try,
     /// not when the network comes back.
-    @Test func signOutOfflineStillForgetsTheJoinedKey() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "join-signout-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let server = FakeServer()
-        let (old, new) = try await twoPhones(server, directory: directory)
-        await new.engine.startJoinCode(isPad: false)
-        let text = try await shownCode(new)
-        _ = try await old.engine.allowJoin(try await old.engine.inspectJoin(text: text))
-        try await eventually("ready") { await new.probe.account.isReady }
-        let account = try #require(ID16(uuidString: await new.accountID))
-        await server.fail("/v1/auth/sign-out", times: 1000)
-        await new.engine.signOut()
-        try await eventually("the joined key forgotten offline") { (try? new.secrets.read(.localAccountKey(account))) == nil }
+    @Test func signOutForgetsTheJoinedKeyAtOnce() async throws {
+        for offline in [false, true] {
+            let directory = FileManager.default.temporaryDirectory.appending(path: "join-signout-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let server = FakeServer()
+            let (old, new) = try await twoPhones(server, directory: directory)
+            await new.engine.startJoinCode(isPad: false)
+            let text = try await shownCode(new)
+            _ = try await old.engine.allowJoin(try await old.engine.inspectJoin(text: text))
+            try await eventually("ready") { await new.probe.account.isReady }
+            let account = try #require(ID16(uuidString: await new.accountID))
+            let device = try #require(await new.engine.own?.device)
+            if offline { await server.fail("/v1/", times: 1000) }
+            await new.engine.signOut()
+            // Gone from the Keychain when Sign Out returns, sent or not (the phone may be borrowed).
+            #expect(try new.secrets.read(.localAccountKey(account)) == nil, "offline: \(offline)")
+            if offline {
+                // Nothing reached the server: the entry stays until the account's next enrollment.
+                #expect(await server.devicesOf("ana").contains(device))
+            } else {
+                // Online, the phone still leaves the list, signed with the copy Sign Out held.
+                try await eventually("off the list") { await !server.devicesOf("ana").contains(device) }
+            }
+            await new.engine.leavingTask?.value
+        }
     }
 
     /// The owner removes a phone a scan let in (lost, borrowed): it keeps no key; a replacement

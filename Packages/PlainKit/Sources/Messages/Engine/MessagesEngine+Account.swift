@@ -676,6 +676,13 @@ extension MessagesEngine {
         keyWanted = nil
         self.session = latest
         saveSession()
+        // A Start Fresh that never became the account's key (refused, or the key came another way
+        // meanwhile) leaves no copy of its key here; nor does a copy of a key the list left.
+        let signer = signed.list.accountKey
+        if let pendingKey, pendingKey.publicKey != signer { try? config.secrets.delete(.pendingAccountKey(account)) }
+        if let held = try? config.secrets.localAccountKey(account), held.key.publicKey != signer {
+            try? config.secrets.deleteLocalAccountKey(account)
+        }
         setSetupStep(.publishing)
         emitAccount()
         emit(.codeFingerprint(SafetyNumber.codeFingerprint(accountKey: head.list.accountKey)))
@@ -1120,32 +1127,50 @@ extension MessagesEngine {
     func signOut() async {
         await boot()
         let held = token
+        // A key a scan brought leaves the Keychain with Sign Out, not after it (§7.3: the phone
+        // may be borrowed, and put away the moment it says signed out). What still needs it (the
+        // leftovers, sealed under it; the removal from the list, signed with it) gets a copy in
+        // memory, for this launch only: quit before it went, and it is dropped with the key.
+        let joinedKey = holdsJoinedKey() ? session.flatMap { ID16(uuidString: $0.accountID) }.flatMap(ownAccountKey) : nil
         var leftovers: SignOutLeftovers?
         if held != nil {
             await flushBeforeSignOut()
             leftovers = await accountDataLeftovers()
         }
-        let removal = leftovers == nil ? deviceRemoval() : nil
+        let removal = leftovers == nil ? deviceRemoval(key: joinedKey) : nil
         let kept = held.map(keepPendingSignOut) ?? true
+        var unsaved: SignOutLeftovers?
         if kept, let leftovers, let raw = held.flatMap(Base64URL.decode), let id = PendingSignOuts.id(of: raw) {
-            saveLeftovers(leftovers, id: id)
+            if joinedKey == nil { saveLeftovers(leftovers, id: id) } else { unsaved = leftovers }
         }
         await eraseLocal(deleteAccountKey: false)
         let unkept = kept ? nil : held
-        leavingTask = Task { await self.retryPendingSignOut(removing: removal, alsoSigningOut: unkept) }
+        var joined: JoinedLeftovers?
+        if let joinedKey, let unsaved, let held { joined = JoinedLeftovers(left: unsaved, token: held, key: joinedKey) }
+        leavingTask = Task { await self.retryPendingSignOut(removing: removal, sending: joined, alsoSigningOut: unkept) }
+    }
+
+    /// A joined key's leftovers, sent once by the Sign Out that made them with the copy of the key
+    /// it holds in memory (`signOut`), before its sign-out completes.
+    struct JoinedLeftovers: Sendable {
+        let left: SignOutLeftovers
+        let token: String
+        let key: AccountKey
     }
 
     /// What removing this device from the list at Sign Out needs, read before the erase: the
     /// session, the account and this device. Nil when this device is not enrolled.
-    func deviceRemoval() -> DeviceRemoval? {
+    func deviceRemoval(key: AccountKey? = nil) -> DeviceRemoval? {
         guard let token, session?.enrolled == true, let own else { return nil }
-        return DeviceRemoval(token: token, account: own.account, device: own.device)
+        return DeviceRemoval(token: token, account: own.account, device: own.device, key: key)
     }
 
     struct DeviceRemoval: Sendable {
         let token: String
         let account: ID16
         let device: ID16
+        /// A joined key's copy in memory (the Keychain's went with the erase).
+        var key: AccountKey?
     }
 
     /// Keeps a session token as a pending sign-out (its Keychain item and its id in the list).
@@ -1267,8 +1292,8 @@ extension MessagesEngine {
     /// Sends a sign-out's leftovers with its token, forgets first. True when nothing is left to
     /// try (sent, or refused for good); false when an answer was missing, with what went taken
     /// off `left`.
-    func flushLeftovers(_ left: inout SignOutLeftovers, token: String) async -> Bool {
-        guard let account = ID16(uuidString: left.account), let key = ownAccountKey(account) else { return true }
+    func flushLeftovers(_ left: inout SignOutLeftovers, token: String, key held: AccountKey? = nil) async -> Bool {
+        guard let account = ID16(uuidString: left.account), let key = held ?? ownAccountKey(account) else { return true }
         let keys = AccountData.Keys(key, account: account)
         func later(_ error: APIError) -> Bool { error.isUnknownOutcome || error.status == 429 }
         while !left.forget.isEmpty {
@@ -1372,13 +1397,19 @@ extension MessagesEngine {
     /// Sign-outs the server has not confirmed: each tried again; only a confirmed one is dropped.
     /// Passes run one after another. `removal` (a Sign Out just now) takes this device out of the
     /// list before its session ends; `unkept` is a token the Keychain could not keep, tried once.
-    func retryPendingSignOut(removing removal: DeviceRemoval? = nil, alsoSigningOut unkept: String? = nil) async {
+    func retryPendingSignOut(
+        removing removal: DeviceRemoval? = nil, sending joined: JoinedLeftovers? = nil, alsoSigningOut unkept: String? = nil
+    ) async {
         while let running = signOutTask {
             await running.value
             if signOutTask == running { signOutTask = nil }
         }
         let task = Task {
             if let removal { await self.removeOwnDevice(removal) }
+            if let joined {
+                var left = joined.left
+                _ = await self.flushLeftovers(&left, token: joined.token, key: joined.key)
+            }
             if let unkept { _ = await self.finishSignOut(token: unkept) }
             await self.signOutPendingTokens()
         }
@@ -1388,9 +1419,6 @@ extension MessagesEngine {
     }
 
     private func signOutPendingTokens() async {
-        // The joined keys whose sign-out this pass tries: a Sign Out made while it runs keeps its
-        // key for its own first try (its removal and leftovers need it).
-        let tried = joinedKeysToForget()
         for id in pendingSignOutIDs() {
             let raw = (try? config.secrets.read(.signOutToken(id))).flatMap { $0 }
             // What the phone changed and could not send before it signed out goes first, with
@@ -1408,8 +1436,6 @@ extension MessagesEngine {
             try? savePendingSignOutIDs(pendingSignOutIDs().filter { $0 != id })
         }
         forgetLocalKeyAfterSignOut()
-        // Every try, the first and any after a relaunch: a joined key never waits for the network.
-        forgetJoinedKeysAfterSignOut(tried)
     }
 
     /// Removes this device from the account's list before signing out, when it can: it holds the
@@ -1421,7 +1447,8 @@ extension MessagesEngine {
                 "GET", "/v1/accounts/\(removal.account.uuidString)/devices", token: removal.token
             )
             guard let fetched = try answer.list?.parsed(),
-                  let key = try accountKeyMatching(fetched.list.accountKey, account: removal.account)
+                  let key = try removal.key.flatMap({ $0.publicKey == fetched.list.accountKey ? $0 : nil })
+                    ?? accountKeyMatching(fetched.list.accountKey, account: removal.account)
             else { return }
             guard let head = Optional(fetched), head.list.accountKey == key.publicKey, head.isSignedByOwnKey,
                   head.list.device(removal.device) != nil, head.list.devices.count > 1
@@ -1511,11 +1538,12 @@ extension MessagesEngine {
             if let account {
                 try? config.secrets.delete(.pendingAccountKey(account))
                 // This device's own copy goes with it (a key a scan brought leaves a borrowed
-                // phone with nothing; a key made here stays in iCloud Keychain), §7.3. While a
-                // sign-out still has to reach the server (its leftovers are sealed under this key,
-                // and its removal from the list is signed with it), it stays until that is done;
-                // a joined key only until the first try (`forgetJoinedKeysAfterSignOut`).
-                if pendingSignOutIDs().isEmpty {
+                // phone with nothing; a key made here stays in iCloud Keychain), §7.3. A key
+                // this device made stays while a sign-out still has to reach the server (its
+                // leftovers are sealed under it, and its removal from the list is signed with
+                // it), until that is done; a joined key goes now, whatever is still to send.
+                let joined = (try? config.secrets.localAccountKey(account))?.provenance == .joined
+                if joined || pendingSignOutIDs().isEmpty {
                     try? config.secrets.deleteLocalAccountKey(account)
                 } else {
                     keepLocalKeyUntilSignedOut(account)

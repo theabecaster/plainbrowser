@@ -82,6 +82,11 @@ func TestBackfillWaitsForUnban(t *testing.T) {
 		e.exec(`INSERT INTO sanctions (account_id, kind, rule, at) VALUES ($1, 'ban', 3, $2)`, u.id, e.clock.Now())
 	}
 	ana := e.user("ana")
+	// An earlier ban this build made and lifted (decisions to lock) and the
+	// account's guard row, so the lock check below has rows to take.
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "earlier")
+	e.mustOps("unban", "@ana", "--rev", "1")
+	e.exec(`INSERT INTO account_guard (account_id) VALUES ($1) ON CONFLICT DO NOTHING`, ana.id)
 	oldBan(ana) // a previous build's ban: no decision
 	// The package's tests run one at a time: the process's deadlock count
 	// moves only for this test's transactions. Backfill and unban keep one
@@ -126,7 +131,14 @@ func TestBackfillWaitsForUnban(t *testing.T) {
 	// The backfill waits at the account's row, its first lock: it holds
 	// nothing the unban takes after it (the decisions, the sanctions), so
 	// the two can never wait on each other. NOWAIT fails if it did.
+	if !finished && e.blockers(pid) == 0 {
+		t.Fatal("the backfill neither waited for the unban nor finished")
+	}
 	if !finished {
+		if e.count(`SELECT count(*) FROM mod_events WHERE account_id = $1`, ana.id) == 0 || e.count(`SELECT count(*) FROM sanctions WHERE account_id = $1`, ana.id) == 0 ||
+			e.count(`SELECT count(*) FROM account_guard WHERE account_id = $1`, ana.id) == 0 {
+			t.Fatal("no rows to take: the check proves nothing")
+		}
 		for _, q := range []string{`SELECT 1 FROM mod_events WHERE account_id = $1 FOR UPDATE NOWAIT`,
 			`SELECT 1 FROM sanctions WHERE account_id = $1 FOR UPDATE NOWAIT`, `SELECT 1 FROM account_guard WHERE account_id = $1 FOR UPDATE NOWAIT`} {
 			if _, err := tx.Exec(ctx, q, ana.id); err != nil {

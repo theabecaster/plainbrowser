@@ -6,12 +6,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 - **Mention friends in Site Comments (owner, 2026-12-09 night):** "I should also be able to tag
   my friends in site comments and they get a notification from it that when tapped it opens the
-  site comments for that page and opens a new tab." Design only so far, on branch
-  `comment-mentions`: docs/research/comment-mentions-design.md (owner decisions D1 to D5 there).
-  Recommended: `@` in the comment field offers your friends (the group-mentions strip); the
-  comment shows their username as plain text; your phone tells them with a Site Comments card in
-  your end-to-end encrypted chat, so the server learns nothing new; their notification's tap opens
-  a new tab on that page (its public address, else the site) with the comment open. Not built.
+  site comments for that page and opens a new tab." In progress on branch `comment-mentions`:
+  docs/research/comment-mentions-design.md. **Owner decided (2026-12-10):** D1 every reader sees
+  the friend's display name as a mention; D2 the friend is told by an encrypted card in your
+  Messages chat, no server mention push; D3 the exact page is shown above the field and sent
+  unless removed; D5 deleting the comment within 2 minutes takes the card back, later the friend
+  keeps it; D4 (not asked) no switch, mute or block. Consequences: the server stores the public
+  mention (account, range, name) behind a flag that is off; only friends can be mentioned
+  (server-checked); anyone mentioned can Remove My Name. The privacy sentences (design §7) are
+  not approved yet. Decision: "Site Comments: mentions of friends".
 - **Mention people in group chats (owner, 2026-12-09):** "in group chats I should be able to tag
   group members; see how iMessage does this and replicate, but fitted to our own style and
   feel." Built on branch `group-mentions`, not merged: `@` in a group's composer offers its

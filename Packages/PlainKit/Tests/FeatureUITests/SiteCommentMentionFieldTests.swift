@@ -489,6 +489,34 @@ import UIKit
         #expect(!SiteCommentsComposer.pageFits(String(repeating: "www.nytimes.com/abcdefgh/", count: 40), width: 300))
     }
 
+    /// Codex code round 3, item 4: Leave Out Page lasted past a post that no longer named anyone,
+    /// so the next draft's mention never showed its page.
+    @Test func row20b_c3_4_leaveOutPageEndsWithAnyPostEvenOneWithNoMention() async {
+        let client = Client()
+        let (model, field, window) = await sheet(client)
+        defer { window.isHidden = true; model.close() }
+        model.pageChanged(URL(string: Self.page), isPrivate: false)
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        model.removePage()
+        #expect(model.pageRemoved)
+        // The last name goes: Backspace takes the space, then the name whole.
+        await nextTurn()
+        backspace(field)
+        await nextTurn()
+        backspace(field)
+        await nextTurn()
+        #expect(field.tokens.isEmpty)
+        model.post()
+        await until { client.posts.count == 1 && !model.isPosting }
+        #expect(client.posts.first?.mentioning == nil, "nobody named: an ordinary post")
+        #expect(!model.pageRemoved, "the left-out page was that draft's")
+        // The next draft names someone: its capsule shows.
+        type("again @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        #expect(model.showsPage)
+    }
+
     @Test func row20a_aNewAddressReplacesTheCapsuleAndPostSendsTheStringOnScreen() async {
         let client = Client()
         let (model, field, window) = await sheet(client)

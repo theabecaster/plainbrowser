@@ -865,6 +865,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     @objc private func firstFrameDidCommit(_ link: CADisplayLink) {
         link.invalidate()
+        // The last tab's picture, if the first frame had it (UI tests read the report).
+        reportLaunchPictureAtFirstFrame()
         startSession()
         // After the first frame: whether the field's microphone can run here.
         prepareDictation()

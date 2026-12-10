@@ -179,8 +179,8 @@ extension BrowserViewController {
     func showLaunchPicture() {
         guard let cover = launchUI.cover, let picture = launchUI.plan.picture else { return }
         if let image = picture.take(waitingUpTo: FixedChoices.launchPictureWait) {
+            // Reported once the first frame is committed (`reportLaunchPictureAtFirstFrame`).
             cover.image = image
-            reportLaunchPicture("picture", on: cover)
             return
         }
         Task { [weak self, weak cover] in
@@ -193,13 +193,20 @@ extension BrowserViewController {
         }
     }
 
+    /// The first frame is committed: a picture that was in it is reported as `picture`.
+    func reportLaunchPictureAtFirstFrame() {
+        guard let cover = launchUI.cover, cover.alpha == 1 else { return }
+        reportLaunchPicture("picture", on: cover)
+    }
+
     /// `onLaunchPictureShown`, when the cover with its picture is in the window, not hidden, and
-    /// above the page container's other views. A picture that came after
+    /// no view shown above it in the page container. A picture that came after
     /// `FixedChoices.launchPictureMaxHold` (kept up only by a UI test's longer hold) is `expired`:
     /// without that hold it would never have been seen.
     private func reportLaunchPicture(_ how: String, on cover: LaunchCoverView) {
+        let above = (cover.superview?.subviews ?? []).drop { $0 !== cover }.dropFirst()
         guard cover.image != nil, cover.window != nil, !cover.isHidden,
-              cover.superview?.subviews.last === cover else { return }
+              above.allSatisfy({ $0.isHidden || $0.alpha == 0 }) else { return }
         let isInTime = ContinuousClock.now - launchUI.coverShownAt <= FixedChoices.launchPictureMaxHold
         onLaunchPictureShown?(isInTime ? how : "expired")
     }

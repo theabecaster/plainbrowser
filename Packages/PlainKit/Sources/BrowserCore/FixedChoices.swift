@@ -984,8 +984,8 @@ public enum FixedChoices {
     public static let storeWriteRetryDelay = Duration.seconds(15)
     /// How long a tab stays in the archive before it clears itself, with its state file; the page
     /// stays in History. One archive that tidies itself, not a second place for stale tabs to
-    /// learn (docs/decisions.md, "The archive clears itself after 30 days"). With the week
-    /// default a tab is gone about five weeks after it was last opened, past Safari's longest
+    /// learn (docs/decisions.md, "The archive clears itself after 30 days"). With the day
+    /// default a tab is gone about 31 days after it was last opened, past Safari's longest
     /// Close Tabs choice (a month, and its tabs close outright); Arc's archive kept everything
     /// until it was cleared by hand, which is the pile this avoids.
     public static let archivedTabLifetime: TimeInterval = 30 * 24 * 3600

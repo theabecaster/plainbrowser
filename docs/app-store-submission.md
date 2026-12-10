@@ -203,7 +203,7 @@ No analytics, no ads, no tracking. Browsing needs no account and doesn't use a s
 ```
 
 Where each claim comes from: blocking, per-site switch and memory (`docs/ui-reference.md`, Site
-Settings); Reader (decisions, "Reader"); tabs, archive after a day (decisions, "Archive after a
+Settings); Reader (decisions, "Reader"); tabs, archive after a day (decisions, "Archive after a day by default, again"; "Archive after a
 week by default"); private tabs and the lock (`docs/state-rules.md`, "Private lock"; privacy policy);
 Messages' encryption scope, People Nearby, the code scanner, Site Comments never learning pages
 (`docs/privacy.md`); Duo and iPad (decisions, "M3 Duo layouts", "iPad: the Duo's inner screen",

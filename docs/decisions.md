@@ -2564,7 +2564,7 @@ The owner asked for a week instead of a day. A day archived tabs people still me
 The owner: "change the default clean up for tabs to one day, I like it better." `FixedChoices.defaultArchiveAfter` goes from One Week back to One Day; the 2026-11-27 entry above stays as history. "After 1 Day" was already a choice, so no choice is added. The Intro's "Tabs you leave for a day move to a searchable archive." and the App Store text follow.
 
 - **Who gets it:** a person who never changed a setting has no value stored, so the default applies. Settings writes all its values on any change, so a person who changed another setting (search engine, layout, appearance) has "After 1 Week" stored and keeps it, as does anyone who picked it. No migration was added.
-- **First pass after the update:** one pass at launch archives every tab not opened for a day, with no cap, except pinned, private, empty, on-screen and media-playing tabs. Nothing is deleted: the tabs sit in Archived Tabs for 30 days, one tap brings one back, and the switcher says "N tabs archived · Show" once. Behaviour unchanged.
+- **First pass after the update:** one pass at launch archives every tab not opened for a day, with no cap, except pinned, private, empty, on-screen and media-playing tabs. Nothing is deleted by the pass itself: the tabs sit in Archived Tabs for 30 days, one tap brings one back (the one limit: the archive keeps at most 1,000 tabs, `FixedChoices.archivedTabLimit`, and the oldest go past it, so a person with about 1,000 archived plus idle tabs together can lose the oldest), and the switcher says "N tabs archived · Show" once. Behaviour unchanged.
 
 ## UX audit leftovers: legibility, landscape, Back to the opener, errors (2026-11-27)
 

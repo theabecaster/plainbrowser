@@ -2,9 +2,10 @@ import XCTest
 
 /// Every Passport confirmation comes from the control that asked (owner, 2026-12-09, on the Duo:
 /// "the dialogs for Sign Out and Delete Account show way off, like in the top of the screen;
-/// they should come from the button it came from"). In a regular width the system draws a
-/// confirmation dialog as a popover pointing at the view it hangs on: these check that it sits
-/// beside its control, on the screen. In a compact width it stays the bottom sheet it always was.
+/// they should come from the button it came from"). iOS 27 draws a confirmation dialog as a
+/// popover pointing at the view it hangs on, on the phones too: these check that it sits beside
+/// its control, on the screen. A wide screen must show the popover; a phone may show the bottom
+/// sheet instead (the system's choice), which is checked at the bottom.
 /// Each dialog still answers: a tap outside (or Cancel) closes it and the control works again.
 /// Scenes: `-PlainPassport home|setup-missing|banned` (`PassportHost.startDebug`).
 @MainActor
@@ -111,16 +112,25 @@ final class PassportDialogAnchorTests: XCTestCase {
 
 extension XCTestCase {
     /// The confirmation titled `title` (its start) is up with `confirm`, and comes from `source`:
-    /// in a regular width a popover beside it, on the screen, its arrow toward it; in a compact
-    /// width the bottom sheet. Its answer is enabled and can be tapped. Then `answer` taps it, or
+    /// a popover beside it, on the screen, its arrow toward it (a phone may show the bottom sheet
+    /// instead). Its answer is enabled and can be tapped. Then `answer` taps it, or
     /// a dismissal (Cancel, or a tap outside a popover) closes it and leaves `source` usable.
     @MainActor
     func assertDialog(in app: XCUIApplication, title: String, confirm: String, comesFrom source: XCUIElement, shot name: String? = nil,
                       answer: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
         let titleText = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
         XCTAssertTrue(titleText.waitFor(timeout: 5), "no confirmation \"\(title)…\"", file: file, line: line)
-        let button = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", confirm, source.identifier)).firstMatch
-        XCTAssertTrue(button.waitFor(timeout: 3), "the confirmation has no \(confirm)", file: file, line: line)
+        // The dialog's own answer: the one that can be tapped. Another screen's button with the
+        // same words (the Messages list's Start Fresh, under the Passport) is not it.
+        let answers = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", confirm, source.identifier))
+        var found: XCUIElement?
+        for _ in 0..<20 {
+            found = answers.allElementsBoundByIndex.first { $0.isHittable }
+            if found != nil { break }
+            pause(0.15)
+        }
+        XCTAssertNotNil(found, "the confirmation has no \(confirm) to tap", file: file, line: line)
+        guard let button = found else { return }
         // Settled: the frames are read once the dialog has stopped moving.
         var last = CGRect.null
         for _ in 0..<20 {
@@ -133,12 +143,12 @@ extension XCTestCase {
         let dialog = titleText.frame.union(button.frame)
         let anchor = source.frame
         let screen = app.windows.firstMatch.frame
-        // The compact form is a sheet across the screen; a regular width's popover is narrow.
+        // A sheet runs across the screen; the popover is narrow.
         let isSheet = dialog.width >= screen.width * 0.75
-        // Which one this screen must show: 600 pt or wider is a regular width (the Duo's inner
-        // screen, an iPad), the phones (440 pt at most) compact; the Duo's outer screen (466 pt)
-        // is checked as whichever it shows, with the same rules.
-        let expected: Bool? = screen.width >= 600 ? false : screen.width <= 440 ? true : nil
+        // 600 pt or wider (the Duo's inner screen, an iPad) must show the popover: the owner's
+        // bug was a dialog there that came from nowhere. A narrower screen is checked as
+        // whichever form it shows, with the same rules.
+        let expected: Bool? = screen.width >= 600 ? false : nil
         // The dialog's own Cancel (the compact sheet always has one), not another screen's.
         let cancel = app.buttons.matching(NSPredicate(format: "label == %@", "Cancel")).allElementsBoundByIndex.first {
             $0.isHittable && $0.frame.midX >= dialog.minX && $0.frame.midX <= dialog.maxX && $0.frame.minY >= titleText.frame.minY
@@ -158,7 +168,9 @@ extension XCTestCase {
             let pointsAcross = anchor.midX >= dialog.minX - 32 && anchor.midX <= dialog.maxX + 32
             let pointsAlong = anchor.midY >= dialog.minY - 32 && anchor.midY <= dialog.maxY + 32
             XCTAssertTrue(pointsAcross || pointsAlong, "the popover does not point at its control: \(report)", file: file, line: line)
-            XCTAssertFalse(dialog.intersects(anchor.insetBy(dx: 4, dy: 4)), "the popover covers its control: \(report)", file: file, line: line)
+            // The control stays in sight: its middle (its words; a footer button's frame runs
+            // the footer's width and height) is not under the popover.
+            XCTAssertFalse(dialog.contains(CGPoint(x: anchor.midX, y: anchor.midY)), "the popover covers its control: \(report)", file: file, line: line)
         }
         if answer {
             button.tap()

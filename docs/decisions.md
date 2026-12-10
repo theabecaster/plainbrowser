@@ -15077,9 +15077,9 @@ the screen.
   not re-enable (SwiftUI ANDs the enabled state down the tree), so the dialog cannot simply sit
   in the old disabled section.
 - **Start Fresh asked from outside** (the Messages list) comes from the Passport's Start Fresh
-  button once it is on the screen; when the button is not on the screen, the ask is dropped, as
-  over another question, and a question left up when the button goes is cleared, so nothing
-  waits unseen and blocks Sign Out or Delete Account.
+  button: when the button is off the screen the list scrolls to it and the question waits for it
+  to show, then asks only if the choice is still there; a question left up when the button goes
+  is cleared, so nothing waits unseen and blocks Sign Out or Delete Account.
 - **The same fix elsewhere:** the banned Passport's Sign Out and Delete Account
   (`BannedNoticeView` asks from each button, given `Questions`), History's Clear menu, and
   Downloads' Delete File (on the row). "This is a different account" after a sign-in is an alert:
@@ -15092,6 +15092,7 @@ the screen.
   Leave Group, Delete Conversation and Remove, the email-code alert. No confirmation at all:
   Unblock in the Blocked list, Site Comments' Report (a sheet) and Delete (one's own comment).
 - **Tests:** `PassportDialogAnchorTests` (Sign Out, Delete Account, Start Fresh, banned) and
-  `NewPhoneStartFreshTests` assert the popover sits beside its control on the screen in a
-  regular width and the bottom sheet in a compact one, and that each dismissal leaves the control
-  usable; the class is in the Wide plan for the iPad run.
+  `NewPhoneStartFreshTests` assert the popover sits beside its control on the screen (a wide
+  screen must show it; iOS 27 shows it on the phones too, where the bottom sheet is also
+  accepted), and that each dismissal leaves the control usable; the class is in the Wide plan
+  for the iPad run.

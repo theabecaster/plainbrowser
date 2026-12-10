@@ -400,7 +400,7 @@ func TestMentionBlockAndBan(t *testing.T) {
 	if got := e.shownMentions(host, id); len(got) != 0 {
 		t.Fatalf("banned shown: %v", got)
 	}
-	e.mustOps("unban", "@robin")
+	e.mustOps("unban", rob.id.String())
 	if got := e.shownMentions(host, id); len(got) != 1 {
 		t.Fatalf("unbanned hidden: %v", got)
 	}

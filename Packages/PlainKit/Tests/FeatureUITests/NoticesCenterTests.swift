@@ -293,7 +293,7 @@ import Testing
         #expect(!center.canSend("r1"))
         center.edited("r1")
         #expect(center.appeals["r1"] == .failed(.limited(until: Self.now.addingTimeInterval(1))), "editing never lifts the limit")
-        try await Task.sleep(for: .milliseconds(1300))
+        await center.limitLifted("r1")
         #expect(center.appeals["r1"] == .editing && center.canSend("r1"), "the limit lifts at its time")
     }
 
@@ -358,10 +358,11 @@ import Testing
         await center.becameActive()
         center.entryAppeared(try #require(center.notice("a")))
         center.entryDisappeared("a")
-        try await Task.sleep(for: .milliseconds(150))
+        await center.settled()
         #expect(await server.acknowledged.isEmpty)
         center.entryAppeared(try #require(center.notice("a")))
         center.screenClosed()
+        // Proves nothing arrives: the closed screen's batch was cancelled and has nothing to send.
         try await Task.sleep(for: .milliseconds(150))
         #expect(await server.acknowledged.isEmpty)
     }
@@ -398,7 +399,6 @@ import Testing
         await server.add(Self.removed(id: "b"))
         await center.becameActive()
         center.entryAppeared(try #require(center.notice("a")))
-        try await Task.sleep(for: .milliseconds(150))
         await center.settled()
         #expect(await server.acknowledged == [.init(id: "a", rev: 1)])
         #expect(center.shown.map(\.id) == ["a"])
@@ -429,5 +429,22 @@ import Testing
         center.drafts["b1"] = "I never sent those messages."
         await center.sendAppeal("b1")
         #expect(center.ban?.appeal?.state == .waiting)
+    }
+
+    // MARK: Wording
+
+    /// A release build's entries point at production's support page, never dev's.
+    @Test func theSupportLineNamesThisBuildsOwnPage() {
+        #expect(NoticeWording.support(PassportEnvironment.prod.supportURL) == "Questions: plainbrowser.com/support")
+        #expect(NoticeWording.support(PassportEnvironment.dev.supportURL) == "Questions: dev.plainbrowser.com/support")
+    }
+
+    /// The banned Passport's reason says the rule and what was acted on in one sentence.
+    @Test func theBanReasonSaysWhatWasActedOn() {
+        #expect(NoticeWording.banReason(rule: "Harassment", basis: .messages) == "Reason: Harassment, for messages you sent.")
+        #expect(NoticeWording.banReason(rule: "Harassment", basis: .comments) == "Reason: Harassment, for comments you posted.")
+        #expect(NoticeWording.banReason(rule: "Harassment", basis: nil) == "Reason: Harassment.")
+        #expect(NoticeWording.banReason(rule: nil, basis: .account) == "Reason: breaking Plain's rules, for how the account was used.")
+        #expect(NoticeWording.banReason(rule: "Harassment", basis: .unknown("x")) == "Reason: Harassment.")
     }
 }

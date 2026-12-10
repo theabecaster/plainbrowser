@@ -88,6 +88,7 @@ public struct PassportView: View {
                         NoticesView(center: notices, environment: coordinator.environment) {
                             coordinator.path.removeAll { $0 == .notices }
                         }
+                        .environment(\.openURL, coordinator.noticesOpenURL)
                     }
                 }
             }

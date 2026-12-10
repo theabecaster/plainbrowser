@@ -644,20 +644,28 @@ Design: `docs/research/mod-notices-design.md` §3, §4 (on `mod-notices`); contr
   "Appeal sent" lands with its clock (one bounce, `success`). A failure keeps the words with one
   line under the field (`failed`). No second screen, no confirmation.
 - **The toast** is the shell's (4 s, Show), at most one per open, never for a hold or a report's
-  outcome, never twice for one change. No haptic: nothing the person did was refused.
+  outcome, never twice for one change. No haptic: nothing the person did was refused. Under the
+  top bar (an iPad, the Duo open) it sits over the keyboard when one is up, never under it.
+- **The banned Passport, top to bottom:** what happened and why ("Your account was closed", the
+  reason line with what was acted on, what the ban stops), the appeal and its date, Notices, then
+  Sign Out and Delete Account as quiet red words apart from it (as on the signed-in Passport).
+  At the accessibility sizes the crossed-out person is left out, so the appeal stays above the
+  fold.
+- **Links open in Plain:** the support line and Rules open the page in a tab of the window in
+  front; the Passport closes first.
 
 | Where | String |
 |---|---|
 | Passport row, screen title | Notices |
 | Entry titles | Comment Removed · Comment Hidden · Account Closed · Decision Reversed · Report Reviewed · Notice (a kind this build doesn't know) |
 | Who decided | A person at Plain decided this. · Hidden after reports. A person will decide. (automatic hold) · A person at Plain will decide. (a hold by hand) |
-| A ban | You can't use Messages or post comments. Your comments are hidden. · For messages you sent. · For comments you posted. · For how the account was used. |
+| A ban | You can't use Messages or post comments. Your comments are hidden. · For messages you sent. · For comments you posted. · For how the account was used. (in the list, under the rule it qualifies) |
 | The rule | <Rule> · Rules (Rules opens the terms; rules 10 and 11 now named: Others' work, Explicit content in public) |
 | Standing | Appeal · Appeal by Mar 9 · Appeal sent Dec 9 · Plain kept its decision. · This broke the rule named above. · Plain looked at the comments around it. · “<note>” · Your comment is back. · Your account is open again. · You deleted this comment. · Questions: plainbrowser.com/support |
 | A report's outcome | Plain acted on it. · No rule was broken. |
 | The field | What did Plain get wrong? (prompt) · Cancel · Send Appeal / Sending (VoiceOver) · <n> characters left (VoiceOver) |
 | A failed send | Couldn't send. Try again. · You're offline. · You can appeal again at 4:30 PM. (another day: "…again Dec 10, 4:30 PM.") |
 | The screen | Couldn't load. · You're offline. · Try Again |
-| Banned Passport | Think it's a mistake? Ask for a Review (opens the field; the support page when Notices can't) · Notices |
+| Banned Passport | Reason: Harassment, for messages you sent. (the rule and what was acted on, one line; "…for comments you posted.", "…for how the account was used.", or "Reason: Harassment." without Notices) · Think it's a mistake? Ask for a Review (opens the field; the support page when Notices can't) · Notices |
 | Toasts (Show) | Plain closed your account · Plain removed your comment on example.com · Plain restored your comment on example.com · Plain reversed its decision on your comment · Your account is open again · Plain answered your appeal |
 | Push (server's, shown as is) | An update about your account |

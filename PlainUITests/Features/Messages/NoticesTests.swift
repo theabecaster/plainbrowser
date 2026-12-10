@@ -132,7 +132,8 @@ final class NoticesTests: XCTestCase {
         let app = launchPassport("banned", notices: "banned")
         XCTAssertTrue(app.descendants(matching: .any)["bannedNotice"].waitFor(timeout: 10))
         XCTAssertTrue(app.staticTexts["You can't use Messages or post comments. Your comments are hidden."].waitFor(timeout: 10))
-        XCTAssertTrue(app.staticTexts["For messages you sent."].exists, "what it was for")
+        let reason = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Reason: Harassment, for messages you sent.")).firstMatch
+        XCTAssertTrue(reason.waitFor(timeout: 5), "the rule and what it was for, in one line")
         let review = app.buttons["notice.appeal"]
         XCTAssertTrue(review.waitFor(timeout: 5), "Ask for a Review opens the appeal")
         XCTAssertEqual(review.label, "Think it's a mistake? Ask for a Review")
@@ -150,6 +151,19 @@ final class NoticesTests: XCTestCase {
         let answered = noticeEntry(NoticeID.answered, in: app)
         XCTAssertTrue(answered.waitFor(timeout: 5))
         XCTAssertTrue(answered.staticTexts["“The reply named a person and their street.”"].exists)
+    }
+
+    /// The answered ban's "Questions: …/support" opens the page in a tab: the Passport closes.
+    func testSupportLineOpensInATab() throws {
+        let app = launchPassport("banned", notices: "banned-answered")
+        let support = app.links["notice.support"].firstMatch
+        XCTAssertTrue(support.waitFor(timeout: 10), "the answer's support line")
+        support.tap()
+        let passport = app.descendants(matching: .any)["passport"].firstMatch
+        XCTAssertTrue(passport.waitForAbsence(timeout: 5), "the Passport closes")
+        let pill = app.buttons["addressPill"].firstMatch
+        XCTAssertTrue(pill.waitFor(timeout: 10), "a tab shows the page")
+        XCTAssertTrue(pill.label.contains("plainbrowser.com"), "the support page, in Plain: \(pill.label)")
     }
 
     // MARK: A server without Notices

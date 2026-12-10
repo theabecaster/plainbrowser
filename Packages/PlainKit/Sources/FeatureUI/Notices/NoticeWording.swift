@@ -59,6 +59,26 @@ nonisolated enum NoticeWording {
         }
     }
 
+    /// The banned Passport's reason line: the rule by its name and what was acted on, in the
+    /// design's words (§3), as one sentence. Under "Your comments are hidden." a line of its own
+    /// ("For messages you sent.") read as if it qualified that sentence (lead's design note).
+    static func banReason(rule: String?, basis: ModerationNotice.Basis?) -> String {
+        guard let rule else {
+            switch basis {
+            case .comments?: return String(localized: "Reason: breaking Plain's rules, for comments you posted.")
+            case .messages?: return String(localized: "Reason: breaking Plain's rules, for messages you sent.")
+            case .account?: return String(localized: "Reason: breaking Plain's rules, for how the account was used.")
+            default: return String(localized: "Reason: breaking Plain's rules.")
+            }
+        }
+        switch basis {
+        case .comments?: return String(localized: "Reason: \(rule), for comments you posted.")
+        case .messages?: return String(localized: "Reason: \(rule), for messages you sent.")
+        case .account?: return String(localized: "Reason: \(rule), for how the account was used.")
+        default: return String(localized: "Reason: \(rule).")
+        }
+    }
+
     static func appealBy(_ date: Date) -> String { String(localized: "Appeal by \(Self.date(date))") }
     static func appealSent(_ date: Date) -> String { String(localized: "Appeal sent \(Self.date(date))") }
     static var kept: String { String(localized: "Plain kept its decision.") }

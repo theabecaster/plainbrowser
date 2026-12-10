@@ -126,13 +126,15 @@ extension BrowserViewController {
     /// Makes the top bar's constraints, inactive. Called once from `layOut`.
     func makeTopBarConstraints() {
         let top = duo.top
-        let safe = view.safeAreaLayoutGuide
         let lane = duo.chromeLane
         let margin = TopChromeGeometry.edgeMargin
         let gap = ChromeGeometry.gap
         top.pillHeight = pill.heightAnchor.constraint(equalToConstant: ChromeGeometry.pillHeight)
         top.toastOverPill = tabsUI.toast.bottomAnchor.constraint(equalTo: pill.topAnchor, constant: -Spacing.s)
-        top.toastLow = tabsUI.toast.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -Spacing.s)
+        // Low on the page, over the keyboard when one is up: at a cold launch into search (the
+        // address field focused) a toast at the safe area's bottom sat under the keyboard, unseen
+        // (an iPad, the Duo open). The guide's top is the safe area's bottom without a keyboard.
+        top.toastLow = tabsUI.toast.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -Spacing.s)
         top.pullIndicatorTop = pullIndicator.topAnchor.constraint(equalTo: panes.view.topAnchor, constant: Spacing.s)
 
         // As wide as the room between the capsules allows (up to its cap), then as near the

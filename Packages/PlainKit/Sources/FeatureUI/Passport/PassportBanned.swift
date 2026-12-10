@@ -24,6 +24,8 @@ struct PassportBannedView: View {
             onSignOut: { confirmsSignOut = true },
             onDeleteAccount: { confirmsDelete = true }
         )
+        // The support page and the rules in a tab, the Passport closing (a server with Notices).
+        .environment(\.openURL, coordinator.notices == nil ? OpenURLAction { _ in .systemAction } : coordinator.noticesOpenURL)
         .sheetTitle("Passport", onDone: onDone)
         // The rule by name: a ban met on a call may not have said which yet.
         .task { await coordinator.service.refreshBan() }

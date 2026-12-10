@@ -198,6 +198,9 @@ public struct BannedNoticeView: View {
     var environment: PassportEnvironment = .current()
     var onOpenNotices: (() -> Void)?
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     /// - Parameter supportURL: the build's own server's support page
     ///   (`PassportEnvironment.supportURL`): Plain Dev's never points at production.
     public init(
@@ -227,18 +230,28 @@ public struct BannedNoticeView: View {
         ScrollView {
             VStack(spacing: Spacing.l) {
                 // The account is closed: a person, crossed out. Not the hand, which is private
-                // browsing (docs/ui-motion.md §2.1).
-                Image(systemName: "person.crop.circle.badge.xmark")
-                    .font(.largeTitle)
-                    .foregroundStyle(Style.inkSecondary)
-                    .accessibilityHidden(true)
+                // browsing (docs/ui-motion.md §2.1). Left out at the accessibility sizes, where
+                // its room is what keeps the appeal above the fold.
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: "person.crop.circle.badge.xmark")
+                        .font(.largeTitle)
+                        .foregroundStyle(Style.inkSecondary)
+                        .accessibilityHidden(true)
+                }
                 VStack(spacing: Spacing.s) {
                     Text(String(localized: "Your account was closed"))
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(Style.ink)
-                    Text(reason).font(.body).foregroundStyle(Style.inkSecondary)
+                    // What happened and why in one line: the rule, and what was acted on once
+                    // the ban's entry has come (a crossfade, never a jump).
+                    Text(reason)
+                        .font(.body)
+                        .foregroundStyle(Style.inkSecondary)
+                        .contentTransition(.opacity)
+                        .accessibilityIdentifier("banned.reason")
                 }
                 .accessibilityElement(children: .combine)
+                .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: basis)
                 if let notices {
                     BannedAppealSection(
                         notices: notices, environment: environment, supportURL: supportURL, onOpenNotices: onOpenNotices
@@ -258,16 +271,20 @@ public struct BannedNoticeView: View {
                         .buttonStyle(.bordered)
                         .tint(Style.ink)
                         .accessibilityIdentifier("banned.signOut")
-                    Button(role: .destructive, action: onDeleteAccount) {
-                        HStack(spacing: Spacing.s) {
-                            if leaving == .delete { ProgressView().controlSize(.small) }
-                            Text(String(localized: "Delete Account")).foregroundStyle(Style.destructive)
-                        }
+                    // Quiet red words apart from Sign Out, as on the signed-in Passport (owner,
+                    // 2026-12-09); the wait shows beside the words, so they never move.
+                    Button(action: onDeleteAccount) {
+                        Text(String(localized: "Delete Account"))
+                            .overlay(alignment: .leading) {
+                                if leaving == .delete {
+                                    ProgressView().controlSize(.small).fixedSize()
+                                        .alignmentGuide(.leading) { $0[.trailing] + Spacing.s }
+                                }
+                            }
                     }
-                        .font(.headline)
-                        .buttonStyle(.borderless)
-                        .tint(Style.destructive)
-                        .frame(minHeight: Metrics.tapTarget)
+                        .buttonStyle(QuietDestructiveButtonStyle())
+                        .accessibilityLabel(Text("Delete Account"))
+                        .padding(.top, Spacing.l)
                         .accessibilityIdentifier("banned.deleteAccount")
                     if let line {
                         Text(line)
@@ -281,7 +298,7 @@ public struct BannedNoticeView: View {
             }
             .multilineTextAlignment(.center)
             .padding(.horizontal, Spacing.xl)
-            .padding(.vertical, 48)
+            .padding(.vertical, typeSize.isAccessibilitySize ? Spacing.l : 48)
             .frame(maxWidth: .infinity)
         }
         .paperSheet()
@@ -304,8 +321,10 @@ public struct BannedNoticeView: View {
 
     /// The rule by its name, never its number: a number means nothing to the person reading it.
     private var reason: String {
-        if let title = rule.flatMap(MessagesRule.title) { String(localized: "Reason: \(title).") }
-        else { String(localized: "Reason: breaking Plain's rules.") }
+        NoticeWording.banReason(rule: rule.flatMap(MessagesRule.title), basis: basis)
     }
+
+    /// What the ban was for, from its Notices entry (a server with Notices only).
+    private var basis: ModerationNotice.Basis? { notices?.ban?.basis }
 }
 #endif

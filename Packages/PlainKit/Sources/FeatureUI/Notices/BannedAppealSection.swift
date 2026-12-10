@@ -4,8 +4,8 @@ import DesignSystem
 import Messages
 import SwiftUI
 
-/// The banned Passport's part of Notices (design §4, "A banned account"): what the ban stops and
-/// what it was for, "Think it's a mistake? Ask for a Review" opening the appeal field in place,
+/// The banned Passport's part of Notices (design §4, "A banned account"): what the ban stops
+/// (what it was for joins the reason line, `NoticeWording.banReason`), "Think it's a mistake? Ask for a Review" opening the appeal field in place,
 /// then "Appeal sent", then the answer; under it, the account's other entries. Where no in-app
 /// appeal is open (an old server, the window closed, answered) the support link shows, as before.
 ///
@@ -23,16 +23,11 @@ struct BannedAppealSection: View {
     var body: some View {
         VStack(spacing: Spacing.m) {
             if let ban = notices.ban {
-                VStack(spacing: Spacing.xs) {
-                    Text(NoticeWording.banStops)
-                    if let basis = NoticeWording.basis(ban.basis) {
-                        Text(basis).foregroundStyle(Style.inkSecondary)
-                    }
-                }
-                .font(.subheadline)
-                .foregroundStyle(Style.ink)
-                .accessibilityElement(children: .combine)
-                .transition(.opacity)
+                // What the ban stops; what it was for is in the reason line above.
+                Text(NoticeWording.banStops)
+                    .font(.subheadline)
+                    .foregroundStyle(Style.ink)
+                    .transition(.opacity)
                 standing(ban)
                     .transition(.opacity)
             } else {

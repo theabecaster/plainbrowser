@@ -208,12 +208,14 @@ struct NoticeEntryView: View {
         }
         if notice.kind == .ban, notice.state == .active {
             Text(NoticeWording.banStops).font(.subheadline).foregroundStyle(Style.ink)
-            if let basis = NoticeWording.basis(notice.basis) {
-                Text(basis).font(.subheadline).foregroundStyle(Style.inkSecondary)
-            }
         }
         if let rule = NoticeWording.rule(notice.rule), notice.state == .active {
             RuleLine(rule: rule, terms: environment.termsURL)
+        }
+        // A ban's "For messages you sent." under its rule, which it qualifies (never under
+        // "Your comments are hidden.", where it read as that sentence's reason).
+        if notice.kind == .ban, notice.state == .active, let basis = NoticeWording.basis(notice.basis) {
+            Text(basis).font(.subheadline).foregroundStyle(Style.inkSecondary)
         }
         if let decided = NoticeWording.decided(notice) {
             Text(decided).font(.footnote).foregroundStyle(Style.inkSecondary)
@@ -227,14 +229,26 @@ struct RuleLine: View {
     let terms: URL
 
     var body: some View {
-        HStack(spacing: Spacing.xs) {
-            Text(rule).foregroundStyle(Style.ink)
-            Text("·").foregroundStyle(Style.inkSecondary).accessibilityHidden(true)
-            Link(NoticeWording.rules, destination: terms)
-                .foregroundStyle(Style.accent)
-                .accessibilityIdentifier("notice.rules")
+        // One line where it fits; at the largest sizes the rule takes its own lines and Rules
+        // goes under it, never squeezed beside a wrapped name.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Spacing.xs) {
+                Text(rule).foregroundStyle(Style.ink).fixedSize()
+                Text("·").foregroundStyle(Style.inkSecondary).accessibilityHidden(true)
+                rules
+            }
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                Text(rule).foregroundStyle(Style.ink)
+                rules
+            }
         }
         .font(.subheadline)
+    }
+
+    private var rules: some View {
+        Link(NoticeWording.rules, destination: terms)
+            .foregroundStyle(Style.accent)
+            .accessibilityIdentifier("notice.rules")
     }
 }
 
@@ -475,12 +489,14 @@ struct NoticeAppealField: View {
         } label: {
             ZStack {
                 Circle().fill(Style.accent).frame(width: Self.plate, height: Self.plate)
+                // The arrow in the card's color, as cut from the plate (Site Comments' Post): white
+                // on the dark appearance's light accent was 2:1.
                 if sending {
-                    ProgressView().controlSize(.small).tint(.white)
+                    ProgressView().controlSize(.small).tint(Style.card)
                 } else {
                     Image(glyph: .send)
                         .font(.system(size: Self.plate * 0.45, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Style.card)
                 }
             }
             // 44 pt to touch around a 28 pt plate.

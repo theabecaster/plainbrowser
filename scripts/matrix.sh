@@ -135,10 +135,12 @@ pick_shots() {
       (( area > best_area )) && { best=$f; best_area=$area; }
     done
     [[ -n $best ]] || best=$(ls -S $dir/$base@*.png | head -1)
+    # -auto-orient: a screenshot carries its screen's orientation as metadata (the Duo open is a
+    # portrait buffer marked RightTop); the sheets drew it sideways without it.
     if [[ -n $crop && $best == *@2560x1440.png ]]; then
-      magick $best -crop $crop +repage $dir/$base.png
+      magick $best -auto-orient -crop $crop +repage $dir/$base.png
     else
-      magick $best $dir/$base.png
+      magick $best -auto-orient $dir/$base.png
     fi
     picked=${best:t}
     rm -f $dir/$base@*.png(N)

@@ -54,6 +54,8 @@ extension AppServices {
         }
         // A conversation the Passport opens shows in the window the person is in.
         PassportHost.shared.onOpenConversation = { [weak self] id in self?.frontBrowser?.openMessages(conversationID: id) }
+        // Notices' support line and Rules: a tab in the window in front, the Passport closed.
+        PassportHost.shared.onOpenURL = { [weak self] url in self?.frontBrowser?.open(externalURL: url) }
         // The event stream is held only while Plain is in front (docs/messages-api.md §6).
         let center = NotificationCenter.default
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in

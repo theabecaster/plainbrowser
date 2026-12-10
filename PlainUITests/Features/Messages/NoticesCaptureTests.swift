@@ -81,9 +81,13 @@ final class NoticesCaptureTests: XCTestCase {
         _ = field.waitFor(timeout: 5)
         if !app.keyboards.firstMatch.waitFor(timeout: 2) { field.tap() }
         app.typeText("I never sent those messages to anyone.")
+        // The keyboard settles first (an iPad's comes late and moves the sheet under the tap).
+        _ = app.keyboards.firstMatch.waitFor(timeout: 5)
         pause(0.8)
         attachEveryScreen("notices-banned-field")
-        app.buttons["notice.send"].tap()
+        let send = app.buttons["notice.send"]
+        send.waitForStableFrame(timeout: 5)
+        send.tap()
         _ = app.descendants(matching: .any)["notice.waiting"].waitFor(timeout: 10)
         pause(1)
         attachEveryScreen("notices-banned-sent")
@@ -133,8 +137,13 @@ final class NoticesCaptureTests: XCTestCase {
 
     private func open(_ app: XCUIApplication) {
         let row = app.buttons["passportNotices"]
-        if !row.waitFor(timeout: 15) {
-            app.swipeUp()
+        // Below the card on a short sheet (the Duo open, landscape): the Passport's list scrolls
+        // until the row is made, a few swipes at most.
+        let passport = app.descendants(matching: .any)["passport"].firstMatch
+        var swipes = 0
+        while !row.waitFor(timeout: swipes == 0 ? 15 : 2), swipes < 4 {
+            (passport.exists ? passport : app).swipeUp()
+            swipes += 1
         }
         row.tap()
         _ = app.descendants(matching: .any)["notices"].firstMatch.waitFor(timeout: 10)

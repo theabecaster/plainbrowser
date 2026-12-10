@@ -515,6 +515,11 @@ public final class NoticesCenter {
         }
     }
 
+    /// Waits for the limit's lift under way, if any (tests: the event, not a pause).
+    func limitLifted(_ id: String) async {
+        await limitTasks[id]?.value
+    }
+
     /// "Appeal sent" was shown; it settles into the entry's waiting line.
     public func settledSent(_ id: String) { justSent.remove(id) }
 

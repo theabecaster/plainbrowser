@@ -1233,6 +1233,6 @@ each, tested (`NoticeRulesTests`, `NoticesCenterTests`, `NoticesClientTests`, `N
 | "Questions: plainbrowser.com/support" | No appeal open: the window closed, closed by the person, answered, a report's outcome, or a value this build doesn't know | — |
 | A failure's line under the field | "Couldn't send. Try again." (a server failure), "You're offline." (no route), "You can appeal again at <time>." (429); the words stay | — |
 | A decision that moved on (`409 changed`) | The new decision replaces the entry (acknowledged at once); the draft stays and the field stays open if the new decision can be appealed | — |
-| Banned Passport's appeal | The ban's entry, once acknowledged: what the ban stops and what it was for, then its standing (the review link opens the field; "Appeal sent"; the answer); the support link otherwise. Its place is held while the server is asked, so nothing swaps | — |
+| Banned Passport's appeal | The ban's entry, once acknowledged: what it was for (joined to the reason line), what the ban stops, then its standing (the review link opens the field; "Appeal sent"; the answer); the support link otherwise. Its place is held while the server is asked, so nothing swaps | — |
 | Banned Passport's Notices row | The account has entries besides the standing ban | — |
 | The account push's tap | Opens Notices on the Passport, offline too (with Try Again); the Passport alone where the server has no Notices | Any other push without a category (matched by the server's exact words, "An update about your account") |

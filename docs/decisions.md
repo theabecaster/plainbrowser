@@ -14989,6 +14989,23 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
   are `NeedBanOK`; a 401 ends the session as any call does, nothing else does.
 - **A server without Notices hides everything** (`404` on the list or `seen`): no row, no
   toast, and the banned Passport keeps its support link.
+- **Design round 2 (lead, after the sheets):** the banned Passport's "For messages you sent." on a
+  line of its own, under "Your comments are hidden.", read as that sentence's reason; it joins the
+  reason line ("Reason: Harassment, for messages you sent."), in the design's words (§3). In the
+  list it goes under the rule it qualifies. The banned Passport reads top to bottom: what
+  happened and why, the appeal and its date, Notices, Sign Out, then Delete Account as quiet red
+  words (as on the signed-in Passport); at the accessibility sizes the glyph goes and the margin
+  shrinks so the appeal is above the fold on an iPhone 17 at AX3. The support line and Rules open
+  in a Plain tab, the Passport closing first (`PassportHost.onOpenURL`); production shows
+  plainbrowser.com/support (`FixedChoices.messagesSupportURL`, tested). The send arrow is cut in
+  the card's color: white on the dark accent was 2:1.
+- **The toast under a top bar rides the keyboard:** a cold launch into search on an iPad or the
+  Duo open put the address keyboard over the toast's place (the safe area's bottom), so a
+  claimed notice toast was never seen. `toastLow` now pins to the keyboard layout guide, whose
+  top is the safe area's bottom when no keyboard is up: every toast there, not only Notices'.
+- **Matrix sheets are auto-oriented:** the Duo open's screenshots are a portrait buffer marked
+  RightTop; `pick_shots` now applies the mark (`magick -auto-orient`), so the duo-inner sheets
+  are upright for every lane.
 - **Not in this lane:** the terms and privacy sentences of design §10 (R3) belong with the server
   lane's `docs/privacy.md` edits; Spanish strings come with the catalog pass.
 

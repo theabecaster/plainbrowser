@@ -80,6 +80,9 @@ public final class PassportHost {
     /// A conversation to open (Add, Message, Accept). The
     /// Passport has closed by the time this runs.
     public var onOpenConversation: ((String) -> Void)?
+    /// A web page to open in a tab (Notices' support line and Rules). The Passport has closed by
+    /// the time this runs. Nil: the system opens it.
+    public var onOpenURL: ((URL) -> Void)?
     /// A new account finished its print. When set, the Passport closes first (the host lands
     /// in Messages); otherwise it stays on the card.
     public var onSignedUp: (() -> Void)?
@@ -195,6 +198,12 @@ public final class PassportHost {
         self.coordinator = coordinator
         coordinator.onOpenConversation = { [weak self] id in
             self?.dismiss { self?.onOpenConversation?(id) }
+        }
+        if onOpenURL != nil {
+            coordinator.onOpenURL = { [weak self] url in
+                Signposts.signposter.emitEvent(Signposts.passportLink, "page")
+                self?.dismiss { self?.onOpenURL?(url) }
+            }
         }
         coordinator.onSignedUp = { [weak self] in
             guard let self else { return }

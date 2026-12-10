@@ -202,6 +202,18 @@ public final class PassportCoordinator {
 
     /// A conversation to open: the host closes the Passport and shows it.
     @ObservationIgnored public var onOpenConversation: ((String) -> Void)?
+    /// A web page Notices links to (the support page, the rules): the host closes the Passport
+    /// and opens it in a tab. Nil leaves it to the system.
+    @ObservationIgnored public var onOpenURL: ((URL) -> Void)?
+
+    /// Notices' links: in a tab of Plain's, the Passport closing first, where the host can.
+    var noticesOpenURL: OpenURLAction {
+        OpenURLAction { [weak self] url in
+            guard let open = self?.onOpenURL else { return .systemAction }
+            open(url)
+            return .handled
+        }
+    }
     /// A new account finished its print.
     @ObservationIgnored public var onSignedUp: (() -> Void)?
     /// An existing account signed in.

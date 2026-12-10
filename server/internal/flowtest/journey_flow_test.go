@@ -102,14 +102,27 @@ func TestStartFreshEmailsTheAccountOnce(t *testing.T) {
 		t.Fatalf("%d emails, want 1", len(sent))
 	}
 	m := sent[0]
-	if m.To != "ana@example.com" || m.Subject != "Messages started fresh on a new device" {
+	if m.To != "ana@example.com" || m.Subject != "Your Plain messages were reset" {
 		t.Fatalf("email %q to %q", m.Subject, m.To)
 	}
-	// The lead's exact words (2026-12-09).
-	want := "Messages for @ana started fresh on a new device on " + at.UTC().Format("January 2, 2006 at 15:04 UTC") +
-		". Your other devices were signed out of Messages.\n\nIf this wasn't you, secure this email account, then sign in to Plain again.\n\nPlain\n"
+	// The owner's exact words (2026-12-10).
+	want := "Messages for @ana were set up again on a new device on " + at.UTC().Format("January 2, 2006 at 15:04 UTC") +
+		". Your earlier messages are not on that device, and your other devices were signed out.\n\n" +
+		"If this was you, you don't need to do anything.\n\n" +
+		"If it wasn't you, someone else can read this email account. Do this, in order:\n" +
+		"1. Change the password of this email account.\n" +
+		"2. Open Plain on your phone, tap Messages and sign in again.\n" +
+		"3. Tap Start Fresh, not Use Another Device. That signs the other device out.\n\n" +
+		"Plain\n"
 	if m.Text != want {
 		t.Fatalf("text %q, want %q", m.Text, want)
+	}
+	// The HTML part has the same words, each step on its own line.
+	for _, line := range []string{"Your Plain messages were reset", "If this was you, you don&#39;t need to do anything.",
+		"1. Change the password of this email account.<br>2. Open Plain on your phone, tap Messages and sign in again.<br>3. Tap Start Fresh, not Use Another Device. That signs the other device out."} {
+		if !strings.Contains(m.HTML, line) {
+			t.Fatalf("the HTML part lacks %q", line)
+		}
 	}
 	// Text only: no link, no button, nothing that leads to a sign-in page.
 	for _, part := range []string{m.Text, m.HTML} {

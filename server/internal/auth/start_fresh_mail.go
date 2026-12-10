@@ -117,18 +117,30 @@ func StartFreshMessage(to, handle string, at time.Time, domain string) mail.Mess
 		who = "@" + handle
 	}
 	when := at.UTC().Format("January 2, 2006 at 15:04 UTC")
-	first := "Messages for " + who + " started fresh on a new device on " + when + ". Your other devices were signed out of Messages."
-	second := "If this wasn't you, secure this email account, then sign in to Plain again."
+	// The owner's words (2026-12-10): what happened, then what to do, in order.
+	const subject = "Your Plain messages were reset"
+	paragraphs := [][]string{
+		{"Messages for " + who + " were set up again on a new device on " + when + ". Your earlier messages are not on that device, and your other devices were signed out."},
+		{"If this was you, you don't need to do anything."},
+		{"If it wasn't you, someone else can read this email account. Do this, in order:",
+			"1. Change the password of this email account.",
+			"2. Open Plain on your phone, tap Messages and sign in again.",
+			"3. Tap Start Fresh, not Use Another Device. That signs the other device out."},
+	}
 	// The footer names Plain without its domain: mail apps turn a bare
 	// domain into a link, and this notice carries none.
-	text := first + "\n\n" + second + "\n\nPlain\n"
-	return mail.Message{To: to, Subject: "Messages started fresh on a new device", Text: text,
-		HTML: noticeHTML("Messages started fresh on a new device", first, second, domain)}
+	text := ""
+	for _, p := range paragraphs {
+		text += strings.Join(p, "\n") + "\n\n"
+	}
+	text += "Plain\n"
+	return mail.Message{To: to, Subject: subject, Text: text, HTML: noticeHTML(subject, paragraphs, domain)}
 }
 
-// noticeHTML dresses a two-paragraph notice like the code email
-// (emailCodeHTML): paper and ink, the mark from the web host, no link.
-func noticeHTML(title, first, second, domain string) string {
+// noticeHTML dresses a notice like the code email (emailCodeHTML): paper
+// and ink, the mark from the web host, no link. Each paragraph's lines
+// after its first (the steps) start on their own line.
+func noticeHTML(title string, paragraphs [][]string, domain string) string {
 	mark := ""
 	if domain != "" {
 		host := trimAPI(domain)
@@ -150,9 +162,31 @@ func noticeHTML(title, first, second, domain string) string {
 		`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:420px">` +
 		mark +
 		`<tr><td class="pl-ink" style="font-family:ui-serif,'New York',Georgia,'Times New Roman',serif;font-size:22px;line-height:28px;color:#0A2133;padding:0 0 20px 0">` + htmlEscape(title) + `</td></tr>` +
-		para(first, "0 0 12px 0") + para(second, "0 0 32px 0") +
+		noticeBody(paragraphs, para) +
 		`<tr><td class="pl-soft pl-rule" style="font-family:-apple-system,'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;color:#4E5D68;border-top:1px solid #E7DCCB;padding:16px 0 0 0">Plain</td></tr>` +
 		`</table></td></tr></table></body></html>`
+}
+
+// noticeBody renders the paragraphs: the last with the footer's room under it.
+func noticeBody(paragraphs [][]string, para func(s, pad string) string) string {
+	out := ""
+	for i, p := range paragraphs {
+		pad := "0 0 12px 0"
+		if i == len(paragraphs)-1 {
+			pad = "0 0 32px 0"
+		}
+		if len(p) == 1 {
+			out += para(p[0], pad)
+			continue
+		}
+		out += para(p[0], "0 0 8px 0")
+		lines := make([]string, 0, len(p)-1)
+		for _, l := range p[1:] {
+			lines = append(lines, htmlEscape(l))
+		}
+		out += strings.Replace(para("\x00", pad), "\x00", strings.Join(lines, "<br>"), 1)
+	}
+	return out
 }
 
 func htmlEscape(s string) string { return html.EscapeString(s) }

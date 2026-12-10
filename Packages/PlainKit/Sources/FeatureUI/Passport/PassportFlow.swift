@@ -452,7 +452,7 @@ public final class PassportFlow {
     /// The offer's own line: the session ended, or what Messages is.
     public var offerLine: String {
         switch (service.account, service.sessionEnd) {
-        case (.signInAgain, .replaced?): "Messages started fresh on another device."
+        case (.signInAgain, .replaced?): "Messages were reset on another device."
         case (.signInAgain, .removed?): "This device was removed from your account. Sign in again to use Messages here."
         case (.signInAgain, _): "Sign in again to use Messages."
         case (.signedOut, .accountDeleted?): "Your account was deleted from another device."

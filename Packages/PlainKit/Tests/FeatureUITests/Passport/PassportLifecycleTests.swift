@@ -49,7 +49,7 @@ struct PassportLifecycleTests {
         service.show(.signInAgain, end: .replaced, method: .email)
         let flow = flow(service)
         #expect(flow.stage == .email)
-        #expect(flow.endLine == "Messages started fresh on another device.")
+        #expect(flow.endLine == "Messages were reset on another device.")
         flow.closeEmail()
         #expect(flow.stage == .offer)
     }

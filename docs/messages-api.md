@@ -259,8 +259,8 @@ account's devices accepted, kept once per record id, numbered per account by `po
 **Start Fresh** (`identity/replace`, §4): limited to 3 in 24 hours per account, counted from
 `retired_account_keys` under the account lock; review accounts (`email_identities.review`) are
 exempt. The replacing transaction ends every other session of the account and writes one
-`start_fresh_mail` row; the minute job `start_fresh_mail` sends one text-only email ("Messages
-started fresh on a new device", no link) to the account's address when it has one and it is not a
+`start_fresh_mail` row; the minute job `start_fresh_mail` sends one text-only email ("Your Plain
+messages were reset": what happened, then three steps if it was not you; no link) to the account's address when it has one and it is not a
 review address, counted against the daily send budget. The row goes once the email is sent or
 can never be (no address, a review address, the account gone); a failed send (the budget, the mail
 provider, a restart mid-send) is tried again after 10 minutes, each wait twice the last, 9 tries

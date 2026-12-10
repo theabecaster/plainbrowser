@@ -68,6 +68,7 @@ import UIKit
         strip.onPick = { [weak self] person in self?.mentions.pick(person, how: "tap") }
         strip.translatesAutoresizingMaskIntoConstraints = false
         stripContainer.clipsToBounds = true
+        stripContainer.accessibilityElementsHidden = true
         stripContainer.addSubview(strip)
         NSLayoutConstraint.activate([
             strip.topAnchor.constraint(equalTo: stripContainer.topAnchor),
@@ -95,6 +96,8 @@ import UIKit
         controller.onFit = { [weak self] in self?.onSize() }
         controller.onListShown = { [weak self] shown in
             guard let self else { return }
+            // A closed strip keeps its rows at no height; VoiceOver must not reach them.
+            self.stripContainer.accessibilityElementsHidden = !shown
             self.onStrip(shown, shown ? self.stripHeight() : 0)
         }
         return controller

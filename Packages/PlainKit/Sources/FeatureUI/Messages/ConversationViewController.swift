@@ -665,11 +665,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 if wasAtEnd, pinned == nil { scrollToEnd(animated: false) } else { restoreAnchor() }
                 reconfigureVisible()
             } else if settles, Motion.prefersCrossfade {
-                // Reduce Motion: the new shape in a crossfade of the history, nothing moves.
+                // Reduce Motion: the new shape in a crossfade of the history, nothing moves: the
+                // block runs inside the transition's animation, so its layout is kept out of it.
                 Motion.crossfade(collectionView) {
-                    self.reconfigureVisible()
-                    self.collectionView.layoutIfNeeded()
-                    if wasAtEnd, pinned == nil { self.scrollToEnd(animated: false) } else { restoreAnchor() }
+                    UIView.performWithoutAnimation {
+                        self.reconfigureVisible()
+                        self.collectionView.layoutIfNeeded()
+                        if wasAtEnd, pinned == nil { self.scrollToEnd(animated: false) } else { restoreAnchor() }
+                    }
                 }
             } else if settles {
                 // A cover closing over its message, or opening off it (docs/ui-reference.md,

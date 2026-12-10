@@ -343,11 +343,14 @@ import Testing
     /// answer ("banned") arrives after the newer one's ("active") and says nothing, so a lifted
     /// ban stays lifted.
     @Test func anOvertakenBanStatusNeverBansAgain() async throws {
-        // Never activated: no stream, no account data or history work runs in the background,
-        // so nothing of Ana's is refused or asks for her status but these calls. The one answer
-        // held is `older`'s.
+        // Ana closed (sign-up starts her loops by itself): her loops and the work they left
+        // have ended and she is not active, so lifting the ban starts nothing, and nothing of hers
+        // is refused or asks for her status but these calls. The one answer held is `older`'s.
         let pair = try await Pair.make(activate: false)
+        try await pair.ana.engine.closeForTest()
+        try await pair.ben.engine.closeForTest()
         let path = "/v1/account/status"
+        let asked = await pair.server.count(path)
         await pair.server.ban("ana", rule: 3)
         #expect(try await pair.ana.engine.banRule() == 3)
         await pair.server.holdAnswers(path, of: "ana", true)
@@ -362,6 +365,7 @@ import Testing
             _ = try await older.value
             #expect(await pair.ana.engine.accountState.isReady, "the older answer banned the account again")
             #expect(await pair.ana.engine.session?.banned != true)
+            #expect(await pair.server.count(path) - asked == 3, "a status ask that is not this test's")
         } catch {
             await Self.letGo(path, older, pair)
             throw error
@@ -373,7 +377,10 @@ import Testing
     /// not left standing.
     @Test func anOlderStatusAnswerAppliesWhenTheNewerAskFails() async throws {
         let pair = try await Pair.make(activate: false)
+        try await pair.ana.engine.closeForTest() // as above: every status ask is this test's
+        try await pair.ben.engine.closeForTest()
         let path = "/v1/account/status"
+        let asked = await pair.server.count(path)
         await pair.server.ban("ana", rule: 3)
         #expect(try await pair.ana.engine.banRule() == 3)
         await pair.server.unban("ana")
@@ -388,6 +395,7 @@ import Testing
             await pair.server.releaseAnswers(path)
             _ = try await older.value
             #expect(await pair.ana.engine.accountState.isReady && pair.ana.engine.session?.banned == false)
+            #expect(await pair.server.count(path) - asked == 3, "a status ask that is not this test's")
         } catch {
             await Self.letGo(path, older, pair)
             throw error

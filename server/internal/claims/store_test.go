@@ -561,6 +561,7 @@ func TestBan(t *testing.T) {
 		t.Fatal(e.reason(a))
 	}
 	b := e.start(ben, "z.com")
+	e.clock.Advance(time.Second) // ben's claim is the older: it is offered first
 	c := e.start(cy, "z.com")
 	e.zone.add(name("z.com"), b.value)
 	e.zone.add(name("z.com"), c.value)

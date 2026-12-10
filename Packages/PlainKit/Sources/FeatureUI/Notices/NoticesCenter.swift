@@ -44,6 +44,12 @@ public final class NoticesCenter {
     /// In the server's order (the standing ban, waiting appeals, unseen, the rest).
     public private(set) var notices: [ModerationNotice] = []
     public private(set) var next: String?
+    /// The server's count of unseen entries, from the first page (`unseen`).
+    @ObservationIgnored private var unseenTotal = 0
+    /// A toast claimed (the server agreed it is shown) that could not show then: a sheet came up,
+    /// or Plain left the front, while the server answered. It shows at the next free moment; it
+    /// goes once Notices or the ban notice has shown its entry (never told twice).
+    @ObservationIgnored public private(set) var heldToast: Toast?
     public private(set) var isLoadingMore = false
     /// Under way: the first read, or acknowledging what the screen is about to draw.
     public private(set) var isWorking = false
@@ -183,6 +189,7 @@ public final class NoticesCenter {
             availability = .available
             notices = page.notices.compactMap { merged($0, at: started) }
             next = page.next
+            unseenTotal = page.unseen
             line = nil
             // Appeals open on entries that moved on lose their field (their draft stays).
             appeals = appeals.filter { id, state in state == .sending || notice(id)?.canAppeal == true }
@@ -221,6 +228,8 @@ public final class NoticesCenter {
         availability = .unknown
         notices = []
         next = nil
+        unseenTotal = 0
+        heldToast = nil
         line = nil
         appeals = [:]
         drafts = [:]
@@ -371,15 +380,51 @@ public final class NoticesCenter {
     /// removal, then answers): acknowledged first, so it is never shown for an entry the server
     /// retracted, and never again once seen. Nil when there is none or the server did not agree.
     public func claimToast() async -> Toast? {
-        guard availability == .available, !toldThisOpen, !claiming, let candidate = NoticeRules.toastCandidate(notices) else { return nil }
+        guard availability == .available, !toldThisOpen, !claiming else { return nil }
+        // One claimed before and never seen: it is this open's toast, with no second claim.
+        if let held = heldToast {
+            heldToast = nil
+            if stillCurrent(held) {
+                toldThisOpen = true
+                return held
+            }
+        }
         claiming = true
         defer { claiming = false }
+        guard let candidate = await toastCandidate() else { return nil }
         guard await acknowledge([candidate]) else { return nil }
         // The answer may have moved the entry on (a newer revision acknowledged in turn).
         guard let now = notice(candidate.id), acknowledged.contains(now.key), let kind = NoticeRules.toastKind(now) else { return nil }
         toldThisOpen = true
         Signposts.signposter.emitEvent(Signposts.noticesToast)
         return Toast(id: now.id, kind: kind, host: now.host, generation: generation, rev: now.rev)
+    }
+
+    /// The toast could not show after all (a sheet, or Plain left the front, while the server
+    /// answered): it waits for the next free moment instead of being lost.
+    public func hold(_ toast: Toast) {
+        guard stillCurrent(toast) else { return }
+        heldToast = toast
+    }
+
+    /// Notices or the ban notice showed the entries: a held toast would tell them twice.
+    public func told() {
+        heldToast = nil
+    }
+
+    /// The gravest unseen entry that deserves a toast, looking past the first page while the
+    /// server counts unseen entries not yet read (`noticesToastPages` pages at most).
+    private func toastCandidate() async -> ModerationNotice? {
+        var pages = 1
+        while true {
+            if let candidate = NoticeRules.toastCandidate(notices) { return candidate }
+            let unseenHere = notices.count(where: { !$0.seen })
+            guard next != nil, unseenTotal > unseenHere, pages < FixedChoices.noticesToastPages else { return nil }
+            let before = notices.count
+            await loadMore()
+            guard notices.count > before else { return nil }
+            pages += 1
+        }
     }
 
     // MARK: Appeals
@@ -483,6 +528,18 @@ public final class NoticesCenter {
                 guard generation == self.generation else { return }
                 appeals[id] = nil
             case .notFound:
+                // The entry is gone, or the server turned Notices off (§12b: every route answers
+                // 404 then). The words stay until the list says which: off keeps them for when
+                // Notices come back; on, the entry really went.
+                appeals[id] = .failed(.couldNotSend)
+                do {
+                    _ = try await client.list()
+                } catch {
+                    guard generation == self.generation else { return }
+                    if case .unavailable = error { handle(error, line: false) }
+                    return
+                }
+                guard generation == self.generation else { return }
                 remove(id, at: started)
                 appeals[id] = nil
                 drafts[id] = nil

@@ -24,6 +24,11 @@ extension FixedChoices {
     /// An acknowledgment can answer a newer revision of the same entry, which is acknowledged in
     /// turn; this many rounds at most, so a server that keeps moving never holds the screen.
     public static let noticesSeenRounds = 3
+    /// The open's toast looks this many pages deep for an unseen entry that deserves one: the
+    /// server lists waiting appeals and every unseen entry first, 50 a page, so fifty quiet ones
+    /// (holds, report outcomes) could push a removal to the second page and keep it from ever
+    /// being told. Three pages is a read or two more only for such an account.
+    public static let noticesToastPages = 3
     /// The person's own comment shows this many lines on an entry; a tap shows it whole.
     public static let noticesTextLines = 6
 }

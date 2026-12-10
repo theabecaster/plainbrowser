@@ -58,6 +58,8 @@ struct BannedAppealSection: View {
             await notices.refresh(force: notices.ban == nil)
             await acknowledgeBan()
             asked = true
+            // The ban notice told it: no held toast says it again.
+            notices.told()
         }
         // A newer revision of the ban (its appeal answered) while this is on screen: acknowledged
         // in turn, so its answer shows here.

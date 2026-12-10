@@ -96,6 +96,8 @@ struct NoticesView: View {
         .navigationTitle(NoticeWording.title)
         .task {
             let interval = Signposts.signposter.beginInterval(Signposts.noticesOpen)
+            // The entries are on screen: a toast held for one of them would tell it twice.
+            center.told()
             let wait = Task {
                 try? await Task.sleep(for: .milliseconds(500))
                 if !Task.isCancelled { showsWait = true }

@@ -431,6 +431,63 @@ import Testing
         #expect(center.ban?.appeal?.state == .waiting)
     }
 
+    // MARK: Review round 4
+
+    /// A toast the server agreed to that could not show then (a sheet came up meanwhile) shows at
+    /// the next open, with no second claim; Notices showing the entry first drops it.
+    @Test func aClaimedToastThatCouldNotShowWaitsForTheNextOpen() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        let toast = try #require(await center.claimToast())
+        center.hold(toast)
+        let calls = await server.acknowledged.count
+        center.beginOpen()
+        let again = try #require(await center.claimToast())
+        #expect(again.id == toast.id && again.rev == toast.rev)
+        #expect(await server.acknowledged.count == calls, "no second claim")
+        center.hold(again)
+        center.told()
+        center.beginOpen()
+        #expect(await center.claimToast() == nil, "Notices told it: never twice")
+    }
+
+    /// Fifty quiet unseen entries fill the first page: the removal behind them still gets its toast.
+    @Test func aRemovalBehindAPageOfQuietEntriesStillToasts() async throws {
+        let (server, center) = Self.make()
+        await server.add(ModerationNotice(id: "r1", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now.addingTimeInterval(-3600), host: "example.com", text: "x"), toast: true)
+        for i in 0..<50 {
+            await server.add(ModerationNotice(id: "h\(i)", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now.addingTimeInterval(Double(i)), text: "x"))
+        }
+        await center.becameActive()
+        #expect(center.notice("r1") == nil, "the first page is the holds")
+        let toast = try #require(await center.claimToast())
+        #expect(toast.id == "r1" && toast.kind == .removed)
+    }
+
+    /// Notices turned off while an appeal is written: the send's 404 keeps the words, and they
+    /// are there when Notices come back.
+    @Test func notFoundFromRoutesOffKeepsTheDraft() async {
+        let (server, center) = Self.make()
+        await Self.ready(server, center)
+        await server.setRoutesOff(true)
+        await center.sendAppeal("r1")
+        #expect(center.availability == .unavailable)
+        #expect(center.drafts["r1"] == "It was my own shop, not spam.")
+        await server.setRoutesOff(false)
+        await center.refresh(force: true)
+        #expect(center.notice("r1") != nil && center.drafts["r1"] == "It was my own shop, not spam.")
+    }
+
+    /// A 404 for an entry that really went (routes on) drops it and its words.
+    @Test func notFoundForAnEntryThatWentDropsIt() async {
+        let (server, center) = Self.make()
+        await Self.ready(server, center)
+        await server.retract("r1")
+        await center.sendAppeal("r1")
+        #expect(center.notice("r1") == nil && center.drafts["r1"] == nil && center.availability == .available)
+    }
+
     // MARK: Wording
 
     /// A release build's entries point at production's support page, never dev's.

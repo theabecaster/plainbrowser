@@ -17,7 +17,12 @@ extension BrowserViewController {
         Task { @MainActor [weak self] in
             guard let toast = await center.claimToast() else { return }
             // The server's answer took a moment: still in front, still this account's decision.
-            guard let self, self.isFreeForNoticeToast, center.stillCurrent(toast) else { return }
+            // Something came up meanwhile (a sheet, Plain left the front): the server already
+            // counts it as shown, so it waits for the next free moment rather than being lost.
+            guard let self, self.isFreeForNoticeToast, center.stillCurrent(toast) else {
+                center.hold(toast)
+                return
+            }
             self.tabsUI.toast.show(toast.message, button: NoticesCenter.Toast.button) {
                 PassportHost.shared.present(route: .notices)
             }

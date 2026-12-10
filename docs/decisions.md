@@ -15138,7 +15138,10 @@ in `makeMessagesController`, so the chat reaches the browser only through it.
   pane that had the whole width steps down to Narrow first (`messagesMakeWayForPage`).
 - **The mark** (`PlaceMark`, `placeMarkRow`): the target comes into view (`Motion.content`), then
   one pulse to `Motion.pulseScale` on `quick`, back on `zoomReturn`, the pressed wash
-  (`Palette.pressed`, the selection tint) in on `quick` and fading on `content`. A target wider
+  (`Palette.pressed`, the selection tint) in on `quick` and fading on `content`. In SwiftUI lists
+  the wash is a rounded highlight behind the row's content, inside its card, and pulses with it:
+  a row's `listRowBackground` never redrew for the change, and a ground set around the rows
+  (`paperRows` on a section) wins over the row's own, so markable rows draw their own paper. A target wider
   than 60% of the window (a full-width row) keeps its tint and does not scale: 4% of a row is
   16 pt past its card. Reduce Motion: the tint alone. VoiceOver moves to the target
   (`.layoutChanged`; `accessibilityFocused` in SwiftUI). It waits for the screen to rest first

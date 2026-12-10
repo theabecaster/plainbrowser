@@ -317,11 +317,19 @@ extension BrowserViewController {
         guard let candidate, candidate.window != nil, let root else { return nil }
         var opacity: CGFloat = 1
         var moved: [String] = []
+        var dissolving = false
         var walk: UIView? = candidate
         var depth = 0
         while let current = walk, current !== view.superview {
             guard let drawn = current.layer.presentation(), !drawn.isHidden else { return nil }
             opacity *= CGFloat(drawn.opacity)
+            // A crossfade of a container (Reduce Motion's form of a move): what shows is the
+            // container's old picture dissolving into its new one, not this view's own layers.
+            for key in current.layer.animationKeys() ?? [] {
+                if let fade = current.layer.animation(forKey: key) as? CATransition, fade.type == .fade, fade.duration >= 0.15 {
+                    dissolving = true
+                }
+            }
             // For a pop's trace: which animations move the chain (depth:key).
             for key in current.layer.animationKeys() ?? [] { moved.append("\(depth):\(key.suffix(14))") }
             if let mask = current.layer.mask, let keys = mask.animationKeys(), !keys.isEmpty { moved.append("\(depth):mask") }
@@ -332,7 +340,7 @@ extension BrowserViewController {
         var rect = drawn.convert(drawn.bounds, to: root)
         if let mask = drawn.mask { rect = rect.intersection(drawn.convert(mask.frame, to: root)) }
         guard !rect.isNull else { return nil }
-        return .init(rect: rect, opacity: opacity, root: root.bounds, moved: moved.joined(separator: "+"))
+        return .init(rect: rect, opacity: opacity, root: root.bounds, moved: moved.joined(separator: "+"), dissolving: dissolving)
     }
 
     /// The farthest the pane's spring can carry it: the divider's span while the divider moves
@@ -446,6 +454,9 @@ private final class DebugFrameWatch: NSObject {
 /// - Hidden or removed: only where none of it shows, or as transparent as a fade at 12 a second
 ///   could have left it.
 /// - Opacity: no faster than 12 a second over `long` (the fades run 0.2 s).
+/// - A crossfade of a container on its chain (Reduce Motion's form of a move, at least 0.15 s):
+///   the frame shows the dissolve, so what changes inside it is not a pop; the history starts
+///   again after it.
 /// A change of the window's bounds (rotation, a resize) starts the history again.
 @MainActor
 private final class DebugDrawnMotion {
@@ -455,6 +466,9 @@ private final class DebugDrawnMotion {
         var root: CGRect
         /// The animations on its chain, for a pop's trace.
         var moved = ""
+        /// Drawn inside a crossfade of at least 0.15 s of a container on its chain: the frame
+        /// shows that dissolve, not the view where its layers are.
+        var dissolving = false
         /// How far into sight it is: the smaller side of what shows inside the window, 0 when
         /// nothing wider and taller than 2 pt does.
         var depth: CGFloat {
@@ -505,6 +519,12 @@ private final class DebugDrawnMotion {
         )
         if recent.count > 5 { recent.removeFirst() }
         guard let previous else { return }
+        if previous.sample?.dissolving == true || sample?.dissolving == true {
+            // Across a crossfade the view changes inside the dissolve: its history starts again.
+            speed = nil
+            speedFromRest = nil
+            return
+        }
         // How far apart the two frames were made: at most `long`, at least `short`.
         let (short, long) = time.since(previous.time)
         let omega = Self.omega, slack = Self.slack, pull = omega * omega * travel

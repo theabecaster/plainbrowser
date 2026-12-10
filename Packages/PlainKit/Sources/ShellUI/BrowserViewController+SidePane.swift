@@ -439,7 +439,9 @@ extension BrowserViewController {
             done()
             return
         }
-        Motion.animate(Motion.sidebarSettle(flicked: flicked), changes: changes, completion: done)
+        // Reduce Motion: a 0.2 s crossfade of the window's content, as the side tabs do; the
+        // pane never cuts in or out (docs/ui-motion.md, rule 5).
+        Motion.animate(Motion.sidebarSettle(flicked: flicked), crossfading: view, changes: changes, completion: done)
     }
 
     #if DEBUG
@@ -581,7 +583,7 @@ extension BrowserViewController {
                 sidePaneUI.isAnimating = true
                 sidePaneUI.motionGeneration += 1
                 let generation = sidePaneUI.motionGeneration
-                Motion.animate(Motion.sidebarSettle(flicked: false), changes: {
+                Motion.animate(Motion.sidebarSettle(flicked: false), crossfading: view, changes: {
                     controller.view.transform = CGAffineTransform(
                         translationX: self.sidePaneDirection * self.sidePaneTravel(column), y: 0
                     )

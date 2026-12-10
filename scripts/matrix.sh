@@ -71,12 +71,14 @@ ROWS=(
   "duo-inner-portrait-dark|iPhone-Duo|Open+Rotate Right|large|dark|normal|"
   "se-dark|iPhone-SE-3rd-generation|portrait|large|dark|normal|"
   "17-motion|iPhone-17|portrait|large|light|reduce|"
+  "duo-inner-motion|iPhone-Duo|Open|large|light|reduce|"
   "17-contrast|iPhone-17|portrait|large|light|contrast|"
   "17-dark-contrast|iPhone-17|portrait|large|dark|contrast|"
   # iPad: full screen in both orientations, then system windows held at a size
   # (window:<orientation>:<width>x<height>, `-PlainWindowSize`, Windowed Apps on).
   "ipad-mini|iPad-mini-A20-Pro|portrait|large|light|normal|quick"
   "ipad-mini-land|iPad-mini-A20-Pro|landscape|large|light|normal|"
+  "ipad-mini-motion|iPad-mini-A20-Pro|portrait|large|light|reduce|"
   "ipad-air|iPad-Air-11-inch-M4|portrait|large|light|normal|"
   "ipad-air-land|iPad-Air-11-inch-M4|landscape|large|light|normal|"
   "ipad-pro|iPad-Pro-13-inch-M5-12GB|portrait|large|light|normal|"

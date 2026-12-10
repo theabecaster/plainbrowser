@@ -48,10 +48,12 @@ layout.
 | `duo-inner-dark` | iPhone Duo, open | inner, landscape | Dark appearance | full | The dark theme on the Duo's inner screen, where most chrome differs. |
 | `duo-inner-portrait-dark` | iPhone Duo, open, rotated | inner, portrait | Dark appearance | full | The dark theme on the inner screen held upright (its one-column layouts, such as the intro's). |
 | `17-motion` | iPhone 17 | portrait | Reduce Motion | full | Plain's transitions crossfade instead (`Motion.prefersCrossfade`); the captures still reach every state. |
+| `duo-inner-motion` | iPhone Duo, open | inner, landscape | Reduce Motion | full | The side pane's crossfade under Reduce Motion (it opens and closes beside the page, nothing slides). |
 | `17-contrast` | iPhone 17 | portrait | Increase Contrast | full | Glyphs and text on the glass, light and private, with the system's higher contrast (`simctl ui increase_contrast`). |
 | `17-dark-contrast` | iPhone 17 | portrait | Dark appearance, Increase Contrast | full | The same in the dark theme. |
 | `ipad-mini` | iPad mini (A20 Pro) | 744x1133 portrait | default | quick | The smallest iPad: the Duo inner screen's layout (top bar, strip) on its narrowest regular window. |
 | `ipad-mini-land` | iPad mini (A20 Pro) | 1133x744 landscape | default | full | The mini on its side: regular both ways, the rail and a split fit. |
+| `ipad-mini-motion` | iPad mini (A20 Pro) | 744x1133 portrait | Reduce Motion | full | The side pane's crossfade under Reduce Motion on the smallest iPad. |
 | `ipad-air` | iPad Air 11-inch (M4) | 820x1180 portrait | default | full | The common iPad size, upright. |
 | `ipad-air-land` | iPad Air 11-inch (M4) | 1180x820 landscape | default | full | The common iPad size on its side. |
 | `ipad-pro` | iPad Pro 13-inch (M5) | 1032x1376 portrait | default | full | The largest iPad, upright: nothing stretched or lost. |

@@ -770,6 +770,24 @@ Signposts: `messages.hidden.hide`, `messages.hidden.unhide`, `messages.hidden.sh
 `messages.hidden.showAll`, `messages.hidden.cover`, `messages.hidden.media` (events),
 `messages.hidden.ask` (interval).
 
+### Messages: mentions (2026-12-09, group-mentions lane)
+
+Rules: docs/decisions.md, "Messages: group mentions"; docs/research/group-mentions-design.md.
+Code: `MentionSuggestions`, `ChatComposerView+Mentions`, `ComposerMentionList`, `MessagesCore/Mentions.swift`.
+
+| What | Shows when | Never |
+|---|---|---|
+| The suggestions (above the field) | A group, the field writable, the caret right after `@` at a word's start and at most 32 characters, something matches; up to 4 rows, then they scroll | A DM; a read-only chat; inside a name already picked; after a line break; in an address; once 32 names are picked; after Escape for that `@` |
+| A row | A current member, not the user, not someone blocked; their picture, name, @username | Someone who left |
+| A picked name in the field (semibold, accent) | Its words are exactly the name it was picked as | Once edited: plain text |
+| A mention in a bubble (semibold; accent on others' bubbles) | An accepted range naming a current member | In a DM; a person who left (plain words); quotes, earlier versions, the list's line |
+| The wash behind a name | A mention of the user in someone else's bubble | The user's own bubbles |
+| The current name in place of the sent words | The words named that person when the message came | Words that did not (they stay as sent) |
+| `@` in a list row | A group with an unread mention of the user or reply to them | A DM; once read |
+
+Signposts: `messages.mention.suggest` (interval), `messages.mention.pick`, `messages.mention.open`
+(events).
+
 ### Messages: group photos (2026-12-09, group-photo lane)
 
 Rules: docs/decisions.md, "Messages: group photos". Code: `GroupPhotoControl`,

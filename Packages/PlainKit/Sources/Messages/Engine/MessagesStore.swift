@@ -270,7 +270,13 @@ final class MessagesStore: Sendable {
                 ALTER TABLE conversation ADD COLUMN photo_fresh_until INTEGER NOT NULL DEFAULT 0;
                 """)
         }
-        m.registerMigration("m14.list-time") { db in
+        // Group mentions (2026-12-09, docs/research/group-mentions-design.md): a message's
+        // mention ranges, bound to the text they count (`StoredMentions`): a path that changes
+        // `body` without them leaves ranges that no longer match, which readers ignore.
+        m.registerMigration("m14.mentions") { db in
+            try db.execute(sql: "ALTER TABLE message ADD COLUMN mentions TEXT; ALTER TABLE draft ADD COLUMN mentions TEXT")
+        }
+        m.registerMigration("m15.list-time") { db in
             // The list's time was the later of the time this phone wrote a conversation and its
             // newest message, so every chat restored from the history log after a reinstall
             // showed the time of the restore, in the order they were restored (owner,
@@ -424,6 +430,9 @@ struct OutboxContent: Codable, Sendable, Equatable {
     /// A `profile` that goes with a message of this account's: it may go to a DM that still
     /// waits for its accept (`MessagesEngine.mayPost`).
     var withMessage: Bool?
+    /// An edit's: the membership version its ranges were checked at, kept for its acknowledgement
+    /// (whatever the message's row holds by then).
+    var mentionVersion: UInt64?
 }
 
 /// The card members a message row keeps beside its indexed text columns (`message.card_data`).

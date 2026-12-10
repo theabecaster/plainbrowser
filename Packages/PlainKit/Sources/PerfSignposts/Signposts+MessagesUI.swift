@@ -6,7 +6,7 @@ extension Signposts {
     /// Interval: the Messages chip tapped (or the pane's section picked), until the list has drawn.
     public static let messagesOpen: StaticString = "messages.open"
     /// Interval: the one-time repair of every conversation's list time from its messages
-    /// (storage migration `m14.list-time`; docs/state-rules.md, "Messages: list order").
+    /// (storage migration `m15.list-time`; docs/state-rules.md, "Messages: list order").
     public static let messagesListTimeRepair: StaticString = "messages.listTimeRepair"
     /// Event: the list's order changed under the person: a conversation moved up with new
     /// activity (message: how many rows moved), or the move waited for a scroll or swipe to end.

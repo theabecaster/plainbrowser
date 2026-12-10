@@ -152,10 +152,10 @@ extension MessagesEngine {
                         WHERE m.conversation_id = c.id AND m.left_version IS NULL AND s.account_id = ?) AS my_role,
                       (SELECT group_concat(\(ShownName.sql(name: "n.display_name", handle: "n.handle")), ', ') FROM member m JOIN contact n ON n.id = m.contact_id
                         WHERE m.conversation_id = c.id AND m.left_version IS NULL AND n.account_id != ?) AS member_names,
-                      d.body AS draft,
+                      d.body AS draft, d.mentions AS draft_mentions,
                       (SELECT count(*) FROM member m WHERE m.conversation_id = c.id AND m.left_version IS NULL) AS members,
                       (SELECT count(*) FROM outbox o WHERE o.conversation_id = c.id AND o.kind = 0 AND o.state = 0) AS waiting,
-                      CASE WHEN c.kind = 1 AND c.muted_until IS NOT NULL THEN (SELECT count(*) FROM message u
+                      CASE WHEN c.kind = 1 THEN (SELECT count(*) FROM message u
                         WHERE u.conversation_id = c.id AND u.mentions_me = 1 AND u.counted = 1 AND u.state = 3 AND u.seq > c.read_seq) ELSE 0 END AS unread_mentions,
                       CASE WHEN c.state = 2 THEN (SELECT mc.actor_id = (SELECT self_contact_id FROM account WHERE id = 1) FROM membership_change mc
                         WHERE mc.conversation_id = c.id ORDER BY mc.version DESC, mc.seq DESC LIMIT 1) END AS self_acted_last,
@@ -305,6 +305,11 @@ extension MessagesEngine {
                 summary.isPinned = (r["pin_order"] as Int64?) != nil
                 summary.isMarkedUnread = (r["marked_unread"] as Int64) == 1
                 summary.unreadMentions = Int(r["unread_mentions"] as Int64)
+                if let draft = r["draft"] as String?, !draft.isEmpty {
+                    summary.draftMentions = StoredMentions.ranges(r["draft_mentions"], for: draft).map {
+                        OutgoingMention(accountID: $0.account.uuidString, range: $0.nsRange)
+                    }
+                }
                 summary.keyChanged = keyChanged[r["id"]] ?? []
                 out.conversations.append(summary)
                 if waiting, let peer, !isGroup {
@@ -358,7 +363,7 @@ extension MessagesEngine {
                 db,
                 sql: """
                     SELECT m.id, m.client_id, m.seq, m.sort_key, m.sent_at, m.kind, m.state, m.body, m.card_url, m.card_title, m.card_caption, m.card_author,
-                      m.card_data, m.edit_count, m.delivered, m.read, m.reply_to_id, m.reply_to_client_id,
+                      m.card_data, m.edit_count, m.delivered, m.read, m.reply_to_id, m.reply_to_client_id, m.mentions, m.membership_version, m.author_id,
                       a.account_id, a.handle, a.display_name,
                       (SELECT o.state FROM outbox o WHERE o.message_id = m.id AND o.kind = 0) AS outbox_state
                     FROM message m JOIN contact a ON a.id = m.author_id
@@ -571,6 +576,15 @@ extension MessagesEngine {
                     canUnsend: isMe && state != .unsent && Self.canUnsend(age: now - min(now, sentAt), confirmed: (r["seq"] as Int64?) != nil)
                 ))
                 items[items.count - 1].isHidden = state != .unsent && hiddenMarks.contains(client.uuidString)
+                if state != .unsent, r["mentions"] as String? != nil {
+                    items[items.count - 1].mentions = try Self.mentionSpans(
+                        stored: r["mentions"], text: body, author: r["author_id"], conversationRow: conversationRow, version: r["membership_version"], in: db
+                    ).map { m in
+                        var m = m
+                        m.isMe = m.accountID == me
+                        return m
+                    }
+                }
                 // A bubble takes faces; "Message unsent" and "Update Plain to see this message." are
                 // lines, and a face whose place is one of them shows nowhere: it never steps back
                 // onto an older message.

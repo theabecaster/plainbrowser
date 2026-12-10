@@ -939,7 +939,7 @@ Accepted limits:
     the `server_at` of the message with the highest `sort_key` below 2^62 that is not kind 3, and
     the newest `sent_at` of the user's own messages not yet ordered (`sort_key` from 2^62); the
     value it had (from `created_at`) when it has no message. Never the time this phone wrote the
-    row (a deletion reads it again, `relist`): migration `m14.list-time` dated every row by its
+    row (a deletion reads it again, `relist`): migration `m15.list-time` dated every row by its
     messages once;
   - `preview_message_id` = the `id` of the message with the highest `sort_key` that is not kind 3,
     or NULL.

@@ -130,6 +130,12 @@ public final class HistoryModel {
 
     // MARK: Loading
 
+    /// Returns once the search or page load last scheduled has ended (tests: a fixed wait for the
+    /// pause raced a loaded Mac).
+    func searchSettled() async {
+        await loadTask?.value
+    }
+
     private func scheduleReload(after delay: Duration?) {
         loadTask?.cancel()
         // Results for the old query or page are stale from now on, even if they arrive first.

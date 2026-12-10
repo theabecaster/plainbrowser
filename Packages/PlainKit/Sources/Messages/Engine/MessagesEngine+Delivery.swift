@@ -34,12 +34,16 @@ extension MessagesEngine {
     /// change made offline, a write that failed, a `settings` event missed while away), the
     /// profile (a rename on another phone, N9), and the history log's uploads.
     func syncAccountData() {
+        accountDataSyncs += 1
         Task {
             await self.syncSettings()
             await self.syncProfile()
             await self.flushHistory()
+            await self.endAccountDataSync()
         }
     }
+
+    private func endAccountDataSync() { accountDataSyncs -= 1 }
 
     /// What `pushSentKey` holds for a token: the device, the token and its environment.
     func pushKey(_ token: Data, sandbox: Bool) -> String? {

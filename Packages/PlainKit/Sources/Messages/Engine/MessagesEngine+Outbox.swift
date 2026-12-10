@@ -357,11 +357,12 @@ extension MessagesEngine {
                         )
                         // Edited while the copy was on its way: the copy gets the edit too.
                         if reached, seq > 0, let edited = try Row.fetchOne(
-                            db, sql: "SELECT body FROM message WHERE id = ? AND kind IN (0, 1, 6) AND state != ? AND edited_at > ?",
+                            db, sql: "SELECT body, mentions FROM message WHERE id = ? AND kind IN (0, 1, 6) AND state != ? AND edited_at > ?",
                             arguments: [message, StoredMessageState.unsent.rawValue, Int64(item.createdAt)]
                         ), let body: String = edited["body"] {
                             let content = OutboxContent(
-                                body: BodyEncoder.editText(target: item.clientID, text: body), envelopeClass: EnvelopeClass.control.rawValue,
+                                body: BodyEncoder.editText(target: item.clientID, text: body, ranges: StoredMentions.ranges(edited["mentions"], for: body)),
+                                envelopeClass: EnvelopeClass.control.rawValue,
                                 audience: .account, toAccount: to.uuidString
                             )
                             try Self.enqueue(
@@ -381,7 +382,22 @@ extension MessagesEngine {
                     let effect = try db.int("SELECT last_effect_seq FROM message WHERE id = ? AND state != ?", [message, StoredMessageState.unsent.rawValue])
                     if let effect, item.content.audience != .account, Int64(seq) > effect, try !Self.laterOwnEdit(message: message, after: item.createdAt, in: db),
                        case .editText(_, let text)? = try? Body.parse(item.content.body) {
-                        try db.execute(sql: "UPDATE message SET body = ?, last_effect_seq = ? WHERE id = ?", arguments: [text, Int64(seq), message])
+                        // The ranges keep the version they were checked at when the edit was made: the
+                        // edit's own (a remote edit since may have replaced the row's). Without it (an
+                        // edit queued before the field existed: only unreleased builds of this branch
+                        // queued edits with ranges), the row's.
+                        let checkedAt = try item.content.mentionVersion
+                            ?? StoredMentions.version(String.fetchOne(db, sql: "SELECT mentions FROM message WHERE id = ?", arguments: [message]))
+                        try db.execute(
+                            sql: "UPDATE message SET body = ?, last_effect_seq = ?, mentions = ? WHERE id = ?",
+                            arguments: [
+                                text, Int64(seq),
+                                StoredMentions.bind(
+                                    MessageMentions.ranges(inBody: item.content.body).map { StoredMention(range: $0, named: true) }, to: text, version: checkedAt
+                                ),
+                                message,
+                            ]
+                        )
                     } else {
                         try db.execute(sql: "UPDATE message SET last_effect_seq = max(last_effect_seq, ?) WHERE id = ?", arguments: [Int64(seq), message])
                     }
@@ -803,7 +819,7 @@ extension MessagesEngine {
             let rows = try Row.fetchAll(
                 db,
                 sql: """
-                    SELECT x.message_id, x.content, m.conversation_id, m.state, m.kind, m.body, m.edit_count, m.sent_at FROM message_exclusion x
+                    SELECT x.message_id, x.content, m.conversation_id, m.state, m.kind, m.body, m.mentions, m.edit_count, m.sent_at FROM message_exclusion x
                     JOIN message m ON m.id = x.message_id
                     WHERE x.contact_id = ? AND x.delivered = 0 AND m.seq IS NOT NULL
                       AND (x.copy_client_id IS NULL OR (x.copy_seq IS NULL AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.client_id = x.copy_client_id)))
@@ -821,7 +837,18 @@ extension MessagesEngine {
                 copy.pingAccounts = copy.pingAccounts.filter { $0 == account.uuidString }
                 // An edit made meanwhile: the copy carries the text as it is now.
                 if Self.editableKinds.contains(r["kind"] as Int64), (r["edit_count"] as Int64) > 0, let body = r["body"] as String? {
-                    copy.body = BodyEncoder.replacingText(in: copy.body, with: body, mentions: copy.pingAccounts.compactMap(ID16.init(uuidString:)))
+                    let original = copy.body
+                    let pinged = copy.pingAccounts
+                    let fitted = BodyEncoder.fitting(StoredMentions.ranges(r["mentions"], for: body), text: body) { ranges in
+                        BodyEncoder.replacingText(
+                            in: original, with: body, mentions: BodyEncoder.handleIDs(ranges, in: body).filter { pinged.contains($0.uuidString) },
+                            ranges: ranges
+                        )
+                    }
+                    copy.body = fitted.body
+                    // A mention edited away pings nobody.
+                    let still = Set(BodyEncoder.ids(fitted.ranges).map(\.uuidString))
+                    copy.pingAccounts = copy.pingAccounts.filter(still.contains)
                 }
                 let client = Identifiers.makeClientID(nowMs: now)
                 let message: Int64 = r["message_id"]
@@ -844,7 +871,8 @@ extension MessagesEngine {
     /// An unsend or an edit of a message also reaches the copies made for accounts it left out:
     /// each copy is its own message on that account's devices.
     nonisolated static func followCopies(
-        of message: Int64, conversationRow: Int64, kind: StoredOutboxKind, editedText: String? = nil, nowMs: UInt64, in db: Database,
+        of message: Int64, conversationRow: Int64, kind: StoredOutboxKind, editedText: String? = nil, editedRanges: [MentionRange] = [],
+        nowMs: UInt64, in db: Database,
         body: (_ copy: ID16, _ copySeq: UInt64) -> (body: Data, retractSeq: UInt64?)
     ) throws {
         // A copy not sealed yet: an unsend takes it back; an edit sends the copy with the new text.
@@ -854,7 +882,17 @@ extension MessagesEngine {
         } else if let editedText {
             for r in try Row.fetchAll(db, sql: "SELECT id, content FROM outbox WHERE message_id = ? AND kind = 0 AND state IN (0, 1)", arguments: [message]) {
                 guard var copy = try? JSONDecoder().decode(OutboxContent.self, from: r["content"] as Data), copy.audience == .account else { continue }
-                copy.body = BodyEncoder.replacingText(in: copy.body, with: editedText, mentions: copy.pingAccounts.compactMap(ID16.init(uuidString:)))
+                let original = copy.body
+                let pinged = copy.pingAccounts
+                let fitted = BodyEncoder.fitting(editedRanges, text: editedText) { ranges in
+                    BodyEncoder.replacingText(
+                        in: original, with: editedText,
+                        mentions: BodyEncoder.handleIDs(ranges, in: editedText).filter { pinged.contains($0.uuidString) }, ranges: ranges
+                    )
+                }
+                copy.body = fitted.body
+                let still = Set(BodyEncoder.ids(fitted.ranges).map(\.uuidString))
+                copy.pingAccounts = copy.pingAccounts.filter(still.contains)
                 try db.execute(sql: "UPDATE outbox SET content = ? WHERE id = ?", arguments: [try JSONEncoder().encode(copy), r["id"] as Int64])
             }
         }

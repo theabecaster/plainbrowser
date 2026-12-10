@@ -53,7 +53,8 @@ extension MessagesEngine {
     /// Stores a message with photos and videos (one `media` message) or one file. True once the
     /// message, its rows and its outbox item are durable, or when this device already holds a
     /// message with that id; false when nothing was stored (`failure` names a size refusal).
-    func storeMedia(_ message: OutgoingMessage, client: ID16, conversation: ID16, text: String) async -> Bool {
+    /// - Parameter ranges: the caption's mentions (design §4.2), counted in `text`.
+    func storeMedia(_ message: OutgoingMessage, client: ID16, conversation: ID16, text: String, ranges: [MentionRange] = []) async -> Bool {
         guard let store, let own, let folder = attachmentsFolder(), let senderTs = Identifiers.clientIDTimestamp(client) else { return false }
         let attachments = message.attachments
         let isFile = attachments.first?.kind == .file
@@ -93,12 +94,13 @@ extension MessagesEngine {
             try db.execute(
                 sql: """
                     INSERT INTO message (conversation_id, author_id, client_id, sort_key, membership_version, sent_at, kind, state, body,
-                      card_title, reply_to_id, reply_to_author_id, reply_to_client_id, author_device)
-                    VALUES (?, ?, ?, 0, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?)
+                      card_title, reply_to_id, reply_to_author_id, reply_to_client_id, author_device, mentions)
+                    VALUES (?, ?, ?, 0, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
                     """,
                 arguments: [
                     conversationRow, me, client.bytes, Int64(senderTs), (isFile ? StoredMessageKind.file : .media).rawValue,
                     text.isEmpty ? nil : text, title, reply?.row, reply?.authorContact, reply?.client.bytes, own.device.uuidString,
+                    StoredMentions.bind(ranges, to: text.isEmpty ? nil : text),
                 ]
             )
             let messageID = db.lastInsertedRowID
@@ -123,7 +125,8 @@ extension MessagesEngine {
             // The body is written once every item is up; until then the item is `uploading` (6).
             let content = OutboxContent(
                 body: BodyEncoder.text(text.isEmpty ? title : text), envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone,
-                replyClientID: reply?.client.uuidString, replyAuthor: reply?.author.uuidString
+                replyClientID: reply?.client.uuidString, replyAuthor: reply?.author.uuidString,
+                pingAccounts: BodyEncoder.ids(ranges).map(\.uuidString)
             )
             try Self.enqueue(content, kind: .message, clientID: client, conversationRow: conversationRow, messageID: messageID, nowMs: now, in: db)
             try db.execute(sql: "UPDATE outbox SET state = 6 WHERE client_id = ?", arguments: [client.bytes])
@@ -442,26 +445,50 @@ extension MessagesEngine {
         guard !Task.isCancelled else { return }
         // Every item is up: the body, and the outbox item becomes ready.
         let body: Data
-        let caption = try? await store.read { db in try String.fetchOne(db, sql: "SELECT body FROM message WHERE id = ?", arguments: [message]) }
-        let text = caption ?? nil
-        if refs.first?.kind == .file, let f = refs.first {
-            body = BodyEncoder.file(Self.refMembers(f, includePicture: false), text: text)
-        } else {
-            body = BodyEncoder.media(refs.map { Self.refMembers($0, includePicture: true) }, text: text)
+        let caption = try? await store.read { db -> (body: String?, mentions: String?)? in
+            try Row.fetchOne(db, sql: "SELECT body, mentions FROM message WHERE id = ?", arguments: [message]).map { ($0["body"], $0["mentions"]) }
         }
+        let text: String? = caption?.body
+        // The caption's mentions, still bound to the caption (an edit meanwhile replaced both).
+        let ranges = StoredMentions.ranges(caption?.mentions, for: text)
+        let fitted: (body: Data, ranges: [MentionRange])
+        if refs.first?.kind == .file, let f = refs.first {
+            fitted = BodyEncoder.fitting(ranges, text: text ?? "") { BodyEncoder.file(Self.refMembers(f, includePicture: false), text: text, ranges: $0) }
+        } else {
+            fitted = BodyEncoder.fitting(ranges, text: text ?? "") { BodyEncoder.media(refs.map { Self.refMembers($0, includePicture: true) }, text: text, ranges: $0) }
+        }
+        body = fitted.body
+        // The ranges that fit with the items' refs: who gets `ping`, and what the sender's own
+        // bubble shows, follow them in the same write (design §4.2, "Byte budget"); a caption
+        // edited while the items went up has its own ranges, and its own people to ping.
+        let kept = fitted.ranges
         let now = nowMs
         // Not stored: every item is up, so the transfers write the body on their next look
         // (`startDueTransfers` finds a message whose items are all finalized).
-        guard await store.attempt("messages.mediaBody", { db -> Void in
+        // False: the caption changed (or could not be read) since the body was made: the next
+        // look makes it again from the message as it is now.
+        let written = await store.attempt("messages.mediaBody", { db -> Bool in
             guard let row = try Row.fetchOne(db, sql: "SELECT content FROM outbox WHERE id = ? AND client_id = ? AND state = 6", arguments: [read.outboxID, client.bytes]),
                   var content = try? JSONDecoder().decode(OutboxContent.self, from: row["content"] as Data)
-            else { return }
+            else { return true }
+            guard caption != nil, try db.int("SELECT 1 FROM message WHERE id = ? AND body IS ? AND mentions IS ?", [message, text, caption?.mentions]) != nil
+            else { return false }
             content.body = body
+            content.pingAccounts = BodyEncoder.ids(kept).map(\.uuidString)
+            // The ranges keep the version they were checked at (a caption edited meanwhile was
+            // checked at its edit's), as an acknowledged edit's do.
+            let checkedAt = StoredMentions.version(caption?.mentions)
+            try db.execute(
+                sql: "UPDATE message SET mentions = ? WHERE id = ?",
+                arguments: [StoredMentions.bind(kept.map { StoredMention(range: $0, named: true) }, to: text, version: checkedAt), message]
+            )
             try db.execute(
                 sql: "UPDATE outbox SET content = ?, state = 1, next_attempt_at = ? WHERE id = ? AND client_id = ?",
                 arguments: [try JSONEncoder().encode(content), Int64(now), read.outboxID, client.bytes]
             )
-        }) != nil else {
+            return true
+        })
+        guard written == true else {
             wakeTransfers(at: nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000))
             return
         }

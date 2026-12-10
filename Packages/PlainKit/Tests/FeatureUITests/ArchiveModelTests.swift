@@ -210,7 +210,7 @@ struct ArchiveModelTests {
         #expect(model.rows.count == FixedChoices.archivedTabLimit)
         #expect(model.rows.map(\.id) == tabs.map(\.id), "newest first across sections")
         model.query = "page"
-        try await Task.sleep(for: FixedChoices.historySearchDelay * 4)
+        await model.searchSettled()
         #expect(model.rows.count == FixedChoices.archiveSearchLimit)
     }
 
@@ -249,7 +249,7 @@ struct ArchiveModelTests {
         let model = ArchiveModel(store: archive, onRestore: { _ in }, onDelete: { _ in })
         await model.load()
         model.query = "rec"
-        try await Task.sleep(for: FixedChoices.historySearchDelay * 4)
+        await model.searchSettled()
         #expect(model.rows.map(\.title) == ["Recipes"])
         #expect(await archive.queries.last == "rec")
     }

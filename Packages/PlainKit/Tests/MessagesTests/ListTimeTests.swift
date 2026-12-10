@@ -149,7 +149,7 @@ import Testing
         #expect(try await time(store) == 10_000)
     }
 
-    /// The repair (migration `m14.list-time`): rows dated by their restore take their latest
+    /// The repair (migration `m15.list-time`): rows dated by their restore take their latest
     /// message's time; an empty conversation keeps its own; a second run changes nothing.
     @Test func theRepairDatesEachRowByItsLastMessage() async throws {
         let (store, contact) = try await store()

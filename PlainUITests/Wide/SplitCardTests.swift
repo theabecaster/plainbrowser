@@ -90,6 +90,22 @@ final class SplitCardTests: XCTestCase {
         cards(app).matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
     }
 
+    // MARK: Launch
+
+    /// `-PlainOpen` pages keep their tabs while their first loads wait (`-PlainHoldCookieLoads`:
+    /// the session cookie check holding loads, as a slow network process does on a loaded test
+    /// Mac). The first page fills the launch's fallback tab; the seed then dropped that tab as
+    /// "empty" because its load had not started, and only B and C were left (2026-12-10).
+    func testLaunchPagesKeepTheirTabsWhileLoadsWait() throws {
+        let app = try launch(extra: ["-PlainHoldCookieLoads", "6"])
+        let tabs = stripTabs(app)
+        wait("three tabs in the strip", timeout: 30) { tabs.count == 3 && self.heading(app, "C").exists }
+        for (index, name) in [(0, "A"), (1, "B")] {
+            tabs.element(boundBy: index).tap()
+            wait("page \(name) shows", timeout: 20) { self.heading(app, name).exists }
+        }
+    }
+
     // MARK: One card
 
     /// The split's two pages sit side by side at a seam as one card, with one ×: Close Split.

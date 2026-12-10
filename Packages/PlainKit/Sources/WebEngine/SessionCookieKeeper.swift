@@ -129,6 +129,9 @@ public final class SessionCookieKeeper {
         // Loads wait for the check, but never longer than `sessionCookiesWait`: a network process
         // slow to start must not leave the page blank. The check goes on after that.
         let gate = Task { [weak self] in
+            #if DEBUG
+            await Self.debugHoldLoads()
+            #endif
             await withWebKitTimeout(fallback: (), timeout: EngineChoices.sessionCookiesWait) { done in
                 Task { await work.value; done(()) }
             }
@@ -142,6 +145,19 @@ public final class SessionCookieKeeper {
 
     /// The check itself, which the gate (`ready`) may stop waiting for.
     private var running: Task<Void, Never>?
+
+    #if DEBUG
+    /// Debug builds only (`-PlainHoldCookieLoads <seconds>`): loads wait that much longer for the
+    /// first check, as on a loaded test Mac, where a slow network process held a launch's pages
+    /// for seconds. For UI tests of what happens to a tab while its first load waits
+    /// (`SplitCardTests.testLaunchPagesKeepTheirTabsWhileLoadsWait`).
+    private static func debugHoldLoads() async {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-PlainHoldCookieLoads"), arguments.indices.contains(index + 1),
+              let seconds = Double(arguments[index + 1]), seconds > 0 else { return }
+        try? await Task.sleep(for: .seconds(seconds))
+    }
+    #endif
 
     private func checkNow() async {
         let signposter = Signposts.signposter

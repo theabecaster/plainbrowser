@@ -144,8 +144,13 @@ if (( slots == 2 )) && [[ $host == (local|device|duo|auto:*) ]]; then
   echo "plain-remote: PLAIN_REMOTE_SLOTS=2 needs one test Mac" >&2; exit 2
 fi
 prio=${PLAIN_PRIORITY:-0}
+# For the queue's own tests only (scripts/lib/plain-remote-test.zsh): the folder that holds the
+# locks, marks and tickets (on a remote host, the same variable there; ssh never sends it, so the
+# test Macs always use /tmp), and the polling interval.
+qtmp=${PLAIN_REMOTE_TMP:-/tmp} poll=${PLAIN_REMOTE_POLL:-20}
+[[ $poll == <1-> ]] || { echo "plain-remote: PLAIN_REMOTE_POLL is whole seconds" >&2; exit 2; }
 # 0 = no other lane holds priority on this host (the local check runs here, remote via ssh).
-held_check='for f in /tmp/plain-priority.*; do [ -e "$f" ] || continue; [ "$f" = /tmp/plain-priority.'"$lane"' ] && continue; [ -n "$(find "$f" -mmin -180 2>/dev/null)" ] && exit 1; done; exit 0'
+held_check='t=${PLAIN_REMOTE_TMP:-/tmp}; for f in "$t"/plain-priority.*; do [ -e "$f" ] || continue; [ "$f" = "$t/plain-priority.'"$lane"'" ] && continue; [ -n "$(find "$f" -mmin -180 2>/dev/null)" ] && exit 1; done; exit 0'
 
 # Runs inside a slot (sh, the same on every Mac): drops this lane's priority mark on the host,
 # runs the command in a login shell (for Homebrew's PATH), then logs the job.
@@ -154,7 +159,7 @@ held_check='for f in /tmp/plain-priority.*; do [ -e "$f" ] || continue; [ "$f" =
 # $7 the host's alias for the log and the last line (never the machine's own name).
 inner='slot=$1 dir=$2 lane=$3 queued=$4 cmd=$5 ran=$6 label=${7:-host}
 : >"$ran"
-rm -f "/tmp/plain-priority.$lane" 2>/dev/null
+rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null
 case $dir in /*) ;; *) dir=$HOME/$dir ;; esac
 if [ "$slot" = local ] || [ "$slot" = device ]; then log=$HOME/Library/Logs/plain-queue.log; else log=$HOME/plain-lanes/.queue.log; fi
 start=$(date +%s)
@@ -162,7 +167,7 @@ start=$(date +%s)
 # live one. Taking and dropping it, and refreshing the lane mark, happen under the reaper lock, so
 # the reaper sees either the lease or a fresh mark, never neither.
 lease=""
-reaplock() { /usr/bin/lockf -k -t 120 /tmp/plain-lanes-reap.lock /bin/sh -c "$1" lease "$lease" "$dir"; }
+reaplock() { /usr/bin/lockf -k -t 120 "${PLAIN_REMOTE_TMP:-/tmp}/plain-lanes-reap.lock" /bin/sh -c "$1" lease "$lease" "$dir"; }
 release() {
   [ -n "$lease" ] || return 0
   reaplock '\''[ -f "$2/.plain-lane" ] && touch "$2/.plain-lane"; rm -f "$1"'\''
@@ -195,23 +200,23 @@ exit $r'
 # status of the command passes through unchanged.
 # $1 inner, $2 slots, $3 the started-path, $4 the host's alias, then inner's folder, lane, queued,
 # command
-outer='inner=$1 n=$2 ran=$3 label=$4; shift 4
+outer='inner=$1 n=$2 ran=${PLAIN_REMOTE_TMP:-/tmp}/$3 label=$4 t=${PLAIN_REMOTE_TMP:-/tmp}; shift 4
 if [ "$n" = 2 ]; then
-  /usr/bin/lockf -s -t 0 -k /tmp/plain-sim-1.lock /usr/bin/lockf -s -t 0 -k /tmp/plain-sim-2.lock /bin/sh -c "$inner" inner 1+2 "$@" "$ran" "$label"
+  /usr/bin/lockf -s -t 0 -k "$t/plain-sim-1.lock" /usr/bin/lockf -s -t 0 -k "$t/plain-sim-2.lock" /bin/sh -c "$inner" inner 1+2 "$@" "$ran" "$label"
   r=$?; [ $r -ne 75 ] && rm -f "$ran"; exit $r
 fi
-for s in 1 2; do /usr/bin/lockf -s -t 0 -k /tmp/plain-sim-$s.lock /bin/sh -c "$inner" inner $s "$@" "$ran" "$label"; r=$?
+for s in 1 2; do /usr/bin/lockf -s -t 0 -k "$t/plain-sim-$s.lock" /bin/sh -c "$inner" inner $s "$@" "$ran" "$label"; r=$?
   [ $r -ne 75 ] && { rm -f "$ran"; exit $r; }; [ -e "$ran" ] && exit 75; done
 exit 75'
 
 marked=()
-unmark() { for h in $marked; do if [[ $h == local ]]; then rm -f /tmp/plain-priority.$lane; else ssh -o ConnectTimeout=10 "$h" "rm -f /tmp/plain-priority.$lane" 2>/dev/null; fi; done; }
+unmark() { for h in $marked; do if [[ $h == local ]]; then rm -f $qtmp/plain-priority.$lane; else ssh -o ConnectTimeout=10 "$h" "rm -f \${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null; fi; done; }
 # Before trying a free slot on <host>: drop the marks everywhere else (the job is about to start;
 # the mark on <host> goes from inside its slot). After a lost race (75): put them back.
 unmark_others() { (( prio )) || return 0; local keep=$1 h; for h in $marked; do [[ $h == $keep ]] && continue
-  if [[ $h == local ]]; then rm -f /tmp/plain-priority.$lane; else ssh -o ConnectTimeout=10 "$h" "rm -f /tmp/plain-priority.$lane" 2>/dev/null; fi; done; }
+  if [[ $h == local ]]; then rm -f $qtmp/plain-priority.$lane; else ssh -o ConnectTimeout=10 "$h" "rm -f \${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null; fi; done; }
 remark() { (( prio )) || return 0; local h; for h in $marked; do
-  if [[ $h == local ]]; then touch /tmp/plain-priority.$lane; else ssh -o ConnectTimeout=10 "$h" "touch /tmp/plain-priority.$lane" 2>/dev/null; fi; done; }
+  if [[ $h == local ]]; then touch $qtmp/plain-priority.$lane; else ssh -o ConnectTimeout=10 "$h" "touch \${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null; fi; done; }
 orphaned() { [[ $(ps -o ppid= -p $$ 2>/dev/null | tr -d ' ') == 1 ]]; }
 gone() { orphaned && { echo "plain-remote: parent gone; not running" >&2; exit 1; }; return 0; }
 # Called once per polling round: stop after PLAIN_REMOTE_TRY's one round or PLAIN_REMOTE_WAIT.
@@ -224,10 +229,10 @@ give_up() {
 if (( prio )); then
   trap 'unmark' EXIT
   trap 'unmark; exit 130' INT TERM HUP
-  if [[ $host == auto:* || $host == local ]]; then touch /tmp/plain-priority.$lane; marked+=(local); fi
+  if [[ $host == auto:* || $host == local ]]; then touch $qtmp/plain-priority.$lane; marked+=(local); fi
   for h in $hosts; do
     (( ${marked[(Ie)$h]} )) && continue
-    ssh -o ConnectTimeout=10 "$h" "touch /tmp/plain-priority.$lane" 2>/dev/null && marked+=($h)
+    ssh -o ConnectTimeout=10 "$h" "touch \${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null && marked+=($h)
   done
 fi
 local_held() { /bin/sh -c "$held_check"; (( $? != 0 )); }
@@ -235,9 +240,9 @@ local_held() { /bin/sh -c "$held_check"; (( $? != 0 )); }
 run_local() {
   [[ -n $src ]] || { echo "plain-remote: local needs a git worktree" >&2; exit 2; }
   local ran r
-  ran=$(mktemp /tmp/plain-remote-ran.XXXXXX) || exit 1
+  ran=$(mktemp $qtmp/plain-remote-ran.XXXXXX) || exit 1
   rm -f $ran
-  ( cd "$src" && /usr/bin/lockf -s -t 0 -k /tmp/plain-local.lock /usr/bin/nice -n 10 /bin/sh -c "$inner" inner local "$src" "$lane" $queued "$cmd" $ran local ); r=$?
+  ( cd "$src" && /usr/bin/lockf -s -t 0 -k $qtmp/plain-local.lock /usr/bin/nice -n 10 /bin/sh -c "$inner" inner local "$src" "$lane" $queued "$cmd" $ran local ); r=$?
   # The command itself exited 75: pass it on, never run it again.
   if (( r == 75 )) && [[ -e $ran ]]; then rm -f $ran; exit 75; fi
   rm -f $ran
@@ -245,17 +250,17 @@ run_local() {
 }
 # The test iPhone: one job at a time, in the worktree itself. 75 = taken.
 if [[ $host == device || $host == duo ]]; then
-  phonelock=/tmp/plain-device.lock; phone=test; [[ $host == duo ]] && { phonelock=/tmp/plain-duo.lock; phone=duo; }
+  phonelock=$qtmp/plain-device.lock; phone=test; [[ $host == duo ]] && { phonelock=$qtmp/plain-duo.lock; phone=duo; }
   [[ -n $src ]] || { echo "plain-remote: device needs a git worktree" >&2; exit 2; }
   while true; do
-    ran=$(mktemp /tmp/plain-remote-ran.XXXXXX) || exit 1
+    ran=$(mktemp $qtmp/plain-remote-ran.XXXXXX) || exit 1
     rm -f $ran
     ( cd "$src" && PLAIN_ON_DEVICE=1 PLAIN_PHONE=$phone /usr/bin/lockf -s -t 0 -k $phonelock /bin/sh -c "$inner" inner device "$src" "$lane" $queued "$cmd" $ran $host ); r=$?
     if (( r == 75 )) && [[ -e $ran ]]; then rm -f $ran; exit 75; fi
     rm -f $ran
     [[ $r -ne 75 ]] && exit $r
     give_up
-    sleep 20
+    sleep $poll
   done
 fi
 if [[ $host == local ]]; then
@@ -266,14 +271,14 @@ if [[ $host == local ]]; then
       [[ $r -ne 75 ]] && exit $r
     fi
     give_up
-    sleep 20
+    sleep $poll
   done
 fi
 # auto: this Mac's one slot is tried on every round, not only the first (exit 75 = busy).
 try_local() {
   [[ $host == auto:* ]] || return 0
   (( prio )) || ! local_held || return 0
-  /usr/bin/lockf -s -t 0 -k /tmp/plain-local.lock true || return 0
+  /usr/bin/lockf -s -t 0 -k $qtmp/plain-local.lock true || return 0
   unmark_others local
   gone
   run_local; local r=$?
@@ -288,7 +293,7 @@ synced=()
 reap='cd "$HOME/plain-lanes" || exit 0
 old=$(find . -mindepth 2 -maxdepth 2 -name .plain-lane -mmin +2880 2>/dev/null | cut -d/ -f2)
 [ -n "$old" ] || exit 0
-gone=$(/usr/bin/lockf -k -t 60 /tmp/plain-lanes-reap.lock /bin/sh -c '\''for l in $2; do [ "$l" = "$1" ] && continue; [ -n "$(find "$l/.plain-lane" -mmin +2880 2>/dev/null)" ] || continue; live=0; for f in .leases/$l.*; do [ -e "$f" ] || continue; if kill -0 "${f##*.}" 2>/dev/null; then live=1; else rm -f "$f"; fi; done; [ $live = 0 ] || continue; mv "$l" ".reaped-$l-$$" && echo ".reaped-$l-$$"; done'\'' reap-lock "$1" "$old")
+gone=$(/usr/bin/lockf -k -t 60 "${PLAIN_REMOTE_TMP:-/tmp}/plain-lanes-reap.lock" /bin/sh -c '\''for l in $2; do [ "$l" = "$1" ] && continue; [ -n "$(find "$l/.plain-lane" -mmin +2880 2>/dev/null)" ] || continue; live=0; for f in .leases/$l.*; do [ -e "$f" ] || continue; if kill -0 "${f##*.}" 2>/dev/null; then live=1; else rm -f "$f"; fi; done; [ $live = 0 ] || continue; mv "$l" ".reaped-$l-$$" && echo ".reaped-$l-$$"; done'\'' reap-lock "$1" "$old")
 for d in $gone; do rm -rf "$d"; done'
 # Sources only. build/ (Xcode), .build (SwiftPM), the generated project and the lane's own .git
 # are excluded, and so kept on the host between jobs (rsync --delete leaves excluded files alone).
@@ -300,7 +305,7 @@ sync_to() {
   (( ${synced[(Ie)$h]} )) && return 0
   # Mark the lane as in use before anything else, under the reaper's lock: a lane is never removed
   # while a job is being synced into it.
-  ssh "$h" "mkdir -p ~/plain-lanes/$lane && /usr/bin/lockf -k -t 60 /tmp/plain-lanes-reap.lock touch ~/plain-lanes/$lane/.plain-lane" || return 1
+  ssh "$h" "mkdir -p ~/plain-lanes/$lane && /usr/bin/lockf -k -t 60 \${PLAIN_REMOTE_TMP:-/tmp}/plain-lanes-reap.lock touch ~/plain-lanes/$lane/.plain-lane" || return 1
   rsync -az --delete --exclude build --exclude .build --exclude '*.xcodeproj' --exclude .git \
     --exclude 'scripts/local.env' --exclude /.claude --exclude .swiftpm --exclude DerivedData \
     --exclude node_modules --exclude .DS_Store --exclude /.plain-lane "$src/" "$h:plain-lanes/$lane/" || return 1
@@ -312,9 +317,9 @@ sync_to() {
 if (( sync )); then dir=plain-lanes/$lane; else dir=.; fi
 # The slot check: the free slot's number, or "1+2" when both are free (PLAIN_REMOTE_SLOTS=2).
 if (( slots == 2 )); then
-  free_check='/usr/bin/lockf -s -t 0 -k /tmp/plain-sim-1.lock /usr/bin/lockf -s -t 0 -k /tmp/plain-sim-2.lock true && echo 1+2'
+  free_check='t=${PLAIN_REMOTE_TMP:-/tmp}; /usr/bin/lockf -s -t 0 -k "$t/plain-sim-1.lock" /usr/bin/lockf -s -t 0 -k "$t/plain-sim-2.lock" true && echo 1+2'
 else
-  free_check='for s in 1 2; do /usr/bin/lockf -s -t 0 -k /tmp/plain-sim-$s.lock true && { echo $s; break; }; done'
+  free_check='t=${PLAIN_REMOTE_TMP:-/tmp}; for s in 1 2; do /usr/bin/lockf -s -t 0 -k "$t/plain-sim-$s.lock" true && { echo $s; break; }; done'
 fi
 # Poll every host's slots; run in the first free one (exit 75 = that slot was busy).
 while true; do
@@ -326,7 +331,7 @@ while true; do
     if (( sync )); then sync_to $h || continue; fi
     unmark_others $h
     gone
-    ran=/tmp/plain-remote-ran.$lane.$queued.$$
+    ran=plain-remote-ran.$lane.$queued.$$
     ssh "$h" "/bin/sh -c ${(qq)outer} outer ${(qq)inner} $slots $ran ${(qq)label[$h]} ${(qq)dir} ${(qq)lane} $queued ${(qq)cmd}"
     r=$?
     # 75: busy, or the command itself exited 75 (then it ran: pass it on, never run it again).
@@ -335,7 +340,7 @@ while true; do
       # try; an answer that never comes ends the job (exit 1), so nothing ever runs twice.
       st=""
       for i in 1 2 3; do
-        st=$(ssh -o ConnectTimeout=10 "$h" "if [ -e $ran ]; then rm -f $ran; echo ran; else echo busy; fi" 2>/dev/null) && [[ -n $st ]] && break
+        st=$(ssh -o ConnectTimeout=10 "$h" "f=\${PLAIN_REMOTE_TMP:-/tmp}/$ran; if [ -e \$f ]; then rm -f \$f; echo ran; else echo busy; fi" 2>/dev/null) && [[ -n $st ]] && break
         st=""; sleep 5
       done
       [[ $st == ran ]] && { echo "plain-remote: ran on ${label[$h]}" >&2; exit 75; }
@@ -346,5 +351,5 @@ while true; do
   done
   gone
   give_up
-  sleep 20
+  sleep $poll
 done

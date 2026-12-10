@@ -371,9 +371,12 @@ func holdReports(ctx context.Context, tx pgx.Tx, event ids.ID, kind string, repo
 		return fmt.Errorf("modevents: no report kind %q", kind)
 	}
 	// Only reports that are there (KeepReports locked them): a hold never
-	// names a report that is gone.
+	// names a report that is gone. A hold the decision already has (a
+	// hidden comment's, now removed) runs from this step: its 180 days
+	// start again, so a removal's appeal never outlives its evidence.
 	_, err := tx.Exec(ctx, `INSERT INTO report_holds (kind, report_id, event_id, at) SELECT $4, x.`+t.ID+`, $2, $3 FROM `+t.Table+` x
-		WHERE x.`+t.ID+` = ANY($1) ON CONFLICT DO NOTHING`, reports, event, now, kind)
+		WHERE x.`+t.ID+` = ANY($1)
+		ON CONFLICT (kind, report_id, event_id) DO UPDATE SET at = greatest(report_holds.at, EXCLUDED.at)`, reports, event, now, kind)
 	return err
 }
 
@@ -790,10 +793,15 @@ func ReportOutcome(ctx context.Context, tx pgx.Tx, kind string, reporter, report
 	} else if err != nil {
 		return err
 	}
+	// The entry is the reporter's own (the key holds the account): an id
+	// another reporter used before its report was purged never reaches
+	// their entry. The same reporter reusing an id gets the new report's
+	// site and date.
 	_, err := tx.Exec(ctx, `INSERT INTO mod_events (id, account_id, kind, at, host, state, rev, toast_rev, changed_at, report_id, report_kind, outcome)
 		VALUES ($1, $2, 'report', $3, $4, 'closed', 1, 0, $5, $6, $8, $7)
-		ON CONFLICT (report_kind, report_id) WHERE kind = 'report'
-		DO UPDATE SET outcome = $7, rev = mod_events.rev + 1, changed_at = $5 WHERE mod_events.outcome IS DISTINCT FROM $7`,
+		ON CONFLICT (report_kind, report_id, account_id) WHERE kind = 'report'
+		DO UPDATE SET outcome = $7, at = $3, host = $4, rev = mod_events.rev + 1, changed_at = $5
+		WHERE mod_events.outcome IS DISTINCT FROM $7 OR mod_events.at IS DISTINCT FROM $3 OR mod_events.host IS DISTINCT FROM $4`,
 		ids.NewV7(now), reporter, received, host, now, report, outcome, kind)
 	return err
 }

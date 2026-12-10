@@ -111,6 +111,19 @@ func (s *Service) sendOne(ctx context.Context, o outRow) error {
 		if ev.State == modevents.StateRetracted || ev.State == modevents.StateClosed || ev.Rev != o.rev {
 			return finish("cancelled", "moved_on")
 		}
+		// A later ban of the account replaces what this one says: a
+		// reopening (or an answer) still waiting to go never arrives after
+		// the account was closed again.
+		if ev.Kind == modevents.KindBan {
+			var later bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM mod_events WHERE account_id = $1 AND kind = 'ban' AND id <> $2
+				AND (at > $3 OR (at = $3 AND id > $2)))`, ev.Account, ev.ID, ev.At).Scan(&later); err != nil {
+				return err
+			}
+			if later {
+				return finish("cancelled", "moved_on")
+			}
+		}
 		// From the first try on the person may be told: --mistake no longer
 		// retracts, even after these rows are gone.
 		tried := func() error {

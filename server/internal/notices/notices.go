@@ -399,6 +399,11 @@ func (s *Service) HandleSeen(w http.ResponseWriter, r *http.Request) error {
 			}
 			return err
 		}
+		// Under the account's lock, the session again (wire §3): one signed
+		// out or moved while the request was on its way changes nothing.
+		if err := auth.SessionStillLive(ctx, tx, sess, now); err != nil {
+			return err
+		}
 		list, err := modevents.ScanAll(tx.Query(ctx, `SELECT `+modevents.Columns+` FROM mod_events WHERE `+listed+` AND id = ANY($2)
 			ORDER BY id FOR UPDATE`, sess.Account, order))
 		if err != nil {
@@ -506,6 +511,11 @@ func (s *Service) HandleAppeal(w http.ResponseWriter, r *http.Request) error {
 			if err == nil {
 				err = httpx.ErrSessionInvalid
 			}
+			return err
+		}
+		// Under the account's lock, the session again (wire §3): one signed
+		// out or moved while the request was on its way changes nothing.
+		if err := auth.SessionStillLive(ctx, tx, sess, now); err != nil {
 			return err
 		}
 		ev, err := own(ctx, tx, sess.Account, id, true)

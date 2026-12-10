@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -33,6 +34,10 @@ type Target struct {
 	// Log, when set, writes the command's audit rows in the move's own
 	// transaction, so a change is never committed without them.
 	Log func(ctx context.Context, tx pgx.Tx) error
+	// Moved, when set, does the same for Hold, Remove, Restore and
+	// Unsilence, from what the move did. A move that changed nothing
+	// ("already held") writes none.
+	Moved func(ctx context.Context, tx pgx.Tx, res *Result) error
 }
 
 func (t Target) log(ctx context.Context, tx pgx.Tx) error {
@@ -40,6 +45,20 @@ func (t Target) log(ctx context.Context, tx pgx.Tx) error {
 		return nil
 	}
 	return t.Log(ctx, tx)
+}
+
+// moved runs a move's body under moveGuarded, then its audit rows
+// (Target.Moved) in the same transaction when it changed something.
+func (t Target) moved(ctx context.Context, pool db.Beginner, id ids.ID, res **Result, fn func(tx pgx.Tx, c, root *row) error) error {
+	return moveGuarded(ctx, pool, id, func(tx pgx.Tx, c, root *row) error {
+		if err := fn(tx, c, root); err != nil {
+			return err
+		}
+		if t.Moved == nil || *res == nil || strings.HasPrefix((*res).Note, "already held") {
+			return nil
+		}
+		return t.Moved(ctx, tx, *res)
+	})
 }
 
 // Result is what a move did, for the command's one line.
@@ -155,7 +174,7 @@ func collectIDs(rows pgx.Rows, err error) ([]ids.ID, error) {
 // says so and changes nothing, so a repeat after a lost answer is safe.
 func Hold(ctx context.Context, pool db.Beginner, id ids.ID, t Target) (*Result, error) {
 	var res *Result
-	err := moveGuarded(ctx, pool, id, func(tx pgx.Tx, c, root *row) error {
+	err := t.moved(ctx, pool, id, &res, func(tx pgx.Tx, c, root *row) error {
 		res = result(c, c.State)
 		if err := checkAccount(c, t); err != nil {
 			return err
@@ -263,7 +282,7 @@ type Silent struct {
 // decision, under rule 6 with a reason: the event is never listed.
 func Remove(ctx context.Context, pool db.Beginner, id ids.ID, t Target, rule int, silent *Silent) (*Result, error) {
 	var res *Result
-	err := moveGuarded(ctx, pool, id, func(tx pgx.Tx, c, root *row) error {
+	err := t.moved(ctx, pool, id, &res, func(tx pgx.Tx, c, root *row) error {
 		res = result(c, c.State)
 		if err := checkAccount(c, t); err != nil {
 			return err
@@ -355,7 +374,7 @@ func restoreLocked(ctx context.Context, tx pgx.Tx, c, root *row, now time.Time) 
 // restored and nobody is told.
 func Restore(ctx context.Context, pool db.Beginner, id ids.ID, t Target, mistake bool) (*Result, error) {
 	var res *Result
-	err := moveGuarded(ctx, pool, id, func(tx pgx.Tx, c, root *row) error {
+	err := t.moved(ctx, pool, id, &res, func(tx pgx.Tx, c, root *row) error {
 		res = result(c, c.State)
 		if err := checkAccount(c, t); err != nil {
 			return err
@@ -401,7 +420,7 @@ func Restore(ctx context.Context, pool db.Beginner, id ids.ID, t Target, mistake
 // appealable.
 func Unsilence(ctx context.Context, pool db.Beginner, id ids.ID, t Target) (*Result, error) {
 	var res *Result
-	err := moveGuarded(ctx, pool, id, func(tx pgx.Tx, c, root *row) error {
+	err := t.moved(ctx, pool, id, &res, func(tx pgx.Tx, c, root *row) error {
 		res = result(c, c.State)
 		if err := checkAccount(c, t); err != nil {
 			return err

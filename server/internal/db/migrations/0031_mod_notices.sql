@@ -50,7 +50,9 @@ CREATE TABLE mod_events (
 );
 CREATE UNIQUE INDEX mod_events_comment_active ON mod_events (comment_id) WHERE state = 'active' AND kind = 'comment';
 CREATE UNIQUE INDEX mod_events_ban_active ON mod_events (account_id) WHERE state = 'active' AND kind = 'ban';
-CREATE UNIQUE INDEX mod_events_report ON mod_events (report_kind, report_id) WHERE kind = 'report';
+-- A reporter's entry is theirs: a client picks a report's id, and once the report is purged
+-- (90 days) the id is free while the entry may stay, so the key holds the reporter too.
+CREATE UNIQUE INDEX mod_events_report ON mod_events (report_kind, report_id, account_id) WHERE kind = 'report';
 CREATE INDEX mod_events_account ON mod_events (account_id, changed_at);
 CREATE INDEX mod_events_comment ON mod_events (comment_id) WHERE comment_id IS NOT NULL;
 

@@ -140,7 +140,6 @@ func (e *Env) commentMove(ctx context.Context, verb, idArg string, flags map[str
 		return err
 	}
 	now := e.Clock.Now()
-	t := comments.Target{Account: account, Rev: rev, By: e.operator(), Now: now}
 	silentFlag, mistake := flags["silent"] == "1", flags["mistake"] == "1"
 	if silentFlag && verb != "remove" {
 		return errors.New("--silent is only for comments remove")
@@ -149,6 +148,19 @@ func (e *Env) commentMove(ctx context.Context, verb, idArg string, flags map[str
 		return errors.New("--mistake is only for comments restore and unban")
 	}
 	var rule *int
+	// The audit row goes in the move's own transaction: a move is never
+	// committed without it (repeat counts read ops_log).
+	t := comments.Target{Account: account, Rev: rev, By: e.operator(), Now: now,
+		Moved: func(ctx context.Context, tx pgx.Tx, res *comments.Result) error {
+			logNote := id.String()
+			switch {
+			case silentFlag:
+				logNote += ": silent: " + strings.TrimSpace(flags["reason"])
+			case mistake:
+				logNote += ": mistake: " + res.Note
+			}
+			return e.logRowIn(ctx, tx, "comments "+verb, res.Author, nil, rule, logNote)
+		}}
 	var res *comments.Result
 	switch verb {
 	case "hold":
@@ -196,17 +208,7 @@ func (e *Env) commentMove(ctx context.Context, verb, idArg string, flags map[str
 		line += "  (" + res.Note + ")"
 	}
 	e.printf("%s\n", line)
-	if strings.HasPrefix(res.Note, "already") {
-		return nil // nothing changed: no log row
-	}
-	logNote := id.String()
-	switch {
-	case silentFlag:
-		logNote += ": silent: " + strings.TrimSpace(flags["reason"])
-	case mistake:
-		logNote += ": mistake: " + res.Note
-	}
-	return e.logRow(ctx, "comments "+verb, res.Author, nil, rule, logNote)
+	return nil
 }
 
 // note joins a host and the owner's words for an ops_log row.

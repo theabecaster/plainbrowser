@@ -1,0 +1,171 @@
+package notices_test
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"testing"
+	"time"
+)
+
+// The fixes after the ninth review (independent, adversarial): each test
+// failed before its fix.
+
+// A hidden comment removed late: its report hold runs from the removal,
+// so the removal's appeal window never outlives its evidence.
+func TestARemovalRestartsItsReportHold(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	c := e.post(ana, "held, removed months later")
+	r := e.report(ben, c)
+	e.mustOps("comments", "hold", c.String(), "--account", "@ana")
+	ev := e.commentEvent(c)
+	e.clock.Advance(170 * day)
+	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "2", "--rev", itoa(ev.Rev))
+	removed := e.clock.Now()
+	var at time.Time
+	if err := e.app.Pool.QueryRow(t.Context(), `SELECT at FROM report_holds WHERE kind = 'comment' AND report_id = $1`, r).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	if !at.Equal(removed) {
+		t.Fatalf("the hold runs from %v, not the removal at %v", at, removed)
+	}
+	e.clock.Advance(20 * day) // 190 days after the hold, 20 after the removal
+	e.runJob("expire_mod_events")
+	if e.count(`SELECT count(*) FROM report_holds WHERE report_id = $1`, r) != 1 ||
+		e.count(`SELECT count(*) FROM comment_reports WHERE id = $1`, r) != 1 {
+		t.Fatal("the removal's evidence went while its appeal window is open")
+	}
+}
+
+// A report id is the client's: once a report is purged, another
+// reporter may send one with the same id. Their outcome is theirs; the
+// first reporter's entry never changes.
+func TestAReusedReportIDNeverReachesAnotherReportersEntry(t *testing.T) {
+	e := newEnv(t)
+	ana, ben, cy := e.user("ana"), e.user("ben"), e.user("cy")
+	c := e.post(ana, "reported, closed")
+	r := e.report(ben, c)
+	e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", "1")
+	if e.count(`SELECT count(*) FROM mod_events WHERE kind = 'report' AND report_id = $1 AND account_id = $2`, r, ben.id) != 1 {
+		t.Fatal("ben has no entry")
+	}
+	// The report is purged (90 days); its id is free.
+	e.exec(`DELETE FROM comment_reports WHERE id = $1`, r)
+	d := e.post(ana, "another comment")
+	e.want(e.call("POST", "/v1/comments/"+d.String()+"/report", cy.token, map[string]any{"report_id": r, "category": 4}), 202, "")
+	e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", "1")
+	if e.count(`SELECT count(*) FROM mod_events WHERE kind = 'report' AND report_id = $1 AND account_id = $2`, r, cy.id) != 1 {
+		t.Fatal("cy's report has no entry: the close reached ben's")
+	}
+	if e.count(`SELECT count(*) FROM mod_events WHERE kind = 'report' AND report_id = $1 AND account_id = $2 AND rev = 1`, r, ben.id) != 1 {
+		t.Fatal("ben's entry changed")
+	}
+}
+
+// A session signed out while its appeal was on its way: the appeal is
+// refused under the account's lock, and the person's one appeal is not
+// spent.
+func TestAnAppealFromASessionSignedOutMidRequestIsRefused(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	ev := e.banEvent(ana)
+	e.seen(ana, ev.ID, ev.Rev)
+	// A day later: authenticating slides the session (last_seen_at),
+	// which says the request passed its first check.
+	e.clock.Advance(2 * day)
+	before := e.str(`SELECT last_seen_at::text FROM sessions WHERE account_id = $1`, ana.id)
+	body, send := io.Pipe()
+	req, err := http.NewRequest("POST", e.base+"/v1/account/notices/"+ev.ID+"/appeal", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Plain-Client", "ios/412/1")
+	req.Header.Set("X-Real-IP", "10.9.9.9")
+	req.Header.Set("Authorization", "Bearer "+ana.token)
+	done := make(chan *http.Response, 1)
+	go func() {
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			done <- nil
+			return
+		}
+		done <- res
+	}()
+	passed := false
+	for i := 0; i < 500 && !passed; i++ {
+		time.Sleep(10 * time.Millisecond)
+		passed = e.str(`SELECT last_seen_at::text FROM sessions WHERE account_id = $1`, ana.id) != before
+	}
+	if !passed {
+		t.Fatal("the request never authenticated")
+	}
+	// Signed out while the body is on its way.
+	e.exec(`DELETE FROM sessions WHERE account_id = $1`, ana.id)
+	raw, _ := json.Marshal(map[string]any{"text": "I did nothing wrong at all.", "phase": "ban", "rev": ev.Rev})
+	if _, err := send.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	_ = send.Close()
+	res := <-done
+	if res == nil {
+		t.Fatal("no answer")
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status %d, want 401", res.StatusCode)
+	}
+	if e.count(`SELECT count(*) FROM mod_appeals WHERE event_id::text = $1`, ev.ID) != 0 {
+		t.Fatal("the appeal was spent")
+	}
+}
+
+// A reopening email still waiting when the account is closed again is
+// never sent: the later ban replaces it.
+func TestAReopeningNeverArrivesAfterANewBan(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	e.withEmail(ana)
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	ev := e.banEvent(ana)
+	e.clock.Advance(10 * time.Minute)
+	e.runJob("mod_notices")
+	e.seen(ana, ev.ID, ev.Rev)
+	e.mustOps("unban", "@ana", "--rev", itoa(ev.Rev))
+	e.clock.Advance(time.Minute) // the reopening is held for 10 minutes
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "y")
+	e.clock.Advance(10 * time.Minute)
+	e.runJob("mod_notices")
+	for _, m := range e.mail.Sent() {
+		if m.Subject == "Your Plain account is open again" {
+			t.Fatal("the reopening went after the account was closed again")
+		}
+	}
+	if e.count(`SELECT count(*) FROM mod_outbox WHERE event_id::text = $1 AND channel = 'email' AND rev = $2 AND outcome = 'moved_on'`, ev.ID, ev.Rev+1) != 1 {
+		t.Fatalf("the reopening: %s", e.str(`SELECT string_agg(channel || rev || ':' || coalesce(outcome, state), ',' ORDER BY id) FROM mod_outbox WHERE event_id::text = $1`, ev.ID))
+	}
+	if n := len(e.mail.Sent()); n != 2 || e.mail.Sent()[1].Subject != "Your Plain account was closed" {
+		t.Fatalf("%d mails", n)
+	}
+}
+
+// A comment move and its audit row commit together: a hold, a removal and
+// a restore each leave exactly one ops_log row, and a repeat hold none.
+func TestCommentMovesLogInTheirTransaction(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	c := e.post(ana, "moved three times")
+	e.mustOps("comments", "hold", c.String(), "--account", "@ana")
+	e.mustOps("comments", "hold", c.String(), "--account", "@ana")
+	ev := e.commentEvent(c)
+	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "2", "--rev", itoa(ev.Rev))
+	ev = e.commentEvent(c)
+	e.seen(ana, ev.ID, ev.Rev)
+	e.mustOps("comments", "restore", c.String(), "--account", "@ana", "--rev", itoa(ev.Rev), "--mistake")
+	got := e.str(`SELECT string_agg(command, ',' ORDER BY at) FROM ops_log WHERE command LIKE 'comments %' AND note LIKE $1 || '%'`, c.String())
+	if got != "comments hold,comments remove,comments restore" {
+		t.Fatalf("log: %s", got)
+	}
+}

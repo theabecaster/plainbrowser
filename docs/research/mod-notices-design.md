@@ -802,7 +802,17 @@ Where the build differs from the text above, and why:
   `(event_id, rev, channel)`. `mod_appeals` has `alerted_at` for the operator's alert mail.
 - The reporter's entry (step 5) is a `mod_events` row of kind `report` with `outcome` `acted` or
   `no_action`, state `closed`, quiet; `Notice` gains `outcome`. It holds the report's site for a
-  comment report, nothing for a Messages report.
+  comment report, nothing for a Messages report. Its key is `(report_kind, report_id,
+  account_id)`: once a report is purged its id is free while the entry may stay, and a later
+  report with that id (another reporter's) never reaches the first reporter's entry.
+- A hold a decision already has runs again from each later step that rests on it (a hidden
+  comment removed): the 180 days count from the removal, never from the hold.
+- A pending push or email of a ban is cancelled when a later ban of the account exists: a
+  reopening never arrives after the account was closed again.
+- The notices writes (seen, appeal) recheck the session under the account's lock, as the other
+  writes do (wire §3).
+- The operator's comment moves (`comments hold|remove|restore|unsilence`) write their `ops_log`
+  row in the move's transaction (repeat counts read it); a move that changed nothing writes none.
 - `--mistake` retracts only while no app ever acknowledged any revision of the decision
   (`seen_rev = 0`), not only the current one: a person who saw "Comment Hidden" is told of the
   reversal.

@@ -63,7 +63,7 @@ close. Two words in one place answer both questions with the control itself.
 | The app switcher | A plain cover over the window while anything may show (as before), the window's only VoiceOver element while it is up | Its snapshot never shows a shown hidden message |
 | Screenshots, screen recording | Nothing changes | The user took them; Plain cannot stop a screenshot, and covering while recording would hide the user's own chat from a share they started |
 | Reduce Motion | Show: one crossfade of the history; Hide: covers in one frame, and a crossfade still drawing the picture from before stops at once; nothing slides | ui-motion §1.5; no frame of a shown message outlives its cover |
-| VoiceOver | A cover: "Hidden message, Ana, 9:41", hint "Double-tap to show". After a show the same element reads the message (a layout change is posted). Header: "Show All" / "Hide Again" | The same words as the screen |
+| VoiceOver | A cover says who and when, never what; after a double tap VoiceOver stays where the user acted and reads it anew. Section 5 | The same words as the screen |
 | Large text | The cover grows with the text size (one body line high); the header's word caps at accessibility Medium as the header's other controls | Fits the header at AX3 |
 
 No new setting. One constant keeps the owner's choice cheap: `FixedChoices.messagesHiddenTapShowsAll`.
@@ -81,7 +81,8 @@ No new setting. One constant keeps the owner's choice cheap: `FixedChoices.messa
   message's outline with the row, and the message's parts are cut to that outline as it opens, so
   nothing shows outside it and nothing of two sizes crossfades. The cover's tint lifts off in
   `Motion.suggestionFade` from the first frame. Reactions and earlier versions, outside the
-  outline, come in at rest in the same fade. The name, picture, footer, time and faces ride with
+  outline, come in the same fade once the outline has reached them (after the spring's 0.32 s,
+  not at the end of its settling tail). The name, picture, footer, time and faces ride with
   the row from where they stood. The message is laid out at its new size before the move, so a
   photo never grows from a corner. Rows that come on screen or leave it in the move slide with
   the rest instead of fading where they stand.
@@ -89,6 +90,10 @@ No new setting. One constant keeps the owner's choice cheap: `FixedChoices.messa
   (a fade would leave readable frames), its glyph comes in as it closes to its own size.
 - **Interruptible.** Every spring starts from what is drawn; each move ends only its own rows, so a
   second tap mid-flight is never cut short by the first's end.
+- **The header's word.** Show All and Hide Again change in place: the old word fades out
+  (`Motion.stepFadeOut`), the button takes its new width while nothing shows, the new word fades
+  in (`Motion.suggestionFade`), so two words never show at once (ui-motion §4.2). The word
+  appearing or going is `Motion.quick`'s curve as a Core Animation spring.
 - **Signposts:** `messages.hidden.revealMove`, `messages.hidden.coverMove` (layout to rest).
 
 ## 4. Owner questions
@@ -98,5 +103,49 @@ No new setting. One constant keeps the owner's choice cheap: `FixedChoices.messa
 2. **New hidden messages while the chat is open: arrive covered (recommended), or shown?** Built:
    covered, a tap shows them without asking.
 3. **Say "until you leave" anywhere while the chat is open: no (recommended), or under the header
-   word?** Built: no; the covers coming back on leaving, and Hide Again, are the answer. The design
-   review asked for the words; the house rule says no hints.
+   word?** Built: no line under the header; a cover's menu says it on Show All ("Until you
+   leave"), and VoiceOver reads it with that action. The covers coming back on leaving, and Hide
+   Again, are the answer. The design review asked for the words; docs/ui-reference.md
+   ("No explanatory footers") says no hints.
+
+## 5. What VoiceOver hears
+
+Checked by `HiddenVoiceOverTests` (package: labels, hints, traits, custom actions, and what is
+posted after each double tap) and `HiddenMessagesTests.testVoiceOverHearsEachState` (the app:
+labels, element types and order). Names are Ivy's chat on the made-up data.
+
+- **Order.** Back, the chat's name, the header's word, then the history top to bottom.
+- **A covered message.** "Hidden message, Ivy Tran, <time>" and its footer and who has seen it, if
+  any; a button; hint "Double-tap to show." No words, caption, file name, link or picture of it.
+  Actions: "Show All, Until you leave"; on a text marked hidden, "Unhide, On all your devices";
+  "Retry" on a failed send. Nothing that opens or loads it.
+- **Double tap on a cover.** The visit's first show asks (Face ID or the passcode). Then VoiceOver
+  stays on that row, which now reads the message: "Ivy Tran, Send me the group shot?, <time>"; a
+  layout change is posted to it. The header's word is now "Hide Again", not announced: the user
+  is on the message. A cancelled or failed ask leaves the cover as it was (a failure buzzes).
+- **A shown message.** Who, then what it holds, then when, as any message; its actions are the
+  message's own, with "Unhide, On all your devices" on a text marked hidden.
+- **Show All** (the header's word, double tap). VoiceOver stays on the word, which is read again
+  as "Hide Again, button"; every message reads in full. From a cover's actions instead, VoiceOver
+  stays on that row, which reads its message.
+- **Hide Again** (double tap). VoiceOver stays on the word, read again as "Show All, button";
+  every hidden message reads "Hidden message, …" again.
+- **Hide** (a shown message's action). That row is read again: "Hidden message, …".
+- **The app switcher.** The curtain is the window's only element and says nothing.
+
+## 6. Frame rate
+
+Nothing in the motion counts frames or waits on a timer; every part is timed by Core Animation,
+so on a 120 Hz screen it is drawn at 120 Hz.
+
+- The move (Show, Show All, Hide, Hide Again: rows, cover, the outline the message shows
+  through, the parts that ride with the row) is one `UIView.animate(springDuration:bounce:)`,
+  which the render server draws at the screen's rate.
+- The cover's tint, the parts that wait, and the header's word are `UIView.animate` fades with
+  fixed durations. The word's appearing and going ran on UIKit's stepping of a SwiftUI
+  animation (60 Hz on a 120 Hz phone); it is a Core Animation spring now, same curve.
+- Reduce Motion: one `UIView.transition` crossfade (0.2 s), or nothing at all for a Hide.
+- `CADisableMinimumFrameDurationOnPhone` is set (Plain/Info.plist). The one display link is
+  `HiddenTrace`, Debug only, which samples and times by timestamps.
+- Not proven: the simulator draws at 60 Hz. The device check is in
+  build/hidden-rework-proof/HANDOFF.md ("120 Hz check"), with `HiddenMessagesFeelTests`.

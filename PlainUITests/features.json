@@ -679,6 +679,7 @@
         "GroupPhotoCaptureTests",
         "HiddenMessagesTests",
         "HiddenMessagesCaptureTests",
+        "HiddenMessagesFeelTests",
         "KeyboardLayoutTests",
         "SignedOutPassportTests",
         "PassportDeleteAccountTests",

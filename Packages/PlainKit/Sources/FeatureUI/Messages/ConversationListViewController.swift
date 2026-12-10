@@ -203,27 +203,55 @@ final class ChatHeaderView: UIView {
     }
 
     /// A new word for the trailing text control, set in place (a conversation's Show All turning
-    /// into Hide Again): the words crossfade where they stand, nothing slides. Configure it first
-    /// (`setTrailing(title:)`).
+    /// into Hide Again): the old word fades out (`stepFadeOut`), the button takes its new width
+    /// while nothing shows, then the new word fades in (`suggestionFade`), so two words never show
+    /// at once and no snapshot stretches (docs/ui-motion.md §4.2). Nothing slides. Configure it
+    /// first (`setTrailing(title:)`).
     func retitleTrailing(_ title: String, identifier: String, animated: Bool, action: @escaping () -> Void) {
         guard var configuration = trailing.configuration else { return }
         configuration.attributedTitle = AttributedString(title, attributes: AttributeContainer([
             .font: UIFont.preferredFont(forTextStyle: .headline),
         ]))
-        let change = {
-            self.trailing.configuration = configuration
-            self.trailing.accessibilityLabel = title
-            self.trailing.largeContentTitle = title
-        }
+        // What VoiceOver and the finger get changes at once; only the ink waits for its fade.
+        trailing.accessibilityLabel = title
+        trailing.largeContentTitle = title
         trailing.accessibilityIdentifier = identifier
         // Same identifier: the new action replaces the old one.
         trailing.addAction(UIAction(identifier: Self.trailingAction) { _ in action() }, for: .primaryActionTriggered)
-        if animated, trailing.alpha > 0 {
-            UIView.transition(with: trailing, duration: Motion.crossfadeDuration, options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState], animations: change)
-        } else {
-            change()
+        retitles += 1
+        let retitle = retitles
+        let change = {
+            self.trailing.configuration = configuration
+            self.layoutIfNeeded()
+        }
+        // Shown or not is `setTrailingShown`'s; this fade only runs on a shown control.
+        guard animated, trailing.isUserInteractionEnabled else {
+            UIView.performWithoutAnimation(change)
+            if trailing.isUserInteractionEnabled {
+                // An earlier fade overtaken mid-way: the word is set, so it shows whole now.
+                trailing.layer.removeAnimation(forKey: "opacity")
+                trailing.alpha = 1
+            }
+            return
+        }
+        UIView.animate(withDuration: Motion.stepFadeOut, delay: 0, options: [.curveLinear, .allowUserInteraction, .beginFromCurrentState]) {
+            self.trailing.alpha = 0
+        } completion: { _ in
+            guard retitle == self.retitles else { return }
+            UIView.performWithoutAnimation(change)
+            // Hidden meanwhile (`setTrailingShown(false)`): it stays gone.
+            let shown: CGFloat = self.trailing.isUserInteractionEnabled ? 1 : 0
+            UIView.animate(withDuration: Motion.suggestionFade, delay: 0, options: [.curveLinear, .allowUserInteraction, .beginFromCurrentState]) {
+                self.trailing.alpha = shown
+            }
         }
     }
+
+    /// The trailing control (a conversation's Show All or Hide Again), for VoiceOver's focus.
+    var trailingControl: UIView { trailing }
+
+    /// Counts `retitleTrailing` calls: a fade that a newer word overtook leaves the button to it.
+    private var retitles = 0
 
     /// The trailing control's one action, replaced whole by `retitleTrailing`.
     private static let trailingAction = UIAction.Identifier("chat.header.trailing")
@@ -236,7 +264,9 @@ final class ChatHeaderView: UIView {
         trailing.accessibilityElementsHidden = !shown
         trailing.isAccessibilityElement = shown
         if animated {
-            Motion.animate(Motion.quick) { self.trailing.alpha = shown ? 1 : 0 }
+            // `Motion.quick`'s curve as a Core Animation spring: drawn at the screen's rate, where
+            // UIKit's stepping of the SwiftUI animation ran at 60 Hz on a 120 Hz phone.
+            Motion.animate(spring: .snappy(duration: 0.15)) { self.trailing.alpha = shown ? 1 : 0 }
         } else {
             trailing.alpha = shown ? 1 : 0
         }

@@ -5,6 +5,7 @@
 1 Packages/PlainKit/Tests/DesignSystemTests/PaperTests.swift
 3 Packages/PlainKit/Tests/FeatureUITests/ComposerMentionTests.swift
 7 Packages/PlainKit/Tests/FeatureUITests/ComposerPasteTests.swift
+2 Packages/PlainKit/Tests/FeatureUITests/HiddenVoiceOverTests.swift
 3 Packages/PlainKit/Tests/FeatureUITests/HistoryAndFavoritesModelTests.swift
 2 Packages/PlainKit/Tests/FeatureUITests/ImportModelTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/MessagesNewPhoneUITests.swift

@@ -334,6 +334,8 @@ final class ChatMediaView: UIView {
         fileIcon.addSubview(fileGlyph)
         fileName.numberOfLines = 2
         fileName.lineBreakMode = .byTruncatingMiddle
+        // Two lines at the largest text sizes (`ChatMediaLayout`): the size keeps its unit.
+        fileDetail.numberOfLines = 2
         for view in [fileIcon, fileName, fileDetail, fileRing, ring, collapseButton, countBadge] { addSubview(view) }
         isAccessibilityElement = false
     }

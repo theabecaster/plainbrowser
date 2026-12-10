@@ -1,0 +1,203 @@
+#if os(iOS)
+import BrowserCore
+import Foundation
+import Testing
+import UIKit
+@testable import FeatureUI
+
+/// What VoiceOver hears of hidden messages (hidden-rework; docs/research/hidden-rework.md,
+/// "What VoiceOver hears"): a cover says who and when, never what; its actions; the message once
+/// shown; the header's Show All and Hide Again; and where VoiceOver goes after each double tap.
+/// The conversation is Ivy's on the made-up data (`.hidden`: its media hidden, two texts marked).
+@MainActor
+@Suite(.serialized)
+struct HiddenVoiceOverTests {
+    /// What the conversation told VoiceOver, with VoiceOver on and its focus where the test puts it.
+    final class Heard {
+        var focus: AnyObject?
+        var posts: [(UIAccessibility.Notification, AnyObject?)] = []
+
+        func saidLayoutChanged(to element: AnyObject) -> Bool {
+            posts.contains { $0.0 == .layoutChanged && $0.1 === element }
+        }
+    }
+
+    private func open() async throws -> (ConversationViewController, UIWindow, MessagesFixtureModel) {
+        let model = MessagesFixtureModel(.hidden)
+        let controller = ConversationViewController(conversation: MessagesFixtureModel.MediaConversation.ivy, model: model, host: Host())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.isHidden = false
+        controller.view.layoutIfNeeded()
+        try await until("the history shows covers") { !covered(controller).isEmpty }
+        return (controller, window, model)
+    }
+
+    private func cells(_ controller: ConversationViewController) -> [ChatMessageCell] {
+        controller.collectionView.layoutIfNeeded()
+        let area = controller.collectionView.bounds
+        return controller.collectionView.visibleCells.compactMap { $0 as? ChatMessageCell }
+            .filter { $0.message != nil && !$0.isHidden && $0.frame.intersects(area) }
+            .sorted { $0.frame.minY < $1.frame.minY }
+    }
+
+    private func covered(_ controller: ConversationViewController) -> [ChatMessageCell] {
+        cells(controller).filter { $0.message?.isCovered == true }
+    }
+
+    private func cell(_ id: UUID, in controller: ConversationViewController) -> ChatMessageCell? {
+        cells(controller).first { $0.message?.id == id }
+    }
+
+    /// Returns as soon as `condition` holds; the deadline only guards against a hang (our own
+    /// pipeline: 30 s, docs/testing.md).
+    private func until(_ what: String, timeout: Duration = .seconds(30), _ condition: () -> Bool) async throws {
+        let clock = ContinuousClock(), end = clock.now.advanced(by: timeout)
+        while !condition() {
+            guard clock.now < end else {
+                Issue.record("timed out: \(what)")
+                return
+            }
+            // The poll's interval (a measure runs off the main thread, then a spring).
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    private func actionNames(_ cell: ChatMessageCell) -> [String] {
+        (cell.accessibilityCustomActions ?? []).map(\.name)
+    }
+
+    /// The words the model holds for a message: never in what a cover says.
+    private func words(of id: UUID, _ model: MessagesFixtureModel) -> [String] {
+        guard let message = model.messages(in: MessagesFixtureModel.MediaConversation.ivy).first(where: { $0.id == id }) else { return [] }
+        let all: [String] = [message.text] + message.media.map(\.id) + [message.file?.name ?? ""]
+        return all.filter { !$0.isEmpty }
+    }
+
+    @Test func aCoverSaysWhoAndWhenNeverWhatAndOffersItsActions() async throws {
+        let (controller, window, model) = try await open()
+        defer { withExtendedLifetime(window) {} }
+        for cover in covered(controller) {
+            let label = try #require(cover.accessibilityLabel)
+            #expect(cover.isAccessibilityElement)
+            #expect(label.hasPrefix(MessagesWording.hiddenMessage + ", "), "\(label)")
+            let message = try #require(cover.message)
+            #expect(label.contains(message.isOwn ? MessagesWording.youName : message.sender.name), "who: \(label)")
+            for word in words(of: message.id, model) { #expect(!label.contains(word), "a cover never says \(word)") }
+            #expect(cover.accessibilityValue == nil)
+            #expect(cover.accessibilityHint == MessagesWording.showHint)
+            #expect(cover.accessibilityTraits.contains(.button))
+            #expect(cover.accessibilityIdentifier == "chat.cover")
+            let names = actionNames(cover)
+            // Show All says that it lasts until you leave, as the menu's second line does.
+            #expect(names.contains("\(MessagesWording.showAll), \(MessagesWording.untilYouLeave)"), "\(names)")
+            // Nothing that opens or reads what it holds.
+            for name in names {
+                #expect(name != MessagesWording.open && name != MessagesWording.tapToLoad && !name.hasPrefix(MessagesWording.reply), "\(name)")
+            }
+        }
+        // A text marked hidden offers Unhide, which lasts, with its second line too.
+        let history = model.messages(in: MessagesFixtureModel.MediaConversation.ivy)
+        for cover in covered(controller) {
+            guard let source = history.first(where: { $0.id == cover.message?.id }), source.isHidden,
+                  !HiddenMessages.isHiddenByChat(source, hidesMedia: true) else { continue }
+            #expect(actionNames(cover).contains("\(MessagesWording.unhide), \(MessagesWording.onAllYourDevices)"))
+        }
+        // The header's word.
+        let word = controller.header.trailingControl
+        #expect(word.isAccessibilityElement && !word.accessibilityElementsHidden)
+        #expect(word.accessibilityLabel == MessagesWording.showAll)
+        #expect(word.accessibilityTraits.contains(.button))
+    }
+
+    @Test func aDoubleTapOnACoverReadsTheMessageThenHideAgainReadsShowAll() async throws {
+        let heard = Heard()
+        let saved = ConversationViewController.voiceOver
+        ConversationViewController.voiceOver = .init(isRunning: { true }, focused: { heard.focus }, post: { heard.posts.append(($0, $1.map { $0 as AnyObject })) })
+        defer { ConversationViewController.voiceOver = saved }
+        let (controller, window, model) = try await open()
+        defer { withExtendedLifetime(window) {} }
+        // The simulator has no passcode to ask with; confirmed, as after Face ID.
+        controller.hiddenVisit.confirm()
+
+        // VoiceOver on a cover, double tap: the message shows and VoiceOver reads it there.
+        let cover = try #require(covered(controller).first)
+        let id = try #require(cover.message?.id)
+        heard.focus = cover
+        #expect(cover.accessibilityActivate())
+        try await until("the message shows") { cell(id, in: controller)?.message?.isCovered == false }
+        let shown = try #require(cell(id, in: controller))
+        try await until("VoiceOver is sent to the shown message") { heard.saidLayoutChanged(to: shown) }
+        let label = try #require(shown.accessibilityLabel)
+        #expect(!label.hasPrefix(MessagesWording.hiddenMessage), "\(label)")
+        let message = try #require(shown.message)
+        #expect(label.hasPrefix(message.isOwn ? MessagesWording.youName : message.sender.name), "who first: \(label)")
+        if !message.text.isEmpty { #expect(label.contains(message.text), "what it holds: \(label)") }
+        #expect(shown.accessibilityHint == nil)
+        #expect(shown.accessibilityIdentifier == (message.isOwn ? "chat.bubble.own" : "chat.bubble.theirs"))
+        // Its actions now: a marked one offers Unhide; one the chat hides offers neither.
+        let names = actionNames(shown)
+        let source = model.messages(in: MessagesFixtureModel.MediaConversation.ivy).first { $0.id == id }
+        if source?.isHidden == true, let source, !HiddenMessages.isHiddenByChat(source, hidesMedia: true) {
+            #expect(names.contains("\(MessagesWording.unhide), \(MessagesWording.onAllYourDevices)"), "\(names)")
+        }
+        #expect(!names.contains { $0.hasPrefix(MessagesWording.showAll) }, "\(names)")
+        // The header now says the way out.
+        let word = controller.header.trailingControl
+        #expect(word.accessibilityLabel == MessagesWording.hideAgain)
+        #expect(!heard.saidLayoutChanged(to: word), "VoiceOver stays on the message, not the header")
+
+        // VoiceOver on Hide Again, double tap: every message covers, the word reads Show All.
+        heard.focus = word
+        heard.posts = []
+        try #require(word as? UIButton).sendActions(for: .primaryActionTriggered)
+        try await until("everything covers again") { cells(controller).allSatisfy { cell in cell.message?.id != id || cell.message?.isCovered == true } }
+        #expect(word.accessibilityLabel == MessagesWording.showAll)
+        #expect(heard.saidLayoutChanged(to: word), "VoiceOver reads the header's new word")
+        let again = try #require(cell(id, in: controller))
+        #expect(again.accessibilityLabel?.hasPrefix(MessagesWording.hiddenMessage + ", ") == true)
+        #expect(again.accessibilityHint == MessagesWording.showHint)
+        for word in words(of: id, model) { #expect(again.accessibilityLabel?.contains(word) == false) }
+
+        // VoiceOver on Show All, double tap: everything shows, the word reads Hide Again, and
+        // VoiceOver stays on it (no message was pointed at).
+        controller.hiddenVisit.confirm()
+        heard.posts = []
+        try #require(word as? UIButton).sendActions(for: .primaryActionTriggered)
+        try await until("everything shows") { covered(controller).isEmpty }
+        #expect(word.accessibilityLabel == MessagesWording.hideAgain)
+        #expect(heard.saidLayoutChanged(to: word))
+        #expect(heard.posts.allSatisfy { $0.1 === word }, "nothing else is announced")
+    }
+
+    @Test func voiceOverOffAnnouncesNothing() async throws {
+        let heard = Heard()
+        let saved = ConversationViewController.voiceOver
+        ConversationViewController.voiceOver = .init(isRunning: { false }, focused: { heard.focus }, post: { heard.posts.append(($0, $1.map { $0 as AnyObject })) })
+        defer { ConversationViewController.voiceOver = saved }
+        let (controller, window, _) = try await open()
+        defer { withExtendedLifetime(window) {} }
+        controller.hiddenVisit.confirm()
+        let cover = try #require(covered(controller).first)
+        let id = try #require(cover.message?.id)
+        #expect(cover.accessibilityActivate())
+        try await until("the message shows") { cell(id, in: controller)?.message?.isCovered == false }
+        // Nothing happens: a short wait first, which a slow Mac only makes pass.
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(heard.posts.isEmpty)
+    }
+}
+
+@MainActor
+private final class Host: ConversationHost {
+    func conversation(_ conversation: ConversationViewController, openPost message: ChatMessage) {}
+    func conversation(_ conversation: ConversationViewController, openLink url: URL) {}
+    func conversationShowInfo(_ conversation: ConversationViewController) {}
+    func conversationGoBack(_ conversation: ConversationViewController) {}
+    func conversation(_ conversation: ConversationViewController, say text: String) {}
+    func conversationDidDeliverSend(_ conversation: ConversationViewController) {}
+    func conversation(_ conversation: ConversationViewController, menuItemsFor message: ChatMessage) -> [UIMenuElement] { [] }
+    var conversationCanCheckCode: Bool { false }
+    func conversation(_ conversation: ConversationViewController, checkCodeOf person: ChatPerson) {}
+}
+#endif

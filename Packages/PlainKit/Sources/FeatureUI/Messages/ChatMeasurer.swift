@@ -222,7 +222,13 @@ nonisolated struct ChatMediaLayout: Hashable, Sendable {
             nameText = file.name
             detailText = MessagesWording.fileDetail(name: file.name, mimeType: file.mimeType, bytes: file.byteSize)
             let nameHeight = min(ceil(fonts.cardAuthor.lineHeight * 2), ChatMeasurer.height(of: file.name, font: fonts.cardAuthor, width: textWidth))
-            let detailHeight = ceil(fonts.cardMeta.lineHeight)
+            // The line as it shows (`ChatMediaView`): at the largest text sizes it can need two
+            // lines, so the size and its unit never truncate (design review, 17-ax3).
+            let shownDetail = file.state == .unavailable ? MessagesWording.noLongerAvailable
+                : file.state == .remote ? "↓ " + detailText : detailText
+            let detailLines: CGFloat = ChatMeasurer.height(of: shownDetail, font: fonts.cardMeta, width: textWidth)
+                > ceil(fonts.cardMeta.lineHeight) + 1 ? 2 : 1
+            let detailHeight = ceil(fonts.cardMeta.lineHeight * detailLines)
             let inner = max(icon, nameHeight + 2 + detailHeight)
             fileIcon = CGRect(x: pad, y: pad + (inner - icon) / 2, width: icon, height: icon)
             let textTop = pad + (inner - nameHeight - 2 - detailHeight) / 2

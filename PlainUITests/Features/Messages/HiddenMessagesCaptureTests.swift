@@ -110,7 +110,16 @@ final class HiddenMessagesCaptureTests: XCTestCase {
             while Date().timeIntervalSince(start) < from { pause(0.03) }
             var frame = 0
             while Date().timeIntervalSince(start) < to {
-                shot(String(format: "strip-\(name)-%02d", frame), screens: 1)
+                if XCUIScreen.screens.count > 1 {
+                    // The Duo: the app's window, on whichever screen is open (the first screen
+                    // listed can be the outer one, off and black).
+                    let attachment = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+                    attachment.name = String(format: "strip-\(name)-%02d", frame)
+                    attachment.lifetime = .keepAlways
+                    add(attachment)
+                } else {
+                    shot(String(format: "strip-\(name)-%02d", frame), screens: 1)
+                }
                 frame += 1
             }
         }

@@ -142,6 +142,77 @@ final class HiddenMessagesTests: XCTestCase {
         XCTAssertTrue(waitForCoverCount(app, before + 1), "the message is covered")
     }
 
+    // MARK: VoiceOver (hidden-rework; docs/research/hidden-rework.md, "What VoiceOver hears")
+
+    /// What VoiceOver reads in each state, in its order: the header (back, the name, its word)
+    /// before the history, the history top to bottom; a cover is a button that says who and when,
+    /// never what; a shown message says what it holds; Show All and Hide Again say themselves.
+    /// The custom actions and where VoiceOver goes after a double tap: `HiddenVoiceOverTests`.
+    func testVoiceOverHearsEachState() throws {
+        let app = launch(answer: "unlock")
+        let secrets = ["Send me the group shot?", "The view from the top"]
+        func checkCovers(_ state: String) {
+            let shown = visibleCovers(app)
+            XCTAssertFalse(shown.isEmpty, "\(state): covers on screen")
+            for cover in shown {
+                XCTAssertEqual(cover.elementType, .button, "\(state): a cover is a button")
+                XCTAssertTrue(cover.label.hasPrefix("Hidden message, "), "\(state): \(cover.label)")
+                XCTAssertGreaterThan(cover.label.count, "Hidden message, ".count, "\(state): who and when follow")
+                for secret in secrets { XCTAssertFalse(cover.label.contains(secret), "\(state): a cover never says what it holds") }
+                XCTAssertEqual((cover.value as? String) ?? "", "", "\(state): no value")
+            }
+        }
+        func checkOrder(_ state: String, word: String) {
+            let ids = ["chat.back", "chat.title", word, "chat.cover", "chat.bubble.own", "chat.bubble.theirs"]
+            let elements = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", ids)).allElementsBoundByIndex
+                .filter { $0.exists && !$0.frame.isEmpty }
+            let order = elements.map(\.identifier)
+            guard let firstRow = order.firstIndex(where: { $0.hasPrefix("chat.cover") || $0.hasPrefix("chat.bubble") }) else {
+                return XCTFail("\(state): no rows in \(order)")
+            }
+            for id in ["chat.back", "chat.title", word] {
+                guard let index = order.firstIndex(of: id) else { XCTFail("\(state): \(id) is read (\(order))"); continue }
+                XCTAssertLessThan(index, firstRow, "\(state): \(id) comes before the history (\(order))")
+            }
+            let header = elements.filter { ["chat.back", "chat.title", word].contains($0.identifier) }.map(\.frame.midX)
+            XCTAssertEqual(header, header.sorted(), "\(state): the header reads leading to trailing")
+            let tops = elements[firstRow...].filter { $0.identifier.hasPrefix("chat.") }.map(\.frame.minY)
+            XCTAssertEqual(tops, tops.sorted(), "\(state): the history reads top to bottom")
+        }
+
+        // Covered: Show All in the header, covers that say only who and when.
+        let showAll = app.buttons["chat.showAll"].firstMatch
+        XCTAssertTrue(showAll.waitFor(timeout: 3))
+        XCTAssertEqual(showAll.label, "Show All")
+        checkCovers("covered")
+        checkOrder("covered", word: "chat.showAll")
+
+        // One shown: the message at the cover's place says who and what; the header says Hide Again.
+        let cover = visibleCovers(app).sorted { $0.frame.minY < $1.frame.minY }[0]
+        let y = cover.frame.minY
+        XCTAssertTrue(tapAndWaitForShown(app, cover), "the tapped message shows")
+        let message = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == 'chat.bubble.own' OR identifier == 'chat.bubble.theirs'"
+        )).allElementsBoundByIndex.first { abs($0.frame.minY - y) < 2 }
+        XCTAssertNotNil(message, "a message stands where the cover was")
+        if let message {
+            XCTAssertFalse(message.label.hasPrefix("Hidden message"), message.label)
+            XCTAssertTrue(message.label.hasPrefix("Ivy") || message.label.hasPrefix("You"), "who first: \(message.label)")
+        }
+        let again = app.buttons["chat.hideAgain"].firstMatch
+        XCTAssertTrue(again.waitFor(timeout: 3))
+        XCTAssertEqual(again.label, "Hide Again")
+        XCTAssertFalse(app.buttons["chat.showAll"].exists)
+        checkOrder("one shown", word: "chat.hideAgain")
+
+        // Hide Again: covers again, and the header says Show All.
+        again.tap()
+        XCTAssertTrue(app.buttons["chat.showAll"].firstMatch.waitFor(timeout: 4))
+        XCTAssertEqual(app.buttons["chat.showAll"].firstMatch.label, "Show All")
+        checkCovers("covered again")
+        checkOrder("covered again", word: "chat.showAll")
+    }
+
     // MARK: The reader's place (hidden-rework)
 
     /// A tap on a cover opens it where it is: every frame of the motion (`-PlainHiddenTrace`) has

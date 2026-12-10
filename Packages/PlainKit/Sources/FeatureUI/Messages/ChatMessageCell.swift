@@ -668,6 +668,12 @@ final class ChatMessageCell: UICollectionViewCell {
         for (bubble, label) in editBubbles { waiting += [bubble, label] }
         holdContent(waiting)
         clipLift(to: coverView.frame, radius: coverView.layer.cornerRadius)
+        // It comes in where it stands once the outline has reached it (the spring's perceptual
+        // duration), not at the end of the spring's long settling tail. A Hide meanwhile stops
+        // this fade (`holdContent`).
+        UIView.animate(withDuration: Motion.suggestionFade, delay: Motion.contentSpring.duration, options: [.curveLinear, .allowUserInteraction]) {
+            self.releaseContent()
+        }
     }
 
     /// Inside the row's animation: the cover takes its new size (its own, or the message's), the

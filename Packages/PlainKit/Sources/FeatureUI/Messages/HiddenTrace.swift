@@ -49,6 +49,7 @@ final class HiddenTrace: NSObject {
             ?? collection.indexPathsForVisibleItems.sorted().dropFirst(collection.indexPathsForVisibleItems.count / 2).first
         eye = path.flatMap { controller.rows.indices.contains($0.item) ? controller.rows[$0.item].id : nil }
         super.init()
+        start = CACurrentMediaTime()
         lines.append(Self.header)
         lines.append(sample(time: 0, frame: 0))
     }
@@ -63,8 +64,9 @@ final class HiddenTrace: NSObject {
     }
 
     @objc private func tick(_ link: CADisplayLink) {
-        if start == 0 { start = link.timestamp }
-        let time = link.timestamp - start
+        // Each line's time is when its frame shows (`targetTimestamp`), after the change was
+        // made, so it is never 0: 0 is the line before the change.
+        let time = link.targetTimestamp - start
         lines.append(sample(time: time, frame: link.targetTimestamp - link.timestamp))
         if time >= Self.length { finish() }
     }

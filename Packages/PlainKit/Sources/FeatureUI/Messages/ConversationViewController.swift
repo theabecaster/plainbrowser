@@ -179,6 +179,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// it is on screen, so it opens or closes in place and nothing above it moves
     /// (docs/research/hidden-rework.md). Nil: the history keeps its place as for any change.
     var hiddenAnchor: UUID?
+    /// VoiceOver as hidden messages use it: whether it runs, what it is on, and what it is told.
+    /// The tests replace it (`HiddenVoiceOverTests`).
+    struct VoiceOver {
+        var isRunning: () -> Bool = { UIAccessibility.isVoiceOverRunning }
+        var focused: () -> Any? = { UIAccessibility.focusedElement(using: .notificationVoiceOver) }
+        var post: (UIAccessibility.Notification, Any?) -> Void = { UIAccessibility.post(notification: $0, argument: $1) }
+    }
+    static var voiceOver = VoiceOver()
     /// The header's word for hidden messages now (`updateHiddenHeader`).
     var hiddenHeader: HiddenVisit.HeaderAction = .none
     /// Counts the covers' moves, so each move's end touches only its own rows.
@@ -578,9 +586,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         // A message the user just showed or hid, on screen: it keeps its top where it is, at the
         // end of the history too (the end used to stay put, so a message opening above it pushed
-        // everything up: the owner's "weird scroll up").
+        // everything up: the owner's "weird scroll up"). Also when a message arrives in the same
+        // change: the new one waits below, under the jump button.
         var pinned: (id: ChatTimeline.RowID, offset: CGFloat)?
-        if let id = hiddenAnchor, hasShownFirstRows, newIDs == oldIDs,
+        if let id = hiddenAnchor, hasShownFirstRows,
            let index = old.indices.first(where: { old[$0].id.message == id && old[$0].id.part == .message }),
            let frame = layout.frame(at: index) {
             // Where the eye sees it: mid-way through another row's move the drawn place is not
@@ -597,6 +606,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
         }
         hiddenAnchor = nil
+        // A move asked for (Show, Hide) is this change's only: rows that come or go reload instead.
+        let animates = animateNextLayout
+        animateNextLayout = false
         /// Puts the anchored row back where it was.
         func restoreAnchor() {
             let limit = max(0, layout.contentHeight - collectionView.bounds.height)
@@ -653,8 +665,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // close up.
             let settles = zip(old, new).contains {
                 ($0.keyChange?.isPending == true && $1.keyChange?.isPending == false) || ($0.footerWaits && !$1.footerWaits)
-            } || animateNextLayout || seenMoved || coverMovesRunning > 0
-            animateNextLayout = false
+            } || animates || seenMoved || coverMovesRunning > 0
             // A reconfigure lays every visible row out in its new place at once, so a move does
             // it after its own layout pass (Hide Again jumped in one frame, docs/research/hidden-rework.md).
             if !settles || Motion.prefersCrossfade { reconfigureKept(reshaped) }
@@ -726,11 +737,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 if wasAtEnd, pinned == nil { scrollToEnd(animated: false) } else { restoreAnchor() }
                 reconfigureVisible()
             }
-            // A message shown from its cover: VoiceOver reads what it holds now, in a crossfade too.
-            if moves.values.contains(false), UIAccessibility.isVoiceOverRunning, let id = pinned?.id.message,
+            // The message the user showed or hid: VoiceOver reads it as it is now (what it holds,
+            // or "Hidden message"), in a crossfade too, so the answer to the double tap is heard.
+            if !moves.isEmpty, Self.voiceOver.isRunning(), let id = pinned?.id.message,
                let cell = collectionView.visibleCells.lazy.compactMap({ $0 as? ChatMessageCell })
-                .first(where: { $0.message?.id == id && $0.layout?.cover == nil }) {
-                UIAccessibility.post(notification: .layoutChanged, argument: cell)
+                .first(where: { $0.message?.id == id && ($0.layout?.cover == nil) != (moves[id] ?? false) }) {
+                Self.voiceOver.post(.layoutChanged, cell)
             }
         } else if newIDs.count > oldIDs.count, Array(newIDs.prefix(oldIDs.count)) == oldIDs {
             // Appended: new messages at the end.
@@ -742,7 +754,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // where it was and the new rows rise in from the composer. (UIKit's own insert
             // animation left rows behind when a reload followed it within the same moment, as
             // the engine's answer to a send does.)
-            let follows = wasAtEnd || ownSend
+            // A message the user just showed stays where it is (`pinned`) unless they sent this.
+            let follows = (wasAtEnd && pinned == nil) || ownSend
             let before = collectionView.contentOffset.y
             // The bubble ended a moment ago and someone's message is here: it becomes the message.
             let senders = Set(added.compactMap { index -> UUID? in
@@ -1497,6 +1510,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if let id = action.accessibilityIdentifier, id.hasPrefix("chat.react.") {
                 name = action.state == .on ? MessagesWording.removeReaction(action.title) : MessagesWording.react(action.title)
             }
+            // The menu's second line goes with it (Show All, until you leave; Unhide, on all your
+            // devices): a control that loses its words keeps their meaning (docs/ui-reference.md).
+            if let subtitle = action.subtitle, !subtitle.isEmpty { name += ", " + subtitle }
             out.append(UIAccessibilityCustomAction(name: name, image: action.image) { _ in
                 action.performWithSender(nil, target: nil)
                 return true

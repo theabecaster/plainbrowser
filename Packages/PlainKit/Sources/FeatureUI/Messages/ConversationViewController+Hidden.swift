@@ -104,9 +104,6 @@ extension ConversationViewController {
         if animated { animateNextLayout = true }
     }
 
-    /// The header's one word for hidden messages: Show All while something is covered and
-    /// nothing hidden shows, Hide Again while something hidden shows, nothing in a chat with
-    /// nothing hidden (docs/research/hidden-rework.md).
     /// The message whose menu is open quotes one of `ids`.
     private func menuQuotes(_ ids: Set<UUID>, _ menu: UUID) -> Bool {
         guard let index = indexByMessage[menu], rows.indices.contains(index), case .bubble(_, let bubble) = rows[index].row,
@@ -114,6 +111,9 @@ extension ConversationViewController {
         return ids.contains(quote.messageID)
     }
 
+    /// The header's one word for hidden messages: Show All while something is covered and
+    /// nothing hidden shows, Hide Again while something hidden shows, nothing in a chat with
+    /// nothing hidden (docs/research/hidden-rework.md).
     func updateHiddenHeader(_ raw: [ChatMessage]? = nil) {
         guard isViewLoaded else { return }
         let messages = raw ?? model.messages(in: conversationID)
@@ -132,6 +132,12 @@ extension ConversationViewController {
                     self?.endHiddenVisit("hideAgain")
                 }
             }
+            // VoiceOver on the word (the user just double-tapped it): it reads the new word,
+            // which says what happened (Show All became Hide Again, or back).
+            if hiddenHeader != .none, action != .none, Self.voiceOver.isRunning(),
+               let focused = Self.voiceOver.focused() as? UIView, focused === header.trailingControl {
+                Self.voiceOver.post(.layoutChanged, focused)
+            }
             hiddenHeader = action
         }
         header.setTrailingShown(action != .none, animated: animated)
@@ -144,7 +150,7 @@ extension ConversationViewController {
     func showHidden(_ id: UUID) {
         if FixedChoices.messagesHiddenTapShowsAll { return showAllHidden(at: id) }
         Signposts.signposter.emitEvent(Signposts.messagesHiddenShow)
-        withOwner(always: false) { [weak self] in self?.reveal([id], at: id) }
+        withOwner(always: false) { [weak self] in self?.reveal([id], at: id, all: false) }
     }
 
     /// Show All (the header, or a cover's menu): every hidden message here at the tap. What
@@ -153,7 +159,7 @@ extension ConversationViewController {
     func showAllHidden(at anchor: UUID? = nil) {
         Signposts.signposter.emitEvent(Signposts.messagesHiddenShowAll)
         let ids = model.messages(in: conversationID).filter { hiddenVisit.isHidden($0, hidesMedia: hidesMedia) }.map(\.id)
-        withOwner(always: false) { [weak self] in self?.reveal(ids, at: anchor) }
+        withOwner(always: false) { [weak self] in self?.reveal(ids, at: anchor, all: true) }
     }
 
     /// Hide: covered at once, here and on the account's other devices. No ask: covering never
@@ -197,8 +203,10 @@ extension ConversationViewController {
         }
     }
 
-    /// - Parameter anchor: the message the user acted on: it opens where it is (`apply`).
-    private func reveal(_ ids: [UUID], at anchor: UUID?) {
+    /// - Parameters:
+    ///   - anchor: the message the user acted on: it opens where it is (`apply`).
+    ///   - all: Show All (the trace's name for the run, even with one hidden message).
+    private func reveal(_ ids: [UUID], at anchor: UUID?, all: Bool) {
         let raw = model.messages(in: conversationID)
         let covered = Set(raw.filter { hiddenVisit.isCovered($0, hidesMedia: hidesMedia) }.map(\.id)).intersection(ids)
         guard !covered.isEmpty else {
@@ -209,7 +217,7 @@ extension ConversationViewController {
             return
         }
         #if DEBUG
-        HiddenTrace.begin(ids.count == 1 ? "showOne" : "showAll", target: firstOnScreen(covered), in: self)
+        HiddenTrace.begin(all ? "showAll" : "showOne", target: anchor.flatMap { covered.contains($0) ? $0 : nil } ?? firstOnScreen(covered), in: self)
         #endif
         hiddenVisit.show(covered, in: raw, hidesMedia: hidesMedia)
         lastCovered.subtract(covered)
@@ -264,12 +272,12 @@ extension ConversationViewController {
     }
 
     #if DEBUG
-    /// Of `ids`, the one highest on screen (`HiddenTrace`).
+    /// Of `ids`, the one highest on screen, whole or in part (`HiddenTrace`).
     private func firstOnScreen(_ ids: Set<UUID>) -> UUID? {
         let visible = collectionView.indexPathsForVisibleItems.map(\.item).sorted()
         return visible.lazy.compactMap { index -> UUID? in
             guard self.rows.indices.contains(index), case .bubble(_, let bubble) = self.rows[index].row, ids.contains(bubble.message.id),
-                  let frame = self.layout.frame(at: index), frame.minY >= self.collectionView.bounds.minY else { return nil }
+                  let frame = self.layout.frame(at: index), frame.maxY > self.collectionView.bounds.minY else { return nil }
             return bubble.message.id
         }.first
     }

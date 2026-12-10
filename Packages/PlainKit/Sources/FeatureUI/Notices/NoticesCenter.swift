@@ -62,6 +62,11 @@ public final class NoticesCenter {
     /// Entries held past the first page through a read again (their appeal field is open) that
     /// no page or answer has confirmed since: nothing (a toast) trusts what they say.
     @ObservationIgnored private var heldPast: Set<String> = []
+    /// The same entries by place: under the first page, not where their own page puts them,
+    /// until that page loads (an answer for one alone confirms it but does not move it).
+    @ObservationIgnored private var outOfPlace: Set<String> = []
+    /// The tick each appeal's latest send started at: an older answer never closes its field.
+    @ObservationIgnored private var sendStarted: [String: Int] = [:]
     /// When Notices or the ban notice drew each entry at each revision (`toldAt`), on the
     /// `toldTick` count: a claim under way then is not kept for a later open. By revision: an
     /// older revision drawn never stands for a newer one.
@@ -274,6 +279,7 @@ public final class NoticesCenter {
             }.map(\.id)
             notices = fresh + notices.filter { open.contains($0.id) }
             heldPast = Set(open)
+            outOfPlace = Set(open)
             next = page.next
             unseenTotal = page.unseen
             // Placeholders on screen that a failed acknowledgment left: asked again, and the
@@ -304,10 +310,11 @@ public final class NoticesCenter {
                 heldPast.remove(id)
             } catch {
                 guard generation == self.generation else { return }
-                if error == .notFound, appeals[id] != .sending {
+                if error == .notFound, appeals[id] != .sending, (sendStarted[id] ?? 0) < asked {
                     notices.removeAll { $0.id == id }
                     appeals[id] = nil
                     heldPast.remove(id)
+                    outOfPlace.remove(id)
                 }
             }
             pruneAppeals()
@@ -348,11 +355,12 @@ public final class NoticesCenter {
             pageFailed = false
             // An entry held past the first page that this page holds takes its place in the
             // page, as the page has it.
-            let replaced = heldPast.intersection(page.notices.map(\.id))
+            let replaced = outOfPlace.intersection(page.notices.map(\.id))
             let known = Set(notices.map(\.id)).subtracting(replaced)
             let arriving = page.notices.filter { !known.contains($0.id) }.compactMap { merged($0, at: started) }
             notices.removeAll { replaced.contains($0.id) }
             heldPast.subtract(replaced)
+            outOfPlace.subtract(replaced)
             notices += arriving
             next = page.next
             pruneAppeals()
@@ -376,6 +384,8 @@ public final class NoticesCenter {
         unseenTotal = 0
         setKept([])
         heldPast = []
+        outOfPlace = []
+        sendStarted = [:]
         listFresh = false
         toldAt = [:]
         onTold = nil
@@ -853,6 +863,7 @@ public final class NoticesCenter {
         }
         let generation = self.generation
         let started = nextTick()
+        sendStarted[id] = started
         appeals[id] = .sending
         let interval = Signposts.signposter.beginInterval(Signposts.noticesAppeal)
         defer { Signposts.signposter.endInterval(Signposts.noticesAppeal, interval) }

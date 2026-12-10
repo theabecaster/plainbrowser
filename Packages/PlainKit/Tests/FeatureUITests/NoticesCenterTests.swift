@@ -628,6 +628,38 @@ import Testing
         #expect(await center.claimToast()?.kind != .removed)
     }
 
+    /// A send started while the read asks for an open field's entry alone, its own probe finding
+    /// the entry still there: the read's older 404 (Notices off a moment) never closes the field
+    /// the send left open to try again.
+    @Test func anOlderNotFoundNeverClosesAFieldASendLeftOpen() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
+        let box = CenterBox()
+        let ordered = Ordered(server: server) { url in
+            guard box.armed, !box.hooked, !url.path.hasSuffix("/notices"), !url.path.hasSuffix("/appeal"),
+                  let center = box.center, let far = box.log.first else { return }
+            box.hooked = true
+            await server.fail("appeal", with: .notFound)
+            await center.sendAppeal(far)
+            box.log.append("sent")
+            await server.fail("one", with: .notFound)
+        }
+        let center = NoticesCenter(client: NoticesClient(transport: ordered, now: { Self.now }), now: { Self.now })
+        box.center = center
+        await center.refresh(force: true)
+        await center.loadMore()
+        let far = center.notices[55].id
+        box.log = [far]
+        center.startAppeal(far)
+        center.drafts[far] = "It was my own shop, not spam."
+        box.armed = true
+        await center.refresh(force: true)
+        #expect(box.log.last == "sent")
+        #expect(center.notice(far) != nil)
+        #expect(center.appeals[far] == .failed(.couldNotSend))
+        #expect(center.drafts[far] == "It was my own shop, not spam.")
+    }
+
     /// The same, with the entry's appeal field open past the first page and the server failing
     /// to answer for it alone: the row stays, but what it says is not trusted for the toast.
     @Test func aHeldToastForAnOpenFieldsEntryTheServerCouldNotConfirmNeverShows() async throws {

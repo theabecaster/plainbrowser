@@ -225,6 +225,36 @@ import UIKit
         #expect(field.tokens.map(\.friend.handle) == ["leo"])
     }
 
+    /// A name that turns into its handle while the person types further on leaves the caret
+    /// where they were typing, moved by the change in length before it; a caret before the name
+    /// stays put.
+    @Test func aNameThatBecomesItsHandleLeavesTheCaretWhereThePersonTypes() async {
+        var friends = Self.friends
+        let (model, field, window) = await sheet(friends: friends)
+        defer { window.isHidden = true; model.close() }
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        type("and more", in: field)
+        friends[0].isBlocked = true
+        let blocked = friends
+        model.mentionFriends = { blocked }
+        model.friendsChanged()
+        #expect(field.text == "hi @robin and more")
+        #expect(field.textView.selectedRange == NSRange(location: (field.text as NSString).length, length: 0), "still at the end")
+        type("!", in: field)
+        #expect(field.text == "hi @robin and more!")
+
+        let (other, otherField, otherWindow) = await sheet(friends: Self.friends)
+        defer { otherWindow.isHidden = true; other.close() }
+        type("hi @ro", in: otherField)
+        otherField.mentions.pick(robin, how: "test")
+        otherField.textView.selectedRange = NSRange(location: 1, length: 0)
+        other.mentionFriends = { blocked }
+        other.friendsChanged()
+        #expect(otherField.text == "hi @robin ")
+        #expect(otherField.textView.selectedRange == NSRange(location: 1, length: 0), "before the name: where it was")
+    }
+
     @Test func row4a_anEditOverPartOfANameTakesTheWholeName() async throws {
         let (model, field, window) = await sheet()
         defer { window.isHidden = true; model.close() }

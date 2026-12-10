@@ -288,15 +288,25 @@ extension World {
         var tail: [Ev] = []
         for _ in 0..<600 {
             let evs = w.enabled(all)
-            let pick = evs.first { if case .fire = $0 { true } else if case .sFire = $0 { true } else { false } }
-                ?? evs.first { if case .removalApplied = $0 { true } else { false } }
-                ?? evs.first { if case .nseStep = $0 { true } else if case .nseDeadline = $0 { true } else { false } }
-                ?? evs.first { if case .fastStep = $0 { true } else if case .fastDeadline = $0 { true } else { false } }
-                ?? evs.first { if case .appStep = $0 { true } else if case .sStep = $0 { true } else { false } }
-                ?? evs.first { if pushes, case .deliverStart = $0 { true } else { false } }
-                ?? evs.first { if pushes, case .deliverContent = $0 { true } else { false } }
-                ?? evs.first { if case .queueRead = $0 { true } else if case .sRead = $0 { true } else { false } }
-                ?? evs.first { if case .dispatch(_, true) = $0 { true } else { false } }
+            // The completion's order: fires, removals iOS applies, extensions, the fast path, the
+            // queue, pushes, reads, an accepted dispatch.
+            func rank(_ e: Ev) -> Int? {
+                switch e {
+                case .fire, .sFire: 0
+                case .removalApplied: 1
+                case .nseStep, .nseDeadline: 2
+                case .fastStep, .fastDeadline: 3
+                case .appStep, .sStep: 4
+                case .deliverStart: pushes ? 5 : nil
+                case .deliverContent: pushes ? 6 : nil
+                case .queueRead, .sRead: 7
+                case .dispatch(_, true): 8
+                default: nil
+                }
+            }
+            var pick: Ev?
+            var best = Int.max
+            for e in evs { if let r = rank(e), r < best { best = r; pick = e } }
             guard let e = pick else { return (w, true, tail) }
             w.apply(e, all, &cov)
             tail.append(e)

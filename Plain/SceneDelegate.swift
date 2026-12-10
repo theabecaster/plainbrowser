@@ -61,6 +61,8 @@ final class AppServices {
     var messages: MessagesService?
     /// A notification's tap waiting for the window and the account (`openFromNotification`).
     var notificationOpen: Task<Void, Never>?
+    /// A mention row's tap waiting for the account, a catch-up and the window (comment mentions).
+    var commentMentionRoute: CommentMentionRoute?
     /// The windows Messages has met (`connectMessages`), once each.
     let messagesWindows = NSHashTable<BrowserViewController>.weakObjects()
     private lazy var syncHost = AppSyncHost(services: self)

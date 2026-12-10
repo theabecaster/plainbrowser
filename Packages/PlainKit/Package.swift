@@ -164,6 +164,8 @@ let package = Package(
                 "BrowserImport",
                 // Messages: the Messages screens, Site Comments and the post viewer.
                 "Messages",
+                // Comment mentions: the stored card's target a mention's tap opens.
+                "MessagesCore",
                 // Listen to Page: the voice the page sheet starts and the pill's glyph controls.
                 "Listen",
             ],
@@ -251,7 +253,7 @@ let package = Package(
         // data seam run on macOS; the UIKit pieces (address pill, toasts, popovers, per-site
         // settings clear) run on an iOS simulator (xcodebuild).
         // Messages: the Messages adapter (`MessagesServiceModel`) on the engine's in-memory preview.
-        .testTarget(name: "ShellUITests", dependencies: ["ShellUI", "FeatureUI", "BrowserCore", "DesignSystem", "Storage", "TabGalleryUI", "Messages"]),
+        .testTarget(name: "ShellUITests", dependencies: ["ShellUI", "FeatureUI", "BrowserCore", "DesignSystem", "Storage", "TabGalleryUI", "Messages", "MessagesCore"]),
         // The gallery's geometry and flick rules run on macOS; its UIKit behavior and the 100-tab
         // scroll perf test run on an iOS simulator (xcodebuild), like the WebKit tests.
         .testTarget(name: "TabGalleryUITests", dependencies: ["TabGalleryUI", "WebEngine", "DesignSystem", "PerfSignposts", "PlainTestSupport"]),

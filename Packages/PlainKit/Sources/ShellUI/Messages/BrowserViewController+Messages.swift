@@ -473,6 +473,13 @@ extension BrowserViewController {
         guard state.zoom == nil, !isShowingGallery, !state.isOfferingCardToApp else { return }
         if presentedViewController != nil { return }
         let url = Self.postAddress(for: post.card)
+        // A mention card opens its kept page (comment mentions, design §3, "The card in the chat").
+        if let mention = messagesMentionCard(post), siteCommentsHooks.messages != nil {
+            let signpost = CommentMentionSignpost(source: "card")
+            hideMessagesSurface(animated: false)
+            openSiteComments(host: mention.host, comment: mention.comment, mention: (mention.page, signpost))
+            return
+        }
         if messagesOpenSiteComment(url) { return }
         // iOS first: the app that claims the link opens it, as a link tapped anywhere would
         // (owner, 2026-12-08: "if a link opens to an app go to the app"). Only a universal link

@@ -16,6 +16,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         MessagesEntry.makeService = { _ = AppServices.shared.startMessages() }
         MessagesBackgroundRefresh.register()
         #if DEBUG
+        AppServices.shared.startTestCommentMentionTapIfRequested()
         IdleProbe.startIfRequested()
         TestKeyboard.keepSoftwareKeyboardIfTesting()
         #endif

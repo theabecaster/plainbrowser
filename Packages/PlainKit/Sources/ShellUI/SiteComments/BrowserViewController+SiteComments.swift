@@ -57,6 +57,8 @@ import WebEngine
     /// The account the hearts were last fetched for at a sign-in.
     var likesAccount: String?
     var foregroundObserver: (any NSObjectProtocol)?
+    /// A mention's tap waiting for its sheet's first answer (`comments.mention.open`).
+    var mentionOpen: CommentMentionSignpost?
 }
 
 extension BrowserViewController {
@@ -185,15 +187,30 @@ extension BrowserViewController {
 
     /// A comment card in Messages was tapped (`SiteCommentLink`): a tab after the one on screen
     /// loads the site, and the thread opens over it at that comment.
-    public func openSiteComments(host: String, comment: UUID?) {
-        guard CommentHost.isKey(host), siteCommentsUI.hooks.messages != nil, let url = URL(string: "https://\(host)/") else { return }
+    ///
+    /// A mention card (comment mentions, design §3, "The card in the chat") passes `mention`:
+    /// its tab loads the kept `page` instead of the site's root, and from the private side the
+    /// window changes to the regular side first, with no opener (Site Comments has no private
+    /// thread).
+    public func openSiteComments(host: String, comment: UUID?, mention: (page: URL?, signpost: CommentMentionSignpost)? = nil) {
+        guard CommentHost.isKey(host), siteCommentsUI.hooks.messages != nil,
+              let url = mention?.page ?? URL(string: "https://\(host)/") else {
+            mention?.signpost.end("cancelled")
+            return
+        }
         let open = { [weak self] in
             guard let self else { return }
             if self.isShowingGallery { self.dismissGalleryFading() }
             self.endAddressEditing()
             let previous = self.currentTab
-            let tab = previous.map { self.session.tabs.newTab(url: url, opener: $0) } ?? self.session.tabs.newTab(url: url)
+            let tab: Tab
+            if mention != nil, previous?.isPrivate == true {
+                tab = self.session.tabs.newTab(url: url)
+            } else {
+                tab = previous.map { self.session.tabs.newTab(url: url, opener: $0) } ?? self.session.tabs.newTab(url: url)
+            }
             self.show(tab)
+            self.siteCommentsUI.mentionOpen = mention?.signpost
             self.showSiteComments(host: host, openAt: comment)
         }
         if presentedViewController != nil { closeSheet(then: open) } else { open() }
@@ -203,7 +220,13 @@ extension BrowserViewController {
     /// window (large at once where the window is short: the SE, the Duo's outer screen), a
     /// centered form sheet in a regular one. The first read starts here, never before.
     func showSiteComments(host: String, openAt: UUID? = nil) {
-        guard presentedViewController == nil else { return }
+        // A mention's tap (comment mentions, design §5): ended with what the sheet found.
+        let mentionOpen = siteCommentsUI.mentionOpen
+        siteCommentsUI.mentionOpen = nil
+        guard presentedViewController == nil else {
+            mentionOpen?.end("cancelled")
+            return
+        }
         let signposter = Signposts.signposter
         siteCommentsUI.openInterval = signposter.beginInterval(Signposts.commentsOpen, id: signposter.makeSignpostID())
         let sheetInterval = signposter.beginInterval(Signposts.commentsSheet, id: signposter.makeSignpostID())
@@ -238,12 +261,14 @@ extension BrowserViewController {
             // The draft stays for this host while the app runs; never on disk.
             if let model { self.siteCommentsUI.drafts[host] = model.draft.isEmpty ? nil : model.draft }
             self.endSiteCommentsOpen("closed")
+            mentionOpen?.end("cancelled")
         }
         // A scripted model (UI tests) sets its state up at this moment: that runs too.
         let scripted = model.onFirstShown
-        model.onFirstShown = { [weak self] in
+        model.onFirstShown = { [weak self, weak model] in
             self?.endSiteCommentsOpen("shown")
             scripted?()
+            if let mentionOpen, let model { mentionOpen.end(Self.mentionOutcome(model)) }
         }
         model.onDone = { [weak self] in self?.closeSheet() }
         model.onOpenLink = { [weak self] url, comment in
@@ -320,6 +345,16 @@ extension BrowserViewController {
         present(hosting, animated: true)
         // The sheet's first frame is committed with this turn of the run loop.
         DispatchQueue.main.async { signposter.endInterval(Signposts.commentsSheet, sheetInterval) }
+    }
+
+    /// What a mention's tap met (design §5): the comment, its "no longer here" line, an off
+    /// state, or a failed read.
+    static func mentionOutcome(_ model: SiteCommentsModel) -> String {
+        switch model.phase {
+        case .off: "off"
+        case .failed: "failed"
+        case .loading, .thread: model.showsGoneNotice ? "gone" : "found"
+        }
     }
 
     private func endSiteCommentsOpen(_ message: String) {

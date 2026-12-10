@@ -538,6 +538,7 @@ extension MessagesEngine {
                 // It never left this device: it simply goes.
                 try db.execute(sql: "DELETE FROM outbox WHERE message_id = ?", arguments: [ref.rowID])
                 try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [ref.rowID])
+                try Self.relist(ref.conversationRow, in: db)
                 return nil
             }
             try Self.eraseMessage(ref.rowID, in: db)

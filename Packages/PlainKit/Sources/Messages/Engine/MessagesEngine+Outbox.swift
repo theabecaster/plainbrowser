@@ -521,6 +521,7 @@ extension MessagesEngine {
                    try db.int("SELECT 1 FROM message WHERE id = ? AND state = ? AND seq IS NULL", [message, StoredMessageState.unsent.rawValue]) != nil {
                     try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
                     try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [message])
+                    try Self.relist(item.conversationRow, in: db)
                 }
             }
         } != nil

@@ -491,7 +491,9 @@ extension MessagesEngine {
                                 """,
                             arguments: [
                                 conversationID, author, targetClient.bytes, Int64(targetSeq), Int64(targetSeq),
-                                Int64(Identifiers.clientIDTimestamp(targetClient) ?? header.senderTs), Int64(fields.at),
+                                // The unsend's server time is not the message's: the target's own
+                                // time is only its client id's (the list dates it by that).
+                                Int64(Identifiers.clientIDTimestamp(targetClient) ?? header.senderTs), nil as Int64?,
                                 StoredMessageKind.text.rawValue, StoredMessageState.unsent.rawValue,
                             ]
                         )
@@ -959,6 +961,13 @@ extension MessagesEngine {
         try db.execute(sql: "UPDATE conversation SET last_activity_at = \(listTime("conversation.id"))")
     }
 
+    /// A conversation's list time read again after a message left it (deleted for me, a send
+    /// that never left taken back, a cleared history): the row falls back to the message before,
+    /// the same time a phone that never had the deleted one shows. With none left it keeps its own.
+    nonisolated static func relist(_ conversation: Int64, in db: Database) throws {
+        try db.execute(sql: "UPDATE conversation SET last_activity_at = \(listTime("conversation.id")) WHERE id = ?", arguments: [conversation])
+    }
+
     /// A new message's effect on its conversation row: order, time, preview, unread. A message at
     /// or below the read position (the account read past it on another device first) is not unread.
     /// The list's time is read again from the stored messages (`listTime`), never the time this
@@ -967,7 +976,7 @@ extension MessagesEngine {
         try db.execute(
             sql: """
                 UPDATE conversation SET unread_count = unread_count + CASE WHEN ? AND ? > read_seq THEN 1 ELSE 0 END,
-                  last_seq = max(last_seq, ?), last_activity_at = \(listTime("conversation.id")) WHERE id = ?
+                  last_seq = max(last_seq, ?), last_activity_at = max(last_activity_at, \(listTime("conversation.id"))) WHERE id = ?
                 """,
             arguments: [unread, Int64(seq), Int64(seq), id]
         )
@@ -1053,6 +1062,7 @@ extension MessagesEngine {
         // given after the delete stands).
         try forgetGroupWords(id, server: server, through: through, keys: nil, in: db)
         try db.execute(sql: "DELETE FROM message WHERE conversation_id = ? AND seq IS NOT NULL AND seq <= ?", arguments: [id, Int64(through)])
+        try relist(id, in: db)
         try clearKeyNotices(id, through: Int64(through), in: db)
         if UInt64(row["last_seq"] as Int64) <= through { try hideCleared(id, in: db) }
         // The delete left the chat deleted here too: a deleted chat keeps no name or photo,

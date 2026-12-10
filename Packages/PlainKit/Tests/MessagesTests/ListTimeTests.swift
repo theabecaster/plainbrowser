@@ -107,6 +107,45 @@ import Testing
         #expect(try await time(store) == 10_000)
     }
 
+    /// Deleted for me, the newest message leaves the row at the one before it: the same time a
+    /// phone restoring the history (where it is gone) shows, whichever came first.
+    @Test func deletingTheNewestMessageFallsBackToTheOneBefore() async throws {
+        let store = try MessagesStore.inMemory()
+        let conversation = ID16.random(), author = ID16.random(), client = ID16.random()
+        try await store.write { db in
+            let contact = try db.contactID(author, nowMs: 1)
+            try db.execute(
+                sql: "INSERT INTO conversation (server_id, kind, state, last_activity_at, created_at) VALUES (?, 0, 0, 1000, 1000)",
+                arguments: [conversation.uuidString]
+            )
+            for (seq, at, id) in [(Int64(9), Int64(9_000), ID16.random()), (10, 10_000, client)] {
+                try db.execute(
+                    sql: """
+                        INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state)
+                        VALUES (1, ?, ?, ?, ?, 1, ?, ?, 0, 3)
+                        """,
+                    arguments: [contact, id.bytes, seq, seq, at, at]
+                )
+                try MessagesEngine.bumpConversation(1, seq: UInt64(seq), unread: false, in: db)
+            }
+        }
+        #expect(try await time(store) == 10_000)
+        _ = try await store.write { db in
+            try MessagesEngine.deleteForMe(.init(conversation: conversation, author: author, client: client, seq: 10, at: 10_000), in: db)
+        }
+        #expect(try await time(store) == 9_000)
+    }
+
+    /// An unsend from the history log whose message was forgotten stands at the message's place,
+    /// dated by the message's own time, not the unsend's.
+    @Test func aRestoredUnsendIsDatedByItsMessage() async throws {
+        let (store, contact) = try await store()
+        try await message(store, contact, seq: 9, sent: 9_000, server: 9_000)
+        // As the placeholder is written: the client id's time, no server time of its own.
+        try await message(store, contact, seq: 10, sent: 10_000, server: nil, state: 4)
+        #expect(try await time(store) == 10_000)
+    }
+
     /// The repair (migration `m14.list-time`): rows dated by their restore take their latest
     /// message's time; an empty conversation keeps its own; a second run changes nothing.
     @Test func theRepairDatesEachRowByItsLastMessage() async throws {
@@ -189,16 +228,13 @@ import Testing
     /// The time of each conversation's latest message as stored (the server's time for it).
     private func lastMessageTimes(_ d: TestDevice) async throws -> [String: Date] {
         let store = try #require(await d.engine.store)
-        let rows = try await store.read { db in
+        let rows: [(String, Int64)] = try await store.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT c.server_id AS id, (SELECT coalesce(m.server_at, m.sent_at) FROM message m WHERE m.conversation_id = c.id
                   AND m.kind != 3 ORDER BY m.sort_key DESC LIMIT 1) AS at FROM conversation c
-                """)
+                """).compactMap { r in (r["at"] as Int64?).map { ((r["id"] as String).lowercased(), $0) } }
         }
-        return Dictionary(rows.compactMap { r -> (String, Date)? in
-            guard let at = r["at"] as Int64? else { return nil }
-            return ((r["id"] as String).lowercased(), Date(timeIntervalSince1970: Double(at) / 1000))
-        }, uniquingKeysWith: { first, _ in first })
+        return Dictionary(rows.map { ($0.0, Date(timeIntervalSince1970: Double($0.1) / 1000)) }, uniquingKeysWith: { first, _ in first })
     }
 
     private func order(_ d: TestDevice) async -> [String] { await d.probe.conversations.map(\.id) }

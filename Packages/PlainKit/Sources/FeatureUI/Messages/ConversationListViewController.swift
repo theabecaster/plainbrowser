@@ -266,6 +266,9 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     /// order until their hands are off it, then moves once (docs/state-rules.md, "Messages: list
     /// order").
     private var reorderWaits = false
+    /// A look again at a waiting order is due: a finger resting on the list ends with no scroll
+    /// callback, so the wait checks every `FixedChoices.messagesReorderRecheck` until it is gone.
+    private var reorderRecheck = false
 
     nonisolated enum Item: Hashable, Sendable {
         case search
@@ -475,6 +478,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         if moves, hasDrawn, !searching, isHandsOn {
             rows = Self.held(rows, places: before)
             reorderWaits = true
+            scheduleReorderRecheck()
             Signposts.signposter.emitEvent(Signposts.messagesListReorder, "waits")
         }
 
@@ -547,6 +551,21 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     private func reorderIfWaiting() {
         guard reorderWaits, !isHandsOn else { return }
         refresh(animated: true)
+    }
+
+    private func scheduleReorderRecheck() {
+        guard !reorderRecheck else { return }
+        reorderRecheck = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.messagesReorderRecheck) { [weak self] in
+            guard let self else { return }
+            self.reorderRecheck = false
+            guard self.reorderWaits else { return }
+            if self.isHandsOn { self.scheduleReorderRecheck() } else { self.reorderIfWaiting() }
+        }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didUnhighlightItemAt indexPath: IndexPath) {
+        DispatchQueue.main.async { [weak self] in self?.reorderIfWaiting() }
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {

@@ -299,6 +299,7 @@ extension MessagesEngine {
         ) else { return nil }
         try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [row["id"] as Int64])
         try recountUnread(conversationRow, in: db)
+        try relist(conversationRow, in: db)
         return ForgetTarget(
             conversation: entry.conversation, seq: (row["seq"] as Int64?).map { UInt64($0) }, author: entry.author,
             device: (row["author_device"] as String?).flatMap(ID16.init(uuidString:)), client: entry.client

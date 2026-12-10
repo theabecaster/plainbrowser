@@ -1,3 +1,4 @@
+#if canImport(UIKit)
 import Foundation
 import Testing
 import UIKit
@@ -84,3 +85,4 @@ import UIKit
         #expect(isCapsule(), "dark: radius \(cell.field.layer.cornerRadius), height \(cell.field.bounds.height)")
     }
 }
+#endif

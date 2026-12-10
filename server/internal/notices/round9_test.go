@@ -1,11 +1,15 @@
 package notices_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
+
+	"plainbrowser.com/server/internal/ids"
 )
 
 // The fixes after the ninth review (independent, adversarial): each test
@@ -167,5 +171,119 @@ func TestCommentMovesLogInTheirTransaction(t *testing.T) {
 	got := e.str(`SELECT string_agg(command, ',' ORDER BY at) FROM ops_log WHERE command LIKE 'comments %' AND note LIKE $1 || '%'`, c.String())
 	if got != "comments hold,comments remove,comments restore" {
 		t.Fatalf("log: %s", got)
+	}
+}
+
+// The fixes after the tenth review (correctness of the ninth's).
+
+// A report closed on its own while its comment was held stays the
+// removal's evidence: the removal holds it again, from the removal.
+func TestARemovalKeepsAReportClosedWhileHeld(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	c := e.post(ana, "held, its report closed, removed late")
+	r := e.report(ben, c)
+	e.mustOps("comments", "hold", c.String(), "--account", "@ana")
+	e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", "1")
+	ev := e.commentEvent(c)
+	e.clock.Advance(170 * day)
+	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "2", "--rev", itoa(ev.Rev))
+	removed := e.clock.Now()
+	var at time.Time
+	if err := e.app.Pool.QueryRow(t.Context(), `SELECT at FROM report_holds WHERE kind = 'comment' AND report_id = $1`, r).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	if !at.Equal(removed) {
+		t.Fatalf("the closed report's hold runs from %v, not the removal at %v", at, removed)
+	}
+	e.clock.Advance(20 * day)
+	e.runJob("expire_mod_events")
+	if e.count(`SELECT count(*) FROM comment_reports WHERE id = $1`, r) != 1 {
+		t.Fatal("the removal's evidence went")
+	}
+}
+
+// A hold an older build removed, repaired by the backfill 30 days later:
+// the removal is dated when that build made it, so its reports are held
+// from then, not from the repair.
+func TestABackfilledRemovalHoldsFromItsOwnTime(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	c := e.post(ana, "held, removed by an older build")
+	r := e.report(ben, c)
+	e.mustOps("comments", "hold", c.String(), "--account", "@ana")
+	e.clock.Advance(10 * day)
+	removed := e.clock.Now()
+	e.exec(`UPDATE comments SET state = 'removed' WHERE id = $1`, c)
+	e.exec(`INSERT INTO ops_log (at, command, rule, note) VALUES ($1, 'comments remove', 2, $2)`, removed, c.String())
+	e.clock.Advance(30 * day)
+	out := e.mustOps("notices", "backfill")
+	if !strings.Contains(out, "holds that became removals 1") {
+		t.Fatalf("backfill: %s", out)
+	}
+	var at time.Time
+	if err := e.app.Pool.QueryRow(t.Context(), `SELECT at FROM report_holds WHERE kind = 'comment' AND report_id = $1`, r).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	if !at.Equal(removed) {
+		t.Fatalf("the hold runs from %v, not the removal at %v", at, removed)
+	}
+}
+
+// A ban's send holds the account's row: a new ban under way is waited
+// for, and once it commits the old reopening is cancelled, never sent.
+func TestABanSendWaitsForABanUnderWay(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	ana := e.user("ana")
+	e.withEmail(ana)
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	ev := e.banEvent(ana)
+	e.clock.Advance(10 * time.Minute)
+	e.runJob("mod_notices")
+	e.seen(ana, ev.ID, ev.Rev)
+	e.mustOps("unban", "@ana", "--rev", itoa(ev.Rev))
+	e.clock.Advance(10 * time.Minute)
+	// A ban under way: the account's row is taken, its decision not yet written.
+	tx, err := e.app.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	var pid int
+	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE`, ana.id); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- e.app.Jobs.RunNow(context.Background(), "mod_notices") }()
+	waited := false
+	for i := 0; i < 500 && !waited; i++ {
+		select {
+		case err := <-done:
+			t.Fatalf("the send went past the ban under way (err %v)", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+		waited = e.blockers(pid) > 0
+	}
+	if !waited {
+		t.Fatal("the send never waited for the ban")
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO mod_events (id, account_id, kind, rule, at, state, rev, toast_rev, seen_rev, changed_at)
+		VALUES ($1, $2, 'ban', 3, $3, 'active', 1, 1, 0, $3)`, ids.NewV7(e.clock.Now()), ana.id, e.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range e.mail.Sent() {
+		if m.Subject == "Your Plain account is open again" {
+			t.Fatal("the reopening went after the account was closed again")
+		}
 	}
 }

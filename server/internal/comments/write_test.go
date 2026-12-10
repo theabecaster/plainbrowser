@@ -2,11 +2,14 @@ package comments_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/ids"
@@ -1257,4 +1260,28 @@ func TestLikedFollowsTheAccount(t *testing.T) {
 	}
 	e.want(e.call("GET", "/v1/comments/liked?cursor=x", ben.token, nil), 400, "malformed")
 	e.want(e.call("GET", "/v1/comments/liked?host="+host, ben.token, nil), 400, "malformed")
+}
+
+// A comment move and its audit row are one transaction: when the row
+// cannot be written, the move does not happen (the hold, its decision and
+// its report holds are all rolled back).
+func TestAMoveWhoseAuditRowFailsChangesNothing(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	ana := e.old("ana")
+	c := e.post(ana, host, "held, then not")
+	failed := errors.New("the audit row could not be written")
+	moved := false
+	_, err := comments.Hold(ctx, e.app.Pool, c, comments.Target{Account: &ana.id, Now: e.clock.Now(),
+		Moved: func(ctx context.Context, tx pgx.Tx, res *comments.Result) error {
+			moved = res.State == "held"
+			return failed
+		}})
+	if !errors.Is(err, failed) || !moved {
+		t.Fatalf("err %v, moved %v", err, moved)
+	}
+	if e.count(`SELECT count(*) FROM comments WHERE id = $1 AND state = 'visible'`, c) != 1 ||
+		e.count(`SELECT count(*) FROM mod_events WHERE comment_id = $1`, c) != 0 {
+		t.Fatal("the hold stayed without its audit row")
+	}
 }

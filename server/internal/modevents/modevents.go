@@ -36,6 +36,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -486,11 +487,27 @@ func Remove(ctx context.Context, tx pgx.Tx, e *Event, rule int, by string, repor
 	} else if ap != nil && ap.State == AppealWaiting {
 		return ErrAppealWaiting
 	}
-	return toRemoved(ctx, tx, e, rule, by, reports, now)
+	return toRemoved(ctx, tx, e, rule, by, reports, now, now)
 }
 
-func toRemoved(ctx context.Context, tx pgx.Tx, e *Event, rule int, by string, reports []ids.ID, now time.Time) error {
-	if err := KeepReports(ctx, tx, ReportComment, reports, now); err != nil {
+// toRemoved makes a hidden comment's decision its removal, decided at
+// decided (now, or for a removal a previous build made, that removal's
+// time); now is when this runs. The removal rests on the reports it
+// closed and on every report the hold already rested on (a report closed
+// on its own while the comment was held stays its evidence): each is kept
+// and held from the removal, so the 180 days count from it.
+func toRemoved(ctx context.Context, tx pgx.Tx, e *Event, rule int, by string, reports []ids.ID, decided, now time.Time) error {
+	held, err := collectIDs(tx.Query(ctx, `SELECT report_id FROM report_holds WHERE event_id = $1 AND kind = $2 ORDER BY report_id`, e.ID, ReportComment))
+	if err != nil {
+		return err
+	}
+	reports = slices.Clone(reports)
+	for _, id := range held {
+		if !slices.Contains(reports, id) {
+			reports = append(reports, id)
+		}
+	}
+	if err := KeepReports(ctx, tx, ReportComment, reports, decided); err != nil {
 		return err
 	}
 	phase := PhaseRemoved
@@ -500,7 +517,7 @@ func toRemoved(ctx context.Context, tx pgx.Tx, e *Event, rule int, by string, re
 		appeal_until = NULL, changed_at = $4, decided_by = coalesce($5, decided_by) WHERE id = $1`, e.ID, rule, e.Rev, now, strp(by)); err != nil {
 		return err
 	}
-	return holdReports(ctx, tx, e.ID, ReportComment, reports, now)
+	return holdReports(ctx, tx, e.ID, ReportComment, reports, decided)
 }
 
 // Reversal is how a decision is undone (E4, E5, E7).
@@ -738,7 +755,7 @@ func UpholdHidden(ctx context.Context, tx pgx.Tx, e *Event, rule int, by string,
 		WHERE event_id = $1 AND phase = 'hidden'`, e.ID, now, strp(by)); err != nil {
 		return err
 	}
-	if err := toRemoved(ctx, tx, e, rule, by, reports, now); err != nil {
+	if err := toRemoved(ctx, tx, e, rule, by, reports, now, now); err != nil {
 		return err
 	}
 	return queue(ctx, tx, e, false, now)
@@ -1012,14 +1029,20 @@ func BackfillComment(ctx context.Context, tx pgx.Tx, cm Comment, now time.Time) 
 			// A hold a previous build removed: the removal, with that
 			// removal's rule; a waiting appeal of the hold is answered by it,
 			// with a push, as appeals uphold does.
-			rule, _, err := lastRemoval(ctx, tx, cm.ID)
+			rule, removedAt, err := lastRemoval(ctx, tx, cm.ID)
 			if err != nil {
 				return c, err
 			}
 			if rule == nil {
 				return c, nil // no log row to name the rule: left for the operator
 			}
-			reports, err := reportsOf(ctx, tx, cm.ID, ev.At, now)
+			// The removal is decided when that build made it, not now: its
+			// evidence and its 180 days count from then.
+			decided := now
+			if removedAt != nil && removedAt.Before(now) {
+				decided = *removedAt
+			}
+			reports, err := reportsOf(ctx, tx, cm.ID, decided, now)
 			if err != nil {
 				return c, err
 			}
@@ -1029,13 +1052,13 @@ func BackfillComment(ctx context.Context, tx pgx.Tx, cm Comment, now time.Time) 
 				return c, err
 			}
 			if ap == nil || ap.State != AppealWaiting {
-				return c, toRemoved(ctx, tx, ev, *rule, "", reports, now)
+				return c, toRemoved(ctx, tx, ev, *rule, "", reports, decided, now)
 			}
 			if _, err := tx.Exec(ctx, `UPDATE mod_appeals SET state = 'upheld', answered_at = $2, answered_by = 'server'
 				WHERE event_id = $1 AND phase = 'hidden'`, ev.ID, now); err != nil {
 				return c, err
 			}
-			if err := toRemoved(ctx, tx, ev, *rule, "", reports, now); err != nil {
+			if err := toRemoved(ctx, tx, ev, *rule, "", reports, decided, now); err != nil {
 				return c, err
 			}
 			return c, queue(ctx, tx, ev, false, now)

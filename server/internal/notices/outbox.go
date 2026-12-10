@@ -89,6 +89,20 @@ func (s *Service) sendOne(ctx context.Context, o outRow) error {
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		tokensGone = nil
 		now := s.now()
+		// A ban's sends hold its account's row first (as a ban does, before
+		// its decision): a new ban of the account waits for this send, so
+		// the later-ban check below sees every ban made before it goes.
+		var kind string
+		if err := tx.QueryRow(ctx, `SELECT kind FROM mod_events WHERE id = $1`, o.event).Scan(&kind); errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if kind == modevents.KindBan {
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR SHARE`, o.account); err != nil {
+				return err
+			}
+		}
 		// The decision's lock first, then the row (design §6's order).
 		ev, err := modevents.Lock(ctx, tx, o.event)
 		if err != nil || ev == nil {

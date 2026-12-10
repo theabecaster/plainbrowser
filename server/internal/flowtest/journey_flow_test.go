@@ -185,3 +185,24 @@ func TestStartFreshWithTheEmailBudgetSpent(t *testing.T) {
 		t.Fatalf("%d notices wait for tomorrow", n)
 	}
 }
+
+// Sign-ups that use up the part of the budget new addresses may use never
+// silence the notice: it draws on the whole budget, as a re-check does.
+func TestStartFreshNoticeOutlastsSignUps(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.restart(func(c *config.Config) { c.MailDailyBudget = 10 }) // 5 for new addresses, 5 kept
+	ana, _ := e.emailPerson("ana@example.com", "ana")
+	tok := e.freshSignIn("ana@example.com")
+	e.limitsOn()
+	for i := 0; i < 5; i++ {
+		e.want(e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": string(rune('a'+i)) + "@example.com"}), 204, "")
+	}
+	e.want(e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": "z@example.com"}), 503, "email_unavailable")
+	_, r := ana.replaceKey(tok)
+	e.want(r, 200, "")
+	before := len(e.mail.Sent())
+	e.run("start_fresh_mail")
+	if len(e.mail.Sent()) != before+1 {
+		t.Fatal("sign-ups silenced the Start Fresh notice")
+	}
+}

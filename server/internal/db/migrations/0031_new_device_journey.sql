@@ -8,8 +8,8 @@ SET LOCAL lock_timeout = '3s';
 -- written in the replacing transaction, so a replayed request never writes
 -- a second one. The start_fresh_mail job sends one short email to the
 -- account's address (never a review address), counted against the daily
--- send budget. A row is deleted before its send, so it is sent at most
--- once: the notice is best effort, never retried into a storm.
+-- send budget. A row is deleted just before its own send, so it is sent at
+-- most once: the notice is best effort, never retried into a storm.
 CREATE TABLE start_fresh_mail (
     account_id uuid NOT NULL,
     started_at timestamptz NOT NULL,
@@ -32,10 +32,14 @@ CREATE TABLE device_joins (
     enc        bytea CHECK (enc IS NULL OR length(enc) = 32),
     blob       bytea CHECK (blob IS NULL OR length(blob) BETWEEN 16 AND 512),
     created_at timestamptz NOT NULL,
-    expires_at timestamptz NOT NULL
+    expires_at timestamptz NOT NULL,
+    -- An answer is the sealed key and its encapsulation together, or nothing.
+    CHECK ((enc IS NULL) = (blob IS NULL))
 );
 CREATE INDEX device_joins_session ON device_joins (session_id);
 CREATE INDEX device_joins_account ON device_joins (account_id);
+-- The minute job's sweep of expired joins.
+CREATE INDEX device_joins_expires ON device_joins (expires_at);
 
 -- A device that can scan a join code (a build with Use Another Device).
 -- Older builds never set it, so can_join says "update" until one does.

@@ -19,35 +19,29 @@ import (
 // (docs/research/key-recovery-design.md §0.2): one short email to the
 // account's address for each Start Fresh, written in the replacing
 // transaction. Only an account with an email address that is not a review
-// address; counted against the daily send budget (the part new addresses
-// may use, so sign-in codes keep the re-check reserve). Each row is taken
-// off the queue before its send, so it is sent at most once: the notice is
-// best effort.
+// address. It is counted against the whole daily send budget, re-check
+// reserve included: it goes to an address the account already proved, as a
+// re-check does, so sign-ups that use up their part never silence it. Each
+// row is taken off the queue just before its own send, so it is sent at
+// most once (the notice is best effort) and a restart mid-run loses at most
+// the one being sent. At most 50 a run.
 func (s *Service) SendStartFreshMail(ctx context.Context) error {
 	now := s.now()
-	// Taken off the queue before the send: a crash after a send can never
-	// send it again (best effort means at most once).
-	rows, err := s.Pool.Query(ctx, `DELETE FROM start_fresh_mail
-		WHERE (account_id, started_at) IN (
-			SELECT account_id, started_at FROM start_fresh_mail
-			ORDER BY started_at LIMIT 50 FOR UPDATE SKIP LOCKED)
-		RETURNING account_id, started_at`)
-	if err != nil {
-		return err
-	}
-	type due struct {
-		account ids.ID
-		at      time.Time
-	}
-	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (due, error) {
-		var d due
-		return d, r.Scan(&d.account, &d.at)
-	})
-	if err != nil {
-		return err
-	}
-	for _, d := range list {
-		s.sendStartFresh(ctx, d.account, d.at, now)
+	for range 50 {
+		var account ids.ID
+		var at time.Time
+		err := s.Pool.QueryRow(ctx, `DELETE FROM start_fresh_mail
+			WHERE (account_id, started_at) = (
+				SELECT account_id, started_at FROM start_fresh_mail
+				ORDER BY started_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+			RETURNING account_id, started_at`).Scan(&account, &at)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		s.sendStartFresh(ctx, account, at, now)
 	}
 	return nil
 }
@@ -67,7 +61,7 @@ func (s *Service) sendStartFresh(ctx context.Context, account ids.ID, at, now ti
 		s.Log.Error("start fresh mail: lookup", "err", err)
 		return
 	}
-	if err := ratelimit.Reserve(ctx, s.Pool, now, s.emailSendBudget(false), serviceKey); err != nil {
+	if err := ratelimit.Reserve(ctx, s.Pool, now, s.emailSendBudget(true), serviceKey); err != nil {
 		s.Log.Error("email budget used", slog.String("kind", "email_budget"), slog.String("for", "start_fresh"))
 		return
 	}

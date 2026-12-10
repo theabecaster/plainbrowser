@@ -770,14 +770,21 @@ actor MessagesEngine: MessagesBackend {
 
     /// Any session's token, bound to this device or not, banned too: the routes that take one
     /// (Notices, `NeedBanOK`) answer every session of the account. A 401 ends the session here as
-    /// for every call; nothing else does.
+    /// for every call; nothing else does. A transport error comes back as it is, so the caller
+    /// tells no connection (offline) from a timeout on a working one (try again).
     nonisolated func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         guard let token = await sessionToken() else { throw MessagesError.notSignedIn }
         var request = request
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue(clientHeader, forHTTPHeaderField: "Plain-Client")
         let data: Data, response: HTTPURLResponse
-        do { (data, response) = try await config.transport.data(for: request) } catch { throw MessagesError.offline }
+        do {
+            (data, response) = try await config.transport.data(for: request)
+        } catch let error as URLError {
+            throw error
+        } catch {
+            throw MessagesError.offline
+        }
         if response.statusCode == 401 || response.statusCode == 426 {
             await handleSessionError(MessagesAPI.error(status: response.statusCode, data: data, response: response), token: token)
         }

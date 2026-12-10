@@ -151,6 +151,7 @@ actor FakeServer: MessagesTransport {
     // Scripting.
     /// Requests whose path contains the key fail in transport, this many times.
     var failures: [String: Int] = [:]
+    var timeouts: [String: Int] = [:]
     /// Requests whose path contains the key are applied, then their answer is lost.
     var lostAnswers: [String: Int] = [:]
     /// Requests whose method and path contain the key answer this status with this error code, this many times.
@@ -198,6 +199,8 @@ actor FakeServer: MessagesTransport {
     func setUnread(_ account: String, _ summary: [String: Any]) { unreadSummaries[account] = summary }
 
     func fail(_ path: String, times: Int) { failures[path] = times }
+    /// The next `times` requests whose path contains `path` time out on a working connection.
+    func timeOut(_ path: String, times: Int) { timeouts[path] = times }
     /// Requests from one account whose path contains the key fail in transport, this many times.
     private(set) var accountFailures: [String: [String: Int]] = [:]
     func fail(_ path: String, times: Int, of name: String) { accountFailures[name, default: [:]][path] = times }
@@ -521,6 +524,10 @@ actor FakeServer: MessagesTransport {
         for (key, left) in failures where left > 0 && path.contains(key) {
             failures[key] = left - 1
             throw URLError(.notConnectedToInternet)
+        }
+        for (key, left) in timeouts where left > 0 && path.contains(key) {
+            timeouts[key] = left - 1
+            throw URLError(.timedOut)
         }
         if let name = session(request)?.name {
             for (key, left) in accountFailures[name] ?? [:] where left > 0 && path.contains(key) {

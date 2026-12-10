@@ -48,14 +48,15 @@ struct BannedAppealSection: View {
             }
             if listed, let onOpenNotices {
                 Button(action: onOpenNotices) {
+                    // The whole 44-point target is the button's, not only its label.
                     Label { Text(NoticeWording.title) } icon: { Image(glyph: .notices) }
                         .font(.subheadline)
                         .padding(.vertical, Spacing.s)
+                        .frame(minHeight: Metrics.tapTarget)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(Style.accent)
-                .frame(minHeight: Metrics.tapTarget)
                 .accessibilityIdentifier("banned.notices")
                 .transition(.opacity)
             }
@@ -134,6 +135,7 @@ struct BannedAppealSection: View {
                 .font(.subheadline)
                 .foregroundStyle(Style.accent)
                 .padding(.vertical, Spacing.s)
+                .frame(minHeight: Metrics.tapTarget)
                 .contentShape(Rectangle())
         }
         .tint(Style.accent)

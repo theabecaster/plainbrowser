@@ -332,10 +332,16 @@ public final class NoticesCenter {
     /// page read so far holds, while more pages follow, says nothing of itself: its field stays
     /// for when its page loads again (a read again brings the first page only), so a push while
     /// the person writes far down the list never closes what they write.
+    /// A new decision not acknowledged yet (a hold that became a removal while the person writes)
+    /// keeps its field too: its window opens once its row is drawn, and Send, until then off,
+    /// meets the server's `changed` with the words kept.
     private func pruneAppeals() {
         appeals = appeals.filter { id, state in
             if state == .sending { return true }
-            if let entry = notice(id) { return entry.canAppeal }
+            if let entry = notice(id) {
+                if !entry.seen, entry.state == .active, entry.appeal == nil, entry.kind != .report { return true }
+                return entry.canAppeal
+            }
             return next != nil
         }
     }
@@ -547,6 +553,8 @@ public final class NoticesCenter {
         }
         // A server that kept moving past the last round: Try Again asks once more.
         line = pending.isEmpty ? nil : .couldNotLoad
+        // Acknowledged entries whose window did not open after all lose their field.
+        pruneAppeals()
         return pending.isEmpty
     }
 

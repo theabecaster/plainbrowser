@@ -420,6 +420,27 @@ import Testing
         #expect(center.notice("h1")?.appeal?.state == .waiting)
     }
 
+    /// The same while the removal is not acknowledged yet (this phone reads it first): the field
+    /// stays open with its words, Send off until its row is drawn, then the server's `changed`.
+    @Test func aFieldStaysOpenWhileItsNewDecisionWaitsToBeShown() async throws {
+        let (server, center) = Self.make()
+        await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, text: "x"), seen: true)
+        await center.becameActive()
+        center.startAppeal("h1")
+        center.drafts["h1"] = "This was a fair point."
+        await server.operatorChanges("h1") { $0.phase = .removed; $0.rule = 6 }
+        await center.refresh(force: true)
+        let removal = try #require(center.notice("h1"))
+        #expect(removal.phase == .removed && !removal.seen && center.appeals["h1"] == .editing)
+        #expect(!center.canSend("h1"))
+        await center.acknowledge([removal])
+        #expect(center.notice("h1")?.canAppeal == true && center.appeals["h1"] == .editing && center.canSend("h1"))
+        await center.sendAppeal("h1")
+        #expect(center.notice("h1")?.appeal == nil && center.drafts["h1"] == "This was a fair point.")
+        await center.sendAppeal("h1")
+        #expect(center.notice("h1")?.appeal?.state == .waiting)
+    }
+
     @Test func cancelAndReopenNeverGetAroundTheLimit() async {
         let (server, center) = Self.make()
         await Self.ready(server, center)

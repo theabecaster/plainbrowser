@@ -233,6 +233,17 @@ import Testing
         #expect(try !decode(#","claimed":false"#).claimed)
     }
 
+    /// The live transport keeps a transport error as it is: a timeout on a working connection is
+    /// a failure to try again, never "You're offline."; no connection is offline.
+    @Test func theLiveTransportTellsATimeoutFromNoConnection() async throws {
+        let pair = try await Pair.make(activate: false)
+        let request = URLRequest(url: Pair.base.appendingPathComponent("/v1/account/notices"))
+        await pair.server.timeOut("/v1/account/notices", times: 1)
+        await #expect(throws: URLError(.timedOut)) { try await pair.ana.engine.accountData(for: request) }
+        await pair.server.fail("/v1/account/notices", times: 1)
+        await #expect(throws: URLError(.notConnectedToInternet)) { try await pair.ana.engine.accountData(for: request) }
+    }
+
     @Test func noConnectionIsOfflineAndAServerFailureIsServer() async {
         let (server, client) = Self.server()
         await server.add(Self.removed(), seen: true)

@@ -33,6 +33,12 @@ New items go under "Open" or "New".
   Not measured; trace it with `-PlainSheetTrace` and fit it like `KeyboardFittingSheet`.
 - **A dragged keyboard sheet that springs back ends editing** (the keyboard goes), on origin/dev
   as on the branch. Check whether UIKit's sheet does this for every sheet before keeping it.
+- **The report's note can end under the keyboard's suggestion bar** at extra-extra-extra-large
+  text (iPhone 17): its second line is cut in 3 of 5 captures on origin/dev (01ae568d) and in 3
+  of 5 on the branch, whole in the rest; also seen on the SE and Duo outer matrix rows. The
+  report keeps dev's keyboard handling (`followsKeyboardLive`), so this is dev's. Cause not
+  traced; the captures differ only in timing. Fix: keep the caret's line clear of the keyboard's
+  top, suggestion bar included.
 
 ### Open Copied Link (2026-12-09, copied-link-row design round)
 

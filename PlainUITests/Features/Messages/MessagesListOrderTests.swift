@@ -34,7 +34,7 @@ final class MessagesListOrderTests: XCTestCase {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list"]
         app.launch()
-        let field = app.textFields["messages.search"].firstMatch
+        let field = app.descendants(matching: .any)["messages.search"].firstMatch
         XCTAssertTrue(field.waitFor(timeout: 30), "the search field")
         pause(1)
         assertCapsule(field, "at the open")
@@ -67,7 +67,7 @@ final class MessagesListOrderTests: XCTestCase {
         while Date() < deadline, !(topRow(in: app)?.label.hasPrefix("Noor Haddad") ?? false) { pause(0.25) }
         pause(1)
         shot("order-after")
-        let field = app.textFields["messages.search"].firstMatch
+        let field = app.descendants(matching: .any)["messages.search"].firstMatch
         field.tap()
         field.typeText("No")
         pause(1)

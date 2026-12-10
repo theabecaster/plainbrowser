@@ -966,7 +966,6 @@ final class ListSearchCell: UICollectionViewListCell {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
-
 }
 
 /// One quiet line in the list: why nothing sends, how many requests wait, no matches.

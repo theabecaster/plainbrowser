@@ -289,7 +289,7 @@ struct NewDeviceJoinTests {
             let account = try #require(ID16(uuidString: await new.accountID))
             let body = Data(#"{"error":"session_invalid","message":"","reason":"\#(reason)"}"#.utf8)
             await new.engine.handleSessionError(APIError.http(status: 401, code: "session_invalid", body: body, retryAfter: nil))
-            #expect(await new.probe.account == .signInAgain, "\(reason)")
+            try await eventually("sign in again, \(reason)") { await new.probe.account == .signInAgain }
             #expect(try new.secrets.read(.localAccountKey(account)) == nil, "\(reason)")
         }
     }

@@ -290,13 +290,14 @@ extension MessagesEngine {
         var card: BodyEncoder.Card?
         var extras: Data?
         if let c = message.card {
+            let mention = c.commentMention.map { CardMention(page: $0.page?.absoluteString) }
             card = BodyEncoder.Card(
                 url: c.url.absoluteString, title: c.title, caption: c.caption, author: c.authorName, handle: c.handle,
-                video: c.isVideo ? true : nil, durationMs: c.durationSeconds.map { UInt64($0) * 1000 }
+                video: c.isVideo ? true : nil, durationMs: c.durationSeconds.map { UInt64($0) * 1000 }, mention: mention
             )
             extras = try? JSONEncoder().encode(StoredCardData(
                 handle: c.handle, video: c.isVideo ? true : nil, durationMs: c.durationSeconds.map { UInt64($0) * 1000 },
-                imageAspect: c.imageAspect, thumb: c.imageThumb
+                imageAspect: c.imageAspect, thumb: c.imageThumb, mention: mention != nil ? true : nil, page: mention?.page
             ))
         }
         var onServer: (up: Uploaded, file: String?, w: Int, h: Int)?
@@ -580,13 +581,23 @@ extension MessagesEngine {
     }
 
     func unsend(messageID: String, conversationID: String) async throws {
+        try await unsendMessage(messageID: messageID, conversationID: conversationID, retracting: false)
+    }
+
+    /// - Parameter retracting: a mention card taken back because its comment was deleted within
+    ///   2 minutes (comment mentions, design §2.2 step 5, D5): the decision was made at the Delete
+    ///   tap, so the unsend may leave after the sender's 2 minutes, within the recipients' 24 hours
+    ///   (protocol §9). The one exception to the sender's rule.
+    func unsendMessage(messageID: String, conversationID: String, retracting: Bool) async throws {
         guard let store, let own, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         let now = nowMs
         let client = Identifiers.makeClientID(nowMs: now)
         let outcome = try await store.write { db -> MessagesError? in
             guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return .notFound }
             guard ref.author == own.account, ref.state != .unsent else { return .notAllowed }
-            guard Self.canUnsend(age: now - min(now, ref.sentAt), confirmed: ref.seq != nil) else { return .tooLate }
+            let age = now - min(now, ref.sentAt)
+            guard Self.canUnsend(age: age, confirmed: ref.seq != nil) || (retracting && age <= MessagesRules.unsendAcceptWindowMs)
+            else { return .tooLate }
             guard let seq = ref.seq else {
                 // A sealed bundle may have reached the server, or be on its way: kept, so the
                 // identical bundle goes again and gets the message's `seq`. That includes one that

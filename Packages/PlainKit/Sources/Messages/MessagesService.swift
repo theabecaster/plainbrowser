@@ -55,6 +55,12 @@ public final class MessagesService {
     /// Who is typing now, by conversation id, the first to start first. A conversation nobody
     /// types in has no entry. Never stored, and gone with the connection.
     public private(set) var typing: [String: [Friend]] = [:]
+    /// Comments whose Delete Messages is still repeating for want of a definite answer (comment
+    /// mentions, design §2.2 step 5): an open or reopened thread keeps them hidden.
+    public internal(set) var commentsDeleting: Set<UUID> = []
+    /// Comments whose pending Delete was refused in the end: an open thread puts each back with
+    /// "Couldn't delete.", then calls `commentDeleteRefusalShown`.
+    public internal(set) var commentDeletesRefused: Set<UUID> = []
 
     @ObservationIgnored let backend: any MessagesBackend
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
@@ -125,6 +131,10 @@ public final class MessagesService {
         case .typing(let id, let people):
             let value = people.isEmpty ? nil : people
             if typing[id] != value { typing[id] = value }
+        case .commentsDeleting(let ids):
+            if commentsDeleting != ids { commentsDeleting = ids }
+        case .commentDeleteRefused(let id):
+            commentDeletesRefused.insert(id)
         }
     }
 

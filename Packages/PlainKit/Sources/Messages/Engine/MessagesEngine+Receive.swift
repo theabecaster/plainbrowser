@@ -263,6 +263,9 @@ extension MessagesEngine {
         // What this batch accepted goes to the account's history log, with the batches after it.
         scheduleHistoryFlush()
         if !touched.isEmpty {
+            // A mention card of a comment deleted within its window, arriving late as a copy
+            // from another of the account's phones, is taken back now (design §2.2 step 5).
+            await takeBackLateMentionCards()
             await publishAll()
             for conversation in touched { emit(.messagesChanged(conversationID: conversation.uuidString)) }
             wakeOutbox()

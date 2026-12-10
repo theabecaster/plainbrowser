@@ -400,6 +400,23 @@ actor MessagesEngine: MessagesBackend {
     /// batch is published, with the message.
     var typingEndedInBatch: [(conversation: ID16, account: ID16)] = []
 
+    // Comment mentions (`MessagesEngine+CommentMentions`).
+    /// Tests script the comments server here; nil makes the real calls.
+    var commentsRemote: (any CommentMentionsRemote)?
+    func setCommentsRemote(_ remote: (any CommentMentionsRemote)?) { commentsRemote = remote }
+    /// The reads' client (no account), made on the first read.
+    var commentsReader: CommentsClient?
+    /// Posts of a comment under way now, by comment id: a reconcile never asks about one.
+    var commentPostsInFlight: [String: Int] = [:]
+    /// Deletes within the window under way now, by comment id: a settle never repeats one.
+    var commentDeletesInFlight: Set<String> = []
+    /// How often the upkeep runs again while something waits and Plain is online; nil never
+    /// (tests run it by hand).
+    var commentUpkeepEvery: TimeInterval? = FixedChoices.commentMentionUnknownAfter
+    func setCommentUpkeepEvery(_ value: TimeInterval?) { commentUpkeepEvery = value }
+    var commentUpkeepTask: Task<Void, Never>?
+    var commentUpkeepRunning = false
+
     private var continuations: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
 
     deinit { try? FileManager.default.removeItem(at: scratchFolder) }
@@ -525,7 +542,10 @@ actor MessagesEngine: MessagesBackend {
         if token == nil { session?.invalid = true }
         // The ask was on screen when Plain last ran: it is there again at once.
         if session?.enrolled != true, session?.keyAsked == true { setupStep = .keyMissing }
-        if session?.enrolled == true { await openEnrolledStore() }
+        if session?.enrolled == true {
+            await openEnrolledStore()
+            await dropIdleCommentMentions()
+        }
     }
 
     /// Opens the store of an enrolled device and checks that it belongs to the keys in the

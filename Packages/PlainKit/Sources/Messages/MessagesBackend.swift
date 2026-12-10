@@ -1,4 +1,5 @@
 import Foundation
+import MessagesCore
 
 /// What the engine tells the service. Each event carries a whole value, built off the main thread.
 enum MessagesBackendEvent: Sendable {
@@ -31,6 +32,10 @@ enum MessagesBackendEvent: Sendable {
     case transfer(conversationID: String, messageID: String, fraction: Double?)
     /// Who is typing in a conversation now, the first to start first; empty when nobody is.
     case typing(conversationID: String, people: [Friend])
+    /// The comments whose Delete is still being repeated (comment mentions, design §2.2 step 5).
+    case commentsDeleting(Set<UUID>)
+    /// A pending Delete was refused in the end: the comment is still there.
+    case commentDeleteRefused(UUID)
 }
 
 /// The engine behind `MessagesService`: the real one (store, network, sync) or the fixtures.
@@ -41,6 +46,16 @@ protocol MessagesBackend: Sendable {
 
     /// The app became active or inactive: the event stream is held only while active.
     func setActive(_ active: Bool) async
+
+    // Comment mentions (`CommentMentions.swift`; defaults below for a backend without them).
+    func postComment(
+        _ draft: CommentMentionDraft, post: @escaping @Sendable () async -> Result<Comment, CommentsError>
+    ) async -> Result<Comment, CommentsError>
+    func commentMentionCounts(accountIDs: [String], excluding commentID: UUID?) async -> [String: Int]
+    func deleteComment(_ id: UUID, host: String, tappedAt: Date) async -> CommentDeleteOutcome
+    func removeMyName(fromComment id: UUID) async -> Result<Void, CommentsError>
+    func commentMentionTarget(for tap: CommentMentionTap) async -> CommentMentionTarget?
+    func clearCommentMentions() async
 
     /// The API host of this build's environment, and the `Plain-Client` header value.
     var apiBaseURL: URL { get }
@@ -186,4 +201,24 @@ protocol MessagesBackend: Sendable {
     /// True when this device's store took the change: until then a hide is not proof of anything.
     @discardableResult func setHidesMedia(_ on: Bool, conversationID: String) async -> Bool
     @discardableResult func setHidden(_ hidden: Bool, messageID: String, conversationID: String) async -> Bool
+}
+
+// Comment mentions (docs/research/comment-mentions-design.md). Defaults for a backend without
+// them (the fixtures): a post only posts, nothing is counted, a Delete is the sheet's own.
+extension MessagesBackend {
+    func postComment(
+        _ draft: CommentMentionDraft, post: @escaping @Sendable () async -> Result<Comment, CommentsError>
+    ) async -> Result<Comment, CommentsError> {
+        await post()
+    }
+
+    func commentMentionCounts(accountIDs: [String], excluding commentID: UUID?) async -> [String: Int] { [:] }
+
+    func deleteComment(_ id: UUID, host: String, tappedAt: Date) async -> CommentDeleteOutcome { .outsideWindow }
+
+    func removeMyName(fromComment id: UUID) async -> Result<Void, CommentsError> { .success(()) }
+
+    func commentMentionTarget(for tap: CommentMentionTap) async -> CommentMentionTarget? { nil }
+
+    func clearCommentMentions() async {}
 }

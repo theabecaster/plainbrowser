@@ -1,0 +1,120 @@
+import BrowserCore
+import Foundation
+import MessagesCore
+
+// Comment mentions (docs/research/comment-mentions-design.md): what the comment sheet and the
+// notification tap ask of Messages. The sheet owns only the composing; the engine owns delivery,
+// the take-back after a Delete, Remove My Name's record and the 24-hour count, so they survive
+// the sheet, a crash and a lost answer (design §2.2).
+
+/// What a Post hands Messages before the request goes (design §2.2 step 1): the recipients
+/// freeze here. Try Again with the same draft hands the same value again.
+public struct CommentMentionDraft: Hashable, Sendable {
+    /// The post's id, its retry key.
+    public var commentID: UUID
+    public var host: String
+    /// The page the capsule showed, exactly as shown; nil when the writer left it out or it fails
+    /// the rules (`CommentMentionRules.sendablePage`). Checked again here.
+    public var page: String?
+    /// The friends the field's tokens name (account ids), at most
+    /// `FixedChoices.commentMentionsPerComment`. Nobody outside this set is ever told.
+    public var recipients: [String]
+
+    public init(commentID: UUID, host: String, page: String?, recipients: [String]) {
+        self.commentID = commentID
+        self.host = host
+        self.page = page
+        self.recipients = recipients
+    }
+}
+
+/// What a Delete tapped in the sheet comes to (design §2.2 step 5, D5).
+public enum CommentDeleteOutcome: Hashable, Sendable {
+    /// Tapped more than 2 minutes after the comment's own time: the sheet deletes as it always
+    /// has; Messages owns nothing and takes nothing back.
+    case outsideWindow
+    /// The server deleted it; the mention cards are being taken back.
+    case deleted
+    /// The comment is certainly still there (a refusal, or the first request never left): it
+    /// comes back with "Couldn't delete." and the cards stay.
+    case notDeleted(CommentsError)
+    /// No definite answer yet: the comment stays hidden (`MessagesService.commentsDeleting`)
+    /// while Messages repeats the delete. A later refusal arrives as
+    /// `MessagesService.commentDeletesRefused`.
+    case pending
+}
+
+/// A tap on a mention row, as its `userInfo` carries it (design §3): ids only, never the page.
+public struct CommentMentionTap: Hashable, Sendable {
+    /// The account the row was made for.
+    public var accountID: String
+    public var conversationID: String
+    /// The card's client id.
+    public var messageID: String
+    public var host: String
+    public var comment: UUID
+
+    public init(accountID: String, conversationID: String, messageID: String, host: String, comment: UUID) {
+        self.accountID = accountID
+        self.conversationID = conversationID
+        self.messageID = messageID
+        self.host = host
+        self.comment = comment
+    }
+}
+
+extension MessagesService {
+    /// Posts a comment that mentions friends (design §2.2 steps 1 to 4). The recipients freeze
+    /// first; `post` then runs (the sheet's own `CommentsClient.post`, with the mentions), and
+    /// its answer decides every card: each frozen friend still a friend, not blocked, and in the
+    /// answer's `mentions` gets one card in your DM. An answer without `mentions` sends none. A
+    /// lost answer is settled later by reading the comment. The post and its cards run to the
+    /// end even if the sheet closes meanwhile. A draft with no recipients only posts.
+    public func postComment(
+        _ draft: CommentMentionDraft, post: @escaping @Sendable () async throws(CommentsError) -> Comment
+    ) async throws(CommentsError) -> Comment {
+        let result = await backend.postComment(draft) {
+            do { return .success(try await post()) } catch { return .failure(error) }
+        }
+        return try result.get()
+    }
+
+    /// How many mention cards each friend got from this account in the last 24 hours (design
+    /// §2.3), this comment's own rows left out (a comment's own rows are its reservations). Read
+    /// when the field takes focus, after each post and change to a DM, and once more at Post. A
+    /// friend at `FixedChoices.commentMentionsPerFriendPerDay` is left out of the strip.
+    public func commentMentionCounts(for accountIDs: [String], excluding commentID: UUID? = nil) async -> [String: Int] {
+        await backend.commentMentionCounts(accountIDs: accountIDs, excluding: commentID)
+    }
+
+    /// Deletes one's own comment. Within 2 minutes of the comment's own time the delete is
+    /// Messages' (design §2.2 step 5): it repeats until the server answers for certain, and a
+    /// deleted comment's mention cards are taken back. Outside the window: `.outsideWindow`.
+    public func deleteComment(_ id: UUID, host: String, tappedAt: Date = Date()) async -> CommentDeleteOutcome {
+        await backend.deleteComment(id, host: host, tappedAt: tappedAt)
+    }
+
+    /// Remove My Name from a comment, from an incoming mention card's menu (design §1.4). On the
+    /// server's yes the card's menu no longer offers it (`CommentMentionCard.nameRemoved`).
+    public func removeMyName(fromComment id: UUID) async throws(CommentsError) {
+        try await backend.removeMyName(fromComment: id).get()
+    }
+
+    /// The tap's check (design §3 step 3): the stored card a mention row names, when it is still
+    /// a mention card this account may open (the same account; there, not unsent, hidden or
+    /// under Hide Media; an accepted DM, not a request; the sender not blocked). Nil sends the
+    /// tap down the chat path.
+    public func commentMentionTarget(for tap: CommentMentionTap) async -> CommentMentionTarget? {
+        await backend.commentMentionTarget(for: tap)
+    }
+
+    /// Clear History and Data (design §2.2): every row of comment mentions goes.
+    public func clearCommentMentions() async {
+        await backend.clearCommentMentions()
+    }
+
+    /// A refused Delete was shown ("Couldn't delete."): forget it.
+    public func commentDeleteRefusalShown(_ id: UUID) {
+        commentDeletesRefused.remove(id)
+    }
+}

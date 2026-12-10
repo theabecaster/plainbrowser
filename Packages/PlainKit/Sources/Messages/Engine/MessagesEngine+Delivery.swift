@@ -28,6 +28,9 @@ extension MessagesEngine {
         await adoptWaitingReplies()
         // Profile photos owed or about to expire go again; friends' photos still to fetch come.
         await checkProfilePhotos()
+        // Comment mentions waiting for a lost answer, and Deletes waiting for a definite one:
+        // off the connect's path.
+        Task { await self.commentMentionsUpkeep() }
     }
 
     /// The account's data, read again and written where a write failed: the settings record (a

@@ -1470,6 +1470,9 @@ extension MessagesEngine {
         photoCheckAt = nil
         photosPublished = [:]
         emit(.photos([:]))
+        // Comment mentions' rows went with the store (design §2.2: Sign Out and Delete Account
+        // end them); what was in memory goes too.
+        resetCommentMentions()
     }
 
     func banRule() async throws -> Int? {

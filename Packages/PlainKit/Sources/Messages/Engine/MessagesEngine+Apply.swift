@@ -204,7 +204,8 @@ extension MessagesEngine {
                 let cardExtras = card.map {
                     StoredCardData(
                         handle: $0.handle, video: $0.video, durationMs: $0.durationMs,
-                        imageAspect: $0.image.flatMap { $0.h > 0 ? Double($0.w) / Double($0.h) : nil }, thumb: $0.image?.thumb
+                        imageAspect: $0.image.flatMap { $0.h > 0 ? Double($0.w) / Double($0.h) : nil }, thumb: $0.image?.thumb,
+                        mention: $0.mention != nil ? true : nil, page: $0.mention?.page
                     )
                 }
                 let existing = try target(fields.clientID, author: fields.senderAccount)
@@ -471,9 +472,13 @@ extension MessagesEngine {
                       (row["card_title"] as String?) == nil, (row["card_caption"] as String?) == nil, (row["card_author"] as String?) == nil,
                       header.senderTs - min(header.senderTs, UInt64(message["sent_at"] as Int64)) <= MessagesRules.cardDataWindowMs
                 else { return result }
+                // A mention card's member stays with it: a `card_data` edit never turns it into
+                // an ordinary card or one into a mention card.
+                let kept = (row["card_data"] as Data?).flatMap { try? JSONDecoder().decode(StoredCardData.self, from: $0) }
                 let extras = StoredCardData(
                     handle: card.handle, video: card.video, durationMs: card.durationMs,
-                    imageAspect: card.image.flatMap { $0.h > 0 ? Double($0.w) / Double($0.h) : nil }, thumb: card.image?.thumb
+                    imageAspect: card.image.flatMap { $0.h > 0 ? Double($0.w) / Double($0.h) : nil }, thumb: card.image?.thumb,
+                    mention: kept?.mention, page: kept?.page
                 )
                 try db.execute(
                     sql: "UPDATE message SET card_title = ?, card_caption = ?, card_author = ?, card_data = ? WHERE id = ?",

@@ -117,8 +117,8 @@ final class NoticesTests: XCTestCase {
         openNotices(app)
         let entry = noticeEntry(NoticeID.hidden, in: app)
         type("This was a fair point about the story.", into: entry, in: app)
-        send(entry.buttons["notice.send"], in: entry, app: app) { title(of: entry).label.hasPrefix("Comment Removed") }
-        XCTAssertTrue(waitUntil(timeout: 10) { title(of: entry).label.hasPrefix("Comment Removed") }, "the removal shows in the hold's place")
+        send(entry.buttons["notice.send"], in: entry, app: app) { titled("Comment Removed", entry).exists }
+        XCTAssertTrue(titled("Comment Removed", entry).waitFor(timeout: 10), "the removal shows in the hold's place")
         XCTAssertTrue(entry.staticTexts["Spam and scams"].exists)
         send(entry.buttons["notice.send"], in: entry, app: app) { entry.descendants(matching: .any)["notice.waiting"].exists }
         XCTAssertTrue(entry.descendants(matching: .any)["notice.waiting"].waitFor(timeout: 10), "sent against the removal")
@@ -230,6 +230,13 @@ final class NoticesTests: XCTestCase {
 
     private func title(of entry: XCUIElement) -> XCUIElement {
         entry.descendants(matching: .any)["notice.title"].firstMatch
+    }
+
+    /// The entry's title when it starts with `prefix`. A query, so it answers false while the
+    /// entry is briefly replaced (a changed decision shows a pending row until it is acknowledged)
+    /// instead of failing the test as reading `label` would.
+    private func titled(_ prefix: String, _ entry: XCUIElement) -> XCUIElement {
+        entry.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND label BEGINSWITH %@", "notice.title", prefix)).firstMatch
     }
 
     private func openNotices(_ app: XCUIApplication) {

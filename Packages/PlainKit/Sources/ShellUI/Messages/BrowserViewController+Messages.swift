@@ -477,7 +477,8 @@ extension BrowserViewController {
         }
         if Motion.prefersCrossfade {
             // Reduce Motion: it fades in place, from the opacity it has.
-            if surface.view.isHidden { surface.view.alpha = 0 }
+            let fromHidden = surface.view.isHidden
+            if fromHidden { surface.view.alpha = 0 }
             driver.jump(to: target)
             Self.offsetMessagesSurface(surface.view, by: 0)
             // The bar fades with the surface, never cut away first (ui-motion §4.4): its place
@@ -490,7 +491,9 @@ extension BrowserViewController {
             // drawn by any reader of its presentation) at its end opacity: a fade in from
             // nothing read whole for a frame on the 17 under Reduce Motion (2026-12-10).
             let layer = surface.view.layer
-            let from = layer.presentation()?.opacity ?? Float(surface.view.alpha)
+            // From nothing when it was hidden (its presentation may still hold the opacity it
+            // rested at); from what is drawn when a fade is cut short.
+            let from = fromHidden ? 0 : layer.presentation()?.opacity ?? Float(surface.view.alpha)
             CATransaction.begin()
             // Once the fade and the bar's are over, or cut short (a newer move, a settle).
             CATransaction.setCompletionBlock { rest() }

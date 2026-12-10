@@ -237,11 +237,10 @@ sim_warm_screen_time() {
     (( rc == 2 )) && { print -u2 "sim: the warm-up test did not run (build/warm-$tries.log)"; break; }
     # A try past its limit with no apps named (the package tests' xctest host, which simctl can't
     # end): the simulator restarts, which ends everything the try left in it.
-    if (( rc == 142 )) && [[ -z ${PLAIN_WARM_APPS:-} ]]; then
-      xcrun simctl shutdown $udid 2>/dev/null || true
-      xcrun simctl boot $udid 2>/dev/null || true
-      with_timeout $(( left = 1500 - (EPOCHSECONDS - start), left < 1 ? 1 : left )) xcrun simctl bootstatus $udid -b >/dev/null \
-        || { print -u2 "sim: the simulator did not boot again"; sim_warm_save "the warm-up's simulator did not boot again"; return 3; }
+    if (( rc == 142 )) && [[ -z ${PLAIN_WARM_APPS:-} ]] && ! sim_restart $udid $(( start + 1500 )); then
+      print -u2 "sim: the simulator did not restart"
+      sim_warm_save "the warm-up's simulator did not restart"
+      return 3
     fi
     # A try's app still running would race the next one for the simulator: no more tries then.
     if ! sim_stop_apps $udid $(( start + 1500 )) ${=PLAIN_WARM_APPS:-}; then
@@ -253,6 +252,20 @@ sim_warm_screen_time() {
   print -u2 "sim: no page loaded after $(( EPOCHSECONDS - start )) s ($tries tries)"
   sim_warm_save "no warm-up try passed (build/warm-*.log)"
   return 1
+}
+
+# sim_restart <udid> <deadline>: shuts the simulator down, sees it shut down, boots it and waits
+# until it has booted, every step by <deadline> (epoch seconds). Fails when any step did not.
+sim_restart() {
+  local udid=$1 deadline=$2 state
+  sim_left() { print -r -- $(( deadline - EPOCHSECONDS < 1 ? 1 : deadline - EPOCHSECONDS )); }
+  with_timeout $(sim_left) xcrun simctl shutdown $udid >/dev/null 2>&1 || true
+  state=$(with_timeout $(sim_left) xcrun simctl list devices -j 2>/dev/null \
+    | jq -r --arg u $udid '.devices[][] | select(.udid == $u) | .state') || return 1
+  [[ $state == Shutdown ]] || return 1
+  (( EPOCHSECONDS < deadline )) || return 1
+  with_timeout $(sim_left) xcrun simctl boot $udid >/dev/null 2>&1 || return 1
+  with_timeout $(sim_left) xcrun simctl bootstatus $udid -b >/dev/null
 }
 
 # A warm-up whose logs explain something: a "ci-save:" line (ci.sh saves the run) and

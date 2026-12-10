@@ -158,7 +158,8 @@ seeds) run only with `PLAIN_SLOW_TESTS=1`. Tier 3 sets it; tiers 1 and 2 leave i
 
 When the test Macs' queue is long, a lane may run its tier 2 on the hosted runners instead:
 `scripts/ci.sh --tier2` runs exactly what a push to `dev` runs. Its green run stands in for
-`scripts/check.sh --merge` before a merge into `dev`, with these limits:
+`scripts/check.sh --merge` before a merge into `dev`, and goes into `plain-check.log` (the lane
+as `<lane>(ci)`), so `scripts/check.sh --status` sees it; with these limits:
 
 - **It covers** `swift test` (macOS), all package tests on an iPhone 17 simulator, the Check plan
   on the iPhone 17, and the server's tests. Plain `scripts/ci.sh` adds the Smoke plan, Wide, or

@@ -72,8 +72,10 @@ request=$(jq -n --arg tests "$tests" --argjson shards $shards --argjson devices 
 tmp=$(mktemp -d)
 trap 'rm -rf $tmp' EXIT
 export GIT_INDEX_FILE=$tmp/index
-# The commit tested, read once: flaky tests are logged against it even if HEAD moves meanwhile.
-source_commit=$(git rev-parse --short HEAD)
+# The commit tested, read once: flaky tests and --tier2's verdict are logged against it even if
+# HEAD moves meanwhile.
+source_sha=$(git rev-parse HEAD) source_tree=$(git rev-parse 'HEAD^{tree}')
+source_commit=${source_sha:0:9}
 git read-tree HEAD
 blob=$(print -r -- $request | git hash-object -w --stdin)
 git update-index --add --cacheinfo 100644,$blob,.github/ci-request.json
@@ -159,11 +161,27 @@ note_flaky() {
     print -r -- ${#list}
   fi
 }
+# A --tier2 run that passed goes into plain-check.log as check.sh --merge records its own (time,
+# lane, tier 2, tree, commit, pass or flaky), so scripts/check.sh --status sees it; the lane shows
+# as <lane>(ci). Fails when the log can't be read or the line written.
+record_tier2() {
+  (( tier2 )) || return 0
+  [[ $(gh run view $run -R $repo --json conclusion -q .conclusion 2>/dev/null) == success ]] || return 0
+  local log result=pass file
+  log=$(gh run view $run -R $repo --log 2>/dev/null) && [[ -n $log ]] || return 1
+  print -r -- $log | awk -F'\t' '$3 ~ /^[0-9TZ:.-]+ flaky-id: / { f = 1 } END { exit !f }' && result=flaky
+  file=$(git rev-parse --git-common-dir)/plain-check.log
+  print -r -- "$(date +%Y-%m-%dT%H:%M) $lane(ci) 2 $source_tree $source_sha $result" >> ${file:A} || return 1
+  print -u2 "ci: tier 2 $result recorded for ${source_sha:0:10} (scripts/check.sh --status)"
+}
 cleanup_remote() {
   (( pushed )) || return 0
-  # --keep keeps the branch and the run; its flaky tests still go to build/flaky.log.
+  # --keep keeps the branch and the run; its flaky tests and verdict are still recorded.
   if (( keep )); then
-    [[ -n ${run:-} ]] && { note_flaky >/dev/null || print -u2 "ci: could not read run $run's flaky tests"; }
+    if [[ -n ${run:-} ]]; then
+      note_flaky >/dev/null || print -u2 "ci: could not read run $run's flaky tests"
+      record_tier2 || print -u2 "ci: could not record run $run in plain-check.log"
+    fi
     return 0
   fi
   # Only while the branch is still this run's commit: a newer scripts/ci.sh for the lane keeps its own.
@@ -193,6 +211,10 @@ cleanup_remote() {
   conclusion=$(gh run view $run -R $repo --json conclusion -q .conclusion 2>/dev/null) || conclusion=unknown
   if ! flaky=$(note_flaky); then
     print -u2 "ci: kept run $run: its log could not be read (https://github.com/$repo/actions/runs/$run)"
+    return 0
+  fi
+  if ! record_tier2; then
+    print -u2 "ci: kept run $run: it could not be recorded in plain-check.log (https://github.com/$repo/actions/runs/$run)"
     return 0
   fi
   if [[ $conclusion != success ]] || (( flaky )); then

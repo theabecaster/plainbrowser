@@ -66,11 +66,12 @@ tickets() { ls $T/hosts/$1/tmp/plain-queue 2>/dev/null | wc -l | tr -d ' '; }
 
 # job <name> <host> [VAR=value ...]: queues a job in lane <name> (the lane is the part before a
 # "+": a+2 is lane a's second job) that logs start:<name>, waits for go.<name>, logs end:<name> and
-# exits with $T/exit.<name> (default 0). Its exit status lands in rc.<name>, its pid in pid.<name>.
+# exits with $T/exit.<name> (default 0). A first VAR of QUEUE=<file> runs that copy of the queue. Its exit status lands in rc.<name>, its pid in pid.<name>.
 job() {
-  local name=$1 h=$2; shift 2
+  local name=$1 h=$2 q=$queue; shift 2
+  [[ ${1:-} == QUEUE=* ]] && { q=${1#QUEUE=}; shift; }
   local cmd="echo start:$name >>$T/events; while [ ! -e $T/go.$name ] && [ ! -e $T/stop ]; do sleep 0.1; done; echo end:$name >>$T/events; exit \$(cat $T/exit.$name 2>/dev/null || echo 0)"
-  ( cd $T/repo && env "$@" zsh $queue $h ${name%%+*} $cmd >$T/out.$name 2>&1 & print $! >$T/pid.$name; wait $!; print $? >$T/rc.$name ) &
+  ( cd $T/repo && env "$@" zsh $q $h ${name%%+*} $cmd >$T/out.$name 2>&1 & print $! >$T/pid.$name; wait $!; print $? >$T/rc.$name ) &
   pids+=($!)
   wait_for "[[ -s $T/pid.$name ]]" 5
 }
@@ -108,6 +109,7 @@ test_chain() {
 
 # A live ticket of an older waiter holds the slot; a ticket nobody refreshes is dead and removed.
 test_tickets() {
+  hold fake1 plain-sim-2.lock  # one free slot, which the older (ghost) waiter's ticket claims
   mkdir -p $T/hosts/fake1/tmp/plain-queue
   local ghost=$T/hosts/fake1/tmp/plain-queue/1.1000.1.1.ghost
   : >$ghost
@@ -125,7 +127,7 @@ test_tickets() {
   check "the job exits 0" wait_for "finished j && [[ \$(rc_of j) == 0 ]]" 10
   rm -f $T/ghost-dead $ghost
   # A waiter stopped by its caller's alarm (exit 142) takes its ticket with it.
-  hold fake1 plain-sim-1.lock; hold fake1 plain-sim-2.lock
+  hold fake1 plain-sim-1.lock
   job k mac1
   check "a waiting job has a ticket" wait_for "[[ \$(tickets fake1) == 1 ]]" 5
   kill -ALRM $(<$T/pid.k)
@@ -195,7 +197,41 @@ test_once() {
   check "no ticket left on any host" eval "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 000 ]]"
 }
 
-all=(chain tickets priority two_slots local_two once)
+# A job that cannot sync to a host steps out of that host's line for a while, so the jobs behind
+# it run; it never runs there unsynced.
+test_sync_fail() {
+  hold fake1 plain-sim-2.lock
+  mkdir -p $T/hosts/fake1/home/plain-lanes/bad; chmod 500 $T/hosts/fake1/home/plain-lanes/bad
+  go bad good
+  job bad mac1 PLAIN_REMOTE_SYNC=1
+  sleep 1.5
+  job good mac1
+  check "the job behind a failing sync runs" wait_for "started good" 15
+  check "the job whose sync fails never runs" eval '! started bad'
+  check "it says why it waits" eval "grep -q 'could not sync to mac1' $T/out.bad"
+  chmod 700 $T/hosts/fake1/home/plain-lanes/bad
+}
+
+# Old and new waiters together (the hour after an install): only with PLAIN_REMOTE_OLD=<an older
+# copy of the queue>, and only a copy that honors PLAIN_REMOTE_TMP (else it would use the real
+# /tmp locks). Every job runs exactly once and none waits forever.
+test_mix() {
+  local old=${PLAIN_REMOTE_OLD:-} n
+  [[ -f $old ]] && grep -q PLAIN_REMOTE_TMP $old || { bad "mix needs PLAIN_REMOTE_OLD=<a copy that honors PLAIN_REMOTE_TMP>"; return; }
+  hold fake1 plain-sim-1.lock; hold fake1 plain-sim-2.lock
+  go x1 y1 x2 y2 x3 y3 d
+  job x1 mac1 QUEUE=$old; job y1 mac1; job d mac1 PLAIN_REMOTE_SLOTS=2
+  job x2 auto:mac1 QUEUE=$old; job y2 auto:mac1; job x3 mac1 QUEUE=$old; job y3 mac2
+  sleep 2
+  free fake1 plain-sim-1.lock; free fake1 plain-sim-2.lock
+  check "every job ends" wait_for "finished x1 && finished y1 && finished x2 && finished y2 && finished x3 && finished y3 && finished d" 90
+  local twice=0; for n in x1 y1 x2 y2 x3 y3 d; do [[ $(ran_count $n) == 1 ]] || twice=1; done
+  check "each job ran exactly once" eval "(( ! $twice ))"
+  check "all exit 0" eval "[[ \$(rc_of x1)\$(rc_of y1)\$(rc_of x2)\$(rc_of y2)\$(rc_of x3)\$(rc_of y3)\$(rc_of d) == 0000000 ]]"
+  check "no ticket left on any host" eval "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 000 ]]"
+}
+
+all=(chain tickets priority two_slots local_two sync_fail once)
 (( $# )) && all=($@)
 for t in $all; do
   print "plain-remote test: $t"

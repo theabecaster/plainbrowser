@@ -50,9 +50,9 @@ remote_run() {
   (cd $ROOT && zsh $ROOT/scripts/lib/plain-remote.zsh $host $lane $cmd)
 }
 
-# Runs <command> on this Mac (the owner's) in the checkout, in its one slot shared by every lane
-# (/tmp/plain-local.lock), nice'd, through the same queue. `wait` waits for the slot; `try`
-# returns 75 at once when it is taken. Clean up after the job: its simulators and build output.
+# Runs <command> on this Mac (the owner's) in the checkout, in one of its two slots shared by every
+# lane (/tmp/plain-local.lock, /tmp/plain-local-2.lock), nice'd, through the same queue, in arrival
+# order. `wait` waits for a slot; `try` returns 75 at once when none is free for it. Clean up after the job: its simulators and build output.
 local_slot_run() {
   local mode=$1 cmd=$2 lane
   lane=$(remote_lane) || return 2

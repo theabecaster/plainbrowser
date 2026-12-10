@@ -15,7 +15,8 @@
 #                   or its ssh name; default PLAIN_TEST_HOST, else the first test Mac
 #   --base <ref>    compare with this instead of dev
 #   --lint          check PlainUITests/features.json, the Check and Wide plans, quarantine.txt and
-#                   the fixed sleeps in tests (scripts/lib/test-sleeps.txt)
+#                   the fixed sleeps in tests (scripts/lib/test-sleeps.txt), and run the job
+#                   queue's own tests (scripts/lib/plain-remote-test.zsh: fake hosts, about 30 s)
 #   --status [rev]  whether rev (default HEAD) has a green tier-2 result; scripts/testflight.sh asks
 #
 # The lane (the job's folder on the test Mac) is PLAIN_LANE or this checkout's folder name. Its
@@ -97,7 +98,11 @@ for framework in $lazy_frameworks; do
     exit 2
   fi
 done
-(( lint )) && { print "check lint: ok"; exit 0; }
+if (( lint )); then
+  # The job queue's tests: fake hosts in a temp folder, no test Mac and no real slot.
+  zsh scripts/lib/plain-remote-test.zsh || { print -u2 "check.sh: the job queue's tests failed (scripts/lib/plain-remote-test.zsh)"; exit 2; }
+  print "check lint: ok"; exit 0
+fi
 
 # host: the test Mac's alias, for what this prints and the queue; ssh_host: what rsync gets.
 if [[ -z $host ]]; then hosts=$(build_hosts) || exit 2; host=${${(f)hosts}[1]%% *}; fi

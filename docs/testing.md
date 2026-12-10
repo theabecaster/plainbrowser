@@ -42,7 +42,19 @@ From `git diff dev...HEAD` plus uncommitted and untracked files:
 - **Fallbacks.** An app or UI-module file (`Plain/`, `ShellUI`, `FeatureUI`, `TabGalleryUI`,
   `DesignSystem`, `WidgetUI`) that no feature claims selects the Check plan. Engine and data
   modules that no feature claims run only their package tests; tier 2 runs the Check plan.
-- **Nothing.** Docs, scripts, tools and CI files select nothing.
+- **Nothing.** Docs, scripts, tools and CI files select nothing. A change to the job queue
+  (`scripts/lib/plain-remote.zsh`) runs its own tests with `scripts/check.sh --lint`
+  (`scripts/lib/plain-remote-test.zsh`: fake hosts in a temp folder, no test Mac, no real slot).
+
+## Waiting in the queue
+
+Jobs wait for a slot in arrival order on each host: a lane that queues its next job right after
+one ends lines up behind the jobs already waiting. Priority jobs (the lead's, `PLAIN_PRIORITY=1`)
+go first; a both-slot job at the front of a host keeps later one-slot jobs off it until it starts.
+Each test Mac has two slots and this Mac two more (`local`, `auto:<test Mac>`). The time limit a
+caller puts on a queued job counts its wait: give it at least 6 hours, and read exit 142 (the
+caller's alarm) as "never ran", not as a test result. How it works: `docs/development.md`, "Test
+Macs".
 
 ## The plans
 

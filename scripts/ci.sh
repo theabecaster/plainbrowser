@@ -2,8 +2,10 @@
 # Runs this checkout's committed state on GitHub's hosted runners (.github/workflows/ci.yml) and
 # waits for the result: swift test, the Smoke plan sharded over several runners on the iPhone Duo
 # and iPhone 17 simulators, and, when asked, matrix rows (one runner each). Free (public
-# repository, standard runners), and nothing is left behind: the ci branch and the run are
-# deleted afterwards (--keep keeps them).
+# repository, standard runners). A run that passed is deleted afterwards with its ci branch
+# (--keep keeps them). A run that did not pass (failed, cancelled, interrupted, or its result
+# unknown) is kept with its branch, so its logs can be read: the last lines give its URL and the
+# commands that delete both.
 #
 #   scripts/ci.sh [--tests '<PlainUITests/Class[/test]> ...'] [--shards 1-4] [--devices duo,17]
 #                 [--matrix none|quick|full] [--rows <id,id>] [--matrix-tests '<test> ...']
@@ -39,7 +41,7 @@ while (( $# )); do
     --package-ios) package_ios=true ;;
     --out) out=$2; shift ;;
     --keep) keep=1 ;;
-    -h|--help) sed -n '2,25p' $0; exit 0 ;;
+    -h|--help) sed -n '2,26p' $0; exit 0 ;;
     *) print -u2 "unknown argument: $1 (see --help)"; exit 1 ;;
   esac
   shift
@@ -83,9 +85,25 @@ find_run() {
   done
   return 1
 }
-pushed=0
+pushed=0 passed=0
 cleanup_remote() {
-  (( keep || ! pushed )) && return 0
+  (( ! pushed )) && return 0
+  if (( ! passed )); then
+    # Not deleted: a failure's logs are the only record of its cause. An interrupted run still
+    # going is cancelled (it would hold the runners for nothing), and kept too.
+    [[ -n ${run:-} ]] || run=$(find_run 6 || true)
+    if [[ -n $run && $(gh run view $run -R $repo --json status -q .status 2>/dev/null) != completed ]]; then
+      gh run cancel $run -R $repo >/dev/null 2>&1 || true
+    fi
+    if [[ -n $run ]]; then
+      print -u2 "ci: the run did not pass; kept: https://github.com/$repo/actions/runs/$run"
+      print -u2 "ci: when done with it: gh run delete $run -R $repo; git push --force-with-lease=refs/heads/$branch:$commit origin :refs/heads/$branch"
+    else
+      print -u2 "ci: no run found for ${commit:0:10}; kept $branch (check: gh run list -R $repo --branch $branch)"
+    fi
+    return 0
+  fi
+  (( keep )) && return 0
   # Only while the branch is still this run's commit: a newer scripts/ci.sh for the lane keeps its own.
   git push -q --force-with-lease="refs/heads/${branch}:${commit}" origin ":refs/heads/${branch}" 2>/dev/null || true
   local left
@@ -93,20 +111,6 @@ cleanup_remote() {
     print -u2 "ci: could not check that $branch is gone; check: git ls-remote origin refs/heads/$branch"
   elif [[ ${left%%[[:space:]]*} == $commit ]]; then
     print -u2 "ci: could not delete $branch; delete it with: git push --force-with-lease=refs/heads/$branch:$commit origin :refs/heads/$branch"
-  fi
-  # Interrupted before the run was found: look for it once more.
-  [[ -n ${run:-} ]] || run=$(find_run 6 || true)
-  if [[ -z $run ]]; then
-    print -u2 "ci: no run found for ${commit:0:10} to clean up; check: gh run list -R $repo --branch $branch"
-    return 0
-  fi
-  # A run still going (ci.sh interrupted) can't be deleted: cancel it and wait for it to stop.
-  if [[ $(gh run view $run -R $repo --json status -q .status 2>/dev/null) != completed ]]; then
-    gh run cancel $run -R $repo >/dev/null 2>&1 || true
-    for i in {1..30}; do
-      [[ $(gh run view $run -R $repo --json status -q .status 2>/dev/null) == completed ]] && break
-      sleep 10
-    done
   fi
   gh run delete $run -R $repo >/dev/null 2>&1 \
     || print -u2 "ci: could not delete run $run; delete it with: gh run delete $run -R $repo"
@@ -122,6 +126,8 @@ run=$(find_run 60) || { print -u2 "ci: no run started for $branch"; exit 1; }
 print "ci: run https://github.com/$repo/actions/runs/$run"
 rc=0
 gh run watch $run -R $repo --interval 30 --exit-status >/dev/null 2>&1 || rc=$?
+# Passed = the watch said so and GitHub's own record agrees.
+[[ $rc == 0 && $(gh run view $run -R $repo --json conclusion -q .conclusion 2>/dev/null) == success ]] && passed=1
 gh run view $run -R $repo --json jobs -q '.jobs[] | "\(.conclusion // .status)\t\(.name)\t\((((.completedAt | fromdateiso8601) - (.startedAt | fromdateiso8601)) / 60 | floor)) min"' 2>/dev/null \
   | column -t -s $'\t' || true
 # Each Smoke job's summary and slowest tests.

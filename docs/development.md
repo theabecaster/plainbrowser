@@ -14,7 +14,7 @@ Xcode 27.2+, XcodeGen (`brew install xcodegen`) and `jq`. Every script runs from
 | `scripts/perf-gate.sh` | The perf tests (Perf test plan, Release). `--device` for the phone: the device gate, once at the end of a body of work, on the spare test iPhone. The simulator mode (the default) is trend only since 2026-12-04. Appends a row to `docs/perf-log.md`. See below. |
 | `scripts/install-duo.sh [--no-launch] [build]` | Release build for the device as "Plain Dev" (`dev.abrahamgonzalez.plainbrowser.dev`), installed beside the TestFlight app, never over it, then launch. `perf-gate.sh --device` uses the same id. Best effort: an install that fails (phone locked or unreachable) prints a note and exits 0; launch is skipped on a locked phone. `--no-launch` installs only. |
 | `scripts/matrix.sh [--quick\|--full] [--rows <ids>] [--out <dir>] [--host <name>\|--local] [-only-testing:<test>]` | The device matrix (`docs/device-matrix.md`): the capture tests, and the UI tests you name, on one `plain-matrix-<row>` simulator per screen class and setting, one at a time; a contact sheet per screen in `<out>/sheets/`. Runs on the test Mac (`PLAIN_TEST_HOST`) when one is set; see "Test Macs". |
-| `scripts/ci.sh [--tests '<test> ...'] [--matrix quick\|full] [--rows <ids>] [--no-smoke] [--no-unit]` | The same checks on GitHub's free hosted runners instead of a test Mac: `swift test`, the Smoke plan sharded over several runners on the Duo and iPhone 17 simulators, and, when asked, matrix rows (one runner each; sheets made here in `build/ci-matrix`). Pushes HEAD's tree as one parentless commit to `ci/<lane>`, waits, then deletes the branch and the run. See "GitHub Actions". |
+| `scripts/ci.sh [--tests '<test> ...'] [--matrix quick\|full] [--rows <ids>] [--no-smoke] [--no-unit]` | The same checks on GitHub's free hosted runners instead of a test Mac: `swift test`, the Smoke plan sharded over several runners on the Duo and iPhone 17 simulators, and, when asked, matrix rows (one runner each; sheets made here in `build/ci-matrix`). Pushes HEAD's tree as one parentless commit to `ci/<lane>`, waits, then deletes the branch and the run when it passed (a run that did not pass is kept, with its URL printed). See "GitHub Actions". |
 | `scripts/shot.sh <name>` | Screenshots every active display of the device into `build/shots/<name>-<display>.png` (the Duo's two, or a single-display iPhone's one). |
 
 Package tests: `scripts/check.sh` picks and runs them. A bare `swift test` runs on macOS only and
@@ -54,8 +54,9 @@ lines.
 
 Every build, test and perf job runs on a test Mac (test Mac 1 or test Mac 2), never on this one,
 so the owner can keep working here. Every job goes through the shared queue,
-`~/.claude/scripts/plain-remote.zsh <host> <lane> '<command>'`: two job slots per test Mac, one job
-per lane at a time, build and tests batched into one job. `scripts/check.sh` uses it for you.
+`~/.claude/scripts/plain-remote.zsh <host> <lane> '<command>'`: two job slots per test Mac (and two
+on this Mac, `local`, nice'd), taken in arrival order, one job per lane at a time, build and tests
+batched into one job. `scripts/check.sh` uses it for you.
 
 The repo never names a machine. The test Macs are aliases in the gitignored `scripts/local.env`:
 `PLAIN_BUILD_HOSTS="mac1=<ssh host> mac2=<ssh host>"`, in the order jobs prefer them (mac1 is the
@@ -69,8 +70,8 @@ back:
 ```sh
 scripts/matrix.sh --quick --out build/matrix        # on PLAIN_TEST_HOST when set
 scripts/matrix.sh --quick --host <name>             # this run only
-scripts/matrix.sh --quick --host auto:<name>        # this Mac's shared slot if free, else <name>
-scripts/matrix.sh --quick --host local              # wait for this Mac's shared slot
+scripts/matrix.sh --quick --host auto:<name>        # one of this Mac's shared slots if free, else <name>
+scripts/matrix.sh --quick --host local              # wait for one of this Mac's shared slots
 scripts/matrix.sh --quick --local                   # on this Mac, outside the slot (avoid)
 ```
 
@@ -86,10 +87,13 @@ rsync -az <mac1>:plain-lanes/<lane>/build/<path> build/      # bring results bac
 ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the lane's work is done
 ```
 
-- This Mac (`local`, or `auto:<name>` while it is free) has one job slot shared by every lane:
-  `/usr/bin/lockf /tmp/plain-local.lock`, run with `nice -n 10`, in the checkout itself. After the
-  job the matrix removes its build output (`build/sim`, `build/build.log`) and its simulators.
-  `auto:` falls back to the test Mac at once when the slot is taken.
+- This Mac (`local`, or `auto:<name>` while one is free) has two job slots shared by every lane
+  (owner, 2026-12-10: 14 cores and 36 GB): `/usr/bin/lockf` on `/tmp/plain-local.lock` (slot
+  `local` in the log) and `/tmp/plain-local-2.lock` (slot `local-2`), run with `nice -n 10`, in
+  the checkout itself. After the job the matrix removes its build output (`build/sim`,
+  `build/build.log`) and its simulators. `auto:` falls back to the test Mac at once when both
+  are taken or other jobs wait for them. Two jobs of one lane at once would share the checkout's
+  `build/`: one job per lane at a time, here as on the test Macs.
 - It copies the checkout's sources to `<host>:~/plain-lanes/<lane>` with rsync (no `.git`, no
   build output, no `.claude`, no `local.env`), adds the gitignored signing config from the main
   checkout, and commits a snapshot there, since the scripts call git.
@@ -103,6 +107,18 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
   (`/usr/bin/lockf` on `/tmp/plain-sim-1.lock` and `/tmp/plain-sim-2.lock`): whichever frees
   first, polled every 20 s. While another lane's priority mark (`/tmp/plain-priority.<lane>`,
   under 3 hours old) is on the host, it waits. Expect to queue behind other lanes.
+- Waiting jobs run in arrival order on each host (2026-12-10; before, a lane that queued its next
+  job right after one ended took the slot ahead of jobs that had waited for hours). Before its
+  first try a job puts a ticket in `/tmp/plain-queue` on every host it may use and refreshes it
+  each round; it takes a slot only when the jobs with live tickets ahead of it there, plus itself,
+  fit in the free slots. A priority job goes ahead of the others (priority jobs in arrival order).
+  A both-slot job (`PLAIN_REMOTE_SLOTS=2`) at the front keeps later one-slot jobs off that host
+  until both slots are free, so it is never starved. A ticket not refreshed for 90 s is dead (its
+  job was killed) and the next job removes it. A job removes its tickets when it starts or ends,
+  on a signal too (a caller's time limit, SIGALRM: exit 142). The slot locks still decide who
+  runs, so a job never runs twice. Copies of the queue from before 2026-12-10 that are still
+  waiting have no ticket and take any free slot, as they did; they drain within their callers'
+  time limits.
 - Every job appends one line to the host's `~/plain-lanes/.queue.log` (this Mac:
   `~/Library/Logs/plain-queue.log`), tab-separated: lane, host, slot, queued, started and ended
   (epoch seconds), wait and run (seconds), exit status. The job ends with
@@ -143,7 +159,9 @@ never use a larger runner label (`-large`, `-xlarge`), which is billed. Why and 
   author email goes up; uncommitted changes are not included. It waits for the run, prints each
   job's result and the Smoke tests' times, lists per device the tests that did not pass (failed,
   timed out, or never ran), brings matrix rows back into `build/ci-matrix` (sheets
-  made here), and deletes the branch and the run (`--keep` keeps them).
+  made here). When the run passed it deletes the branch and the run (`--keep` keeps them). A run
+  that did not pass (failed, cancelled, interrupted) is kept with its branch so its logs can be
+  read; ci.sh prints its URL and the two commands that delete them once you are done.
 - The default run: `swift test`, then the Smoke plan on the Duo and the iPhone 17, three runners
   each (`scripts/lib/smoke-shards.zsh` splits it by test class and checks that every class is in
   exactly one shard). The same tests as `scripts/test.sh` with no options, with the runners' own

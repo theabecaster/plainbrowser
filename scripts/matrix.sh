@@ -14,8 +14,8 @@
 #   --out        where the shots, sheets and logs go (default build/matrix; relative paths are
 #                from the repo root). Emptied first.
 #   --host       run on this test Mac (scripts/lib/remote.zsh) and bring the results back to
-#                --out. `local`: this Mac's shared slot (waits for it). `auto:<name>`: this
-#                Mac's slot when it is free, else <name>. Default: PLAIN_TEST_HOST, from the
+#                --out. `local`: one of this Mac's two shared slots (waits for it). `auto:<name>`:
+#                this Mac's slot when one is free, else <name>. Default: PLAIN_TEST_HOST, from the
 #                environment or scripts/local.env.
 #   --local      run on this Mac even when PLAIN_TEST_HOST is set.
 #   --no-build   reuse the last scripts/build.sh output (build/sim).
@@ -202,7 +202,7 @@ if (( sheets_only )); then
   exit ${failed:-0}
 fi
 
-# --host local, or auto:<name> while this Mac's one shared slot is free: the same matrix here,
+# --host local, or auto:<name> while one of this Mac's shared slots is free: the same matrix here,
 # nice'd, in that slot (scripts/lib/remote.zsh), then the build output removed. Otherwise, on a
 # test Mac: sync this checkout there, run the same matrix in one of its job slots, bring the
 # shots, sheets, logs and summary back (not the result bundles), and make the sheets here if the

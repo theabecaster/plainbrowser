@@ -23,17 +23,21 @@ public struct SettingsView: View {
     private let autoFill: AutoFillSettingsModel?
     /// The account behind Messages, for the first row; nil (no Messages here) leaves it out.
     private let passport: SettingsPassport?
+    /// A Plain Team card's mark: the row it names scrolls into view and pulses once.
+    private let mark: PlaceMarkRequest?
 
     /// - Parameter showsAppIcon: whether the icon can change here; the system's answer unless a
     ///   caller (a preview, a test) says otherwise.
     ///   - privacyReport: the window's profile's last 30 days, for the Privacy Report row.
     ///   - passport: the account and the way to the Passport, for the first row.
+    ///   - mark: a Plain Team card's mark, by the place's id (`HelpPlace.id`).
     public init(
         model: SettingsModel, importModel: ImportModel? = nil, showsAppIcon: Bool = AppIcons.isSupported,
         privacyReport: (any PrivacyReportStoring)? = nil, autoFill: AutoFillSettingsModel? = nil,
-        passport: SettingsPassport? = nil, onDone: (() -> Void)? = nil
+        passport: SettingsPassport? = nil, mark: PlaceMarkRequest? = nil, onDone: (() -> Void)? = nil
     ) {
         self.model = model
+        self.mark = mark
         self.autoFill = autoFill
         self.importModel = importModel
         self.showsAppIcon = showsAppIcon
@@ -62,11 +66,13 @@ public struct SettingsView: View {
                             ValueLabel("About", value: model.about.version, glyph: "info.circle")
                         }
                         .accessibilityIdentifier("settings.about")
+                        .placeMarkRow("settings.about")
                     }
                     clearSection
                 }
                 .paperRows()
             }
+            .placeMarkScrolling(mark)
             .paperSheet()
             .sheetTitle("Settings", onDone: onDone)
             .alert(model.errorMessage ?? "", isPresented: Binding(
@@ -96,6 +102,7 @@ public struct SettingsView: View {
             }
             .disabled(!model.isLoaded)
             .accessibilityIdentifier("settings.searchEngine")
+            .placeMarkRow("settings.searchEngine")
 
             Picker(selection: Binding(
                 get: { model.settings.archiveAfter }, set: { model.setArchiveAfter($0) }
@@ -107,6 +114,7 @@ public struct SettingsView: View {
             .pickerStyle(.menu)
             .disabled(!model.isLoaded)
             .accessibilityIdentifier("settings.archiveTabs")
+            .placeMarkRow("settings.archiveTabs")
 
             Picker(selection: Binding(
                 get: { model.settings.tabLayout }, set: { model.setTabLayout($0) }
@@ -118,6 +126,7 @@ public struct SettingsView: View {
             .pickerStyle(.menu)
             .disabled(!model.isLoaded || !model.isTabLayoutAvailable)
             .accessibilityIdentifier("settings.tabLayout")
+            .placeMarkRow("settings.tabLayout")
         } footer: {
             // The one line: why the row is dimmed on this screen (blocked, not a hint).
             if !model.isTabLayoutAvailable { SettingsFooter(Wording.tabLayoutUnavailableFooter) }
@@ -138,6 +147,7 @@ public struct SettingsView: View {
             .pickerStyle(.menu)
             .disabled(!model.isLoaded)
             .accessibilityIdentifier("settings.appearance")
+            .placeMarkRow("settings.appearance")
 
             Picker(selection: Binding(
                 get: { model.settings.pageAppearance ?? .off }, set: { model.setPageAppearance($0) }
@@ -150,6 +160,7 @@ public struct SettingsView: View {
             .pickerStyle(.menu)
             .disabled(!model.isLoaded)
             .accessibilityIdentifier("settings.pageAppearance")
+            .placeMarkRow("settings.pageAppearance")
 
             if showsAppIcon {
                 NavigationLink {
@@ -158,6 +169,7 @@ public struct SettingsView: View {
                     ValueLabel("App Icon", value: appIcon.title, glyph: "apps.iphone")
                 }
                 .accessibilityIdentifier("settingsAppIcon")
+                .placeMarkRow("settings.appIcon")
             }
         }
     }
@@ -174,6 +186,7 @@ public struct SettingsView: View {
                     ValueLabel(AutoFillRules.settingsTitle, value: autoFill.summary, glyph: "rectangle.and.pencil.and.ellipsis")
                 }
                 .accessibilityIdentifier("settings.autoFill")
+                .placeMarkRow("settings.autofill")
             }
 
             if let privacyReport {
@@ -186,6 +199,7 @@ public struct SettingsView: View {
                     )
                 }
                 .accessibilityIdentifier("settings.privacyReport")
+                .placeMarkRow("settings.privacyReport")
             }
 
             NavigationLink {
@@ -195,6 +209,7 @@ public struct SettingsView: View {
             }
             .disabled(importModel == nil)
             .accessibilityIdentifier("settings.import")
+            .placeMarkRow("settings.import")
         }
     }
 
@@ -213,6 +228,7 @@ public struct SettingsView: View {
             }
             .disabled(model.isClearing)
             .accessibilityIdentifier("settings.clear")
+            .placeMarkRow("settings.clearHistory")
             .confirmationDialog(Wording.clearConfirmTitle, isPresented: $confirmingClear, titleVisibility: .visible) {
                 Button("Clear History and Data", role: .destructive) {
                     Task { await model.clearHistoryAndData() }

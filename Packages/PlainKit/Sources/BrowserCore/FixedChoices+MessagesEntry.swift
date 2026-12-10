@@ -19,3 +19,11 @@ extension FixedChoices {
     public static let messagesPageArrivalTravel = 28.0
     public static let messagesPageArrivalDim = 0.6
 }
+
+// Plain Team's places (docs/research/team-friend-design.md §6.3).
+extension FixedChoices {
+    /// How long a place's screen takes to come to rest before its mark goes out (the switcher's
+    /// zoom, a sheet's rise, a menu's opening, a push): `Motion.surfaceArrive` (0.38 s) and a few
+    /// frames. A mark that pulses under a screen still moving is lost in the motion.
+    public static let helpPlaceSettle: Double = 0.45
+}

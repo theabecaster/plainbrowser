@@ -701,6 +701,27 @@ one toast for the batch, nothing in private.
 | Settings → Tab Layout | Always shown, last in its card (Search Engine, Archive Tabs, Tab Layout). Enabled only where a tab list fits (`tabLayoutAvailable`); elsewhere dimmed with its value, and the one line under the card says why ("This screen is too narrow for a tab list."). |
 | Settings → App Icon, and the intro's icon step | Shown only where the icon can change (`AppIconSupport`: `supportsAlternateIcons`, and not an iPhone app on a Mac, whose Dock icon can't change). Elsewhere the row is not in Settings and the intro goes from What's inside straight to the blocking demo, its step rings one fewer. Decided from the capability, never the device model. |
 
+### Plain Team's places (2026-12-09, team-friend-places)
+
+A card's Open (docs/research/team-friend-design.md §6; docs/decisions.md, "Plain Team's places").
+Availability is `HelpPlace.availability(in:)`, read when the card shows and again at the tap.
+
+| Place | Phone | Wide (Duo inner, iPad: Messages in the pane) | Marked |
+|---|---|---|---|
+| `settings.*` | Settings over Messages; Done back to the chat | Settings over both | the row, scrolled to |
+| `page.menu`, `page.*` sheet items | Messages goes, then the page sheet | the page sheet's popover beside the pane | the tile, chip or row (More: none) |
+| `page.siteSettings` and its items | as above, then Site Settings' menu | as above | the item's glyph in the accent; the row when the item isn't on this page |
+| `page.appearance` | Messages goes, then the pill's Appearance menu; else Site Settings › Appearance | the same beside the pane | the current choice, or the Appearance item |
+| `tabs.switcher`, `tabs.private` | Messages goes, then the switcher (its Private side) | the same | Private: the side |
+| `tabs.archived` | Messages goes, then Archived Tabs | the same | none |
+| `tabs.menu` | Messages goes, then the tabs button's menu | the same | Reopen Closed Tab; the Tabs button when nothing was closed |
+| `history`, `readingList`, `favorites`, `downloads` | Messages goes, then the sheet | the sheet; History as a sheet, so the pane keeps Messages | none |
+| `messages`, `messages.new`, `messages.addFriends` | the chat's own screen, back to its list | the pane, back to its list | New Message, Add Friends in the header |
+| `passport`, `passport.*` | the Passport over Messages | the Passport over both | the row (Delete Account: its words) |
+
+A pane with the whole width steps down to Narrow before a page's place opens. Signpost:
+`team.place.open`.
+
 ### Messages: typing (2026-12-07, typing lane)
 
 Rules: docs/decisions.md, "Messages: typing indicators". Code: `ChatTypingView`, `MessagesEngine+Typing`.

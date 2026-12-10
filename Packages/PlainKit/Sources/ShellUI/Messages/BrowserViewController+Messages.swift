@@ -208,6 +208,8 @@ extension BrowserViewController {
         guard let model = messagesModel else { return nil }
         let controller = MessagesViewController(model: model, style: style)
         controller.onDone = { [weak self] in self?.hideMessagesSurface(animated: true) }
+        // Plain Team's cards open their places in this window (`+HelpPlaces`).
+        controller.helpPlaces = self
         controller.onOpenPost = { [weak self, weak controller] post in
             guard let controller else { return }
             self?.messagesOpenPost(post, from: controller)
@@ -343,11 +345,12 @@ extension BrowserViewController {
         }, completion: done)
     }
 
-    func hideMessagesSurface(animated: Bool) {
+    /// - Parameter completion: runs once Messages has gone (at once when it was not on screen).
+    func hideMessagesSurface(animated: Bool, completion: (() -> Void)? = nil) {
         let state = messagesUI
         // Messages leaves the screen: the viewer over it goes first.
         dismissPostViewer()
-        guard let surface = state.surface, state.isSurfaceShown, state.zoom == nil else { return }
+        guard let surface = state.surface, state.isSurfaceShown, state.zoom == nil else { completion?(); return }
         Signposts.signposter.emitEvent(Signposts.messagesClose)
         state.isSurfaceShown = false
         surface.isShown = false
@@ -360,14 +363,21 @@ extension BrowserViewController {
             surface.view.alpha = 1
             UIAccessibility.post(notification: .screenChanged, argument: nil)
         }
-        guard animated else { return finish() }
+        guard animated else {
+            finish()
+            completion?()
+            return
+        }
         Motion.animate(Motion.surfaceLeave, crossfading: view, changes: {
             if Motion.prefersCrossfade {
                 surface.view.alpha = 0
             } else {
                 surface.view.transform = CGAffineTransform(translationX: 0, y: self.view.bounds.height)
             }
-        }, completion: finish)
+        }, completion: {
+            finish()
+            completion?()
+        })
     }
 
     /// The window's width changed sides (a fold, an unfold, an iPad resize): Messages moves

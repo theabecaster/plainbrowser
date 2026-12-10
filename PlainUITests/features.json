@@ -739,6 +739,21 @@
       "classes": [
         "PostViewTests"
       ]
+    },
+    "help-places": {
+      "about": "Plain Team's places: a card's Open, the route to every catalog place and its arrival mark (docs/research/team-friend-design.md §6).",
+      "paths": [
+        "Packages/PlainKit/Sources/BrowserCore/HelpPlace.swift",
+        "Packages/PlainKit/Sources/BrowserCore/HelpPlaceOpening.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift",
+        "Packages/PlainKit/Sources/DesignSystem/PlaceMark.swift",
+        "Packages/PlainKit/Sources/FeatureUI/PlaceMarkRows.swift",
+        "PlainUITests/Support/HelpPlaceDriver.swift"
+      ],
+      "classes": [
+        "HelpPlaceTests",
+        "HelpPlaceWideTests"
+      ]
     }
   }
 }

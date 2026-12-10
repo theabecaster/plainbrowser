@@ -194,6 +194,8 @@ public final class PassportCoordinator {
     /// People Nearby's drop-down on the home (docs/research/nearby.md); nil where the host has no
     /// radio for it.
     public var nearby: PassportNearby?
+    /// A Plain Team card's mark on the home's rows (`PlaceMarkRequest`), by the place's id.
+    @ObservationIgnored public var placeMark: PlaceMarkRequest?
 
     /// A conversation to open: the host closes the Passport and shows it.
     @ObservationIgnored public var onOpenConversation: ((String) -> Void)?

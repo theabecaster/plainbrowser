@@ -1,0 +1,208 @@
+#if canImport(UIKit)
+import SwiftUI
+import UIKit
+
+/// The arrival mark of a place a Plain Team card opened (docs/research/team-friend-design.md §6.3;
+/// docs/ui-motion.md §3, "A pulse on the thing the screen jumped to"): the target comes into
+/// view, then pulses once, out to `Motion.pulseScale` on `quick` and back on `zoomReturn`, with
+/// the selection tint (`Palette.pressed`) coming in on `quick` and fading on `content`. Never a
+/// loop. Under Reduce Motion nothing scales: the tint alone, fading. VoiceOver moves to the
+/// target and reads it. Transform and opacity only, laid out before the first frame, so nothing
+/// else moves; a touch meanwhile goes through (the tint takes no touches), and a second mark
+/// starts from what is on screen.
+@MainActor
+public enum PlaceMark {
+    /// Debug builds' UI tests: each mark leaves a probe on its target's window (`probeIdentifier`,
+    /// value the place's id, label the target's identifier), so a test can read what was marked.
+    public static var leavesProbe = false
+    public static let probeIdentifier = "helpPlace.mark"
+    /// Debug builds' frame strips (`-PlainAnimationSpeed`): how many times slower the window's
+    /// animations run, so SwiftUI's marks and the waits between steps slow with them.
+    public static var debugSlowdown: Double = 1
+
+    /// `animation` slowed for a frame strip; itself otherwise.
+    public static func slowed(_ animation: Animation) -> Animation {
+        debugSlowdown == 1 ? animation : animation.speed(1 / debugSlowdown)
+    }
+
+    /// The selection tint: the pressed wash, the one Plain's rows show under a finger.
+    public static var tint: UIColor { Palette.pressed }
+
+    /// Brings `target` into view in its nearest scroll view (a `content` spring; at once under
+    /// Reduce Motion), then pulses it. `marked` runs as the pulse begins: the mark is on screen.
+    /// - Parameter scales: false for a target too wide to grow (a full-width row's card would
+    ///   overflow its margins): the tint alone, as under Reduce Motion.
+    public static func show(_ target: UIView, place id: String, scales: Bool = true, marked: @escaping () -> Void = {}) {
+        guard target.window != nil else { return marked() }
+        if let scroll = enclosingScroll(of: target), let offset = offset(revealing: target, in: scroll) {
+            Motion.animate(Motion.content, changes: {
+                scroll.contentOffset = offset
+            }, completion: {
+                pulse(target, place: id, scales: scales)
+                marked()
+            })
+        } else {
+            pulse(target, place: id, scales: scales)
+            marked()
+        }
+    }
+
+    /// The pulse alone, on a target already in view.
+    public static func pulse(_ target: UIView, place id: String, scales: Bool = true) {
+        let wash = UIView(frame: target.bounds)
+        wash.isUserInteractionEnabled = false
+        wash.backgroundColor = tint
+        wash.layer.cornerRadius = cornerRadius(of: target)
+        wash.layer.cornerCurve = .continuous
+        wash.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        wash.alpha = 0
+        wash.accessibilityElementsHidden = true
+        target.addSubview(wash)
+        // Opacity rides its own curves under Reduce Motion too (it moves nothing).
+        UIView.animate(Motion.quick, changes: { wash.alpha = 1 }, completion: {
+            UIView.animate(Motion.content, changes: { wash.alpha = 0 }, completion: { wash.removeFromSuperview() })
+        })
+        if scales, !Motion.prefersCrossfade {
+            let rest = target.transform
+            UIView.animate(Motion.quick, changes: {
+                target.transform = rest.scaledBy(x: Motion.pulseScale, y: Motion.pulseScale)
+            }, completion: {
+                UIView.animate(Motion.zoomReturn) { target.transform = rest }
+            })
+        }
+        UIAccessibility.post(notification: .layoutChanged, argument: target)
+        leaveProbe(beside: target, place: id, target: target.accessibilityIdentifier)
+    }
+
+    /// A place opened with nothing in it to mark (a screen, a list): the debug probe only.
+    public static func noteShown(in view: UIView, place id: String) {
+        guard leavesProbe else { return }
+        leaveProbe(beside: view, place: id, target: "screen")
+    }
+
+    // MARK: Menus
+
+    /// Marks `identifier` in the menu `control` shows now: its glyph in the accent while the menu
+    /// is open. UIKit draws menus, so an item can't move or fade; the accent is the mark it can
+    /// carry. A submenu with that identifier is marked the same way. Returns whether the item
+    /// was in the menu.
+    @discardableResult
+    public static func markMenuItem(_ identifier: String, of control: UIControl, place id: String) -> Bool {
+        guard let interaction = control.contextMenuInteraction else { return false }
+        var found = false
+        interaction.updateVisibleMenu { menu in
+            let (marked, didFind) = marking(identifier, in: menu)
+            found = didFind
+            return marked
+        }
+        if found { leaveProbe(beside: control, place: id, target: identifier) }
+        return found
+    }
+
+    /// Opens `control`'s menu, as a tap does (`performPrimaryAction`). A control whose menu opens
+    /// on a long press (`showsMenuAsPrimaryAction` false, its tap doing something else) opens the
+    /// menu the same way for this one call.
+    public static func openMenu(of control: UIControl) {
+        guard control.menuForPlaceMark != nil else { return }
+        let wasPrimary = control.showsMenuAsPrimaryAction
+        control.showsMenuAsPrimaryAction = true
+        control.performPrimaryAction()
+        control.showsMenuAsPrimaryAction = wasPrimary
+    }
+
+    static func marking(_ identifier: String, in menu: UIMenu) -> (UIMenu, Bool) {
+        var found = false
+        let children = menu.children.map { element -> UIMenuElement in
+            if let submenu = element as? UIMenu {
+                if submenu.accessibilityIdentifier == identifier {
+                    found = true
+                    return accented(submenu)
+                }
+                let (marked, didFind) = marking(identifier, in: submenu)
+                found = found || didFind
+                return marked
+            }
+            if let action = element as? UIAction, action.accessibilityIdentifier == identifier {
+                found = true
+                action.image = action.image.map(accented)
+            }
+            return element
+        }
+        return (found ? menu.replacingChildren(children) : menu, found)
+    }
+
+    private static func accented(_ image: UIImage) -> UIImage {
+        image.withTintColor(Palette.accent, renderingMode: .alwaysOriginal)
+    }
+
+    private static func accented(_ menu: UIMenu) -> UIMenu {
+        let copy = UIMenu(
+            title: menu.title, subtitle: menu.subtitle, image: menu.image.map(accented), identifier: menu.identifier,
+            options: menu.options, preferredElementSize: menu.preferredElementSize, children: menu.children
+        )
+        copy.accessibilityIdentifier = menu.accessibilityIdentifier
+        return copy
+    }
+
+    // MARK: Pieces
+
+    private static func enclosingScroll(of view: UIView) -> UIScrollView? {
+        var next = view.superview
+        while let candidate = next {
+            if let scroll = candidate as? UIScrollView, scroll.isScrollEnabled, !(scroll is UITextView) { return scroll }
+            next = candidate.superview
+        }
+        return nil
+    }
+
+    /// The offset that shows all of `target` (centered when it was out of view), or nil when it
+    /// is in view already.
+    private static func offset(revealing target: UIView, in scroll: UIScrollView) -> CGPoint? {
+        let frame = target.convert(target.bounds, to: scroll)
+        let inset = scroll.adjustedContentInset
+        let visible = scroll.bounds.inset(by: inset)
+        guard !visible.contains(frame.insetBy(dx: 1, dy: 1)) else { return nil }
+        var offset = scroll.contentOffset
+        let minY = -inset.top
+        let maxY = max(minY, scroll.contentSize.height + inset.bottom - scroll.bounds.height)
+        if frame.minY < visible.minY || frame.maxY > visible.maxY {
+            offset.y = min(max(frame.midY - inset.top - visible.height / 2, minY), maxY)
+        }
+        let minX = -inset.left
+        let maxX = max(minX, scroll.contentSize.width + inset.right - scroll.bounds.width)
+        if frame.minX < visible.minX || frame.maxX > visible.maxX {
+            offset.x = min(max(frame.midX - inset.left - visible.width / 2, minX), maxX)
+        }
+        return offset == scroll.contentOffset ? nil : offset
+    }
+
+    private static func cornerRadius(of view: UIView) -> CGFloat {
+        if let button = view as? UIButton, let radius = button.configuration?.background.cornerRadius, radius > 0 {
+            return min(radius, view.bounds.height / 2)
+        }
+        if view.layer.cornerRadius > 0 { return view.layer.cornerRadius }
+        return Radius.large
+    }
+
+    private static func leaveProbe(beside view: UIView, place id: String, target: String?) {
+        // On the window itself: a menu or a modal surface hides its siblings from accessibility.
+        guard leavesProbe, let parent = view.window ?? view.superview else { return }
+        let probe = parent.subviews.first { $0.accessibilityIdentifier == probeIdentifier } ?? {
+            let made = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+            made.isUserInteractionEnabled = false
+            made.isAccessibilityElement = true
+            made.accessibilityIdentifier = probeIdentifier
+            made.alpha = 0.02
+            parent.addSubview(made)
+            return made
+        }()
+        probe.accessibilityValue = id
+        probe.accessibilityLabel = target ?? ""
+    }
+}
+
+private extension UIControl {
+    /// A control's menu, where it has one (a button's).
+    var menuForPlaceMark: UIMenu? { (self as? UIButton)?.menu }
+}
+#endif

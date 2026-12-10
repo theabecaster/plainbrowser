@@ -161,6 +161,16 @@ struct PassportHomeView: View {
     @Bindable var coordinator: PassportCoordinator
     var onDone: () -> Void
 
+    /// A safety row's place id (team-friend-design §6.2): Read Receipts and Notifications are
+    /// places a card may open; Blocked keeps its own id, which no card names.
+    static func placeID(ofEntry id: String) -> String {
+        switch id {
+        case "messages.readReceipts": "passport.readReceipts"
+        case "messages.notifications": "passport.notifications"
+        default: id
+        }
+    }
+
     @State private var showsBack = false
     @State private var tilt = PassportTilt()
     /// Sign Out's or Delete Account's confirmation, when one is up: one at a time, and never
@@ -267,6 +277,7 @@ struct PassportHomeView: View {
                             } label: { row(entry.title, entry.systemImage) }
                         }
                         .accessibilityIdentifier("passportEntry." + entry.id)
+                        .placeMarkRow(Self.placeID(ofEntry: entry.id))
                     }
                     // Only when notifications can't arrive as asked: the row is the way back. Not
                     // asked yet, it asks; after a no, Plain's notification settings.
@@ -295,6 +306,7 @@ struct PassportHomeView: View {
                     }
                 }
                 .accessibilityIdentifier("passportSignOut")
+                .placeMarkRow("passport.signOut")
             } footer: {
                 // Delete Account (owner, 2026-12-09: "more elegant… a text-only button… the text
                 // can be red"): quiet red words, last on the screen and apart from Sign Out,
@@ -316,6 +328,7 @@ struct PassportHomeView: View {
                     .buttonStyle(QuietDestructiveButtonStyle())
                     .accessibilityLabel(Text("Delete Account"))
                     .accessibilityIdentifier("passportDelete")
+                    .placeMarkInline("passport.deleteAccount")
                     if let line = home.leaveLine {
                         Text(line)
                             .font(.footnote)
@@ -334,6 +347,7 @@ struct PassportHomeView: View {
             // or Sign Out meanwhile.
             .disabled(home.leaving != nil || home.isSettingUpAgain)
         }
+        .placeMarkScrolling(coordinator.placeMark)
         // Every question lives on the screen, never on a row that comes and goes or is disabled
         // (an alert or dialog takes the enabled state of the view it hangs on): Sign Out's and
         // Delete Account's confirmations, Start Fresh's (asked from here or from outside, the

@@ -538,13 +538,15 @@ extension MessagesEngine {
     /// it, and the phone may be borrowed. Offline, what could not be sent under it is dropped, and
     /// the device's entry stays until the account's next enrollment drops it as signed out. A key
     /// this device made stays until its sign-out is done (it is in iCloud Keychain as well).
-    func forgetJoinedKeysAfterSignOut() {
+    /// `tried`: the accounts listed when the pass began (`joinedKeysToForget`); a later Sign Out's
+    /// key waits for its own pass.
+    func forgetJoinedKeysAfterSignOut(_ tried: Set<String>) {
         guard let url = forgetLocalKeyURL, let text = try? String(contentsOf: url, encoding: .utf8) else { return }
         var rest: [String] = []
         for hex in text.split(separator: "\n").map(String.init) {
             guard let raw = Hex.decode(hex), let account = ID16(raw) else { continue }
             guard let local = try? config.secrets.localAccountKey(account) else { continue }
-            if local.provenance == .joined, session?.accountID != account.uuidString {
+            if tried.contains(hex), local.provenance == .joined, session?.accountID != account.uuidString {
                 try? config.secrets.deleteLocalAccountKey(account)
             } else {
                 rest.append(hex)
@@ -555,6 +557,12 @@ extension MessagesEngine {
         } else {
             try? Data(rest.sorted().joined(separator: "\n").utf8).write(to: url, options: .atomic)
         }
+    }
+
+    /// The accounts whose copy waits for a sign-out, as listed now.
+    func joinedKeysToForget() -> Set<String> {
+        guard let url = forgetLocalKeyURL, let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        return Set(text.split(separator: "\n").map(String.init))
     }
 
     /// True when this device holds the key a scan brought (Sign Out asks first: it forgets it).

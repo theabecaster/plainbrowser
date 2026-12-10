@@ -1377,6 +1377,9 @@ extension MessagesEngine {
     }
 
     private func signOutPendingTokens() async {
+        // The joined keys whose sign-out this pass tries: a Sign Out made while it runs keeps its
+        // key for its own first try (its removal and leftovers need it).
+        let tried = joinedKeysToForget()
         for id in pendingSignOutIDs() {
             let raw = (try? config.secrets.read(.signOutToken(id))).flatMap { $0 }
             // What the phone changed and could not send before it signed out goes first, with
@@ -1395,7 +1398,7 @@ extension MessagesEngine {
         }
         forgetLocalKeyAfterSignOut()
         // Every try, the first and any after a relaunch: a joined key never waits for the network.
-        forgetJoinedKeysAfterSignOut()
+        forgetJoinedKeysAfterSignOut(tried)
     }
 
     /// Removes this device from the account's list before signing out, when it can: it holds the

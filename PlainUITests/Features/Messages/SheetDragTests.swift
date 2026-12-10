@@ -58,7 +58,12 @@ final class SheetDragTests: XCTestCase {
             // sheet stays (UIKit's sheet and scroll view). That drag is checked as well, and the
             // same drag again then moves the sheet.
             var label = name
-            for attempt in 0..<2 {
+            var scrolled = false
+            var undersampled = false
+            var traced = false
+            // At most a scroll-only drag and one undersampled drag before the sheet's own.
+            for attempt in 0..<3 {
+                if attempt > 0 { label = "\(name)-again\(attempt)" }
                 // A drag that springs the sheet back can end the editing (it did before this lane's
                 // change as well): each drag starts with the keyboard up.
                 if !keyboard.exists {
@@ -84,13 +89,27 @@ final class SheetDragTests: XCTestCase {
                 let summary = traceRun(trace, number: Int(max(0, run)) + 1)
                 XCTAssertNotNil(summary, "\(scene) \(label): no trace of the drag")
                 guard let summary else { break }
+                // Too few frames to tell (a starved Mac delivered under 3 while it moved): the
+                // same drag again, once. Never a pass on its own.
+                if summary.value("frames") < 3 {
+                    print("SHEETTRACE \(scene)-\(label) undersampled \(summary.line)")
+                    XCTAssertFalse(undersampled, "\(scene) \(label): too few frames to tell, twice: \(summary.line)")
+                    if undersampled { break }
+                    undersampled = true
+                    continue
+                }
                 check(summary, scene: scene, label: label)
                 // The sheet went down with the finger: its own drag is traced.
-                if summary.value("sheetTravel") >= 20 { break }
+                if summary.value("sheetTravel") >= 20 {
+                    traced = true
+                    break
+                }
                 XCTAssertGreaterThan(summary.value("scrollTravel"), 0, "\(scene) \(label): neither the sheet nor the page moved: \(summary.line)")
-                XCTAssertEqual(attempt, 0, "\(scene) \(label): the sheet stayed under a second drag: \(summary.line)")
-                label = name + "-again"
+                XCTAssertFalse(scrolled, "\(scene) \(label): the sheet stayed under a second drag: \(summary.line)")
+                if scrolled { break }
+                scrolled = true
             }
+            XCTAssertTrue(traced, "\(scene) \(name): the sheet's own drag was never traced")
         }
         XCTAssertTrue(field.exists, "\(scene): the sheet stayed")
     }
@@ -109,9 +128,6 @@ final class SheetDragTests: XCTestCase {
         attachment.name = "sheet-trace-\(scene)-\(label).csv"
         attachment.lifetime = .keepAlways
         add(attachment)
-        // Enough samples to tell. How far it went is checked by the caller (sheetTravel,
-        // scrollTravel): a loaded Mac delivers fewer frames, never a shorter drag.
-        XCTAssertGreaterThanOrEqual(summary.value("frames"), 3, "\(scene) \(label): too few frames to tell: \(summary.line)")
         // The content's height is the sheet's own, not the room the keyboard leaves at each frame
         // of the drag. One change is allowed for the keyboard's own move.
         XCTAssertLessThanOrEqual(summary.value("heightChanges"), 1, "\(scene) \(label): the page relaid out while dragged: \(summary.line)")

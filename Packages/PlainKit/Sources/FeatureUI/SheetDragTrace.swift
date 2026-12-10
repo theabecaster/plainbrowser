@@ -231,7 +231,9 @@ enum SheetDragTrace {
         frames = []
         stillFrames = 0
         stillSince = nil
-        guard run.count > 1 else { return }
+        // Every run is published, a single moving frame too: the test tells an undersampled
+        // drag (a starved Mac) from no drag at all.
+        guard !run.isEmpty else { return }
         runs += 1
         var heightChanges = 0
         var late = 0

@@ -143,8 +143,9 @@ never use a larger runner label (`-large`, `-xlarge`), which is billed. Why and 
   job's result and the Smoke tests' times, lists per device the tests that did not pass (failed,
   timed out, or never ran), brings matrix rows back into `build/ci-matrix` (sheets
   made here), and deletes the branch and the run (`--keep` keeps them). A run that did not pass
-  is saved first, logs, failing tests and artifacts, to `build/ci-runs/<lane>-<run>/`; when that
-  fails, the run stays.
+  (or passed with a FLAKY test) is saved first, logs, failing tests and every artifact, to
+  `build/ci-runs/<lane>-<run>/`; when any of that fails, the run stays. Flaky tests are added
+  to `build/flaky.log`.
 - The default run: `swift test`, then the Smoke plan on the Duo and the iPhone 17, three runners
   each (`scripts/lib/smoke-shards.zsh` splits it by test class and checks that every class is in
   exactly one shard). The same tests as `scripts/test.sh` with no options, with the runners' own
@@ -167,7 +168,9 @@ never use a larger runner label (`-large`, `-xlarge`), which is billed. Why and 
   finished, and the same tests failed on every hosted run from 2026-12-06 to 2026-12-10 (the
   runner's spindump showed only ScreenTime frames). `sim_warm_screen_time` runs one test that
   loads a page in Plain's web view until it passes (5 minutes a try, 25 in all), so the wait ends
-  when a page has loaded, not on a guess. Safari can't stand in: a page opened there left no
+  when a page has loaded, not on a guess. Each try runs in a process group of its own, ended
+  whole at its limit, and has its own log (`build/warm-<try>.log`, uploaded when the job fails);
+  a try whose test never started stops the warm-up, since waiting can't fix it. Safari can't stand in: a page opened there left no
   answer in the agent's log in 25 minutes. The test Macs never saw it: their templates
   finished that work long ago, and their pools are wider.
 - The app and package builds use Xcode's compilation cache (`PLAIN_BUILD_SETTINGS`, folder

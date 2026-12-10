@@ -53,6 +53,31 @@ with_timeout() {
   perl -e 'alarm shift; exec @ARGV or die "exec: $!"' $secs "$@"
 }
 
+# with_timeout for a command that starts others (a shell running xcodebuild): it runs in a
+# process group of its own, and at the limit, or when this is interrupted, the whole group gets
+# TERM, then KILL 10 s later, and is waited for. Exit status: the command's, 142 at the limit.
+with_timeout_group() {
+  local secs=$1; shift
+  perl -e '
+    my $secs = shift;
+    my $pid = fork() // die "fork: $!";
+    if ($pid == 0) { setpgrp(0, 0); exec @ARGV or die "exec: $!"; }
+    my $end = sub {
+      kill "TERM", -$pid;
+      for (1 .. 100) { last if waitpid(-$pid, 1) == -1 && !kill(0, -$pid); select(undef, undef, undef, 0.1); }
+      kill "KILL", -$pid;
+      waitpid($pid, 0);
+      exit $_[0];
+    };
+    $SIG{ALRM} = sub { $end->(142) };
+    $SIG{TERM} = sub { $end->(143) };
+    $SIG{INT} = sub { $end->(130) };
+    alarm $secs;
+    waitpid($pid, 0);
+    exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
+  ' $secs "$@"
+}
+
 # The template for <device type id> <runtime id>, made when missing or broken. Prints its udid,
 # or nothing when it can't be made (the caller then creates the simulator from scratch).
 sim_template() {
@@ -162,23 +187,31 @@ sim_boot_quiet() {
 # only after half a minute to 18 minutes (it waits on dasd, busy with first-boot work), and the
 # 3 Swift task threads that waited were the whole cooperative pool of a 3-core runner, so every
 # test of the process froze (lane ci-green, 2026-12-10, from the runners' simulator logs and a
-# spindump). <command> is one test that loads a page in Plain's own web view: it runs again until
-# it passes, each try at most 5 minutes and all of them at most 25, so the wait ends when a page
-# has loaded, never on a guess. Returns 1 when none did (the caller says why and goes on). Safari
-# can't stand in: run 48536975700 opened a page in it and the agent never logged an answer in 25
-# minutes. Leaves the simulator booted; the time goes to stderr.
+# spindump). <command> is one test that loads a page in Plain's own web view; it exits 0 when the
+# test passed, 1 when it ran and did not pass, 2 when it never ran (a setup or selection failure,
+# which waiting can't fix). It runs again until it passes, each try at most 5 minutes in a process
+# group of its own (with_timeout_group: no try outlives its limit) and all of them at most 25, so
+# the wait ends when a page has loaded, never on a guess. Each try's log is $PLAIN_WARM_LOG, set
+# here to build/warm-<try>.log. Returns 1 when no try passed (the caller says why and goes on).
+# Safari can't stand in: run 48536975700 opened a page in it and the agent never logged an answer
+# in 25 minutes. Leaves the simulator booted; the time goes to stderr.
 sim_warm_screen_time() {
-  local udid=$1 start=$EPOCHSECONDS tries=0 began; shift
+  local udid=$1 start=$EPOCHSECONDS tries=0 rc; shift
   xcrun simctl boot $udid 2>/dev/null || true
   with_timeout 900 xcrun simctl bootstatus $udid -b >/dev/null || { print -u2 "sim: the simulator did not boot"; return 1; }
+  mkdir -p build
   while (( EPOCHSECONDS - start < 1500 )); do
-    (( ++tries )); began=$EPOCHSECONDS
-    if with_timeout 300 "$@" >/dev/null 2>&1; then
+    (( ++tries ))
+    rc=0
+    PLAIN_WARM_LOG=$PWD/build/warm-$tries.log \
+      with_timeout_group $(( 1500 - (EPOCHSECONDS - start) < 300 ? 1500 - (EPOCHSECONDS - start) : 300 )) "$@" \
+      >/dev/null 2>&1 || rc=$?
+    if (( rc == 0 )); then
       print -u2 "sim: a page loaded after $(( EPOCHSECONDS - start )) s ($tries tries): Screen Time answers"
       return 0
     fi
-    # A try that failed fast did not wait on Screen Time: the warm-up can't help, the tests say why.
-    (( EPOCHSECONDS - began < 60 )) && break
+    # The test never ran: no wait helps; the tests themselves say why.
+    (( rc == 2 )) && { print -u2 "sim: the warm-up test did not run (build/warm-$tries.log)"; break; }
   done
   print -u2 "sim: no page loaded after $(( EPOCHSECONDS - start )) s ($tries tries)"
   return 1

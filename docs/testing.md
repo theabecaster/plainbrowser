@@ -170,11 +170,13 @@ When the test Macs' queue is long, a lane may run its tier 2 on the hosted runne
 - **Only HEAD's committed tree goes up**, as one parentless commit; uncommitted work is not
   tested. The repository is public, so the run's logs and artifacts are too: no secrets, device
   ids or machine names in the tree, the request or anything a test prints.
-- **A run that did not pass is saved before it is deleted.** `scripts/ci.sh` writes its failed
-  jobs' logs (`failed.log`), the failing tests and their lines (`failures.txt`), the job table
-  and the run's artifacts (the failures' result bundles) to `build/ci-runs/<lane>-<run>/` and
-  prints the path. If the logs can't be saved, the run is kept and its link printed. A passing
-  run is deleted unsaved; `--keep` keeps any run.
+- **A run that did not pass, or passed with a FLAKY test, is saved before it is deleted.**
+  `scripts/ci.sh` writes its failed jobs' logs (`failed.log`; the whole log when no step
+  failed), the failing and flaky tests and their lines (`failures.txt`), the job table and every
+  artifact the run lists (the result bundles, build and warm-up logs) to
+  `build/ci-runs/<lane>-<run>/` and prints the path. If any of them can't be saved, the run is
+  kept and its link printed. Flaky tests also go into `build/flaky.log`, as `check.sh`'s do. A
+  clean pass is deleted unsaved; `--keep` keeps any run.
 - **The account runs at most 5 macOS jobs at once**, shared by every lane and `dev`'s own runs (a
   tier-2 run takes 3). When several lanes are waiting, the Mac queue may still be the faster one.
 

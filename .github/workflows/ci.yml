@@ -205,7 +205,7 @@ jobs:
           exit $rc
       - name: Keep the failure's logs
         # Also when a test was FLAKY: its first failure is what explains it.
-        if: failure() || hashFiles('build/test/flaky.txt') != ''
+        if: failure() || cancelled() || hashFiles('build/test/flaky.txt') != ''
         uses: actions/upload-artifact@v7
         with:
           name: unit
@@ -284,12 +284,14 @@ jobs:
           (cd Packages/PlainKit && xcodebuild build-for-testing -scheme PlainKit-Package -destination "id=$udid" \
             -derivedDataPath ../../build/pkg ${=PLAIN_BUILD_SETTINGS}) > build/pkg-build.log 2>&1 \
             || { grep -E 'error:' build/pkg-build.log | sort -u | head -20; exit 1; }
-          # The same call as test.sh's, one test by the id its reruns use (they pass on the runner).
-          sim_warm_screen_time $udid zsh -c 'cd Packages/PlainKit && xcodebuild -scheme PlainKit-Package \
+          # The same call as test.sh's, one test that loads a local page, by the id its reruns use.
+          # Exit 0: it passed; 1: it ran and did not; 2: it never started (sim_warm_screen_time).
+          sim_warm_screen_time $udid zsh -c 'cd Packages/PlainKit; xcodebuild -scheme PlainKit-Package \
             -destination "id=$1" -derivedDataPath ../../build/pkg ${=PLAIN_BUILD_SETTINGS} test \
-            "-only-testing:WebEngineTests/EdgeCaseTests/restrictedPortSaysSo()" > ../../build/warm.log 2>&1 \
-            && grep -q "restrictedPortSaysSo() passed" ../../build/warm.log' warm $udid \
-            || { grep -E "error:|✘|passed|failed" build/warm.log | grep -v "id=" | tail -15; true; }
+            "-only-testing:WebEngineTests/EdgeCaseTests/localHTTPLoadsWithoutWaitingOnHTTPS()" > $PLAIN_WARM_LOG 2>&1
+            grep -qF "localHTTPLoadsWithoutWaitingOnHTTPS() passed" $PLAIN_WARM_LOG && exit 0
+            grep -qF "localHTTPLoadsWithoutWaitingOnHTTPS() started" $PLAIN_WARM_LOG && exit 1; exit 2' warm $udid \
+            || { grep -hE "error:|✘|passed|failed" build/warm-*.log | grep -v "id=" | tail -15; true; }
           rc=0
           scripts/test.sh $args || rc=$?
           scripts/lib/ci-report.zsh "PlainKit on iOS"
@@ -306,13 +308,15 @@ jobs:
           key: cas-package-ios-${{ needs.plan.outputs.ref }}
       - name: Keep the failure's results
         # Also when a test was FLAKY: its first failure is what explains it.
-        if: failure() || hashFiles('build/test/flaky.txt') != ''
+        if: failure() || cancelled() || hashFiles('build/test/flaky.txt') != ''
         uses: actions/upload-artifact@v7
         with:
           name: package-ios
           path: |
             build/test/package-ios*.log
             build/test/package-ios*.xcresult
+            build/pkg-build.log
+            build/warm-*.log
           retention-days: 3
 
   smoke:
@@ -382,11 +386,13 @@ jobs:
           # test.sh only deletes the simulators it made: this one is the step's.
           trap 'xcrun simctl shutdown $udid >/dev/null 2>&1; xcrun simctl delete $udid >/dev/null 2>&1' EXIT
           sim_prepare $udid
+          # Exit 0: it passed; 1: it ran and did not; 2: it never started (sim_warm_screen_time).
           sim_warm_screen_time $udid zsh -c 'xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan Check \
             -destination "id=$1" -derivedDataPath build/sim test-without-building \
-            -only-testing:PlainUITests/ShellTests/testTypeAndGo > build/warm.log 2>&1 \
-            && grep -q "Executed 1 test, with 0 failures" build/warm.log' warm $udid \
-            || { grep -E "error:|failed|Executed" build/warm.log | grep -v "id=" | tail -15; true; }
+            -only-testing:PlainUITests/ShellTests/testTypeAndGo > $PLAIN_WARM_LOG 2>&1
+            grep -qF "Executed 1 test, with 0 failures" $PLAIN_WARM_LOG && exit 0
+            grep -qF "testTypeAndGo]'"'"' started" $PLAIN_WARM_LOG && exit 1; exit 2' warm $udid \
+            || { grep -hE "error:|failed|Executed" build/warm-*.log | grep -v "id=" | tail -15; true; }
           # XCTest leaves the warm-up's app running, and the first test's launch then waits to end
           # it: 90 s and "does not have a process ID" (run 48548890173). It goes now, by launchd.
           with_timeout 120 xcrun simctl terminate $udid dev.abrahamgonzalez.plainbrowser >/dev/null 2>&1 || true
@@ -452,13 +458,16 @@ jobs:
           exit $rc
       - name: Keep the failure's results
         # Also when a test was FLAKY: its first failure is what explains it.
-        if: failure() || hashFiles('build/test/flaky.txt') != ''
+        if: failure() || cancelled() || hashFiles('build/test/flaky.txt') != ''
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.plan }}-${{ matrix.device }}-${{ matrix.shard }}
           path: |
             build/test/*.log
             build/test/*.xcresult
+            build/warm-*.log
+            build/build.log
+            build/enumerate.log
           retention-days: 3
 
   matrix:

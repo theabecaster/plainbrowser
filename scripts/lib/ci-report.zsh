@@ -14,6 +14,8 @@ cat $summary
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
   { print "### $title"; print; print '```'; cat $summary; print '```'; } >> $GITHUB_STEP_SUMMARY
 fi
+# Each flaky test as one line ci.sh finds in the run's log and adds to build/flaky.log.
+[[ -f build/test/flaky.txt ]] && sed 's/^/flaky-id: /' build/test/flaky.txt
 # An annotation is one line: the step line, then its test ids (the indented lines after it).
 awk -v title="$title" '
   function flush() { if (kind != "") printf "::%s title=%s::%s%s\n", kind, title, head, ids; kind = "" }

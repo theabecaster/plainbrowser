@@ -3,9 +3,9 @@
 # waits for the result: swift test, the Smoke plan sharded over several runners on the iPhone Duo
 # and iPhone 17 simulators, and, when asked, matrix rows (one runner each). Free (public
 # repository, standard runners), and nothing is left behind: the ci branch and the run are
-# deleted afterwards (--keep keeps them). A run that did not pass is saved first, logs, failing
-# tests and artifacts, to build/ci-runs/<lane>-<run>/ (the path is printed); if that fails, the
-# run is kept.
+# deleted afterwards (--keep keeps them). A run that did not pass, or had a flaky test, is saved
+# first, logs, failing tests and artifacts, to build/ci-runs/<lane>-<run>/ (the path is printed);
+# if that fails, the run is kept. Flaky tests are added to build/flaky.log, as check.sh does.
 #
 #   scripts/ci.sh [--tests '<PlainUITests/Class[/test]> ...'] [--shards 1-4] [--devices duo,17]
 #                 [--matrix none|quick|full] [--rows <id,id>] [--matrix-tests '<test> ...']
@@ -93,24 +93,53 @@ find_run() {
   return 1
 }
 pushed=0
-# A run that did not pass is never deleted unsaved: its failed jobs' logs, the failing tests and
-# their lines, the job table and its artifacts go to build/ci-runs/<lane>-<run>/ first. Fails
-# (and the run stays) when the logs could not be saved.
+# A run that did not pass, or passed with a flaky test, is never deleted unsaved: its failed jobs'
+# logs (all of them when no step failed), the failing tests and their lines, the job table and
+# every artifact go to build/ci-runs/<lane>-<run>/ first. Fails (and the run stays) when any of
+# them could not be saved; the folder appears only once all of them are.
 save_run() {
-  local dir=$ROOT/build/ci-runs/$lane-$run
-  rm -rf $dir && mkdir -p $dir || return 1
-  gh run view $run -R $repo --log-failed > $dir/failed.log 2>/dev/null || true
-  # A cancelled run has no failed step: then its whole log.
-  [[ -s $dir/failed.log ]] || gh run view $run -R $repo --log > $dir/failed.log 2>/dev/null || true
-  [[ -s $dir/failed.log ]] || return 1
-  gh run view $run -R $repo --json jobs -q '.jobs[] | "\(.conclusion // .status)\t\(.name)"' > $dir/jobs.txt 2>/dev/null || true
-  # The failing tests and where: Swift Testing's and XCTest's failure lines, the compiler's
-  # errors, test.sh's summary lines and the rerun ids.
+  local dir=$ROOT/build/ci-runs/$lane-$run part name
+  part=$dir.partial
+  rm -rf $part && mkdir -p $part/artifacts || return 1
+  gh run view $run -R $repo --log-failed > $part/failed.log 2>/dev/null || return 1
+  # A cancelled run, or a flaky one that passed, has no failed step: then its whole log.
+  if [[ ! -s $part/failed.log ]]; then
+    gh run view $run -R $repo --log > $part/failed.log 2>/dev/null || return 1
+    [[ -s $part/failed.log ]] || return 1
+  fi
+  gh run view $run -R $repo --json jobs -q '.jobs[] | "\(.conclusion // .status)\t\(.name)"' > $part/jobs.txt 2>/dev/null \
+    || return 1
+  # The failing and flaky tests and where: Swift Testing's and XCTest's failure lines, the
+  # compiler's errors, test.sh's summary lines and the rerun ids.
   grep -E $'\t[0-9TZ:.-]+ .*(error:|✘|(PASS|FLAKY|FAIL) |  [A-Za-z]+Tests/|[0-9]+s Failed |rerun: |##\\[error\\])' \
-    $dir/failed.log | grep -vF '[36;1m' | sed -E $'s/^([^\t]*)\t[^\t]*\t[0-9TZ:.-]+ /\\1: /' \
-    | awk '!seen[$0]++' > $dir/failures.txt || true
-  gh run download $run -R $repo -D $dir/artifacts >/dev/null 2>&1 || print -u2 "ci: run $run kept no artifacts"
-  print -u2 "ci: run $run did not pass; saved its logs to $dir (failures.txt first)"
+    $part/failed.log | grep -vF '[36;1m' | sed -E $'s/^([^\t]*)\t[^\t]*\t[0-9TZ:.-]+ /\\1: /' \
+    | awk '!seen[$0]++' > $part/failures.txt || true
+  # Every artifact the run lists, each by its name: an empty list is fine, a failed download is not.
+  local names
+  names=$(gh api "repos/$repo/actions/runs/$run/artifacts?per_page=100" --paginate \
+    -q '.artifacts[] | select(.expired | not) | .name' 2>/dev/null) || return 1
+  for name in ${(f)names}; do
+    gh run download $run -R $repo -n $name -D $part/artifacts/$name >/dev/null 2>&1 || return 1
+  done
+  rm -rf $dir && mv $part $dir || return 1
+  print -u2 "ci: saved run $run's logs and artifacts to $dir (failures.txt first)"
+}
+# The run's flaky tests (ci-report.zsh's "flaky-id:" lines), added to build/flaky.log as check.sh
+# does: time, lane, the local commit, plan and test. Prints how many; fails when the log could
+# not be read.
+note_flaky() {
+  local log ids
+  log=$(gh run view $run -R $repo --log 2>/dev/null) || return 1
+  [[ -n $log ]] || return 1
+  ids=$(print -r -- $log | awk -F'\t' 'match($3, /^[0-9TZ:.-]+ flaky-id: /) { sub(/^[0-9TZ:.-]+ flaky-id: /, "", $3); print $3 }' \
+    | sort -u) || ids=""
+  if [[ -n $ids ]]; then
+    mkdir -p $ROOT/build
+    print -r -- $ids | sed "s/^/$(date +%Y-%m-%dT%H:%M) $lane $(git rev-parse --short HEAD) /" >> $ROOT/build/flaky.log
+    print -u2 "ci: flaky on the hosted runners (added to build/flaky.log):"
+    print -r -- $ids | sed 's/^/  /' >&2
+  fi
+  print -r -- ${#${(f)ids}}
 }
 cleanup_remote() {
   (( keep || ! pushed )) && return 0
@@ -136,9 +165,18 @@ cleanup_remote() {
       sleep 10
     done
   fi
-  if [[ $(gh run view $run -R $repo --json conclusion -q .conclusion 2>/dev/null) != success ]] && ! save_run; then
-    print -u2 "ci: kept run $run: its logs could not be saved (https://github.com/$repo/actions/runs/$run)"
+  # Saved first when it did not pass or had a flaky test; kept when that could not be done.
+  local conclusion flaky=0
+  conclusion=$(gh run view $run -R $repo --json conclusion -q .conclusion 2>/dev/null) || conclusion=unknown
+  if ! flaky=$(note_flaky); then
+    print -u2 "ci: kept run $run: its log could not be read (https://github.com/$repo/actions/runs/$run)"
     return 0
+  fi
+  if [[ $conclusion != success ]] || (( flaky )); then
+    if ! save_run; then
+      print -u2 "ci: kept run $run: its logs or artifacts could not be saved (https://github.com/$repo/actions/runs/$run)"
+      return 0
+    fi
   fi
   gh run delete $run -R $repo >/dev/null 2>&1 \
     || print -u2 "ci: could not delete run $run; delete it with: gh run delete $run -R $repo"

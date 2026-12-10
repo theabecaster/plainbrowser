@@ -26,7 +26,10 @@ extension BrowserViewController {
 
     /// The page or the start screen is what the person sees, in the scene in front.
     var isFreeForNoticeToast: Bool {
-        view.window?.windowScene?.activationState == .foregroundActive && presentedViewController == nil && !isShowingGallery
+        // The window's root too: a sheet presented by the navigation controller (the Passport on
+        // an iPad) is not this controller's own.
+        view.window?.windowScene?.activationState == .foregroundActive && presentedViewController == nil
+            && view.window?.rootViewController?.presentedViewController == nil && !isShowingGallery
             && !messagesUI.isSurfaceShown && !isShowingPostViewer && !isPrivateLocked
     }
 }

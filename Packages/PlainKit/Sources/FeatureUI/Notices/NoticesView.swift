@@ -80,6 +80,9 @@ struct NoticesView: View {
         }
         .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: center.shown.map(\.key))
         .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: center.notices.map(\.key))
+        // A row that changes height in place (the field opening, "Appeal sent" taking its place,
+        // an answer arriving) moves the rows under it with it, never in a jump.
+        .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.reveal, value: layout)
         // The server turned Notices off while the screen was up: back to the Passport.
         .onChange(of: center.availability) { _, now in if now != .available { onEmpty() } }
         // Every entry went (retracted while the screen was up): nothing to stay for.
@@ -106,6 +109,11 @@ struct NoticesView: View {
             Signposts.signposter.endInterval(Signposts.noticesOpen, interval)
             if center.availability == .unavailable || (center.notices.isEmpty && center.line == nil) { onEmpty() }
         }
+    }
+
+    /// What decides each row's shape: its standing and its field's state.
+    private var layout: [String] {
+        center.notices.map { "\($0.id)|\(NoticeRules.standing($0))|\(String(describing: center.appeals[$0.id]))" }
     }
 
     /// An entry that arrives once acknowledged comes in where it belongs; under Reduce Motion it

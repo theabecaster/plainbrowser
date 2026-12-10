@@ -32,4 +32,7 @@ extension FixedChoices {
     public static let commentMentionNameScalars = 64
     /// The page address a card carries, in UTF-8 bytes: the card `url`'s own limit (protocol §9).
     public static let commentMentionPageBytes = 2048
+    /// The page capsule's most lines, in footnote: an address longer than this at the current
+    /// width and text size is never sent, so the writer sees every character that leaves (D3).
+    public static let commentMentionPageLines = 3
 }

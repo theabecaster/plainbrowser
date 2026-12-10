@@ -23,6 +23,7 @@ struct SiteCommentRow: View {
     /// A root's thread, for its sub-thread button; nil for a reply.
     var thread: SiteCommentThread?
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorScheme) private var colorScheme
     /// Bumped by a like: the heart's one pop.
     @State private var likes = 0
 
@@ -69,23 +70,61 @@ struct SiteCommentRow: View {
                     .accessibilityLabel(SiteCommentsWording.deleted)
             } else {
                 meta
-                Text(SiteCommentText.attributed(comment.body, prefix: comment.replyTo, accent: Style.accent, quiet: Style.inkSecondary))
+                Text(text)
                     .font(.body)
                     .foregroundStyle(Style.ink)
                     .tint(Style.accent)
                     .fixedSize(horizontal: false, vertical: true)
                     .environment(\.openURL, OpenURLAction { url in
-                        model.openLink(url, in: comment)
+                        // A mention opens its person; any other address is a link.
+                        if let account = SiteCommentText.mentionAccount(url) {
+                            if let mention = mentions.first(where: { $0.accountID == account }) { model.openMention(mention, in: comment) }
+                        } else {
+                            model.openLink(url, in: comment)
+                        }
                         return .handled
                     })
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(spokenLabel)
                     .accessibilityActions { textActions }
+                    .overlay { mentionElements }
+                    .contentTransition(.opacity)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
+    }
+
+    /// The mentions this row can draw (design §1.5): inside the body, on its `@handle` words.
+    private var mentions: [SiteCommentMention] { SiteCommentMentions.drawable(comment.mentions, in: comment.body) }
+
+    /// The text: links in the accent, each mention by its name, semibold in the accent, the
+    /// reader's own on the "you" wash. A mention is a button where a tap opens the person.
+    private var text: AttributedString {
+        let wash = Style.accent.opacity(colorScheme == .dark ? FixedChoices.messagesMentionWashDark : FixedChoices.messagesMentionWashLight)
+        let mentions = mentions
+        let mine = Set(mentions.filter { model.isOwnMention($0) })
+        return SiteCommentText.attributed(
+            comment.body, prefix: comment.replyTo, accent: Style.accent, quiet: Style.inkSecondary, mentions: mentions,
+            tappable: true, isMine: { mine.contains($0) }, wash: wash
+        )
+    }
+
+    /// Each mention, its own VoiceOver element after the text (design §5): its name, a button
+    /// where a tap opens the person.
+    @ViewBuilder private var mentionElements: some View {
+        ForEach(Array(mentions.enumerated()), id: \.offset) { _, mention in
+            let name = mention.shown(in: comment.body)
+            let opens = model.mentionTap(mention, in: comment) != .none
+            Color.clear
+                .accessibilityElement()
+                .accessibilityLabel(name)
+                .accessibilityAddTraits(opens ? .isButton : [])
+                .accessibilityHint(opens ? SiteCommentsWording.openHint : "")
+                .accessibilityAction { if opens { model.openMention(mention, in: comment) } }
+                .accessibilityIdentifier("siteComment.mention")
+        }
     }
 
     /// Each link, by where it goes ("Open nytimes.com"; two to one site by more than that), then
@@ -142,7 +181,7 @@ struct SiteCommentRow: View {
     private var spokenLabel: String {
         var parts: [String] = []
         parts.append(comment.isPending ? String(localized: "Sending") : SiteCommentsWording.spokenAge(of: comment.created, now: model.currentDate))
-        parts.append(SiteCommentText.spoken(comment.body, prefix: comment.replyTo))
+        parts.append(SiteCommentText.spoken(comment.body, prefix: comment.replyTo, mentions: mentions))
         if comment.likeCount > 0 { parts.append(SiteCommentsWording.likes(comment.likeCount)) }
         if comment.replyCount > 0 { parts.append(SiteCommentsWording.spokenReplies(comment.replyCount)) }
         return parts.joined(separator: ", ")
@@ -257,6 +296,12 @@ struct SiteCommentRow: View {
                 Button {
                     if model.authorTap(comment) == .person { model.openAuthor(comment) } else { model.onAddFriend?(handle) }
                 } label: { Label(AddFriendsWording.addHandle(handle), glyph: .addFriend) }
+            }
+        }
+        // One's own name in someone's comment (design §1.4): removed for good, no confirmation.
+        if model.canRemoveMyName(comment) {
+            Button { model.removeMyName(from: comment) } label: {
+                Label(SiteCommentsWording.removeMyName, systemImage: SiteCommentsWording.removeMyNameGlyph)
             }
         }
         Section {

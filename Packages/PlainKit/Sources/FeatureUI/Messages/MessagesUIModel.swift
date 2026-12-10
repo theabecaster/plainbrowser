@@ -367,6 +367,9 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     public var seenBy: [ChatPerson] = []
     /// The people the text mentions (a group's), in order.
     public var mentions: [ChatMention] = []
+    /// A comment card that tells the user they were mentioned (comment mentions, design §2.1):
+    /// the comment, and whether Remove My Name already went through. Nil for any other card.
+    public var commentMention: ChatCommentMention?
 
     /// The text as the bubble shows it: each mention drawn as the person's current name
     /// (`MentionDisplay`). Copy copies this.
@@ -517,6 +520,9 @@ public protocol MessagesUIModel: AnyObject {
     /// The last action that did not happen; the conversation says it once and clears it.
     var failure: ChatFailure? { get }
     func clearFailure()
+    /// Remove My Name from an incoming mention card's menu (comment mentions, design §1.4): true
+    /// once the server has it, and the card's `commentMention.nameRemoved` follows.
+    func removeMyName(fromComment comment: UUID) async -> Bool
 
     /// A conversation came on screen or left it: while it shows, what arrives is read at once.
     func setVisible(_ visible: Bool, conversation: UUID)
@@ -614,9 +620,25 @@ extension ChatQuote {
     }
 }
 
+/// A mention card's comment (comment mentions, design §1.4).
+nonisolated public struct ChatCommentMention: Hashable, Sendable {
+    public var comment: UUID
+    /// Remove My Name went through from this phone: the menu no longer offers it.
+    public var nameRemoved: Bool
+
+    public init(comment: UUID, nameRemoved: Bool) {
+        self.comment = comment
+        self.nameRemoved = nameRemoved
+    }
+}
+
 extension MessagesUIModel {
     public var setup: ChatSetup? { nil }
     public var requested: [ChatPerson] { [] }
+
+    /// Remove My Name from an incoming mention card's menu (`MessagesService.removeMyName`):
+    /// true once the server has it. A model without it says no.
+    public func removeMyName(fromComment comment: UUID) async -> Bool { false }
 
     public func summary(_ conversation: UUID) -> ChatSummary? {
         conversations.first { $0.id == conversation }

@@ -1495,12 +1495,36 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             actions.append(edit)
         }
         if let hide = hideAction(for: message) { actions.append(hide) }
+        if let remove = removeMyNameAction(for: message) { actions.append(remove) }
         sections.append(UIMenu(options: .displayInline, children: actions))
         if let send = sendActions(for: message) { sections.append(send) }
         if !message.isOwn, let more = host?.conversation(self, menuItemsFor: message), !more.isEmpty {
             sections.append(UIMenu(options: .displayInline, children: more))
         }
         return UIMenu(children: sections)
+    }
+
+    /// Remove My Name on an incoming mention card (comment mentions, design §1.4): never on a
+    /// sent one (the writer's name is not in the mention). The item leaves the menu once the
+    /// server has it; a failure says so, with OK, and the item stays.
+    func removeMyNameAction(for message: ChatMessage) -> UIAction? {
+        guard !message.isOwn, let mention = message.commentMention, !mention.nameRemoved else { return nil }
+        let action = UIAction(title: SiteCommentsWording.removeMyName, image: UIImage(systemName: SiteCommentsWording.removeMyNameGlyph)) { [weak self] _ in
+            guard let self else { return }
+            let signposter = Signposts.signposter
+            let interval = signposter.beginInterval(Signposts.commentsMentionRemove, id: signposter.makeSignpostID())
+            Task { [weak self] in
+                guard let self else { return }
+                let removed = await self.model.removeMyName(fromComment: mention.comment)
+                signposter.endInterval(Signposts.commentsMentionRemove, interval, "\(removed ? "removed" : "failed", privacy: .public)")
+                guard !removed, self.view.window != nil else { return }
+                let alert = UIAlertController(title: SiteCommentsWording.couldNotRemoveName, message: nil, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: SiteCommentsWording.ok, style: .cancel))
+                self.present(alert, animated: true)
+            }
+        }
+        action.accessibilityIdentifier = "chat.menu.removeMyName"
+        return action
     }
 
     /// Retry's Delete, a held message's Delete, or Undo Send, as the message's send allows.

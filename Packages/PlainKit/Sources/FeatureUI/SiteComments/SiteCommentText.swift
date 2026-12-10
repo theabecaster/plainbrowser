@@ -6,40 +6,95 @@ import SwiftUI
 /// A comment's text as the row draws it: plain text, with each link shown in the accent as its
 /// host and the start of its path (`nytimes.com/2026/12/04/tech…`), never the raw text, so the
 /// reader sees where a tap goes (docs/research/site-comments.md, sections 7 and 8). The links
-/// are `CommentLinks`': the parser the app and the server share as fixtures.
+/// are `CommentLinks`': the parser the app and the server share as fixtures. A friend the comment
+/// mentions shows by the name the writer's phone knew (`@handle` without one), semibold in the
+/// accent, with the "you" wash on the reader's own (docs/research/comment-mentions-design.md
+/// §1.5).
 nonisolated enum SiteCommentText {
+    /// The address a mention's run carries: the row's link handler opens the person, never a page.
+    static let mentionScheme = "plain-mention"
+
+    static func mentionURL(_ mention: SiteCommentMention) -> URL? {
+        URL(string: "\(mentionScheme)://\(mention.accountID)")
+    }
+
+    /// The account a mention's address names; nil for any other address.
+    static func mentionAccount(_ url: URL) -> String? {
+        guard url.scheme == mentionScheme, let host = url.host(), UUID(uuidString: host) != nil else { return nil }
+        return host.lowercased()
+    }
+
+    /// The text's pieces in order: words, a link, a mention.
+    private enum Piece {
+        case words(Substring)
+        case link(CommentLinks.Link)
+        case mention(SiteCommentMention)
+    }
+
+    private static func pieces(_ body: String, mentions: [SiteCommentMention]) -> [Piece] {
+        var marks: [(range: Range<String.Index>, piece: Piece)] = CommentLinks.links(in: body).map { ($0.range, .link($0)) }
+        for mention in SiteCommentMentions.drawable(mentions, in: body) {
+            if let range = Range(mention.range, in: body) { marks.append((range, .mention(mention))) }
+        }
+        marks.sort { $0.range.lowerBound < $1.range.lowerBound }
+        var out: [Piece] = []
+        var index = body.startIndex
+        for mark in marks where mark.range.lowerBound >= index {
+            if index < mark.range.lowerBound { out.append(.words(body[index..<mark.range.lowerBound])) }
+            out.append(mark.piece)
+            index = mark.range.upperBound
+        }
+        if index < body.endIndex { out.append(.words(body[index...])) }
+        return out
+    }
+
     /// The row's text. `prefix` is the replied-to handle ("@ana"), drawn quieter before the words.
-    static func attributed(_ body: String, prefix: String? = nil, accent: Color, quiet: Color) -> AttributedString {
+    /// - Parameters:
+    ///   - tappable: a mention opens its person (its run carries `mentionURL`).
+    ///   - isMine: the reader's own mention, washed.
+    static func attributed(
+        _ body: String, prefix: String? = nil, accent: Color, quiet: Color, mentions: [SiteCommentMention] = [],
+        tappable: Bool = false, isMine: (SiteCommentMention) -> Bool = { _ in false }, wash: Color = .clear
+    ) -> AttributedString {
         var result = AttributedString()
         if let prefix {
             var mention = AttributedString("@\(prefix) ")
             mention.foregroundColor = quiet
             result += mention
         }
-        var index = body.startIndex
-        for link in CommentLinks.links(in: body) {
-            result += AttributedString(String(body[index..<link.range.lowerBound]))
-            var shown = AttributedString(CommentLinks.shown(link))
-            shown.link = link.url
-            shown.foregroundColor = accent
-            result += shown
-            index = link.range.upperBound
+        for piece in pieces(body, mentions: mentions) {
+            switch piece {
+            case .words(let words):
+                result += AttributedString(String(words))
+            case .link(let link):
+                var shown = AttributedString(CommentLinks.shown(link))
+                shown.link = link.url
+                shown.foregroundColor = accent
+                result += shown
+            case .mention(let mention):
+                var shown = AttributedString(mention.shown(in: body))
+                shown.font = Font.body.weight(.semibold)
+                shown.foregroundColor = accent
+                if tappable { shown.link = mentionURL(mention) }
+                if isMine(mention) { shown.backgroundColor = wash }
+                result += shown
+            }
         }
-        result += AttributedString(String(body[index...]))
         return result
     }
 
-    /// What VoiceOver reads: each link as "Link, nytimes.com".
-    static func spoken(_ body: String, prefix: String? = nil) -> String {
+    /// What VoiceOver reads: each link as "Link, nytimes.com", each mention as its name.
+    static func spoken(_ body: String, prefix: String? = nil, mentions: [SiteCommentMention] = []) -> String {
         var result = prefix.map { "@\($0) " } ?? ""
-        var index = body.startIndex
         let links = CommentLinks.links(in: body)
-        for (link, name) in zip(links, spokenNames(links)) {
-            result += body[index..<link.range.lowerBound]
-            result += String(localized: "Link, \(name)")
-            index = link.range.upperBound
+        let names = Dictionary(zip(links.map(\.range.lowerBound), spokenNames(links)), uniquingKeysWith: { first, _ in first })
+        for piece in pieces(body, mentions: mentions) {
+            switch piece {
+            case .words(let words): result += words
+            case .link(let link): result += String(localized: "Link, \(names[link.range.lowerBound] ?? link.host)")
+            case .mention(let mention): result += mention.shown(in: body)
+            }
         }
-        result += body[index...]
         return result
     }
 

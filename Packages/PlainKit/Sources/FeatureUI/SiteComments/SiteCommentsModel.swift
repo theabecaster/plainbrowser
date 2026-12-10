@@ -2,6 +2,8 @@
 import BrowserCore
 import DesignSystem
 import Foundation
+import Messages
+import MessagesCore
 import Observation
 import os
 import PerfSignposts
@@ -15,13 +17,17 @@ nonisolated public struct SiteCommentsPage: Sendable {
     public var next: String?
     /// `read_only`: the list shows, and nobody posts, replies or likes.
     public var isReadOnly: Bool
+    /// The thread's answer said `"mentions": true` (comment mentions, design §1.1): the field may
+    /// offer friends' names. Only a page of top-level comments says it.
+    public var mentionsOn: Bool
 
     public var hasMore: Bool { next != nil }
 
-    public init(comments: [SiteComment], next: String? = nil, isReadOnly: Bool = false) {
+    public init(comments: [SiteComment], next: String? = nil, isReadOnly: Bool = false, mentionsOn: Bool = false) {
         self.comments = comments
         self.next = next
         self.isReadOnly = isReadOnly
+        self.mentionsOn = mentionsOn
     }
 }
 
@@ -56,6 +62,68 @@ nonisolated public protocol SiteCommentsClient: Sendable {
     /// One comment by its id (a card in Messages), with its parent for a reply; nil when it is
     /// gone. A thread that is off throws: its state wins.
     func one(_ comment: UUID, host: String) async throws(SiteCommentsReadError) -> (comment: SiteComment, parent: SiteComment?)?
+
+    // Comment mentions (docs/research/comment-mentions-design.md). Defaults below for a client
+    // without them: a post goes without its mentions, Remove My Name fails, a Delete is the
+    // sheet's own.
+
+    /// Posts a comment that names friends (design §2.2): Messages freezes the recipients
+    /// (`mentioning.recipients`), the post carries `mentioning.mentions`, and the server's answer
+    /// decides each card. Its id is the retry key, as for `post`.
+    func post(
+        _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost
+    ) async throws(SiteCommentsPostFailure) -> SiteComment
+    /// Remove My Name (design §1.4): this account's mention leaves the comment, for good.
+    func removeMyName(from comment: UUID) async throws(SiteCommentsActionError)
+    /// A Delete of one's own comment (design §2.2 step 5, D5): within 2 minutes of the comment's
+    /// own time Messages owns it and takes its mention cards back; `.outsideWindow` leaves it to
+    /// `delete`.
+    func deleteWithinWindow(_ comment: UUID, host: String, tappedAt: Date) async -> SiteCommentDeleteOutcome
+}
+
+extension SiteCommentsClient {
+    public func post(
+        _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost
+    ) async throws(SiteCommentsPostFailure) -> SiteComment {
+        try await post(comment, host: host, parent: parent, replyTo: replyTo)
+    }
+
+    public func removeMyName(from comment: UUID) async throws(SiteCommentsActionError) {
+        throw .server
+    }
+
+    public func deleteWithinWindow(_ comment: UUID, host: String, tappedAt: Date) async -> SiteCommentDeleteOutcome {
+        .outsideWindow
+    }
+}
+
+/// What a Post that names friends hands the client (comment mentions, design §2.2 step 1).
+nonisolated public struct SiteCommentMentionPost: Hashable, Sendable {
+    /// Each name's `@handle` in the body as sent (UTF-16 units), with its name when it passes the
+    /// name rules.
+    public var mentions: [CommentMentionOut]
+    /// The friends the field named, by account: the frozen set. Nobody else is ever told.
+    public var recipients: [String]
+    /// The page the capsule showed, exactly as shown; nil when left out or not shown.
+    public var page: String?
+
+    public init(mentions: [CommentMentionOut], recipients: [String], page: String?) {
+        self.mentions = mentions
+        self.recipients = recipients
+        self.page = page
+    }
+}
+
+/// What a Delete tapped in the sheet came to (comment mentions, design §2.2 step 5).
+nonisolated public enum SiteCommentDeleteOutcome: Equatable, Sendable {
+    /// More than 2 minutes after the comment's own time: the sheet deletes as it always has.
+    case outsideWindow
+    case deleted
+    /// Certainly still there (a refusal, or a first request that never left): it comes back
+    /// with "Couldn't delete." (or the new state, for a change).
+    case notDeleted(SiteCommentsActionError)
+    /// No definite answer yet: it stays hidden while Messages repeats the delete.
+    case pending
 }
 
 /// One top-level comment and what the sheet knows of its sub-thread.
@@ -90,6 +158,8 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
     case report(UUID)
     /// A commenter's username: their card, once signed in.
     case person(UUID)
+    /// A friend a comment mentions (comment id, their account): their card, once signed in.
+    case mention(UUID, account: String)
 }
 
 /// Where a tap on a commenter's username goes (docs/decisions.md, "Site Comments: a tap on a
@@ -116,6 +186,9 @@ public struct SiteCommentPerson: Identifiable {
     let card: PassportFoundModel
     /// `comments.person`, ended at the card's first frame.
     let interval: OSSignpostIntervalState
+    /// Opened from a mention in the comment, not its author: the card's Report… is left out
+    /// (Plain reports the comment's writer, from the comment's own menu).
+    var isMention = false
 }
 
 /// The Site Comments sheet's state: one host's thread, the composer and what each action may do.
@@ -136,7 +209,16 @@ public struct SiteCommentPerson: Identifiable {
     public private(set) var account: SiteCommentsAccount
 
     // The composer.
-    public var draft = ""
+    /// The field's words, names as they show. Set here (a kept draft, a test), it is the field's
+    /// text, with no names.
+    public var draft: String {
+        get { draftText }
+        set {
+            draftText = newValue
+            if !syncingDraft { draftSetHere() }
+        }
+    }
+    private var draftText = ""
     /// The comment being replied to: its sub-thread's root, the handle the capsule names and the
     /// author's account.
     public private(set) var replyTarget: (thread: UUID, handle: String, account: String?)?
@@ -162,6 +244,27 @@ public struct SiteCommentPerson: Identifiable {
     public var reporting: SiteComment?
     /// The commenter's card on screen over the thread.
     public var person: SiteCommentPerson?
+
+    // Comment mentions (docs/research/comment-mentions-design.md).
+    /// The thread's last top-level answer said `"mentions": true`: the field offers friends.
+    public private(set) var mentionsOn = false
+    /// The draft names a friend: the page capsule may show (design §2.1).
+    public private(set) var draftHasMention = false
+    /// The draft as Post sends it (every name as `@handle`), in scalars: what the counter counts.
+    public private(set) var draftCount = 0
+    /// The capsule's address, exactly as it will be sent; nil when the tab's page fails a rule.
+    public private(set) var page: String?
+    /// The capsule's `xmark` left the page out: for this draft (back with the next).
+    public private(set) var pageRemoved = false
+    /// The address fits in 3 lines at the composer's width and text size (the composer measures):
+    /// one that does not is never sent (nothing leaves unseen).
+    public private(set) var pageFits = true
+    /// The strip above the field: its height, 0 when closed.
+    public private(set) var stripHeight: CGFloat = 0
+    /// The field has the caret.
+    public private(set) var isFieldFocused = false
+    /// Remove My Name failed: "Couldn't remove your name." with OK.
+    public var removeNameFailed = false
 
     @ObservationIgnored public var onDone: () -> Void = {}
     /// A link in a comment was tapped: the shell opens it in a new tab and closes the sheet. The
@@ -191,6 +294,18 @@ public struct SiteCommentPerson: Identifiable {
     @ObservationIgnored public var onFirstShown: (() -> Void)?
     /// The sheet is gone.
     @ObservationIgnored public var onClosed: (() -> Void)?
+    /// The friends the field may name (Messages' friend list); the sheet keeps the eligible
+    /// ones (`SiteCommentMentions.eligible`). Call `friendsChanged()` when it changes.
+    @ObservationIgnored public var mentionFriends: () -> [Friend] = { [] }
+    /// The mention cards each friend got in the last 24 hours, a comment's own rows left out
+    /// (`MessagesService.commentMentionCounts`).
+    @ObservationIgnored public var mentionCounts: (_ accounts: [String], _ excluding: UUID?) async -> [String: Int] = { _, _ in [:] }
+    /// This account's id: one's own mention is washed and opens one's own Passport. Nil: the
+    /// handle decides.
+    @ObservationIgnored public var ownAccountID: () -> String? = { nil }
+    /// A comment Messages is still deleting (`MessagesService.commentsDeleting`): reads keep it
+    /// hidden (design §2.2 step 5).
+    @ObservationIgnored public var isDeleting: (UUID) -> Bool = { _ in false }
 
     @ObservationIgnored private let client: any SiteCommentsClient
     @ObservationIgnored private let now: @Sendable () -> Date
@@ -216,11 +331,26 @@ public struct SiteCommentPerson: Identifiable {
     @ObservationIgnored private var confirmedLikes: [UUID: (isLiked: Bool, count: Int)] = [:]
     /// The post that failed: Try Again with the same words sends the same id (the retry key), so
     /// a post whose answer was lost is never stored twice.
-    @ObservationIgnored private var failedPost: (id: UUID, text: String, thread: UUID?, replyTo: String?)?
-    /// The post on its way: its words go back to the draft if the sheet closes before the answer.
+    @ObservationIgnored private var failedPost: (id: UUID, text: String, thread: UUID?, replyTo: String?, mentions: [CommentMentionOut])?
+    /// The post on its way: its words (each name as `@handle`) go back to the draft if the sheet
+    /// closes before the answer.
     @ObservationIgnored private var pendingText: String?
     /// Report… on a commenter's card: the comment's report sheet opens once the card has gone.
     @ObservationIgnored private var reportAfterCard: SiteComment?
+    /// The comment field: made with the composer, kept for the sheet's life.
+    @ObservationIgnored private var fieldStore: SiteCommentsField?
+    /// `draft` is being set from the field: it is the field's already.
+    @ObservationIgnored private var syncingDraft = false
+    /// The last daily counts read (design §2.3), by account.
+    @ObservationIgnored private var mentionCountsRead: [String: Int] = [:]
+    @ObservationIgnored private var countsRead: Task<Void, Never>?
+    /// Focus requests the field has taken (`focusRequests` is bumped for each new one).
+    @ObservationIgnored private var focusTaken = 0
+    /// A fixture's page: the tab's address does not replace it.
+    @ObservationIgnored var pageIsFixed = false
+    /// Comments a Delete within the window took out, kept until Messages answers: a refusal puts
+    /// one back where it was.
+    @ObservationIgnored private var deletingCopies: [UUID: (comment: SiteComment, thread: UUID, at: Int, keptPlace: Bool)] = [:]
 
     /// - Parameters:
     ///   - openAt: the comment a Messages card named; the sheet opens at it.
@@ -236,7 +366,8 @@ public struct SiteCommentPerson: Identifiable {
         self.client = client
         self.openAt = openAt
         self.startAt = startAt
-        self.draft = draft
+        self.draftText = draft
+        self.draftCount = draft.unicodeScalars.count
         self.tintHold = tintHold
         self.now = now
     }
@@ -248,9 +379,12 @@ public struct SiteCommentPerson: Identifiable {
     public func close() {
         guard !isClosed else { return }
         isClosed = true
+        // A kept draft holds no names: each is `@handle` again (design §1.6).
+        if let fieldStore { setDraft(fieldStore.textWithHandles()) }
         // A post still on its way: its words are the draft again, so they are not lost if it
         // never arrived (if it did, sending them again answers "You already posted this.").
         if let pendingText, draft.isEmpty { draft = pendingText }
+        countsRead?.cancel()
         pendingText = nil
         spinner?.cancel()
         toastTask?.cancel()
@@ -412,6 +546,7 @@ public struct SiteCommentPerson: Identifiable {
             if !isSignedIn { replyTarget = nil }
             markOwn()
         }
+        friendsChanged()
     }
 
     /// Whose comments are one's own follows the account: after a sign-in in the open sheet, the
@@ -438,6 +573,7 @@ public struct SiteCommentPerson: Identifiable {
                 isReadOnly = true
                 replyTarget = nil
             }
+            friendsChanged()
         case .off:
             // The thread's own state wins over everything else in the sheet.
             run { [weak self] in await self?.load() }
@@ -471,6 +607,10 @@ public struct SiteCommentPerson: Identifiable {
         case .report(let id): if let comment = comment(id), canReport(comment) { report(comment) }
         // One's own username, now known as such, opens one's own Passport.
         case .person(let id): if let comment = comment(id) { openAuthor(comment) }
+        case .mention(let id, let account):
+            if let comment = comment(id), let mention = comment.mentions.first(where: { $0.accountID == account }) {
+                openMention(mention, in: comment)
+            }
         }
     }
 
@@ -532,10 +672,11 @@ public struct SiteCommentPerson: Identifiable {
             showsSpinner = false
             phase = next
             if case .success(let page) = result {
-                threads = page.comments.map(SiteCommentThread.init)
+                threads = withoutDeleting(page.comments).map(SiteCommentThread.init)
                 hasMore = page.hasMore
                 nextCursor = page.next
                 isReadOnly = page.isReadOnly
+                mentionsOn = page.mentionsOn
             } else {
                 threads = []
                 hasMore = false
@@ -543,6 +684,7 @@ public struct SiteCommentPerson: Identifiable {
                 postFailure = nil
             }
         }
+        friendsChanged()
     }
 
     /// The last loaded comment is on screen: the next page, ranked within itself and appended,
@@ -579,7 +721,11 @@ public struct SiteCommentPerson: Identifiable {
                 UIAccessibility.post(notification: .announcement, argument: SiteCommentsWording.moreFailed)
             case .success(let page):
                 let known = Set(self.threads.map(\.id))
-                let new = page.comments.filter { !known.contains($0.id) }
+                let new = self.withoutDeleting(page.comments).filter { !known.contains($0.id) }
+                if page.mentionsOn != self.mentionsOn {
+                    self.mentionsOn = page.mentionsOn
+                    self.friendsChanged()
+                }
                 withAnimation(SiteCommentsMotion.arrive) {
                     self.threads += new.map(SiteCommentThread.init)
                     self.hasMore = page.hasMore
@@ -609,7 +755,7 @@ public struct SiteCommentPerson: Identifiable {
                 return
             }
             guard !isClosed else { return }
-            guard let found else {
+            guard let found, !isDeleting(found.comment.id) else {
                 showsGoneNotice = marks
                 return
             }
@@ -677,7 +823,8 @@ public struct SiteCommentPerson: Identifiable {
                     let local = thread.replies.filter { thread.posted.contains($0.id) }
                     let loaded = fromStart ? [] : thread.replies.filter { !thread.posted.contains($0.id) }
                     let known = Set((loaded + local).map(\.id))
-                    self.threads[index].replies = loaded + page.comments.filter { !known.contains($0.id) } + local
+                    let replies = self.withoutDeleting(page.comments, parent: id)
+                    self.threads[index].replies = loaded + replies.filter { !known.contains($0.id) } + local
                     self.threads[index].hasMoreReplies = page.hasMore
                     self.threads[index].cursor = page.next
                     self.threads[index].didLoadReplies = true
@@ -693,8 +840,9 @@ public struct SiteCommentPerson: Identifiable {
 
     // MARK: The composer
 
-    public var charactersLeft: Int { FixedChoices.commentBodyLimit - draft.unicodeScalars.count }
-    public var showsCounter: Bool { draft.unicodeScalars.count > FixedChoices.commentCounterFrom }
+    /// The counter counts what Post sends: every name as `@handle` (design §1.6, row 7a).
+    public var charactersLeft: Int { FixedChoices.commentBodyLimit - draftCount }
+    public var showsCounter: Bool { draftCount > FixedChoices.commentCounterFrom }
     private var trimmedDraft: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
     public var hasText: Bool { !trimmedDraft.isEmpty }
     /// A limit holds Post until its wait has passed (the line under the field says how long).
@@ -706,7 +854,7 @@ public struct SiteCommentPerson: Identifiable {
     /// The draft was edited: a line about the words that were refused no longer applies. A limit
     /// stays (it is about the account, not the words).
     public func draftChanged() {
-        guard postFailure != nil, !isLimited, failedPost?.text != trimmedDraft else { return }
+        guard postFailure != nil, !isLimited, failedPost?.text != postedDraft.body else { return }
         withAnimation(SiteCommentsMotion.quick) { postFailure = nil }
     }
 
@@ -741,7 +889,33 @@ public struct SiteCommentPerson: Identifiable {
     /// returns the text never overwrites a newer draft.
     public func post() {
         guard canPost, case .signedIn(let handle, _) = account else { return }
-        let text = trimmedDraft
+        let snapshot = fieldStore?.snapshot() ?? (text: draft, tokens: [])
+        guard mentionsOn, !snapshot.tokens.isEmpty else { return send(as: handle, text: snapshot.text, tokens: []) }
+        // The daily counts, read once more before the recipients freeze (design §2.3): a friend
+        // at the limit becomes `@handle` first. The field is held meanwhile.
+        let posted = SiteCommentMentions.posted(snapshot.text, tokens: snapshot.tokens)
+        let accounts = Array(Set(snapshot.tokens.map(\.friend.accountID)))
+        let own = failedPost.flatMap { $0.text == posted.body && $0.mentions == posted.mentions ? $0.id : nil }
+        isPosting = true
+        run { [weak self] in
+            guard let self else { return }
+            let counts = await self.mentionCounts(accounts, own)
+            guard !self.isClosed else { return }
+            self.mentionCountsRead.merge(counts) { _, new in new }
+            self.isPosting = false
+            let over = Set(accounts.filter { counts[$0, default: 0] >= FixedChoices.commentMentionsPerFriendPerDay })
+            self.fieldStore?.unname(over)
+            let fresh = self.fieldStore?.snapshot() ?? snapshot
+            self.send(as: handle, text: fresh.text, tokens: fresh.tokens)
+            self.refreshFriends()
+        }
+    }
+
+    /// The post itself: the words with every name as `@handle`, shown at once, faded.
+    private func send(as handle: String, text raw: String, tokens: [CommentToken]) {
+        let sent = SiteCommentMentions.posted(raw, tokens: tokens)
+        let text = sent.body
+        guard !text.isEmpty, text.unicodeScalars.count <= FixedChoices.commentBodyLimit, !isLimited else { return }
         let target = replyTarget.flatMap { target in threads.contains { $0.id == target.thread } ? target : nil }
         // A reply to a reply names who it answers; a reply to the comment itself does not.
         var replyTo: String?
@@ -752,11 +926,23 @@ public struct SiteCommentPerson: Identifiable {
         }
         // The same words to the same place after a failure: the same comment, sent again.
         let retried = failedPost.flatMap {
-            $0.text == text && $0.thread == target?.thread && $0.replyTo == replyToAccount ? $0.id : nil
+            $0.text == text && $0.thread == target?.thread && $0.replyTo == replyToAccount && $0.mentions == sent.mentions ? $0.id : nil
         }
         failedPost = nil
+        // What the friends are told (design §2.2 step 1): the names in the field, in order, and
+        // the page only when the capsule showed it.
+        var recipients: [String] = []
+        for mention in sent.mentions where !recipients.contains(mention.accountID) { recipients.append(mention.accountID) }
+        let mentioning = recipients.isEmpty ? nil : SiteCommentMentionPost(mentions: sent.mentions, recipients: recipients, page: showsPage ? page : nil)
+        let shownMentions = sent.mentions.map { out in
+            SiteCommentMention(
+                accountID: out.accountID, handle: tokens.first { $0.friend.accountID == out.accountID }?.friend.handle,
+                start: out.start, length: out.length, name: out.name
+            )
+        }
         let pending = SiteComment(
-            id: retried ?? client.makeID(), handle: handle, isOwn: true, replyTo: replyTo, body: text, created: now(), isPending: true
+            id: retried ?? client.makeID(), handle: handle, isOwn: true, replyTo: replyTo, body: text, created: now(), isPending: true,
+            mentions: shownMentions
         )
         withAnimation(SiteCommentsMotion.reflow) {
             if let target, let index = threads.firstIndex(where: { $0.id == target.thread }) {
@@ -767,7 +953,7 @@ public struct SiteCommentPerson: Identifiable {
             } else {
                 threads.insert(SiteCommentThread(root: pending), at: 0)
             }
-            draft = ""
+            setDraft("")
             replyTarget = nil
             postFailure = nil
             isPosting = true
@@ -784,7 +970,13 @@ public struct SiteCommentPerson: Identifiable {
             let result: Result<SiteComment, SiteCommentsPostFailure>
             let interval = Signposts.signposter.beginInterval(Signposts.commentsPost, id: Signposts.signposter.makeSignpostID())
             do throws(SiteCommentsPostFailure) {
-                result = .success(try await self.client.post(pending, host: self.host, parent: target?.thread, replyTo: replyToAccount))
+                if let mentioning {
+                    result = .success(try await self.client.post(
+                        pending, host: self.host, parent: target?.thread, replyTo: replyToAccount, mentioning: mentioning
+                    ))
+                } else {
+                    result = .success(try await self.client.post(pending, host: self.host, parent: target?.thread, replyTo: replyToAccount))
+                }
             } catch {
                 result = .failure(error)
             }
@@ -796,14 +988,19 @@ public struct SiteCommentPerson: Identifiable {
                 withAnimation(SiteCommentsMotion.quick) {
                     self.update(pending.id) { $0 = stored }
                     self.isPosting = false
+                    // The page left out was for that draft; the next one shows it again.
+                    if mentioning != nil { self.pageRemoved = false }
                 }
                 Haptic.success.play()
+                // The post's cards count against today's limit.
+                if mentioning != nil { self.readCounts() }
             case .failure(let failure):
-                self.failedPost = (pending.id, text, target?.thread, replyToAccount)
+                self.failedPost = (pending.id, text, target?.thread, replyToAccount, sent.mentions)
                 withAnimation(SiteCommentsMotion.reflow) {
                     self.remove(pending.id)
                     self.isPosting = false
-                    self.draft = text
+                    // The draft comes back with its names (design §1.6).
+                    self.setDraft(raw, tokens: tokens)
                     self.replyTarget = target
                     // A changed thread or account is shown in the composer's place, not as a line.
                     if case .changed = failure {} else { self.postFailure = failure }
@@ -915,37 +1112,59 @@ public struct SiteCommentPerson: Identifiable {
             withAnimation(SiteCommentsMotion.reflow) { remove(comment.id) }
         }
         let generation = generation
+        let tappedAt = now()
         run { [weak self] in
             guard let self else { return }
+            // Within 2 minutes of the comment's own time Messages owns the delete and takes its
+            // mention cards back (design §2.2 step 5, D5).
             var failure: SiteCommentsActionError?
-            do throws(SiteCommentsActionError) {
-                try await self.client.delete(comment.id)
-            } catch {
+            switch await self.client.deleteWithinWindow(comment.id, host: self.host, tappedAt: tappedAt) {
+            case .deleted:
+                return
+            case .pending:
+                // No definite answer: it stays hidden while Messages repeats the delete; a
+                // refusal later puts it back (`deleteRefused`).
+                self.deletingCopies[comment.id] = (stored, root, reply ?? thread, keepsPlace)
+                return
+            case .notDeleted(let error):
                 failure = error
+            case .outsideWindow:
+                do throws(SiteCommentsActionError) {
+                    try await self.client.delete(comment.id)
+                } catch {
+                    failure = error
+                }
             }
             guard !self.isClosed, generation == self.generation, let failure else { return }
             // Already gone on the server: what the delete wanted.
             if failure == .changed(.gone) { return }
-            withAnimation(keepsPlace ? SiteCommentsMotion.inPlace : SiteCommentsMotion.reflow) {
-                if let index = self.threads.firstIndex(where: { $0.id == root }) {
-                    if let reply {
-                        // A page of replies that arrived meanwhile may hold it already.
-                        if !self.threads[index].replies.contains(where: { $0.id == stored.id }) {
-                            self.threads[index].replies.insert(stored, at: min(reply, self.threads[index].replies.count))
-                            self.threads[index].root.replyCount += 1
-                        }
-                    } else {
-                        // "Deleted comment" turns back into the comment; its sub-thread as it is now.
-                        let replyCount = self.threads[index].root.replyCount
-                        self.threads[index].root = stored
-                        self.threads[index].root.replyCount = replyCount
-                    }
-                } else if reply == nil {
-                    self.threads.insert(removed, at: min(thread, self.threads.count))
-                }
-            }
+            self.putBack(stored, removed: removed, root: root, at: reply ?? thread, isReply: reply != nil, keptPlace: keepsPlace)
             if case .changed(let change) = failure { return self.apply(change) }
             self.show(toast: Self.message(failure, else: String(localized: "Couldn't delete.")))
+        }
+    }
+
+    @ObservationIgnored private var eligibleFriends: [CommentFriend] = []
+
+    /// A deleted comment that is still there comes back where it was, and nothing else changes.
+    private func putBack(_ stored: SiteComment, removed: SiteCommentThread?, root: UUID, at place: Int, isReply: Bool, keptPlace: Bool) {
+        withAnimation(keptPlace ? SiteCommentsMotion.inPlace : SiteCommentsMotion.reflow) {
+            if let index = self.threads.firstIndex(where: { $0.id == root }) {
+                if isReply {
+                    // A page of replies that arrived meanwhile may hold it already.
+                    if !self.threads[index].replies.contains(where: { $0.id == stored.id }) {
+                        self.threads[index].replies.insert(stored, at: min(place, self.threads[index].replies.count))
+                        self.threads[index].root.replyCount += 1
+                    }
+                } else {
+                    // "Deleted comment" turns back into the comment; its sub-thread as it is now.
+                    let replyCount = self.threads[index].root.replyCount
+                    self.threads[index].root = stored
+                    self.threads[index].root.replyCount = replyCount
+                }
+            } else if !isReply {
+                self.threads.insert(removed ?? SiteCommentThread(root: stored), at: min(place, self.threads.count))
+            }
         }
     }
 
@@ -1007,6 +1226,260 @@ public struct SiteCommentPerson: Identifiable {
     public func copy(_ comment: SiteComment) {
         UIPasteboard.plain.string = comment.body
         Haptic.success.play()
+    }
+
+    // MARK: Comment mentions (docs/research/comment-mentions-design.md)
+
+    /// The comment field, made with the composer and kept while the sheet is open.
+    var field: SiteCommentsField {
+        if let fieldStore { return fieldStore }
+        let field = SiteCommentsField()
+        fieldStore = field
+        field.setText(draft)
+        field.onChange = { [weak self] text in self?.fieldChanged(text) }
+        field.onFocus = { [weak self] focused in self?.fieldFocusChanged(focused) }
+        field.onReturn = { [weak self] in
+            guard let self, self.canPost else { return }
+            self.post()
+        }
+        field.onStrip = { [weak self] shown, height in
+            guard let self else { return }
+            withAnimation(Motion.prefersCrossfade ? Motion.crossfadeAnimation : Motion.content) { self.stripHeight = shown ? height : 0 }
+        }
+        refreshFriends()
+        return field
+    }
+
+    /// The draft as Post would send it.
+    private var postedDraft: SiteCommentMentions.Serialized {
+        SiteCommentMentions.posted(draft, tokens: fieldStore?.tokens ?? [])
+    }
+
+    private func draftSetHere() {
+        fieldStore?.setText(draft)
+        recount()
+    }
+
+    /// The draft and its names, in the model and the field at once.
+    private func setDraft(_ text: String, tokens: [CommentToken] = []) {
+        syncingDraft = true
+        draft = text
+        syncingDraft = false
+        fieldStore?.setText(text, tokens: tokens)
+        recount()
+    }
+
+    private func fieldChanged(_ text: String) {
+        syncingDraft = true
+        draft = text
+        syncingDraft = false
+        recount()
+        draftChanged()
+    }
+
+    private func fieldFocusChanged(_ focused: Bool) {
+        isFieldFocused = focused
+        // The daily counts are read as the field takes the caret (design §2.3).
+        if focused { readCounts() }
+    }
+
+    /// The counter's count and whether the draft names anyone.
+    private func recount() {
+        let tokens = fieldStore?.tokens ?? []
+        let count = SiteCommentMentions.counted(draft, tokens: tokens)
+        if count != draftCount { draftCount = count }
+        if draftHasMention == tokens.isEmpty {
+            withAnimation(SiteCommentsMotion.quick) { draftHasMention = !tokens.isEmpty }
+        }
+    }
+
+    /// A focus request not yet taken by the field: true once per request.
+    func takeFocusRequest() -> Bool {
+        guard focusTaken != focusRequests else { return false }
+        focusTaken = focusRequests
+        return true
+    }
+
+    /// The friends or the DMs changed (a block, a new friend, a card sent): the field's people
+    /// follow, and a name whose person is no longer eligible becomes `@handle` at once.
+    public func friendsChanged() {
+        refreshFriends()
+        readCounts()
+    }
+
+    private func refreshFriends() {
+        guard let fieldStore else { return }
+        let on = mentionsOn && isSignedIn && !isReadOnly
+        let eligible = on ? SiteCommentMentions.eligible(mentionFriends(), me: ownAccountID()) : []
+        eligibleFriends = eligible
+        fieldStore.setFriends(eligible: eligible, offered: SiteCommentMentions.offered(eligible, counts: mentionCountsRead, taken: []))
+        recount()
+    }
+
+    /// The daily counts, read off the main actor; the strip leaves out a friend at the limit.
+    private func readCounts() {
+        guard fieldStore != nil, !eligibleFriends.isEmpty, !isClosed else { return }
+        let accounts = eligibleFriends.map(\.accountID)
+        countsRead?.cancel()
+        countsRead = Task { [weak self] in
+            guard let self else { return }
+            let counts = await self.mentionCounts(accounts, nil)
+            guard !Task.isCancelled, !self.isClosed else { return }
+            self.mentionCountsRead = counts
+            self.refreshFriends()
+        }
+    }
+
+    // The page capsule (design §2.1, D3).
+
+    /// The capsule shows: the draft names someone, the page passes every rule and fits in 3
+    /// lines, and the writer has not left it out. Post sends `page` only then.
+    public var showsPage: Bool {
+        draftHasMention && page != nil && !pageRemoved && pageFits && isSignedIn && !isReadOnly
+    }
+
+    /// The tab committed an address (or Reader opened its article): the capsule's string, cleaned
+    /// and checked; a new one crossfades in.
+    public func pageChanged(_ url: URL?, isPrivate: Bool) {
+        guard !pageIsFixed else { return }
+        setPage(SiteCommentMentions.page(for: url, host: host, isPrivate: isPrivate))
+    }
+
+    func setPage(_ new: String?) {
+        guard new != page else { return }
+        withAnimation(Motion.prefersCrossfade ? Motion.crossfadeAnimation : SiteCommentsMotion.quick) { page = new }
+    }
+
+    /// The capsule's `xmark`: no page for this draft.
+    public func removePage() {
+        withAnimation(SiteCommentsMotion.quick) { pageRemoved = true }
+    }
+
+    /// The composer measured the address at its width and text size.
+    func pageMeasured(fits: Bool) {
+        guard fits != pageFits else { return }
+        withAnimation(SiteCommentsMotion.quick) { pageFits = fits }
+    }
+
+    // A mention in a comment (design §1.5).
+
+    /// One's own mention: washed, and a tap opens one's own Passport.
+    public func isOwnMention(_ mention: SiteCommentMention) -> Bool {
+        if let own = ownAccountID() { return mention.accountID == own.lowercased() }
+        guard case .signedIn(let handle, _) = account, let mentioned = mention.handle else { return false }
+        return mentioned.lowercased() == handle.lowercased()
+    }
+
+    /// Where a tap on a mention goes: the author's username's rules.
+    public func mentionTap(_ mention: SiteCommentMention, in comment: SiteComment) -> SiteCommentAuthorTap {
+        guard comment.state == .visible, !comment.isPending, makePerson != nil else { return .none }
+        switch account {
+        case .banned: return .none
+        case .signedOut: return .signIn
+        case .settingUp: return onOpenPassport == nil ? .none : .setup
+        case .signedIn:
+            if isOwnMention(mention) { return onOpenPassport == nil ? .none : .own }
+            return .person
+        }
+    }
+
+    /// A mention was tapped: the person by their account and current username, never by the
+    /// name the comment carries (that is the writer's words about them).
+    public func openMention(_ mention: SiteCommentMention, in comment: SiteComment) {
+        let tap = mentionTap(mention, in: comment)
+        guard tap != .none, person == nil, reporting == nil else { return }
+        let signposter = Signposts.signposter
+        let interval = signposter.beginInterval(Signposts.commentsPerson, id: signposter.makeSignpostID())
+        switch tap {
+        case .none: return
+        case .signIn:
+            signposter.endInterval(Signposts.commentsPerson, interval, "signIn")
+            onNeedsPassport(.mention(comment.id, account: mention.accountID))
+        case .setup, .own:
+            signposter.endInterval(Signposts.commentsPerson, interval, "\(tap == .own ? "own" : "setup", privacy: .public)")
+            onOpenPassport?()
+        case .person:
+            let ns = comment.body as NSString
+            let words = NSMaxRange(mention.range) <= ns.length ? ns.substring(with: mention.range) : ""
+            let handle = mention.handle ?? String(words.drop { $0 == "@" })
+            let met = SiteComment(id: comment.id, authorID: mention.accountID, handle: handle, body: "", created: comment.created)
+            guard let card = makePerson?(met) else {
+                signposter.endInterval(Signposts.commentsPerson, interval, "none")
+                return
+            }
+            person = SiteCommentPerson(comment: met, card: card, interval: interval, isMention: true)
+        }
+    }
+
+    /// Remove My Name (design §1.4): in the menu of a visible comment that mentions this account.
+    public func canRemoveMyName(_ comment: SiteComment) -> Bool {
+        isSignedIn && comment.state == .visible && !comment.isPending && comment.mentions.contains { isOwnMention($0) }
+    }
+
+    /// Removes this account's mention from the comment, for good: its name turns back into the
+    /// plain words `@handle` (the change is the answer). A failure says so, with OK.
+    public func removeMyName(from comment: SiteComment) {
+        guard canRemoveMyName(comment) else { return }
+        let id = comment.id
+        let signposter = Signposts.signposter
+        let interval = signposter.beginInterval(Signposts.commentsMentionRemove, id: signposter.makeSignpostID())
+        run { [weak self] in
+            guard let self else { return }
+            var failed = false
+            do throws(SiteCommentsActionError) {
+                try await self.client.removeMyName(from: id)
+            } catch {
+                failed = true
+            }
+            signposter.endInterval(Signposts.commentsMentionRemove, interval, "\(failed ? "failed" : "removed", privacy: .public)")
+            guard !self.isClosed else { return }
+            if failed {
+                self.removeNameFailed = true
+                return
+            }
+            let mine = Set(self.comment(id)?.mentions.filter { self.isOwnMention($0) } ?? [])
+            withAnimation(.easeInOut(duration: Motion.crossfadeDuration)) {
+                self.update(id) { $0.mentions.removeAll(where: mine.contains) }
+            }
+        }
+    }
+
+    // A Delete Messages is still running (design §2.2 step 5).
+
+    /// The comments a read lists, without those Messages is still deleting: a top-level one with
+    /// replies stays as "Deleted comment", as a Delete leaves it. Each is kept for a refusal.
+    private func withoutDeleting(_ comments: [SiteComment], parent: UUID? = nil) -> [SiteComment] {
+        var out: [SiteComment] = []
+        for (index, comment) in comments.enumerated() {
+            guard isDeleting(comment.id) else {
+                out.append(comment)
+                continue
+            }
+            let keepsPlace = parent == nil && comment.replyCount > 0
+            if deletingCopies[comment.id] == nil {
+                deletingCopies[comment.id] = (comment, parent ?? comment.id, index, keepsPlace)
+            }
+            guard keepsPlace else { continue }
+            var deleted = comment
+            deleted.state = .deleted
+            deleted.handle = nil
+            deleted.body = ""
+            deleted.isOwn = false
+            deleted.mentions = []
+            out.append(deleted)
+        }
+        return out
+    }
+
+    /// Messages' repeated Delete was refused (`MessagesService.commentDeletesRefused`): the
+    /// comment comes back where it was, with "Couldn't delete.". False when this sheet never hid
+    /// it (the shell leaves the refusal for the sheet that did).
+    @discardableResult public func deleteRefused(_ id: UUID) -> Bool {
+        guard !isClosed, let copy = deletingCopies.removeValue(forKey: id) else { return false }
+        let isReply = copy.thread != id
+        putBack(copy.comment, removed: nil, root: copy.thread, at: copy.at, isReply: isReply, keptPlace: copy.keptPlace)
+        show(toast: String(localized: "Couldn't delete."))
+        return true
     }
 
     // MARK: Pieces

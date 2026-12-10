@@ -16,7 +16,6 @@ public struct SiteCommentsView: View {
     /// The field took the caret, or a person card opens over the thread: the shell moves a
     /// phone's sheet to its large detent.
     private let onFieldFocus: () -> Void
-    @FocusState private var fieldFocused: Bool
     @State private var sheetHeight: CGFloat = 600
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -38,14 +37,16 @@ public struct SiteCommentsView: View {
         .task { await model.load() }
         // The sheet is gone: nothing still on its way may touch the thread.
         .onDisappear { model.close() }
-        .onChange(of: model.focusRequests) { fieldFocused = true }
         // A failed post or action is heard once, where it is shown, without moving the focus.
         .onChange(of: model.postFailure) { _, failure in
             guard let failure else { return }
             let message = SiteCommentsWording.message(failure)
             if !message.isEmpty { AccessibilityNotification.Announcement(message).post() }
         }
-        .onChange(of: fieldFocused) { _, focused in if focused { onFieldFocus() } }
+        .onChange(of: model.isFieldFocused) { _, focused in if focused { onFieldFocus() } }
+        .alert(SiteCommentsWording.couldNotRemoveName, isPresented: $model.removeNameFailed) {
+            Button(SiteCommentsWording.ok, role: .cancel) {}
+        }
         // A person card over a phone's half-height thread hid the thread: the thread takes its
         // full height first, so the person stays over the comment they were tapped from.
         .onChange(of: model.person != nil) { _, shows in if shows { onFieldFocus() } }
@@ -59,7 +60,9 @@ public struct SiteCommentsView: View {
                 openConversation: { conversation in
                     if let message = model.onMessageFriend { message(conversation) } else { model.person = nil }
                 },
-                report: model.canReport(shown.comment) ? { model.reportFromCard(shown) } : nil,
+                // A mentioned person's card reports nobody: Plain reports the comment's writer,
+                // from the comment's menu.
+                report: !shown.isMention && model.canReport(shown.comment) ? { model.reportFromCard(shown) } : nil,
                 block: model.canBlock(shown.comment) ? { model.blockFromCard(shown) } : nil
             ))
             .onAppear { model.personShown(shown) }
@@ -87,6 +90,7 @@ public struct SiteCommentsView: View {
         hasher.combine(model.postFailure != nil)
         hasher.combine(model.hasText)
         hasher.combine(model.showsCounter)
+        hasher.combine(model.showsPage)
         hasher.combine(model.toast)
         return hasher.finalize()
     }
@@ -143,7 +147,7 @@ public struct SiteCommentsView: View {
         // Over the list's foot, above the composer.
         .overlay(alignment: .bottom) { toast }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            SiteCommentsComposer(model: model, isFocused: $fieldFocused, sheetHeight: sheetHeight)
+            SiteCommentsComposer(model: model, sheetHeight: sheetHeight)
         }
     }
 

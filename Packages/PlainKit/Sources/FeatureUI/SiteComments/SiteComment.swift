@@ -29,10 +29,14 @@ nonisolated public struct SiteComment: Identifiable, Equatable, Sendable {
     public var state: State
     /// Sent, not yet answered by the server: drawn at 60 %.
     public var isPending: Bool
+    /// The friends it mentions, as the server stored them (comment mentions, design §1.1): each
+    /// shows by its name over its words `@handle`. Empty with the feature off.
+    public var mentions: [SiteCommentMention]
 
     public init(
         id: UUID = UUID(), authorID: String? = nil, handle: String?, isOwn: Bool = false, replyTo: String? = nil, body: String, created: Date,
-        likeCount: Int = 0, isLiked: Bool = false, replyCount: Int = 0, state: State = .visible, isPending: Bool = false
+        likeCount: Int = 0, isLiked: Bool = false, replyCount: Int = 0, state: State = .visible, isPending: Bool = false,
+        mentions: [SiteCommentMention] = []
     ) {
         self.id = id
         self.authorID = authorID
@@ -46,6 +50,7 @@ nonisolated public struct SiteComment: Identifiable, Equatable, Sendable {
         self.replyCount = replyCount
         self.state = state
         self.isPending = isPending
+        self.mentions = mentions
     }
 }
 
@@ -189,6 +194,21 @@ enum SiteCommentsWording {
     /// The username's VoiceOver label, and its hint where a tap opens the person.
     static func commenter(_ handle: String) -> String { String(localized: "@\(handle), commenter") }
     static let openHint = String(localized: "Double-tap to open.")
+
+    // Comment mentions (docs/research/comment-mentions-design.md §5, "Strings").
+    /// The comment's menu, for a reader the comment mentions; an incoming mention card's menu.
+    static let removeMyName = String(localized: "Remove My Name")
+    static let removeMyNameGlyph = "person.crop.circle.badge.minus"
+    static let couldNotRemoveName = String(localized: "Couldn't remove your name.")
+    static let ok = String(localized: "OK")
+    /// The page capsule's `xmark`, for VoiceOver.
+    static let leaveOutPage = String(localized: "Leave Out Page")
+    /// The page capsule: the address to be sent, its scheme left out, everything else as sent.
+    static func shownPage(_ page: String) -> String {
+        page.hasPrefix("https://") ? String(page.dropFirst("https://".count)) : page
+    }
+    /// The page capsule, for VoiceOver: "Page, " and the address.
+    static func spokenPage(_ page: String) -> String { String(localized: "Page, \(shownPage(page))") }
 
     static func replying(to handle: String) -> String { String(localized: "Replying to @\(handle)") }
     static func replies(_ count: Int) -> String {

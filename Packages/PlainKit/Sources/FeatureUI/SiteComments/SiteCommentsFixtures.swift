@@ -2,6 +2,7 @@
 import BrowserCore
 import DesignSystem
 import Foundation
+import Messages
 import SwiftUI
 
 /// Site Comments' states on fake data with a scripted client, for UI tests and captures (Debug
@@ -31,6 +32,10 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
     case report
     /// Signed in, this phone still setting up Messages (review §4).
     case settingUp = "setting-up"
+    /// Comment mentions on (docs/research/comment-mentions-design.md): friends to name, a
+    /// comment naming the reader (washed, Remove My Name) and one naming a friend, the page to
+    /// send.
+    case mentions
 
     public var title: String {
         switch self {
@@ -61,6 +66,7 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
         case .sharedGone: "The shared comment is gone"
         case .report: "Report"
         case .settingUp: "Signed in, setting up"
+        case .mentions: "Mentions"
         }
     }
 }
@@ -124,12 +130,21 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
             openAt = data.miraReply
             script.shared = (data.replies[data.ana]![1], data.roots[0])
         case .sharedGone: openAt = UUID()
+        case .mentions:
+            script.page = SiteCommentsPage(comments: data.mentioning + data.roots, mentionsOn: true)
+            script.handles = Dictionary(uniqueKeysWithValues: friends.map { ($0.id, $0.handle) })
         default: break
         }
         let model = SiteCommentsModel(
             host: host, account: account, client: ScriptedSiteComments(script: script), openAt: openAt, tintHold: tintHold,
             now: { now }
         )
+        if scenario == .mentions {
+            model.mentionFriends = { friends }
+            model.ownAccountID = { account(1) }
+            model.pageIsFixed = true
+            model.setPage(page)
+        }
         model.onFirstShown = { [weak model] in
             guard let model else { return }
             switch scenario {
@@ -201,6 +216,18 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
         }
     }
 
+    /// The reader's friends with a DM (and one without, and one blocked: neither is offered).
+    static let friends: [Friend] = [
+        Friend(id: account(2), handle: "ana", name: "Ana Martín", conversationID: "dm-ana"),
+        Friend(id: account(4), handle: "leo", name: "Leo Brandt", conversationID: "dm-leo"),
+        Friend(id: account(38), handle: "noor", name: nil, conversationID: "dm-noor"),
+        Friend(id: account(36), handle: "ines", name: "Inés Ruiz", conversationID: nil),
+        Friend(id: account(33), handle: "nadia", name: "Nadia", conversationID: "dm-nadia", isBlocked: true),
+    ]
+
+    /// The page the capsule shows: the tab's article, as it will be sent.
+    static let page = "https://www.nytimes.com/2026/12/09/technology/reader-mode-review.html?page=2"
+
     private static let longDraft = "The new reader is calmer than the old one, and the type is finally large enough to read on a train. "
 
     /// The fake thread: friends first without a mark, a link, one's own comments, a deleted
@@ -208,6 +235,8 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
     struct FakeThread {
         let ana = UUID(), sam = UUID(), jules = UUID(), miraReply = UUID(), theo = UUID(), gone = UUID()
         var roots: [SiteComment]
+        /// The `mentions` state's comments: Leo naming the reader (washed), Ana naming Leo.
+        var mentioning: [SiteComment] = []
         var replies: [UUID: [SiteComment]]
 
         init(now: Date) {
@@ -272,8 +301,24 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
                 comment.authorID = comment.handle.flatMap { SiteCommentsFixtures.authors[$0] }
                 return comment
             }
+            let toRobin = "@robin you asked about this yesterday."
+            let toLeo = "Reader fixed it for me too, @leo."
+            mentioning = [
+                SiteComment(
+                    handle: "leo", body: toRobin, created: ago(1), likeCount: 1,
+                    mentions: [SiteCommentMention(accountID: SiteCommentsFixtures.account(1), handle: me, start: 0, length: 6, name: "Robin García")]
+                ),
+                SiteComment(
+                    handle: "ana", body: toLeo, created: ago(2),
+                    mentions: [SiteCommentMention(
+                        accountID: SiteCommentsFixtures.account(4), handle: "leo", start: (toLeo as NSString).range(of: "@leo").location, length: 4,
+                        name: "Leo Brandt"
+                    )]
+                ),
+            ]
             roots = roots.map(authored)
             replies = replies.mapValues { $0.map(authored) }
+            mentioning = mentioning.map(authored)
         }
     }
 }
@@ -295,6 +340,8 @@ actor ScriptedSiteComments: SiteCommentsClient {
         var post = Answer<SiteCommentsPostFailure>.succeeds
         var likeFails = false
         var shared: (comment: SiteComment, parent: SiteComment?)?
+        /// Handles by account: a post's stored mentions carry them.
+        var handles: [String: String] = [:]
     }
 
     private let script: Script
@@ -353,6 +400,22 @@ actor ScriptedSiteComments: SiteCommentsClient {
     }
 
     func delete(_ comment: UUID) async throws(SiteCommentsActionError) {}
+
+    /// A post naming friends: stored with each mention, as the server answers one.
+    func post(
+        _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost
+    ) async throws(SiteCommentsPostFailure) -> SiteComment {
+        var stored = try await post(comment, host: host, parent: parent, replyTo: replyTo)
+        let handles = script.handles
+        stored.mentions = mentioning.mentions.map {
+            SiteCommentMention(accountID: $0.accountID, handle: handles[$0.accountID], start: $0.start, length: $0.length, name: $0.name)
+        }
+        return stored
+    }
+
+    func removeMyName(from comment: UUID) async throws(SiteCommentsActionError) {
+        try? await Task.sleep(for: .milliseconds(300))
+    }
 
     func report(_ comment: UUID, category: SiteCommentReportCategory, note: String) async throws(SiteCommentsActionError) {
         try? await Task.sleep(for: .milliseconds(300))

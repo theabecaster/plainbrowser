@@ -11,12 +11,38 @@ import SwiftUI
 /// one quiet line when commenting is paused or the account was ended.
 struct SiteCommentsComposer: View {
     @Bindable var model: SiteCommentsModel
-    var isFocused: FocusState<Bool>.Binding
     /// The sheet's height: the field grows to a quarter of it at most.
     let sheetHeight: CGFloat
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// The composer's inner width: the page capsule's address is measured against it.
+    @State private var width: CGFloat = 0
+
+    /// Signed in, in a thread that takes writes: the field and what goes with it.
+    private var writes: Bool {
+        if case .signedIn = model.account { !model.isReadOnly } else { false }
+    }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // The friends `@` offers, above everything the composer holds (comment mentions,
+            // design §1.6): the chat's strip, opening as it does there.
+            if writes { strip }
+            content
+        }
+        .padding(.horizontal, Spacing.l)
+        .padding(.vertical, Spacing.s)
+        .frame(maxWidth: CGFloat(FixedChoices.commentReadingWidth))
+        .frame(maxWidth: .infinity)
+        .background { PaperBackground().ignoresSafeArea(edges: [.bottom, .horizontal]) }
+        .overlay(alignment: .top) { Rectangle().fill(Style.hairline).frame(height: 0.5) }
+        .onChange(of: sheetHeight, initial: true) { model.field.room = sheetHeight }
+        .onChange(of: PageMeasure(page: model.page, width: width, typeSize: typeSize), initial: true) { _, measure in
+            guard let page = measure.page, measure.width > 0 else { return }
+            model.pageMeasured(fits: Self.pageFits(page, width: measure.width - Self.pageChrome))
+        }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             switch model.account {
             case .signedOut:
@@ -30,55 +56,111 @@ struct SiteCommentsComposer: View {
                     line(SiteCommentsWording.paused)
                 } else {
                     if let target = model.replyTarget { replying(to: target.handle).transition(.opacity) }
+                    // A reply shows both capsules, the reply's first (design §2.1).
+                    if model.showsPage, let page = model.page { pageCapsule(page).transition(.opacity) }
                     field
                     if let failure = model.postFailure { failureLine(failure).transition(.opacity) }
                 }
             }
         }
-        .padding(.horizontal, Spacing.l)
-        .padding(.vertical, Spacing.s)
-        .frame(maxWidth: CGFloat(FixedChoices.commentReadingWidth))
-        .frame(maxWidth: .infinity)
-        .background { PaperBackground().ignoresSafeArea(edges: [.bottom, .horizontal]) }
-        .overlay(alignment: .top) { Rectangle().fill(Style.hairline).frame(height: 0.5) }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    // MARK: Mentions
+
+    /// The strip: the chat's rows in the chat's card, its height and opacity on `Motion.content`
+    /// (a crossfade under Reduce Motion), always in place so it opens where it closed.
+    private var strip: some View {
+        let shown = model.stripHeight > 0
+        return SiteCommentsMentionStrip(field: model.field, height: model.stripHeight)
+            .frame(height: model.stripHeight)
+            .opacity(shown ? 1 : 0)
+            .padding(.bottom, shown ? Spacing.s : 0)
+            .accessibilityHidden(!shown)
+    }
+
+    /// The page that will be sent (D3): the exact address, its scheme left out, up to 3 lines,
+    /// with `xmark` to leave it out. A new address crossfades in.
+    private func pageCapsule(_ page: String) -> some View {
+        HStack(alignment: .top, spacing: Spacing.xs) {
+            Text(SiteCommentsWording.shownPage(page))
+                .font(.footnote)
+                .foregroundStyle(Style.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, Spacing.xs)
+                .contentTransition(.opacity)
+                .accessibilityLabel(SiteCommentsWording.spokenPage(page))
+                .accessibilityIdentifier("siteComments.page")
+            Button { model.removePage() } label: {
+                Label(SiteCommentsWording.leaveOutPage, systemImage: "xmark")
+                    .labelStyle(.iconOnly)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(Style.inkSecondary)
+                    .frame(width: Self.capsuleButton, height: Self.capsuleButton)
+                    .contentShape(Rectangle().inset(by: -10))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("siteComments.removePage")
+        }
+        .padding(.leading, Spacing.m)
+        .padding(.trailing, Spacing.xs)
+        .background(Style.ink.opacity(0.07), in: RoundedRectangle(cornerRadius: Self.capsuleButton / 2 + Spacing.xs, style: .continuous))
+    }
+
+    /// The capsule's `xmark`, as the reply capsule's.
+    static let capsuleButton: CGFloat = 24
+    /// What the capsule takes around its address: its insets, the gap and the `xmark`.
+    static var pageChrome: CGFloat { Spacing.m + Spacing.xs + Spacing.xs + capsuleButton }
+
+    /// Whether `page` fits in 3 lines of footnote at `width` (design §2.1): one that does not is
+    /// never sent, so nothing leaves unseen.
+    static func pageFits(_ page: String, width: CGFloat) -> Bool {
+        guard width > 0 else { return false }
+        let font = UIFont.preferredFont(forTextStyle: .footnote)
+        let words = SiteCommentsWording.shownPage(page) as NSString
+        let height = words.boundingRect(
+            with: CGSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font], context: nil
+        ).height
+        return ceil(height) <= ceil(font.lineHeight * CGFloat(FixedChoices.commentMentionPageLines)) + 1
+    }
+
+    private struct PageMeasure: Equatable {
+        var page: String?
+        var width: CGFloat
+        var typeSize: DynamicTypeSize
     }
 
     // MARK: The field
 
     private var field: some View {
         HStack(alignment: .bottom, spacing: Spacing.s) {
-            // The prompt in the secondary ink, not the fainter system placeholder: an empty field
-            // that looks dimmed reads as one that can't be used.
-            TextField(
-                text: $model.draft,
-                prompt: Text(model.isPosting ? SiteCommentsWording.posting : SiteCommentsWording.field).foregroundStyle(Style.inkSecondary),
-                axis: .vertical
-            ) { Text(SiteCommentsWording.field) }
-                .lineLimit(1...lines)
-                .font(.body)
-                .foregroundStyle(Style.ink)
-                .focused(isFocused)
-                .disabled(model.isPosting)
-                .onChange(of: model.draft) { model.draftChanged() }
-                // Return on the on-screen keyboard makes a new line, as in the chat's composer;
-                // Return on a hardware keyboard posts, and Shift-Return makes the new line. Key
-                // presses reach here from hardware keyboards only; composed text keeps its Return.
-                .onKeyPress(.return, phases: .down) { press in
-                    // Command and Control belong to the system and the app's shortcuts.
-                    guard !KeyboardComposition.isComposing, press.modifiers.isDisjoint(with: [.command, .control]) else { return .ignored }
-                    if !press.modifiers.isDisjoint(with: [.shift, .option]) {
-                        KeyboardComposition.insertNewLine()
-                        return .handled
+            // A text view (`SiteCommentsField`): friends' names are tokens in its text. Return on
+            // the on-screen keyboard makes a new line, as in the chat's composer; Return on a
+            // hardware keyboard posts (or picks from the strip), Shift-Return makes the new line;
+            // composed text keeps its Return.
+            SiteCommentsFieldView(
+                field: model.field, maxHeight: CGFloat(lines) * UIFont.preferredFont(forTextStyle: .body).lineHeight,
+                focusRequests: model.focusRequests, isEditable: !model.isPosting, takeFocus: { model.takeFocusRequest() }
+            )
+                // The prompt in the secondary ink, not the fainter system placeholder: an empty
+                // field that looks dimmed reads as one that can't be used.
+                .overlay(alignment: .topLeading) {
+                    if model.draft.isEmpty {
+                        Text(model.isPosting ? SiteCommentsWording.posting : SiteCommentsWording.field)
+                            .font(.body)
+                            .foregroundStyle(Style.inkSecondary)
+                            .lineLimit(1)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                     }
-                    if model.canPost { model.post() }
-                    return .handled
                 }
                 .padding(.horizontal, Spacing.m)
                 .padding(.vertical, Spacing.s)
                 .frame(minHeight: Self.fieldHeight)
                 // A step darker than the paper, as the sheets' search field: it reads as a field.
                 .background(Style.ink.opacity(0.07), in: RoundedRectangle(cornerRadius: Self.fieldHeight / 2, style: .continuous))
-                .accessibilityIdentifier("siteComments.field")
             if model.showsCounter {
                 Text("\(model.charactersLeft)")
                     .font(.footnote)

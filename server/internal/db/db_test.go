@@ -833,11 +833,11 @@ func TestModNoticesMigrationHoldsOnlyTheBansOwnReport(t *testing.T) {
 }
 
 // 0031's trigger on comments waits at most 3 seconds for the table: while
-// the old build holds a write on a comment (here 8 seconds), the migration's
-// queued lock would hold every other comment write behind it; it times out
-// instead, rolls back and is tried again, so another comment write goes
-// through within those seconds, and the deploy goes on. Once in, a lifted
-// hold is counted for that comment.
+// the old build holds a write on a comment, the migration's queued lock holds
+// every other comment write behind it; it gives up after 3 seconds instead,
+// rolls back and is tried again, so another comment write goes through, and
+// the deploy goes on once the old write ends. Once in, a lifted hold is
+// counted for that comment.
 func TestReportRevisionsMigrationWaitsOutACommentWrite(t *testing.T) {
 	ctx := context.Background()
 	ms, err := db.Migrations()
@@ -877,29 +877,39 @@ func TestReportRevisionsMigrationWaitsOutACommentWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer tx.Rollback(ctx)
 	if _, err := tx.Exec(ctx, `UPDATE comments SET like_count = like_count + 1 WHERE id = $1`, held); err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now()
-	go func() {
-		time.Sleep(8 * time.Second)
-		_ = tx.Commit(ctx)
-	}()
 	migrated := make(chan error, 1)
 	go func() { migrated <- db.Migrate(ctx, pool, ms) }()
-	// Another comment write, once the migration waits for the table.
-	time.Sleep(time.Second)
-	if _, err := pool.Exec(ctx, `UPDATE comments SET like_count = like_count + 1 WHERE id = $1`, other); err != nil {
+	// The migration's lock on comments is queued (not granted).
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		var queued int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND relation = 'comments'::regclass AND NOT granted`).Scan(&queued); err != nil {
+			t.Fatal(err)
+		}
+		if queued > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the migration never queued for the comments table")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	// Another comment write, while the old write still holds: it goes through once the
+	// migration gives up its wait (3 s), never behind it until the old write ends.
+	wctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	_, werr := pool.Exec(wctx, `UPDATE comments SET like_count = like_count + 1 WHERE id = $1`, other)
+	cancel()
+	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if took := time.Since(start); took > 6*time.Second {
-		t.Fatalf("another comment write waited %v behind the migration's lock", took)
+	if werr != nil {
+		t.Fatalf("another comment write waited behind the migration's queued lock: %v", werr)
 	}
 	if err := <-migrated; err != nil {
 		t.Fatalf("migrate behind a comment write: %v", err)
-	}
-	if took := time.Since(start); took < 8*time.Second {
-		t.Fatalf("took %v: the lock was never waited for", took)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE comments SET state = 'visible' WHERE id = $1`, held); err != nil {
 		t.Fatal(err)
@@ -907,5 +917,72 @@ func TestReportRevisionsMigrationWaitsOutACommentWrite(t *testing.T) {
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT n FROM comment_lifts WHERE comment_id = $1`, held).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("lifts %d: %v", n, err)
+	}
+}
+
+// 0032's backfill waits behind an open transaction of the previous build
+// that restored a held comment and held it again, then makes that comment's
+// decision with the lift it counted: the decision is the hold in force.
+func TestModNoticesMigrationWaitsForAnOpenRestore(t *testing.T) {
+	ctx := context.Background()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, ms[:modNoticesAt(t, ms)]); err != nil {
+		t.Fatal(err)
+	}
+	author, comment := [16]byte{0xAE, 2}, [16]byte{0xC0, 11}
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`,
+		author, author[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO comments (id, host, account_id, body, body_hash, state, author_tag, created_at, last_reply_at, expires_at)
+		VALUES ($1, 'example.org', $2, 'x', '\x00', 'held', '\x00000000', now(), now(), now() + interval '300 days')`, comment, author); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	for _, state := range []string{"visible", "held"} {
+		if _, err := tx.Exec(ctx, `UPDATE comments SET state = $2 WHERE id = $1`, comment, state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	migrated := make(chan error, 1)
+	go func() { migrated <- db.Migrate(ctx, pool, ms) }()
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		var blocked int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the migration never waited behind the restore")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-migrated; err != nil {
+		t.Fatal(err)
+	}
+	var seen, lifts int
+	if err := pool.QueryRow(ctx, `SELECT e.lifts_seen, l.n FROM mod_events e JOIN comment_lifts l ON l.comment_id = e.comment_id
+		WHERE e.comment_id = $1 AND e.state = 'active'`, comment).Scan(&seen, &lifts); err != nil {
+		t.Fatal(err)
+	}
+	if seen != 1 || lifts != 1 {
+		t.Fatalf("the decision noted %d lifts of %d: it is not the hold in force", seen, lifts)
 	}
 }

@@ -7,7 +7,7 @@ appeal".
 
 Related lanes, not repeated here: `report-alerts` (operator email alerts, auto-hold, rule 11,
 `--json`, `docs/moderation-cli.md`, migration `0030`) and `mod-tui` (`tools/plain-mod`). This
-lane adds the affected person's side and the operator commands it needs. Its migrations are `0031_report_revisions` and `0032_mod_notices` (2026-12-10: the loader refuses a gap, so the branch numbers after dev's `0030`; whichever of this and `new-device-journey` lands second renumbers; the revisions and the comments trigger come first, so every lifted restriction after a decision is counted).
+lane adds the affected person's side and the operator commands it needs. Its migrations are `0031_report_revisions` and `0032_mod_notices` (2026-12-10: the loader refuses a gap, so the branch numbers after dev's `0030`; whichever of this and `new-device-journey` lands second renumbers; the revisions and the comments trigger come first, so every lifted restriction after a decision is counted; 0031 takes short table locks, each wait capped at 3 seconds and retried, and 0032 alters no existing table and takes row locks only, docs/messages-prod-deploy.md).
 
 ## 1. What exists (origin/dev ec890a58)
 

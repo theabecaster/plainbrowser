@@ -520,7 +520,16 @@ func TestADecisionWaitingBehindARestoreSeesItsLift(t *testing.T) {
 		_, err := e.ops("comments", "remove", c.String(), "--account", "@ana", "--rule", "3", "--rev", "1")
 		done <- err
 	}()
-	time.Sleep(500 * time.Millisecond) // the command waits on the comment's row
+	// The command waits on the comment's row: seen from the database, not a guess.
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if e.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the command never waited behind the restore")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	if _, err := tx.Exec(ctx, `UPDATE comments SET state = 'held' WHERE id = $1`, c); err != nil {
 		t.Fatal(err)
 	}

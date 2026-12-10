@@ -184,10 +184,12 @@ FROM accounts a
 WHERE a.banned_at IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.account_id = a.id AND e.kind = 'ban' AND e.state = 'active');
 
--- The held and removed comments are locked first, in id order: a restore
--- by the previous build either committed before (it is in comment_lifts,
--- which each decision below notes, and in the state read here) or waits
--- for this migration and is counted after it.
+-- The held and removed comments are locked first, in id order, and each
+-- insert below locks the rows it reads again (FOR UPDATE OF c: a row a
+-- restore changed meanwhile is waited for and read again, and drops out
+-- once visible): a restore by the previous build either committed before
+-- the decision is made (it is in comment_lifts, which the decision notes,
+-- and in the state read) or waits for this migration and is counted after.
 SELECT 1 FROM comments WHERE state IN ('held', 'removed') ORDER BY id FOR UPDATE;
 
 -- A hidden event for every held comment whose author exists.
@@ -202,7 +204,8 @@ LEFT JOIN LATERAL (SELECT l.command, l.at FROM ops_log l
     WHERE l.command IN ('comments hold', 'comments auto-hold') AND (l.note = c.id::text OR l.note LIKE c.id::text || ':%')
     ORDER BY l.at DESC, l.id DESC LIMIT 1) h ON true
 WHERE c.state = 'held'
-  AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment' AND e.state = 'active');
+  AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment' AND e.state = 'active')
+FOR UPDATE OF c;
 
 -- A removed event for every comment an operator removed in the last 90
 -- days whose author exists, with the rule from that removal's log row. A
@@ -216,7 +219,8 @@ JOIN accounts a ON a.id = c.account_id
 JOIN LATERAL (SELECT x.rule, x.at FROM ops_log x WHERE x.command = 'comments remove' AND x.note = c.id::text
     ORDER BY x.at DESC, x.id DESC LIMIT 1) l ON true
 WHERE c.state = 'removed' AND c.body IS NOT NULL AND l.at > now() - interval '90 days'
-  AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment' AND e.state = 'active');
+  AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment' AND e.state = 'active')
+FOR UPDATE OF c;
 
 -- The reports the backfilled decisions rest on. Their rows are locked
 -- first, in id order, so the previous build's expire_reports cannot delete

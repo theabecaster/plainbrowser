@@ -219,9 +219,9 @@ text (§10, §12).
 stop. 0031 (`report_revisions`) runs first, in a transaction of its own: a `rev` column
 (constant default, no rewrite) and a trigger on the three report tables, a column on
 `sanctions` (exclusive locks), and a trigger on `comments` (a share lock: reads go on, comment
-writes wait). Its locks last until it commits, a few statements; each wait is capped at 3
-seconds, then it rolls back and is tried again, like 0018, so a comment write never waits more
-than those seconds behind it. Accounts are never locked. 0032 (`mod_notices`) alters no
+writes wait). Its locks last until it commits, a few statements. While it waits for a lock,
+writes to that table queue behind it; it gives up any one wait after 3 seconds, rolls back and
+is tried again, like 0018, which lets them through. Accounts are never locked. 0032 (`mod_notices`) alters no
 existing table; its backfill takes row locks only (the held and removed comments' rows, then
 the reports'). The old build knows nothing of decisions: a ban, unban, hold or removal it makes
 in the overlap has none. A comment the old build restores and then holds or removes again gets a

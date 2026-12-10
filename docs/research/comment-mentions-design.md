@@ -48,7 +48,8 @@ lists who learns what; the new privacy sentences there are **not approved** unti
   (not a pending request either way, not a group-only acquaintance), minus the accounts this
   account blocked. Every friend has a DM, so an end-to-end encrypted channel exists.
 - **Friends, on the server:** `accepted(a, b)` and `accepted(b, a)` (each accepted the other:
-  `messages-api.md` §8) and no row in `blocks` either way. The server already knows who shares a
+  `messages-api.md` §8), both accepted members of a DM (`conversation_members.state`, so a deleted
+  DM ends it), and no row in `blocks` either way. The server already knows who shares a
   DM with whom; it has never published it.
 - **Names are end-to-end encrypted today.** A profile name travels only in `profile` bodies
   (protocol §9: "Names and avatars are never sent to the server in the clear"); the privacy page
@@ -228,9 +229,10 @@ bound to its token:
   the plain words `@handle` at once.
 
 **Serializing at Post.** Each token becomes `@` + the friend's current handle, with its range and
-the name the token shows (no name when the friend's name fails 1.1's name rules). Where a token
-touches a character that would continue a handle (a letter, a digit, `_`, or another token), one
-space is put between them, so every `@handle` stands at handle boundaries. The counter and the
+the name the token shows (no name when the friend's name fails 1.1's name rules). Protocol §8's
+boundary is asymmetric: before the `@`, a letter, a digit, `.` or `_` continues a handle; after the
+handle, a letter, a digit or `_` does. Where a token touches such a character (or another token),
+one space is put between them, so every `@handle` stands at handle boundaries. The counter and the
 500-scalar and 2,000-byte limits count this serialized text, not the names on screen.
 
 **The one exception to "what you see is who is told":** the set shown at Post is frozen (2.2); a
@@ -538,7 +540,7 @@ posting, the counter, the large detent on focus.
 |---|---|---|---|
 | Mentions per comment | 5 | phone, server | A comment to more is a broadcast; Send in Messages exists |
 | Mention cards to one friend in 24 h | 5 | phone, approximate | Bounds one friend's mentions; above it the comment still posts |
-| Who can be mentioned | Friends: phone (active DM, not blocked by you), server (accepted both ways, no block either way, active, not banned, not self) | both | Owner's words; only friends have a channel; a public mention of a stranger would publish a stranger's name |
+| Who can be mentioned | Friends: phone (active DM, not blocked by you), server (accepted both ways, both accepted in a DM, no block either way, active, not banned, not self) | both | Owner's words; only friends have a channel; a public mention of a stranger would publish a stranger's name |
 | Name | 1 to 64 scalars, one line, no link; a filtered name is dropped and counted (10 a day) | server; the phone sends no name that fails a rule | The profile name's limit; the only words a sender chooses |
 | Comment length | 500 scalars, 2,000 bytes of the serialized text (existing) | phone counter, server | Names on screen may be shorter or longer than the `@handle`s that go |
 | Remove My Name | none | — | A privacy action is never limited |
@@ -590,7 +592,7 @@ Friend's device
 | 4a | Selection across part of a token, then typing or Paste | The edit covers the whole token | unit |
 | 4b | Copy or Cut of a draft with a token | Pasteboard holds `@handle` | unit |
 | 4c | Undo after deleting a token; failed post restored | The token comes back as a token | unit |
-| 4d | Token followed by `s`, or two tokens side by side | Serialized with a space between; both stay mentions | unit, server |
+| 4d | Token followed by `s`; `See.` or `x` right before a token; two tokens side by side | Serialized with a space between; all stay mentions | unit, server |
 | 4e | Friend's name with a link, a line break or over 64 scalars | Sent with no name; readers see `@handle` | unit |
 | 5 | Typed `@robin` or typed "Robin García" | Plain words, no mention, no card | unit, serializer + server |
 | 6 | Token's person blocked or unfriended while composing | Token becomes plain `@handle`; never the name as plain text | unit |
@@ -727,8 +729,10 @@ Friend's device
 | The site, when B taps | B's visit to that address | The same |
 | B's other friends | Nothing | Nothing beyond any reader |
 
-**Kept:** until the comment is deleted, expires or is removed; until B removes their name, either
-of them blocks the other, or B deletes the account; hidden while B is banned. A report keeps its copy, names
+**Kept:** until the comment's row goes (the author deletes it, it expires, or the author deletes
+the account), B removes their name, either of them blocks the other, or B deletes the account.
+Hidden from readers, but still stored, while B is banned or the comment is held or removed by
+moderation. A report keeps its copy, names
 included, for 90 days. Database history keeps about 4 weeks more (moderation §9).
 
 **The policy changes in two places.** Both are proposals, **NOT approved until the owner says so**:
@@ -766,6 +770,18 @@ clear") gains the same exception.
 
 ## 9. Review history
 
+**Status after round 7: still blocking; the review cap is reached.** The lead's rule: stop and
+report what to cut. The proposed cuts below are **not applied and not reviewed**; each removes one
+open finding with the smallest change.
+
+| Open finding (round 7) | Proposed cut |
+|---|---|
+| Remove My Name unreachable for a banned reader (and after a rename) | **A ban deletes the banned account's mentions for good**, as a block does (no hide-and-return). Then a mention is always in `mentions` while it exists, and the menu rule needs no fallback |
+| D5 recovery: no confirmed-deletion phase; a ban makes the DELETE retry fail with `account_banned` | **Two phases in `comment_retraction`:** `deleting` until a `204`, then `confirmed`; a restart resumes from the phase. A retry answered `account_banned` or `403` ends with nothing taken back (said as a limit) |
+| D5 vs moderation: a comment held between the tap and the DELETE still answers `204` | **Drop the moderation exception:** a Delete tapped within 2 minutes takes the cards back whatever moderation did meanwhile (a held comment's card opens to "This comment is no longer here." anyway) |
+| Filtered names charged to the author; two charges in one post can roll back each other | **Do not charge names.** A filtered name is dropped silently. Accepted limit: probing the filter by name needs a real friend and one public comment per probe, under the posting limits (5 an hour new, 30 after) |
+| Retention after moderation removal (minor) | Fixed in §7 without review: a held or removed comment keeps its rows, hidden, until the comment row goes |
+
 | Round | Reviewer | Blocking | Handling |
 |---|---|---|---|
 | 1 | Codex | 9 (+5 minor) | All taken (canonical page later dropped, engine-owned delivery, local table, approximate throttle, DM-only mention cards, revalidated tap, nothing marked read, one recipients rule, `mention.page` persisted, privacy split) |
@@ -773,4 +789,5 @@ clear") gains the same exception.
 | 3 | Codex | 3 open + 2 new (+3 minor) | Whole address shown, rows without expiry, fresh catch-up after the tap, `showSiteComments` only. Not re-reviewed then |
 | 4 | Neon | 8 (+7 minor) | Late cards silent, check before touching the screen, bounded catch-up, `https`-only page, union count. Not re-reviewed then |
 | 5 | Rework for D1 to D5 (2026-12-10) | — | Public names with a server reference (1.1), spoofing (1.3), Remove My Name (1.4), person card (1.5), D5 unsend (2.2 step 5), privacy before and after (7), server tests S1 to S15 |
+| 7 | Codex (confirming) | 3 still open (Codex 2 and 3, Neon 3, 4, 6 in two groups) + 3 new (+2 minor) | Cap reached. Fixed without review: the asymmetric boundary rule (`.` before `@`, new 2), the server's friend rule stated everywhere (minor 4), §7 retention (minor 5). The rest: the proposed cuts above |
 | 6 | Codex (adversarial) and Neon in parallel, on round 5 | Codex 8 (+2 minor), Neon 7 (+1 minor) | All taken: lock order before the guard with a barrier test (both); Remove My Name reachable from the card and for a banned reader, blocks delete for good, unblock deletes raced rows (both); D5 durable: anchored to the comment's time, a retraction row before the DELETE, retried DELETE, unsends through the existing outbox-aware path, late self copies, mention cards only (both); token-loss paths and one token per person (both); the server requires an accepted DM on both sides (Codex); report `mentions_copy` (Codex); serialized length (both); ranges moved by the trim (Neon); a filtered name dropped and counted, never the post refused (Neon); no page in `userInfo` (Neon); boundary spaces between tokens (Neon) |

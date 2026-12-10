@@ -395,11 +395,11 @@ mentioned, which the visible text says anyway.
 - **Unit, FeatureUI:** the suggestion filter (accents, handles, order, blocked and self out); the
   composer's mention model (Backspace deletes a unit, caret snaps, an edit inside breaks it,
   typing after it, marked text untouched, trims and offsets); the measurer's shown words,
-  styles and tap ranges; own vs incoming, self wash.
+  styles and tap ranges; own vs incoming, a mention of the user has no wash.
 - **Server:** the hourly cap in `TestPingCap`.
 - **UI (fixtures, `-PlainTestMessages`):** type `@`, see the list, filter, pick, send, see the
   mention in the bubble; tap it, the card opens; Backspace removes the unit; a mention of you
-  shows the wash; a member who left shows the sent words; a hardware Return picks.
+  looks like any mention; a member who left shows the sent words; a hardware Return picks.
 - **Captures:** matrix rows se, 17, max, duo-outer, duo-inner, 17-dark, 17-ax3 (no RTL row
   exists); frame strips of the list appearing and leaving and of a mention arriving.
 - **Perf:** signposts `messages.mention.suggest` (from the `@` keystroke to the list's first
@@ -424,7 +424,7 @@ unread count until read); that is true since mentions began, not new here.
 3. Server: the hourly cap and its flow test.
 4. FeatureUI: `MentionSuggestions` filter, the suggestion card, the composer's mention model and
    field behavior, hardware keys, VoiceOver; tests.
-5. FeatureUI: measurer and cell (shown words, styles, wash, taps, actions); the list's `@` mark.
+5. FeatureUI: measurer and cell (shown words, styles, taps, actions); the list's `@` mark.
 6. ShellUI: the adapter, the tap to the person card (comment-person's seam; needs that lane
    merged first, or merged into this branch), fixtures for captures.
 7. UI tests, signposts, docs (decisions, state-rules, ui-reference, protocol §8/§9, api §15),

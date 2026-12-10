@@ -558,6 +558,25 @@ plainbrowser.com/help (§15).
   last TestFlight build; `testflight.sh` refuses to upload until `help-build.sh --approve`
   records that the lead read it.
 
+**Release notes by version** (as built, 2026-12-10; `docs/research/team-assistant-next.md` §1).
+Lanes add one line per user-visible change to `docs/help/releases/next.md`
+(`- New|Changed|Removed|Fixed <article-id>: <text>`, at most 160 characters; how:
+`docs/help/releases/README.md`). At the cut `testflight.sh` renames it to `<build>.md`, with the
+version `project.yml` gives the build and the time of the cut, and starts a fresh `next.md`; it
+refuses when `next.md` has no lines, `--dry-run` only says what it would do, and a failed archive
+or upload puts the note back. `help-build.sh` puts a `releases` array only into the bot's copies:
+`help-<build>.json` holds the notes up to that build, `help-dev.json` every note plus `next.md`
+as build 0 ("unreleased"). The app's `help.json` has none, and the lead's approval gate leaves
+the notes out (the lint checks them: rule 7). For a question from build B the bot reads the
+newest notes in its help directory and adds a tagged, escaped `<releases>` block: the person's
+version (the note at or before B), every line of newer builds, and the Removed lines already in
+their version ("where did X go"); lines whose article was retrieved first, then the newest,
+within 600 estimated tokens. Production never shows an unreleased line. The instructions name
+only versions the notes give, never a date or "the next version", and Check refuses any other
+version, dates and "next version" while letting "it's in Plain 1.3, update to get it" through.
+Cost: +600 input tokens at most, +$0.00006 an answer on gpt-6-luna. A build off the yyMMddHHmm
+scale that no note names gets no block; a note's `cut` orders Xcode Cloud's own build numbers.
+
 ### 5.3 Knowing the asker's version
 
 Layer 1 is the build's own help: nothing to know. A report and a layer 2 question carry the
@@ -1653,8 +1672,9 @@ other (its expected article, or an honest fallback; an unrelated stated article 
 a thread can answer) are dumped but not counted. Optimistic: the same lane wrote the articles' keys
 and most rows.
 Release: `help-build.sh --build <n>` stamps and filters only for a yyMMddHHmm build number (the
-scale of `since`), and the bot's `help-<n>.json` is a byte copy of the app's bundle; an Xcode Cloud
-build ships the committed bundle and the bot gets that same file (`--bot <n>`). An article whose
+scale of `since`), and the bot's `help-<n>.json` has the app's bundle's articles plus the release
+notes up to n (§5.2); an Xcode Cloud build ships the committed bundle and the bot gets those same
+articles (`--bot <n>`), stamped with n. An article whose
 `changed` is later than the build being compiled stops the compile: only its newest wording is kept.
 
 **Layer 2's interface (Go, the bot):** `Answer(ctx, Request) (Reply, error)` with

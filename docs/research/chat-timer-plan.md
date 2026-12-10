@@ -972,10 +972,20 @@ them, with the tests added here.
 | R27 | **The sender who leaves** keeps that countdown's effects off on that device for good, rejoined or not | Codex r3 2 | `CR.senderLeaves` |
 | R28 | **Suppression ends only with a tap on this device.** After a leave or block, a reminder or card comes back only for an answer tapped on this device after the suppression (an answer's `seq` alone cannot tell old consent from new) | Codex r3 3 | `CR.rejoinNeedsNewAnswer` |
 | R29 | **Tombstones outlive sign-out.** Consumed reminders and dismissed cards stay recorded by countdown key through a sign-out, deleted a day after the countdown's end | Codex r3 4 | `CR.tombstonesSurviveSignOut` |
+| R30 | **One conflict test, in server time only** (replaces §14.9 Neon #2's "matches neither clock"). The local record keeps the pushed `e` exactly as the push or channel sent it (server time), never the value Plain wrote into the card after converting it (G2). A conflict is that raw `e` differing from the encrypted countdown's server-time end by more than 2 s, or a server end, cancel or replacement the fold does not hold (R7). The phone's clock never enters the test, so a skewed clock neither makes nor hides a conflict | Codex r4 5 | `CR.conflictUsesRawPushedEnd` (C) |
+| R31 | **A server end is never a dismissal** (replaces §14.10 Neon #9, "may be recorded as dismissed"). When R7 finds a conflict on a pushed card, any dismissal recorded for that card's key since the push is cleared: the card is gone (R8), not dismissed, and a local card may start in the foreground while `ActivityStartable` holds. A swipe on a card whose server state agrees with the fold stays a dismissal | Codex r4 6 | `CR.serverEndIsNotDismissal` (C) |
 
-Round 3 (the last, 2026-12-09): Codex, 4 blocking (`edge-r3-codex.md`): R26 to R29 above. Neon
+Round 3 (2026-12-09): Codex, 4 blocking (`edge-r3-codex.md`): R26 to R29 above. Neon
 could not run (its quota was exhausted: "Individual quota reached … Resets in 1h31m", `edge-r3-neon.md`);
-its rounds 1 and 2 are taken in full. Nothing is left open by design.
+its rounds 1 and 2 are taken in full.
+
+Round 4, gate close (2026-12-09, after steps B and C were built; the owner's gate wants both
+reviewers on the final table): Codex (`edge-r4-codex.md`) confirms R26 to R29 each resolve their
+round 3 finding, and finds 2 blocking in the code-review amendments: R30 and R31 above. **The code
+does not yet follow R30 and R31** (it still accepts either clock, and may record a server end as a
+dismissal); that change and their tests belong to the build step after the gate passes. Neon could
+not run again (quota, `edge-r4-neon.md`). Codex re-read R30 and R31: PASS (`edge-r5-codex.md`). **The gate is not passed** until Neon reads
+the final table.
 
 ### 14.9 Code review of step B (2026-12-09)
 

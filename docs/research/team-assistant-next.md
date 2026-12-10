@@ -1,0 +1,113 @@
+# Plain Team: release knowledge, device details, the owner's replies (design, 2026-12-10)
+
+Owner requests of 2026-12-10 (docs/feedback.md). Every user-facing string here is a draft for the owner unless marked approved.
+
+**Owner decisions (2026-12-10):**
+- Chat access: option A, every chat.
+- His manual replies carry no byline.
+- The device card shares the exact model.
+- Release notes may live in the public repository.
+- The approved A welcome: "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. I can read this chat and may answer myself."
+
+## Facts from the code today
+
+- **The chat is end-to-end encrypted to Plain Team's own program** (the `plain-team` service, tools/plain-friends). The Messages server holds only ciphertext. The bot decrypts what is sent to it.
+- **Questions answered on the phone never leave it.** Without AI consent nothing is sent: TeamChat.swift `askCloud` runs only with `consent.yes`.
+- **The build is already sent, without asking.** With consent, each question (`team_q`) carries `build` (CFBundleVersion) and `lang` inside the encrypted body (TeamBodies.swift:156). The privacy text says so. It is not a header, and it never goes to the provider (assist/prompt.go has no build).
+- **The server already keeps help per build.** `PLAIN_TEAM_HELP_DIR` holds `help-<build>.json`, one for each TestFlight build. `scripts/testflight.sh` writes it (`help-build.sh --bot`), and old ones stay. The dev server falls back to `help-dev.json` for Plain Dev builds. An article's `since` drops it from builds older than it.
+- **What the bot stores, in SQLite on the service's volume.** The app does not encrypt this data at rest; Railway's volume encryption was not checked.
+  - With consent, an AI question's text is kept until it is answered. Then the text is emptied, and the row goes at its deadline (team_work.go:172, :120).
+  - The thread (questions and answers) is kept **per account, not per device or thread**, for **24 h** (`assist_turns`, `ThreadLifetime`). It is deleted when the person withdraws consent or deletes their account.
+  - **Send to Abe** keeps a report: subject, the person's words, version, build, iOS, device class, language. The owner gets it by email (Resend) and in `plain-team feedback list|show`. He answers with `feedback reply`, as an encrypted text in the chat with the byline "Abe". Open reports close after 180 days. Closed ones are deleted 90 days later.
+- **What a person at Plain can read today:** reports only, by email and by command. No command reads a chat. Anyone with shell access to the volume could read the last 24 h of AI threads directly; nothing exposes them.
+
+## 1. Release knowledge by version
+
+**Recommendation.** Each build gets one note, written for the model. The server picks the notes for the person's build, so the model still fetches nothing.
+
+- **Where.** Lanes add lines to `docs/help/releases/next.md`. At the cut, `testflight.sh` renames it to `docs/help/releases/<build>.md` and compiles every note into `help-<build>.json` (a `releases` array). It refuses to cut when `next.md` is missing or empty. The lint checks every line: one of New, Changed, Removed or Fixed, at most 160 characters, an article id that exists (or is removed), and only control names that are in the app. An article whose `since` is a released build must be named in that build's note.
+- **Public?** The repository is public, so the notes' text is public, like the articles. They are never in the app and never served. Keeping the text private would need the private repository and a manual upload. Not recommended: two sources drift.
+- **What goes into a call.** The person's version name, plus the newer builds' lines (`build > theirs`). Lines whose article is among the 3 retrieved come first, then the newest. The budget is 600 tokens.
+  - Prompt rule: when a newer line matches, say it comes in a newer version and to update. Only shipped versions may be named; dates and future versions never.
+  - Removed lines answer "where did X go".
+- **Dev and production.** Production holds only released notes. Dev also gets `next.md` as "unreleased", for Plain Dev builds.
+- **Cost.** +600 input tokens at most: +$0.00006 an answer on gpt-6-luna ($0.10 per 1M). An answer costs about $0.0005 today. No new service.
+- **Evals.** About 30 rows, English and Spanish, with a `build` field and fixture bundles for fake builds:
+  - a feature only in a newer build: says update, no steps;
+  - a feature that was removed: says so and gives the replacement;
+  - a person on an old build: answers with the old build's names.
+
+## 2. Device details on request
+
+**Recommendation.** The model can only pick a reason. The server decides whether the ask is allowed, and the app shows a fixed card. Nothing is sent before Share.
+
+- **Schema.** A new kind, `device`, with `reason` in `version | screen | problem`. The ask's words are fixed lines per reason (owner's wording), never the model's text.
+- **Cap (server).**
+  - At most 2 asks in a 24-hour thread.
+  - Never two assistant turns in a row.
+  - After Not Now: one more ask at most, and only 2 or more questions later.
+  - An ask over the cap becomes the fixed "not sure" line.
+- **The card (drafts).**
+  - Ask lines:
+    - version: "To check this for your version, can I see these details?"
+    - screen: "It depends on your device. Can I see these details?"
+    - problem: "To look into this, can I see these details?"
+  - Rows (the report card's `TeamDeviceFacts`, already shown on Send to Abe): "Plain 1.3 (2612101200)", "iOS 27.2", "iPhone, small screen", "English".
+  - Buttons: "Share", "Not Now".
+  - After a choice the card folds into a small capsule: a check and "Shared", or "Not shared". Reduce Motion crossfades instead.
+  - The details are never shown as a message.
+- **Not in the list:** the exact iPhone model, any identifier, location, the page, messages, settings. The model is an owner choice: it is more useful for hardware bugs, and it narrows who the person is.
+- **Wire.**
+  - Share sends `team_device {v, in_reply_to, version, build, ios, device, lang}`, encrypted.
+  - Not Now sends `team_device {v, in_reply_to, declined: true}`.
+  - The server checks closed formats: version `^\d{1,2}\.\d{1,2}(\.\d{1,2})?$`, build `^\d{10}$` and at most the newest shipped build, ios `^\d{2}\.\d{1,2}(\.\d{1,2})?$`, device in {phone-small, phone-large, tablet}, lang in {en, es}. Anything else is dropped. The details are kept only with the thread (24 h) and treated as data in a tagged block.
+  - Either choice triggers one more call for the waiting question. With details, the model answers with them. Declined, it says once what it cannot check and tries another way.
+- **Wider sharing with OpenAI.** Draft sentences for the owner:
+  - Consent card, added: "If you tap Share when it asks, it also gets your Plain and iOS versions and your kind of device."
+  - Privacy, added after "…the help they need;": "if you tap Share when it asks, also your version of Plain, your iOS version and your kind of device (never the model), kept with that chat for a day;"
+- **Cost.** One more call for each Share or Not Now: about $0.0005. The details add about 40 tokens. A new cap counter is needed; no new service.
+- **Apple setup.** None: the details come from `UIDevice.systemVersion`, the bundle and the screen width.
+- **Variables.** `PLAIN_TEAM_DEVICE_ASK=on|off`: dev on, production off until the owner approves.
+- **Evals.**
+  - It asks only when useful: a plain how-to never asks.
+  - It never asks twice in a row, and a refusal is respected.
+  - "Device info" written into a question is ignored.
+  - Spoofed fields are refused: fault rows plus Go table tests.
+- **Screens.** The card on every matrix row, Duo inner and the largest text included. Frame strips for its arrival and for Share, in normal motion and Reduce Motion.
+
+## 3. The owner reads and answers Plain Team chats
+
+**Chosen: option A** (owner, 2026-12-10). The text below first gave the recommendation, B.
+
+**Recommendation was option B.** The owner sees and answers the chats where the person tapped Send to Abe. Every approved word stays true, and nothing new is collected.
+
+- **Option A (every chat).** He can help without being asked and can catch a bad AI answer. But every question would have to go to the server and be kept, including from people who said No to AI. Today those never leave the phone. The welcome, consent card and privacy text would all have to change.
+- **Option B (Send to Abe only).** No new data flows and no wording changes. He misses people who never tap Send to Abe.
+  - B, extended: the Send to Abe card adds "Include this chat" (off by default). The last day of the chat then goes with the report.
+
+**If he picks A, the wording before and after (his to approve):**
+- **Welcome.**
+  - Before: "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. If something's broken, tap Send to Abe and I'll read it myself."
+  - After: "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. I can read this chat and may answer myself."
+- **Consent card.** No change needed: the welcome tells everyone before they write.
+- **Privacy.**
+  - Before: "Questions you ask in that chat are answered on your phone from help that comes with Plain, and stay on that phone, until you agree…"
+  - After: "Questions you ask in that chat, and the answers, go encrypted to Plain Team, which keeps them for 30 days so Plain's owner can read them and answer himself. Answers come from help on your phone until you agree…"
+  - Add to the retention line: "Plain Team keeps this chat's questions and answers for 30 days."
+- **Retention.** 30 days, deleted by the maintenance pass, on account deletion, and when the person deletes the chat.
+
+**Built the same either way:**
+- **His replies** go through the existing owner path. The bot writes the mark (`by: owner`), as an encrypted text in the same chat, with the same push as any friend message.
+  - No "AI" byline, no "Automatic", no "human" label.
+  - Open question: keep today's "Abe" byline (as on his report replies) or show none.
+  - The byline comes only from the bot's mark. A `team_a` can only show Automatic or AI, and only the server's `"ai": true` shows AI.
+  - Tests: an AI answer cannot lose its AI byline; an owner reply cannot gain it; a model reply can never write `by: owner`.
+- **The model sees his replies** as prior turns in an `<abe>` block. Rules: never contradict him, never write as him, never say a person will answer. Eval rows for each.
+- **Access.** Operator commands over `railway ssh`, the same login as the moderation commands. No new HTTP surface.
+  - `plain-team chats list [--json]`: metadata only, at most 50 rows.
+  - `plain-team chats show <account>`: one thread per call.
+  - `plain-team chats reply <account> --text <base64url>`.
+  - Every show and reply is audited (time, account, action, `--operator`) and kept 1 year.
+  - Limits: 60 shows and 30 replies an hour. No bulk export.
+- **Variables.** `PLAIN_TEAM_CHAT_READ=on|off`: dev on, production off until he approves. With A, also `PLAIN_TEAM_CHAT_DAYS=30`.
+- **Cost.** None new: storage only, no provider calls.

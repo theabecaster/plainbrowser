@@ -1153,7 +1153,7 @@
   "line": "which",
   "articles": [
    "site-settings",
-   "desktop-site"
+   "permissions"
   ]
  },
  {
@@ -1232,10 +1232,11 @@
   "id": "G31",
   "q": "show me all my tabs",
   "lang": "en",
-  "kind": "mightBe",
-  "line": "mightBe",
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "tab-switcher"
+   "tab-switcher",
+   "tab-layout"
   ]
  },
  {
@@ -1792,7 +1793,7 @@
   "line": "which",
   "articles": [
    "translate",
-   "show-original"
+   "zoom"
   ]
  },
  {

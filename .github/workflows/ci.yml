@@ -295,7 +295,7 @@ jobs:
             "-only-testing:WebEngineTests/EdgeCaseTests/localHTTPLoadsWithoutWaitingOnHTTPS()" > $PLAIN_WARM_LOG 2>&1
             grep -qF "localHTTPLoadsWithoutWaitingOnHTTPS() passed" $PLAIN_WARM_LOG && exit 0
             grep -qF "localHTTPLoadsWithoutWaitingOnHTTPS() started" $PLAIN_WARM_LOG && exit 1; exit 2' warm $udid \
-            || { warm=$?; (( warm == 130 || warm == 143 )) && exit $warm; { grep -hE "error:|✘|passed|failed" build/warm-*.log(N) /dev/null | grep -v "id=" | tail -15; } || true; }
+            || { warm=$?; (( warm == 130 || warm == 143 || warm == 3 )) && exit $warm; { grep -hE "error:|✘|passed|failed" build/warm-*.log(N) /dev/null | grep -v "id=" | tail -15; } || true; }
           rc=0
           scripts/test.sh $args || rc=$?
           scripts/lib/ci-report.zsh "PlainKit on iOS"
@@ -356,6 +356,9 @@ jobs:
           echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Test isolation
+        # Before anything launches Plain (the warm-up does, ahead of scripts/test.sh's own check).
+        run: scripts/lib/check-isolation.zsh
       - name: Restore the compilation cache
         uses: actions/cache/restore@v6
         with:
@@ -394,17 +397,20 @@ jobs:
           trap 'xcrun simctl shutdown $udid >/dev/null 2>&1; xcrun simctl delete $udid >/dev/null 2>&1' EXIT
           sim_prepare $udid
           # Exit 0: it passed; 1: it ran and did not; 2: it never started (sim_warm_screen_time).
-          # A try that did not pass leaves the app and the test runner running: ended before the next.
-          PLAIN_WARM_APPS="dev.abrahamgonzalez.plainbrowser dev.abrahamgonzalez.plainbrowser.uitests.xctrunner" \
+          # A try that did not pass leaves the app and the test runner running: ended before the
+          # next (3 when they can't be, and the job stops).
+          PLAIN_WARM_APPS="dev.abrahamgonzalez.plainbrowser dev.abrahamgonzalez.plainbrowser.uitests.xctrunner"
           sim_warm_screen_time $udid zsh -c 'xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan Check \
             -destination "id=$1" -derivedDataPath build/sim test-without-building \
             -only-testing:PlainUITests/ShellTests/testTypeAndGo > $PLAIN_WARM_LOG 2>&1
             grep -qF "Executed 1 test, with 0 failures" $PLAIN_WARM_LOG && exit 0
             grep -qF "testTypeAndGo]'"'"' started" $PLAIN_WARM_LOG && exit 1; exit 2' warm $udid \
-            || { warm=$?; (( warm == 130 || warm == 143 )) && exit $warm; { grep -hE "error:|failed|Executed" build/warm-*.log(N) /dev/null | grep -v "id=" | tail -15; } || true; }
+            || { warm=$?; (( warm == 130 || warm == 143 || warm == 3 )) && exit $warm; { grep -hE "error:|failed|Executed" build/warm-*.log(N) /dev/null | grep -v "id=" | tail -15; } || true; }
           # XCTest leaves the warm-up's app running, and the first test's launch then waits to end
-          # it: 90 s and "does not have a process ID" (run 48548890173). It goes now, by launchd.
-          with_timeout 120 xcrun simctl terminate $udid dev.abrahamgonzalez.plainbrowser >/dev/null 2>&1 || true
+          # it: 90 s and "does not have a process ID" (run 48548890173). It and the test runner go
+          # now, by launchd, and are checked gone; the tests don't start beside them.
+          sim_stop_apps $udid $(( EPOCHSECONDS + 120 )) $=PLAIN_WARM_APPS \
+            || { print "the warm-up's app or test runner is still running"; exit 1; }
           enumerate() {
             xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan $PLAN -destination "id=$udid" \
               -derivedDataPath build/sim test-without-building -enumerate-tests -test-enumeration-style flat \

@@ -176,7 +176,8 @@ When the test Macs' queue is long, a lane may run its tier 2 on the hosted runne
   artifact the run lists (the result bundles, build and warm-up logs) to
   `build/ci-runs/<lane>-<run>/` and prints the path. If any of them can't be saved, the run is
   kept and its link printed. Flaky tests also go into `build/flaky.log`, as `check.sh`'s do. A
-  clean pass is deleted unsaved; `--keep` keeps any run.
+  run whose log has a `ci-save:` line (the simulator warm-up needed another try, or failed) is
+  saved the same way. A clean pass is deleted unsaved; `--keep` keeps any run.
 - **The account runs at most 5 macOS jobs at once**, shared by every lane and `dev`'s own runs (a
   tier-2 run takes 3). When several lanes are waiting, the Mac queue may still be the faster one.
 

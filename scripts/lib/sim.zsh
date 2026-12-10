@@ -197,7 +197,9 @@ sim_boot_quiet() {
 # which waiting can't fix). It runs again until it passes, each try at most 5 minutes in a process
 # group of its own (with_timeout_group: no try outlives its limit) and all of them at most 25, so
 # the wait ends when a page has loaded, never on a guess. Each try's log is $PLAIN_WARM_LOG, set
-# here to build/warm-<try>.log. Returns 1 when no try passed (the caller says why and goes on).
+# here to build/warm-<try>.log. Returns 1 when no try passed (the caller says why and goes on),
+# 3 when a try's apps could not be ended (the simulator is not fit for the tests). A warm-up that
+# needed more than one try, or failed, prints a "ci-save:" line, so ci.sh keeps the run's logs.
 # The simulator's own processes are not in the try's group: after a try that did not pass, the
 # apps $PLAIN_WARM_APPS names (bundle ids; the UI warm-up's app and its test runner) are ended
 # and checked gone before the next (sim_stop_apps), and when that can't be confirmed no other try
@@ -219,6 +221,8 @@ sim_warm_screen_time() {
       >/dev/null 2>&1 || rc=$?
     if (( rc == 0 )); then
       print -u2 "sim: a page loaded after $(( EPOCHSECONDS - start )) s ($tries tries): Screen Time answers"
+      # ci.sh saves a run that says so before deleting it: the failed tries' logs explain it.
+      (( tries == 1 )) || print -u2 "ci-save: the warm-up needed $tries tries (build/warm-*.log)"
       return 0
     fi
     # Interrupted (the step was cancelled): no more tries.
@@ -226,10 +230,14 @@ sim_warm_screen_time() {
     # The test never ran: no wait helps; the tests themselves say why.
     (( rc == 2 )) && { print -u2 "sim: the warm-up test did not run (build/warm-$tries.log)"; break; }
     # A try's app still running would race the next one for the simulator: no more tries then.
-    sim_stop_apps $udid $(( start + 1500 )) ${=PLAIN_WARM_APPS:-} \
-      || { print -u2 "sim: an app of try $tries may still be running; no more tries"; break; }
+    if ! sim_stop_apps $udid $(( start + 1500 )) ${=PLAIN_WARM_APPS:-}; then
+      print -u2 "sim: an app of try $tries may still be running; no more tries"
+      print -u2 "ci-save: the warm-up could not end its apps"
+      return 3
+    fi
   done
   print -u2 "sim: no page loaded after $(( EPOCHSECONDS - start )) s ($tries tries)"
+  print -u2 "ci-save: no warm-up try passed (build/warm-*.log)"
   return 1
 }
 

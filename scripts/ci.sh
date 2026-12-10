@@ -131,8 +131,9 @@ save_run() {
   print -u2 "ci: saved run $run's logs and artifacts to $dir (failures.txt first)"
 }
 # The run's flaky tests (ci-report.zsh's "flaky-id:" lines), added to build/flaky.log as check.sh
-# does: time, lane, the local commit, plan and test. Prints how many; fails when the log could
-# not be read or parsed, or flaky.log not written (the run is then kept).
+# does: time, lane, the local commit, plan and test. Prints how many, plus one when the run asks
+# to be saved ("ci-save:" lines, printed too); fails when the log could not be read or parsed, or
+# flaky.log not written (the run is then kept).
 note_flaky() {
   local log ids
   log=$(gh run view $run -R $repo --log 2>/dev/null) || return 1
@@ -147,7 +148,14 @@ note_flaky() {
     print -r -- $ids | sed 's/^/  /' >&2
   fi
   local -a list=(${(f)ids})
-  print -r -- ${#list}
+  # A "ci-save:" line (a warm-up that needed another try, or failed) counts too: the run is saved.
+  print -r -- $log | awk -F'\t' 'match($3, /^[0-9TZ:.-]+ ci-save: /) { sub(/^[0-9TZ:.-]+ /, "", $3); print $3 }' \
+    | sort -u >&2 || return 1
+  if print -r -- $log | awk -F'\t' '$3 ~ /^[0-9TZ:.-]+ ci-save: / { found = 1 } END { exit !found }'; then
+    print -r -- $(( ${#list} + 1 ))
+  else
+    print -r -- ${#list}
+  fi
 }
 cleanup_remote() {
   (( pushed )) || return 0

@@ -315,6 +315,9 @@ extension BrowserViewController {
         // After the first frame: is there a copied link to offer (asked without reading it)?
         refreshCopiedLink()
         Task { [weak self, session] in
+            #if DEBUG
+            await Self.debugSlowRestore()
+            #endif
             let restored = await session.start()
             guard let self else { return }
             if let restored, self.currentTab == nil { self.show(restored) }

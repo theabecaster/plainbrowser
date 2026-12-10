@@ -94,9 +94,12 @@ public final class NoticesCenter {
     public private(set) var pageFailed = false
     /// One toast per open (design §7): set when one was offered in this activation.
     @ObservationIgnored private var toldThisOpen = false
-    /// Bumped by `reset`, so an answer for a session that has gone is dropped, and a toast
-    /// queued for it never shows.
+    /// Bumped by `reset` and by a server without Notices, so an answer still on its way is
+    /// dropped.
     @ObservationIgnored public private(set) var generation = 0
+    /// The account's session: bumped by `reset` only. A toast is kept for it, so one owed to
+    /// this account survives Notices going off and on, and never shows for another account.
+    @ObservationIgnored private var session = 0
     /// Every request takes the next tick as it starts (`written`: the last request that wrote each
     /// entry). Answers about one revision are reconciled so they only move forward (`reconciled`);
     /// the ticks keep removals from being undone by an older read.
@@ -248,6 +251,7 @@ public final class NoticesCenter {
     /// Signed out, or another account: everything goes.
     public func reset() {
         generation += 1
+        session += 1
         reading?.cancel()
         reading = nil
         availability = .unknown
@@ -410,10 +414,10 @@ public final class NoticesCenter {
         public var id: String
         public var kind: NoticeRules.ToastKind
         public var host: String?
-        /// The session it belongs to (`generation`) and the revision it tells: a toast queued
-        /// under a sheet never shows for an account that has since gone, or for a decision that
-        /// has since changed.
-        public var generation = 0
+        /// The session it belongs to and the revision it tells: a toast queued under a sheet
+        /// never shows for an account that has since gone, or for a decision that has since
+        /// changed.
+        public var session = 0
         public var rev = 0
         /// `toldTick` when its claim began: Notices showing the entry while the server answered
         /// keeps it from being held for a later open.
@@ -423,7 +427,7 @@ public final class NoticesCenter {
 
     /// The toast still speaks for this session and this decision: checked just before it shows.
     public func stillCurrent(_ toast: Toast) -> Bool {
-        guard toast.generation == generation, availability == .available else { return false }
+        guard toast.session == session, availability == .available else { return false }
         guard let now = notice(toast.id) else {
             // Past the pages read since: nothing here says it changed (`claimToast` asks the
             // server before a held one shows), unless an answer removed it.
@@ -442,6 +446,7 @@ public final class NoticesCenter {
         // Bound to this session and this claim: a claim that outlives a sign-out never joins the
         // next account's, nor ends its lock.
         let generation = self.generation
+        let session = self.session
         claimID &+= 1
         let mine = claimID
         claiming = true
@@ -482,15 +487,16 @@ public final class NoticesCenter {
             spending = nil
             if let key = keys.first(where: { $0.id == candidate.id }), let entry = notice(key.id), entry.rev == key.rev,
                let kind = NoticeRules.toastKind(entry), !told(id: key.id, since: claimedAt) {
-                spending = Toast(id: entry.id, kind: kind, host: entry.host, generation: generation, rev: entry.rev, claimedAt: claimedAt)
+                spending = Toast(id: entry.id, kind: kind, host: entry.host, session: session, rev: entry.rev, claimedAt: claimedAt)
                 keep(spending)
             }
         }
         guard generation == self.generation else { return nil }
         guard agreed else {
             // No answer: kept for the next open, which shows it only if the server did count it
-            // seen (a claim it never got is claimed again then, as any unseen entry).
-            if let spending, notice(spending.id) == nil || told(spending, since: claimedAt) { release(spending) }
+            // seen (a claim it never got is claimed again then, as any unseen entry). An entry
+            // missing from the list now may only be past the pages read: the next open asks.
+            // Notices showing it meanwhile already ended it (`told`).
             return nil
         }
         if let spending { release(spending) }
@@ -498,7 +504,7 @@ public final class NoticesCenter {
         guard !toldThisOpen, let now = notice(candidate.id), acknowledged.contains(now.key), let kind = NoticeRules.toastKind(now) else {
             return nil
         }
-        let toast = Toast(id: now.id, kind: kind, host: now.host, generation: generation, rev: now.rev, claimedAt: claimedAt)
+        let toast = Toast(id: now.id, kind: kind, host: now.host, session: session, rev: now.rev, claimedAt: claimedAt)
         // Notices showed it while the server answered: it was seen there.
         if told(toast, since: claimedAt) { return nil }
         toldThisOpen = true
@@ -532,14 +538,14 @@ public final class NoticesCenter {
     /// the server, so a decision that moved on meanwhile never toasts. Nil: the server couldn't
     /// say.
     private func stillStands(_ held: Toast) async -> Bool? {
-        guard held.generation == generation, availability == .available else { return false }
+        guard held.session == session, availability == .available else { return false }
         if notice(held.id) != nil || removedAt[held.id] != nil || next == nil { return stillCurrent(held) }
         do {
             let now = try await client.one(held.id)
-            guard held.generation == generation, availability == .available else { return false }
+            guard held.session == session, availability == .available else { return false }
             return now.rev == held.rev && NoticeRules.toastKind(now) == held.kind && now.seen
         } catch {
-            guard held.generation == generation else { return false }
+            guard held.session == session else { return false }
             switch error {
             case .notFound, .unavailable, .notSignedIn: return false
             default: return nil

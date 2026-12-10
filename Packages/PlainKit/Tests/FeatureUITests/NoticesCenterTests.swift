@@ -816,6 +816,50 @@ import Testing
         #expect(center.heldToast == nil && defaults.dictionary(forKey: NoticesCenter.pendingKey) == nil)
     }
 
+    // MARK: Review round 13 (Codex)
+
+    /// The open's read takes the claimed entry off the pages held while the claim is with the
+    /// server, and the claim's answer is lost: the toast is still kept, and the next launch
+    /// shows it.
+    @Test func aLostClaimForAnEntryPastThePagesReadIsStillKept() async throws {
+        let (defaults, name) = Self.scratchDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(ModerationNotice(id: "r1", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now.addingTimeInterval(-3600), host: "example.com", text: "x"), toast: true)
+        for i in 0..<50 {
+            await server.add(ModerationNotice(id: "h\(i)", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now.addingTimeInterval(Double(i + 1)), text: "x"))
+        }
+        let box = CenterBox()
+        let hooked = Hooked(server: server) { path in
+            guard path.hasSuffix("/notices/seen"), !box.hooked, let center = box.center else { return }
+            box.hooked = true
+            await center.becameActive()
+        }
+        let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now }, defaults: defaults)
+        box.center = center
+        await center.becameActive()
+        await server.fail("seen", with: .lost)
+        #expect(await center.claimToast() == nil)
+        #expect(center.notice("r1") == nil && center.heldToast?.id == "r1")
+        let next = Self.relaunch(server, defaults)
+        await next.becameActive()
+        #expect(await next.claimToast()?.id == "r1")
+    }
+
+    /// Notices off and on again on the same account: the toast it owes still shows.
+    @Test func aKeptToastOutlivesNoticesGoingOffAndOn() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        center.hold(try #require(await center.claimToast()))
+        await server.setRoutesOff(true)
+        await center.becameActive()
+        #expect(center.availability == .unavailable)
+        await server.setRoutesOff(false)
+        await center.becameActive()
+        #expect(await center.claimToast()?.id == "r1")
+    }
+
     // MARK: Wording
 
     /// A release build's entries point at production's support page, never dev's.

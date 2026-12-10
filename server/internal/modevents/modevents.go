@@ -929,14 +929,16 @@ type ReportEntryTarget struct {
 
 // ReportEntryTargets reads, without locks, the reports closed since this
 // feature's migration (0031) whose reporter has no entry: a previous build
-// closed them during the deploy, and only this build writes entries.
-func ReportEntryTargets(ctx context.Context, q db.Querier) ([]ReportEntryTarget, error) {
-	rows, err := q.Query(ctx, `WITH since AS (SELECT applied_at FROM schema_migrations WHERE version = 31)
-		SELECT 'message', r.report_id FROM reports r, since WHERE r.state = 'closed' AND r.closed_at >= since.applied_at
+// closed them during the deploy, and only this build writes entries. Only
+// closes of the last 30 days: an entry retention removed (90 days after its
+// close at the soonest) is never written again.
+func ReportEntryTargets(ctx context.Context, q db.Querier, now time.Time) ([]ReportEntryTarget, error) {
+	rows, err := q.Query(ctx, `WITH since AS (SELECT greatest(applied_at, $1::timestamptz - interval '30 days') AS t FROM schema_migrations WHERE version = 31)
+		SELECT 'message', r.report_id FROM reports r, since WHERE r.state = 'closed' AND r.closed_at >= since.t
 			AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'report' AND e.report_kind = 'message' AND e.report_id = r.report_id AND e.account_id = r.reporter)
-		UNION ALL SELECT 'comment', r.id FROM comment_reports r, since WHERE r.state = 'closed' AND r.closed_at >= since.applied_at
+		UNION ALL SELECT 'comment', r.id FROM comment_reports r, since WHERE r.state = 'closed' AND r.closed_at >= since.t
 			AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'report' AND e.report_kind = 'comment' AND e.report_id = r.id AND e.account_id = r.reporter)
-		ORDER BY 1, 2`)
+		ORDER BY 1, 2`, now)
 	if err != nil {
 		return nil, err
 	}

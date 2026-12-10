@@ -829,6 +829,12 @@ Where the build differs from the text above, and why:
   a repeated `reports close`, and the backfill, give reporters the entries of reports a previous
   build closed during the deploy; a push retry goes only to the devices that missed it
   (`mod_outbox.pushed_to`).
+- Review 15: an unban whose decision is not the account's ban now is refused until the backfill
+  repairs it; a restore whose snapshot holds an earlier ban than the bucket's object takes the
+  object's time, so the backfill repairs the decision; reporters' entries are backfilled only for
+  closes of the last 30 days (retention never brings one back); a push counts toward the day's two
+  from its first delivery (`first_pushed_at`), and a row some device took ends `sent` (`partial`)
+  whatever stops it later.
 - `--mistake` retracts only while no app ever acknowledged any revision of the decision
   (`seen_rev = 0`), not only the current one: a person who saw "Comment Hidden" is told of the
   reversal.

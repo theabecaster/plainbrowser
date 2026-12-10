@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/ops"
 )
@@ -82,6 +83,15 @@ func TestBackfillWaitsForUnban(t *testing.T) {
 	}
 	ana := e.user("ana")
 	oldBan(ana) // a previous build's ban: no decision
+	// The package's tests run one at a time: the process's deadlock count
+	// moves only for this test's transactions. Backfill and unban keep one
+	// lock order, so none is broken (and retried).
+	deadlocks := db.Deadlocks()
+	defer func() {
+		if got := db.Deadlocks() - deadlocks; got != 0 {
+			t.Errorf("%d deadlocks between backfill and unban", got)
+		}
+	}()
 	// The unban's transaction, open: the account row locked, the ban gone.
 	tx, err := e.app.Pool.Begin(ctx)
 	if err != nil {
@@ -234,6 +244,18 @@ func TestReportRevisionsAreNeverShared(t *testing.T) {
 		t.Fatal("a report sent again took the old one's revision")
 	}
 	e.refused(fmt.Sprintf("revision %d, not %d", e.crev(r), old), "reports", "close", r.String(), "--outcome", "no_action", "--rev", itoa(old))
+	// A report of each other kind, opened and closed by any build: still
+	// no revision shared.
+	m := ids.NewV7(e.clock.Now())
+	e.exec(`INSERT INTO reports (reporter, report_id, reporter_device, conversation_id, category, manifest_hash, request, reported, items, received_at)
+		VALUES ($1, $2, $3, $4, 4, '\x00', '{}', ARRAY[$5]::uuid[], 1, $6)`, ben.id, m, ben.device, ids.NewV4(), ana.id, e.clock.Now())
+	e.exec(`UPDATE reports SET state = 'closed', outcome = 'no_action', closed_at = $2 WHERE report_id = $1`, m, e.clock.Now())
+	e.exec(`INSERT INTO ai_reports (report_id, feature, reason, answer, page_url, model, platform, created_at, received_at)
+		VALUES ($1, 'summarize', 1, 'a', 'https://example.com/', 'm', 'ios', 0, $2)`, ids.NewV7(e.clock.Now()), e.clock.Now())
+	e.exec(`UPDATE ai_reports SET state = 'closed', outcome = 'no_action' WHERE state = 'open'`)
+	if e.count(`SELECT count(*) FROM ai_reports`) != 1 || e.count(`SELECT count(*) FROM reports`) != 1 {
+		t.Fatal("not every kind holds a report")
+	}
 	if e.count(`SELECT count(DISTINCT rev) FROM (SELECT rev FROM comment_reports UNION ALL SELECT rev FROM reports UNION ALL SELECT rev FROM ai_reports) x`) !=
 		e.count(`SELECT (SELECT count(*) FROM comment_reports) + (SELECT count(*) FROM reports) + (SELECT count(*) FROM ai_reports)`) {
 		t.Fatal("two reports share a revision")

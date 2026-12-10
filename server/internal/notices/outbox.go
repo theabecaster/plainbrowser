@@ -54,7 +54,11 @@ func (s *Service) Send(ctx context.Context) error {
 		return nil
 	}
 	now := s.now()
-	if _, err := s.Pool.Exec(ctx, `UPDATE mod_outbox SET state = 'cancelled', outcome = 'stale', done_at = $1
+	// A row some device already took ends as sent (partial), never as
+	// cancelled.
+	if _, err := s.Pool.Exec(ctx, `UPDATE mod_outbox SET done_at = $1,
+			state = CASE WHEN cardinality(pushed_to) > 0 THEN 'sent' ELSE 'cancelled' END,
+			outcome = CASE WHEN cardinality(pushed_to) > 0 THEN 'partial' ELSE 'stale' END
 		WHERE state = 'pending' AND not_before < $2`, now, now.Add(-staleAfter)); err != nil {
 		return err
 	}
@@ -120,6 +124,11 @@ func (s *Service) sendOne(ctx context.Context, o outRow) error {
 			return nil
 		}
 		finish := func(state, outcome string) error {
+			// A row some device already took is sent, whatever stops it now
+			// (moved on, the retry window): the rest never get it.
+			if state != "sent" && len(pushedTo) > 0 {
+				state, outcome = "sent", "partial"
+			}
 			_, err := tx.Exec(ctx, `UPDATE mod_outbox SET state = $2, outcome = $3, done_at = $4 WHERE id = $1`, o.id, state, outcome, now)
 			return err
 		}
@@ -160,11 +169,14 @@ func (s *Service) sendOne(ctx context.Context, o outRow) error {
 		switch o.channel {
 		case "push":
 			var sent int
-			if err := tx.QueryRow(ctx, `SELECT count(*) FROM mod_outbox WHERE account_id = $1 AND channel = 'push' AND state = 'sent'
-				AND done_at > $2`, o.account, now.Add(-24*time.Hour)).Scan(&sent); err != nil {
+			// The day's pushes: every row a device took, finished or still
+			// retrying the devices that missed it; a retry of this row is
+			// not another push.
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM mod_outbox WHERE account_id = $1 AND channel = 'push'
+				AND first_pushed_at > $2 AND id <> $3`, o.account, now.Add(-24*time.Hour), o.id).Scan(&sent); err != nil {
 				return err
 			}
-			if sent >= pushesPerDay {
+			if sent >= pushesPerDay && len(pushedTo) == 0 {
 				return finish("cancelled", "day_limit")
 			}
 			outcome, took, tokensGone, sendErr = s.push(ctx, tx, o.account, pushedTo, now)
@@ -178,6 +190,11 @@ func (s *Service) sendOne(ctx context.Context, o outRow) error {
 				return err
 			}
 		}
+		if len(pushedTo) == 0 && len(took) > 0 {
+			if _, err := tx.Exec(ctx, `UPDATE mod_outbox SET first_pushed_at = $2 WHERE id = $1`, o.id, now); err != nil {
+				return err
+			}
+		}
 		pushedTo = append(pushedTo, took...)
 		switch {
 		case sendErr == nil && outcome == "sent":
@@ -188,8 +205,6 @@ func (s *Service) sendOne(ctx context.Context, o outRow) error {
 			return finish("sent", "sent")
 		case sendErr == nil:
 			return finish("cancelled", outcome)
-		case now.Sub(o.created) > retryFor && len(pushedTo) > 0:
-			return finish("sent", "partial")
 		case now.Sub(o.created) > retryFor:
 			return finish("failed", outcome)
 		}

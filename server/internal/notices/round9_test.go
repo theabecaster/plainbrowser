@@ -515,6 +515,13 @@ func TestAReportThePreviousBuildClosedGetsItsEntry(t *testing.T) {
 	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "reporters' entries added 0") || entries(r) != 1 {
 		t.Fatalf("second backfill: %s", out)
 	}
+	// Seen, then gone with retention 90 days on, its report still held:
+	// never written again.
+	e.clock.Advance(91 * day)
+	e.exec(`DELETE FROM mod_events WHERE kind = 'report' AND report_id = $1`, r)
+	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "reporters' entries added 0") || entries(r) != 0 {
+		t.Fatalf("backfill after retention: %s", out)
+	}
 	d := e.post(ana, "y")
 	r2 := e.report(ben, d)
 	e.exec(`UPDATE comment_reports SET state = 'closed', outcome = 'no_action', closed_at = $2 WHERE id = $1`, r2, e.clock.Now())
@@ -558,5 +565,112 @@ func TestAPushRetriesOnlyTheDeviceThatMissedIt(t *testing.T) {
 	}
 	if sends[otherToken] != 2 || sends[fmt.Sprintf("%064x", ana.device[:])] != 1 {
 		t.Fatalf("sends by device: %v", sends)
+	}
+}
+
+// A restore from a snapshot taken during ban A, while the bucket holds a
+// later ban B of the account (lifted and banned again after the snapshot,
+// same rule): B stands with its own time, A's decision ends as reversed
+// and B gets its own, so an appeal of A never touches B. A later unban
+// with A's revision is refused before that repair.
+func TestARestoreKeepsTheBanTheBucketHolds(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	ana := e.user("ana")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
+	a := e.banEvent(ana)
+	key := "banned/" + ana.id.String() + ".json"
+	raw, err := e.bucket.Get(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var obj auth.BannedObject
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		t.Fatal(err)
+	}
+	obj.At += (2 * time.Hour).Milliseconds()
+	raw, _ = json.Marshal(obj)
+	if err := e.bucket.Put(ctx, key, raw); err != nil {
+		t.Fatal(err)
+	}
+	list, err := e.app.Auth.ReadDeletionList(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := e.app.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.app.Auth.RestoreIdentities(ctx, tx, list, e.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if e.str(`SELECT state FROM mod_events WHERE id::text = $1`, a.ID) != "reversed" {
+		t.Fatal("ban A's decision still stands")
+	}
+	if e.count(`SELECT count(*) FROM mod_events e JOIN accounts x ON x.id = e.account_id
+		WHERE e.account_id = $1 AND e.kind = 'ban' AND e.state = 'active' AND e.at = x.banned_at`, ana.id) != 1 ||
+		e.count(`SELECT count(*) FROM accounts WHERE id = $1 AND (extract(epoch FROM banned_at) * 1000)::bigint = $2`, ana.id, obj.At) != 1 {
+		t.Fatal("ban B has no decision of its own, or not its own time")
+	}
+}
+
+// A previous build's unban and ban (a replacement) before the backfill: a
+// delayed unban with the old decision's revision is refused, never lifting
+// the ban that replaced it.
+func TestAnUnbanOfAReplacedBanIsRefused(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	e.mustOps("ban", "@ana", "--rule", "2", "--reason", "spam")
+	old := e.banEvent(ana)
+	e.clock.Advance(time.Hour)
+	e.exec(`UPDATE accounts SET banned_at = $2, ban_rule = 2 WHERE id = $1`, ana.id, e.clock.Now())
+	e.refused("ban changed since this decision", "unban", "@ana", "--rev", itoa(old.Rev))
+	if e.count(`SELECT count(*) FROM accounts WHERE id = $1 AND banned_at IS NOT NULL`, ana.id) != 1 {
+		t.Fatal("the replacement ban was lifted")
+	}
+}
+
+// A push some devices took counts toward the day's two from its first
+// delivery, while it still retries the others; and whatever ends it later
+// (moved on, a worker that was down past a day) leaves it sent, partial.
+func TestAPartialPushCountsAndStaysSent(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	other := ids.NewV4()
+	otherToken := fmt.Sprintf("%064x", other[:])
+	e.exec(`INSERT INTO devices (device_id, account_id, device_key, added_in, push_token, push_environment)
+		VALUES ($1, $2, '\x02', 1, $3, 'production')`, other, ana.id, otherToken)
+	e.push.SetRespond(func(i int, env apns.Environment, n apns.Notification) (apns.Result, error) {
+		if n.Token == otherToken {
+			return apns.Result{Status: 503, Reason: "ServiceUnavailable"}, nil
+		}
+		return apns.Result{Status: 200}, nil
+	})
+	push := func(ev string) string {
+		return e.str(`SELECT state || ' ' || coalesce(outcome, '-') FROM mod_outbox WHERE event_id::text = $1 AND channel = 'push' ORDER BY rev DESC LIMIT 1`, ev)
+	}
+	// Three shown removals reversed: three pushes owed, each taken by one
+	// device only.
+	c1, c2, c3 := e.post(ana, "one"), e.post(ana, "two"), e.post(ana, "three")
+	for _, c := range []ids.ID{c1, c2, c3} {
+		e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "6")
+		e.seen(ana, e.commentEvent(c).ID, 1)
+		e.mustOps("comments", "restore", c.String(), "--account", "@ana", "--rev", "1")
+	}
+	e.clock.Advance(11 * time.Minute)
+	e.runJob("mod_notices")
+	got := []string{push(e.commentEvent(c1).ID), push(e.commentEvent(c2).ID), push(e.commentEvent(c3).ID)}
+	if e.count(`SELECT count(*) FROM mod_outbox WHERE channel = 'push' AND first_pushed_at IS NOT NULL`) != 2 ||
+		e.count(`SELECT count(*) FROM mod_outbox WHERE channel = 'push' AND outcome = 'day_limit'`) != 1 {
+		t.Fatalf("a third push went while two were still retrying: %v", got)
+	}
+	// The worker down for two days: the partial rows end sent.
+	e.clock.Advance(48 * time.Hour)
+	e.runJob("mod_notices")
+	if n := e.count(`SELECT count(*) FROM mod_outbox WHERE channel = 'push' AND state = 'sent' AND outcome = 'partial'`); n != 2 {
+		t.Fatalf("partial rows after an outage: %d sent", n)
 	}
 }

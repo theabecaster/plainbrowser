@@ -73,7 +73,7 @@ func BackfillDecisions(ctx context.Context, pool interface {
 		}
 		total.Add(k)
 	}
-	reports, err := modevents.ReportEntryTargets(ctx, pool)
+	reports, err := modevents.ReportEntryTargets(ctx, pool, now)
 	if err != nil {
 		return total, err
 	}

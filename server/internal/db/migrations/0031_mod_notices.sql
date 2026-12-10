@@ -133,14 +133,16 @@ CREATE TABLE mod_outbox (
     state      text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'sent', 'failed', 'cancelled')),
     outcome    text,
     tries      integer NOT NULL DEFAULT 0,
-    -- The devices that took a push: a retry goes to the others only.
+    -- The devices that took a push: a retry goes to the others only. The
+    -- first time one did counts toward the day's pushes, finished or not.
     pushed_to  uuid[] NOT NULL DEFAULT '{}',
+    first_pushed_at timestamptz,
     created_at timestamptz NOT NULL,
     done_at    timestamptz,
     UNIQUE (event_id, rev, channel)
 );
 CREATE INDEX mod_outbox_due ON mod_outbox (not_before) WHERE state = 'pending';
-CREATE INDEX mod_outbox_sent ON mod_outbox (account_id, done_at) WHERE state = 'sent' AND channel = 'push';
+CREATE INDEX mod_outbox_sent ON mod_outbox (account_id, first_pushed_at) WHERE first_pushed_at IS NOT NULL;
 
 -- The backfill (§6): what stands today gets its event, unshown and without
 -- a toast, so each has its whole appeal window when its owner first sees

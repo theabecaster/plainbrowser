@@ -410,7 +410,10 @@ func (s *Service) Unban(ctx context.Context, id ids.ID, u Unbanning) (UnbanResul
 		if u.Event != nil && (ev == nil || ev.ID != *u.Event) {
 			return errors.New("refused: that decision is not the account's standing ban (read it again). Nothing changed")
 		}
-		if u.Event != nil {
+		// A decision that is not the account's ban now (a previous build
+		// lifted and replaced it) never authorizes lifting the ban that
+		// replaced it: the backfill repairs it first.
+		if ev != nil {
 			if current, err := modevents.BanIsCurrent(ctx, tx, ev); err != nil {
 				return err
 			} else if !current {
@@ -532,6 +535,20 @@ func (s *Service) ApplyBanObject(ctx context.Context, tx pgx.Tx, obj BannedObjec
 		if _, err := tx.Exec(ctx, `UPDATE accounts SET banned_at = coalesce(banned_at, $2), ban_rule = $3 WHERE id = $1`,
 			obj.AccountID, time.UnixMilli(obj.At), obj.Rule); err != nil {
 			return err
+		}
+		if was != nil && was.UnixMilli() != obj.At {
+			// Banned at the restore point, but by another ban than the
+			// object's (lifted and banned again after the snapshot): the
+			// object's ban is the one that stands, with its own time, so the
+			// backfill after the restore ends the old ban's decision and gives
+			// this one its own. The same ban has the same millisecond.
+			if _, err := tx.Exec(ctx, `UPDATE accounts SET banned_at = $2, ban_rule = $3 WHERE id = $1`,
+				obj.AccountID, time.UnixMilli(obj.At), obj.Rule); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO sanctions (account_id, kind, rule, at) VALUES ($1, 'ban', $2, $3)`, obj.AccountID, obj.Rule, now); err != nil {
+				return err
+			}
 		}
 		if was == nil {
 			// It was not banned at the restore point: the rest of 7.1's step 4.

@@ -15142,16 +15142,17 @@ tab." Design: docs/research/comment-mentions-design.md. The owner answered on 20
 - **Only friends, checked by the server:** accepted both ways, no block either way, active, not
   banned, not oneself. A mention that fails is dropped and the comment is stored with its words.
 - **Remove My Name:** anyone mentioned can remove their mention from any comment, at any time, for
-  good, from the comment's menu; the words `@robin` stay, plain. A block either way or a ban hides
-  mentions while it stands; Delete Account deletes them.
+  good, from the comment's menu or the mention card's; the words `@robin` stay, plain. A block
+  either way deletes the mentions between the two for good; a ban hides them while it stands;
+  Delete Account deletes them.
 - **The person card from a mention** shows what a commenter's card shows (`@username`, and the
   reader's own name for the person when they are friends), never the name the comment carries.
 - **D2, notify:** an end-to-end encrypted Site Comments card in the DM; no server mention push. The
   server's record is the public mention itself, not the alert.
 - **D3, page:** the exact page, shown whole above the field, sent unless the writer removes it.
 - **D4 (not asked):** no switch to refuse mentions; mute or block the friend.
-- **D5, deleting the comment:** cards sent within 2 minutes (at the Delete tap) are taken back with
-  the existing unsend; later the friend keeps the copy.
+- **D5, deleting the comment:** a Delete tapped within 2 minutes of the comment's post takes back
+  its mention cards (durably, through the existing unsend); later the friend keeps the copy.
 - **Server:** migration 0045 (provisional, renumbered at merge), behind `PLAIN_COMMENT_MENTIONS=1`,
   off by default. Off: mentions are ignored and readers see `@robin` plain.
 - **Privacy, not approved yet:** the new sentences for the Site Comments and Messages items are in

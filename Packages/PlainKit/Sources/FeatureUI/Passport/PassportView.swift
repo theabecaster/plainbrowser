@@ -380,6 +380,12 @@ struct PassportHomeView: View {
                     withAnimation(reduceMotion ? IntroMotion.crossfade : Motion.reflow) { proxy.scrollTo(Self.startFreshID, anchor: .top) }
                     return
                 }
+                // A row counts as shown while it is in the list's bounds, under the top bar too
+                // (an open Passport scrolled a little, then asked again: review, 2026-12-10). The
+                // least scroll that brings the button wholly in sight; none when it is.
+                if home.setup == .keyMissing {
+                    withAnimation(reduceMotion ? IntroMotion.crossfade : Motion.reflow) { proxy.scrollTo(Self.startFreshID) }
+                }
                 home.showStartFreshIfWanted(othersAsk: confirming != nil)
             }
         }

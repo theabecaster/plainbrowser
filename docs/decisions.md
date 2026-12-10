@@ -15277,7 +15277,17 @@ the screen.
 - **Start Fresh asked from outside** (the Messages list) comes from the Passport's Start Fresh
   button: when the button is off the screen the list scrolls to it and the question waits for it
   to show, then asks only if the choice is still there; a question left up when the button goes
-  is cleared, so nothing waits unseen and blocks Sign Out or Delete Account.
+  is cleared, so nothing waits unseen and blocks Sign Out or Delete Account. A button that
+  counts as shown can still sit under the top bar (a list row is "shown" while it is in the
+  list's bounds), so the list first makes the least scroll that brings it wholly in sight (none
+  when it is). Sign Out's and Delete Account's questions are cleared the same way when their
+  control scrolls away (review, 2026-12-10).
+- **Kept: a Start Fresh question that waits for its button comes when the button shows again**
+  (Neon review 2026-12-10, finding 7: "pops up unexpectedly on return"). The person tapped Start
+  Fresh; if they open Profile or Add Friends before the question comes, it waits and comes once
+  the Passport's home shows its button again. It is dropped when the choice goes (the key came,
+  setup finished, the Passport closed: `startFreshSettled`) and never asked over Sign Out's or
+  Delete Account's question. Losing it would leave the tap with no answer.
 - **Start Fresh at the accessibility text sizes is an alert.** Its question (a title and three
   sentences) is taller there than the room above or below its button: on iPhone 17 at AX3 the
   system laid the popover over the button, its arrow at the card below. An alert is centered and
@@ -15299,4 +15309,6 @@ the screen.
   `NewPhoneStartFreshTests` assert the popover sits beside its control on the screen (a wide
   screen must show it; iOS 27 shows it on the phones too, where the bottom sheet is also
   accepted), and that each dismissal leaves the control usable; the class is in the Wide plan
-  for the iPad run.
+  for the iPad run. They reach each control with window-space drags and check "on the screen"
+  by frames, not `isHittable` (docs/testing.md, the Duo's inner screen), and pass on the Duo's
+  inner screen through Device Hub (ship-gaps, 2026-12-10).

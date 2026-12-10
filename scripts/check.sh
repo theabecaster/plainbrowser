@@ -84,6 +84,16 @@ if ! python3 -I scripts/help-lint.py --self-test || ! python3 -I scripts/help-li
   print -u2 "check.sh: fix docs/help first (scripts/help-lint.py; scripts/help-build.sh compiles the bundle)"
   exit 2
 fi
+# The retrieval gate: each eval case's article is among the three the bot sends the model
+# (tools/plain-friends/eval). Offline: the bot's own retrieval over the committed bundle.
+if ! command -v go >/dev/null; then
+  print -u2 "check.sh: Go is needed for Plain Team's retrieval gate (brew install go)"
+  exit 2
+fi
+if ! (cd tools/plain-friends && go test -count=1 ./eval/ >/dev/null); then
+  print -u2 "check.sh: the retrieval gate failed: cd tools/plain-friends && go test -v ./eval/"
+  exit 2
+fi
 # Fixed sleeps in tests only go down: a sleep before a check fails on a loaded test Mac.
 python3 scripts/lib/test_sleeps.py || exit 2
 # Frameworks the app loads on first use, never at launch: an import in any app source links the

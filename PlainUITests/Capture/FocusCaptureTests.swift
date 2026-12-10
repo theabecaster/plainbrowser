@@ -113,7 +113,7 @@ final class FocusCaptureTests: XCTestCase {
         func checkPaste(_ app: XCUIApplication, _ name: String) {
             let row = app.descendants(matching: .any)["focus.copiedLink.row"]
             XCTAssertTrue(row.waitFor(timeout: 3), "\(name): Open Copied Link with Paste")
-            let paste = row.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Paste")).firstMatch
+            let paste = row.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR label == %@", "Paste", "Pegar")).firstMatch
             guard row.exists, paste.exists else { return XCTFail("\(name): no Paste button in the row") }
             let inner = row.frame.insetBy(dx: 4, dy: 0)
             XCTAssertTrue(inner.contains(paste.frame), "\(name): Paste \(paste.frame) is cut by its row \(row.frame)")

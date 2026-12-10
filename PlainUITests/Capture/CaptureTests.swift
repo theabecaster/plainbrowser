@@ -1131,7 +1131,7 @@ extension CaptureTests {
 
     private func emptyTabNewTabCard(_ app: XCUIApplication, private isPrivate: Bool = false) -> XCUIElement {
         app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard")
-            .matching(NSPredicate(format: "label == %@", isPrivate ? "New Tab, Private" : "New Tab")).firstMatch
+            .matching(NSPredicate(format: "label == %@", isPrivate ? L("New Tab") + ", " + L("Private") : L("New Tab"))).firstMatch
     }
 
     /// A New Tab (the switcher's "+", closed untouched onto its start screen), Tabs: the start

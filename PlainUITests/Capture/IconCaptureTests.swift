@@ -52,7 +52,7 @@ final class IconCaptureTests: XCTestCase {
             // 4. Settings > App Icon after the relaunch: the same choice is checked.
             let third = launch([])
             openAppIcon(third)
-            let row = third.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "\(choice):")).firstMatch
+            let row = third.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "\(L(choice)):")).firstMatch
             XCTAssertTrue(row.waitFor(timeout: 3))
             XCTAssertTrue(row.isSelected, "\(choice) is checked after a relaunch (\(tag))")
             shot("\(choice)-\(tag)-4-settings-relaunch", third.screenshot())
@@ -114,7 +114,7 @@ final class IconCaptureTests: XCTestCase {
 
     private func pick(_ choice: String, in app: XCUIApplication) {
         openAppIcon(app)
-        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "\(choice):")).firstMatch
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "\(L(choice)):")).firstMatch
         XCTAssertTrue(row.waitFor(timeout: 3), "\(choice) is a choice")
         guard !row.isSelected else { return }
         row.tap()

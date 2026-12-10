@@ -1425,6 +1425,27 @@ minor: stamps in §13.5's push list, L4's G7 letter. **All written into §13 and
 not yet re-read by either reviewer** (the lead allowed one confirming round). The stamps rely on
 ActivityKit's documented ordering, now device check C14.
 
+**Gate round 10** (last allowed; `edge-r10-codex.md`, `edge-r10-neon.md`; findings split into "blocks
+building" and "test detail"): Codex confirms all ten round-9 fixes; Neon confirms seven. **The gate
+is not passed**: blocks building, Codex 2 and Neon 4, all in one place, the redraw stamps of §13.4
+and §13.5: the redraw counter `k` is not kept across a relaunch (Neon 2); past `k` = 59 a Hide could
+not redact (Codex 1, Neon 3); a local card's stamps come from a clock that can go backwards (Codex
+2, Neon 4); an unsend of an already ended row takes a new stamp that makes the pending end job drop
+itself, and when a job picks its stamp is stated two ways (Neon 1). Test details, to become rows
+when the design is settled: `CR.redrawCounterSurvivesRelaunch`, `GO.concurrentStartsShareQuota`,
+`CR.appGroupWrittenBeforeLocalStart`, `CR.redrawOnNewServerStamp`,
+`CR.unresolvedKeyKeptOnFailedRead`, `CR.hiddenDueRequestHandling`. Device check C14, which the
+stamps rest on, is open (§9.1).
+
+**Proposed for the next round, not applied:** drop Plain's redraws of pushed cards, so no `k`
+exists. The server stays the only writer of a pushed card and sends one more update a few seconds
+after the start, so the label the woken app wrote shows (§9.1 P2a); Plain only ends a pushed card
+(stamp far ahead), and ends it at Hide or when previews stop being Always (privacy wins over the
+card). A local card keeps its own last stamp and always moves it forward. An unsend of an ended
+row changes its state, not its stamp. Cost, an owner call: on a pushed card a tapped In or Late
+shows as selected only at the card's next update (+5, zero), while the bubble, the reminder and
+the sender see it at once.
+
 ## 15. Device checklist (the lead runs it; test phone only, never the Duo)
 
 Start state for every row: Plain Dev from the lane's branch, signed in on the test phone and on a

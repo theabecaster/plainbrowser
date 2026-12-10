@@ -317,6 +317,7 @@ control Messages: Plain Team's chat | Composer = plain-team
 control Messages: Plain Team's chat | Place card = plain-team
 control Messages: Plain Team's chat | Send to Abe card = report-problem
 control Messages: Plain Team's chat | Consent card = ai-answers
+control Messages: Plain Team's chat | Device card - off until the owner approves its words (PLAIN_TEAM_DEVICE_ASK); the card itself shows what Share sends. Its article comes with the approval
 control Messages: Plain Team's chat | Message menu - Copy is the only item; nothing to explain
 control Messages: Plain Team's chat | Info: AI Answers = ai-answers
 control Messages: Plain Team's chat | Info: Hide Media - never in this chat

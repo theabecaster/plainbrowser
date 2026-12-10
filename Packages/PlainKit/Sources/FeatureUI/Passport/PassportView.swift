@@ -380,11 +380,14 @@ struct PassportHomeView: View {
             }
             .task(id: home.wantsStartFresh) {
                 guard home.wantsStartFresh else { return }
-                // A button already shown may sit under the top bar (a row counts as shown while
-                // it is in the list's bounds: an open Passport scrolled a little, then asked
-                // again; review, 2026-12-10): the least scroll brings it wholly in sight (none
-                // when it is), done during the wait below, so the question comes after it.
-                if startFreshShown, home.setup == .keyMissing, confirming == nil {
+                // The least scroll brings the button wholly in sight (none when it is), done
+                // during the wait below, so the question comes after it. A button counted as
+                // shown may sit under the top bar or past the bottom edge (a row counts as shown
+                // while it is in the list's bounds: an open Passport scrolled a little, then asked
+                // again; review, 2026-12-10), and one the list has not made yet may only come on
+                // its first layout, after this starts (iPhone SE at AX4, 2026-12-10: the question
+                // came over a button cut at the bottom).
+                if home.setup == .keyMissing, confirming == nil {
                     withAnimation(reduceMotion ? IntroMotion.crossfade : Motion.reflow) { proxy.scrollTo(Self.startFreshID) }
                 }
                 // The sheet's own arrival first (and that scroll, 0.3 s).

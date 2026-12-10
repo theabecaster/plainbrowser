@@ -15278,9 +15278,10 @@ the screen.
   button: when the button is off the screen the list scrolls to it and the question waits for it
   to show, then asks only if the choice is still there; a question left up when the button goes
   is cleared, so nothing waits unseen and blocks Sign Out or Delete Account. A button that
-  counts as shown can still sit under the top bar (a list row is "shown" while it is in the
-  list's bounds), so the list first makes the least scroll that brings it wholly in sight (none
-  when it is). Sign Out's and Delete Account's questions are cleared the same way when their
+  counts as shown can still sit under the top bar or past the bottom edge (a list row is "shown"
+  while it is in the list's bounds), and one not made yet only counts once laid out, so the list
+  always first makes the least scroll that brings it wholly in sight (none when it is; SE at AX4
+  left it cut at the bottom when this waited for "shown"). Sign Out's and Delete Account's questions are cleared the same way when their
   control scrolls away (review, 2026-12-10).
 - **Kept: a Start Fresh question that waits for its button comes when the button shows again**
   (Neon review 2026-12-10, finding 7: "pops up unexpectedly on return"). The person tapped Start

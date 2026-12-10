@@ -413,7 +413,7 @@ extension MessagesEngine {
         // it is the one the server's list is signed by (key-recovery-design §7.3).
         let local = try? config.secrets.localAccountKey(account)
         if let local, let serverHead, local.key.publicKey == serverHead.list.accountKey,
-           accountKey?.publicKey != serverHead.list.accountKey
+           accountKey?.publicKey != serverHead.list.accountKey, !(replaceKey && local.provenance == .joined)
         {
             // A key a scan brought signs only a list that is the one sealed with it or chains
             // from it: a server replaying an older list, or one it made up, is refused.
@@ -424,12 +424,23 @@ extension MessagesEngine {
                    let hash = self.session?.joinCheckpointHash.flatMap(Hex.decode).flatMap(Bytes32.init)
                 {
                     guard serverHead.isSignedByOwnKey else { throw MessagesError.server(code: "join_checkpoint") }
-                    try await verifyJoinCheckpoint(
-                        account: account, key: local.key.publicKey, checkpoint: .init(version: version, listHash: hash), token: token,
-                        head: serverHead
-                    )
-                    try stillCurrent(epoch, token)
-                    accountKey = local.key
+                    do {
+                        try await verifyJoinCheckpoint(
+                            account: account, key: local.key.publicKey, checkpoint: .init(version: version, listHash: hash), token: token,
+                            head: serverHead
+                        )
+                        try stillCurrent(epoch, token)
+                        accountKey = local.key
+                    } catch is JoinRefusal {
+                        // The list does not chain from the one sealed with the key: it is not
+                        // trusted, and setup asks again (a scan, or Start Fresh) instead of
+                        // stopping here for good.
+                        try stillCurrent(epoch, token)
+                        try? config.secrets.deleteLocalAccountKey(account)
+                        self.session?.joinCheckpointVersion = nil
+                        self.session?.joinCheckpointHash = nil
+                        saveSession()
+                    }
                 } else {
                     try? config.secrets.deleteLocalAccountKey(account)
                 }

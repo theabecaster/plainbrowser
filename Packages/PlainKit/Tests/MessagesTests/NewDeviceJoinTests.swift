@@ -276,6 +276,24 @@ struct NewDeviceJoinTests {
         try await eventually("the joined key forgotten offline") { (try? new.secrets.read(.localAccountKey(account))) == nil }
     }
 
+    /// The owner removes a phone a scan let in (lost, borrowed): it keeps no key; a replacement
+    /// elsewhere makes this device's own copy worthless, so it goes too.
+    @Test func aRemovalOrAReplacementElsewhereForgetsTheJoinedKey() async throws {
+        for reason in ["device_removed", "device_replaced"] {
+            let server = FakeServer()
+            let (old, new) = try await twoPhones(server)
+            await new.engine.startJoinCode(isPad: false)
+            let text = try await shownCode(new)
+            _ = try await old.engine.allowJoin(try await old.engine.inspectJoin(text: text))
+            try await eventually("ready") { await new.probe.account.isReady }
+            let account = try #require(ID16(uuidString: await new.accountID))
+            let body = Data(#"{"error":"session_invalid","message":"","reason":"\#(reason)"}"#.utf8)
+            await new.engine.handleSessionError(APIError.http(status: 401, code: "session_invalid", body: body, retryAfter: nil))
+            #expect(await new.probe.account == .signInAgain, "\(reason)")
+            #expect(try new.secrets.read(.localAccountKey(account)) == nil, "\(reason)")
+        }
+    }
+
     /// The key a Start Fresh replaced comes back late through iCloud Keychain (J12): the phone that
     /// made the new key writes it back, and stays set up.
     @Test func aLateOldKeyAfterStartFreshIsReplacedAgain() async throws {

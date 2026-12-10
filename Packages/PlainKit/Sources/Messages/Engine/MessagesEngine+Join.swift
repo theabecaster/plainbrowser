@@ -260,12 +260,21 @@ extension MessagesEngine {
             try await verifyJoinCheckpoint(account: account, key: key.publicKey, checkpoint: payload.checkpoint, token: token)
             // Signed out, signed in again or cancelled meanwhile: nothing is kept.
             guard joinCurrent(run, epoch), self.token == token else { return true }
+            // Set up meanwhile another way (iCloud Keychain, Start Fresh): the answer is not needed,
+            // and its key never writes over the one this device enrolled with.
+            if session?.enrolled == true {
+                joins.active = []
+                setJoinCode(.idle)
+                return true
+            }
             // The device that enrolls must be the one the code named.
             guard let deviceKey = try config.secrets.deviceKey(), deviceKey.publicKey == join.code.deviceKey else { throw JoinRefusal.failed }
-            try config.secrets.storeJoined(key, account: account)
+            // The checkpoint first: a quit between the two never leaves a joined key without the
+            // list it must chain from (enrollment would drop it as an orphan).
             session?.joinCheckpointVersion = payload.checkpoint.version
             session?.joinCheckpointHash = payload.checkpoint.listHash.hex
             saveSession()
+            try config.secrets.storeJoined(key, account: account)
         } catch {
             try? await api.run("DELETE", joinPath + "?reason=failed", token: token)
             Signposts.signposter.emitEvent(Signposts.joinFailed)
@@ -275,7 +284,9 @@ extension MessagesEngine {
         // Enrolling deletes this session's joins on the server; the old device hears "used".
         // A failure the network caused retries: the key is already here.
         for attempt in 0..<FixedChoices.messagesJoinEnrollTries {
-            guard joinCurrent(run, epoch) else { break }
+            // Closed meanwhile, or set up another way: the device id this session enrolled with
+            // is never replaced below.
+            guard joinCurrent(run, epoch), session?.enrolled != true else { break }
             // A refused attempt dropped its device id (sendEnrollment): the next uses a new id
             // with the same device key, the one the code named and the other device waits for.
             if session?.enrollmentKey == nil || session?.deviceID == nil {

@@ -425,6 +425,9 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    key device-only too (marked made, with the key it replaced), and if exactly the replaced key
    comes back through iCloud Keychain, writes its own back. A joined key that still signs the list
    is written over only after the server takes the replacement: a refused Start Fresh leaves it.
+   A replacement elsewhere deletes this device's copy, whatever its provenance; a removal
+   elsewhere deletes a joined one. A joined key whose list no longer chains from its checkpoint
+   is dropped, and setup asks again.
 
 The server can see that a join happened; it cannot open or forge an answer (no `S`, no `En`
 private key), pass off an older list (the checkpoint), or add a device (the list is signed by the

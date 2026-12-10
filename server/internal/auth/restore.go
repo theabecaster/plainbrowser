@@ -229,6 +229,9 @@ func (s *Service) RestoreIdentities(ctx context.Context, tx pgx.Tx, list *Deleti
 		`DELETE FROM email_purpose_codes`,
 		`UPDATE invites SET reserved_until = NULL, reserved_challenge = NULL WHERE reserved_challenge IS NOT NULL`,
 		`DELETE FROM idempotency_keys`,
+		// A Start Fresh notice from before the restore point is never sent
+		// (again) days later.
+		`DELETE FROM start_fresh_mail`,
 	} {
 		if _, err := tx.Exec(ctx, q); err != nil {
 			return err

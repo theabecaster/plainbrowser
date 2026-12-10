@@ -1,5 +1,9 @@
 -- A new device's journey (docs/research/key-recovery-design.md, step 1b).
 --
+-- The devices change below takes a brief exclusive lock: wait at most 3 s for
+-- it, then the migration runner retries (55P03), never a queue behind it.
+SET LOCAL lock_timeout = '3s';
+--
 -- start_fresh_mail: one row per account-key replacement ("Start Fresh"),
 -- written in the replacing transaction, so a replayed request never writes
 -- a second one. The start_fresh_mail job sends one short email to the

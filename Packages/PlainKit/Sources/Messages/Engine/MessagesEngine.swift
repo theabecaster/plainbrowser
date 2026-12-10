@@ -694,6 +694,16 @@ actor MessagesEngine: MessagesBackend {
                 eraseLocalNow(deleteAccountKey: true, notice: deletingAccount ? nil : .accountDeleted)
                 return
             }
+            // This device's own copy of the key (key-recovery-design §7.3): a replacement elsewhere
+            // made it worthless, whatever its provenance; a removal ends a key a scan brought, so a
+            // borrowed or lost phone the owner removed keeps nothing.
+            if let account = session.flatMap({ ID16(uuidString: $0.accountID) }) {
+                if reason == .replaced {
+                    try? config.secrets.deleteLocalAccountKey(account)
+                } else if reason == .removed, (try? config.secrets.localAccountKey(account))?.provenance == .joined {
+                    try? config.secrets.deleteLocalAccountKey(account)
+                }
+            }
             session?.invalid = true
             session?.ended = reason
             endNotice = reason

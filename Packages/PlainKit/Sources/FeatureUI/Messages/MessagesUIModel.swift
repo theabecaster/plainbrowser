@@ -300,7 +300,7 @@ nonisolated public struct ChatMention: Hashable, Sendable {
     /// The person's name as the bubble draws it now; nil keeps the sent words (they did not
     /// name the person).
     public var name: String?
-    /// The user is the one mentioned: the bubble washes the name.
+    /// The user is the one mentioned (the list's `@`); the bubble draws the name like any other mention.
     public var isMe: Bool
 
     public init(person: UUID, handle: String, range: NSRange, name: String?, isMe: Bool) {

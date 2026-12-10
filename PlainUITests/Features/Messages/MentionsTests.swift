@@ -115,18 +115,22 @@ final class MentionsTests: XCTestCase {
             let app = XCUIApplication.introSeen()
             app.launchArguments += ["-PlainMessagesDesign", "mentions", "-PlainMessagesOpen", "conversation:\(index)"]
             app.launch()
+            guard bubble("Abe, can you bring the map?", in: app).waitFor(timeout: 8) else { app.terminate(); continue }
             // A wide screen launches with the address field focused over the pane: close it.
             if app.keyboards.firstMatch.waitFor(timeout: 3) {
-                app.closeSearchSheet()
-                _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 5)
+                let cancel = app.buttons["search.cancel"].firstMatch
+                if cancel.exists { cancel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+                if !app.keyboards.firstMatch.waitForNonExistence(timeout: 4) {
+                    app.closeSearchSheet()
+                    _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 4)
+                }
             }
-            if bubble("Abe, can you bring the map?", in: app).waitFor(timeout: 8) {
-                pause(1)
-                shot("mention-of-me")
-                app.terminate()
-                return
-            }
+            pause(1)
+            shot("mention-of-me")
+            let closed = !app.keyboards.firstMatch.exists
             app.terminate()
+            XCTAssertTrue(closed, "the address sheet is closed, the conversation is in view")
+            return
         }
         XCTFail("Run club did not open in the list's first six rows")
     }

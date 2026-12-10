@@ -774,8 +774,8 @@ func TestAReportersEntryGoesWithItsReportsTime(t *testing.T) {
 	if e.count(entry, r2, ben.id) != 0 {
 		t.Fatal("a late close wrote an entry")
 	}
-	// Months on: the sessions were in use meanwhile (an idle one ends).
-	e.exec(`UPDATE sessions SET last_seen_at = $1`, e.clock.Now())
+	// Months on: the sessions were in use meanwhile (one unused for 90 days ends).
+	e.exec(`UPDATE sessions SET last_seen_at = $1, expires_at = $1::timestamptz + interval '90 days'`, e.clock.Now())
 	d3 := e.post(ana, "reported, closed by the previous build")
 	r3 := e.report(ben, d3)
 	e.clock.Advance(91 * day)

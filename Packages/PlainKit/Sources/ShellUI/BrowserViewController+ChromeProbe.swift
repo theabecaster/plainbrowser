@@ -93,6 +93,10 @@ extension BrowserViewController {
     func chromeProbeSample(at time: CFTimeInterval) -> ChromeProbe.Sample? {
         guard let scrollView = pageScrollView, let glass = pill.subviews.first(where: { $0 is UIVisualEffectView }) else { return nil }
         let root = view.layer
+        // The glass as set this frame: a collapse step already applied sets its sides by
+        // constraints, laid out here (the same pass the frame's commit would run) so the model is
+        // whole, not this frame's transform over the last frame's width.
+        pill.layoutIfNeeded()
         // The glass as set, and as drawn: the presentation tree is what the frame shows.
         let model = glass.layer.convert(glass.layer.bounds, to: root)
         var drawn = model

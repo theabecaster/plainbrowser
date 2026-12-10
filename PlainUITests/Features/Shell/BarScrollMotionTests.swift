@@ -10,7 +10,8 @@ import XCTest
 /// - what is drawn is what the collapse set, that frame or the one before;
 /// - no frame steps further than the motion allows: tracking, a step follows the finger's;
 /// - while the finger collapses the bar, the pill's drawn width moves one way only;
-/// - the page's layout viewport never changes (no `resize` reaches the page).
+/// - the page's layout viewport never changes height (WebKit may still send `resize` when the
+///   inset changes at rest; the height is what a page lays out by).
 /// Gestures: a slow drag down the page, a drag back up, a held finger with the bar midway, a
 /// release that snaps, a fast flick that hides the bar, and a drag that brings it back.
 @MainActor
@@ -33,7 +34,7 @@ final class BarScrollMotionTests: XCTestCase {
         app.submit(server.address("/long-viewport"))
         app.waitForPage("Long Viewport")
         let webView = app.webViews.firstMatch
-        let viewport = webView.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Viewport resizes'")).firstMatch
+        let viewport = webView.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Viewport heights'")).firstMatch
         XCTAssertTrue(viewport.waitFor(timeout: 5))
         let viewportBefore = viewport.label
         let probe = app.descendants(matching: .any)["chrome.probe"]
@@ -63,7 +64,13 @@ final class BarScrollMotionTests: XCTestCase {
         check("fast flick down again", probe) { webView.swipeUp(velocity: .fast) }
         check("fast flick up", probe) { webView.swipeDown(velocity: .fast) }
 
-        XCTAssertEqual(viewport.label, viewportBefore, "the page's layout viewport changed while the bar moved")
+        // "Viewport heights 730 to 730, resizes N": the heights part stays as it was.
+        func heights(_ label: String) -> String { String(label.split(separator: ",").first ?? "") }
+        XCTAssertEqual(heights(viewport.label), heights(viewportBefore), "the page's layout viewport changed height while the bar moved")
+        let note = XCTAttachment(string: viewport.label)
+        note.name = "viewport"
+        note.lifetime = .keepAlways
+        add(note)
     }
 
     /// The bar held between its states, for the device matrix's sheets: expanded, a quarter, past
@@ -126,13 +133,16 @@ final class BarScrollMotionTests: XCTestCase {
             guard index > 0 else { continue }
             let last = frames[index - 1]
             // A frame's step: under the finger at most the finger's step times the bar's travel
-            // per point of scroll (the widest is the width's ease, under 7 pt a point) and 2 pt;
-            // in a spring (snap, hide, reveal) at most a fifth of the 82 pt the bar travels.
-            let finger = abs(s.offset - last.offset)
-            // A late frame (a loaded simulator) carries the frames it missed: a spring's bound
-            // grows with the time since the last sample, counted in 60 Hz frames.
-            let frames60 = max(1, (s.time - last.time) * 60)
-            let allowed = s.tracking && last.tracking ? finger * 7 + 2 : 18 * frames60
+            // per point of scroll (the widest is the width's ease, under 7 pt a point) and 2 pt.
+            // What is drawn is set a frame earlier (the probe notes the frame being set and the
+            // one on screen): a step may carry the finger's or the progress's last step too.
+            let before = index > 1 ? frames[index - 2] : last
+            let finger = max(abs(s.offset - last.offset), abs(last.offset - before.offset))
+            let moved = max(abs(s.progress - last.progress), abs(last.progress - before.progress))
+            // In a spring (snap, hide, reveal) the bar is placed from the progress alone: at most
+            // its fastest edge's travel per unit of progress (the widening's right edge, under
+            // 400 pt) times the progress's step. A freeze and a jump fail "drawn as set" above.
+            let allowed = s.tracking && last.tracking ? finger * 7 + 2 : moved * 400 + 2
             let step = distance(s.drawn, last.drawn)
             if step > allowed {
                 steps.append(String(format: "frame %d: stepped %.1f pt (finger %.1f, allowed %.1f)", index, step, finger, allowed))

@@ -83,10 +83,13 @@ struct HiddenVoiceOverTests {
             (controller.view.accessibilityElements ?? []).map { "\(type(of: $0))" }
         }
         #expect(order() == ["ChatHeaderView", "UICollectionView", "JumpToLatestButton", "ChatComposerView"], "\(order())")
-        let later = UIView()
-        controller.view.addSubview(later)
-        #expect(order() == ["ChatHeaderView", "UICollectionView", "JumpToLatestButton", "UIView", "ChatComposerView"], "\(order())")
-        later.removeFromSuperview()
+        let focus = try #require(covered(controller).first)
+        let picker = ChatTapbackView(emojis: FixedChoices.messagesQuickReactions, selected: nil)
+        picker.show(over: focus, in: controller.view, own: false)
+        #expect(order() == ["ChatHeaderView", "UICollectionView", "JumpToLatestButton", "ChatTapbackView", "ChatComposerView"], "\(order())")
+        #expect(picker.accessibilityViewIsModal, "VoiceOver stays in the picker while it is open")
+        picker.dismiss(animated: false)
+        #expect(order() == ["ChatHeaderView", "UICollectionView", "JumpToLatestButton", "ChatComposerView"], "\(order())")
         for cover in covered(controller) {
             let label = try #require(cover.accessibilityLabel)
             #expect(cover.isAccessibilityElement)

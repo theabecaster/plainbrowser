@@ -1121,10 +1121,7 @@ extension MessagesEngine {
         }
         await eraseLocal(deleteAccountKey: false)
         let unkept = kept ? nil : held
-        leavingTask = Task {
-            await self.retryPendingSignOut(removing: removal, alsoSigningOut: unkept)
-            self.forgetJoinedKeysAfterSignOut()
-        }
+        leavingTask = Task { await self.retryPendingSignOut(removing: removal, alsoSigningOut: unkept) }
     }
 
     /// What removing this device from the list at Sign Out needs, read before the erase: the
@@ -1397,6 +1394,8 @@ extension MessagesEngine {
             try? savePendingSignOutIDs(pendingSignOutIDs().filter { $0 != id })
         }
         forgetLocalKeyAfterSignOut()
+        // Every try, the first and any after a relaunch: a joined key never waits for the network.
+        forgetJoinedKeysAfterSignOut()
     }
 
     /// Removes this device from the account's list before signing out, when it can: it holds the

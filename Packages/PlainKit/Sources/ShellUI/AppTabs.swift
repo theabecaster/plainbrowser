@@ -25,8 +25,9 @@ public final class AppTabs {
     private var loading: Task<Void, Never>?
     /// `loading` has ended (with the session in, or without: no database, or a read that failed).
     private var isLoadDone = false
-    /// A save on leaving is waiting for `loading` (`flush`).
-    private var isFlushWaitingForLoad = false
+    /// The write that follows `loading`, which every save on leaving before it ends waits for
+    /// (`flush`).
+    private(set) var flushAfterLoad: Task<Void, Never>?
     /// The saved session is in the store.
     private(set) var isLoaded = false
     /// The saved profile list was read (not a failed read standing in as empty), so data of
@@ -158,14 +159,18 @@ public final class AppTabs {
     /// Writes what is waiting, once the saved session is in: until then the store has no writer,
     /// and tabs opened before it are written by the load. Call when the app moves to the
     /// background. The read starts here when nothing has started it yet (the app left before the
-    /// session's start), and one call waits for it; a later one returns at once, since the
-    /// waiting one writes the store as it is when the read is in.
+    /// session's start). Before it is in, every call waits for one shared write that follows it
+    /// (each caller in its own background task), so leaving again adds no second write.
     func flush() async {
-        if !isLoadDone {
-            guard !isFlushWaitingForLoad else { return }
-            isFlushWaitingForLoad = true
-            await load()
-            isFlushWaitingForLoad = false
+        guard isLoadDone else {
+            let write = flushAfterLoad ?? Task {
+                await load()
+                await store.flush()
+                flushAfterLoad = nil
+            }
+            flushAfterLoad = write
+            await write.value
+            return
         }
         await store.flush()
     }

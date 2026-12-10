@@ -57,24 +57,25 @@ import Testing
             await app.flush()
             saved.isSet = true
         }
-        // The save has run as far as it can (a flush with nothing to wait for ends within a few
-        // turns of the main actor): it is still waiting for the load.
-        for _ in 0..<200 { await Task.yield() }
+        // Tasks on the main actor run in turn, so a few turns bring the save into its wait: the
+        // write after the load is set up, and the save has not ended.
+        for _ in 0..<200 where app.flushAfterLoad == nil { await Task.yield() }
+        #expect(app.flushAfterLoad != nil)
         #expect(!saved.isSet)
-        // Leaving again meanwhile adds no second wait: the first save writes it all. In a task of
-        // its own, so a second wait fails here instead of holding the test.
+        // Leaving again meanwhile waits for the same write (its own background task holds until
+        // it is done).
         let again = Flag()
         let second = Task {
             await app.flush()
             again.isSet = true
         }
         for _ in 0..<200 { await Task.yield() }
-        #expect(again.isSet)
+        #expect(!again.isSet)
         #expect(!saved.isSet)
         await gate.open()
         await save.value
         await second.value
-        #expect(saved.isSet)
+        #expect(saved.isSet && again.isSet)
         await load.value
         let session = try await database.loadTabSession()
         #expect(Set(session.tabs.map(\.id)) == [kept, tab])
@@ -112,10 +113,7 @@ import Testing
         let window = app.claim(saved: nil)
         await app.load()
         // The private tabs are read on their own, after the load.
-        let deadline = ContinuousClock.now + .seconds(30)
-        while app.store.tabs(in: window, private: true).isEmpty, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        await app.privateTabs.reading?.value
         #expect(app.store.tabs(in: window, private: true).map(\.id) == [kept.id])
     }
 

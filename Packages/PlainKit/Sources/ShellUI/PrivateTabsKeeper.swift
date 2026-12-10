@@ -39,11 +39,14 @@ final class PrivateTabsKeeper {
         self.database = database
     }
 
+    /// The read `load` started, for a caller that waits for it (tests).
+    private(set) var reading: Task<Void, Never>?
+
     /// Reads the saved private tabs once (later calls do nothing) and gives them to `restore`.
     func load() {
         guard readState == .unread else { return }
         readState = .reading
-        Task { [weak self, database] in
+        reading = Task { [weak self, database] in
             guard let store = await database()?.privateTabs else { return }
             let result = await store.read()
             self?.didRead(result)

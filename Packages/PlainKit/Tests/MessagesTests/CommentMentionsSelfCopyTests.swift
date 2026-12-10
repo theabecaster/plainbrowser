@@ -192,6 +192,20 @@ import Testing
         await stop([ana, ana2, ben])
     }
 
+    /// Review C1 item 4: a block, settings or history read that fails made a catch-up all the
+    /// same. Each one failing is no catch-up (the tap takes the chat path); each back, it is.
+    @Test func test31b_c1_4_aFailedBlockSettingsOrHistoryReadIsNoCatchUp() async throws {
+        let ben = try await person("ben")
+        #expect(await ben.engine.commentMentionCatchUp())
+        for path in ["/v1/blocks", "/v1/account/settings", "/v1/history/records"] {
+            await server.fail(path, times: 1_000, of: "ben")
+            #expect(await ben.engine.commentMentionCatchUp() == false, "\(path) failing")
+            await server.fail(path, times: 0, of: "ben")
+            #expect(await ben.engine.commentMentionCatchUp(), "\(path) back")
+        }
+        await stop([ben])
+    }
+
     /// Signed out, the catch-up has nothing to read: false, so the tap takes the chat path.
     @Test func test31f_theCatchUpWithNoSessionIsFalse() async throws {
         let d = await make()

@@ -760,13 +760,30 @@ extension MessagesEngine {
     /// the server was restored since this device last read the list (`restores` moved), a block
     /// it holds and the server lacks was lost in the restore, and goes back up. Against an older
     /// server (no `restores`) the union stays, as before.
-    func syncBlocks(token: String) async {
+    /// True when the list was read and applied (a mention row's tap waits for it, design §3
+    /// step 2); false on a failure or a list that kept changing.
+    @discardableResult
+    func syncBlocks(token: String) async -> Bool {
         // A block or unblock made here, or a `block` row, while the list was on its way would
         // be undone by that older list: the list is read again (at most three times).
         for _ in 0..<3 {
             let changes = blockChanges
-            guard await syncBlocksOnce(token: token, unless: changes) else { return }
+            switch await syncBlocksOnce(token: token, unless: changes) {
+            case .done: return true
+            case .failed: return false
+            case .again: continue
+            }
         }
+        return false
+    }
+
+    /// One read of the block list.
+    enum BlocksPass {
+        /// Read and applied.
+        case done
+        /// The blocks changed while the list was read: read again.
+        case again
+        case failed
     }
 
     /// No Block or Unblock of this phone is under way, and none finished since `changes`.
@@ -774,16 +791,15 @@ extension MessagesEngine {
         blocksInFlight == 0 && blockChanges == changes
     }
 
-    /// False when it is done; true when the blocks changed while the list was read.
-    private func syncBlocksOnce(token: String, unless changes: Int) async -> Bool {
-        guard let store else { return false }
+    private func syncBlocksOnce(token: String, unless changes: Int) async -> BlocksPass {
+        guard let store else { return .failed }
         let answer: Wire.BlocksResponse
         do { answer = try await api.call("GET", "/v1/blocks", token: token) } catch {
             handleSessionError(error, token: token)
-            return false
+            return .failed
         }
-        guard self.token == token else { return false }
-        guard blocksSettled(since: changes) else { return true }
+        guard self.token == token else { return .failed }
+        guard blocksSettled(since: changes) else { return .again }
         let server = Set(answer.accounts.map(\.uuidString))
         let local = Set((try? await store.read { db in try String.fetchAll(db, sql: "SELECT account_id FROM block") }) ?? [])
         let seen = ((try? await store.read { db in try db.engineValue("blocks.restores") }) ?? nil)
@@ -793,21 +809,21 @@ extension MessagesEngine {
         if restored {
             for account in local.subtracting(server) {
                 // An unblock made meanwhile is never put back from this older snapshot.
-                guard blocksSettled(since: changes) else { return true }
+                guard blocksSettled(since: changes) else { return .again }
                 do {
                     try await api.run("PUT", "/v1/blocks/\(account)", token: token)
                     pushed.insert(account)
                 } catch {
                     handleSessionError(error, token: token)
                     // Kept here: the next read of the list tries again.
-                    if error.isUnknownOutcome { return false }
+                    if error.isUnknownOutcome { return .failed }
                 }
             }
         }
         let now = nowMs
         let gone = restored ? [] : local.subtracting(server)
         let missing = server.subtracting(local)
-        guard blocksSettled(since: changes) else { return true }
+        guard blocksSettled(since: changes) else { return .again }
         // Not stored: the list is read again after a rest, so a block made on another phone is
         // never left out here.
         guard await store.attempt("messages.syncBlocks", { db -> Void in
@@ -822,11 +838,11 @@ extension MessagesEngine {
                 await sleep(FixedChoices.messagesWriteRetryDelay)
                 await self?.syncBlocks(token: token)
             }
-            return false
+            return .failed
         }
         for account in missing.compactMap(ID16.init(uuidString:)) { await typingEnded(byBlocked: account) }
         if !missing.isEmpty || !gone.isEmpty || !pushed.isEmpty { await publishAll() }
-        return false
+        return .done
     }
 
     /// Keeps 5 prekey windows ahead (protocol §7 rule 1) and deletes private prekeys that are

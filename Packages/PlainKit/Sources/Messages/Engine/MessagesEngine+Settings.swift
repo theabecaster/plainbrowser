@@ -268,38 +268,51 @@ extension MessagesEngine {
     // MARK: With the server
 
     /// Reads the record, writes this device's pending changes on top, and applies the result.
-    /// A failure changes nothing; the next start, stream event or change tries again.
-    func syncSettings() async {
+    /// A failure changes nothing; the next start, stream event or change tries again. Returns
+    /// once a pass that began after the call has ended: true when that pass read the record and
+    /// applied it (a mention row's tap waits for it, design §3 step 2).
+    @discardableResult
+    func syncSettings() async -> Bool {
         guard !settingsSyncing else {
             settingsAgain = true
-            return
+            let pass = settingsPasses &+ 1
+            return await withCheckedContinuation { settingsWaiters.append((pass: pass, done: $0)) }
         }
         settingsSyncing = true
         defer { settingsSyncing = false }
+        var read = false
         repeat {
             settingsAgain = false
-            await syncSettingsOnce()
+            settingsPasses &+= 1
+            read = await syncSettingsOnce()
+            let pass = settingsPasses
+            let ended = settingsWaiters.filter { $0.pass <= pass }
+            settingsWaiters.removeAll { $0.pass <= pass }
+            for waiter in ended { waiter.done.resume(returning: read) }
         } while settingsAgain
+        return read
     }
 
-    private func syncSettingsOnce() async {
+    /// True when the record was read and applied (a record left alone, a conflict that never
+    /// settled or a failure: false).
+    private func syncSettingsOnce() async -> Bool {
         for _ in 0..<3 {
-            guard let store, let token, let keys = accountDataKeys() else { return }
+            guard let store, let token, let keys = accountDataKeys() else { return false }
             let persisted = await pendingSettings()
             // A device that held its Read Receipts switch Off before the account kept it: Off
             // becomes the account's (On is the default and needs no write).
             let receiptsOff = (try? await store.read({ db in try db.int("SELECT read_receipts FROM account WHERE id = 1") })) == 0
             let outcome = await settingsRound(pending: persisted, known: await knownSettings(), keys: keys, token: token, receiptsOff: receiptsOff)
-            guard self.token == token else { return }
+            guard self.token == token else { return false }
             switch outcome {
             case .read(let record, let revision):
                 await adoptSettings(record, revision: revision)
-                return
+                return true
             case .wrote(let record, let revision):
                 // A hide the full record could not take stays on this phone before it leaves the
                 // pending list (review round 1: the mirror would drop it). Not kept: everything
                 // stays pending and goes again (each operation is idempotent).
-                guard await keepOverflow(persisted, missingFrom: record) else { return }
+                guard await keepOverflow(persisted, missingFrom: record) else { return false }
                 // Only operations that were stored count; one added for an older device's switch
                 // was not. Only what was written leaves the pending list; a change made meanwhile
                 // stays.
@@ -311,14 +324,15 @@ extension MessagesEngine {
                     try db.setEngineValue("settings.pending", now.isEmpty ? nil : try JSONEncoder().encode(now))
                 }
                 await adoptSettings(record, revision: revision)
-                return
+                return true
             case .conflict: continue
-            case .skipped: return
+            case .skipped: return false
             case .failed(let error):
                 handleSessionError(error, token: token)
-                return
+                return false
             }
         }
+        return false
     }
 
     enum SettingsRound {

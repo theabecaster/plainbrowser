@@ -501,37 +501,43 @@ extension MessagesEngine {
 
     /// Reads the log from this device's cursor to its head and applies what is new. Runs after
     /// every queue catch-up and on the stream's `history` event. Like `flushHistory`, it returns
-    /// once a pass that began after the call has ended.
-    func readHistory() async {
+    /// once a pass that began after the call has ended: true when that pass read the log to its
+    /// head (a mention row's tap waits for it, design §3 step 2).
+    @discardableResult
+    func readHistory() async -> Bool {
         if historyReading {
             historyReadAgain = true
-            if HistoryPass.reading { return }
+            if HistoryPass.reading { return false }
             let pass = historyReadPasses &+ 1
-            await withCheckedContinuation { historyReadWaiters.append((pass: pass, done: $0)) }
-            return
+            return await withCheckedContinuation { historyReadWaiters.append((pass: pass, done: $0)) }
         }
         historyReading = true
+        var complete = false
         repeat {
             historyReadAgain = false
             historyReadPasses &+= 1
-            await HistoryPass.$reading.withValue(true) { await readHistoryOnce() }
+            complete = await HistoryPass.$reading.withValue(true) { await readHistoryOnce() }
             let pass = historyReadPasses
             let ended = historyReadWaiters.filter { $0.pass <= pass }
             historyReadWaiters.removeAll { $0.pass <= pass }
-            for waiter in ended { waiter.done.resume() }
+            for waiter in ended { waiter.done.resume(returning: complete) }
         } while historyReadAgain
         historyReading = false
+        return complete
     }
 
-    private func readHistoryOnce() async {
-        guard let store, let keys = accountDataKeys() else { return }
+    /// True when the pass read the log to its head.
+    private func readHistoryOnce() async -> Bool {
+        guard let store, let keys = accountDataKeys() else { return false }
         historyRefreshed = []
         await expireParkedEffects()
         var touched = Set<ID16>()
         // A pass stops at a record whose outcome is unknown (no answer); what it applied so far
         // is counted either way.
-        if await readHistoryPages(keys, store: store, touched: &touched) { await rescanDeletions(keys, touched: &touched) }
+        let complete = await readHistoryPages(keys, store: store, touched: &touched)
+        if complete { await rescanDeletions(keys, touched: &touched) }
         await recountRestored(touched)
+        return complete
     }
 
     /// The parked records first, then the log from the cursor to its head. False when it stopped

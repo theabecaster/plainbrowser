@@ -7,7 +7,7 @@ group members; see how iMessage does this and replicate, but fitted to our own s
 puts the person's name in the text as one unit, tinted. The name travels inside the encrypted
 body as a range (UTF-16 offsets) with the account id, next to the plain text, so older builds
 read the same words. Bubbles draw a mention as the person's current name, semibold, tinted on
-incoming bubbles, with a wash when it is you; a tap opens the person card. A mention of you
+incoming bubbles (no wash when it is you, owner 2026-12-10); a tap opens the person card. A mention of you
 alerts in a muted group, as today's `@username` pings already do. The server learns nothing it
 does not learn today. New: an hourly cap of 10 mention alerts per sender per chat.
 
@@ -162,8 +162,8 @@ case, after NFC:
 - **Look:** incoming bubbles: semibold in `Palette.accentOnPaper` (the link color's contrast on
   paper, AA in light and dark). Own bubbles: semibold in the own text color (Lagoon on the ink
   bubble fails contrast in light mode), as iMessage keeps white on blue.
-- **You:** a mention of you in an incoming bubble also gets a soft accent wash behind the name
-  (accent at 16% light, 26% dark), so it is found when scrolling. Own messages never highlight.
+- **You:** a mention of you looks like any other mention. It first had a soft accent wash behind
+  the name; the owner had it removed on 2026-12-10. Own messages never highlight.
 - **Tap:** asks the server nothing. Your own name opens your Passport; anyone else's the group's
   Info, where they are listed (opening a chat with them would tell the server, by its read
   position and visible signal). Since comment-person merged (2026-12-09), someone else's opens
@@ -378,7 +378,7 @@ mentioned, which the visible text says anyway.
 | `@` inside a word (an address) | Nothing |
 | A member leaves while the list is open | Their row goes (`Motion.quick`); a picked mention of them drops to plain text at send |
 | Mention of a member who left | Sent words, plain style, no tap |
-| Mention of you | Wash; Mentions row; `@` mark in the list until read |
+| Mention of you | Mentions row; `@` mark in the list until read |
 | Muted group, mention of you | Alert (§3.6), `@` mark |
 | Covered (hidden) message | The cover only |
 | Over 10 mentions an hour from one person | Plain messages, no alert in a muted group |

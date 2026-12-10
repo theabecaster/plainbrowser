@@ -29,7 +29,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   group members; see how iMessage does this and replicate, but fitted to our own style and
   feel." Built on branch `group-mentions`, not merged: `@` in a group's composer offers its
   members; a pick puts the name in as one unit; bubbles draw mentions as the person's current
-  name (a wash when it is you), a tap opens you your Passport and anyone else their person card
+  name, a tap opens you your Passport and anyone else their person card
   (as a commenter's name does); a mention of you alerts in a muted group
   (as `@username` already did), at most 10 times an hour per sender. Design:
   docs/research/group-mentions-design.md; decision: "Messages: group mentions".
@@ -316,6 +316,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 
 ## Done
+
+- **Your name in a mention came out highlighted blue (owner, 2026-12-10):** "in messages when I am
+  tagged in a message my name comes out highlighted blue, keep the styling except the highlighted
+  part." Fixed on branch `mention-no-wash`, for the next TestFlight once merged. A mention of you
+  in someone else's bubble keeps its semibold name, the accent colour, the tap that opens the
+  person and "Open Ana" for VoiceOver; only the soft wash behind it is gone. docs/decisions.md,
+  "Messages: group mentions".
 
 - **Group chats get a photo, and any member changes it and the name (2026-12-09):** built on
   branch `group-photo`, not merged or shipped yet. Owner: "I should be able to give group chats a

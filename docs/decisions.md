@@ -14642,8 +14642,9 @@ rounds: docs/research/group-mentions-design.md.
   always required: hidden or unrelated words under a range never alert. Only such a named range is
   drawn as the person's current name later (a rename shows); other words stay as sent, styled.
 - **Bubbles:** mentions semibold, in the accent on someone else's bubble (the own bubble keeps its
-  text color: Lagoon on ink fails contrast), with a soft accent wash when it is the user. No motion
-  of their own. A tap opens the person (above); VoiceOver has "Open Ana". Copy copies the words as
+  text color: Lagoon on ink fails contrast). A mention of the user looks the same: the soft accent
+  wash behind it was dropped on 2026-12-10 (owner: "keep the styling except the highlighted
+  part"), and with it the two `FixedChoices` opacities. No motion of their own. A tap opens the person (above); VoiceOver has "Open Ana". Copy copies the words as
   shown.
 - **The chat list:** a group with an unread mention of the user (or reply to them) shows `@` before
   its count. No "Ana mentioned you" line: the mark says it.

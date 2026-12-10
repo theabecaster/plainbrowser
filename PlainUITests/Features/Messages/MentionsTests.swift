@@ -19,7 +19,7 @@ final class MentionsTests: XCTestCase {
     func testSuggestPickSendAndOpen() throws {
         let app = launch()
         XCTAssertTrue(open("Run club", in: app), "Run club opens")
-        // The list's `@` and the user's own mention, with its wash (a shot).
+        // The list's `@` and the user's own mention (a shot).
         let field = app.textViews["chat.composer.field"]
         XCTAssertTrue(field.waitFor(timeout: 5), "the field")
         field.tap()

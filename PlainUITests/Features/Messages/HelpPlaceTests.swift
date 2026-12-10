@@ -56,9 +56,10 @@ final class HelpPlaceTests: XCTestCase {
     /// Reader tile), a SwiftUI row (Settings), a SwiftUI footer's control (the Passport's Delete
     /// Account).
     func testMarksAreDrawn() {
-        driver.expectVisiblyMarked("page.reader", element: "menu.reader")
-        driver.expectVisiblyMarked("settings.searchEngine", element: "settings.searchEngine")
-        driver.expectVisiblyMarked("passport.deleteAccount", element: "passportDelete")
+        driver.expectVisiblyMarked("page.reader", element: "menu.reader", grows: true)
+        // A Settings row is nearly the list's width: the tint alone (`helpPlaceMarkScalesBelow`).
+        driver.expectVisiblyMarked("settings.searchEngine", element: "settings.searchEngine", grows: false)
+        driver.expectVisiblyMarked("passport.deleteAccount", element: "passportDelete", grows: true)
     }
 
     /// Reduce Motion: a sheet's row (SwiftUI) and a page sheet's tile (UIKit) each marked with
@@ -67,7 +68,7 @@ final class HelpPlaceTests: XCTestCase {
         driver.reduceMotion = true
         driver.expectMarked("settings.searchEngine")
         driver.expectMarked("page.reader")
-        driver.expectVisiblyMarked("page.reader", element: "menu.reader")
+        driver.expectVisiblyMarked("page.reader", element: "menu.reader", grows: false)
     }
 
     func testTabsSwitcher() { driver.expectMarked("tabs.switcher") }

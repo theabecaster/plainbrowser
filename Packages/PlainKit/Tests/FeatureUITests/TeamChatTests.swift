@@ -273,6 +273,35 @@ import Testing
         #expect(recorder.sentIDs.count == 1)
     }
 
+    @Test func aReportOnItsWayOutlivesTheLogsLimit() async {
+        let recorder = Recorder()
+        let limit = FixedChoices.teamHelpLogLimit
+        // The oldest entry is a report; the log is one short of full.
+        let report = TeamEntry(date: Date(timeIntervalSince1970: 1), role: .assistant, text: "r", report: TeamReportDraft(subject: "s", words: "w"))
+        let filler = (0..<(limit - 1)).map { TeamEntry(date: Date(timeIntervalSince1970: 2 + Double($0)), role: .me, text: "f\($0)") }
+        let chat = TeamChat(
+            conversation: UUID(), transport: recorder, facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
+            logURL: nil, entries: [report] + filler, helpData: { Self.data() }
+        )
+        await until("the first read") { chat.refreshes > 0 }
+        var failures = 0
+        chat.onReportSettled = { if !$0 { failures += 1 } }
+        recorder.holdsSends = true
+        #expect(chat.sendReport(entry: report.id, subject: "s", words: "w"))
+        await until("its send on its way") { recorder.sendWaiters.count == 1 }
+        // The log goes past its limit while the report is on its way: older entries go, it stays.
+        chat.ask("thanks")
+        await until("answered") { answered(chat) }
+        #expect(chat.entries.count == limit)
+        #expect(chat.entries.contains { $0.id == report.id })
+        #expect(!chat.entries.contains { $0.text == "f0" })
+        // It did not go: its card is ready again and says so.
+        recorder.failSends = true
+        recorder.releaseSends()
+        await until("ready again") { chat.entries.first { $0.id == report.id }?.reportState == .ready }
+        #expect(failures == 1)
+    }
+
     @Test func fiveReportsADayThenTheLine() async {
         let recorder = Recorder()
         let chat = await make(recorder)
@@ -319,6 +348,40 @@ import Testing
         await until("the second answer") { chat.entries.count == asked + 2 }
         #expect(chat.entries.last?.consent == nil)
         #expect(recorder.kinds() == ["team_consent"])
+    }
+
+    @Test func noThanksAnswersFromThePhoneWhileTheNetworkStalls() async {
+        let recorder = Recorder()
+        recorder.provider = "openai"
+        let chat = await make(recorder)
+        chat.ask("can I save my credit card")
+        await until("the consent card") { chat.entries.last?.consent != nil }
+        // Every read of the key hangs from here (a stalled connection).
+        recorder.holdsTrust = true
+        chat.answerConsent(false, entry: chat.entries.last!.id)
+        await until("answered from the phone") { chat.entries.contains { $0.text == "Yes, in Settings › AutoFill." } }
+        recorder.releaseTrust()
+    }
+
+    @Test func continueAnswersWithinOneWaitFromTheTapWhileTheNetworkStalls() async {
+        let recorder = Recorder()
+        recorder.provider = "openai"
+        let chat = await make(recorder)
+        chat.ask("can I save my credit card")
+        await until("the consent card") { chat.entries.last?.consent != nil }
+        recorder.holdsTrust = true
+        let refreshes = chat.refreshes
+        let tapped = ContinuousClock.now
+        chat.answerConsent(true, entry: chat.entries.last!.id)
+        #expect(chat.isWriting)
+        await until("answered from the phone") { chat.entries.contains { $0.text == "Yes, in Settings › AutoFill." } }
+        // The phone's answer came at the end of the one wait, not after the stalled read.
+        #expect(ContinuousClock.now - tapped < FixedChoices.teamCloudAnswerWait + .seconds(2))
+        #expect(!chat.isWriting)
+        recorder.releaseTrust()
+        // The read that came back late sends no question: its questions were answered.
+        await until("the late read done") { chat.refreshes > refreshes }
+        #expect(!recorder.kinds().contains("team_q"))
     }
 
     @Test func aSecondQuestionWaitsOnTheSameCardAndBothGetTheOneAnswer() async {

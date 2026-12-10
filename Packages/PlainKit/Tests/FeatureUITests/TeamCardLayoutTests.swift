@@ -79,6 +79,33 @@ import UIKit
         }
     }
 
+    /// Right to left, a place's row mirrors: its glyph on the right of its name, Open on the left.
+    @Test func aPlaceRowMirrorsRightToLeft() {
+        let fonts = ChatFonts(category: .large)
+        for rtl in [false, true] {
+            let card = TeamCardView()
+            card.traitOverrides.layoutDirection = rtl ? .rightToLeft : .leftToRight
+            card.configure(
+                ChatTeamMark(byline: .automatic, places: [.settingsSearchEngine], isLocal: true), width: 360, fonts: fonts, places: nil
+            )
+            guard let row = Self.all(card).compactMap({ $0 as? TeamPlaceRow }).first,
+                  let glyph = row.subviews.compactMap({ $0 as? UIImageView }).first,
+                  let title = row.subviews.compactMap({ $0 as? UILabel }).first(where: { $0.text == HelpPlace.settingsSearchEngine.title }),
+                  let open = row.subviews.compactMap({ $0 as? UILabel }).first(where: { $0.text == TeamCardMetrics.placeOpen(nil) })
+            else {
+                Issue.record("no place row")
+                continue
+            }
+            #expect((glyph.frame.midX > title.frame.midX) == rtl, "glyph side, rtl \(rtl)")
+            #expect((open.frame.midX < title.frame.midX) == rtl, "Open side, rtl \(rtl)")
+            #expect(row.bounds.contains(glyph.frame) && row.bounds.contains(open.frame))
+        }
+    }
+
+    private static func all(_ view: UIView) -> [UIView] {
+        view.subviews.flatMap { [$0] + all($0) }
+    }
+
     private static func leaves(_ view: UIView) -> [UIView] {
         view.subviews.flatMap { sub -> [UIView] in
             if sub is UILabel || sub is UIButton { return [sub] }

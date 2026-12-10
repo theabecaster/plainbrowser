@@ -235,7 +235,9 @@ struct HelpPlaceDriver {
     /// does not (Reduce Motion, a full-width row). At rest it looks as it did before, and a tap
     /// on it still does what it does (the screen moves on). One per way a mark is drawn (UIKit's
     /// pulse, a SwiftUI row, a SwiftUI footer): every place goes through one of them.
-    func expectVisiblyMarked(_ id: String, element identifier: String, file: StaticString = #filePath, line: UInt = #line) {
+    /// - Parameter grows: whether this target must grow, known here apart from the app (a narrow
+    ///   control grows; a full-width row and anything under Reduce Motion keep the tint alone).
+    func expectVisiblyMarked(_ id: String, element identifier: String, grows: Bool, file: StaticString = #filePath, line: UInt = #line) {
         let (app, probe) = open(id, timeout: 60, slowed: true, hold: 4)
         defer { app.terminate() }
         guard let probe else { return XCTFail("\(id): no mark", file: file, line: line) }
@@ -263,7 +265,8 @@ struct HelpPlaceDriver {
         XCTAssertTrue(look.hasPrefix("rested:"), "\(id): the mark came back to rest (\(look))", file: file, line: line)
         XCTAssertGreaterThan(colorChange, 0.01, "\(id): the tint showed on \(identifier)", file: file, line: line)
         XCTAssertGreaterThan(baseline.inkSpan, 0, "\(id): \(identifier) has ink to measure", file: file, line: line)
-        if look.contains("scale") {
+        XCTAssertEqual(look.contains("scale"), grows, "\(id): the mark's look \(look)", file: file, line: line)
+        if grows {
             XCTAssertGreaterThan(widest, 1.01, "\(id): the growth showed (widest \(widest)x)", file: file, line: line)
         } else {
             XCTAssertLessThan(widest, 1.005, "\(id): no growth with the tint alone (widest \(widest)x)", file: file, line: line)

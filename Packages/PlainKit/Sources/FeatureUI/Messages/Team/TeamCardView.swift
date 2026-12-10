@@ -332,7 +332,6 @@ final class TeamPlaceRow: UIControl {
         glyph.contentMode = .center
         title.textColor = Palette.ink
         detail.textColor = Palette.inkSecondary
-        open.textAlignment = .right
         for label in [title, detail, open] {
             label.numberOfLines = 0
             label.lineBreakMode = .byTruncatingTail
@@ -382,7 +381,18 @@ final class TeamPlaceRow: UIControl {
         title.frame = fit(frames.title)
         detail.frame = fit(frames.detail)
         open.frame = fit(frames.open)
-        open.textAlignment = TeamCardMetrics.placeStacksOpen(fonts) ? .natural : .right
+        // Right to left: the row mirrors, glyph on the right, Open on the left, its chevron
+        // pointing the way the line reads (› is a mirrored character in a right-to-left line).
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        if rtl {
+            for view in [glyph, title, detail, open] as [UIView] { view.frame.origin.x = bounds.width - view.frame.maxX }
+            let style = NSMutableParagraphStyle()
+            style.baseWritingDirection = .rightToLeft
+            open.attributedText = NSAttributedString(string: open.text ?? "", attributes: [
+                .paragraphStyle: style, .font: fonts.cardMeta, .foregroundColor: open.textColor ?? Palette.accentOnPaper,
+            ])
+        }
+        open.textAlignment = TeamCardMetrics.placeStacksOpen(fonts) ? .natural : trailing(in: self)
         accessibilityLabel = [place.title, detail.text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         accessibilityHint = line
         accessibilityTraits = line == nil ? .button : [.button, .notEnabled]
@@ -401,6 +411,11 @@ final class TeamPlaceRow: UIControl {
 
 /// Places a quiet and a filled button where `TeamCardMetrics.buttons` measured them (the same
 /// numbers the card's height came from), mirrored for right-to-left.
+/// The trailing edge's alignment in `view`'s direction (right, or left right to left).
+private func trailing(in view: UIView) -> NSTextAlignment {
+    view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .left : .right
+}
+
 private func layoutPair(quiet: UIButton, quietTitle: String, filled: UIButton, filledTitle: String, in rect: CGRect, fonts: ChatFonts) {
     let frames = TeamCardMetrics.buttons(quiet: quietTitle, filled: filledTitle, width: rect.width, fonts: fonts)
     let rtl = quiet.effectiveUserInterfaceLayoutDirection == .rightToLeft
@@ -457,7 +472,6 @@ final class TeamReportCard: UIView {
         for label in [title, subject] { label.textColor = Palette.ink }
         words.textColor = Palette.ink
         for label in [device, footer, state] { label.textColor = Palette.inkSecondary }
-        state.textAlignment = .right
         for view in [title, subject, words, device, footer, state, edit, send] { addSubview(view) }
         edit.addAction(UIAction { [weak self] _ in self?.onAction?(.edit) }, for: .touchUpInside)
         send.addAction(UIAction { [weak self] _ in self?.onAction?(.send) }, for: .touchUpInside)
@@ -492,7 +506,7 @@ final class TeamReportCard: UIView {
         layoutPair(quiet: edit, quietTitle: TeamWording.edit, filled: send, filledTitle: TeamWording.sendToAbe, in: metrics.buttons, fonts: fonts)
         state.font = fonts.cardAuthor
         state.frame = metrics.buttons
-        state.textAlignment = value == .sent ? .natural : .right
+        state.textAlignment = value == .sent ? .natural : trailing(in: self)
         state.text = value == .sending ? TeamWording.sending : value == .sent ? TeamWording.sent : nil
         // A state change in the same place (ui-motion §4.2): a crossfade, nothing moves.
         let changes = { [self] in
@@ -534,7 +548,6 @@ final class TeamConsentCardView: UIView {
         body.numberOfLines = 0
         state.numberOfLines = 0
         state.textColor = Palette.inkSecondary
-        state.textAlignment = .right
         for view in [title, body, state, no, yes] { addSubview(view) }
         no.addAction(UIAction { [weak self] _ in self?.onAction?(.consent(false)) }, for: .touchUpInside)
         yes.addAction(UIAction { [weak self] _ in self?.onAction?(.consent(true)) }, for: .touchUpInside)
@@ -555,6 +568,7 @@ final class TeamConsentCardView: UIView {
         layoutPair(quiet: no, quietTitle: TeamWording.noThanks, filled: yes, filledTitle: TeamWording.continueTitle, in: metrics.buttons, fonts: fonts)
         state.font = fonts.cardMeta
         state.frame = metrics.buttons
+        state.textAlignment = trailing(in: self)
         let open = card.answer == nil
         state.text = card.answer.map(TeamCardMetrics.consentState)
         let changes = { [self] in

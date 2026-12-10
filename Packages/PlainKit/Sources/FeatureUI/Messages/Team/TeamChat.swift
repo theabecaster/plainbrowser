@@ -438,7 +438,11 @@ public final class TeamChat {
         append(localEntry(for: text, decision: decision, lang: lang))
     }
 
-    private func askCloud(_ text: String, decision: HelpDecision, lang: String, provider: String, epoch: Int, interval: OSSignpostIntervalState) async {
+    /// - Parameter until: when the phone answers instead; `teamCloudAnswerWait` from now when nil.
+    private func askCloud(
+        _ text: String, decision: HelpDecision, lang: String, provider: String, epoch: Int, interval: OSSignpostIntervalState,
+        until: ContinuousClock.Instant? = nil
+    ) async {
         let fallback = localEntry(for: text, decision: decision, lang: lang)
         // Withdrawn or closed meanwhile: nothing goes.
         guard !isClosed, consent?.yes == true, consent?.epoch == epoch, consent?.provider == provider else {
@@ -448,10 +452,12 @@ public final class TeamChat {
         }
         let id = UUID().uuidString.lowercased()
         let generation = consentGeneration
-        // One deadline from here: preparing and queueing the question count against the 6 s.
+        // One deadline from here (or from the tap that let it go): preparing and queueing the
+        // question count against the 6 s.
         isWriting = true
+        let end = until ?? ContinuousClock.now.advanced(by: FixedChoices.teamCloudAnswerWait)
         let deadline = Task { [weak self] in
-            try? await Task.sleep(for: FixedChoices.teamCloudAnswerWait)
+            try? await Task.sleep(until: end, clock: .continuous)
             guard !Task.isCancelled, let self else { return }
             // No answer in time (slow, down, over a cap, kill switch): the phone's answer, with
             // no error line (§2.4). A later answer to this id is dropped.
@@ -520,27 +526,65 @@ public final class TeamChat {
         let epoch = nextEpoch()
         consent = TeamConsent(provider: card.provider, yes: yes, cardVersion: FixedChoices.teamConsentCardVersion, epoch: epoch)
         consentGeneration += 1
+        let token = consentGeneration
+        // The questions the cards held, in order (a card shown from Info holds none).
+        held[token] = questions
         save()
-        Task {
+        let sent = Task {
             _ = try? await sendNow(TeamBodies.consent(
                 provider: card.provider, cardVersion: FixedChoices.teamConsentCardVersion, state: yes ? .yes : .no, epoch: epoch
             ))
+        }
+        // No Thanks: from the phone at once; nothing waits for the network.
+        guard yes else {
+            Task {
+                await answerHeldLocally(token)
+                await refresh()
+            }
+            return
+        }
+        // Continue: to the cloud, all within one wait from the tap (the setting's send and the
+        // fresh read of the key count against it); past it, the phone answers.
+        let deadline = ContinuousClock.now.advanced(by: FixedChoices.teamCloudAnswerWait)
+        if !questions.isEmpty { isWriting = true }
+        Task { [weak self] in
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            await self?.answerHeldLocally(token)
+        }
+        Task {
+            await sent.value
             await refresh()
-            // The questions the cards held, in order: to the cloud now (Continue), or from the
-            // phone (No Thanks). A card shown from Info holds none.
+            guard let questions = held.removeValue(forKey: token) else { return }
             for question in questions {
                 guard !isClosed else { return }
                 let interval = Signposts.signposter.beginInterval(Signposts.teamAnswer)
                 let decision = await decide(question)
                 let lang = HelpText.language(of: question)
-                if yes, answersWithAI, let provider {
-                    await askCloud(question, decision: decision, lang: lang, provider: provider, epoch: epoch, interval: interval)
+                if answersWithAI, let provider {
+                    await askCloud(question, decision: decision, lang: lang, provider: provider, epoch: epoch, interval: interval, until: deadline)
                 } else {
                     answerLocally(question, decision: decision, lang: lang)
                     Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
                 }
             }
+            isWriting = !waiting.isEmpty
         }
+    }
+
+    /// Questions a consent card held, by the answer's `consentGeneration`, until they are asked.
+    @ObservationIgnored private var held: [Int: [String]] = [:]
+
+    /// The held questions of answer `token`, from the phone, if nothing took them yet.
+    private func answerHeldLocally(_ token: Int) async {
+        guard let questions = held.removeValue(forKey: token) else { return }
+        for question in questions {
+            guard !isClosed else { return }
+            let interval = Signposts.signposter.beginInterval(Signposts.teamAnswer)
+            let decision = await decide(question)
+            answerLocally(question, decision: decision, lang: HelpText.language(of: question))
+            Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
+        }
+        isWriting = !waiting.isEmpty
     }
 
     /// AI Answers in the chat's Info (§10.5): On shows the card again first; Off stops at once
@@ -792,8 +836,27 @@ public final class TeamChat {
         var entry = entry
         if let last = entries.last?.date, entry.date < last { entry.date = last }
         entries.append(entry)
-        if entries.count > FixedChoices.teamHelpLogLimit { entries.removeFirst(entries.count - FixedChoices.teamHelpLogLimit) }
+        trimLog()
         save()
+    }
+
+    /// The log keeps its newest `teamHelpLogLimit` entries; the oldest go first, except a report
+    /// on its way and a consent card not answered yet (its questions wait on it): they stay until
+    /// they settle, so a report's Sent or its refusal (and its place in the day's five) still comes.
+    private func trimLog() {
+        var over = entries.count - FixedChoices.teamHelpLogLimit
+        guard over > 0 else { return }
+        var kept: [TeamEntry] = []
+        kept.reserveCapacity(FixedChoices.teamHelpLogLimit)
+        for entry in entries {
+            let settled = entry.reportState != .sending && (entry.consent == nil || entry.consent?.answer != nil)
+            if over > 0, settled {
+                over -= 1
+                continue
+            }
+            kept.append(entry)
+        }
+        entries = kept
     }
 
     private func save() {

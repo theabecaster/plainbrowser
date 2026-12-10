@@ -964,6 +964,8 @@ final class ChatMessageCell: UICollectionViewCell {
             countdownTime.textColor = ink
             countdownTime.textAlignment = effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
             countdownSaidNow = c.isNow(at: now)
+            countdownTime.layer.removeAllAnimations()
+            countdownTime.alpha = 1
             countdownTime.text = countdownSaidNow ? CountdownWording.now : CountdownWording.clock(c.end.timeIntervalSince(now))
         } else {
             countdownRing.isHidden = true
@@ -1007,10 +1009,11 @@ final class ChatMessageCell: UICollectionViewCell {
             capsule.frame = placed(item.frame)
             var config = UIButton.Configuration.filled()
             config.title = CountdownWording.capsule(item.answer)
-            config.baseBackgroundColor = item.answer == .going ? Palette.ink : Palette.paperCard
-            config.baseForegroundColor = item.answer == .going ? MessagesDesign.ownText : Palette.ink
+            // Three equal choices: none looks picked before a tap (design read, Codex #2).
+            config.baseBackgroundColor = Palette.paperCard
+            config.baseForegroundColor = Palette.ink
             config.background.strokeColor = Palette.paperHairline
-            config.background.strokeWidth = item.answer == .going ? 0 : 0.5
+            config.background.strokeWidth = 0.5
             config.cornerStyle = .capsule
             config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
             config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
@@ -1071,8 +1074,14 @@ final class ChatMessageCell: UICollectionViewCell {
             Signposts.signposter.emitEvent(Signposts.messagesCountdownZero)
             // One announcement at zero, only for a chat on screen (§14 A1).
             if UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .announcement, argument: CountdownWording.endedAnnouncement) }
-            UIView.transition(with: countdownTime, duration: Motion.crossfadeDuration, options: [.transitionCrossDissolve, .beginFromCurrentState]) {
+            // The digits go, then "Now" comes, in the same place: two words never share pixels
+            // (ui-motion §4.2; design read, Codex #1).
+            let half = Motion.crossfadeDuration / 2
+            UIView.animate(withDuration: half, delay: 0, options: [.beginFromCurrentState, .curveEaseIn]) {
+                self.countdownTime.alpha = 0
+            } completion: { _ in
                 self.countdownTime.text = CountdownWording.now
+                UIView.animate(withDuration: half, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) { self.countdownTime.alpha = 1 }
             }
             countdownRing.show(c, now: now, reduceMotion: Motion.prefersCrossfade)
             flash()

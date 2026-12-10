@@ -135,11 +135,13 @@ final class CountdownFaceView: UIView {
         avatar.layer.borderWidth = 1.5
         avatar.layer.borderColor = Palette.paperCard.resolvedColor(with: traitCollection).cgColor
         avatar.show(answer.person)
-        let b = round(side * 0.5)
+        // Late's clock big enough to read beside the face; Can't dimmed but legible (design
+        // read, Codex #3).
+        let b = round(side * 0.62)
         badge.frame = CGRect(x: side - b + 2, y: side - b + 2, width: b, height: b)
         badge.layer.cornerRadius = b / 2
         badge.isHidden = answer.answer != .late
-        avatar.alpha = answer.answer == .out ? 0.4 : 1
+        avatar.alpha = answer.answer == .out ? 0.55 : 1
     }
 }
 #endif

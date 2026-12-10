@@ -34,7 +34,8 @@
 # booted alone, shut down after it and deleted; the exit trap deletes any this run made. No other
 # simulator is touched (the templates stay; nothing boots them).
 # The Duo's fold comes from scripts/duo-fold.sh (Device Hub). When Device Hub can't be driven
-# (Mac locked, no Accessibility access), the inner rows fall back to the resizable window
+# (Mac locked, no Accessibility access), an inner row is NOT captured: the summary says so, with
+# the reason, and the run exits 1. Only --resizable uses the resizable window
 # (devicectl appResize at the inner screen's size) and summary.txt says so.
 set -euo pipefail
 setopt extended_glob
@@ -122,7 +123,7 @@ done
 # shot is the largest screen that shows something. In the resizable window that is the whole
 # Resizable display, cut here to the window in its top left corner (<row>/.crop).
 pick_shots() {
-  local dir=$1 f base best area best_area crop="" picked=""
+  local dir=$1 f base best area best_area crop="" foreign=0
   [[ -f $dir/.crop ]] && crop=$(<$dir/.crop)
   local -A bases
   for f in $dir/*@*.png(N); do bases[${${f:t}%@*}]=1; done
@@ -142,11 +143,14 @@ pick_shots() {
     else
       magick $best -auto-orient $dir/$base.png
     fi
-    picked=${best:t}
+    [[ -n $crop && ${best:t} != *@2560x1440.png ]] && foreign=1
     rm -f $dir/$base@*.png(N)
   done
-  if [[ -n $crop && -n $picked && $picked != *@2560x1440.png ]]; then
-    print -r -- "${dir:t}: the resizable window showed nothing; its shots are another screen (see their sizes)" >> $out/summary.txt
+  if (( foreign )); then
+    # Not this row's screen: its shots leave the sheets, and the run fails.
+    print -r -- "${dir:t}: NOT captured: the resizable window showed nothing; its shots were another screen and are left out" | tee -a $out/summary.txt >&2
+    rm -f $dir/*.png(N)
+    failed=1
   fi
   rm -f $dir/.crop
 }
@@ -197,7 +201,7 @@ if (( sheets_only )); then
   for row in $ROWS; do [[ -d $out/${row%%|*} ]] && rows+=$row; done
   rm -rf $out/sheets
   make_sheets
-  exit 0
+  exit ${failed:-0}
 fi
 
 # --host local, or auto:<name> while this Mac's one shared slot is free: the same matrix here,
@@ -236,7 +240,9 @@ if [[ ${PLAIN_MATRIX_ON_HOST:-0} != 1 ]] && (( ! local_run )); then
     mkdir -p $out
     remote_pull $host $lane $remote_out/ $out/ --exclude '*.xcresult' || true
     [[ -f $out/summary.txt ]] || { print -u2 "no results came back from $host"; exit 1; }
+    failed=0
     [[ -d $out/sheets ]] || make_sheets
+    (( failed && ! rc )) && rc=1
     print "results: $out"
     exit $rc
   fi
@@ -347,8 +353,20 @@ for row in $rows; do
         fi
         sleep 2
       done
-      if [[ -z $how && $screen == Open* ]]; then
-        how="the resizable window, not the Duo's inner screen (Device Hub not driven: see $id/duo-fold.log)"
+      if [[ -z $how && $screen == Open* ]] && (( ! resizable )); then
+        # Never a silent stand-in: a row that was not captured says so, loudly, and fails the run.
+        # A locked screen hides Device Hub's windows and menus from System Events.
+        why="Device Hub not driven: see $id/duo-fold.log"
+        ioreg -n Root -d1 | grep -q '"CGSSessionScreenIsLocked"=Yes' && why="screen locked ($why)"
+        note "$id: NOT captured: $why"
+        print -r -- "matrix: $id NOT captured: $why" >&2
+        failed=1
+        xcrun simctl shutdown $udid 2>/dev/null || true
+        xcrun simctl delete $udid
+        created=(${created:#$udid})
+        continue
+      elif [[ -z $how && $screen == Open* ]]; then
+        how="the resizable window (--resizable), not the Duo's inner screen"
         extra="-PlainIgnoreOcclusions"
         window=951x669
         [[ $screen == *Rotate* ]] && window=669x951

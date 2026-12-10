@@ -14390,15 +14390,16 @@ stays on the Messages sheet; it should dismiss then and just show me the link I 
   - A link or a link card tapped in a chat (`messagesOpenLink`): as before, closes over the
     page, stays beside it and makes way.
   - A link from another app, a notification that targets a page, a widget, Siri, Shortcuts,
-    Spotlight, Handoff, a dropped link, a new window's page, a system search
-    (`tabForArrivingContent`, under `arrivalTab`, `showArrival`, `openInThisWindow`,
-    `perform(.search)`): gives the page back. An app that takes the link first opens no tab,
-    and Messages stays.
+    Spotlight, Handoff, a dropped link, a new window's page (`arrivalTab` under `showArrival`,
+    `openInThisWindow`): gives the page back. An app that takes the link first opens no tab,
+    and Messages stays. Not in `tabForArrivingContent` itself: a capture's launch pages come
+    through it and must leave Messages up.
   - A link in Site Comments or on a person's card, once no app takes it (`openWebLink`, sources
     `.chat`, `.comments`): gives the page back. A comment's link opened from a chat already
     closed Messages for the thread (`messagesOpenSiteComment`).
-  - New Tab, New Private Tab, Search and Show Tabs from outside (`perform`): give the browser
-    back first.
+  - New Tab, New Private Tab, Search, Show Tabs and a comment's link from outside (`perform`):
+    give the browser back first, at once (the search field, the switcher or the thread comes
+    up next).
   - A post card: the post viewer over the chat, which stays inside Messages by design
     (`openPostViewer`); its Open as Tab and a card's zoom into a tab close Messages as part of
     their own motion (`.placed`), as before.

@@ -154,21 +154,23 @@ sim_boot_quiet() {
 # only after half a minute to 18 minutes (it waits on dasd, busy with first-boot work), and the 3 Swift task
 # threads that waited were the whole cooperative pool of a 3-core runner, so every test of the
 # process froze (lane ci-green, 2026-12-10, from the runners' simulator logs and a spindump).
-# Safari asks the same way, so its first launch takes that wait here, before any test: done when
-# the agent has answered once ("Fetched settings"). Prints how long it took to stderr.
+# Safari's web view asks the same way, so a page opened in Safari takes that wait here, before
+# any test: done when the agent has answered once ("Fetched settings"). Safari launched with no
+# page never asks (run 48507170235: no answer in 45 minutes). Prints how long it took to stderr.
 sim_warm_screen_time() {
-  local udid=$1 start=$EPOCHSECONDS i ready=0
+  local udid=$1 start=$EPOCHSECONDS ready=0
   xcrun simctl boot $udid 2>/dev/null || true
   with_timeout 900 xcrun simctl bootstatus $udid -b >/dev/null || { print -u2 "sim: $udid did not boot"; return 1; }
-  xcrun simctl launch $udid com.apple.mobilesafari >/dev/null 2>&1 || true
-  # At most 30 minutes: the longest first answer seen was 18.
-  for i in {1..180}; do
-    if xcrun simctl spawn $udid log show --last 40m --style compact \
+  # A closed port: the page fails at once, but its web view has asked Screen Time first.
+  xcrun simctl openurl $udid "http://127.0.0.1:9/" >/dev/null 2>&1 || true
+  # At most 25 minutes: the longest first answer seen was 18.
+  while (( EPOCHSECONDS - start < 1500 )); do
+    if xcrun simctl spawn $udid log show --last 30m --style compact \
         --predicate 'process == "ScreenTimeSettingsAgent" AND eventMessage CONTAINS "Fetched settings"' 2>/dev/null \
         | grep -q 'Fetched settings'; then
       ready=1; break
     fi
-    sleep 10
+    sleep 15
   done
   xcrun simctl terminate $udid com.apple.mobilesafari >/dev/null 2>&1 || true
   if (( ready )); then
@@ -178,14 +180,11 @@ sim_warm_screen_time() {
   fi
 }
 
-# sim_prepare <udid>: what a new simulator on a hosted runner needs before its tests, in one go
-# (the CI workflow runs it in the background while it builds): its first boot and sim_boot_quiet,
-# then sim_warm_screen_time. Leaves it booted. Writes "ready" to $2 when done.
+# sim_prepare <udid>: what a new simulator on a hosted runner needs before its tests: its first
+# boot and sim_boot_quiet, then sim_warm_screen_time. Leaves it booted.
 sim_prepare() {
-  local udid=$1 marker=$2
-  sim_boot_quiet $udid
-  sim_warm_screen_time $udid
-  print ready > $marker
+  sim_boot_quiet $1
+  sim_warm_screen_time $1
 }
 
 # Makes simulator <name> (<device type id> <runtime id>), a clone of its template when it can be,

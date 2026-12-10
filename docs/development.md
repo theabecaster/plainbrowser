@@ -146,25 +146,29 @@ never use a larger runner label (`-large`, `-xlarge`), which is billed. Why and 
 - The default run: `swift test`, then the Smoke plan on the Duo and the iPhone 17, three runners
   each (`scripts/lib/smoke-shards.zsh` splits it by test class and checks that every class is in
   exactly one shard). The same tests as `scripts/test.sh` with no options, with the runners' own
-  time limits (300 s a test, 600 s at most, against 120 s and 300 s on a test Mac: the 3-core
-  runners are about twice as slow). `--tests` runs only the
+  time limits (`--allowance 300`: 300 s a test, 750 s at most, against 120 s and 300 s on a test
+  Mac: the 3-core runners are about twice as slow). `--tests` runs only the
   tests you name; `--matrix quick|full` (with `--rows`, `--matrix-tests`) adds matrix rows.
-- A hosted pass counts (nothing is retried). A hosted failure does
-  not yet: the 3-core runners fail about 20 Smoke tests a run on timeouts and launches that pass
-  on a test Mac. Rerun the listed ones there (`-only-testing:`) before calling them failures.
-  Known (2026-12-08, lane ci-smoke): the Check plan's `DownloadsTests/testAttachmentsAndUnshowableTypesDownload`,
-  `EngineTests/testReaderOpensOnAnArticleAndBackReturnsToThePage`, `PrivateLockTests/testLocksAfterLeavingAndUnlocks`
-  and `PrivateModeTests/testEveryCloseStaysPrivate` (and now and then `GestureTests/testLeadingEdgeSwipeReturnsToTheOpener`)
-  fail on every hosted run since CI began on 2026-12-06 (`7d24ded3`), alone too, and pass on
-  the test Macs. On the runner a WebKit load sometimes never finishes: the attachment stays
-  loading, the reader's web view never finishes its load (the pill already says Reader), the
-  private page or the opener never shows. The runner's spindump shows three of Plain's Swift
-  task threads blocked for minutes in a system call that waits on Plain itself, which on 3
-  cores is the whole cooperative pool. Not reproduced on a test Mac, not even with a one-thread
-  pool (`LIBDISPATCH_COOPERATIVE_POOL_STRICT=1`). Tried with no change: a quiet template clone
-  instead of a fresh simulator, and booting the simulator before the tests. Longer waits do
-  not help: a run either finishes in seconds (the first download's toast in about 7 s) or not
-  at all.
+- Every test job runs `scripts/test.sh`, as a test Mac does: a failure runs once more alone, a
+  pass then is FLAKY (an annotation on the run and a line in the job's summary), and a test that
+  fails twice fails the run. The quarantine applies as on a test Mac. A hosted failure is a
+  verdict: when a test Mac passes a test the runner fails, find the difference (`docs/testing.md`,
+  "CI").
+- Each job readies its new simulator before its tests (`sim_prepare`, `scripts/lib/sim.zsh`): the
+  first boot with the idle daemons switched off (`PLAIN_SIM_QUIET=1`, the same list the test
+  Macs' templates use), then Screen Time's first answer. Why (lane ci-green, 2026-12-10): every
+  web view asks Screen Time whether a restrictions passcode is set, a synchronous call made from a
+  Swift task thread. On a new simulator `ScreenTimeSettingsAgent` answers only once the first
+  boot's background work is done, 0.5 to 18 minutes later. On 3 cores, three such calls are the
+  whole cooperative pool, so Plain stopped: downloads, the reader and private tabs never
+  finished, and the same tests failed on every hosted run from 2026-12-06 to 2026-12-10 (the
+  runner's spindump showed only ScreenTime frames). `sim_warm_screen_time` opens a page in
+  Safari, whose web view asks the same way, and waits for the agent's "Fetched settings"
+  (Safari with no page never asks). The test Macs never saw it: their templates
+  finished that work long ago, and their pools are wider.
+- The app and package builds use Xcode's compilation cache (`PLAIN_BUILD_SETTINGS`, folder
+  `PLAIN_CAS`), kept between runs with `actions/cache`: one entry per job kind and commit, read
+  back by the next run on the same branch, or from `main`'s nightly run.
 - Logs and artifacts are public while the run exists. Print and upload only what the repository
   already shows. Failure results are kept 3 days at most.
 - What stays on the test Macs and this Mac: anything that needs Device Hub (the Duo's real inner
@@ -399,7 +403,8 @@ plain-<you>-17 com.apple.CoreSimulator.SimDeviceType.iPhone-17
 com.apple.CoreSimulator.SimRuntime.iOS-27-2)`, then `sim_boot $udid`. The templates stay on the
 Mac on purpose: never delete a `plain-template-*` simulator in your cleanup (it is remade on
 demand if you do, at the cost of one first boot). `PLAIN_SIM_TEMPLATES=0` makes every simulator
-from scratch, as before. The perf gate keeps making its own simulator from scratch, so its
+from scratch, as before; with `PLAIN_SIM_QUIET=1` too, each one gets a template's first boot and
+quieting (the hosted runners, which have no templates). The perf gate keeps making its own simulator from scratch, so its
 numbers stay comparable with the earlier rows of `docs/perf-log.md`.
 
 Duo simulator: device type `iPhone Duo`, runtime `com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4`.

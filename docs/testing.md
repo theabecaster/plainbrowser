@@ -111,6 +111,16 @@ and what replaced them (lane flaky-load):
 - **A sleep is fine only for "nothing happens".** A check that something did not happen may wait a
   short while first: a slow Mac makes it pass, never fail. Say so in a comment.
 - **Polls stay bounded and say what they waited for**, so a failure names the step.
+- **Count the work, not the time.** A unit test that guards an algorithm counts what the algorithm
+  does: rows SQLite hands back (`ImportTests`, `SQLITE_TRACE_ROW`), tabs folded
+  (`OpenTabSearch.Index.foldCount`). A busy machine can't fail a count, and a return of the slow
+  path still does. Time budgets belong to the perf gate (`perf/budgets.json`).
+- **Never block Swift's cooperative pool, in the app or a test.** It has one thread per core: 3 on
+  the hosted runners. A synchronous system call that waits (the language model's checks, WebKit's
+  Screen Time check) goes on a queue of its own (`FoundationSummaryModel.offThePool`). A timer a
+  test relies on runs on its own serial queue, not `DispatchQueue.global()`, which gives work a
+  thread only while fewer than a core's worth of the process's threads are busy (lane ci-green,
+  2026-12-10: `WriterLockTests`, `FoundationSummaryModelTests`).
 
 `scripts/check.sh --lint` counts the sleeps in each test file against
 `scripts/lib/test-sleeps.txt` and fails when a file has more: wait for the event instead. A sleep
@@ -135,10 +145,33 @@ seeds) run only with `PLAIN_SLOW_TESTS=1`. Tier 3 sets it; tiers 1 and 2 leave i
 - **The server (Go, `server/`), on every push to `dev` and nightly:** `go vet ./...`, then
   `server/scripts/test.sh -race ./...` on an Ubuntu runner, against a throwaway Postgres from the
   runner's own install (the flow tests need it). A `ci/**` request runs it with `"server": true`.
-- **`ci/**` branches:** `scripts/ci.sh`, as before.
-- A hosted failure is a filter, not a verdict (`docs/research/build-test-speed.md`, 2.2). The
-  3-core runners time out tests that pass on a test Mac. Each UI job prints `rerun:` lines; rerun
-  those on a test Mac before you call them failures.
+- **`ci/**` branches:** `scripts/ci.sh` (`docs/development.md`, "GitHub Actions").
+- Every test job runs `scripts/test.sh`, as a test Mac does: the same retry and FLAKY rule
+  ("Flaky tests"; a FLAKY test is an annotation on the run and a line in the job's summary), the
+  quarantine for tiers 1 and 2, and a quieted simulator (`PLAIN_SIM_QUIET`). Only the per-test
+  time allowance differs: 300 s on the 3-core runners, 120 s on a test Mac.
+- A test that fails twice there fails the run. Each job prints `rerun:` lines for what did not
+  pass; if a test Mac passes one that the runner fails, the runner found a difference: find its
+  cause (the runner has 3 cores, so the Swift cooperative pool has 3 threads), never wave it off.
+
+### Using CI instead of the Mac queue
+
+When the test Macs' queue is long, a lane may run its tier 2 on the hosted runners instead:
+`scripts/ci.sh --tier2` runs exactly what a push to `dev` runs. Its green run stands in for
+`scripts/check.sh --merge` before a merge into `dev`, with these limits:
+
+- **It covers** `swift test` (macOS), all package tests on an iPhone 17 simulator, the Check plan
+  on the iPhone 17, and the server's tests. Plain `scripts/ci.sh` adds the Smoke plan, Wide, or
+  matrix rows on request.
+- **It does not cover:** the Check plan on the Duo (tier 2 on a test Mac runs it there too), the
+  UI matrix for a UI change (`scripts/matrix.sh --quick` and the sheets read by you, on a test Mac:
+  hosted rows have no Device Hub), the perf A/B and the device gate, anything that signs, needs a
+  secret, the phone or TestFlight.
+- **Only HEAD's committed tree goes up**, as one parentless commit; uncommitted work is not
+  tested. The repository is public, so the run's logs and artifacts are too: no secrets, device
+  ids or machine names in the tree, the request or anything a test prints.
+- **The account runs at most 5 macOS jobs at once**, shared by every lane and `dev`'s own runs (a
+  tier-2 run takes 3). When several lanes are waiting, the Mac queue may still be the faster one.
 
 ## Where results go
 

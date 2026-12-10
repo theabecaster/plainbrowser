@@ -15,7 +15,9 @@
 # Every test job runs scripts/test.sh, as the test Macs do: a failed test runs once more, alone,
 # and one that passes then is FLAKY (an annotation and the job summary say so); one that fails
 # twice fails the job. Simulators are made from scratch and quieted as the test Macs' templates
-# are (scripts/lib/sim.zsh, PLAIN_SIM_QUIET). Each UI job prints the tests to rerun on a test Mac.
+# are (scripts/lib/sim.zsh, PLAIN_SIM_QUIET), and get Screen Time's first answer before the tests
+# (sim_prepare; docs/development.md, "GitHub Actions"). Each UI job prints the tests to rerun on a
+# test Mac.
 # No secrets: nothing here signs, uploads to TestFlight or reaches the device. Logs and artifacts
 # are public: print and upload only what the repository itself already shows (test names,
 # results, screenshots of the test pages).
@@ -243,7 +245,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.package_ios == 'true'
     runs-on: xcode-27
-    timeout-minutes: 60
+    # The simulator's preparation (about 10 minutes) comes before 40 to 50 of build and tests.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         with:
@@ -268,19 +271,13 @@ jobs:
           [[ $SLOW == true ]] && args+=(--slow)
           export PLAIN_SIM_PREFIX=plain-ci
           export PLAIN_BUILD_SETTINGS="COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH=$PLAIN_CAS"
-          # The simulator's first boot, quieting and Screen Time's first answer (sim_prepare)
-          # run while the package builds; test.sh then takes the simulator by its name and
-          # builds nothing new.
+          # The simulator's first boot, quieting and Screen Time's first answer (sim_prepare),
+          # before the tests; test.sh takes it by its name. Not during the build: on 3 cores the
+          # two slowed each other down more than they overlapped (run 48507170235).
           source scripts/lib/sim.zsh
           mkdir -p build
           udid=$(PLAIN_SIM_QUIET=0 sim_new plain-ci-17 com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2)
-          sim_prepare $udid build/sim-ready > build/sim-prepare.log 2>&1 &
-          prepare=$!
-          (cd Packages/PlainKit && xcodebuild build-for-testing -scheme PlainKit-Package -destination "id=$udid" \
-            -derivedDataPath ../../build/pkg ${=PLAIN_BUILD_SETTINGS}) > build/pkg-build.log 2>&1 \
-            || { grep -E 'error:' build/pkg-build.log | sort -u | head -20; exit 1; }
-          wait $prepare || true
-          cat build/sim-prepare.log
+          sim_prepare $udid
           rc=0
           scripts/test.sh $args || rc=$?
           scripts/lib/ci-report.zsh "PlainKit on iOS"
@@ -336,23 +333,6 @@ jobs:
           echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
-      - name: Start the simulator
-        shell: zsh {0}
-        # Its first boot, quieting and Screen Time's first answer (sim_prepare) run in the
-        # background while the app builds; the test step waits for them.
-        run: |
-          set -euo pipefail
-          source scripts/lib/sim.zsh
-          typeset -A TYPES=(
-            duo  "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4"
-            17   "com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2"
-            ipad "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB com.apple.CoreSimulator.SimRuntime.iOS-27-2"
-          )
-          mkdir -p build
-          udid=$(PLAIN_SIM_QUIET=0 sim_new plain-ci-$DEVICE ${=TYPES[$DEVICE]})
-          print -r -- $udid > build/sim-udid
-          nohup zsh -c 'source scripts/lib/sim.zsh; sim_prepare $1 build/sim-ready' sim-prepare $udid > build/sim-prepare.log 2>&1 &
-          print -r -- $! > build/sim-prepare.pid
       - name: Restore the compilation cache
         uses: actions/cache/restore@v6
         with:
@@ -376,15 +356,17 @@ jobs:
         run: |
           set -euo pipefail
           export PLAIN_SIM_PREFIX=plain-ci
-          # The simulator the first step made (scripts/test.sh takes it by its name), once
-          # sim_prepare is done: at most 30 minutes, or as soon as it has stopped.
-          udid=$(<build/sim-udid) prepare=$(<build/sim-prepare.pid)
-          for i in {1..360}; do
-            [[ -f build/sim-ready ]] || ! kill -0 $prepare 2>/dev/null && break
-            sleep 5
-          done
-          cat build/sim-prepare.log
-          [[ -f build/sim-ready ]] || print "the simulator's preparation did not finish; testing anyway"
+          source scripts/lib/sim.zsh
+          typeset -A TYPES=(
+            duo  "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4"
+            17   "com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2"
+            ipad "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB com.apple.CoreSimulator.SimRuntime.iOS-27-2"
+          )
+          # Its first boot, quieting and Screen Time's first answer (sim_prepare), after the
+          # build (on 3 cores, during it, the two slowed each other down: run 48507170235).
+          # scripts/test.sh takes it by its name.
+          udid=$(PLAIN_SIM_QUIET=0 sim_new $PLAIN_SIM_PREFIX-$DEVICE ${=TYPES[$DEVICE]})
+          sim_prepare $udid
           enumerate() {
             xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan $PLAN -destination "id=$udid" \
               -derivedDataPath build/sim test-without-building -enumerate-tests -test-enumeration-style flat \

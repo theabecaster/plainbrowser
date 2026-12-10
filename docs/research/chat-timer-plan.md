@@ -727,7 +727,9 @@ Names in this lane: the lane's **step B** is tier A plus D1, D2 and D4; its **st
 ## 13. State machines
 
 Redesigned 2026-12-10 after gate round 7 (§13.0). This section and §14.0 to §14.6 are the whole
-rule set; the review records in §14.7 to §14.11 are history and override nothing here.
+rule set; the review records in §14.7 to §14.11 are history and override nothing here. For the
+phone side, the executable model of §13.8 is the source: where the prose and the model disagree,
+the model says what Plain does and the prose is fixed.
 
 Every phone computes a countdown's shared state with one pure function, `CountdownTimeline`
 (MessagesCore): a **fold in `seq` order** over the countdown message and its stored events
@@ -1560,7 +1562,27 @@ disagree, the model says what Plain does, and the prose is fixed.
   clock, §13.3 step 4); a tap that starts the app queues the first pass's redraw like any launch;
   the residual R1.
 
-RESULTS_PLACEHOLDER
+**Results (2026-12-10, commit with this text; GitHub Actions `swift test`, the explorer clean).**
+Every property held. Iterative deepening with a cap of 4 million states per depth found no
+failure, and every seed was searched completely to these depths. Answers: depth 10 from nothing
+held, 8 from the other seeds. Reminders: 8 from every seed. Cards: 9 from nothing held, and 8 or 9
+from the rest, with C14 (f) both ways. People: 9 from every seed, both ways. That is 1.3 to 3.7
+million distinct states per seed, every one checked, plus a completion check on about one state in
+31. Random walks covered 20,000 walks of 60 events from each seed, with C14 (f) both ways (9.6
+million states each way), with every event family enabled. `tablesMatchPlan` and `coverage` pass:
+every modeled row was reached. The slow tier (`PLAIN_SLOW_TESTS=1`) searches to depth 14 with a
+cap of 60 million and 200,000 walks per seed.
+
+Counterexamples the explorer found on the way, each fixed in the model and then in the prose
+above:
+- The late-grace replace looped forever at a stopped clock (it compared with server now, not
+  server now + 2 s).
+- A tap that started the app did not redraw the cards a crash had left behind.
+- A process that owed a stop's or a mark's removal and died before the call rang once. This is now
+  the stated residual R1.
+- Three were the checker's own errors: the limited phone had no fast path; the tap property
+  checked cards that started after the tap; the completion launched the app before a due request
+  fired, which iOS does first.
 
 ## 14. Edge cases
 

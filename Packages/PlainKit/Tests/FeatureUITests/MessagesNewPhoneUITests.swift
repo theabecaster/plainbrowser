@@ -1,5 +1,6 @@
 #if os(iOS)
 import BrowserCore
+import DesignSystem
 import Foundation
 import Testing
 import UIKit
@@ -26,6 +27,15 @@ import UIKit
         tall.show(setup: .keyMissing, joinAvailable: true)
         tall.layoutIfNeeded()
         #expect(tall.scroll.contentSize.height <= tall.scroll.bounds.height + 0.5, "a card that fits scrolls")
+        let startFresh = Self.subview(of: tall, id: "messages.setup.startFresh")
+        #expect(startFresh != nil)
+        #expect((startFresh?.bounds.height ?? 0) >= Metrics.tapTarget, "Start Fresh is smaller than a tap target")
+    }
+
+    private static func subview(of view: UIView, id: String) -> UIView? {
+        if view.accessibilityIdentifier == id { return view }
+        for child in view.subviews { if let found = subview(of: child, id: id) { return found } }
+        return nil
     }
 
     // MARK: New Message (owner, 2026-12-06)

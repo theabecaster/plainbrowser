@@ -1376,6 +1376,8 @@ final class ListEmptyView: UIView {
         // The words and the buttons may use the column's whole width (centered in it).
         for view in [title, label] { view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         for view in [button, secondary] { view.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true }
+        // The plain Start Fresh is a whole tap target too (docs/ui-reference.md), not its words' height.
+        secondary.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget).isActive = true
     }
 
     /// Button titles wrap between words, never inside one ("Use An-oth-er De-vice" beside the

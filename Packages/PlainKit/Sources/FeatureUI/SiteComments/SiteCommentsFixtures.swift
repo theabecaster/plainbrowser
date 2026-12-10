@@ -97,11 +97,18 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
 
     /// The sheet's model for a scenario, set up to show it once the first read answers.
     /// - Parameter tintHold: how long a shared comment keeps its tint (longer for a still capture).
+    /// - Parameter routed: the comment a route opens the sheet at (a mention row's tap). The
+    ///   scenario's own target takes its id: Mira's reply in `sharedReply`, no comment in
+    ///   `sharedGone`, Jules's comment otherwise. So the sheet opens at the route's comment only
+    ///   when the route passed it.
     public static func model(
-        for scenario: SiteCommentsFixture, host: String = host, tintHold: Duration = FixedChoices.commentSharedTintHold
+        for scenario: SiteCommentsFixture, host: String = host, tintHold: Duration = FixedChoices.commentSharedTintHold,
+        openAt routed: UUID? = nil
     ) -> SiteCommentsModel {
         let now = Date()
-        let data = FakeThread(now: now)
+        let julesID = routed.flatMap { [SiteCommentsFixture.sharedReply, .sharedGone].contains(scenario) ? nil : $0 } ?? UUID()
+        let miraID = routed.flatMap { scenario == .sharedReply ? $0 : nil } ?? UUID()
+        let data = FakeThread(now: now, jules: julesID, miraReply: miraID)
         var script = ScriptedSiteComments.Script(page: SiteCommentsPage(comments: data.roots), replies: data.replies)
         var account = SiteCommentsAccount.signedIn(handle: me, hasConversations: true)
         var openAt: UUID?
@@ -135,6 +142,7 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
             script.handles = Dictionary(uniqueKeysWithValues: friends.map { ($0.id, $0.handle) })
         default: break
         }
+        if let routed { openAt = routed }
         let model = SiteCommentsModel(
             host: host, account: account, client: ScriptedSiteComments(script: script), openAt: openAt, tintHold: tintHold,
             now: { now }
@@ -233,13 +241,16 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
     /// The fake thread: friends first without a mark, a link, one's own comments, a deleted
     /// parent, a long comment and an old one.
     struct FakeThread {
-        let ana = UUID(), sam = UUID(), jules = UUID(), miraReply = UUID(), theo = UUID(), gone = UUID()
+        let ana = UUID(), sam = UUID(), theo = UUID(), gone = UUID()
+        let jules: UUID, miraReply: UUID
         var roots: [SiteComment]
         /// The `mentions` state's comments: Leo naming the reader (washed), Ana naming Leo.
         var mentioning: [SiteComment] = []
         var replies: [UUID: [SiteComment]]
 
-        init(now: Date) {
+        init(now: Date, jules: UUID = UUID(), miraReply: UUID = UUID()) {
+            self.jules = jules
+            self.miraReply = miraReply
             func ago(_ hours: Double) -> Date { now.addingTimeInterval(-hours * 3600) }
             roots = [
                 SiteComment(

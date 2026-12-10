@@ -168,6 +168,52 @@ import Testing
         await stop([ana, ana2, ben])
     }
 
+    private func unsendsDone(_ d: TestDevice, _ id: UUID) async -> Int64? {
+        let store = await d.engine.store
+        return (try? await store?.read { db in
+            try Int64.fetchOne(db, sql: "SELECT unsends_done FROM comment_retraction WHERE comment_id = ?", arguments: [id.uuidString.lowercased()])
+        }) ?? nil
+    }
+
+    /// Review C2 item 7: the deleting phone had taken back all it held (`unsends_done` 1), so a
+    /// self copy arriving later whose unsend failed was lost: nothing reopened the take-back and
+    /// the upkeep retries only open ones. The arrival reopens it before any unsend; it stays
+    /// owed until the unsend is stored, and the upkeep takes the card back.
+    @Test func test52g3_c2_7_aLateSelfCopysFailedUnsendStaysOwedAndTheUpkeepRetriesIt() async throws {
+        let (ana, ana2, ben, benID, dm) = try await scene()
+        await ana.engine.setActive(false)
+        try await eventually("ana is away") { await ana.probe.connection != .connected }
+        let id = newComment()
+        let stored = comment(id, by: await ana2.accountID, mentioning: [benID])
+        _ = await ana2.engine.postComment(draft(id, to: [benID])) { .success(stored) }
+        try await eventually("ben has the card") { await mentionCards(ben, in: dm).count == 1 }
+        let tapped = Date(timeIntervalSince1970: Double(clock.now) / 1000)
+        #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped) == .deleted)
+        #expect(await unsendsDone(ana, id) == 1, "nothing on this phone to take back yet")
+
+        // Every unsend this phone queues fails (its outbox write), then the self copy arrives.
+        try await ana.failWrites(.insert, on: "outbox")
+        try await online(ana)
+        try await eventually("the self copy arrives", seconds: 30) { await mentionCards(ana, in: dm).count == 1 }
+        try await eventually("the take-back is owed again") { await unsendsDone(ana, id) == 0 }
+        // One more pass while it still fails: still owed, and Ben keeps the card for now.
+        await ana.engine.takeBackLateMentionCards()
+        #expect(await unsendsDone(ana, id) == 0)
+        #expect(await mentionCards(ana, in: dm).count == 1)
+        #expect(await unsentCount(ben, in: dm) == 0)
+
+        // Writes work again: the upkeep takes the card back.
+        try await ana.healWrites(.insert, on: "outbox")
+        // A run already going when called (the connect's) returns at once: run until it is done.
+        try await eventually("the upkeep takes it back") {
+            await ana.engine.commentMentionsUpkeep()
+            return await unsendsDone(ana, id) == 1
+        }
+        try await eventually("ben's card is taken back", seconds: 30) { await unsentCount(ben, in: dm) == 1 }
+        #expect(await mentionCards(ben, in: dm).isEmpty)
+        await stop([ana, ana2, ben])
+    }
+
     // MARK: The tap's catch-up (§3 step 2; row 29)
 
     /// A tap that comes before the card is stored (the push came, the stream did not): the
@@ -202,6 +248,34 @@ import Testing
             #expect(await ben.engine.commentMentionCatchUp() == false, "\(path) failing")
             await server.fail(path, times: 0, of: "ben")
             #expect(await ben.engine.commentMentionCatchUp(), "\(path) back")
+        }
+        await stop([ben])
+    }
+
+    /// Review C2 item 5: the settings record was read but its write failed, and the catch-up
+    /// still counted it, so a card hidden on another phone could open on stale settings. A
+    /// record read and not applied (the apply's transaction or the record's own write failing)
+    /// is no catch-up; written again, it is.
+    @Test func test31b2_c2_5_aSettingsWriteThatFailsDuringTheCatchUpIsNoCatchUp() async throws {
+        let ben = try await person("ben")
+        #expect(await ben.engine.commentMentionCatchUp())
+        let store = try #require(await ben.engine.store)
+        // Only the settings' own writes fail: the apply's transaction (it always sets the
+        // account's Read Receipts) and the stored record. Nothing else the catch-up reads writes
+        // these.
+        let failing = [
+            "CREATE TEMP TRIGGER fail_settings_apply BEFORE UPDATE OF read_receipts ON main.account BEGIN SELECT RAISE(ABORT, 'injected write failure'); END",
+            """
+            CREATE TEMP TRIGGER fail_settings_record BEFORE INSERT ON main.engine_value WHEN NEW.key = 'settings.record'
+            BEGIN SELECT RAISE(ABORT, 'injected write failure'); END
+            """,
+        ]
+        for (trigger, sql) in zip(["fail_settings_apply", "fail_settings_record"], failing) {
+            try await store.write { db in try db.execute(sql: sql) }
+            #expect(await ben.engine.syncSettings() == false, "\(trigger): read, not applied")
+            #expect(await ben.engine.commentMentionCatchUp() == false, "\(trigger): no catch-up")
+            try await store.write { db in try db.execute(sql: "DROP TRIGGER temp.\(trigger)") }
+            #expect(await ben.engine.commentMentionCatchUp(), "\(trigger): written again")
         }
         await stop([ben])
     }

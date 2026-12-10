@@ -1,0 +1,323 @@
+area	control	names	where	branch	article	status	note
+Bar	Back button	Back	Bar › Back	dev		none	plain Back
+Bar	Forward button	Forward	Bar › Forward (wider screens)	dev		none	plain Forward
+Bar	Back/Forward long press: this tab's page history	(touch and hold Back or Forward)	Bar › touch and hold Back (or Forward)	dev	back-forward-history	covered	no article says how to see or jump to earlier pages of a tab
+Bar	Tabs button	Tabs	Bar › Tabs (two squares)	dev	tab-switcher	covered	
+Bar	Tabs button long press menu	(menu)	Bar › touch and hold Tabs	dev	tab-switcher	covered	items mapped one by one below
+Bar	Tabs menu: New Tab	New Tab	Bar › touch and hold Tabs › New Tab	dev	new-tab	covered	
+Bar	Tabs menu: New Private Tab	New Private Tab	Bar › touch and hold Tabs › New Private Tab	dev	private-tabs	covered	
+Bar	Tabs menu: Previous Tab	Previous Tab	Bar › touch and hold Tabs › Previous Tab	dev	tabs-menu	covered	article names the swipe, not the menu item
+Bar	Tabs menu: Next Tab	Next Tab	Bar › touch and hold Tabs › Next Tab	dev	tabs-menu	covered	article names the swipe, not the menu item
+Bar	Tabs menu: Show All Tabs	Show All Tabs	Bar › touch and hold Tabs › Show All Tabs	dev	tabs-menu	covered	article names Tabs tap and swipe up, not this item
+Bar	Tabs menu: Reopen Closed Tab	Reopen Closed Tab	Bar › touch and hold Tabs › Reopen Closed Tab	dev	reopen-tab	covered	
+Bar	Tabs menu: Archived Tabs	Archived Tabs	Bar › touch and hold Tabs › Archived Tabs	dev	archived-tabs	covered	
+Bar	Tabs menu: On Other Devices (iCloud tabs)	On Other Devices	Bar › touch and hold Tabs › On Other Devices	dev	icloud-sync	covered	
+Bar	Tabs menu: Close Tab	Close Tab	Bar › touch and hold Tabs › Close Tab	dev	close-tabs	covered	close-tabs covers Close All and Close Other Tabs; closing the one tab from this menu is not said
+Bar	Tabs menu: Close Other Tabs	(Close N Other Tabs)	Bar › touch and hold Tabs › Close N Other Tabs	dev	close-tabs	covered	
+Bar	Tabs menu: Close All	(Close All N Tabs) | (Close All N Private Tabs)	Bar › touch and hold Tabs › Close All N Tabs	dev	close-tabs	covered	
+Bar	New Tab button (+) on wide bars	New Tab	Bar › + (iPad, Duo unfolded)	dev	new-tab	covered	article gives More › New Tab and the Tabs menu; never the bar's +
+Bar	More button	More	Bar › More (three dots)	dev	more-menu	covered	
+Bar	Messages button	Messages	Bar › Messages	dev	messages	covered	
+Bar	Messages unread dot	(red dot)	Bar › Messages	dev		none	status mark only
+Bar	Swipe the bar sideways: next or previous tab	(gesture)	Swipe the address bar left or right	dev	tab-switcher	covered	
+Bar	Swipe up on the bar: all tabs	(gesture)	Swipe up on the address bar	dev	tab-switcher	covered	
+Bar	Swipe left past the last tab: new tab	(gesture)	Swipe the address bar left on the last tab	dev	new-tab	covered	
+Bar	Address bar long press opens More	(gesture)	Touch and hold the address bar	dev	more-menu	covered	
+Bar	Reload in the address bar	Reload	Address bar › Reload	dev		none	plain Reload
+Bar	Stop loading	Stop	Address bar › Stop (while loading)	dev		none	plain Stop
+Bar	Reload Without Cache	Reload Without Cache	Address bar › touch and hold Reload › Reload Without Cache	dev	reload-without-cache	covered	a hard refresh; nobody can find it without an answer
+Bar	Page Appearance control (moon/sun)	Page Appearance | Dark | Light | Off	Address bar › moon or sun at the start	dev	page-appearance	covered	
+Bar	Site Comments glyph	Site Comments	Address bar › comment bubble	dev	site-comments	covered	
+Bar	Listen glyph	Listen to Page | (headphones)	Address bar › headphones (while reading aloud)	dev	listen	covered	
+Bar	Not Secure label	Not Secure	Address bar (http page or bypassed certificate)	dev	not-secure	covered	no article says what Not Secure means or what to do
+Bar	Private / Reader / Post View / Translated labels	Private | Reader | Post View | Translated	Address bar lead label	dev		none	state labels; each feature's article explains its state
+Bar	Dictation in the address field	(the microphone in the address field)	Tap the address bar › microphone	dev	dictate	covered	voice search not in any article
+Bar	Browse for Me in the address field	Browse for Me | (binoculars)	Tap the address bar › binoculars	dev	browse-for-me	covered	
+Bar	Copy the address from the field	(the link button in the address field)	Tap the address bar › copy button beside the address	dev	share	covered	share names Copy Link in More's top row only
+Bar	Edit the page address	(Edit to change this page's address)	Tap the address bar (address selected)	dev	new-tab	covered	new-tab: typing over a page opens it in the same tab
+Search	Favorites strip and suggestions when the field opens	(favorites, suggestions)	Tap the address bar	dev	favorites	covered	favorites, add-favorite, no-homepage say favorites show when you tap the address bar
+Search	Favorites strip menu: Edit Favorites	Edit Favorites	Tap the address bar › touch and hold a favorite › Edit Favorites	dev	favorites	covered	favorites reaches the editor via More only
+Search	Open Copied Link	Open Copied Link	Tap the address bar (a link is copied) › Open Copied Link	dev	open-copied-link	covered	
+Search	Closed Tab suggestion	(a suggestion row with the closed page's name)	Tap the address bar, type › Closed Tab row	dev	reopen-tab	covered	reopen-tab gives the toast and the Tabs menu, not this row
+Search	Switch to an open tab	Switch to Tab | Switch to Window	Tap the address bar, type a page already open › Switch to Tab	dev	switch-to-tab	covered	
+Search	Close the search sheet	Close Search	Swipe down on the sheet	dev		none	swipe down as everywhere
+Search	Search engine choice applies	(search goes to engine)	Type words in the address bar	dev	search-engine	covered	
+Search	Did you mean / went to	Did you mean | Try Again	Type a mistyped address › the line under the bar	dev	did-you-mean	covered	Plain silently searches or corrects; no article says why or how to go back
+Start screen	Private Tab shortcut	Private Tab	New tab start screen › Private Tab	dev	private-tabs	covered	article gives the Tabs menu and the switcher, not this shortcut
+Start screen	Leave Private shortcut	Leave Private	Private start screen › Leave Private	dev	leave-private	covered	
+Start screen	Reopen Tab shortcut	Reopen Tab	Start screen › Reopen Tab	dev	reopen-tab	covered	shortcut not mentioned
+Start screen	Archive shortcut	Archive	Start screen › Archive	dev	archived-tabs	covered	shortcut not mentioned
+Start screen	Messages shortcut with badge	Messages	Start screen › Messages	dev	messages	covered	article says Messages in the bar only
+Start screen	Import shortcut	Import	Start screen › Import (until something is imported)	dev	import	covered	article gives Settings only
+Start screen	Default-browser card	Set as Default Browser	Start screen › Set as Default Browser	dev	default-browser	covered	
+Start screen	Start screen line	(Start with a search or an address.)	Empty tab	dev		none	caption
+Start screen	Tip: Pinch to Summarize	Pinch to Summarize	Shown once on an article	dev	summarize	partial	article lacks Pinch to Summarize
+More menu	The More sheet as a whole	More	Bar › More, or touch and hold the address bar	dev	more-menu	covered	article omits the address row (Back, Forward, Copy Link, Reload), Save PDF to Files, Leave Private, Downloads and New Tab
+More menu	Address row: Back / Forward	Back | Forward	More › top row	dev		none	plain Back/Forward
+More menu	Address row: Copy Link	Copy Link	More › top row › Copy Link	dev	share	covered	
+More menu	Address row: Reload / Stop	Reload | Stop	More › top row	dev		none	plain Reload
+More menu	Tile: Find	Find | Find on Page	More › Find	dev	find-on-page	partial	article lacks Find on Page
+More menu	Tile: Reader	Reader | Show Reader | Hide Reader	More › Reader (articles)	dev	reader	partial	article lacks Show Reader, Hide Reader
+More menu	Tile: Summarize	Summarize | Summarize Page	More › Summarize	dev	summarize	partial	article lacks Summarize Page
+More menu	Tile: Translate / Translated	Translate | Translate Page | Translated | Show Original	More › Translate	dev	translate	partial	article lacks Translate Page, Show Original
+More menu	Tile: Share	Share	More › Share	dev	share	covered	
+More menu	Chip: Favorite	Favorite | Add to Favorites | Remove from Favorites	More › Favorite	dev	add-favorite	partial	article lacks Remove from Favorites
+More menu	Chip: Read Later / Saved	Read Later | Saved	More › Read Later	dev	read-later	covered	
+More menu	Chip: Send	Send | Send in Plain	More › Send	dev	send-page	partial	article lacks Send in Plain
+More menu	Chip: Comments	Comments | Site Comments	More › Comments	dev	site-comments	covered	
+More menu	Row: Listen to Page	Listen to Page	More › Listen to Page	dev	listen	covered	
+More menu	Row: Site Settings	Site Settings	More › Site Settings	dev	site-settings	covered	
+More menu	Row: Save PDF to Files	Save PDF to Files	More › Save PDF to Files (PDF pages)	dev	share	covered	
+More menu	Row: Leave Private	Leave Private	More › Leave Private (private tabs)	dev	leave-private	covered	
+More menu	Row: Downloads	Downloads	More › Downloads (while a download is listed)	dev	downloads	covered	
+More menu	Places: New Tab (phone bar)	New Tab	More › New Tab (iPhone bar only)	dev	new-tab	covered	
+More menu	Places: History	History	More › History	dev	history	covered	
+More menu	Places: Reading List	Reading List	More › Reading List	dev	reading-list	covered	
+More menu	Places: Favorites	Favorites	More › Favorites	dev	favorites	covered	
+More menu	Places: Settings	Settings	More › Settings	dev	more-menu	covered	every Settings article starts from it
+Site Settings	Zoom	Zoom Out | Zoom In | (percent)	More › Site Settings › Zoom In, Zoom Out, or the percent	dev	zoom	covered	
+Site Settings	Hide Distracting Items	Hide Distracting Items	More › Site Settings › Hide Distracting Items	dev	hide-distracting	covered	
+Site Settings	Hide picker bar	Tap Items to Hide | Done | Cancel	After Hide Distracting Items: tap items, then Done	dev	hide-distracting	partial	article lacks Tap Items to Hide, Cancel
+Site Settings	Hidden Items: Hide More Items	Hide More Items	More › Site Settings › Hidden Items › Hide More Items	dev	hide-distracting	covered	only Show Hidden Items is named
+Site Settings	Hidden Items: Show Hidden Items	Show Hidden Items	More › Site Settings › Hidden Items › Show Hidden Items	dev	hide-distracting	covered	
+Site Settings	Desktop Site	Desktop Site	More › Site Settings › Desktop Site	dev	desktop-site	covered	
+Site Settings	Content Blocking for this site	Content Blocking	More › Site Settings › Content Blocking	dev	content-blocking	covered	
+Site Settings	Open Blocked Pages	Open Blocked Pages	More › Site Settings › Open Blocked Pages	dev	blocked-page	covered	
+Site Settings	This site's Privacy Report	Privacy Report	More › Site Settings › Privacy Report	dev	privacy-report	covered	
+Site Settings	Cookie Banner Blocking	Cookie Banner Blocking	More › Site Settings › Cookie Banner Blocking	dev	cookie-banners	covered	
+Site Settings	Appearance for this site	Appearance | This Site | All Sites	More › Site Settings › Appearance	dev	page-appearance	covered	
+Site Settings	Use for All Sites	Use for All Sites	Page Appearance menu › Use for All Sites	dev	page-appearance	covered	
+Site Settings	Pop-ups for this site	Pop-ups | Allowed | Blocked	More › Site Settings › Pop-ups	dev	popups	partial	article lacks Allowed, Blocked
+Site Settings	Permissions	Camera | Microphone | Location | Motion | Allowed | Not Allowed Here | Off in Settings	More › Site Settings › Camera …	dev	permissions	covered	
+Page features	Reader saved copy offline	(Showing your saved copy.)	Open a Reading List page offline	dev	read-later	covered	
+Page features	Find bar	(Type to find on this page.) | No matches | (N matches) | (arrows)	More › Find	dev	find-on-page	partial	article lacks No matches
+Page features	Translate offer toast	Translate	Toast on a page in another language	dev	translate	covered	article gives More › Translate only
+Page features	Summary sheet	Summary | Sources	More › Summarize	dev	summarize	partial	article lacks Summary
+Page features	Summary source menu	Open in New Tab | Open in Background | Copy Link | Share	Summary › touch and hold a source	dev	summarize	covered	sources not explained
+Page features	Report Summary	Report | Reported | Send	Summary › Report Summary	dev	report-summary	covered	privacy mentions reporting a summary but no article gives the steps
+Page features	Summary failures	Try Again | Search Instead	Summary sheet error	dev		none	the error state names its own fix
+Page features	Browse for Me answer	Browse for Me	Tap the address bar › binoculars › type a question	dev	browse-for-me	covered	
+Page features	Listen: Pause / Play	Pause | Play	Address bar › headphones › Pause	dev	stop-listening	covered	
+Page features	Listen: Previous Paragraph	Previous Paragraph	Address bar › headphones › Previous Paragraph	dev	listen	covered	
+Page features	Listen: Next Paragraph	Next Paragraph	Address bar › headphones › Next Paragraph	dev	listen	covered	
+Page features	Listen: Speed	Speed	Address bar › headphones › Speed	dev	listen	covered	speeds offered are not listed
+Page features	Listen: Stop Listening	Stop Listening	Address bar › headphones › Stop Listening	dev	stop-listening	covered	
+Page features	Pinch to summarize	(gesture)	Pinch in on a page zoomed all the way out	dev	summarize	covered	
+Page features	Share sheet: Print, Save as PDF	Print | Save as PDF	More › Share › Print or Save as PDF	dev	share	covered	
+Page features	Private tab lock	Unlock with Face ID | Touch ID | Optic ID	Return to Plain with private tabs open	dev	private-tabs	partial	article lacks Unlock with Face ID, Optic ID
+Page states	Load error pages	Try Again | Open Settings	A page that fails to load	dev	page-errors	covered	no 'page won't load' article
+Page states	Blocked page	(Plain's ad and tracker blocking stopped this page.) | Open Anyway	A page Plain blocked	dev	blocked-page	covered	
+Page states	Certificate warning	Go Back | Visit Anyway	A site with a bad certificate	dev	connection-not-private	covered	
+Page states	Site sign-in prompt	Sign In | Cancel	A site that asks for a name and password	dev		none	the site's own prompt
+Page states	Form resubmission alert	(This page came from a form) | (and loading it sends what you entered again.)	Reload a page after a form	dev		none	the alert says it
+Page states	Crashed page	(This page stopped working.)	A page whose process ended	dev		none	says Reload
+Page states	Pop-up blocked toast	Pop-up blocked | Open | (touch and hold Open) | Allow Pop-ups	Toast when a page opens a window	dev	popups	covered	
+Page states	Page Appearance suggestion card	Use Dark | No Thanks	Card after a few dark choices	dev	page-appearance-all	covered	card not mentioned
+Page states	First Page Appearance pick toast	This Site Only	Toast after the first pick	dev	page-appearance	covered	toast and This Site Only not mentioned
+Page states	Tab closed toast	Tab closed | Reopen	Toast after closing a tab	dev	reopen-tab	partial	article lacks Tab closed
+Page states	Tabs closed toast	Tabs closed | Reopen	Toast after Close All	dev	close-tabs	partial	article lacks Tabs closed
+Page states	Wallet pass from a page	(Apple Wallet sheet)	Tap a site's Add to Apple Wallet	dev	passes-and-files	covered	boarding passes and tickets; system sheet
+Page states	Calendar, contact and 3D files	(Calendar, Contacts or Quick Look sheet)	Tap an .ics, .vcf or .usdz link	dev	passes-and-files	covered	
+Links and downloads	Link menu: Open in New Tab	Open in New Tab	Touch and hold a link › Open in New Tab	dev	link-menu	covered	no article on the link menu
+Links and downloads	Link menu: Open in Private Tab	Open in Private Tab	Touch and hold a link › Open in Private Tab	dev	private-tabs	covered	private-tabs omits it
+Links and downloads	Link menu: Open in Background	Open in Background	Touch and hold a link › Open in Background	dev	link-menu	covered	
+Links and downloads	Link menu: Open in Other Pane / New Window	Open in Other Pane | Open in New Window	Touch and hold a link (iPad, Duo)	dev	link-menu	covered	
+Links and downloads	Link menu: Copy Link, Share	Copy Link | Share	Touch and hold a link	dev		none	standard link menu
+Links and downloads	Link menu: Download File	Download File	Touch and hold a link › Download File	dev	downloads	covered	downloads says where files go, not how to start one
+Links and downloads	Image menu: Save Image, Copy Image	Save Image | Copy Image	Touch and hold an image	dev	save-image	covered	
+Links and downloads	Downloads list	Downloads	More › Downloads	dev	downloads	covered	
+Links and downloads	Download row actions	Open | Show in Files | Share | Delete File	More › Downloads › touch and hold a row	dev	downloads	covered	only Delete File (swipe) is named
+Links and downloads	Cancel or retry a download	Cancel Download | Retry	More › Downloads › row	dev	downloads	covered	cancel/retry not mentioned
+Links and downloads	Clear the downloads list	Clear | Clear List	More › Downloads › Clear	dev	downloads	partial	article lacks Clear List
+Settings	Messages account row	Messages	Settings › Messages	dev	passport	covered	passport reaches the Passport from Messages only
+Settings	Search Engine	Search Engine	Settings › Search Engine	dev	search-engine	covered	
+Settings	Custom search engine	Custom | Use Custom Engine	Settings › Search Engine › Custom	dev	search-engine	covered	
+Settings	Archive Tabs	Archive Tabs | After 12 Hours | After 1 Day | After 1 Week | Never	Settings › Archive Tabs	dev	archive-tabs	covered	
+Settings	Tab Layout	Tab Layout | Above | Left | Right	Settings › Tab Layout	dev	tab-layout	covered	
+Settings	Appearance	Appearance | System | Light | Dark	Settings › Appearance	dev	appearance	covered	
+Settings	Page Appearance (all sites)	Page Appearance | Dark | Light | Original	Settings › Page Appearance	dev	page-appearance-all	covered	
+Settings	App Icon	App Icon | Dawn | Night | Coral | Paper	Settings › App Icon	dev	app-icon	covered	
+Settings	AutoFill	AutoFill	Settings › AutoFill	dev	autofill	covered	
+Settings	AutoFill: cards	Add Card | Scan Card | Delete Card	Settings › AutoFill › Add Card	dev	autofill	partial	article lacks Delete Card
+Settings	AutoFill: addresses	Add Address | Delete Address	Settings › AutoFill › Add Address	dev	autofill-addresses	covered	addresses only 'work the same way'; Add Address not named
+Settings	Privacy Report	Privacy Report | Last 30 Days | Trackers Blocked	Settings › Privacy Report	dev	privacy-report	partial	article lacks Last 30 Days, Trackers Blocked
+Settings	Import from Another Browser	Import from Another Browser	Settings › Import from Another Browser	dev	import	covered	
+Settings	Import steps	Choose Browser or File… | Export from Safari | Choose File… | History From	Settings › Import from Another Browser	dev	import-steps	covered	article says 'pick the browser or a file' without the button names or the Safari export step
+Settings	Clear History and Data	Clear History and Data	Settings › Clear History and Data	dev	clear-history-data	covered	
+Settings	About	About	Settings › About	dev	about-plain	covered	
+Settings	About: Share Plain	Share Plain	Settings › About › Share Plain	dev	about-plain	covered	
+Settings	About: links	Source Code | Privacy Policy | Terms of Use | Support	Settings › About	dev	about-plain	covered	
+Settings	About: Intro Music credits	Intro Music	Settings › About › Intro Music	dev	about-plain	covered	the onboarding music's credits
+Settings	About: Show Update Intro	Show Update Intro	Settings › About (Plain Dev only)	dev		none	dev builds only
+AutoFill	Card bar over the keyboard	Fill | Scan Card | Add Card	Tap a card field on a secure page	dev	autofill	covered	article names Add Card and Scan Card in Settings; the bar's Fill is not described
+AutoFill	Save prompt	(Save this address?) | Save	After filling a form by hand	dev	autofill	covered	
+AutoFill	Passcode required	(Set a passcode to save cards.)	Saving a card with no passcode	dev	autofill	covered	
+AutoFill	Passwords	(system Passwords bar)	Tap a password field	dev	passwords	covered	Plain has no password store on dev
+Library	History search	Search History	More › History › search field	dev	history	partial	article lacks Search History
+Library	History row actions	Open | Copy Link | Delete | (swipe or touch and hold)	More › History › row	dev	history	partial	article lacks Copy Link, Delete
+Library	History Clear…	Clear… | Last Hour | Today | All History	More › History › Clear…	dev	history	covered	
+Library	Reading List swipes	Mark Read | Mark Unread | Delete	More › Reading List › swipe a row	dev	reading-list	partial	article lacks Mark Read, Mark Unread, Delete
+Library	Reading List search	Search Reading List	More › Reading List › search	dev	reading-list	covered	search not mentioned
+Library	Reading List row menu	Open | Mark as Read | Copy Link | Delete	More › Reading List › touch and hold a row	dev	reading-list	partial	article lacks Mark as Read, Copy Link, Delete
+Library	Favorites: Edit (reorder, delete)	Edit | Done	More › Favorites › Edit	dev	favorites	partial	article lacks Done
+Library	Favorites: Rename	Rename | Rename Favorite	More › Favorites › swipe right › Rename	dev	favorites	partial	article lacks Rename Favorite
+Library	Favorites row menu	Open | Rename | Copy Link | Delete	More › Favorites › touch and hold	dev	favorites	partial	article lacks Open, Copy Link, Delete
+Library	Favorites empty: Import	Import from Another Browser	More › Favorites (empty)	dev	import	covered	route not mentioned
+Library	Archived Tabs screen	Archived Tabs	Touch and hold Tabs › Archived Tabs	dev	archived-tabs	covered	
+Library	Archive search and row actions	Search Archive | Open | Copy Link | Delete	Archived Tabs › search or touch and hold a row	dev	archived-tabs	covered	search and delete not mentioned
+Library	Tab search sheet	Search Tabs	Tab switcher › More › Search Tabs	dev	switch-to-tab	covered	named only
+Tabs	Tab switcher	(cards)	Bar › Tabs, or swipe up on the bar	dev	tab-switcher	covered	
+Tabs	Private / Tabs sides	Private | Tabs	Tab switcher › top	dev	private-tabs	covered	
+Tabs	Done	Done	Tab switcher › Done	dev		none	closes the switcher
+Tabs	New Tab in the switcher	(the + in the tab switcher)	Tab switcher › +	dev	new-tab	covered	switcher's + not mentioned
+Tabs	Close a card	Close | × | (swipe the card up)	Tab switcher › × or swipe up	dev	tab-switcher	covered	
+Tabs	Card menu	Open in Other Pane | Copy Link | Share | Close Tab	Tab switcher › touch and hold a card	dev	close-tabs	covered	card menu not described
+Tabs	Switcher More: Search Tabs	Search Tabs	Tab switcher › More › Search Tabs	dev	tab-switcher	covered	
+Tabs	Switcher More: Reopen Closed Tab	Reopen Closed Tab	Tab switcher › More › Reopen Closed Tab	dev	tab-switcher	covered	
+Tabs	Switcher More: Archived Tabs	Archived Tabs	Tab switcher › More › Archived Tabs	dev	archived-tabs	covered	
+Tabs	Switcher More: On Other Devices	On Other Devices	Tab switcher › More	dev	icloud-sync	covered	article gives the Tabs menu only
+Tabs	Switcher More: New Profile…	New Profile…	Tab switcher › More › New Profile…	dev	profiles	covered	
+Tabs	Switcher More: Close All Tabs	Close All Tabs | Close All Private Tabs	Tab switcher › More › Close All Tabs	dev	close-tabs	partial	article lacks Close All Private Tabs
+Tabs	Archive notice	Show	Tab switcher, after tabs were archived	dev	archived-tabs	covered	notice not mentioned
+Tabs	Profile switch	(Profile: <name>)	Tab switcher › name above the cards	dev	profiles	covered	
+Tabs	Rename / Delete Profile	Rename Profile… | Delete Profile…	Tab switcher › profile name › Rename Profile…	dev	profiles	covered	
+Tabs	New Profile alert	New Profile | Name | Create	Tab switcher › More › New Profile…	dev	profiles	partial	article lacks Name, Create
+Tabs	Default profile	Personal	Profiles	dev	profiles	covered	
+Wide screens	Tab strip (Tab Layout Above)	Close Tab | Open in Other Pane	iPad or Duo unfolded, Tab Layout Above	dev	tab-layout	covered	strip controls not described
+Wide screens	Sidebar tabs (Left/Right)	Show Titles | Hide Titles | All Tabs | More | New Tab | New Private Tab	Tab Layout Left or Right › sidebar	dev	tab-layout	partial	sidebar controls not named; article lacks New Private Tab
+Wide screens	Show / Hide Sidebar	Show Sidebar | Hide Sidebar	Bar › sidebar button	dev	tab-layout	covered	
+Wide screens	Split two tabs	(drag a tab onto another)	Touch and hold a tab in the sidebar › Split with…	dev	split-tabs	covered	Duo/iPad split view has no article
+Wide screens	Drag a tab onto another to split	(drag a tab onto another)	Drag a tab over another tab	dev	split-tabs	covered	
+Wide screens	Split menu	Separate Tabs | Swap Sides | Close Split	Touch and hold a split	dev	split-tabs	covered	
+Wide screens	Panes	Close Pane	More › Other Pane / Swap (wide screens)	dev	panes	covered	
+Wide screens	Side pane	Side Pane	More › Side Pane (Duo inner screen)	dev	side-pane	covered	
+Wide screens	Side pane sections	Reader | Find | History	Side pane › picker	dev	side-pane	covered	
+Wide screens	Side pane width	Beside the Page | Full Width	Touch and hold the divider	dev	side-pane	partial	article lacks Beside the Page
+Wide screens	Windows	New Window | Other Windows	Touch and hold Tabs › New Window (iPad)	dev	windows	partial	article lacks Other Windows
+Wide screens	Hardware keyboard shortcuts	Open Location | Find on Page	Hold ⌘ on a keyboard	dev	keyboard-shortcuts	covered	
+Messages	Sign in	Continue with Apple | Continue with Email	Bar › Messages (signed out)	dev	messages	covered	
+Messages	Email code	Continue with Email	Continue with Email › code	dev	messages	covered	code step not described
+Messages	Pick a username and name	Username | Name | (optional) | Continue	Sign-up › username	dev	messages	partial	article lacks Username, Name
+Messages	Account switch on this device	Use This Account | Use a New Account	Sign in with a different account	dev	switch-account	covered	
+Messages	Setting up / looking for messages	Setting up Messages | Looking for your messages	First open on a new device	dev	new-phone	partial	article lacks Setting up Messages
+Messages	Start Fresh	Start Fresh	Looking for your messages › Start Fresh	dev	new-phone	covered	
+Messages	Too many devices	(Messages is on too many devices)	Setup on one device too many	dev	new-phone	covered	not mentioned
+Messages	Chat list header	Passport | (picture) | Add Friends | New Message | Done	Messages › top	dev	new-message	partial	article lacks Passport, Done
+Messages	Chat list search	Search	Messages › search field	dev	search-chats	covered	no article says you can search chats
+Messages	Swipe right: Mark Unread / Pin	Mark Unread | Mark Read | Pin | Unpin	Messages › swipe a chat right	dev	chat-list	partial	article lacks Mark Read, Unpin
+Messages	Swipe left: Mute / Delete	Mute | For 1 Hour | For 8 Hours | For 1 Week | Always | Unmute | Delete	Messages › swipe a chat left	dev	chat-list	partial	article lacks Unmute
+Messages	Chat row long press	(same actions as a menu)	Messages › touch and hold a chat	dev	chat-list	covered	only swipes described
+Messages	Friend Requests in the list	Friend Requests	Messages › Friend Requests	dev	add-friends	covered	
+Messages	Row marks	Typing… | Draft | Not sent | Waiting to send | Muted | Unread | (@)	Messages › a chat row	dev		none	status marks
+Messages	Composer +	Add Photos or Files | Photos | Camera | Files	Chat › +	dev	photos-files	partial	article lacks Add Photos or Files
+Messages	Link preview in the composer	Remove Preview	Chat › paste a link › preview card	dev	link-preview	covered	
+Messages	Notifications line in a chat	(the line in a chat that offers notifications)	Chat › line above the field	dev	notifications	covered	article gives the Passport row only
+Messages	Group mentions	(type @ and pick a name)	Group chat › type @	dev	group-mentions	covered	no article on @mentions in groups; A muted group still notifies you of mentions
+Messages	Message menu: Reply	Reply	Chat › touch and hold a message › Reply	dev	reply-to-message	covered	replies have no article
+Messages	Swipe a bubble to reply	(swipe a bubble)	Chat › swipe a message sideways	dev	reply-to-message	covered	
+Messages	Reactions	(touch and hold a message, pick an emoji)	Chat › double-tap or touch and hold a message	dev	reactions	covered	reactions have no article
+Messages	Message menu: Copy, Copy Link, Open, Open in <app>	Copy | Copy Link | Open | Open in	Chat › touch and hold a message	dev	post-view	partial	Open in <app> covered by post-view; Copy no article needed; article lacks Open in
+Messages	Message menu: Edit	Edit | 15 minutes	Chat › touch and hold your message › Edit	dev	edit-unsend	covered	
+Messages	Message menu: Undo Send	Undo Send | 2 minutes	Chat › touch and hold your message › Undo Send	dev	edit-unsend	covered	
+Messages	Edit history	(earlier versions under an edited message)	Chat › an edited message	dev	edit-unsend	covered	seeing earlier versions not mentioned
+Messages	Message menu: Delete (failed message)	Delete	Chat › touch and hold a message that didn't send	dev	message-not-sent	covered	only Retry named
+Messages	Message menu: Save (photo/video)	Save	Chat › touch and hold a photo › Save	dev	photos-files	covered	saving not mentioned
+Messages	Message menu: Hide / Unhide	Hide | Unhide | On all your devices	Chat › touch and hold a message › Hide	dev	hide-messages	partial	article lacks On all your devices
+Messages	Message menu: Report…	Report…	Chat › touch and hold a message › Report…	dev	block-report	covered	
+Messages	Delivery states	Sending… | Sent | Delivered | Read	Chat › under your message	dev	read-receipts	covered	Sending, Sent, Delivered, Read not explained
+Messages	Group read: Seen by	Seen by	Group chat › under a message	dev	read-receipts	covered	who has read in groups not covered
+Messages	Not sent › Retry	Not sent | Retry | Try Again	Chat › tap a failed message	dev	message-not-sent	partial	article lacks Try Again
+Messages	Sends when they accept	(Sends when <name> accepts) | Hasn't accepted yet	Chat with a pending friend	dev	message-not-sent	partial	article lacks Hasn't accepted yet
+Messages	Not delivered › Review	(Not delivered to <name>) | Review	Chat › a held message	dev	key-changed	covered	
+Messages	Key change cell	Accept | Check Code	Chat › key change line	dev	key-changed	covered	
+Messages	Media viewer	Save | Share | Close | Play Video	Chat › tap a photo or video	dev	photos-files	covered	viewer actions not described
+Messages	Photo pile	Stack	Chat › a message with several photos	dev	photo-pile	partial	article lacks Stack
+Messages	Big files	Tap to load | No longer available	Chat › a large video or file	dev	photos-files	covered	
+Messages	Connection lines	(the line at the top while offline)	Messages › top line	dev	message-not-sent	covered	only offline is mentioned
+Messages	Hidden: Show All / Hide Again (header)	Show All | Hide Again | Until you leave	Chat with hidden messages › top right	dev	hide-messages	covered	Hide Again covered; Show All not
+Messages	Chat info	Info | (tap the name at the top)	Chat › name at the top	dev	groups	partial	article lacks Info
+Messages	Chat info: Group Name	Group Name	Group chat › name › Group Name	dev	groups	partial	article lacks Group Name
+Messages	Chat info: group photo	Add Photo | Change Photo | Choose Photo | Take Photo | Remove Photo	Group chat › name › photo	dev	groups	covered	photo control names not given
+Messages	Chat info: Mute	Mute	Chat › name › Mute	dev	notifications	covered	articles give the swipe only
+Messages	Chat info: Hide Media	Hide Media	Chat › name › Hide Media	dev	hide-messages	covered	
+Messages	Chat info: Members, Remove, Add People	Members | Remove | Add People | Admin	Group chat › name › Members	dev	group-members	partial	article lacks Members, Add People, Admin
+Messages	Chat info: Report…, Block	Report… | (Block @name)	Chat › name › Block	dev	block-report	covered	
+Messages	Chat info: Leave Group	Leave Group	Group chat › name › Leave Group	dev	group-members	covered	
+Messages	Chat info: Delete Conversation	Delete Conversation	Chat › name › Delete Conversation	dev	chat-list	covered	articles give the swipe only
+Messages	New Message	New Message	Messages › New Message	dev	new-message	covered	
+Messages	New Group	New Group | (Pick 2 or more people.) | Group name | (optional) | Create	Messages › New Message › New Group	dev	groups	partial	article lacks Group name
+Messages	Send page sheet	Send To | Add a message | Send	More › Send	dev	send-page	partial	article lacks Send To, Add a message
+Messages	Post View	Show Website	Chat › tap a post card › Show Website	dev	post-view	covered	
+Messages	Post View: Open as Tab, Share…, Copy Link	Open as Tab | More | Share… | Copy Link	Post View › top bar	dev	post-view	partial	Open as Tab not named; article lacks More
+Messages	Reply from a notification	(reply from the notification)	Messages notification › touch and hold › Reply	dev	notification-reply	covered	
+Messages	Typing indicator	Typing…	Chat	dev		none	status
+Passport	Open the Passport	Passport	Messages › your picture at the top	dev	passport	covered	
+Passport	Name and photo	Name and Photo | Choose Photo | Take Photo | Remove Photo | Save	Passport › your name row	dev	passport	covered	no steps to change the photo or name
+Passport	Passport card fields	Member Since	Passport › card	dev	passport	partial	card fields and My Code not described; article lacks Member Since
+Passport	Add Friends row	Add Friends	Passport › Add Friends	dev	add-friends	covered	
+Passport	Blocked	Blocked | Unblock	Passport › Blocked	dev	unblock	covered	
+Passport	Read Receipts	Read Receipts	Passport › Read Receipts	dev	read-receipts	covered	
+Passport	Notifications	Notifications | On | Off | Delivered Quietly | Not set up | Turn On Notifications | Open Settings	Passport › Notifications	dev	notifications	partial	article lacks Turn On Notifications
+Passport	Sign Out	Sign Out	Passport › Sign Out	dev	sign-out	covered	
+Passport	Delete Account	Delete Account | 6-digit code | Continue	Passport › Delete Account	dev	delete-account	partial	article lacks 6-digit code, Continue
+Passport	Closed account	Your account was closed | Reason: | (Think it's a mistake? Ask for a Review)	Passport after a ban	dev	appeal	partial	the link opens the support page; article lacks Your account was closed, Reason:
+Passport	Scanned-your-code row	Accept | Message	Passport after a friend scans your code	dev	add-friends	covered	not described
+Passport	Notifications ask card	Turn On | Not Now	Passport › card after sign-up	dev	notifications	partial	article lacks Not Now
+Add Friends	Add by username	Username | Add	Messages › Add Friends › Username	dev	add-friends	partial	article lacks Username
+Add Friends	Found person actions	Add | Requested | Message | Accept | Unblock	Add Friends › a found person	dev	add-friends	partial	states after Add not described; article lacks Unblock
+Add Friends	Codes	Show My Code | Scan Code | Scan Their Code | Share My Link	Add Friends	dev	add-friends	partial	article lacks Show My Code, Scan Code, Scan Their Code
+Add Friends	Nearby	Nearby | Turn On | Turn Off	Add Friends › Nearby	dev	add-friends	partial	article lacks Turn Off
+Add Friends	Nearby blocked by Local Network	Open Settings	Add Friends › Nearby	dev	add-friends	covered	fix not given
+Add Friends	Friend request actions	Accept | Delete | Report… | Block	Messages › Friend Requests › a request	dev	add-friends	covered	only accepting is implied
+Safety	Report sheet	Report… | Send | Something else	Report… › sheet	dev	block-report	covered	reasons and note not described
+Safety	Report nearby messages	Show Nearby Messages	Report sheet	dev	block-report	covered	not mentioned
+Safety	Block confirm	(Block @name?) | Block	Block › alert	dev	block-report	covered	
+Safety	Rules	Child safety | Threats and violence | Harassment | Private images and information	Terms of Use	dev	terms	partial	article lacks Child safety, Threats and violence, Harassment, Private images and information
+Safety	Limits	(You can send more reports tomorrow.) | (You can message more new people …)	After many reports or requests	dev		none	the line says when
+Site Comments	Open comments	Site Comments	Address bar › comment bubble, or More › Comments	dev	site-comments	covered	
+Site Comments	Write a comment	Add a comment | Sign In to Comment	Site Comments › field	dev	site-comments	covered	says you need an account; no steps to write and Post
+Site Comments	Signed out	Sign In to Comment | Finish Setting Up to Comment	Site Comments › field	dev	site-comments	partial	article lacks Finish Setting Up to Comment
+Site Comments	Replies	Reply | Cancel Reply | More Replies | Hide Replies	Site Comments › a comment › Reply	dev	site-comments	partial	article lacks Cancel Reply, More Replies, Hide Replies
+Site Comments	Like	Like | Unlike	Site Comments › Like	dev	site-comments	partial	article lacks Unlike
+Site Comments	Comment menu	Reply | Like | Copy Text | Send in Messages | Report | Block | Delete	Site Comments › touch and hold, or a comment's More	dev	site-comments	covered	Copy Text, Send in Messages and Message @name not named
+Site Comments	Comment report reasons	(the same reasons as a message report)	Comment menu › Report	dev	block-report	covered	
+Site Comments	Posting limits	(the reason under the comment field)	Post fails	dev	site-comments-wont-post	covered	people ask why a comment won't post
+Site Comments	Comments off	Commenting is paused right now	Site Comments	dev	site-comments-wont-post	covered	site-owner opt-out not explained
+Site Comments	Shared comment card in a chat	Send in Messages	Comment menu › Send in Messages	dev	site-comments	covered	
+Onboarding	Intro steps	Next | Skip | Not Now	First launch	dev	first-launch-intro	covered	no article on the intro or replaying it
+Onboarding	Turn On Apple Intelligence	Turn On Apple Intelligence	Intro step	dev	summarize	covered	summarize says it needs Apple Intelligence; no steps
+Onboarding	App icon in the intro	Dawn | Night | Coral | Paper	Intro step	dev	app-icon	covered	
+Onboarding	Music toggle	(the speaker button on the intro)	Intro › Music	dev	intro-music	covered	how to mute the intro music
+Onboarding	Messages step	Messages | Not Now	Intro step	dev	messages	partial	article lacks Not Now
+Onboarding	Update intro	New in Plain	Shown once after an update	dev	whats-new	partial	article lacks New in Plain
+Outside the app	Share extension: send to friends	Plain | (share sheet) | (friends) | Add a message… | Send	Any app › Share › Plain	dev	share-from-apps	partial	article lacks Add a message…
+Outside the app	Share extension: Read Later / Add to Favorites	Read Later | Add to Favorites	Any app › Share › Plain	dev	share-from-apps	covered	
+Outside the app	Share extension: signed out / offline	(a note that it is saved and sends later)	Any app › Share › Plain	dev	share-from-apps	covered	Send Later not mentioned
+Outside the app	Search widget	(the Search widget)	Home Screen › add widget › Plain	dev	search-widget	covered	
+Outside the app	Control Center / Lock Screen controls	Search in Plain | New Private Tab	Control Center › add control › Plain	dev	plain-controls	covered	
+Outside the app	Shortcuts and Siri actions	Search in Plain | Open URL | New Private Tab | Show Tabs | Open Favorite	Shortcuts app › Plain	dev	shortcuts-siri	covered	
+Outside the app	Default browser	Set as Default Browser | (iOS Settings) | Apps | Default Apps | Browser App	iOS Settings	dev	default-browser	covered	
+Sync	iCloud sync	(no switch)	iOS Settings › your name › iCloud › Plain	dev	icloud-sync	covered	
+Sync	iCloud full	(a note that iCloud is full)	Tabs menu › On Other Devices	dev	icloud-full	covered	not mentioned
+Plain Team	AI Answers switch	AI Answers	Plain Team chat › Plain Team at the top › AI Answers	dev	ai-answers	covered	
+Plain Team	Consent card	Answers with AI | No Thanks | Continue	Plain Team chat, first AI question	dev	ai-answers	partial	article lacks Answers with AI
+Plain Team	Send to Abe card	Send to Abe	Plain Team chat › describe a problem	dev	report-problem	covered	
+Site Comments	Mention a friend in a comment	(type @ and pick a friend)	Site Comments › type @ at a word's start	comment-mentions	site-comments	covered	article has no mentions
+Site Comments	Page capsule on a mention	(the page address above the field, with its ×)	Site Comments › a comment with a name › capsule above the field	comment-mentions	site-comments	covered	
+Site Comments	Mention card and notification	(a card in your chat and a notification)	Chat with the commenter › mention card, or the notification	comment-mentions	site-comments	covered	tapping opens the comment, tinted
+Site Comments	Remove My Name	Remove My Name	Site Comments › touch and hold a comment that names you › Remove My Name; or the mention card's menu	comment-mentions	site-comments	covered	
+Messages	Hidden: Show All from a cover	Show All	Chat › touch and hold a covered message › Show All	hidden-rework	hide-messages	covered	article lacks Show All and the rule that everything covers again when you leave the chat
+Messages	Hidden: tap shows one, in place	(tap a cover)	Chat › tap a covered message	hidden-rework	hide-messages	covered	
+Passport	Notices row	Notices	Passport › Notices (only when there is one)	mod-notices-app	notices	covered	
+Passport	Notice entries	Account Closed | Comment Hidden | Comment Removed | Report Reviewed | Decision Reversed	Passport › Notices › an entry	mod-notices-app	notices	covered	
+Passport	Appeal a notice	Appeal	Passport › Notices › an entry › Appeal	mod-notices-app	appeal	covered	article gives Ask for a Review and email, not Notices › Appeal
+Passport	Notices toast	Show	Toast on open after a decision	mod-notices-app	notices	covered	
+Passport	New rules	Others' work | Explicit content in public	Terms of Use rules list	mod-notices-app	terms	partial	terms article lists the older rules only; article lacks Others' work, Explicit content in public
+Passport	New device: Use Another Device	Use Another Device	New device › Messages › Looking for your messages › Use Another Device	new-device-journey	new-phone	covered	article has Start Fresh only
+Passport	Old device: Scan Code for New iPhone	Scan Code for New iPhone	Passport › Scan Code for New iPhone	new-device-journey	new-phone	covered	
+Passport	Old device: allow	Allow	After scanning the new device's code	new-device-journey	new-phone	covered	
+Passport	Join errors	(This code has expired.) | (This code was already used.) | (Too many codes. Try again later.)	Scanning a join code	new-device-journey		none	each line says what to do
+Messages	Countdown on a message	Countdown	Chat › hold Send, or + › Countdown	chat-timer-plan	countdown	covered	
+Messages	Countdown answers	In | Late | Can't	Chat › a countdown bubble	chat-timer-plan	countdown	covered	
+Messages	Countdown actions	+5 Min | Nudge | Cancel Countdown	Chat › touch and hold a countdown	chat-timer-plan	countdown	covered	
+Messages	Countdown Live Activity	(Lock Screen and Dynamic Island)	Lock Screen and Dynamic Island	chat-timer-plan	countdown	covered	

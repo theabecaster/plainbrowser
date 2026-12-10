@@ -90,11 +90,12 @@ extension ConversationViewController {
     /// Send to Abe: refused here (its key, the day's five) is felt at once and the chat says why;
     /// one on its way is felt when it ends, success as its card says Sent, failure if it did not go.
     private func sendTeamReport(_ team: TeamChat, entry: UUID, subject: String, words: String) {
-        team.onReportSettled = { [weak self] taken in
+        // This screen's own report: its end is felt here, only while this chat shows.
+        let sent = team.sendReport(entry: entry, subject: subject, words: words) { [weak self] taken in
             guard let self, self.view.window != nil, self.isSurfaceShown else { return }
             (taken ? Haptic.success : Haptic.failed).play(in: self.view)
         }
-        if !team.sendReport(entry: entry, subject: subject, words: words) { Haptic.nothingThere.play(in: view) }
+        if !sent { Haptic.nothingThere.play(in: view) }
     }
 
     /// AI Answers was turned on in this chat's Info (closed by then): the consent card comes into

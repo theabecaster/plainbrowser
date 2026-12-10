@@ -306,6 +306,42 @@ import Testing
         #expect(failures == 1)
     }
 
+    @Test func anUnansweredQuestionOutlivesTheLogsLimit() async {
+        let limit = FixedChoices.teamHelpLogLimit
+        var owed = TeamEntry(date: Date(timeIntervalSince1970: 1), role: .me, text: "can I save my credit card")
+        owed.owed = true
+        let filler = (0..<(limit - 1)).map { TeamEntry(date: Date(timeIntervalSince1970: 2 + Double($0)), role: .me, text: "f\($0)") }
+        let chat = TeamChat(
+            conversation: UUID(), transport: Recorder(), facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
+            logURL: nil, entries: [owed] + filler, helpData: { Self.data() }
+        )
+        chat.ask("thanks")
+        await until("answered") { answered(chat) && chat.entries.count == limit }
+        #expect(chat.entries.contains { $0.id == owed.id })
+        #expect(!chat.entries.contains { $0.text == "f0" })
+    }
+
+    @Test func eachReportsFeedbackGoesToTheScreenThatSentIt() async {
+        let recorder = Recorder()
+        let chat = await make(recorder)
+        chat.ask("the page goes blank when I rotate")
+        await until("the first card") { chat.entries.last?.report != nil }
+        let first = chat.entries.last!
+        chat.ask("it is broken again")
+        await until("the second card") { chat.entries.last?.report != nil && chat.entries.last?.id != first.id }
+        let second = chat.entries.last!
+        recorder.holdsAll = true
+        var heardA: [Bool] = [], heardB: [Bool] = []
+        chat.sendReport(entry: first.id, subject: "a", words: "b") { heardA.append($0) }
+        chat.sendReport(entry: second.id, subject: "c", words: "d") { heardB.append($0) }
+        await until("both queued") { recorder.sentIDs.count == 2 }
+        recorder.refusedIDs = [recorder.sentIDs[0]]
+        recorder.holdsAll = false
+        await until("both ended") { heardA.count == 1 && heardB.count == 1 }
+        #expect(heardA == [false])
+        #expect(heardB == [true])
+    }
+
     @Test func fiveReportsADayThenTheLine() async {
         let recorder = Recorder()
         let chat = await make(recorder)
@@ -441,6 +477,41 @@ import Testing
         #expect(chat.entries.filter { $0.text == "Yes, in Settings › AutoFill." }.count == 1)
         #expect(chat.entries.first { $0.id == asked.id }?.owed == nil)
         #expect(chat.entries.first { $0.id == waiting.id }?.owed == true)
+    }
+
+    @Test func aQuestionAddedToAnOlderCardWaitsForItAcrossARelaunch() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "team-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "log.json")
+        // A card from before askers were kept: its question has none.
+        let legacy = TeamEntry(
+            date: Date(timeIntervalSince1970: 5), role: .assistant, text: TeamWording.consentTitle,
+            consent: TeamConsentCard(provider: "openai", question: "can I save my credit card")
+        )
+        try JSONEncoder().encode(TeamLogFile(entries: [legacy], consent: nil, reports: [])).write(to: url)
+        let facts = TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en")
+        let recorder = Recorder()
+        recorder.provider = "openai"
+        let before = TeamChat(conversation: UUID(), transport: recorder, facts: facts, logURL: url, helpData: { Self.data() })
+        await until("the first read") { before.refreshes > 0 }
+        before.ask("can I save my credit card")
+        await until("held on the older card") { before.entries.first { $0.id == legacy.id }?.consent?.later?.count == 1 }
+        let asker = before.entries.first { $0.role == .me }!.id
+        #expect(before.entries.first { $0.id == legacy.id }?.consent?.askers == [nil, asker])
+        // The log on disk has it, then the app ends.
+        await until("saved") {
+            (try? JSONDecoder().decode(TeamLogFile.self, from: Data(contentsOf: url)))?.entries.first?.consent?.later?.count == 1
+        }
+        // At the next open (close() would erase the log: the app ending does not) it still waits for the card: no answer of its own.
+        let after = TeamChat(conversation: UUID(), transport: recorder, facts: facts, logURL: url, helpData: { Self.data() })
+        await until("loaded") { after.refreshes > 0 && after.entries.contains { $0.id == asker } }
+        #expect(!after.entries.contains { $0.text == "Yes, in Settings › AutoFill." })
+        after.answerConsent(false, entry: legacy.id)
+        await until("both answered once") { after.entries.filter { $0.text == "Yes, in Settings › AutoFill." }.count == 2 }
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(after.entries.filter { $0.text == "Yes, in Settings › AutoFill." }.count == 2)
+        #expect(after.entries.first { $0.id == asker }?.owed == nil)
     }
 
     @Test func aSecondQuestionWaitsOnTheSameCardAndBothGetTheOneAnswer() async {

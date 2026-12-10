@@ -101,8 +101,9 @@ nonisolated public struct TeamConsentCard: Codable, Hashable, Sendable {
     /// Questions asked while this card waited for its answer: they wait with it, and go the way
     /// it decides, in order (one card open per provider, never two that disagree).
     public var later: [String]?
-    /// The person's entries of those questions, in the same order (absent in older logs).
-    public var askers: [UUID]?
+    /// The person's entries of those questions, in the same order; nil for one asked before
+    /// askers were kept (and the whole list absent in older logs).
+    public var askers: [UUID?]?
 
     /// Every question the card holds, in the order asked.
     var questions: [String] { ([question] + (later ?? [])).filter { !$0.isEmpty } }
@@ -302,7 +303,7 @@ public final class TeamChat {
         // Questions the app ended before answering (mid-wait, or after the consent card's answer):
         // answered from the phone now. Not those on a card still waiting for its answer.
         if let log {
-            let onOpenCards = Set(entries.compactMap { $0.consent?.answer == nil ? $0.consent?.askers : nil }.joined())
+            let onOpenCards = Set(entries.flatMap { $0.consent?.answer == nil ? ($0.consent?.askers ?? []).compactMap { $0 } : [] })
             for owed in log.entries where owed.owed == true && owed.role == .me && !onOpenCards.contains(owed.id) {
                 guard !isClosed else { return }
                 let decision = await decide(owed.text)
@@ -393,8 +394,8 @@ public final class TeamChat {
                     if let open = entries.lastIndex(where: { $0.consent?.answer == nil && $0.consent?.provider == provider }) {
                         let held = entries[open].consent?.held ?? []
                         entries[open].consent?.later = (entries[open].consent?.later ?? []) + [text]
-                        // Its askers line up with its questions only when every one is known.
-                        if held.allSatisfy({ $0.asker != nil }) { entries[open].consent?.askers = held.compactMap(\.asker) + [asker] }
+                        // One asker per question, unknown for those of an older card.
+                        entries[open].consent?.askers = held.map(\.asker) + [asker]
                         save()
                     } else {
                         var card = TeamConsentCard(provider: provider, question: text)
@@ -678,16 +679,26 @@ public final class TeamChat {
 
     // MARK: Reports (§9)
 
-    /// A report the person sent reached Abe (`true`, as its card says Sent) or did not go
-    /// (`false`, its card ready again): the screen's feedback, played then and not at the tap.
-    @ObservationIgnored public var onReportSettled: ((Bool) -> Void)?
+    /// Any report the person sent reached Abe (`true`, as its card says Sent) or did not go
+    /// (`false`, its card ready again), whichever screen sent it (the tests read it). A screen's
+    /// own feedback is `sendReport`'s `settled`.
+    @ObservationIgnored var onReportSettled: ((Bool) -> Void)?
+    /// Each report's own feedback, by outbox id: the screen that sent it hears how it ended.
+    @ObservationIgnored private var settledActions: [String: (Bool) -> Void] = [:]
+
+    /// The report `client` ended: taken (Sent) or not (ready again).
+    private func reportSettled(_ client: String, _ taken: Bool) {
+        settledActions.removeValue(forKey: client)?(taken)
+        onReportSettled?(taken)
+    }
 
     /// Send to Abe on a report card, with the card's subject and words as they are now (an edit
     /// passes the new ones). Everything else the card showed goes as it showed it.
     /// - Returns: whether the report went on its way (false: refused here, and the chat says why
-    ///   when it is the key or the day's five). How it ends comes later, in `onReportSettled`.
+    ///   when it is the key or the day's five). How it ends comes later, in `settled`.
+    /// - Parameter settled: this report's own feedback when it ends (the screen that sent it).
     @discardableResult
-    public func sendReport(entry id: UUID, subject: String, words: String) -> Bool {
+    public func sendReport(entry id: UUID, subject: String, words: String, settled: ((Bool) -> Void)? = nil) -> Bool {
         guard !isClosed, let index = entries.firstIndex(where: { $0.id == id }), var draft = entries[index].report,
               entries[index].reportState == .ready else { return false }
         let lang = draft.facts?.lang ?? HelpText.language(of: words)
@@ -720,6 +731,7 @@ public final class TeamChat {
         let now = Date()
         reportsToday.append(now)
         reserved[client] = now
+        if let settled { settledActions[client] = settled }
         save()
         Task {
             guard await queueReport(draft, client: client) else {
@@ -734,7 +746,7 @@ public final class TeamChat {
                 release(client)
                 if !isTrusted { append(TeamEntry(role: .assistant, text: line(.cantReach, lang))) }
                 save()
-                onReportSettled?(false)
+                reportSettled(client, false)
                 Signposts.signposter.endInterval(Signposts.teamReportSend, interval, "failed")
                 return
             }
@@ -831,7 +843,7 @@ public final class TeamChat {
             entries[i].reportState = .ready
             entries[i].reportClient = nil
             release(client)
-            onReportSettled?(false)
+            reportSettled(client, false)
         }
         for (client, state) in states {
             guard let i = entries.firstIndex(where: { $0.reportClient == client && $0.reportState == .sending }) else { continue }
@@ -843,13 +855,13 @@ public final class TeamChat {
                 entries[i].reportState = .sent
                 let lang = entries[i].report?.facts?.lang ?? "en"
                 append(TeamEntry(role: .assistant, text: line(.sent, lang)))
-                onReportSettled?(true)
+                reportSettled(client, true)
             case .refused:
                 // Not sent: ready again, and its place in the day's five is given back.
                 entries[i].reportState = .ready
                 entries[i].reportClient = nil
                 release(client)
-                onReportSettled?(false)
+                reportSettled(client, false)
             case .pending:
                 open = true
             }
@@ -904,15 +916,16 @@ public final class TeamChat {
     }
 
     /// The log keeps its newest `teamHelpLogLimit` entries; the oldest go first, except a report
-    /// on its way and a consent card not answered yet (its questions wait on it): they stay until
-    /// they settle, so a report's Sent or its refusal (and its place in the day's five) still comes.
+    /// on its way, a consent card not answered yet (its questions wait on it) and a question with
+    /// no answer yet: they stay until they settle, so a report's Sent or its refusal (and its place
+    /// in the day's five) still comes, and a question is answered even after a relaunch.
     private func trimLog() {
         var over = entries.count - FixedChoices.teamHelpLogLimit
         guard over > 0 else { return }
         var kept: [TeamEntry] = []
         kept.reserveCapacity(FixedChoices.teamHelpLogLimit)
         for entry in entries {
-            let settled = entry.reportState != .sending && (entry.consent == nil || entry.consent?.answer != nil)
+            let settled = entry.reportState != .sending && (entry.consent == nil || entry.consent?.answer != nil) && entry.owed != true
             if over > 0, settled {
                 over -= 1
                 continue

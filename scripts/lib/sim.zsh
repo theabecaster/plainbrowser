@@ -215,25 +215,31 @@ sim_warm_screen_time() {
       print -u2 "sim: a page loaded after $(( EPOCHSECONDS - start )) s ($tries tries): Screen Time answers"
       return 0
     fi
+    # Interrupted (the step was cancelled): no more tries.
+    (( rc == 130 || rc == 143 )) && return $rc
     # The test never ran: no wait helps; the tests themselves say why.
     (( rc == 2 )) && { print -u2 "sim: the warm-up test did not run (build/warm-$tries.log)"; break; }
-    sim_stop_apps $udid ${=PLAIN_WARM_APPS:-} || print -u2 "sim: an app of try $tries is still running"
+    sim_stop_apps $udid $(( start + 1500 )) ${=PLAIN_WARM_APPS:-} || print -u2 "sim: an app of try $tries may still be running"
   done
   print -u2 "sim: no page loaded after $(( EPOCHSECONDS - start )) s ($tries tries)"
   return 1
 }
 
-# sim_stop_apps <udid> <bundle id...>: ends each app in the simulator and waits (at most 30 s)
-# until launchd no longer lists it. Fails when one is still listed.
+# sim_stop_apps <udid> <deadline> <bundle id...>: ends each app in the simulator and waits until
+# launchd no longer lists it, all by <deadline> (epoch seconds) and each app within 30 s. Fails
+# when one is still listed, or its listing could not be read, by then.
 sim_stop_apps() {
-  local udid=$1 bundle i listed; shift
+  local udid=$1 deadline=$2 bundle end listed; shift 2
   for bundle in "$@"; do
-    with_timeout 120 xcrun simctl terminate $udid $bundle >/dev/null 2>&1 || true
-    for i in {1..30}; do
+    (( EPOCHSECONDS < deadline )) || return 1
+    end=$(( EPOCHSECONDS + 30 < deadline ? EPOCHSECONDS + 30 : deadline ))
+    with_timeout $(( end - EPOCHSECONDS )) xcrun simctl terminate $udid $bundle >/dev/null 2>&1 || true
+    while (( EPOCHSECONDS < end )); do
       # Read whole, not into grep -q: under pipefail its early exit can fail the pipe on a match.
-      # A simulator that can't list its jobs runs none.
-      listed=$(with_timeout 60 xcrun simctl spawn $udid launchctl list 2>/dev/null) || listed=""
-      [[ $listed == *"UIKitApplication:${bundle}["* ]] || continue 2
+      if listed=$(with_timeout $(( end - EPOCHSECONDS > 10 ? 10 : end - EPOCHSECONDS )) \
+          xcrun simctl spawn $udid launchctl list 2>/dev/null); then
+        [[ $listed == *"UIKitApplication:${bundle}["* ]] || continue 2
+      fi
       sleep 1
     done
     return 1

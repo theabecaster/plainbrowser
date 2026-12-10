@@ -117,10 +117,14 @@ save_run() {
   { grep -vF '[36;1m' $part/failures.raw; (( $? <= 1 )); } | sed -E $'s/^([^\t]*)\t[^\t]*\t[0-9TZ:.-]+ /\\1: /' \
     | awk '!seen[$0]++' > $part/failures.txt || return 1
   rm -f $part/failures.raw
-  # Every artifact the run lists, each by its name: an empty list is fine, a failed download is not.
-  local names
+  # Every artifact the run lists, each by its name: an empty list is fine; one expired (past
+  # its retention) or a failed download is not.
+  local names expired
+  expired=$(gh api "repos/$repo/actions/runs/$run/artifacts?per_page=100" --paginate \
+    -q '.artifacts[] | select(.expired) | .name' 2>/dev/null) || return 1
+  [[ -z $expired ]] || { print -u2 "ci: run $run's artifacts expired: ${(f)expired}"; return 1; }
   names=$(gh api "repos/$repo/actions/runs/$run/artifacts?per_page=100" --paginate \
-    -q '.artifacts[] | select(.expired | not) | .name' 2>/dev/null) || return 1
+    -q '.artifacts[] | .name' 2>/dev/null) || return 1
   for name in ${(f)names}; do
     gh run download $run -R $repo -n $name -D $part/artifacts/$name >/dev/null 2>&1 || return 1
   done

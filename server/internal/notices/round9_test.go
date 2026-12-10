@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"plainbrowser.com/server/internal/ids"
 )
 
@@ -54,10 +56,16 @@ func TestAReusedReportIDNeverReachesAnotherReportersEntry(t *testing.T) {
 	if e.count(`SELECT count(*) FROM mod_events WHERE kind = 'report' AND report_id = $1 AND account_id = $2`, r, ben.id) != 1 {
 		t.Fatal("ben has no entry")
 	}
-	// The report is purged (90 days); its id is free.
+	// The report is purged (90 days); ben's entry still names its id, so
+	// no new report takes it (review 12), whoever sends it.
 	e.exec(`DELETE FROM comment_reports WHERE id = $1`, r)
 	d := e.post(ana, "another comment")
-	e.want(e.call("POST", "/v1/comments/"+d.String()+"/report", cy.token, map[string]any{"report_id": r, "category": 4}), 202, "")
+	e.want(e.call("POST", "/v1/comments/"+d.String()+"/report", cy.token, map[string]any{"report_id": r, "category": 4}), 409, "id_reused")
+	e.want(e.call("POST", "/v1/comments/"+d.String()+"/report", ben.token, map[string]any{"report_id": r, "category": 4}), 409, "id_reused")
+	// Were one sent anyway (an entry that outlived its report and an id
+	// taken before it), its close reaches its own reporter's entry only.
+	e.exec(`INSERT INTO comment_reports (id, comment_id, reporter, category, host, author, body_copy, created_at)
+		VALUES ($1, $2, $3, 4, $4, $5, 'x', $6)`, r, d, cy.id, host, ana.id, e.clock.Now())
 	e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", "1")
 	if e.count(`SELECT count(*) FROM mod_events WHERE kind = 'report' AND report_id = $1 AND account_id = $2`, r, cy.id) != 1 {
 		t.Fatal("cy's report has no entry: the close reached ben's")
@@ -300,5 +308,84 @@ func TestABanSendWaitsForABanUnderWay(t *testing.T) {
 		if m.Subject == "Your Plain account is open again" {
 			t.Fatal("the reopening went after the account was closed again")
 		}
+	}
+}
+
+// The fixes after the twelfth review (independent, adversarial).
+
+// A silent removal's reason stays on its decision alone: the log keeps
+// ids, so the reason goes with the decision and the account.
+func TestASilentReasonIsNotLogged(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	c := e.post(ana, "bulk spam")
+	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "6", "--silent", "--reason", "same text as 40 others from @ana")
+	if n := e.count(`SELECT count(*) FROM ops_log WHERE note LIKE '%40 others%'`); n != 0 {
+		t.Fatal("the silent reason is in the log")
+	}
+	if e.str(`SELECT note FROM ops_log WHERE command = 'comments remove'`) != c.String()+": silent" {
+		t.Fatalf("log: %s", e.str(`SELECT note FROM ops_log WHERE command = 'comments remove'`))
+	}
+}
+
+// A report purged and sent again under the same id while the operator's
+// close waits for its row: the close refuses, never closing the new
+// report with the old one's revision and reporter.
+func TestACloseRefusesAReportReplacedUnderIt(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	ana, ben, cy := e.user("ana"), e.user("ben"), e.user("cy")
+	x := ids.NewV7(e.clock.Now())
+	insert := func(q interface {
+		Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+	}, reporter *user) {
+		if _, err := q.Exec(ctx, `INSERT INTO reports (reporter, report_id, reporter_device, conversation_id, category, manifest_hash, request, reported, items, received_at)
+			VALUES ($1, $2, $3, $4, 4, '\x00', '{}', ARRAY[$5]::uuid[], 1, $6)`, reporter.id, x, reporter.device, ids.NewV4(), ana.id, e.clock.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert(e.app.Pool, ben)
+	tx, err := e.app.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	var pid int
+	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM reports WHERE report_id = $1 FOR UPDATE`, x); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.ops("reports", "close", x.String(), "--outcome", "no_action", "--rev", "1")
+		done <- err
+	}()
+	waited := false
+	for i := 0; i < 500 && !waited; i++ {
+		select {
+		case err := <-done:
+			t.Fatalf("the close went past the locked report (err %v)", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+		waited = e.blockers(pid) > 0
+	}
+	if !waited {
+		t.Fatal("the close never waited")
+	}
+	// Purged and sent again by cy while the close waits.
+	if _, err := tx.Exec(ctx, `DELETE FROM reports WHERE report_id = $1`, x); err != nil {
+		t.Fatal(err)
+	}
+	insert(tx, cy)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("the close: %v", err)
+	}
+	if e.str(`SELECT state FROM reports WHERE report_id = $1`, x) != "open" {
+		t.Fatal("the new report was closed with the old one's revision")
 	}
 }

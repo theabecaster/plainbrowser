@@ -671,9 +671,26 @@ func (e *Env) closeReport(ctx context.Context, c closing, outcome, note string, 
 		}
 		var state string
 		var was *string
-		if err := tx.QueryRow(ctx, `SELECT state, outcome, rev FROM `+c.table+` WHERE `+c.idColumn+` = $1 FOR UPDATE`, c.id).
-			Scan(&state, &was, &after); err != nil {
+		var reporter *ids.ID
+		var received *time.Time
+		cols := `state, outcome, rev, NULL::uuid, NULL::timestamptz`
+		switch c.table {
+		case "reports":
+			cols = `state, outcome, rev, reporter, received_at`
+		case "comment_reports":
+			cols = `state, outcome, rev, reporter, created_at`
+		}
+		if err := tx.QueryRow(ctx, `SELECT `+cols+` FROM `+c.table+` WHERE `+c.idColumn+` = $1 FOR UPDATE`, c.id).
+			Scan(&state, &was, &after, &reporter, &received); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errors.New("refused: the report is gone (purged since you read it). Nothing changed")
+			}
 			return err
+		}
+		// The report read before the lock is the one locked: an id whose
+		// report was purged and sent again since is another report.
+		if c.reporter != nil && (reporter == nil || *reporter != *c.reporter || received == nil || !received.Equal(c.received)) {
+			return errors.New("refused: the report changed since you read it (read it again). Nothing changed")
 		}
 		if same = state == "closed" && was != nil && *was == outcome; same {
 			return nil

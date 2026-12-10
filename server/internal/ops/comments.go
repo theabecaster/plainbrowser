@@ -155,7 +155,9 @@ func (e *Env) commentMove(ctx context.Context, verb, idArg string, flags map[str
 			logNote := id.String()
 			switch {
 			case silentFlag:
-				logNote += ": silent: " + strings.TrimSpace(flags["reason"])
+				// The reason stays on the decision alone (deleted with it and
+				// with the account); the log keeps ids only.
+				logNote += ": silent"
 			case mistake:
 				logNote += ": mistake: " + res.Note
 			}

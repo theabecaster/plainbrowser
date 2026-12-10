@@ -240,6 +240,13 @@ func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
+		// An id a purged report's entry, hold or keep still names is not a
+		// new report's (modevents.ReportIDNamed).
+		if named, err := modevents.ReportIDNamed(ctx, tx, modevents.ReportMessage, req.ReportID); err != nil {
+			return err
+		} else if named {
+			return errReportConflict
+		}
 		// 4. The daily limit.
 		if err := ratelimit.Count(ctx, tx, now, sess.Account, "report", reportsPerDay, 1, ratelimit.Day); err != nil {
 			return err

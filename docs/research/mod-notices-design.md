@@ -813,6 +813,12 @@ Where the build differs from the text above, and why:
   writes do (wire §3).
 - The operator's comment moves (`comments hold|remove|restore|unsilence`) write their `ops_log`
   row in the move's transaction (repeat counts read it); a move that changed nothing writes none.
+  A silent removal's row says `<id>: silent`; its reason stays on the decision alone, so it goes
+  with the decision and the account.
+- Ids a client picks are not taken again while a record names them: a comment id any decision
+  names, and a report id a reporter's entry, a hold or a keep names (`409 id_reused`, or
+  `report_conflict` for a Messages report). `reports close` checks under the report's lock that
+  the report it read (reporter, received time) is the one locked.
 - `--mistake` retracts only while no app ever acknowledged any revision of the decision
   (`seen_rev = 0`), not only the current one: a person who saw "Comment Hidden" is told of the
   reversal.

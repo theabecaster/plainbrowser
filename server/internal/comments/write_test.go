@@ -1285,3 +1285,19 @@ func TestAMoveWhoseAuditRowFailsChangesNothing(t *testing.T) {
 		t.Fatal("the hold stayed without its audit row")
 	}
 }
+
+// A comment id a moderation decision still names (its comment expired
+// while an appeal waits, say) is never taken by a new comment: the old
+// decision and its commands would act on it. Another account and the same
+// one are both refused.
+func TestACommentIDADecisionNamesIsNotTakenAgain(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.old("ana"), e.old("ben")
+	c := e.post(ana, host, "held, then expired")
+	if _, err := comments.Hold(context.Background(), e.app.Pool, c, comments.Target{Account: &ana.id, Now: e.clock.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(`DELETE FROM comments WHERE id = $1`, c) // its thread expired
+	e.want(e.call("POST", "/v1/comments", ben.token, postBody(c, host, "a new comment under an old id", nil, nil)), 409, "id_reused")
+	e.want(e.call("POST", "/v1/comments", ana.token, postBody(c, host, "held, then expired", nil, nil)), 409, "id_reused")
+}

@@ -381,6 +381,19 @@ func holdReports(ctx context.Context, tx pgx.Tx, event ids.ID, kind string, repo
 	return err
 }
 
+// ReportIDNamed says whether a record that outlives a report still names
+// its id: a reporter's entry, a hold or a keep. A client picks a report's
+// id; once the report is purged the id is free, and a new report under it
+// would be the one an old entry, hold or command acts on, so intake refuses
+// it while any of these lasts.
+func ReportIDNamed(ctx context.Context, tx pgx.Tx, kind string, id ids.ID) (bool, error) {
+	var named bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM mod_events WHERE kind = 'report' AND report_kind = $1 AND report_id = $2)
+		OR EXISTS (SELECT 1 FROM report_holds WHERE kind = $1 AND report_id = $2)
+		OR EXISTS (SELECT 1 FROM report_keeps WHERE kind = $1 AND report_id = $2)`, kind, id).Scan(&named)
+	return named, err
+}
+
 // The kinds of report a decision can rest on: a Messages report (table
 // reports) or a comment report (comment_reports). A client picks a
 // report's id, so the same id can name one of each.

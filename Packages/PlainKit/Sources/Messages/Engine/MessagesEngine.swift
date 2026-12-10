@@ -693,10 +693,11 @@ actor MessagesEngine: MessagesBackend {
             stopLoops()
             emitAccount()
         case "account_banned":
-            guard session?.banned != true else { return }
-            // A fact newer than any status ask under way: their answers say nothing now.
+            // A fact newer than any status ask under way, each time the server says it: their
+            // answers say nothing now.
             statusAsks &+= 1
             statusApplied = statusAsks
+            guard session?.banned != true else { return }
             session?.banned = true
             saveSession()
             stopLoops()

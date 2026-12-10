@@ -347,10 +347,12 @@ import Testing
         await pair.server.ban("ana", rule: 3)
         await pair.server.endStreams(with: "revoked")
         try await eventually("banned") { await pair.ana.probe.account == .banned }
+        // The stream's status ask answered (the ban shows) and the loops stopped: Ana asks
+        // nothing more by herself, so the one answer held is this ask's.
         await pair.server.holdAnswers("/v1/account/status", of: "ana", true)
         let older = Task { try await pair.ana.engine.banRule() }
-        // The stream's own status ask may be held too: everything of Ana's held is older.
-        try await eventually("older answered, held") { await pair.server.answersWaiting("/v1/account/status") >= 1 }
+        defer { Task { await pair.server.releaseAnswers("/v1/account/status") } }
+        try await eventually("older answered, held") { await pair.server.answersWaiting("/v1/account/status") == 1 }
         await pair.server.holdAnswers("/v1/account/status", of: "ana", false)
         await pair.server.unban("ana")
         #expect(try await pair.ana.engine.banRule() == nil)
@@ -372,10 +374,12 @@ import Testing
         await pair.server.unban("ana")
         await pair.server.holdAnswers("/v1/account/status", of: "ana", true)
         let older = Task { try await pair.ana.engine.banRule() }
-        try await eventually("older answered, held") { await pair.server.answersWaiting("/v1/account/status") >= 1 }
+        defer { Task { await pair.server.releaseAnswers("/v1/account/status") } }
+        try await eventually("older answered, held") { await pair.server.answersWaiting("/v1/account/status") == 1 }
         await pair.server.holdAnswers("/v1/account/status", of: "ana", false)
         await pair.server.fail("/v1/account/status", times: 1, of: "ana")
-        _ = try? await pair.ana.engine.banRule()
+        await #expect(throws: (any Error).self, "the newer ask fails") { try await pair.ana.engine.banRule() }
+        #expect(await pair.ana.probe.account == .banned, "nothing applied yet")
         await pair.server.releaseAnswers("/v1/account/status")
         _ = try await older.value
         try await eventually("back") { await pair.ana.probe.account.isReady }

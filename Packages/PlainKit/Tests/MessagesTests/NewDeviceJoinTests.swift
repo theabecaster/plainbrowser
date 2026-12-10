@@ -20,7 +20,8 @@ struct NewDeviceJoinTests {
         try await old.signUp(name: name, handle: name)
         await old.engine.reportJoinCapable()
         // The engine's own pauses (join polls, enrollment tries), shortened: no check follows it.
-        let sleep: (@Sendable (TimeInterval) async -> Void)? = fast ? { _ in try? await Task.sleep(for: .milliseconds(20)) } : nil
+        var sleep: (@Sendable (TimeInterval) async -> Void)?
+        if fast { sleep = { @Sendable _ in try? await Task.sleep(for: .milliseconds(20)) } }
         let new = await TestDevice.make(
             transport: server, baseURL: Self.base, secret: "s", directory: directory, sleep: sleep, cloud: InMemorySecretStore(), keyWait: 0.1,
             enrollRetry: enrollRetry

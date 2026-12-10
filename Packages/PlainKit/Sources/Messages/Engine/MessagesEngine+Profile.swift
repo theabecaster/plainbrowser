@@ -217,6 +217,13 @@ extension MessagesEngine {
         }
     }
 
+    /// This account's name as its friends' phones show it (`ShownName`): what a mention of it
+    /// covers (docs/research/group-mentions-design.md §4.3).
+    var ownShownName: String? {
+        guard let handle = own?.handle ?? session?.handle else { return ShownName.given(session?.profileName) }
+        return ShownName.of(name: session?.profileName, handle: handle)
+    }
+
     private func adoptProfile(_ stored: ProfileSeal.Profile, revision: UInt64) async {
         let name = Self.cleanName(stored.name)
         let renamed = name != session?.profileName

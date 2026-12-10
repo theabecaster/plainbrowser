@@ -75,6 +75,10 @@ extension FixedChoices {
     public static let messagesShareCardWait: Double = 4
     /// The quick reactions in a message's menu (`messages.md` §5: "six quick ones").
     public static let messagesQuickReactions = ["❤️", "👍", "👎", "😂", "‼️", "❓"]
+    /// How often the Messages list looks again at an order that waits for the person's hands
+    /// (a finger resting on the list ends with no scroll callback): a third of a second, soon
+    /// enough that the move reads as an answer to letting go, rare enough to cost nothing.
+    public static let messagesReorderRecheck: TimeInterval = 0.33
     /// How many conversations may be pinned (`messages.md` §5).
     public static let messagesMaxPinned = 9
     /// How many messages are measured in one go off the main thread (`messages.md` §8: "windows

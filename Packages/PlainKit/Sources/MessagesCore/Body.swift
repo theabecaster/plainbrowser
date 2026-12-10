@@ -265,6 +265,15 @@ public enum Body: Equatable, Sendable {
         case prefs(readReceipts: Bool)
     }
 
+    /// A message's text or caption: what its mention ranges count.
+    public var messageText: String? {
+        switch self {
+        case .text(let t, _): t
+        case .card(_, let t), .media(_, let t), .file(_, let t): t
+        default: nil
+        }
+    }
+
     public var kind: BodyKind? {
         switch self {
         case .text: .text
@@ -453,18 +462,32 @@ public enum EnvelopeMatrix {
         }
     }
 
-    /// "When `ping` stands": a recipient keeps `ping` only for a reply to its own message or a
-    /// mention that names its account and spells its current handle. It never raises a value.
+    /// "When `ping` stands": a recipient keeps `ping` only for a reply to its own message, a
+    /// mention that names its account and spells its current handle, or a valid mention range
+    /// (`MessageMentions`) that names its account (2026-12-09, group mentions). It never raises
+    /// a value.
+    ///
+    /// - Parameters:
+    ///   - ownName: the account's current shown name: a range alerts only when its words are
+    ///     that name or `@` and the handle (`MessageMentions.wordsName`).
+    ///   - mentionRanges: the body's accepted ranges (`MessageMentions.ranges(inBody:)`).
+    ///   - isGroup: ranges count only in a group; a DM's are plain text.
     public static func effectiveNotify(
-        _ notify: Notify, header: EnvelopeHeader, body: Body, ownAccount: ID16, ownHandle: String?
+        _ notify: Notify, header: EnvelopeHeader, body: Body, ownAccount: ID16, ownHandle: String?, ownName: String? = nil,
+        mentionRanges: [MentionRange] = [], isGroup: Bool = true
     ) -> Notify {
         guard notify == .ping else { return notify }
         if header.reply?.senderAccount == ownAccount { return .ping }
-        if case .text(let text, let mentions) = body, mentions.contains(ownAccount), let ownHandle,
-           MessageText.mentions(handle: ownHandle, in: text)
-        {
-            return .ping
-        }
+        // A DM's mentions never alert: the message is already to the reader (design §4.3).
+        guard isGroup, header.senderAccount != ownAccount, let text = body.messageText else { return .normal }
+        // One set for the old `@handle` rule and the new ranges (design §4.3): an `@handle`
+        // inside a web address, or under a range naming someone else, does not alert.
+        var listed = [ID16]()
+        if case .text(_, let mentions) = body, mentions.contains(ownAccount) { listed = [ownAccount] }
+        let ranges = MessageMentions.readerRanges(
+            supplied: mentionRanges, text: text, listed: listed, handles: { _ in ownHandle }
+        )
+        if MessageMentions.mentionsReader(ranges, text: text, account: ownAccount, name: ownName, handle: ownHandle) { return .ping }
         return .normal
     }
 }

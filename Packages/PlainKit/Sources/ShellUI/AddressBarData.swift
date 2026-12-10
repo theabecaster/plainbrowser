@@ -216,6 +216,9 @@ public final class LiveAddressBarData: AddressBarData {
         self.database = database
         profileDatabase = profiles
         let edits = settingsEdits
+        // Once per install, before the settings are read: a saved One Week becomes One Day. A
+        // failure leaves the marker unwritten, so the next launch tries again.
+        _ = try? await database.applyArchiveDayOnce()
         // A failed read leaves the settings unread (nil to the shell), so nothing launch kept, such
         // as Dark Pages' switch, is replaced by a default.
         if let custom = try? await database.savedCustomSearchEngine(), savedCustomEngine == nil { savedCustomEngine = custom }

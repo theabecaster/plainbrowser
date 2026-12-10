@@ -166,6 +166,14 @@ struct PassportHomeView: View {
     /// Sign Out's or Delete Account's confirmation, when one is up: one at a time, and never
     /// beside Start Fresh's confirmation or the code alert (`ask(_:)`).
     @State private var confirming: PassportLeaveConfirmation?
+    /// Start Fresh's button is on the screen: its confirmation hangs on it.
+    @State private var startFreshShown = false
+    /// Start Fresh was asked from outside while its button was off the screen: asked when it
+    /// comes on.
+    @State private var startFreshPending = false
+    /// The form Start Fresh's question came up in (the alert at the accessibility text sizes),
+    /// held while it is up; nil when it is not (`startFreshQuestion(asAlert:)`).
+    @State private var startFreshAsAlert: Bool?
     @State private var cardWidth: CGFloat = 354
     /// The last account on the card, for the moment the screen leaves after a sign-out.
     @State private var leavingAccount: MessagesAccount?
@@ -176,189 +184,200 @@ struct PassportHomeView: View {
     private var home: PassportHomeModel { coordinator.home }
 
     var body: some View {
-        List {
-            // A phone without the account key (docs/research/new-device-keys.md §3): what is
-            // happening and the one action, first on the screen, above the card, so it is never
-            // under the fold or mistaken for one more row.
-            if let setup = home.setup {
-                Section {
-                    setupRows(setup)
-                } footer: {
-                    if let line = home.setUpLine { Text(line).foregroundStyle(Style.inkSecondary) }
-                }
-                .paperRows()
-                .animation(reduceMotion ? IntroMotion.crossfade : Motion.reflow, value: setup)
-            }
-
-            Section {
-                VStack(spacing: Spacing.m) {
-                    // Signed out, the account goes before the screen does: the card it had stays
-                    // while this screen crossfades away (`PassportView.shown`), never a gap.
-                    if let account = home.account ?? leavingAccount {
-                        PassportCard(
-                            face: PassportCardFace(account), code: home.code, environment: coordinator.environment, width: cardWidth,
-                            showsBack: $showsBack, tilt: tilt
-                        )
+        ScrollViewReader { proxy in
+            List {
+                // A phone without the account key (docs/research/new-device-keys.md §3): what is
+                // happening and the one action, first on the screen, above the card, so it is never
+                // under the fold or mistaken for one more row.
+                if let setup = home.setup {
+                    Section {
+                        setupRows(setup)
+                    } footer: {
+                        if let line = home.setUpLine { Text(line).foregroundStyle(Style.inkSecondary) }
                     }
-                    // My Code shows the same row while it is up: one scan, one row.
-                    if let scan = home.scan, !coordinator.showsMyCode {
-                        ScanRow(scan: scan, home: home).frame(width: cardWidth)
-                            .transition(ScanRow.arrival(reduceMotion: reduceMotion))
-                    }
+                    .paperRows()
+                    .animation(reduceMotion ? IntroMotion.crossfade : Motion.reflow, value: setup)
                 }
-                .frame(maxWidth: .infinity)
-                .animation(reduceMotion ? IntroMotion.crossfade : Motion.reflow, value: home.scan)
-                .listRowInsets(EdgeInsets(top: Spacing.s, leading: 0, bottom: Spacing.s, trailing: 0))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            }
 
-            // The card's text is a fixed object's; at the accessibility sizes these rows say it
-            // in type that grows and wraps.
-            if typeSize.isAccessibilitySize, let account = home.account ?? leavingAccount {
                 Section {
-                    LabeledContent("Username", value: "@" + (account.handle ?? ""))
-                    LabeledContent("Member Since", value: PassportCardText.memberSince(account.createdAt).replacingOccurrences(of: "Member since ", with: ""))
-                    LabeledContent("Number", value: PassportCardText.number(account.memberNumber))
-                }
-                .paperRows()
-            }
-
-            Section {
-                NavigationLink(value: PassportCoordinator.Route.profile) {
-                    HStack(spacing: Spacing.m) {
-                        PassportAvatar(photo: profile.photoJPEG, name: displayName, size: 44)
-                        VStack(alignment: .leading, spacing: Spacing.xs) {
-                            Text(profile.name.isEmpty ? ProfileEditView.title : profile.name)
-                            Text("Friends see this.").font(.footnote).foregroundStyle(Style.inkSecondary)
+                    VStack(spacing: Spacing.m) {
+                        // Signed out, the account goes before the screen does: the card it had stays
+                        // while this screen crossfades away (`PassportView.shown`), never a gap.
+                        if let account = home.account ?? leavingAccount {
+                            PassportCard(
+                                face: PassportCardFace(account), code: home.code, environment: coordinator.environment, width: cardWidth,
+                                showsBack: $showsBack, tilt: tilt
+                            )
+                        }
+                        // My Code shows the same row while it is up: one scan, one row.
+                        if let scan = home.scan, !coordinator.showsMyCode {
+                            ScanRow(scan: scan, home: home).frame(width: cardWidth)
+                                .transition(ScanRow.arrival(reduceMotion: reduceMotion))
                         }
                     }
+                    .frame(maxWidth: .infinity)
+                    .animation(reduceMotion ? IntroMotion.crossfade : Motion.reflow, value: home.scan)
+                    .listRowInsets(EdgeInsets(top: Spacing.s, leading: 0, bottom: Spacing.s, trailing: 0))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
-                .accessibilityIdentifier("passportProfile")
-            }
-            .paperRows()
 
-            // Every way to add someone is one screen (docs/research/add-friends-redesign.md); it
-            // needs this phone's keys, so it waits for the setup above.
-            if home.setup == nil {
-                Section {
-                    NavigationLink(value: PassportCoordinator.Route.addFriends) {
-                        LabeledContent {
-                            if !home.incomingRequests.isEmpty {
-                                Text("\(home.incomingRequests.count)").monospacedDigit()
-                                    .accessibilityLabel(AddFriendsWording.requestCount(home.incomingRequests.count))
-                            }
-                        } label: { row(AddFriendsWording.title, Glyph.addFriend.rawValue) }
+                // The card's text is a fixed object's; at the accessibility sizes these rows say it
+                // in type that grows and wraps.
+                if typeSize.isAccessibilitySize, let account = home.account ?? leavingAccount {
+                    Section {
+                        LabeledContent("Username", value: "@" + (account.handle ?? ""))
+                        LabeledContent("Member Since", value: PassportCardText.memberSince(account.createdAt).replacingOccurrences(of: "Member since ", with: ""))
+                        LabeledContent("Number", value: PassportCardText.number(account.memberNumber))
                     }
-                    .accessibilityIdentifier("passportAddFriends")
+                    .paperRows()
+                }
+
+                Section {
+                    NavigationLink(value: PassportCoordinator.Route.profile) {
+                        HStack(spacing: Spacing.m) {
+                            PassportAvatar(photo: profile.photoJPEG, name: displayName, size: 44)
+                            VStack(alignment: .leading, spacing: Spacing.xs) {
+                                Text(profile.name.isEmpty ? ProfileEditView.title : profile.name)
+                                Text("Friends see this.").font(.footnote).foregroundStyle(Style.inkSecondary)
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("passportProfile")
                 }
                 .paperRows()
-            }
 
-            if !coordinator.entries.isEmpty || notificationsValue != nil {
-                Section {
-                    ForEach(coordinator.entries) { entry in
-                        Button { coordinator.entry = entry } label: {
+                // Every way to add someone is one screen (docs/research/add-friends-redesign.md); it
+                // needs this phone's keys, so it waits for the setup above.
+                if home.setup == nil {
+                    Section {
+                        NavigationLink(value: PassportCoordinator.Route.addFriends) {
                             LabeledContent {
-                                HStack(spacing: Spacing.xs) {
-                                    if let value = entry.value?() { Text(value) }
-                                    Image(glyph: .disclosure).font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                                if !home.incomingRequests.isEmpty {
+                                    Text("\(home.incomingRequests.count)").monospacedDigit()
+                                        .accessibilityLabel(AddFriendsWording.requestCount(home.incomingRequests.count))
                                 }
-                            } label: { row(entry.title, entry.systemImage) }
+                            } label: { row(AddFriendsWording.title, Glyph.addFriend.rawValue) }
                         }
-                        .accessibilityIdentifier("passportEntry." + entry.id)
+                        .accessibilityIdentifier("passportAddFriends")
                     }
-                    // Only when notifications can't arrive as asked: the row is the way back. Not
-                    // asked yet, it asks; after a no, Plain's notification settings.
-                    if let value = notificationsValue {
-                        Button {
-                            if coordinator.notifications == .notAsked {
-                                Task { await coordinator.turnOnNotifications() }
-                            } else {
-                                PassportNotifications.openSettings()
+                    .paperRows()
+                }
+
+                if !coordinator.entries.isEmpty || notificationsValue != nil {
+                    Section {
+                        ForEach(coordinator.entries) { entry in
+                            Button { coordinator.entry = entry } label: {
+                                LabeledContent {
+                                    HStack(spacing: Spacing.xs) {
+                                        if let value = entry.value?() { Text(value) }
+                                        Image(glyph: .disclosure).font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                                    }
+                                } label: { row(entry.title, entry.systemImage) }
                             }
-                        } label: {
-                            LabeledContent { Text(value) } label: { row("Notifications", "bell") }
+                            .accessibilityIdentifier("passportEntry." + entry.id)
                         }
-                        .accessibilityIdentifier("passportNotifications")
+                        // Only when notifications can't arrive as asked: the row is the way back. Not
+                        // asked yet, it asks; after a no, Plain's notification settings.
+                        if let value = notificationsValue {
+                            Button {
+                                if coordinator.notifications == .notAsked {
+                                    Task { await coordinator.turnOnNotifications() }
+                                } else {
+                                    PassportNotifications.openSettings()
+                                }
+                            } label: {
+                                LabeledContent { Text(value) } label: { row("Notifications", "bell") }
+                            }
+                            .accessibilityIdentifier("passportNotifications")
+                        }
                     }
+                    .paperRows()
+                }
+
+                Section {
+                    Button { ask(.signOut) } label: {
+                        HStack {
+                            Text("Sign Out")
+                            Spacer()
+                            if home.leaving == .signOut { ProgressView() }
+                        }
+                    }
+                    .accessibilityIdentifier("passportSignOut")
+                    .disabled(leavesDisabled)
+                    // Outside `.disabled`, so the question never takes the row's disabled state; on a
+                    // wide screen it points at the row that asked (owner, 2026-12-09).
+                    .confirmationDialog(home.signOutMessage(device: deviceName), isPresented: confirmationBinding(.signOut), titleVisibility: .visible) {
+                        Button("Sign Out", role: .destructive) { Task { await home.signOut() } }
+                    }
+                } footer: {
+                    // Delete Account (owner, 2026-12-09: "more elegant… a text-only button… the text
+                    // can be red"): quiet red words, last on the screen and apart from Sign Out,
+                    // centered under the cards, as the card at the top is. Never in a menu: App Store
+                    // 5.1.1(v) asks for it in the app, where people look for it. In the footer, not a
+                    // row: a row's button takes taps across the row's whole width; here only the words
+                    // and their margin do.
+                    VStack(spacing: Spacing.xs) {
+                        Button { ask(.delete) } label: {
+                            Text("Delete Account")
+                                // The wait shows beside the words, so they never move.
+                                .overlay(alignment: .leading) {
+                                    if home.leaving == .delete {
+                                        ProgressView().controlSize(.small).fixedSize()
+                                            .alignmentGuide(.leading) { $0[.trailing] + Spacing.s }
+                                    }
+                                }
+                        }
+                        .buttonStyle(QuietDestructiveButtonStyle())
+                        .accessibilityLabel(Text("Delete Account"))
+                        .accessibilityIdentifier("passportDelete")
+                        .disabled(leavesDisabled)
+                        .confirmationDialog(PassportHomeModel.deleteMessage, isPresented: confirmationBinding(.delete), titleVisibility: .visible) {
+                            Button("Delete Account", role: .destructive) { Task { await home.deleteAccount() } }
+                        }
+                        if let line = home.leaveLine {
+                            Text(line)
+                                .font(.footnote)
+                                .foregroundStyle(Style.inkSecondary)
+                                .multilineTextAlignment(.center)
+                                .accessibilityIdentifier("passportLeaveLine")
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    // Apart from Sign Out, so a tap meant for it never lands here.
+                    .padding(.top, Spacing.xl * 2)
+                    .padding(.bottom, Spacing.l)
                 }
                 .paperRows()
             }
-
-            Section {
-                Button { ask(.signOut) } label: {
-                    HStack {
-                        Text("Sign Out")
-                        Spacer()
-                        if home.leaving == .signOut { ProgressView() }
-                    }
+            // Each confirmation hangs on the control that asked (Sign Out's row, Delete Account's
+            // words, Start Fresh's button), placed outside that control's `.disabled`: a dialog takes
+            // the enabled state of the view it hangs on, and on a wide screen it is a popover that
+            // points at that view (owner, 2026-12-09: on the screen they came up at its top). One
+            // state still asks them: only one is ever up (`ask(_:)`, `canAskStartFresh`). The code
+            // alert stays on the screen: the system centers an alert.
+            .task(id: home.wantsStartFresh) {
+                guard home.wantsStartFresh else { return }
+                // The sheet's own arrival first.
+                try? await Task.sleep(for: .seconds(FixedChoices.passportStartFreshAskDelay))
+                guard !Task.isCancelled else { return }
+                // Asked from outside (the Messages list): from Start Fresh's button. When the list
+                // was moved off it, it scrolls there and the question waits for the button
+                // (`startFreshPending`, asked from its `onAppear`): never asked with no anchor to
+                // come from, never lost on the way, never over another question.
+                if !startFreshShown, home.setup == .keyMissing {
+                    startFreshPending = true
+                    withAnimation(reduceMotion ? IntroMotion.crossfade : Motion.reflow) { proxy.scrollTo(Self.startFreshID, anchor: .top) }
+                    return
                 }
-                .accessibilityIdentifier("passportSignOut")
-            } footer: {
-                // Delete Account (owner, 2026-12-09: "more elegant… a text-only button… the text
-                // can be red"): quiet red words, last on the screen and apart from Sign Out,
-                // centered under the cards, as the card at the top is. Never in a menu: App Store
-                // 5.1.1(v) asks for it in the app, where people look for it. In the footer, not a
-                // row: a row's button takes taps across the row's whole width; here only the words
-                // and their margin do.
-                VStack(spacing: Spacing.xs) {
-                    Button { ask(.delete) } label: {
-                        Text("Delete Account")
-                            // The wait shows beside the words, so they never move.
-                            .overlay(alignment: .leading) {
-                                if home.leaving == .delete {
-                                    ProgressView().controlSize(.small).fixedSize()
-                                        .alignmentGuide(.leading) { $0[.trailing] + Spacing.s }
-                                }
-                            }
-                    }
-                    .buttonStyle(QuietDestructiveButtonStyle())
-                    .accessibilityLabel(Text("Delete Account"))
-                    .accessibilityIdentifier("passportDelete")
-                    if let line = home.leaveLine {
-                        Text(line)
-                            .font(.footnote)
-                            .foregroundStyle(Style.inkSecondary)
-                            .multilineTextAlignment(.center)
-                            .accessibilityIdentifier("passportLeaveLine")
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                // Apart from Sign Out, so a tap meant for it never lands here.
-                .padding(.top, Spacing.xl * 2)
-                .padding(.bottom, Spacing.l)
+                home.showStartFreshIfWanted(othersAsk: confirming != nil)
             }
-            .paperRows()
-            // Start Fresh running holds the fresh sign-in and its code alert: no Delete Account
-            // or Sign Out meanwhile.
-            .disabled(home.leaving != nil || home.isSettingUpAgain)
         }
-        // Every question lives on the screen, never on a row that comes and goes or is disabled
-        // (an alert or dialog takes the enabled state of the view it hangs on): Sign Out's and
-        // Delete Account's confirmations, Start Fresh's (asked from here or from outside, the
-        // Messages list), and the code alert below. Only one is ever up.
-        .confirmationDialog(home.signOutMessage(device: deviceName), isPresented: confirmationBinding(.signOut), titleVisibility: .visible) {
-            Button("Sign Out", role: .destructive) { Task { await home.signOut() } }
-        }
-        .confirmationDialog(PassportHomeModel.deleteMessage, isPresented: confirmationBinding(.delete), titleVisibility: .visible) {
-            Button("Delete Account", role: .destructive) { Task { await home.deleteAccount() } }
-        }
-        .task(id: home.wantsStartFresh) {
-            guard home.wantsStartFresh else { return }
-            // The sheet's own arrival first.
-            try? await Task.sleep(for: .seconds(FixedChoices.passportStartFreshAskDelay))
-            guard !Task.isCancelled else { return }
-            home.showStartFreshIfWanted(othersAsk: confirming != nil)
-        }
-        .onChange(of: home.setup) { _, setup in if setup != .keyMissing { home.startFreshSettled() } }
-        .confirmationDialog(
-            MessagesWording.startFreshTitle(isPad: isPad), isPresented: Bindable(home).asksStartFresh, titleVisibility: .visible
-        ) {
-            Button(MessagesWording.startFresh, role: .destructive) { Task { await home.setUpAgain() } }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(MessagesWording.startFreshWarning(isPad: isPad))
+        .onChange(of: home.setup) { _, setup in
+            if setup != .keyMissing {
+                startFreshPending = false
+                home.startFreshSettled()
+            }
         }
         .tint(Style.ink)
         // On the screen, never on a row: the Delete Account row is disabled while it runs, and an
@@ -426,6 +445,10 @@ struct PassportHomeView: View {
         confirming = confirmation
     }
 
+    /// Start Fresh running holds the fresh sign-in and its code alert: no Delete Account or Sign
+    /// Out meanwhile, nor while one of them runs.
+    private var leavesDisabled: Bool { home.leaving != nil || home.isSettingUpAgain }
+
     private func confirmationBinding(_ confirmation: PassportLeaveConfirmation) -> Binding<Bool> {
         Binding(get: { confirming == confirmation }, set: { if !$0, confirming == confirmation { confirming = nil } })
     }
@@ -447,13 +470,71 @@ struct PassportHomeView: View {
             }
             .passportMainButton()
             .accessibilityIdentifier("passportStartFresh")
+            .id(Self.startFreshID)
             .disabled(home.isSettingUpAgain || home.leaving != nil)
+            // Outside `.disabled`, on the button that asks, as Sign Out's and Delete Account's.
+            .confirmationDialog(
+                MessagesWording.startFreshTitle(isPad: isPad), isPresented: startFreshQuestion(asAlert: false), titleVisibility: .visible
+            ) {
+                Button(MessagesWording.startFresh, role: .destructive) { Task { await home.setUpAgain() } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(MessagesWording.startFreshWarning(isPad: isPad))
+            }
+            // At the accessibility text sizes the question is taller than the room above or below
+            // the button, and the system laid the popover over it, its arrow at the card: there it
+            // is an alert, centered, its text scrolling.
+            .alert(MessagesWording.startFreshTitle(isPad: isPad), isPresented: startFreshQuestion(asAlert: true)) {
+                Button(MessagesWording.startFresh, role: .destructive) { Task { await home.setUpAgain() } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(MessagesWording.startFreshWarning(isPad: isPad))
+            }
+            // The form is fixed when the question comes up and let go when it goes.
+            .onChange(of: home.asksStartFresh, initial: true) { _, asked in
+                startFreshAsAlert = asked ? typeSize.isAccessibilitySize : nil
+            }
+            .onAppear {
+                startFreshShown = true
+                guard startFreshPending else { return }
+                startFreshPending = false
+                // Once the scroll that brought it has settled.
+                Task {
+                    try? await Task.sleep(for: .seconds(FixedChoices.passportStartFreshAskDelay))
+                    // The choice went meanwhile (the key came): nothing left to ask.
+                    guard home.wantsStartFresh, home.setup == .keyMissing else { return }
+                    // Scrolled away again meanwhile: it waits for the next time it shows.
+                    if startFreshShown { home.showStartFreshIfWanted(othersAsk: confirming != nil) } else { startFreshPending = true }
+                }
+            }
+            .onDisappear {
+                startFreshShown = false
+                // Its question goes with it: never a flag left up that no dialog shows.
+                if home.asksStartFresh { home.asksStartFresh = false }
+                startFreshAsAlert = nil
+            }
             .listRowSeparator(.hidden, edges: .all)
         case .tooManyDevices:
             Button { home.keepWaiting() } label: { row(MessagesWording.tryAgain, "arrow.clockwise") }
                 .accessibilityIdentifier("passportSetupTryAgain")
         }
     }
+
+    /// Start Fresh's question in one form: the popover from its button, or at the accessibility
+    /// text sizes the alert. One state asks either way (`asksStartFresh`). The form is the one the
+    /// question came up in (`startFreshAsAlert`) until it is answered, so a text size changed while
+    /// it is up never swaps it, and only the form that is up can close it.
+    private func startFreshQuestion(asAlert: Bool) -> Binding<Bool> {
+        Binding(
+            get: { home.asksStartFresh && (startFreshAsAlert ?? typeSize.isAccessibilitySize) == asAlert },
+            set: { asked in
+                if asked { home.asksStartFresh = true } else if (startFreshAsAlert ?? typeSize.isAccessibilitySize) == asAlert { home.asksStartFresh = false }
+            }
+        )
+    }
+
+    /// Start Fresh's row, for scrolling to it when it is asked from outside.
+    private static let startFreshID = "passportStartFresh"
 
     private static func setupIdentifier(_ setup: ChatSetup) -> String {
         switch setup {

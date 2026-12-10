@@ -15,10 +15,56 @@ enum BodyEncoder {
     /// `typing` (§9): class `ephemeral` only, never stored.
     static func typing(on: Bool) -> Data { json(["t": "typing", "on": on]) }
 
-    static func text(_ text: String, mentions: [ID16] = []) -> Data {
+    /// `mentions` (the ids an older build pings by `@handle`) and `ranges` (`mention_ranges`,
+    /// counted in `text` as given: pass text already cleaned when there are ranges,
+    /// `MentionedText`).
+    static func text(_ text: String, mentions: [ID16] = [], ranges: [MentionRange] = []) -> Data {
         var o: [String: Any] = ["t": "text", "text": clean(text)]
         if !mentions.isEmpty { o["mentions"] = mentions.map(\.uuidString) }
+        put(ranges, into: &o)
         return json(o)
+    }
+
+    /// `mention_ranges` (design §4.1), only beside a text they count.
+    private static func put(_ ranges: [MentionRange], into o: inout [String: Any]) {
+        guard !ranges.isEmpty, o["text"] != nil else { return }
+        o[MessageMentions.member] = MessageMentions.json(ranges)
+    }
+
+    /// The ids of `ranges`, unique, in order of first range: who gets `ping`.
+    static func ids(_ ranges: [MentionRange]) -> [ID16] {
+        var seen = Set<ID16>()
+        return ranges.compactMap { seen.insert($0.account).inserted ? $0.account : nil }
+    }
+
+    /// The most a card's picture ref adds to its body: a 2,048-byte thumbnail as base64 (2,732)
+    /// and the ref's other members, rounded up.
+    static let cardPictureReserve = 3_200
+
+    /// A `text` body's `mentions`: only the accounts whose `@handle` the text spells under a
+    /// range, the only ones a build before mention ranges can ping (design §4.1).
+    static func handleIDs(_ ranges: [MentionRange], in text: String) -> [ID16] {
+        let ns = text as NSString
+        return ids(ranges.filter { ns.substring(with: $0.nsRange).hasPrefix("@") })
+    }
+
+    /// A body within the protocol's 15,000 bytes (design §4.2, "Byte budget"): typed
+    /// `@handle`s go first, then picked names from the end, until it fits. Returns the body and
+    /// the ranges kept, in order.
+    /// - Parameter reserve: bytes to keep free for what is added after (a card's picture ref).
+    /// Mentions never push a body over the limit; a body over it with none is today's case.
+    static func fitting(
+        _ ranges: [MentionRange], text: String, reserve: Int = 0, _ make: ([MentionRange]) -> Data
+    ) -> (body: Data, ranges: [MentionRange]) {
+        let ns = text as NSString
+        let typed = ranges.filter { ns.substring(with: $0.nsRange).hasPrefix("@") }
+        var kept = ranges.filter { !typed.contains($0) } + typed
+        var body = make(kept.sorted { $0.start < $1.start })
+        while body.count + reserve > MessagesRules.maxBodyBytes, !kept.isEmpty {
+            kept.removeLast()
+            body = make(kept.sorted { $0.start < $1.start })
+        }
+        return (body, kept.sorted { $0.start < $1.start })
     }
 
     struct Card: Equatable, Sendable {
@@ -50,34 +96,41 @@ enum BodyEncoder {
         return o
     }
 
-    static func card(_ card: Card, text: String?) -> Data {
+    static func card(_ card: Card, text: String?, ranges: [MentionRange] = []) -> Data {
         var o = cardMembers(card)
         o["t"] = "card"
         if let text, !text.isEmpty { o["text"] = clean(text) }
+        put(ranges, into: &o)
         return json(o)
     }
 
     /// `media`: 1 to 10 attachment refs (their JSON members) and an optional caption.
-    static func media(_ items: [[String: Any]], text: String?) -> Data {
+    static func media(_ items: [[String: Any]], text: String?, ranges: [MentionRange] = []) -> Data {
         var o: [String: Any] = ["t": "media", "items": items]
         if let text, !text.isEmpty { o["text"] = clean(text) }
+        put(ranges, into: &o)
         return json(o)
     }
 
     /// `file`: one file ref (its JSON members, `name` included) and an optional caption.
-    static func file(_ file: [String: Any], text: String?) -> Data {
+    static func file(_ file: [String: Any], text: String?, ranges: [MentionRange] = []) -> Data {
         var o: [String: Any] = ["t": "file", "file": file]
         if let text, !text.isEmpty { o["text"] = clean(text) }
+        put(ranges, into: &o)
         return json(o)
     }
 
     /// A copy of a message's body with its text replaced (an edit that reaches a copy still on its
     /// way): a `media` or `file` body keeps its items and takes the new caption; anything else
     /// becomes the text.
-    static func replacingText(in body: Data, with text: String, mentions: [ID16]) -> Data {
+    /// The text and its ranges are replaced together: the old ranges never outlive the text
+    /// they counted (design §4.1).
+    static func replacingText(in body: Data, with text: String, mentions: [ID16], ranges: [MentionRange] = []) -> Data {
         guard var o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], let t = o["t"] as? String, t == "media" || t == "file"
-        else { return Self.text(text, mentions: mentions) }
+        else { return Self.text(text, mentions: mentions, ranges: ranges) }
         o["text"] = clean(text)
+        o.removeValue(forKey: MessageMentions.member)
+        put(ranges, into: &o)
         return json(o)
     }
 
@@ -85,8 +138,11 @@ enum BodyEncoder {
         json(["t": "reaction", "target": target.uuidString, "target_author": targetAuthor.uuidString, "emoji": emoji, "remove": remove])
     }
 
-    static func editText(target: ID16, text: String) -> Data {
-        json(["t": "edit", "target": target.uuidString, "mode": "text", "text": clean(text)])
+    /// An edit carries the new text's ranges; none means the new text has none (design §4.1).
+    static func editText(target: ID16, text: String, ranges: [MentionRange] = []) -> Data {
+        var o: [String: Any] = ["t": "edit", "target": target.uuidString, "mode": "text", "text": clean(text)]
+        put(ranges, into: &o)
+        return json(o)
     }
 
     static func unsend(target: ID16, targetSeq: UInt64) -> Data {

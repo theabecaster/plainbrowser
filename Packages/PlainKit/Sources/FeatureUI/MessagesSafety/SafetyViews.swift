@@ -180,7 +180,8 @@ extension MessagesPrivacyModel {
 
 /// The ban notice, and nothing else of Messages (moderation §7.4): the rule, its title, where to
 /// ask, Sign Out and Delete Account. Both buttons work while banned (auth §7.3, App Store
-/// 5.1.1(v)); while one runs it shows progress and neither can be tapped again.
+/// 5.1.1(v)); while one runs it shows progress and neither can be tapped again. Given its
+/// question, each asks first from its own button (`Questions`).
 public struct BannedNoticeView: View {
     /// Which of the two buttons is running.
     public enum Leaving: Equatable, Sendable { case signOut, delete }
@@ -192,11 +193,28 @@ public struct BannedNoticeView: View {
     let line: String?
     let onSignOut: () -> Void
     let onDeleteAccount: () -> Void
+    let questions: Questions?
+
+    /// The confirmations' titles, the sentences that name the loss. Each hangs on the button
+    /// that asks, outside its `.disabled` (a dialog takes the enabled state of the view it hangs
+    /// on), so on a wide screen it points at that button; `onSignOut` and `onDeleteAccount`
+    /// then run on the confirmation's answer.
+    public struct Questions {
+        public var signOut: String
+        public var deleteAccount: String
+        public init(signOut: String, deleteAccount: String) {
+            self.signOut = signOut
+            self.deleteAccount = deleteAccount
+        }
+    }
+
+    /// The question up, one at a time.
+    @State private var asking: Leaving?
 
     /// - Parameter supportURL: the build's own server's support page
     ///   (`PassportEnvironment.supportURL`): Plain Dev's never points at production.
     public init(
-        rule: Int?, supportURL: URL, leaving: Leaving? = nil, line: String? = nil,
+        rule: Int?, supportURL: URL, leaving: Leaving? = nil, line: String? = nil, questions: Questions? = nil,
         onSignOut: @escaping () -> Void, onDeleteAccount: @escaping () -> Void
     ) {
         self.rule = rule
@@ -205,6 +223,7 @@ public struct BannedNoticeView: View {
         self.line = line
         self.onSignOut = onSignOut
         self.onDeleteAccount = onDeleteAccount
+        self.questions = questions
     }
 
     public var body: some View {
@@ -233,7 +252,7 @@ public struct BannedNoticeView: View {
                 .tint(Style.accent)
                 .accessibilityIdentifier("banned.support")
                 VStack(spacing: Spacing.s) {
-                    Button(action: onSignOut) {
+                    Button { tapped(.signOut) } label: {
                         HStack(spacing: Spacing.s) {
                             if leaving == .signOut { ProgressView().controlSize(.small) }
                             Text(String(localized: "Sign Out"))
@@ -244,7 +263,11 @@ public struct BannedNoticeView: View {
                         .buttonStyle(.bordered)
                         .tint(Style.ink)
                         .accessibilityIdentifier("banned.signOut")
-                    Button(role: .destructive, action: onDeleteAccount) {
+                        .disabled(leaving != nil)
+                        .confirmationDialog(questions?.signOut ?? "", isPresented: asks(.signOut), titleVisibility: .visible) {
+                            Button(String(localized: "Sign Out"), role: .destructive, action: onSignOut)
+                        }
+                    Button(role: .destructive) { tapped(.delete) } label: {
                         HStack(spacing: Spacing.s) {
                             if leaving == .delete { ProgressView().controlSize(.small) }
                             Text(String(localized: "Delete Account")).foregroundStyle(Style.destructive)
@@ -255,6 +278,10 @@ public struct BannedNoticeView: View {
                         .tint(Style.destructive)
                         .frame(minHeight: Metrics.tapTarget)
                         .accessibilityIdentifier("banned.deleteAccount")
+                        .disabled(leaving != nil)
+                        .confirmationDialog(questions?.deleteAccount ?? "", isPresented: asks(.delete), titleVisibility: .visible) {
+                            Button(String(localized: "Delete Account"), role: .destructive, action: onDeleteAccount)
+                        }
                     if let line {
                         Text(line)
                             .font(.footnote)
@@ -262,7 +289,6 @@ public struct BannedNoticeView: View {
                             .accessibilityIdentifier("banned.line")
                     }
                 }
-                .disabled(leaving != nil)
                 .padding(.top, Spacing.s)
             }
             .multilineTextAlignment(.center)
@@ -273,6 +299,20 @@ public struct BannedNoticeView: View {
         .paperSheet()
         .onAppear { Signposts.signposter.emitEvent(Signposts.messagesBanNotice) }
         .accessibilityIdentifier("bannedNotice")
+    }
+
+    /// A tap: its question when there is one, else the action itself.
+    private func tapped(_ button: Leaving) {
+        guard leaving == nil, asking == nil else { return }
+        if questions == nil {
+            button == .signOut ? onSignOut() : onDeleteAccount()
+        } else {
+            asking = button
+        }
+    }
+
+    private func asks(_ button: Leaving) -> Binding<Bool> {
+        Binding(get: { asking == button }, set: { if !$0, asking == button { asking = nil } })
     }
 
     /// The rule by its name, never its number: a number means nothing to the person reading it.

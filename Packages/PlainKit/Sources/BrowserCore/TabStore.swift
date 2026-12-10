@@ -43,6 +43,9 @@ public final class TabStore {
     /// Tabs the archive passes moved since the switcher last said so, by profile (D5 of
     /// docs/research/tab-model-2026-11-30.md): the switcher says "3 tabs archived" once, then the
     /// count clears (`takeArchiveNotice(for:)`). In memory only: a relaunch never repeats it.
+    /// True while a window's archive pass runs: the archive's room is counted once per pass, so a
+    /// second window's pass waits for the next (it covers every window's tabs anyway).
+    @ObservationIgnored public var isArchivePassRunning = false
     @ObservationIgnored public private(set) var unannouncedArchived: [ProfileID: Int] = [:]
 
     @ObservationIgnored private let persistence: (any TabPersistence)?
@@ -1131,24 +1134,29 @@ public final class TabStore {
     /// Returns the archived ids; the shell drops their engine tabs but keeps their state files,
     /// so a restored tab comes back where it was. Run it at launch and on each return to the
     /// foreground. The due check runs off the main thread; the store changes on it.
+    /// - Parameter room: how many tabs the archive can still take (`archivedTabLimit` minus what
+    ///   it holds). Past it the archive would drop its oldest tabs, so only the longest idle
+    ///   `room` tabs move now and the rest wait for a pass with room.
     @discardableResult
-    public func archiveIdleTabs(after setting: ArchiveAfter) async -> [TabID] {
+    public func archiveIdleTabs(after setting: ArchiveAfter, room: Int = .max) async -> [TabID] {
         guard setting.interval != nil else { return [] }
         let date = now()
         let visible = visibleTabIDs
         let candidates = windows.flatMap(\.tabIDs).compactMap { id -> IdleCandidate? in
             // An empty tab stays open: archived, it would bring nothing back.
-            guard let entry = tabs[id], entry.url != nil, !entry.isPinned, !visible.contains(id) else { return nil }
+            guard let entry = tabs[id], entry.url != nil, !entry.isPinned, !entry.isPrivate, !visible.contains(id) else { return nil }
             return IdleCandidate(id: id, lastActiveAt: entry.lastActiveAt)
         }
         guard !candidates.isEmpty else { return [] }
         let due = await Self.dueTabs(candidates, setting: setting, now: date)
-        guard !due.isEmpty else { return [] }
+        guard !due.isEmpty, room > 0 else { return [] }
 
         // The store may have changed during the hop: check every rule again.
         let visibleNow = visibleTabIDs
         var archived: [TabEntry] = []
         for id in due {
+            // The room counts tabs that moved, not tabs tried: a busy one does not use a slot.
+            guard archived.count < room else { break }
             guard let entry = tabs[id], !entry.isPrivate, !entry.isPinned, !visibleNow.contains(id),
                   setting.isDue(lastActive: entry.lastActiveAt, now: date), isTabInUse?(id) != true,
                   let windowID = windowOfTab[id], let index = windowIndex(windowID) else { continue }
@@ -1246,7 +1254,9 @@ public final class TabStore {
 
     @concurrent
     private nonisolated static func dueTabs(_ candidates: [IdleCandidate], setting: ArchiveAfter, now: Date) async -> [TabID] {
-        candidates.filter { setting.isDue(lastActive: $0.lastActiveAt, now: now) }.map(\.id)
+        // Oldest first, so a pass that has room for only some archives the longest idle.
+        candidates.filter { setting.isDue(lastActive: $0.lastActiveAt, now: now) }
+            .sorted { $0.lastActiveAt < $1.lastActiveAt }.map(\.id)
     }
 
     private func saveSession() {

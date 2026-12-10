@@ -32,7 +32,7 @@ final class ChromeProbe: UIView {
     /// About 25 s of frames at 60 Hz, 12 s at 120 Hz.
     private static let capacity = 1500
     private var samples: [Sample] = []
-    private var next = 0
+    private var cursor = 0
     private var link: CADisplayLink?
     weak var controller: BrowserViewController?
 
@@ -57,14 +57,14 @@ final class ChromeProbe: UIView {
         if samples.count < Self.capacity {
             samples.append(sample)
         } else {
-            samples[next] = sample
+            samples[cursor] = sample
         }
-        next = (next + 1) % Self.capacity
+        cursor = (cursor + 1) % Self.capacity
     }
 
     override var accessibilityValue: String? {
         get {
-            let ordered = samples.count < Self.capacity ? samples : Array(samples[next...] + samples[..<next])
+            let ordered = samples.count < Self.capacity ? samples : Array(samples[cursor...] + samples[..<cursor])
             return ordered.map { s in
                 func f(_ v: CGFloat) -> String { String(format: "%.2f", v) }
                 return [String(format: "%.4f", s.time), f(s.offset), s.tracking ? "1" : "0", String(format: "%.4f", s.progress),

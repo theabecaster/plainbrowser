@@ -18,7 +18,7 @@ Bar	Tabs menu: Close All	(Close All N Tabs) | (Close All N Private Tabs)	Bar ›
 Bar	New Tab button (+) on wide bars	New Tab	Bar › + (iPad, Duo unfolded)	dev	new-tab	covered	article gives More › New Tab and the Tabs menu; never the bar's +
 Bar	More button	More	Bar › More (three dots)	dev	more-menu	covered	
 Bar	Messages button	Messages	Bar › Messages	dev	messages	covered	
-Bar	Messages unread dot	(red dot)	Bar › Messages	dev		none	status mark only
+Bar	Messages unread dot	(red dot)	Bar › Messages	dev	messages	covered	
 Bar	Swipe the bar sideways: next or previous tab	(gesture)	Swipe the address bar left or right	dev	tab-switcher	covered	
 Bar	Swipe up on the bar: all tabs	(gesture)	Swipe up on the address bar	dev	tab-switcher	covered	
 Bar	Swipe left past the last tab: new tab	(gesture)	Swipe the address bar left on the last tab	dev	new-tab	covered	
@@ -47,7 +47,6 @@ Start screen	Private Tab shortcut	Private Tab	New tab start screen › Private T
 Start screen	Leave Private shortcut	Leave Private	Private start screen › Leave Private	dev	leave-private	covered	
 Start screen	Reopen Tab shortcut	Reopen Tab	Start screen › Reopen Tab	dev	reopen-tab	covered	shortcut not mentioned
 Start screen	Archive shortcut	Archive	Start screen › Archive	dev	archived-tabs	covered	shortcut not mentioned
-Start screen	Messages shortcut with badge	Messages	Start screen › Messages	dev	messages	covered	article says Messages in the bar only
 Start screen	Import shortcut	Import	Start screen › Import (until something is imported)	dev	import	covered	article gives Settings only
 Start screen	Default-browser card	Set as Default Browser	Start screen › Set as Default Browser	dev	default-browser	covered	
 Start screen	Start screen line	(Start with a search or an address.)	Empty tab	dev		none	caption

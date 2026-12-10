@@ -341,10 +341,12 @@ import UIKit
             header.layoutIfNeeded()
             return window
         }
-        func check(_ control: UIView, in header: ChatHeaderView) throws {
+        func check(_ control: UIView, in header: ChatHeaderView, word: String? = nil) throws {
             let frame = control.convert(control.bounds, to: header)
             #expect(frame.width >= 44 && frame.minX >= 0 && frame.maxX <= header.bounds.width, "inside: \(frame)")
-            guard let button = control as? UIButton, button.configuration?.title != nil else { return }
+            guard let word else { return }
+            let button = try #require(control as? UIButton)
+            #expect(button.configuration?.title == word)
             let label = try #require(button.titleLabel)
             let line = label.font.lineHeight
             #expect(label.frame.height > 0 && label.frame.height < line * 1.5, "one line: \(label.frame.height) against \(line)")
@@ -363,7 +365,7 @@ import UIKit
         conversation.setTrailing(title: MessagesWording.hideAgain, identifier: "chat.showAll") {}
         let window = lay(conversation)
         defer { withExtendedLifetime(window) {} }
-        try check(conversation.trailingControl, in: conversation)
+        try check(conversation.trailingControl, in: conversation, word: MessagesWording.hideAgain)
         let titleFrame = title.convert(title.bounds, to: conversation)
         let wordFrame = conversation.trailingControl.convert(conversation.trailingControl.bounds, to: conversation)
         #expect(titleFrame.width > 0 && titleFrame.maxX <= wordFrame.minX + 0.5, "the title gives way: \(titleFrame) \(wordFrame)")
@@ -379,7 +381,8 @@ import UIKit
         func all(_ view: UIView) -> [UIView] { view.subviews + view.subviews.flatMap(all) }
         let controls = all(list).compactMap { $0 as? UIButton }.filter { !$0.isHidden }
         #expect(controls.count >= 4)
-        for control in controls { try check(control, in: list) }
+        let done = try #require(controls.first { $0.configuration?.title == MessagesWording.done })
+        for control in controls { try check(control, in: list, word: control === done ? MessagesWording.done : nil) }
     }
     #endif
 }

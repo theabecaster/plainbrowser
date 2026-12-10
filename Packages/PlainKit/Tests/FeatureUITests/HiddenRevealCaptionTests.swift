@@ -29,25 +29,26 @@ struct HiddenRevealCaptionTests {
         window.layer.speed = 0.1
         controller.showHidden(photo.id)
 
-        var clipped = 0, cut: [String] = []
+        var outlines: Set<String> = [], cut: [String] = []
         let clock = ContinuousClock(), start = clock.now, end = start.advanced(by: .seconds(30))
         while true {
             guard clock.now < end else { Issue.record("the reveal never ended"); break }
             if let drawn = cell(photo.id, controller)?.debugCaptionClip() {
                 if let outline = drawn.outline {
-                    clipped += 1
+                    outlines.insert("\(outline)")
                     // One point of room: the outline's anti-aliased edge.
                     if drawn.opacity > 0.02, !outline.insetBy(dx: -1, dy: -1).contains(drawn.words) {
                         cut.append("at \(clock.now - start): words \(drawn.words) opacity \(drawn.opacity) outline \(outline)")
                     }
-                } else if clipped > 0, drawn.opacity >= 0.999 {
+                } else if !outlines.isEmpty, drawn.opacity >= 0.999 {
                     break
                 }
             }
             // The poll's interval: a few drawn frames at a tenth of the speed.
             try await Task.sleep(for: .milliseconds(5))
         }
-        #expect(clipped > 5, "the opening was sampled: \(clipped) frames")
+        // Distinct drawn outlines, not polls: the opening was seen moving.
+        #expect(outlines.count > 5, "the opening was sampled: \(outlines.count) drawn outlines")
         let holds = cell(photo.id, controller)?.debugCaptionHolds ?? []
         #expect(cut.isEmpty, "words shown cut by the outline:\n\(cut.prefix(6).joined(separator: "\n"))\nholds:\n\(holds.joined(separator: "\n"))")
         print("caption holds:", holds)

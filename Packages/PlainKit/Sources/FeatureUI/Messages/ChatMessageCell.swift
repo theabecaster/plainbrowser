@@ -823,10 +823,13 @@ final class ChatMessageCell: UICollectionViewCell {
     /// A photo's caption as drawn now: its words, their opacity, and the opening outline it shows
     /// through (nil once the outline is gone), all in `liftView`'s space (`HiddenRevealCaptionTests`).
     func debugCaptionClip() -> (words: CGRect, opacity: Float, outline: CGRect?)? {
-        guard captionView != nil, !textLabel.isHidden else { return nil }
-        let words = textLabel.layer.presentation() ?? textLabel.layer
-        let outline = liftClipped ? (revealMask.layer.presentation() ?? revealMask.layer).frame : nil
-        return (words.frame, words.opacity, outline)
+        // Only what has been drawn: nil before the first frame of it.
+        guard captionView != nil, !textLabel.isHidden, let words = textLabel.layer.presentation() else { return nil }
+        if liftClipped {
+            guard let outline = revealMask.layer.presentation() else { return nil }
+            return (words.frame, words.opacity, outline.frame)
+        }
+        return (words.frame, words.opacity, nil)
     }
 
     /// The cover and the message's parts as drawn now, in the row (`HiddenTrace`).

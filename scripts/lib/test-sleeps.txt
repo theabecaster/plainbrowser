@@ -17,6 +17,7 @@
 1 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportNearbyTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportNotificationsAskTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportSafetyTests.swift
+1 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportSetupTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/ReadingListModelTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/SettingsModelTests.swift
 6 Packages/PlainKit/Tests/FeatureUITests/SiteCommentsModelTests.swift
@@ -40,6 +41,7 @@
 5 Packages/PlainKit/Tests/MessagesTests/LiveRoundTripTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/MediaTests.swift
 5 Packages/PlainKit/Tests/MessagesTests/NearbyMeetTests.swift
+1 Packages/PlainKit/Tests/MessagesTests/NewDeviceKeyTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/NewPhoneSendTests.swift
 2 Packages/PlainKit/Tests/MessagesTests/NotLostTests.swift
 4 Packages/PlainKit/Tests/MessagesTests/NotificationDelegateTests.swift

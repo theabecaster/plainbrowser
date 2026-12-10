@@ -967,7 +967,11 @@ final class ChatMessageCell: UICollectionViewCell {
             countdownTime.textColor = ink
             countdownTime.textAlignment = effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
             countdownSaidNow = c.isNow(at: now)
-            countdownTime.text = countdownSaidNow ? CountdownWording.now : CountdownWording.clock(c.end.timeIntervalSince(now))
+            // Mid-flip (zero re-measures the row while the digits fade): the flip puts "Now" in
+            // itself, after the digits are gone.
+            if countdownTime.layer.animationKeys()?.isEmpty ?? true {
+                countdownTime.text = countdownSaidNow ? CountdownWording.now : CountdownWording.clock(c.end.timeIntervalSince(now))
+            }
         } else {
             countdownRing.isHidden = true
             countdownTime.isHidden = false

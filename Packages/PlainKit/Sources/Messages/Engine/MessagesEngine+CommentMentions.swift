@@ -748,7 +748,10 @@ extension MessagesEngine {
     }
 
     /// A mention card of a confirmed retraction that reached this device after it (a self copy
-    /// from another of the account's phones) is taken back on arrival, for 24 hours.
+    /// from another of the account's phones) is taken back on arrival, for 24 hours. The
+    /// take-back is reopened first (`unsends_done = 0`, written before any unsend), so an unsend
+    /// that fails stays owed and the upkeep runs it again; it is done again only once every card
+    /// has a durable outcome (`takeBackMentionCards`). A read that fails is owed the same way.
     func takeBackLateMentionCards() async {
         guard let store, let own else { return }
         let since = Int64(nowMs) - Int64(FixedChoices.commentMentionWindow * 1000)
@@ -756,14 +759,20 @@ extension MessagesEngine {
             try Row.fetchAll(db, sql: "SELECT comment_id, host FROM comment_retraction WHERE phase = 1 AND tapped_at >= ?", arguments: [since])
                 .map { (key: $0["comment_id"] as String, host: $0["host"] as String) }
         }) ?? []
+        var reopened = false
         for row in rows {
             guard let id = UUID(uuidString: row.key), let url = SiteCommentLink.url(host: row.host, comment: id)?.absoluteString else { continue }
-            for card in await ownMentionCards(url: url, own: own.account) ?? [] {
-                do { try await unsendMessage(messageID: card.message, conversationID: card.conversation, retracting: true) } catch {
-                    Self.logFailure("messages.commentMentionLateUnsend", error)
-                }
+            if let cards = await ownMentionCards(url: url, own: own.account), cards.isEmpty { continue }
+            let key = row.key
+            // Lost, the unsends still run now; only a failure of both leaves the card until the
+            // next arrival or upkeep finds it.
+            await store.attempt("messages.commentRetractionReopen") { db -> Void in
+                try db.execute(sql: "UPDATE comment_retraction SET unsends_done = 0 WHERE comment_id = ? AND phase = 1", arguments: [key])
             }
+            reopened = true
+            await takeBackMentionCards(key, id: id)
         }
+        if reopened { scheduleCommentUpkeep() }
     }
 
     /// The comments whose Delete is still being repeated, for the sheet.
@@ -793,6 +802,8 @@ extension MessagesEngine {
         await pruneCommentMentions()
         await reconcileCommentMentions()
         await settleCommentRetractions()
+        // A self copy stored just before a kill, its take-back never reopened.
+        await takeBackLateMentionCards()
         commentUpkeepRunning = false
         scheduleCommentUpkeep()
     }

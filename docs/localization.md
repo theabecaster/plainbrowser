@@ -19,6 +19,24 @@ Status (2026-12-10): the owner approved the 40 most visible strings and the choi
 3. UI tests find controls by `accessibilityIdentifier`, never by their English text. Where a test
    must read text, it uses `L("…")` from `PlainUITests/Support/UITestSupport.swift`.
 
+More rules:
+
+- A count is a plural: one key (`"\(count) tabs"`), with its one/other forms in the catalog for
+  English and Spanish. Never `count == 1 ? "1 tab" : …`. Package tests have no catalog, so they
+  check counts of 2 or more.
+- The same English that needs two different Spanish words gets an explicit key with the English
+  as its default: `String(localized: "pill.private", defaultValue: "Private", comment: "…")`.
+- A styled part of a sentence is marked `*…*` inside the one key (`"The web, *plainly*."`); the
+  Spanish marks its own word.
+- A literal the scanner sees but a person never does (a log, an id, test seed data) goes in
+  `Localization/not-shown.txt` with why.
+- App Intents text (`IntentDescription`, `title`, `shortTitle`, display representations) is a key
+  like any other. Siri phrases (`phrases:` of an `AppShortcut`) live in `Plain/AppShortcuts.xcstrings`;
+  sync adds them, and their Spanish keeps every `${…}` token.
+- iOS's permission prompts are in `Plain/InfoPlist.xcstrings`.
+- `scripts/l10n.py export --lang es` prints every key with its English and Spanish as TSV, for
+  help articles and other text that must use the app's words.
+
 ## Spanish: how Plain writes it
 
 - One Spanish for every Spanish-speaking region (`es`), written in neutral Latin American Spanish.
@@ -99,6 +117,11 @@ applelocalization.com (bundles named per row).
 | Turn On, Turn Off | Activar, Desactivar | system-wide |
 | Start Fresh | Empezar de cero | Plain |
 | Browse for Me | Navega por mí | lead, 2026-12-10 |
+| Pin, Unpin | Anclar, Desanclar | Messages (es_419) |
+| Post View | Vista de publicación | Plain |
+| Split Tabs, Close Split | Dividir pestañas, Cerrar división | Plain |
+| Report (noun) | reporte | Plain: matches "Reportar" |
+| Pop-ups row value Allowed / Blocked | Permitidas / Bloqueadas | Plain: agrees with "ventanas emergentes" |
 
 ## Stays in English
 

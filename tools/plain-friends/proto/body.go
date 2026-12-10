@@ -1,64 +1,270 @@
 package proto
 
 import (
-	"bytes"
-	"encoding/json"
-	"errors"
+	"encoding/base64"
+	"net/url"
 	"strings"
+	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
-// Body is a decoded body (protocol §9). Only the members the bot reads
-// are kept; unknown members are ignored.
+// Body is a decoded body (protocol §9). ParseBody fills only the members
+// the kind defines; strings are already sanitized (Sanitize). An unknown
+// kind keeps only T.
 type Body struct {
-	T        string          `json:"t"`
-	Text     *string         `json:"text,omitempty"`
-	Mentions []ID            `json:"mentions,omitempty"`
-	URL      string          `json:"url,omitempty"`
-	Title    string          `json:"title,omitempty"`
-	Caption  string          `json:"caption,omitempty"`
-	Author   string          `json:"author,omitempty"`
-	Handle   string          `json:"handle,omitempty"`
-	Video    *bool           `json:"video,omitempty"`
-	Target   *ID             `json:"target,omitempty"`
-	TAuthor  *ID             `json:"target_author,omitempty"`
-	Emoji    string          `json:"emoji,omitempty"`
-	Remove   *bool           `json:"remove,omitempty"`
-	Mode     string          `json:"mode,omitempty"`
-	TSeq     *uint64         `json:"target_seq,omitempty"`
-	State    string          `json:"state,omitempty"`
-	Targets  []ID            `json:"targets,omitempty"`
-	Commit   B64             `json:"commit,omitempty"`
-	Name     *string         `json:"name,omitempty"`
-	On       *bool           `json:"on,omitempty"`
-	Previous json.RawMessage `json:"previous,omitempty"`
-	FileRaw  json.RawMessage `json:"file,omitempty"`
-	File     *FileRef        `json:"-"` // decoded from FileRaw only when t is file
+	T        string
+	Text     *string // text, or the caption of a card, media or file, or an edit's new text
+	Mentions []ID
+	URL      string // card, or an edit's card_data
+	Target   *ID    // reaction, edit, unsend
+	TAuthor  *ID    // reaction
+	Emoji    string // reaction
+	Remove   *bool  // reaction
+	Mode     string // edit
+	TSeq     *uint64
+	State    string // receipt
+	Targets  []ID   // receipt, resend_request
+	Commit   []byte // group_meta
+	Name     *string
+	On       *bool    // typing
+	File     *FileRef // file
 }
 
-// FileRef is a `file` body's reference (protocol §9, "File ref"). In a
-// file body, a member of the wrong JSON type fails ParseBody; Valid checks
-// the rest.
+// FileRef is a `file` body's reference (protocol §9, "File ref").
 type FileRef struct {
-	ID        *ID     `json:"id"`
-	Key       B64     `json:"key"`
-	SHA256    B64     `json:"sha256"`
-	Size      *uint64 `json:"size"`
-	ExpiresAt *uint64 `json:"expires_at"`
-	Type      *string `json:"type"`
-	Name      *string `json:"name"`
+	ID        ID
+	Key       []byte
+	SHA256    []byte
+	Size      uint64
+	ExpiresAt uint64
+	Type      string
+	Name      string
 }
 
-// Valid is §9's file ref: every member present, a 32-byte key and hash,
-// a lowercase RFC 6838 type/subtype of 3 to 127 bytes, and a name of 1 to
-// 255 scalars after the text rules, with no / \ : or line break, no
-// leading dot and no leading or trailing space.
-func (r *FileRef) Valid() bool {
-	if r == nil || r.ID == nil || len(r.Key) != 32 || len(r.SHA256) != 32 || r.Size == nil || r.ExpiresAt == nil ||
-		r.Type == nil || r.Name == nil {
-		return false
+// ParseBody reads a body under §9's JSON rules and its kind's member table,
+// as the app's Body.parse does: a body that breaks either is ErrMalformed.
+// An unknown kind is not an error (the matrix in §8 decides).
+func ParseBody(b []byte) (body *Body, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if _, ok := r.(malformed); !ok {
+				panic(r)
+			}
+			body, err = nil, ErrMalformed
+		}
+	}()
+	return parseBody(asObject(parseStrict(b))), nil
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func parseBody(o jsonObj) *Body {
+	b := &Body{T: o.str("t")}
+	caption := func() {
+		if o.has("text") {
+			b.Text = ptr(o.text("text", 0, 4000))
+		}
 	}
-	return mimeType(*r.Type) && fileName(Clean(*r.Name))
+	switch b.T {
+	case "text":
+		b.Text = ptr(o.text("text", 1, 4000))
+		if o.has("mentions") {
+			b.Mentions = o.ids("mentions", 0, 32)
+		}
+	case "card":
+		b.URL = card(o)
+		caption()
+	case "media":
+		items := o.array("items")
+		if len(items) < 1 || len(items) > 10 {
+			bad()
+		}
+		for _, v := range items {
+			attachmentRef(asObject(v))
+		}
+		caption()
+	case "file":
+		b.File = fileRef(o.object("file"))
+		caption()
+	case "reaction":
+		// One grapheme, at most 32 bytes; a recipient shows the first.
+		e := Sanitize(o.str("emoji"))
+		if e == "" || len(e) > 32 {
+			bad()
+		}
+		b.Emoji = e
+		b.Target, b.TAuthor, b.Remove = ptr(o.id("target")), ptr(o.id("target_author")), ptr(o.boolean("remove"))
+	case "edit":
+		b.Target = ptr(o.id("target"))
+		switch b.Mode = o.str("mode"); b.Mode {
+		case "text":
+			b.Text = ptr(o.text("text", 1, 4000))
+		case "card_data":
+			b.URL = card(o)
+		default:
+			bad()
+		}
+	case "unsend":
+		if o.has("previous") {
+			p := o.object("previous")
+			if len(Sanitize(p.str("text"))) > 500 {
+				bad()
+			}
+			p.integer("seq")
+			p.id("sender")
+		}
+		b.Target, b.TSeq = ptr(o.id("target")), ptr(o.integer("target_seq"))
+	case "receipt":
+		if b.State = o.str("state"); b.State != "delivered" && b.State != "read" {
+			bad()
+		}
+		// A position is a message's seq, never 0, and only a read has one.
+		if o.has("seq") && (o.integer("seq") == 0 || b.State != "read") {
+			bad()
+		}
+		b.Targets = o.ids("targets", 1, 100)
+	case "group_meta":
+		b.Commit = o.bytes32("commit")
+		// A photo is an attachment ref wherever it stands.
+		if o.has("photo") {
+			attachmentRef(o.object("photo"))
+		}
+		if o.has("of") && o.integer("of") == 0 {
+			bad()
+		}
+		switch {
+		case o.has("name"):
+			b.Name = ptr(o.text("name", 0, 64))
+		case o.has("no_photo") && o.boolean("no_photo"):
+		case o.has("want_photo") && o.boolean("want_photo"):
+		case o.has("photo"):
+			o.bytes32("photo_hash")
+		default:
+			bad() // neither a name nor a word about the photo
+		}
+	case "profile":
+		b.Name = ptr(o.text("name", 0, 64))
+		if o.has("avatar") {
+			attachmentRef(o.object("avatar"))
+		} else if o.has("no_avatar") {
+			o.boolean("no_avatar")
+		}
+	case "resend_request":
+		b.Targets = o.ids("targets", 1, 20)
+	case "resend":
+		r := o.object("original")
+		if !wireClass(r.str("class")) || !wireNotify(r.str("notify")) {
+			bad()
+		}
+		if r.has("reply") {
+			p := r.object("reply")
+			p.id("client_id")
+			p.id("sender_account")
+		}
+		body := r.data("body_b64")
+		client := r.id("client_id")
+		// The original was an envelope: a body of 1 to 15,000 bytes, its
+		// time its id's.
+		if len(body) < 1 || len(body) > 15000 || V7Millis(client) != r.integer("sender_ts") {
+			bad()
+		}
+		r.integer("membership_version")
+	case "sync":
+		switch o.str("op") {
+		case "delete_conversation":
+			o.id("conversation_id")
+			o.integer("through_seq")
+		case "mark_unread":
+			o.id("conversation_id")
+			o.boolean("unread")
+		case "prefs":
+			o.boolean("read_receipts")
+		default:
+			bad()
+		}
+	case "typing":
+		b.On = ptr(o.boolean("on"))
+	}
+	return b
+}
+
+// card reads a card's members (also an edit's card_data) and returns url.
+func card(o jsonObj) string {
+	s := o.str("url")
+	u, err := url.Parse(s)
+	if len(s) > 2048 || len(s) <= len("https://") || !strings.HasPrefix(s, "https://") || err != nil ||
+		u.Scheme != "https" || u.Hostname() == "" {
+		bad()
+	}
+	for name, max := range map[string]int{"title": 300, "caption": 1000, "author": 100, "handle": 100} {
+		if o.has(name) {
+			o.text(name, 0, max)
+		}
+	}
+	if o.has("image") {
+		attachmentRef(o.object("image"))
+	}
+	if o.has("video") {
+		o.boolean("video")
+	}
+	for _, name := range []string{"duration_ms", "pages"} {
+		if o.has(name) {
+			o.integer(name)
+		}
+	}
+	return s
+}
+
+// attachmentRef checks one attachment ref (§9).
+func attachmentRef(o jsonObj) {
+	o.id("id")
+	o.bytes32("key")
+	o.bytes32("sha256")
+	o.integer("size")
+	switch o.str("type") {
+	case "video/mp4":
+		o.integer("duration_ms")
+	case "image/heic", "image/jpeg", "image/png":
+		if o.has("duration_ms") {
+			o.integer("duration_ms")
+		}
+	default:
+		bad()
+	}
+	o.integer("w")
+	o.integer("h")
+	o.integer("expires_at")
+	if o.has("thumb") {
+		// Standard base64 here: the spec says "base64", not base64url. Go
+		// skips line breaks; Foundation does not.
+		s := o.str("thumb")
+		t, err := base64.StdEncoding.DecodeString(s)
+		if err != nil || len(t) > 2048 || strings.ContainsAny(s, "\r\n") {
+			bad()
+		}
+	}
+}
+
+// fileRef reads §9's file ref: an attachment ref's id, key, sha256, size
+// and expires_at; a lowercase RFC 6838 type/subtype of 3 to 127 bytes; a
+// name of 1 to 255 scalars after the text rules, with no / \ : or line
+// break, no leading dot and no leading or trailing space.
+func fileRef(o jsonObj) *FileRef {
+	r := &FileRef{ID: o.id("id"), Key: o.bytes32("key"), SHA256: o.bytes32("sha256"), Size: o.integer("size"),
+		Type: o.str("type"), Name: Sanitize(o.str("name")), ExpiresAt: o.integer("expires_at")}
+	if !mimeType(r.Type) || !fileName(r.Name) {
+		bad()
+	}
+	return r
+}
+
+func wireClass(s string) bool {
+	return s == "message" || s == "control" || s == "self" || s == "ephemeral"
+}
+func wireNotify(s string) bool {
+	return s == "none" || s == "normal" || s == "quiet" || s == "ping" || s == "retract"
 }
 
 func mimeType(s string) bool {
@@ -74,103 +280,48 @@ func mimeType(s string) bool {
 	return true
 }
 
+// fileName is the app's FileRef.isFileName on a sanitized name; "space" is
+// a tab or any Zs character, as Foundation's .whitespaces.
 func fileName(s string) bool {
 	n := utf8.RuneCountInString(s)
-	return n >= 1 && n <= 255 && !strings.HasPrefix(s, ".") && strings.TrimSpace(s) == s &&
-		!strings.ContainsAny(s, "/\\:\n")
+	if n < 1 || n > 255 || strings.HasPrefix(s, ".") || strings.ContainsAny(s, "/\\:\n") {
+		return false
+	}
+	space := func(r rune) bool { return r == '\t' || unicode.Is(unicode.Zs, r) }
+	first, _ := utf8.DecodeRuneInString(s)
+	last, _ := utf8.DecodeLastRuneInString(s)
+	return !space(first) && !space(last)
 }
 
-// ParseBody checks §9's JSON rules (I-JSON, no duplicate members,
-// integers only, a top-level object with a string t) and decodes it.
-func ParseBody(b []byte) (*Body, error) {
-	if !utf8.Valid(b) {
-		return nil, ErrMalformed
+// stripped is the app's MessageText.isStripped (§9 text rules): C0 and C1
+// controls but U+000A, and the bidi controls. U+007F stays.
+func stripped(r rune) bool {
+	switch {
+	case r == '\n':
+		return false
+	case r <= 0x1f, r >= 0x80 && r <= 0x9f, r == 0x061c, r == 0x200e, r == 0x200f,
+		r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+		return true
 	}
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.UseNumber()
-	if err := strictValue(d, 0); err != nil {
-		return nil, ErrMalformed
-	}
-	if _, err := d.Token(); err == nil {
-		return nil, ErrMalformed // trailing value
-	}
-	var top map[string]json.RawMessage
-	if json.Unmarshal(b, &top) != nil {
-		return nil, ErrMalformed
-	}
-	var t string
-	if json.Unmarshal(top["t"], &t) != nil {
-		return nil, ErrMalformed
-	}
-	var body Body
-	if err := json.Unmarshal(b, &body); err != nil {
-		return nil, ErrMalformed
-	}
-	// Only a file body reads its file member, so another kind (one this
-	// bot does not know) may use the name freely.
-	if t == "file" && len(body.FileRaw) > 0 && string(body.FileRaw) != "null" {
-		body.File = new(FileRef)
-		if err := json.Unmarshal(body.FileRaw, body.File); err != nil {
-			return nil, ErrMalformed
-		}
-	}
-	return &body, nil
+	return false
 }
 
-func strictValue(d *json.Decoder, depth int) error {
-	if depth > 32 {
-		return ErrMalformed
-	}
-	tok, err := d.Token()
-	if err != nil {
-		return err
-	}
-	switch v := tok.(type) {
-	case json.Delim:
-		switch v {
-		case '{':
-			seen := map[string]bool{}
-			for d.More() {
-				k, err := d.Token()
-				if err != nil {
-					return err
-				}
-				key := k.(string)
-				if seen[key] {
-					return errors.New("duplicate member")
-				}
-				seen[key] = true
-				if err := strictValue(d, depth+1); err != nil {
-					return err
-				}
-			}
-			_, err = d.Token()
-			return err
-		case '[':
-			for d.More() {
-				if err := strictValue(d, depth+1); err != nil {
-					return err
-				}
-			}
-			_, err = d.Token()
-			return err
+// Sanitize is the app's MessageText.sanitized: the stripped controls
+// removed, then NFC. Length limits count scalars after it.
+func Sanitize(s string) string {
+	return norm.NFC.String(strings.Map(func(r rune) rune {
+		if stripped(r) {
+			return -1
 		}
-	case json.Number:
-		if strings.ContainsAny(string(v), ".eE-") {
-			return errors.New("not an integer")
-		}
-	}
-	return nil
+		return r
+	}, s))
 }
 
-// Clean strips the controls a recipient strips before display (§9).
+// Clean strips the controls a recipient strips before display (§9), and
+// U+007F, for the bot's own logs and names.
 func Clean(s string) string {
 	return strings.Map(func(r rune) rune {
-		switch {
-		case r == '\n':
-			return r
-		case r < 0x20, r >= 0x7f && r <= 0x9f, r == 0x061c, r == 0x200e, r == 0x200f,
-			r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+		if stripped(r) || r == 0x7f {
 			return -1
 		}
 		return r

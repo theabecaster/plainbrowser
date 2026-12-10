@@ -63,6 +63,9 @@ import Testing
         let (store, contact) = try await store()
         try await message(store, contact, seq: 5, sent: 5_000, server: 5_000)
         let own = try await message(store, contact, seq: nil, sent: 9_000, server: nil, state: 0)
+        // As Send writes it: the row leads at once, at the phone's time.
+        try await store.write { db in try db.execute(sql: "UPDATE conversation SET last_activity_at = max(last_activity_at, 9_000) WHERE id = 1") }
+        #expect(try await time(store) == 9_000)
         try await store.write { db in
             try db.execute(sql: "UPDATE message SET seq = 6, sort_key = 6, server_at = 8_500, state = 1 WHERE id = ?", arguments: [own])
             try MessagesEngine.bumpConversation(1, seq: 6, unread: false, in: db)

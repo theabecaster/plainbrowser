@@ -976,7 +976,7 @@ extension MessagesEngine {
         try db.execute(
             sql: """
                 UPDATE conversation SET unread_count = unread_count + CASE WHEN ? AND ? > read_seq THEN 1 ELSE 0 END,
-                  last_seq = max(last_seq, ?), last_activity_at = max(last_activity_at, \(listTime("conversation.id"))) WHERE id = ?
+                  last_seq = max(last_seq, ?), last_activity_at = \(listTime("conversation.id")) WHERE id = ?
                 """,
             arguments: [unread, Int64(seq), Int64(seq), id]
         )

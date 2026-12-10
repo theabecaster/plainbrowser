@@ -2292,7 +2292,9 @@ its outer screen takes none, and iPhone has no system New Window button
   else a new empty window. A window asked for with Open in New Window or New Window always gets
   a new empty one, and a saved window another open scene session names waits for that session.
   A window that connected before the saved session loaded joins its
-  saved window at load, tabs opened meanwhile included. Windows no open scene names (their scene
+  saved window at load, tabs opened meanwhile included. The store has no writer until then, so
+  the load writes those tabs at once, and the save on leaving waits for a load under way: a load
+  that ended after the last change lost them when the app was ended (lane ci-green, 2026-12-10). Windows no open scene names (their scene
   was discarded while the app was not running) join the first scene's window, so no tab is left
   unseen.
 - **Web views per window:** each scene keeps its own pool. A tab never moves between windows

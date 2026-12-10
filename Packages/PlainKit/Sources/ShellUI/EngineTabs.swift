@@ -721,8 +721,8 @@ final class EngineTabs {
         // Only files older than this may go: a tab made from here on keeps its new files.
         let cutoff = Date()
         await store.flush()
-        // Tabs in the store are kept even when their row is not written yet (a tab opened before
-        // the session loaded is saved with the next change).
+        // Tabs in the store are kept even when their row is not written yet (a change, or tabs
+        // opened before the session loaded, still waiting for the writer).
         let open = Set(store.tabs.keys)
         do { try await database.removeOrphanedTabStates(alsoKeeping: open, writtenBefore: cutoff) } catch { WriteFailures.note("tabs.removeOrphanedStates", error) }
         guard let referenced = try? await database.referencedTabIDs() else { return }

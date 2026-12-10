@@ -154,9 +154,12 @@ public struct ConversationSummary: Identifiable, Hashable, Sendable {
     public var previewDelivery: MessageItem.Delivery?
     public var lastActivity: Date
     public var unreadCount: Int
-    /// Of `unreadCount`, the messages that mention this account or reply to it. Read only for a
-    /// muted group, where they still raise the badge (notifications §5); 0 elsewhere.
+    /// Of `unreadCount`, the messages that mention this account or reply to it, in a group (0 in
+    /// a DM): they still raise the badge in a muted group (notifications §5), and the list marks
+    /// the row with `@` (group mentions).
     public var unreadMentions = 0
+    /// The draft's mentions (group mentions), in `draft`'s UTF-16 units.
+    public var draftMentions: [OutgoingMention] = []
     /// Text typed and not sent, kept on this device.
     public var draft: String?
     /// Nil: not muted. `.distantFuture`: always.
@@ -444,6 +447,28 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
         }
     }
 
+    /// A mention in the message's text (group mentions): who, and where its sent words sit
+    /// (UTF-16 units of `text`). `currentName`: the person's name as this phone shows them now,
+    /// when the words named them and they are still a member; nil keeps the sent words.
+    public struct Mention: Hashable, Sendable {
+        public let accountID: String
+        public var handle: String?
+        public let start: Int
+        public let length: Int
+        public var currentName: String?
+        /// The mention names this account.
+        public var isMe = false
+
+        public init(accountID: String, handle: String?, start: Int, length: Int, currentName: String?, isMe: Bool = false) {
+            self.accountID = accountID
+            self.handle = handle
+            self.start = start
+            self.length = length
+            self.currentName = currentName
+            self.isMe = isMe
+        }
+    }
+
     /// The quote above a reply. `text` nil: "Original message not available".
     public struct ReplyQuote: Hashable, Sendable {
         public let messageID: String
@@ -483,6 +508,8 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
     public var canUnsend: Bool
     /// Marked hidden on this account (Hide): covered until shown.
     public var isHidden = false
+    /// The mentions in `text` (a group's), in order.
+    public var mentions: [Mention] = []
     /// A group: the members whose read position is this message, the last they read (a face
     /// each under it, group-seen). Never this account, never the message's own author, never
     /// with Read Receipts off. In the order of their names.
@@ -533,13 +560,19 @@ public struct OutgoingMessage: Hashable, Sendable {
     /// Photos and videos (one `media` message, `text` its caption), or one file (a `file`
     /// message). Never with a card.
     public var attachments: [OutgoingAttachment]
+    /// The names picked in the composer (group mentions), in `text`'s UTF-16 units as typed.
+    public var mentions: [OutgoingMention]
 
-    public init(text: String, card: MessageCard? = nil, cardImage: Data? = nil, replyTo: String? = nil, attachments: [OutgoingAttachment] = []) {
+    public init(
+        text: String, card: MessageCard? = nil, cardImage: Data? = nil, replyTo: String? = nil, attachments: [OutgoingAttachment] = [],
+        mentions: [OutgoingMention] = []
+    ) {
         self.text = text
         self.card = card
         self.cardImage = cardImage
         self.replyTo = replyTo
         self.attachments = attachments
+        self.mentions = mentions
     }
 }
 

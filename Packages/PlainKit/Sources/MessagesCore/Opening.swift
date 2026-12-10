@@ -6,11 +6,21 @@ public struct OwnIdentity: Equatable, Sendable {
     public let device: ID16
     /// The account's current handle, for the `ping` rule; nil when unknown.
     public let handle: String?
+    /// The account's current shown name, for the `ping` rule of mention ranges; nil when unknown.
+    public var name: String?
 
-    public init(account: ID16, device: ID16, handle: String?) {
+    public init(account: ID16, device: ID16, handle: String?, name: String? = nil) {
         self.account = account
         self.device = device
         self.handle = handle
+        self.name = name
+    }
+
+    /// The same identity with its current shown name.
+    public func named(_ name: String?) -> OwnIdentity {
+        var copy = self
+        copy.name = name
+        return copy
     }
 }
 
@@ -91,6 +101,8 @@ public protocol OpeningContext {
     func hasReplay(_ key: ReplayKey) -> Bool
     /// `seq` is the row's, or nil for an `ephemeral` envelope (checked against the receive state).
     func membership(conversation: ID16, version: UInt64, hash: Bytes32, sender: ID16, seq: UInt64?) -> MembershipVerdict
+    /// Whether the conversation is a group: only a group's mentions can keep `ping` (design §4.3).
+    func isGroup(conversation: ID16) -> Bool
 }
 
 /// The failures of protocol §11's table that store a failure record only, plus `duplicate`.
@@ -233,8 +245,13 @@ public enum Opening {
             // whole check, so someone removed changes nothing after their removal.
             break
         }
+        // A held envelope re-checked later has lost its queue row, and with it the server's
+        // lowered value (the ping cap): it never counts as a mention or a reply to this account
+        // (lower, never raise).
+        let ceiling: Notify = row?.notify ?? (heldAt != nil && h.notify == .ping ? .normal : h.notify)
         let notify = EnvelopeMatrix.effectiveNotify(
-            row?.notify ?? h.notify, header: h, body: body, ownAccount: own.account, ownHandle: own.handle
+            ceiling, header: h, body: body, ownAccount: own.account, ownHandle: own.handle, ownName: own.name,
+            mentionRanges: MessageMentions.ranges(inBody: p.body), isGroup: context.isGroup(conversation: h.conversationID)
         )
         return .accepted(OpenedEnvelope(plaintext: p, body: body, notify: notify))
     }

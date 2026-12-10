@@ -70,6 +70,7 @@ only one screen uses may stay a literal; when a second screen needs it, it moves
 | Pop-ups (the notice's Allow Pop-ups, Site Settings' Pop-ups) | `popups` | `rectangle.on.rectangle.angled` (a window over the page; `macwindow.on.rectangle` is Other Windows) |
 | AutoFill: a saved address, a saved card, Scan Card | `address`, `card`, `scanCard` | `person.text.rectangle`, `creditcard`, `creditcard.viewfinder` |
 | Notices (the Passport's row), a decision reversed | `notices`, `reversed` | `envelope.open`, `checkmark.circle` |
+| A mention of the user waiting (the list row's mark; a pinned avatar's corner) | `mention`, `mentioned` | `at`; `at.circle.fill` on the corner plate |
 
 Rules:
 

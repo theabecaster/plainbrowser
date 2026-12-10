@@ -13,9 +13,10 @@ public enum FixedChoices {
     /// It hides with the bar while reading. Left and Right show a rail of site icons instead, in
     /// both orientations (`sidebarRailMinimumPageWidth`).
     public static let defaultTabLayout = TabLayout.above
-    /// A week keeps the tabs you come back to across a few days at hand and still clears the
-    /// clutter without asking (owner's choice, 2026-11-27; a day archived tabs people still wanted).
-    public static let defaultArchiveAfter = ArchiveAfter.oneWeek
+    /// A day keeps the list to what you are using today; the rest waits in the Archive for 30
+    /// days and comes back with one tap (owner's choice, 2026-12-09, after a week in 2026-11-27).
+    /// Someone who picked a value in Settings keeps it.
+    public static let defaultArchiveAfter = ArchiveAfter.oneDay
     /// Follow iOS: people set light or dark once for every app, often on a schedule, and Safari,
     /// Chrome and Firefox all start there. Light and Dark are for someone who wants the browser
     /// different from the rest of the phone.
@@ -983,8 +984,8 @@ public enum FixedChoices {
     public static let storeWriteRetryDelay = Duration.seconds(15)
     /// How long a tab stays in the archive before it clears itself, with its state file; the page
     /// stays in History. One archive that tidies itself, not a second place for stale tabs to
-    /// learn (docs/decisions.md, "The archive clears itself after 30 days"). With the week
-    /// default a tab is gone about five weeks after it was last opened, past Safari's longest
+    /// learn (docs/decisions.md, "The archive clears itself after 30 days"). With the day
+    /// default a tab is gone about 31 days after it was last opened, past Safari's longest
     /// Close Tabs choice (a month, and its tabs close outright); Arc's archive kept everything
     /// until it was cleared by hand, which is the pile this avoids.
     public static let archivedTabLifetime: TimeInterval = 30 * 24 * 3600

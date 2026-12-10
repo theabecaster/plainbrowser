@@ -15153,6 +15153,9 @@ the keyboard out; this seems like a huge bug". Two per-frame loops, both in
   (`KeyboardFree`), and so does each screen of a navigation stack in it (`keyboardFittedPage()`,
   a no-op outside the sheet, keyed on an environment value the sheet sets). Dragged, the content
   moves with the sheet as one picture, its foot behind the keyboard, as a system sheet's does.
+  The report sheet keeps SwiftUI's room (`ignoresSwiftUIKeyboard: false`): without it its note's
+  last line sat under the keyboard on the iPhone 17 (3 matrix runs of 3, whole on dev), and its
+  drag moves only the list's insets, never a page laid out again.
 - **A drag that springs back can end the editing.** It did before this change too; the keyboard
   comes back with a tap on the field. Not changed here.
 - **Proof:** `SheetDragTests` drags the sheet with the keyboard up (220 pt slow, 160 pt quick) on

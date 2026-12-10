@@ -9,9 +9,10 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   view that stutters a bunch as I drag the dialog up and down with the keyboard out; this seems
   like a huge bug, needs to be addressed." Fixed on branch `signin-sheet-stutter`, for the next
   TestFlight once merged: the sheet took the keyboard's room from `keyboardLayoutGuide`, which
-  moves every frame of a drag, so the whole sign-in page laid out again each frame. The room is
-  now set when the keyboard moves only; the dragged sheet moves as one picture. The same fix
-  covers the signed-in Passport (Edit Profile, Add Friends' search) and the report sheet.
+  moves every frame of a drag, and SwiftUI's own keyboard room followed the drag too, so the
+  whole sign-in page laid out again each frame. The room is now set when the keyboard moves
+  only and SwiftUI's is off; the dragged sheet moves as one picture. The same fix covers the
+  signed-in Passport (Edit Profile, Add Friends' search); the report sheet gets the first half.
   docs/decisions.md, "The keyboard sheet holds still while it is dragged".
 
 - **Mention people in group chats (owner, 2026-12-09):** "in group chats I should be able to tag

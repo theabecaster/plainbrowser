@@ -107,8 +107,12 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
     /// The window scene's geometry, watched for a window that moves over a still keyboard.
     private var sceneGeometry: NSKeyValueObservation?
 
-    init(rootView: Content) {
-        hosting = UIHostingController(rootView: KeyboardFree(content: rootView))
+    /// `ignoresSwiftUIKeyboard`: the content takes no keyboard room of SwiftUI's own
+    /// (`KeyboardFree`). The report keeps SwiftUI's: its list needed it to keep the note whole
+    /// over the keyboard on the iPhone 17 (matrix, 2026-12-09), and in a drag only the list's
+    /// insets move, never a page laid out again.
+    init(rootView: Content, ignoresSwiftUIKeyboard: Bool = true) {
+        hosting = UIHostingController(rootView: KeyboardFree(content: rootView, isOn: ignoresSwiftUIKeyboard))
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -293,16 +297,18 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
 /// already ends at the keyboard.
 struct KeyboardFree<Content: View>: View {
     let content: Content
+    var isOn = true
 
     var body: some View {
         content
-            .ignoresSafeArea(.keyboard)
-            .environment(\.inKeyboardFittingSheet, true)
+            .ignoresSafeArea(isOn ? .keyboard : [])
+            .environment(\.inKeyboardFittingSheet, isOn)
     }
 }
 
 extension EnvironmentValues {
-    /// The view is in a `KeyboardFittingSheet`, whose foot already ends at the keyboard.
+    /// The view is in a `KeyboardFittingSheet` whose foot already ends at the keyboard and
+    /// whose content takes no keyboard room of SwiftUI's own.
     @Entry var inKeyboardFittingSheet = false
 }
 

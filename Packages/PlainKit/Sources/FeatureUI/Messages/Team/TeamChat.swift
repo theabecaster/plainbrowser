@@ -497,6 +497,8 @@ public final class TeamChat {
         guard let current = consent, !isClosed else { return }
         if on {
             guard let provider, isTrusted else { return }
+            // One open card at a time.
+            if entries.contains(where: { $0.consent != nil && $0.consent?.answer == nil }) { return }
             append(TeamEntry(role: .assistant, text: TeamWording.consentTitle, consent: TeamConsentCard(provider: provider, question: "")))
             return
         }
@@ -531,8 +533,10 @@ public final class TeamChat {
         let interval = Signposts.signposter.beginInterval(Signposts.teamReportSend)
         let newSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
         let newWords = words.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !newSubject.isEmpty { draft.subject = TeamReportDraft.clamp(newSubject, FixedChoices.teamReportSubjectMaxScalars) }
         if !newWords.isEmpty { draft.words = TeamReportDraft.clamp(newWords, FixedChoices.teamReportWordsMaxScalars) }
+        // A subject cleared in the editor is made again from the words, never the old one.
+        draft.subject = newSubject.isEmpty ? TeamReportDraft.subject(from: draft.words)
+            : TeamReportDraft.clamp(newSubject, FixedChoices.teamReportSubjectMaxScalars)
         if draft.facts == nil { draft.facts = facts }
         // The outbox id is chosen and kept before anything is queued: after a crash the same
         // report is queued again under it, never twice.
@@ -544,11 +548,13 @@ public final class TeamChat {
         save()
         Task {
             guard await queueReport(draft, client: client) else {
-                // Nothing went: the card is ready again.
+                // Nothing went: the card is ready again, and the day's count gets its place back.
                 if let i = entries.firstIndex(where: { $0.id == id }) {
                     entries[i].reportState = .ready
                     entries[i].reportClient = nil
                 }
+                if !reportsToday.isEmpty { reportsToday.removeLast() }
+                if !isTrusted { append(TeamEntry(role: .assistant, text: line(.cantReach, lang))) }
                 save()
                 Signposts.signposter.endInterval(Signposts.teamReportSend, interval, "failed")
                 return

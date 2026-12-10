@@ -177,8 +177,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Where a help card opens its place, and what it shows: the window's shell, handed down by
     /// `MessagesViewController` (design §6).
     weak var helpPlaces: (any HelpPlaceOpening)?
-    /// Plain Team's help chat, when this is the chat with Plain Team (design §2).
-    private(set) lazy var team: TeamChat? = model.team(in: conversationID)
+    /// Plain Team's help chat, when this is the chat with Plain Team (design §2). Asked again until
+    /// found: at a cold launch the screen can open before the list knows its conversation.
+    var team: TeamChat? {
+        if let resolvedTeam { return resolvedTeam }
+        resolvedTeam = model.team(in: conversationID)
+        if resolvedTeam != nil, isViewLoaded { composer.setHelpChat() }
+        return resolvedTeam
+    }
+    private var resolvedTeam: TeamChat?
 
     /// What the conversation shows: the model's messages, and in Plain Team's chat the help log
     /// on this phone between them, in time order.
@@ -1430,7 +1437,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // Plain Team's chat: Copy only. A reply, a reaction or a forward would send to Plain Team
         // by another door (design §2.1); the text alone is copied, never the card.
         if team != nil {
-            return UIMenu(children: [UIAction(title: MessagesWording.copy, image: UIImage(glyph: .copy)) { [weak self] _ in self?.copy(message) }])
+            let copy = UIAction(title: MessagesWording.copy, image: UIImage(glyph: .copy)) { [weak self] _ in self?.copy(message) }
+            // Plain Team's own messages can be reported like anyone's (§11); the help log's cannot.
+            let more = message.team?.isLocal == true || message.isOwn ? [] : host?.conversation(self, menuItemsFor: message) ?? []
+            return UIMenu(children: [copy] + (more.isEmpty ? [] : [UIMenu(options: .displayInline, children: more)]))
         }
         var sections: [UIMenuElement] = []
         let failed = message.delivery == .failed

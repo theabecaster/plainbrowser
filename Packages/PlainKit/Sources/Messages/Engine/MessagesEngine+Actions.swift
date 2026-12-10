@@ -237,6 +237,9 @@ extension MessagesEngine {
         // was here is read before the first try: the stream may store it just after that try, so
         // a look afterwards would find it and give up.
         guard let conversation = ID16(uuidString: conversationID) else { return false }
+        // Plain Team takes no messages, whatever path a send came by (a notification's reply at
+        // a cold launch included): only its typed bodies go to it (design §2.1, §18).
+        if await isPlainTeamDM(conversation) { return false }
         typingEndedBySend(conversation)
         let known = (try? await self.store?.read { db in try db.conversationRowID(conversation) != nil }) ?? false
         if await store(message, id: id, conversationID: conversationID) { return true }

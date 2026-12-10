@@ -32,7 +32,8 @@ nonisolated enum TeamCardMetrics {
         return base.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: 0) } ?? base
     }
 
-    static func buttonHeight(_ fonts: ChatFonts) -> CGFloat { max(36, ceil(fonts.cardCaption.lineHeight) + 16) }
+    /// At least the 44 pt tap target (ui-reference), growing with the text.
+    static func buttonHeight(_ fonts: ChatFonts) -> CGFloat { max(44, ceil(fonts.cardCaption.lineHeight) + 16) }
 
     static func placeHeight(width: CGFloat, fonts: ChatFonts) -> CGFloat {
         let text = ceil(titleFont(fonts).lineHeight) + 2 + ceil(fonts.cardMeta.lineHeight)
@@ -284,6 +285,9 @@ final class TeamReportCard: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         styleCard(self)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (card: TeamReportCard, _) in
+            card.layer.borderColor = Palette.paperHairline.resolvedColor(with: card.traitCollection).cgColor
+        }
         subject.numberOfLines = 2
         words.numberOfLines = 4
         device.numberOfLines = 0
@@ -360,6 +364,9 @@ final class TeamConsentCardView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         styleCard(self)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (card: TeamConsentCardView, _) in
+            card.layer.borderColor = Palette.paperHairline.resolvedColor(with: card.traitCollection).cgColor
+        }
         title.textColor = Palette.ink
         body.textColor = Palette.ink
         body.numberOfLines = 0

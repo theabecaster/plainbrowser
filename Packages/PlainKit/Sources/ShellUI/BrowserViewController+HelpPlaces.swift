@@ -17,6 +17,9 @@ final class HelpPlacesUIState {
     var generation = 0
     /// The page sheet's mark, sent once the sheet has settled (`pageSheetDidSettle`).
     var onPageSheetSettled: (() -> Void)?
+    /// The SwiftUI screen's mark of the Open in progress (Settings, the Passport): cancelled when
+    /// the Open ends any other way, so it never scrolls or pulses later.
+    var placeMark: PlaceMarkRequest?
 }
 
 /// How an Open ended, the interval's end message.
@@ -106,6 +109,8 @@ extension BrowserViewController: HelpPlaceOpening {
         if let open = state.interval { Signposts.signposter.endInterval(Signposts.teamPlaceOpen, open, "replaced") }
         state.generation += 1
         state.onPageSheetSettled = nil
+        state.placeMark?.cancel()
+        state.placeMark = nil
         state.interval = Signposts.signposter.beginInterval(Signposts.teamPlaceOpen, "\(place.id, privacy: .public)")
         // Checked again at the tap: the tab may have closed since the card was drawn.
         guard place.availability(in: helpPlaceContext()) == .available else {
@@ -157,6 +162,8 @@ extension BrowserViewController: HelpPlaceOpening {
         let state = helpPlacesUI
         guard state.generation == generation, let interval = state.interval else { return }
         state.interval = nil
+        state.placeMark?.cancel()
+        state.placeMark = nil
         Signposts.signposter.endInterval(Signposts.teamPlaceOpen, interval, "\(outcome.rawValue, privacy: .public)")
         #if DEBUG
         noteOutcomeForTests(outcome.rawValue)
@@ -230,9 +237,11 @@ extension BrowserViewController: HelpPlaceOpening {
     private func openSettingsPlace(_ place: HelpPlace, generation: Int) {
         let mark = PlaceMarkRequest(target: place.id)
         mark.onMarked = { [weak self] found in self?.finishPlace(found ? .marked : .missing, generation: generation) }
+        helpPlacesUI.placeMark = mark
         clearSheetsForPlace(generation) { [weak self] in
             guard let self, self.helpPlacesUI.generation == generation else { return }
             self.showSettings(mark: mark)
+            self.endPlaceIfNoMark(generation)
         }
     }
 
@@ -255,9 +264,9 @@ extension BrowserViewController: HelpPlaceOpening {
             guard let self, self.helpPlacesUI.generation == generation else { return }
             guard let coordinator = host.present() else { return self.finishPlace(.missing, generation: generation) }
             guard place != .passport else {
-                host.whenShown { [weak self] in
+                host.whenShown { [weak self] shown in
                     guard let self, self.helpPlacesUI.generation == generation else { return }
-                    guard let top = self.topPresented else { return self.finishPlace(.missing, generation: generation) }
+                    guard shown, let top = self.topPresented else { return self.finishPlace(.missing, generation: generation) }
                     PlaceMark.noteShown(in: top.view, place: place.id)
                     UIAccessibility.post(notification: .screenChanged, argument: top.view)
                     self.finishPlace(.shown, generation: generation)
@@ -268,11 +277,14 @@ extension BrowserViewController: HelpPlaceOpening {
             // first, and the words under it come into view with it.
             let mark = PlaceMarkRequest(target: place.id, scrollTo: place == .passportDeleteAccount ? HelpPlace.passportSignOut.id : nil)
             mark.onMarked = { [weak self] found in self?.finishPlace(found ? .marked : .missing, generation: generation) }
+            self.helpPlacesUI.placeMark = mark
             coordinator.placeMark = mark
-            host.whenShown { [weak self] in
-                guard self?.helpPlacesUI.generation == generation else { return }
+            host.whenShown { [weak self] shown in
+                guard let self, self.helpPlacesUI.generation == generation else { return }
+                guard shown else { return self.finishPlace(.missing, generation: generation) }
                 mark.fire()
             }
+            self.endPlaceIfNoMark(generation)
         }
         if host.isShownAtHome { return open() }
         clearSheetsForPlace(generation, then: open)
@@ -520,7 +532,9 @@ extension BrowserViewController: HelpPlaceOpening {
         // its tint alone (`PlaceMark.show`).
         let scales = !PlaceMark.isTooWideToGrow(target, fraction: FixedChoices.helpPlaceMarkScalesBelow)
         PlaceMark.show(target, place: place.id, scales: scales, wanted: { [weak self] in
-            self?.helpPlacesUI.generation == generation
+            // Still this Open's, and the target's screen is not on its way out (a sheet whose
+            // dismissal has begun keeps its window until the end).
+            self?.helpPlacesUI.generation == generation && Self.isOnScreen(target) && !Self.isLeaving(target)
         }, marked: { [weak self] shown in
             self?.finishPlace(shown ? .marked : .missing, generation: generation)
         })
@@ -530,7 +544,9 @@ extension BrowserViewController: HelpPlaceOpening {
     /// opens its menu, then marks `identifier` in it once the menu is up. A menu that didn't
     /// open, or has no such item, leaves the control itself pulsing.
     private func openMenu(of control: UIControl, marking identifier: String, place: HelpPlace, generation: Int) {
-        PlaceMark.reveal(control, wanted: { [weak self] in self?.helpPlacesUI.generation == generation }) { [weak self] shown in
+        PlaceMark.reveal(control, wanted: { [weak self] in
+            self?.helpPlacesUI.generation == generation && !Self.isLeaving(control)
+        }) { [weak self] shown in
             guard let self, self.helpPlacesUI.generation == generation else { return }
             guard shown, Self.isOnScreen(control) else { return self.finishPlace(.missing, generation: generation) }
             PlaceMark.openMenu(of: control)
@@ -568,6 +584,29 @@ extension BrowserViewController: HelpPlaceOpening {
             if let found = findView(identifier, in: subview) { return found }
         }
         return nil
+    }
+
+    /// The view's screen is leaving: a controller it sits in is being dismissed or popped.
+    private static func isLeaving(_ view: UIView) -> Bool {
+        var next: UIResponder? = view
+        while let responder = next {
+            if let controller = responder as? UIViewController, controller.isBeingDismissed || controller.isMovingFromParent {
+                return true
+            }
+            next = responder.next
+        }
+        return false
+    }
+
+    /// An Open whose SwiftUI screen never took its mark (the sheet refused, never built its
+    /// list, went before it settled) ends `missing` after `helpPlaceGivesUpAfter`, its
+    /// request cancelled, so no interval stays open and nothing pulses later.
+    private func endPlaceIfNoMark(_ generation: Int) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(FixedChoices.helpPlaceGivesUpAfter * PlaceMark.debugSlowdown))
+            guard let self, self.helpPlacesUI.generation == generation, self.helpPlacesUI.interval != nil else { return }
+            self.finishPlace(.missing, generation: generation)
+        }
     }
 
     /// In a window, with a size, shown by itself and by every view it sits in, and inside the
@@ -654,6 +693,16 @@ extension BrowserViewController: HelpPlaceOpening {
                 return Self.isStill(messages.view, in: window)
             }
             guard let messages = self.shownMessages else { return self.noteOutcomeForTests("no messages") }
+            // `-PlainHelpPlaceFullWidth`: Messages takes the whole width first (its Full Width
+            // button's way), so a wide test sees the page places narrow it and the others keep it.
+            if arguments.contains("-PlainHelpPlaceFullWidth") {
+                if !self.sidePaneUI.takesOver { self.toggleSidePaneTakeOver() }
+                await self.waitForTests(seconds: 10) { controller in
+                    guard controller.sidePaneUI.takesOver, let window = messages.view.window else { return false }
+                    return Self.isStill(messages.view, in: window)
+                }
+                guard self.sidePaneUI.takesOver else { return self.noteOutcomeForTests("not full width") }
+            }
             guard let opener = messages.helpPlaces else { return self.noteOutcomeForTests("no opener") }
             opener.openHelpPlace(place)
         }

@@ -104,28 +104,32 @@ public final class PassportHost {
 
     public var isInstalled: Bool { service != nil }
 
-    /// Runs once the Passport's sheet is up and settled (at once when it already shows): where a
-    /// Plain Team card's mark goes out (`PassportCoordinator.placeMark`). A sheet on its way out
-    /// is not shown: the action waits for the next one, and goes with it if that never comes
-    /// (`onGone` clears it).
-    public func whenShown(_ action: @escaping () -> Void) {
+    /// Runs `action(true)` once the Passport's sheet is up and settled (at once when it already
+    /// shows): where a Plain Team card's mark goes out (`PassportCoordinator.placeMark`). A sheet
+    /// on its way out is not shown: the action waits for the next one. It runs with `false` when
+    /// the sheet goes (or never came up) first, or a later call takes its place: every action
+    /// runs exactly once.
+    public func whenShown(_ action: @escaping (Bool) -> Void) {
         if let presented, presented.presentingViewController != nil, !presented.isBeingPresented, !presented.isBeingDismissed {
-            return action()
+            return action(true)
         }
+        let earlier = afterShown
         afterShown = action
+        earlier?(false)
     }
 
-    /// The Passport is up on its first screen with nothing over it and nothing coming or going:
-    /// a Plain Team card's mark can go on it as it is.
+    /// The Passport is up on its signed-in card with nothing over it and nothing coming or going
+    /// (not Add Friends, not a screen pushed on it): a Plain Team card's mark can go on it as it is.
     public var isShownAtHome: Bool {
         guard let presented, let coordinator, presented.presentingViewController != nil, !presented.isBeingPresented,
               !presented.isBeingDismissed, presented.presentedViewController == nil else { return false }
-        return coordinator.path.isEmpty && coordinator.entry == nil && coordinator.found == nil && !coordinator.showsScanner
+        return coordinator.flow.stage == .home && coordinator.root == .home && coordinator.path.isEmpty
+            && coordinator.entry == nil && coordinator.found == nil && !coordinator.showsScanner
     }
 
-    private var afterShown: (() -> Void)?
+    private var afterShown: ((Bool) -> Void)?
 
-    private func takeAfterShown() -> (() -> Void)? {
+    private func takeAfterShown() -> ((Bool) -> Void)? {
         defer { afterShown = nil }
         return afterShown
     }
@@ -242,8 +246,8 @@ public final class PassportHost {
         let host = PassportSheetController(rootView: PassportView(coordinator: coordinator) { [weak self] in self?.dismiss() })
         // Gone by Done, a swipe, or a finished sign-in: the caller goes on, once.
         host.onGone = { [weak self, weak coordinator] in
-            // A mark waiting for a sheet that went (or never came up) never fires on a later one.
-            self?.afterShown = nil
+            // A mark waiting for a sheet that went (or never came up) ends now, never on a later one.
+            self?.takeAfterShown()?(false)
             coordinator?.home.closing()
             if let self, let coordinator {
                 self.emailDraft = coordinator.flow.emailDraft
@@ -256,7 +260,7 @@ public final class PassportHost {
         presented = host
         top.present(host, animated: true) { [weak self] in
             Signposts.signposter.endInterval(Signposts.passportOpen, interval)
-            self?.takeAfterShown()?()
+            self?.takeAfterShown()?(true)
         }
     }
 

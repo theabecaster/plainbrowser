@@ -49,6 +49,9 @@ struct HelpPlaceDriver {
         let (pages, extra) = setup(for: id)
         let place = Self.placeID(id)
         app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainPassport", "installed", "-PlainHelpPlace", place] + extra
+        // Wide: Messages starts at the whole width, so the checks below see the page places
+        // narrow it and every other place keep it (the app ends "not full width" if it could not).
+        if wide { app.launchArguments.append("-PlainHelpPlaceFullWidth") }
         if !pages.isEmpty { app.launchArguments += ["-PlainOpen", pages.map { "http://" + server.address($0) }.joined(separator: ",")] }
         app.launch()
         let probes = app.descendants(matching: .any).matching(identifier: "helpPlace.mark")
@@ -155,9 +158,9 @@ struct HelpPlaceDriver {
         if wide {
             let pane = outcome.label
             if Self.isOnThePage(Self.placeID(id)) {
-                XCTAssertEqual(pane, "messages", "\(id): Messages stays beside the page, narrowed", file: file, line: line)
+                XCTAssertEqual(pane, "messages", "\(id): Messages narrowed from the whole width to beside the page", file: file, line: line)
             } else {
-                XCTAssertTrue(pane.hasPrefix("messages"), "\(id): Messages stays in the pane (\(pane))", file: file, line: line)
+                XCTAssertEqual(pane, "messages-full", "\(id): Messages kept the whole width", file: file, line: line)
             }
         }
         let target = probe.label

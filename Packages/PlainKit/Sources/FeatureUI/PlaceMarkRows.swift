@@ -44,8 +44,18 @@ public final class PlaceMarkRequest {
 
     /// The screen is up: the row comes into view, then pulses.
     public func fire() {
+        guard !hasReported else { return }
         scrollToken += 1
     }
+
+    /// The Open this request served has ended another way (a newer Open, the sheet gone, its
+    /// deadline): nothing scrolls, pulses or reports for it from now on.
+    public func cancel() {
+        hasReported = true
+    }
+
+    /// Ended: marked, missing or cancelled.
+    var isEnded: Bool { hasReported }
 
     fileprivate func report(_ found: Bool) {
         guard !hasReported else { return }
@@ -90,6 +100,7 @@ private struct PlaceMarkScrolling: ViewModifier {
     /// The row pulses; a screen without it (a row this device or state leaves out) says so once
     /// the row had its chance.
     private static func pulse(_ request: PlaceMarkRequest) {
+        guard !request.isEnded else { return }
         request.pulseToken += 1
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5 * PlaceMark.debugSlowdown) { request.report(false) }
     }
@@ -105,7 +116,7 @@ private struct PlaceMarkScrolling: ViewModifier {
                 // `initial`: a request fired before this screen's first frame still runs.
                 .onChange(of: request?.scrollTrigger, initial: true) { _, trigger in
                     // A request set but not fired yet (token 0) waits for its `fire()`.
-                    guard let request, let trigger, trigger.token > 0, request.marked == nil else { return }
+                    guard let request, let trigger, trigger.token > 0, request.marked == nil, !request.isEnded else { return }
                     // The least scroll that shows the whole row (nil anchor): a row in view stays
                     // put. A row the list had not made yet (below the fold) is made as it scrolls
                     // in, so the pulse goes out after the scroll, and under Reduce Motion a moment
@@ -179,7 +190,7 @@ private struct PlaceMarkRow: ViewModifier {
         // On a change, and on appearing: a row the list makes only once it scrolls in (a footer
         // below the fold) may come after the pulse was asked for. Once per request.
         .task(id: request?.pulseTrigger) {
-            guard let request, request.pulseToken > 0, request.target == id, request.marked == nil else { return }
+            guard let request, request.pulseToken > 0, request.target == id, request.marked == nil, !request.isEnded else { return }
             pulse(request)
         }
     }

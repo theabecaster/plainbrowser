@@ -73,10 +73,13 @@ final class BarScrollMotionTests: XCTestCase {
             webView.swipeUp(velocity: .fast)
             point(0.4).press(forDuration: 0.05, thenDragTo: point(0.6), withVelocity: .fast, thenHoldForDuration: 0.3)
         }
-        // A turn mid-collapse: down into the widening (past a third; the same drag reaches about 0.5
-        // on the Duo's outer screen) and held there (no coasting), then back up, as a reader who
-        // went too far. Two touches: a test's touch takes one straight drag.
-        check("turn mid-collapse", probe, state, reaches: 0.4, returns: 0) {
+        // A turn mid-collapse: down into the widening (past a third) and held there (no coasting),
+        // then back up, as a reader who went too far. Two touches: a test's touch takes one
+        // straight drag. The same drag reaches about 0.5 on the Duo's outer screen.
+        // Where the bar widens (capsules beside a narrower pill), the turn must reach well into
+        // the widening; the Duo's outer screen, whose pill spans the row, has none to reach.
+        let widens = restingWidth < app.windows.firstMatch.frame.width * 0.8
+        check("turn mid-collapse", probe, state, reaches: widens ? 0.6 : 0.4, returns: 0) {
             point(0.7).press(forDuration: 0.02, thenDragTo: point(0.635), withVelocity: .slow, thenHoldForDuration: 0.3)
             point(0.5).press(forDuration: 0.02, thenDragTo: point(0.6), withVelocity: .slow, thenHoldForDuration: 0.3)
         }
@@ -267,19 +270,23 @@ final class BarScrollMotionTests: XCTestCase {
         if holdsMidway {
             // The finger held still with the bar between expanded and the pill: the bar holds
             // still too, for most of the hold (no spring toward either end under the finger).
+            // The hold: the longest run of touching frames whose page stays within half a point
+            // of where the run began (a slow drag that creeps adds up and ends the run), found
+            // without looking at the bar.
             var best: ArraySlice<Sample> = []
             var start = 0
             for i in frames.indices {
-                let s = frames[i]
-                let still = s.tracking && s.progress > 0.02 && s.progress < 0.98
-                    && (i == start || abs(s.offset - frames[i - 1].offset) < 0.5)
-                if !still { start = i + 1; continue }
+                if !frames[i].tracking || (i > start && abs(frames[i].offset - frames[start].offset) >= 0.5) {
+                    start = frames[i].tracking ? i : i + 1
+                    continue
+                }
                 if i + 1 - start > best.count { best = frames[start...i] }
             }
             let span = (best.last?.time ?? 0) - (best.first?.time ?? 0)
-            XCTAssertGreaterThan(span, 0.5, "\(name): the finger never held the bar midway for half a second")
+            XCTAssertGreaterThan(span, 0.5, "\(name): the finger never held still for half a second")
             // The drawn rect is a frame behind: its first two frames may still show the drag.
             best = best.dropFirst(2)
+            XCTAssertTrue(best.allSatisfy { $0.progress > 0.02 && $0.progress < 0.98 }, "\(name): the hold was not midway")
             let ps = best.map(\.progress), ws = best.map(\.drawn.width), xs = best.map(\.drawn.minX), ys = best.map(\.drawn.minY)
             func range(_ v: [Double]) -> Double { (v.max() ?? 0) - (v.min() ?? 0) }
             XCTAssertLessThan(range(ps), 0.005, "\(name): the bar moved under a still finger (progress)")

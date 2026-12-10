@@ -77,14 +77,15 @@ struct BannedAppealSection: View {
             withAnimation(Motion.quick) { listed = !empty }
         }
         // One task of this view, keyed by the standing ban's revision: the first look reads the
-        // list unless the ban is already here, then acknowledges it; a newer revision (its appeal
-        // answered, or another ban) starts it again, cancelling what was under way, so the
-        // revision on screen is the one acknowledged. Leaving the screen cancels it: nothing
-        // off screen is acknowledged.
+        // list (at once when the ban's entry is not held, drawn or not; otherwise only when the
+        // last read is old), then acknowledges it; a newer revision (its appeal answered, or
+        // another ban) starts it again, cancelling what was under way, so the revision on screen
+        // is the one acknowledged. A read that brought the entry restarts it with the entry
+        // held, so it is not forced twice. Leaving the screen cancels it: nothing off screen is
+        // acknowledged.
         .task(id: standingBan?.key) {
             if !asked {
-                await notices.refresh(force: notices.ban == nil)
-                // The read brought a ban or a newer one: the task for it does the rest.
+                await notices.refresh(force: standingBan == nil)
                 guard !Task.isCancelled else { return }
             }
             await acknowledgeBan()

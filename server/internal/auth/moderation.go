@@ -222,7 +222,13 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID, 
 		if _, err := tx.Exec(ctx, `DELETE FROM pending_cases WHERE account_id = $1`, id); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO sanctions (account_id, kind, rule, report_id, at) VALUES ($1, 'ban', $2, $3, $4)`, id, rule, report, now); err != nil {
+		var reportKind *string
+		if report != nil {
+			k := modevents.ReportKindOf(basis)
+			reportKind = &k
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO sanctions (account_id, kind, rule, report_id, report_kind, at) VALUES ($1, 'ban', $2, $3, $4, $5)`,
+			id, rule, report, reportKind, now); err != nil {
 			return err
 		}
 		if a == nil {

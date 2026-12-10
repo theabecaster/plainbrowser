@@ -246,11 +246,11 @@ func merge(j reportJSON, extra map[string]any) (map[string]any, error) {
 }
 
 // reportsShowJSON is `reports show <id> --json`.
-func (e *Env) reportsShowJSON(ctx context.Context, id string) error {
+func (e *Env) reportsShowJSON(ctx context.Context, id, kind string) error {
 	now := e.Clock.Now()
 	var m map[string]any
 	var logID ids.ID
-	if ar, err := e.aiReportByID(ctx, id); err != nil {
+	if ar, err := e.aiReportIf(ctx, id, kind); err != nil {
 		return err
 	} else if ar != nil {
 		sources := []string{}
@@ -262,7 +262,7 @@ func (e *Env) reportsShowJSON(ctx context.Context, id string) error {
 			return err
 		}
 		logID = ar.ID
-	} else if cr, err := e.commentReport(ctx, id); err != nil {
+	} else if cr, err := e.commentReportIf(ctx, id, kind); err != nil {
 		return err
 	} else if cr != nil {
 		j, err := e.commentReportJSON(ctx, cr)

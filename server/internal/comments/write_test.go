@@ -624,8 +624,8 @@ func TestReportsAndOwnerCommands(t *testing.T) {
 	// while that decision can be appealed (at most 180 days after it).
 	e.clock.Advance(91 * day)
 	e.run("expire_reports")
-	if e.count(`SELECT count(*) FROM comment_reports r WHERE r.id <> $1 AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.report_id = r.id)`, first) != 0 ||
-		e.count(`SELECT count(*) FROM comment_reports r WHERE EXISTS (SELECT 1 FROM report_holds h WHERE h.report_id = r.id)`) == 0 ||
+	if e.count(`SELECT count(*) FROM comment_reports r WHERE r.id <> $1 AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.kind = 'comment' AND h.report_id = r.id)`, first) != 0 ||
+		e.count(`SELECT count(*) FROM comment_reports r WHERE EXISTS (SELECT 1 FROM report_holds h WHERE h.kind = 'comment' AND h.report_id = r.id)`) == 0 ||
 		e.count(`SELECT count(*) FROM comment_reports WHERE id = $1`, first) != 1 {
 		t.Fatal("expire_reports at 91 days")
 	}

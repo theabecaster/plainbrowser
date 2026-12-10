@@ -667,6 +667,10 @@ func TestModNoticesMigrationHoldsOnlyReportsThatStay(t *testing.T) {
 	if _, err := tx.Exec(ctx, `DELETE FROM comment_reports WHERE id = $1`, going); err != nil {
 		t.Fatal(err)
 	}
+	// One try: a try that timed out would be retried after the delete
+	// committed and pass whatever 0031 does, so a timeout fails the test
+	// instead.
+	defer db.SetLockRetries(1)()
 	done := make(chan error, 1)
 	go func() { done <- db.Migrate(ctx, pool, ms) }()
 	// The migration reaches the deleted row and waits for it.
@@ -699,5 +703,56 @@ func TestModNoticesMigrationHoldsOnlyReportsThatStay(t *testing.T) {
 	}
 	if dangling != 0 || held != 1 {
 		t.Fatalf("holds on deleted reports %d (want 0), on the staying report %d (want 1)", dangling, held)
+	}
+}
+
+// 0031 and a ban the previous build made on a report id that both report
+// tables hold (a client picks report ids): the sanction does not say
+// which, so both reports are held.
+func TestModNoticesMigrationHoldsBothReportsOfAnAmbiguousBan(t *testing.T) {
+	ctx := context.Background()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, ms[:30]); err != nil {
+		t.Fatal(err)
+	}
+	banned, reporter := [16]byte{0xAC, 5}, [16]byte{0xAC, 6}
+	comment, x := [16]byte{0xC0, 2}, [16]byte{0x5E, 3}
+	for _, a := range [][16]byte{banned, reporter} {
+		if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`,
+			a, a[:]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec(`INSERT INTO comments (id, host, account_id, body, body_hash, state, author_tag, created_at, last_reply_at, expires_at)
+		VALUES ($1, 'example.org', $2, 'x', '\x00', 'visible', '\x00000000', now(), now(), now() + interval '300 days')`, comment, banned)
+	exec(`INSERT INTO comment_reports (id, comment_id, reporter, category, host, author, body_copy, created_at)
+		VALUES ($1, $2, $3, 4, 'example.org', $4, 'x', now())`, x, comment, reporter, banned)
+	exec(`INSERT INTO reports (reporter, report_id, reporter_device, conversation_id, category, manifest_hash, request, reported, items, received_at)
+		VALUES ($1, $2, $1, $3, 4, '\x00', '{}', ARRAY[$4]::uuid[], 1, now())`, reporter, x, comment, banned)
+	exec(`UPDATE accounts SET banned_at = now(), ban_rule = 3 WHERE id = $1`, banned)
+	exec(`INSERT INTO sanctions (account_id, kind, rule, report_id, at) VALUES ($1, 'ban', 3, $2, now())`, banned, x)
+	if err := db.Migrate(ctx, pool, ms); err != nil {
+		t.Fatal(err)
+	}
+	var kinds string
+	if err := pool.QueryRow(ctx, `SELECT string_agg(kind, ',' ORDER BY kind) FROM report_holds WHERE report_id = $1`, x).Scan(&kinds); err != nil {
+		t.Fatal(err)
+	}
+	if kinds != "comment,message" {
+		t.Fatalf("holds %q, want both kinds", kinds)
 	}
 }

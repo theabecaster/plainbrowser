@@ -295,7 +295,7 @@ func (e *env) snapshot() string {
 		(SELECT string_agg(id || kind || coalesce(phase, '-') || state || rev || toast_rev || seen_rev || silent, ',' ORDER BY id) FROM mod_events),
 		(SELECT string_agg(event_id || phase || state, ',' ORDER BY event_id, phase) FROM mod_appeals),
 		(SELECT string_agg(event_id || channel || rev || state, ',' ORDER BY id) FROM mod_outbox),
-		(SELECT string_agg(report_id || ':' || event_id, ',' ORDER BY report_id, event_id) FROM report_holds),
+		(SELECT string_agg(kind || ':' || report_id || ':' || event_id, ',' ORDER BY kind, report_id, event_id) FROM report_holds),
 		(SELECT string_agg(id || coalesce(banned_at::text, '-'), ',' ORDER BY id) FROM accounts),
 		(SELECT count(*) FROM sanctions),
 		(SELECT string_agg(id || state || coalesce(outcome, '-'), ',' ORDER BY id) FROM comment_reports))`).Scan(&s); err != nil {

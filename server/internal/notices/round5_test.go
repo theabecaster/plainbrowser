@@ -6,40 +6,39 @@ import (
 	"time"
 
 	"plainbrowser.com/server/internal/ids"
-	"plainbrowser.com/server/internal/modevents"
 )
 
 // The fixes after the fifth code review: each test failed before its fix.
 
 // A client picks a report's id, so a Messages report and a comment report
-// can share one. Each reporter gets their own entry, and a hold on one
-// kind keeps only that report: the other is deleted at 90 days as before.
+// can share one. The operator's commands refuse to guess which is meant;
+// each reporter gets their own entry; a hold on one kind keeps only that
+// report, and the other is deleted at 90 days as before.
 func TestReportsOfTwoKindsShareAnID(t *testing.T) {
 	e := newEnv(t)
-	ctx := context.Background()
 	ana, ben, cy := e.user("ana"), e.user("ben"), e.user("cy")
 	c := e.post(ana, "reported twice")
 	x := ids.NewV7(e.clock.Now())
 	e.want(e.call("POST", "/v1/comments/"+c.String()+"/report", ben.token, map[string]any{"report_id": x, "category": 4}), 202, "")
 	e.exec(`INSERT INTO reports (reporter, report_id, reporter_device, conversation_id, category, manifest_hash, request, reported, items, received_at)
 		VALUES ($1, $2, $3, $4, 4, '\x00', '{}', ARRAY[$5]::uuid[], 1, $6)`, cy.id, x, cy.device, ids.NewV4(), ana.id, e.clock.Now())
+	e.refused("pass --kind comment or --kind message", "reports", "show", x.String())
+	e.refused("pass --kind comment or --kind message", "reports", "close", x.String(), "--outcome", "no_action", "--rev", "1")
+	e.refused("no such ai report", "reports", "show", x.String(), "--kind", "ai")
+	e.mustOps("reports", "show", x.String(), "--kind", "message", "--json")
 	// The ban rests on the comment report.
 	e.mustOps("ban", "@ana", "--rule", "3", "--comment-report", x.String())
 	if e.count(`SELECT count(*) FROM report_holds WHERE kind = 'comment' AND report_id = $1`, x) != 1 ||
 		e.count(`SELECT count(*) FROM report_holds WHERE kind = 'message' AND report_id = $1`, x) != 0 {
 		t.Fatal("the ban holds the wrong report")
 	}
-	e.mustOps("reports", "close", x.String(), "--outcome", "banned", "--rev", itoa(e.count(`SELECT rev FROM comment_reports WHERE id = $1`, x)))
-	// The Messages report's close: its reporter's entry, beside Ben's.
-	tx, err := e.app.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
+	if e.str(`SELECT report_kind FROM sanctions WHERE account_id = $1`, ana.id) != "comment" {
+		t.Fatal("the ban does not say which report it rests on")
 	}
-	if err := modevents.ReportOutcome(ctx, tx, modevents.ReportMessage, cy.id, x, e.clock.Now(), nil, false, e.clock.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
+	e.mustOps("reports", "close", x.String(), "--kind", "comment", "--outcome", "banned", "--rev", itoa(e.count(`SELECT rev FROM comment_reports WHERE id = $1`, x)))
+	e.mustOps("reports", "close", x.String(), "--kind", "message", "--outcome", "no_action", "--rev", itoa(e.count(`SELECT rev FROM reports WHERE report_id = $1`, x)))
+	if e.str(`SELECT outcome FROM comment_reports WHERE id = $1`, x) != "banned" || e.str(`SELECT outcome FROM reports WHERE report_id = $1`, x) != "no_action" {
+		t.Fatal("a close changed the other report")
 	}
 	if e.str(`SELECT outcome FROM mod_events WHERE kind = 'report' AND report_id = $1 AND account_id = $2`, x, ben.id) != "acted" ||
 		e.str(`SELECT outcome FROM mod_events WHERE kind = 'report' AND report_id = $1 AND account_id = $2`, x, cy.id) != "no_action" {
@@ -53,6 +52,32 @@ func TestReportsOfTwoKindsShareAnID(t *testing.T) {
 	}
 	if e.count(`SELECT count(*) FROM comment_reports WHERE id = $1`, x) != 1 {
 		t.Fatal("the held comment report was deleted")
+	}
+}
+
+// A ban the previous build made names its report by id alone. When both
+// tables hold a report with that id, the backfill keeps both: it cannot
+// tell which the ban rests on, and keeping one too many is the safe side.
+func TestLegacyBanOnASharedIDHoldsBothReports(t *testing.T) {
+	e := newEnv(t)
+	ana, ben, cy := e.user("ana"), e.user("ben"), e.user("cy")
+	c := e.post(ana, "reported twice")
+	x := ids.NewV7(e.clock.Now())
+	e.want(e.call("POST", "/v1/comments/"+c.String()+"/report", ben.token, map[string]any{"report_id": x, "category": 4}), 202, "")
+	e.exec(`INSERT INTO reports (reporter, report_id, reporter_device, conversation_id, category, manifest_hash, request, reported, items, received_at)
+		VALUES ($1, $2, $3, $4, 4, '\x00', '{}', ARRAY[$5]::uuid[], 1, $6)`, cy.id, x, cy.device, ids.NewV4(), ana.id, e.clock.Now())
+	// The previous build's ban: no decision, no report kind.
+	e.exec(`UPDATE accounts SET banned_at = $2, ban_rule = 3 WHERE id = $1`, ana.id, e.clock.Now())
+	e.exec(`INSERT INTO sanctions (account_id, kind, rule, report_id, at) VALUES ($1, 'ban', 3, $2, $3)`, ana.id, x, e.clock.Now())
+	e.mustOps("notices", "backfill")
+	if e.count(`SELECT count(*) FROM report_holds WHERE report_id = $1`, x) != 2 {
+		t.Fatal("the backfill held one report of an ambiguous ban")
+	}
+	e.clock.Advance(100 * day)
+	e.oldPurge()
+	e.runJob("expire_reports")
+	if e.count(`SELECT count(*) FROM reports WHERE report_id = $1`, x)+e.count(`SELECT count(*) FROM comment_reports WHERE id = $1`, x) != 2 {
+		t.Fatal("a report the ban may rest on was deleted")
 	}
 }
 

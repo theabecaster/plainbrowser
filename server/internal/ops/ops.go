@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -84,7 +85,7 @@ plain-server check-config   (also prints which word list would run: source, coun
 plain-server words encode < list.txt > value   (PLAIN_BLOCKED_WORDS from a word list; no configuration, no database)
 plain-server status [--database <url>]
 plain-server capabilities [--json]   (what this build offers to a client of the --json contract)
-plain-server reports list|show <id>|summary [--json] [--database <url>]   (Messages, comment and AI summary reports)
+plain-server reports list|show <id>|summary [--json] [--database <url>]   (Messages, comment and AI summary reports; show, close and hold take --kind message|comment|ai when an id names two kinds)
 plain-server reports close <id> --outcome no_action|banned --rev <n> [--note <text>]   (--rev: the report's revision as read; the same outcome again: no change)
 plain-server reports hold <id> on|off --reason <text>
 plain-server ban <account_id|@handle> --rule <1-11> (--report <id> | --comment-report <id> | --reason <text>)   (--report: rules 1-9; a banned account: no change)
@@ -224,17 +225,24 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 				return e.reportsListJSON(ctx)
 			}
 			return e.reportsList(ctx)
-		case "show":
-			if e.JSON {
-				return e.reportsShowJSON(ctx, arg(2))
-			}
-			return e.reportsShow(ctx, arg(2))
 		case "summary":
 			return e.reportsSummary(ctx)
-		case "close":
-			return e.reportsClose(ctx, arg(2), flags)
-		case "hold":
-			return e.reportsHold(ctx, arg(2), arg(3), flags["reason"])
+		case "show", "close", "hold":
+			kind, err := e.reportKind(ctx, arg(2), flags["kind"])
+			if err != nil {
+				return err
+			}
+			switch arg(1) {
+			case "show":
+				if e.JSON {
+					return e.reportsShowJSON(ctx, arg(2), kind)
+				}
+				return e.reportsShow(ctx, arg(2), kind)
+			case "close":
+				return e.reportsClose(ctx, arg(2), kind, flags)
+			default:
+				return e.reportsHold(ctx, arg(2), arg(3), flags["reason"], kind)
+			}
 		}
 	case "comments":
 		return e.commentsRun(ctx, pos, flags)
@@ -335,6 +343,56 @@ func scanReport(row pgx.Row) (*reportRow, error) {
 	return &r, err
 }
 
+// reportKind says which kind of report an id names: "ai", "comment" or
+// "message". A client picks a report's id, so one id can name reports of
+// two kinds; then --kind must say which, and nothing is guessed. An id
+// that names none is left to the Messages lookup ("no such report").
+func (e *Env) reportKind(ctx context.Context, id, want string) (string, error) {
+	if want != "" && want != "ai" && want != "comment" && want != "message" {
+		return "", errors.New("--kind is message, comment or ai")
+	}
+	rid, err := ids.Parse(id)
+	if err != nil {
+		return "message", nil
+	}
+	var found []string
+	if err := e.Pool.QueryRow(ctx, `SELECT array_remove(ARRAY[
+		CASE WHEN EXISTS (SELECT 1 FROM ai_reports WHERE report_id = $1) THEN 'ai' END,
+		CASE WHEN EXISTS (SELECT 1 FROM comment_reports WHERE id = $1) THEN 'comment' END,
+		CASE WHEN EXISTS (SELECT 1 FROM reports WHERE report_id = $1) THEN 'message' END], NULL)`, rid).Scan(&found); err != nil {
+		return "", err
+	}
+	switch {
+	case want != "":
+		if !slices.Contains(found, want) {
+			return "", fmt.Errorf("no such %s report", want)
+		}
+		return want, nil
+	case len(found) > 1:
+		return "", fmt.Errorf("refused: that id names reports of two kinds (%s): pass --kind %s. Nothing changed",
+			strings.Join(found, ", "), strings.Join(found, " or --kind "))
+	case len(found) == 1:
+		return found[0], nil
+	}
+	return "message", nil
+}
+
+// aiReportIf and commentReportIf look a report up only when the id names
+// that kind (reportKind).
+func (e *Env) aiReportIf(ctx context.Context, id, kind string) (*aiReport, error) {
+	if kind != "ai" {
+		return nil, nil
+	}
+	return e.aiReportByID(ctx, id)
+}
+
+func (e *Env) commentReportIf(ctx context.Context, id, kind string) (*commentReport, error) {
+	if kind != "comment" {
+		return nil, nil
+	}
+	return e.commentReport(ctx, id)
+}
+
 func (e *Env) report(ctx context.Context, id string) (*reportRow, error) {
 	rid, err := ids.Parse(id)
 	if err != nil {
@@ -384,13 +442,13 @@ func (e *Env) reportsList(ctx context.Context) error {
 // device sent, plus facts the server already holds. Items are verified
 // each time, from the stored request and the list history. It writes no
 // file.
-func (e *Env) reportsShow(ctx context.Context, id string) error {
-	if ar, err := e.aiReportByID(ctx, id); err != nil {
+func (e *Env) reportsShow(ctx context.Context, id, kind string) error {
+	if ar, err := e.aiReportIf(ctx, id, kind); err != nil {
 		return err
 	} else if ar != nil {
 		return e.aiReportShow(ctx, ar)
 	}
-	if cr, err := e.commentReport(ctx, id); err != nil {
+	if cr, err := e.commentReportIf(ctx, id, kind); err != nil {
 		return err
 	} else if cr != nil {
 		return e.commentReportShow(ctx, cr)
@@ -508,7 +566,7 @@ func (e *Env) logRowIn(ctx context.Context, q db.Querier, command string, accoun
 // is the report's revision as read (reports show, reports list --json):
 // a close of a report that changed since is refused, so a delayed close
 // never overwrites a newer one; the same outcome again changes nothing.
-func (e *Env) reportsClose(ctx context.Context, id string, flags map[string]string) error {
+func (e *Env) reportsClose(ctx context.Context, id, kind string, flags map[string]string) error {
 	outcome, note := flags["outcome"], flags["note"]
 	if outcome != "no_action" && outcome != "banned" {
 		return errors.New("--outcome is no_action or banned")
@@ -517,12 +575,12 @@ func (e *Env) reportsClose(ctx context.Context, id string, flags map[string]stri
 	if err != nil {
 		return err
 	}
-	if ar, err := e.aiReportByID(ctx, id); err != nil {
+	if ar, err := e.aiReportIf(ctx, id, kind); err != nil {
 		return err
 	} else if ar != nil {
 		return e.aiReportClose(ctx, ar, outcome, note, rev)
 	}
-	if cr, err := e.commentReport(ctx, id); err != nil {
+	if cr, err := e.commentReportIf(ctx, id, kind); err != nil {
 		return err
 	} else if cr != nil {
 		return e.commentReportClose(ctx, cr, outcome, note, rev)
@@ -628,11 +686,11 @@ func (e *Env) closeReport(ctx context.Context, c closing, outcome, note string, 
 }
 
 // reportsHold sets or lifts the flag the retention job skips.
-func (e *Env) reportsHold(ctx context.Context, id, onOff, reason string) error {
+func (e *Env) reportsHold(ctx context.Context, id, onOff, reason, kind string) error {
 	if (onOff != "on" && onOff != "off") || reason == "" {
 		return errors.New("reports hold <id> on|off --reason <text>")
 	}
-	if cr, err := e.commentReport(ctx, id); err != nil {
+	if cr, err := e.commentReportIf(ctx, id, kind); err != nil {
 		return err
 	} else if cr != nil {
 		return e.commentReportHold(ctx, cr, onOff, reason)

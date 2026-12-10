@@ -366,11 +366,14 @@ func holdReports(ctx context.Context, tx pgx.Tx, event ids.ID, kind string, repo
 	if len(reports) == 0 {
 		return nil
 	}
-	if reportTable(kind) == nil {
+	t := reportTable(kind)
+	if t == nil {
 		return fmt.Errorf("modevents: no report kind %q", kind)
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO report_holds (kind, report_id, event_id, at) SELECT $4, r, $2, $3 FROM unnest($1::uuid[]) r
-		ON CONFLICT DO NOTHING`, reports, event, now, kind)
+	// Only reports that are there (KeepReports locked them): a hold never
+	// names a report that is gone.
+	_, err := tx.Exec(ctx, `INSERT INTO report_holds (kind, report_id, event_id, at) SELECT $4, x.`+t.ID+`, $2, $3 FROM `+t.Table+` x
+		WHERE x.`+t.ID+` = ANY($1) ON CONFLICT DO NOTHING`, reports, event, now, kind)
 	return err
 }
 
@@ -897,25 +900,31 @@ func BackfillBan(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) 
 	}
 	// The report its last ban rests on, read and kept before the decision's
 	// row is touched (the package's order).
+	// The ban's report is in the table its sanction names; one the previous
+	// build wrote names none, and its id is looked for in both: when both
+	// hold a report with it, both are kept (more evidence, never less).
 	var report *ids.ID
 	var basis, source *string
+	var kinds []string
 	err = tx.QueryRow(ctx, `SELECT s.report_id,
-			CASE WHEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id) THEN 'messages'
-				WHEN EXISTS (SELECT 1 FROM comment_reports r WHERE r.id = s.report_id) THEN 'comments' END,
-			CASE WHEN s.report_id IS NOT NULL THEN 'report' ELSE 'own' END
-		FROM sanctions s WHERE s.account_id = $1 AND s.kind = 'ban' ORDER BY s.at DESC, s.id DESC LIMIT 1`, account).Scan(&report, &basis, &source)
+			CASE s.report_kind WHEN 'message' THEN 'messages' WHEN 'comment' THEN 'comments' ELSE
+				CASE WHEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id) THEN 'messages'
+					WHEN EXISTS (SELECT 1 FROM comment_reports r WHERE r.id = s.report_id) THEN 'comments' END END,
+			CASE WHEN s.report_id IS NOT NULL THEN 'report' ELSE 'own' END,
+			CASE WHEN s.report_kind IS NOT NULL THEN ARRAY[s.report_kind] ELSE array_remove(ARRAY[
+				CASE WHEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id) THEN 'message' END,
+				CASE WHEN EXISTS (SELECT 1 FROM comment_reports r WHERE r.id = s.report_id) THEN 'comment' END], NULL) END
+		FROM sanctions s WHERE s.account_id = $1 AND s.kind = 'ban' ORDER BY s.at DESC, s.id DESC LIMIT 1`, account).Scan(&report, &basis, &source, &kinds)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return c, err
 	}
 	var reports []ids.ID
-	var kind string
-	if basis != nil {
-		kind = ReportKindOf(*basis)
-	}
-	if banned != nil && report != nil && kind != "" && banned.After(now.Add(-HoldLife)) {
+	if banned != nil && report != nil && banned.After(now.Add(-HoldLife)) {
 		reports = []ids.ID{*report}
-		if err := KeepReports(ctx, tx, kind, reports, *banned); err != nil {
-			return c, err
+		for _, kind := range kinds { // reports before comment_reports, as every path
+			if err := KeepReports(ctx, tx, kind, reports, *banned); err != nil {
+				return c, err
+			}
 		}
 	}
 	ev, err := ActiveBan(ctx, tx, account)
@@ -937,7 +946,12 @@ func BackfillBan(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) 
 			return c, err
 		}
 		c.Bans++
-		return c, holdReports(ctx, tx, e.ID, kind, reports, *banned)
+		for _, kind := range kinds {
+			if err := holdReports(ctx, tx, e.ID, kind, reports, *banned); err != nil {
+				return c, err
+			}
+		}
+		return c, nil
 	}
 	return c, nil
 }
@@ -1196,10 +1210,12 @@ const holdEnded = `(e.state <> 'active' OR h.at < $1::timestamptz - interval '18
 		AND NOT EXISTS (SELECT 1 FROM mod_appeals p WHERE p.event_id = e.id AND p.state = 'waiting')))`
 
 // expireHolds deletes the report holds that ended. The decisions are read
-// first; then each batch's decision rows are locked and the end checked
-// again in a new statement, so a decision that changed while the read ran
-// (a removal that opens a new window) is seen as it is now and its holds
-// kept. The decision row comes before its holds (the package's order).
+// first; then each decision's row is locked, in its own transaction, and
+// the end checked again in a new statement, so a decision that changed
+// while the read ran (a removal that opens a new window) is seen as it is
+// now and its holds kept. The decision row comes before its holds (the
+// package's order); one row a transaction, so it never waits in a cycle
+// with a path that locks several decisions (Delete Account).
 func expireHolds(ctx context.Context, q db.Querier, now time.Time) error {
 	pool, ok := q.(db.Beginner)
 	if !ok {
@@ -1210,15 +1226,12 @@ func expireHolds(ctx context.Context, q db.Querier, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	for len(list) > 0 {
-		n := min(len(list), 500)
-		batch := list[:n]
-		list = list[n:]
+	for _, id := range list {
 		if err := db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx, `SELECT 1 FROM mod_events WHERE id = ANY($1) ORDER BY id FOR SHARE`, batch); err != nil {
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM mod_events WHERE id = $1 FOR SHARE`, id); err != nil {
 				return err
 			}
-			_, err := tx.Exec(ctx, `DELETE FROM report_holds h USING mod_events e WHERE h.event_id = e.id AND e.id = ANY($2) AND `+holdEnded, now, batch)
+			_, err := tx.Exec(ctx, `DELETE FROM report_holds h USING mod_events e WHERE h.event_id = e.id AND e.id = $2 AND `+holdEnded, now, id)
 			return err
 		}); err != nil {
 			return err

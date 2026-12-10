@@ -190,31 +190,29 @@ WHERE c.state = 'removed' AND c.body IS NOT NULL AND l.at > now() - interval '90
 -- one between the read and the hold: a report it deleted before the lock
 -- is not found below and gets no hold; one it tries to delete after waits
 -- for this migration, then sees the release time moved (below) and keeps
--- it. A ban's report is in the table its basis names (the ban event's
--- basis is read from the same tables above).
+-- it. A ban's sanction does not say which table its report is in (a
+-- client picks report ids, so both can hold one): every report with that
+-- id is held, more evidence, never less.
+CREATE TEMPORARY TABLE ban_reports ON COMMIT DROP AS
+SELECT e.id AS event_id, e.at, s.report_id FROM mod_events e
+JOIN LATERAL (SELECT x.report_id FROM sanctions x WHERE x.account_id = e.account_id AND x.kind = 'ban'
+    ORDER BY x.at DESC, x.id DESC LIMIT 1) s ON s.report_id IS NOT NULL
+WHERE e.backfilled AND e.kind = 'ban' AND e.at > now() - interval '180 days';
+SELECT 1 FROM reports r WHERE EXISTS (SELECT 1 FROM ban_reports b WHERE b.report_id = r.report_id)
+ORDER BY r.report_id FOR UPDATE OF r;
 SELECT 1 FROM comment_reports r
 WHERE EXISTS (SELECT 1 FROM mod_events e WHERE e.backfilled AND e.kind = 'comment' AND e.comment_id = r.comment_id
     AND e.at > now() - interval '180 days')
-   OR EXISTS (SELECT 1 FROM mod_events e JOIN LATERAL (SELECT x.report_id FROM sanctions x WHERE x.account_id = e.account_id
-        AND x.kind = 'ban' ORDER BY x.at DESC, x.id DESC LIMIT 1) s ON s.report_id = r.id
-      WHERE e.backfilled AND e.kind = 'ban' AND e.basis = 'comments' AND e.at > now() - interval '180 days')
+   OR EXISTS (SELECT 1 FROM ban_reports b WHERE b.report_id = r.id)
 ORDER BY r.id FOR UPDATE OF r;
-SELECT 1 FROM reports r
-WHERE EXISTS (SELECT 1 FROM mod_events e JOIN LATERAL (SELECT x.report_id FROM sanctions x WHERE x.account_id = e.account_id
-        AND x.kind = 'ban' ORDER BY x.at DESC, x.id DESC LIMIT 1) s ON s.report_id = r.report_id
-      WHERE e.backfilled AND e.kind = 'ban' AND e.basis = 'messages' AND e.at > now() - interval '180 days')
-ORDER BY r.report_id FOR UPDATE OF r;
 INSERT INTO report_holds (kind, report_id, event_id, at)
 SELECT 'comment', r.id, e.id, e.at FROM mod_events e JOIN comment_reports r ON r.comment_id = e.comment_id
 WHERE e.backfilled AND e.kind = 'comment' AND e.at > now() - interval '180 days'
 ON CONFLICT DO NOTHING;
 INSERT INTO report_holds (kind, report_id, event_id, at)
-SELECT CASE e.basis WHEN 'messages' THEN 'message' ELSE 'comment' END, s.report_id, e.id, e.at FROM mod_events e
-JOIN LATERAL (SELECT x.report_id FROM sanctions x WHERE x.account_id = e.account_id AND x.kind = 'ban'
-    ORDER BY x.at DESC, x.id DESC LIMIT 1) s ON s.report_id IS NOT NULL
-WHERE e.backfilled AND e.kind = 'ban' AND e.basis IN ('messages', 'comments') AND e.at > now() - interval '180 days'
-  AND CASE e.basis WHEN 'messages' THEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id)
-      ELSE EXISTS (SELECT 1 FROM comment_reports r WHERE r.id = s.report_id) END
+SELECT 'message', r.report_id, b.event_id, b.at FROM ban_reports b JOIN reports r ON r.report_id = b.report_id
+UNION ALL
+SELECT 'comment', r.id, b.event_id, b.at FROM ban_reports b JOIN comment_reports r ON r.id = b.report_id
 ON CONFLICT DO NOTHING;
 
 -- The reports those decisions rest on are kept from the previous build's

@@ -452,7 +452,9 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    phone's own copy, which stays until the new key lands and a list read then is signed by it
    (the lists are the server's, and a head signed by a key the server made could claim the
    retirement). An older copy only this phone holds (an earlier Start Fresh's, not in iCloud
-   Keychain) gives way to it only when the lists show that key retired too.
+   Keychain) gives way to it only when the lists show that key retired too. A server that
+   shows no list to a device holding such a key (or a pending one) is refused: no first key is
+   made over it.
    A Start Fresh whose answer was lost, or came
    after Sign Out, is settled by the sign-out with its token before the session ends: the key
    that signs the list goes to iCloud Keychain, and without an answer the sign-out waits for its

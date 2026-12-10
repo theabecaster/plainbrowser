@@ -619,6 +619,14 @@ extension MessagesEngine {
             // A scan proved the account has a list (its checkpoint): a server showing none is
             // refused, and no first list is ever signed under it (protocol §6A step 4).
             if self.session?.joinCheckpointVersion != nil { throw MessagesError.server(code: "join_checkpoint") }
+            // So is one shown to a phone holding a key only it has (a Start Fresh still pending; a
+            // key it made that iCloud Keychain does not hold): replacing needed a list, and that
+            // key may sign it. A first key now would see it deleted once the server says yes.
+            let unsettledHere = (try? config.secrets.localAccountKey(account)).map {
+                guard case .made = $0.provenance, $0.key != accountKey else { return false }
+                return (try? config.secrets.accountKey(account, signing: $0.key.publicKey)) == nil
+            } ?? false
+            if (pendingKey != nil && pendingKey != accountKey) || unsettledHere { throw MessagesError.server(code: "list_missing") }
             let first = accountKey ?? AccountKey()
             try config.secrets.store(first, account: account)
             accountKey = first

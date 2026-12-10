@@ -377,6 +377,30 @@ struct NewDeviceJoinTests {
         #expect(try first.secrets.localAccountKey(account)?.key.publicKey == landed, "the refused key outlived the new one")
     }
 
+    /// Start Fresh's answer lost, then the server shows no list at all: the phone never makes a
+    /// first key over the one it sent, which a yes would cost; the real list brings it back.
+    @Test func aHiddenListNeverStartsAnAccountOverAPendingKey() async throws {
+        let server = FakeServer()
+        let newCloud = InMemorySecretStore()
+        let (_, new) = try await phoneWithoutTheKey(server, oldCloud: InMemorySecretStore(), newCloud: newCloud)
+        let account = try #require(ID16(uuidString: await new.accountID))
+        await server.loseAnswer("/v1/account/identity/replace", times: 1)
+        await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
+        let taken = try #require(try new.secrets.pendingAccountKey(account)).key
+        let firsts = await server.exact("POST /v1/account/identity")
+        await server.hideList(of: "ana")
+        await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
+        await new.engine.retrySetup()
+        #expect(await server.exact("POST /v1/account/identity") == firsts, "a first key over a pending one")
+        #expect(try newCloud.accountKeys(account).allSatisfy { $0.publicKey == taken.publicKey })
+        #expect(try new.secrets.pendingAccountKey(account)?.key == taken)
+
+        await server.showRealList(of: "ana")
+        await new.engine.retrySetup()
+        try await eventually("ready with the key the server took") { await new.probe.account.isReady }
+        #expect(await server.headAccountKey(account) == taken.publicKey)
+    }
+
     /// Start Fresh's answer lost, and the phone's next try finds the new key in the list: the
     /// older builds' item on this Apple Account moves off the key it replaced, so an older build
     /// signing in finds the key that serves.

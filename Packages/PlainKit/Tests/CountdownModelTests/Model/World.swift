@@ -577,6 +577,8 @@ struct Phone: Hashable, Sendable {
     var removalInFlight = false
     /// A queue read to the head finished since the last tap (§13.2: a tap is validated after it).
     var readSinceTap = true
+    /// Ghost: the sender was blocked at some point (a G11 cut outlives the unblock).
+    var blockedEver = false
     /// Ghost: the outbox actions the server refused (the event, not the reducer's decision).
     var refused: [Int] = []
     /// The person opened the chat since the delivered row appeared (§13.3 "Delivered rows").

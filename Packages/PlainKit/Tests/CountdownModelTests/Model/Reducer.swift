@@ -95,8 +95,10 @@ extension World {
         case .arming:
             if ph.request != nil { ph.rem = .armed } else { ph.rem = firedEvidence(p) ? .consumed : .none }
         case .removing(let decided):
-            if decided { ph.rem = .consumed }
-            else if ph.request != nil { ph.rem = .armed }
+            // The final fact first (G13): a request still pending means the removal never ran;
+            // the pass decides again.
+            if ph.request != nil { ph.rem = .armed }
+            else if decided { ph.rem = .consumed }
             else { ph.rem = firedEvidence(p) || ph.nseMark ? .consumed : .none }
         case .armed:
             if ph.request == nil { ph.rem = .consumed }
@@ -566,6 +568,7 @@ extension World {
             phones[p].account = a; open(p)
         case .block(let p):
             firstRemoval(p, cfg, &cov)
+            phones[p].blockedEver = true
             phones[p].blocked = true
             open(p)
             phones[p].journal.append(Entry(lc: phones[p].nextLc, kind: .cut))

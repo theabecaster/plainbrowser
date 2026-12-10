@@ -364,7 +364,7 @@ extension World {
         // Moot on this phone: the sender blocked, the history incomplete, or R left the chat
         // (G11 cuts the countdown; covered by `cardOnlyWhileKept` and the reminder properties).
         let ph = phones[p]
-        if ph.blocked || ph.historyIncomplete { return nil }
+        if ph.blockedEver || ph.historyIncomplete { return nil }
         if server.log.contains(where: { $0.kind == .leave }) { return nil }
         let counted = t.answer?.v ?? .none
         // The end as it stood before a tap (a +5 sent after the tap does not move it), and
@@ -402,6 +402,7 @@ extension World {
         // Made before the end, never counted (dropped or accepted late): this phone only, unless
         // the other phone's answer counted after it (§13.2).
         if let a = t.answer, a.phone != p, a.at > tap.at { return Set([counted] + nearEnd) }
+        if let a = t.answer, a.phone != p, a.at == tap.at { return Set([counted, tap.value] + nearEnd) }
         return nearEnd.isEmpty ? [tap.value] : Set([counted, tap.value] + nearEnd)
     }
 

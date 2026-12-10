@@ -154,8 +154,9 @@ seeds) run only with `PLAIN_SLOW_TESTS=1`. Tier 3 sets it; tiers 1 and 2 leave i
 ## Other runners
 
 - `scripts/test.sh`: what `check.sh` runs on the test Mac. Options: `--swift`, `--package-ios`,
-  `--plan`, `--only`, `--skip`, `--devices duo,17,ipad`, `--no-ui`, `--no-retry`, `--slow`.
-  With no options it runs all of `swift test` and the Smoke plan on the Duo and iPhone 17.
+  `--plan`, `--only`, `--skip`, `--devices duo,17,ipad`, `--no-ui`, `--no-retry`, `--slow`,
+  `--iterations <n>` (each UI test n times in one run, no second try: a flaky test's failure
+  count before and after a fix). With no options it runs all of `swift test` and the Smoke plan on the Duo and iPhone 17.
 - `scripts/matrix.sh`: screenshots per screen class for UI changes. Narrow it to the screens the
   change touches with `--rows` and `-only-testing:` (`docs/device-matrix.md`).
 - `scripts/perf-ab.sh`, `scripts/perf-gate.sh`: perf (`docs/development.md`).

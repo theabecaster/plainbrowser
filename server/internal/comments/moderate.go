@@ -30,6 +30,16 @@ type Target struct {
 	// By is who decides (PLAIN_OPERATOR), recorded on the event.
 	By  string
 	Now time.Time
+	// Log, when set, writes the command's audit rows in the move's own
+	// transaction, so a change is never committed without them.
+	Log func(ctx context.Context, tx pgx.Tx) error
+}
+
+func (t Target) log(ctx context.Context, tx pgx.Tx) error {
+	if t.Log == nil {
+		return nil
+	}
+	return t.Log(ctx, tx)
 }
 
 // Result is what a move did, for the command's one line.
@@ -502,7 +512,10 @@ func UpholdAppeal(ctx context.Context, pool db.Beginner, eventID ids.ID, t Targe
 					return err
 				}
 			}
-			return modevents.UpholdHidden(ctx, tx, ev, *rule, t.By, reports, t.Now)
+			if err := modevents.UpholdHidden(ctx, tx, ev, *rule, t.By, reports, t.Now); err != nil {
+				return err
+			}
+			return t.log(ctx, tx)
 		}
 		if rule != nil {
 			return errors.New("refused: --rule is only for upholding a hidden comment's appeal. Nothing changed")
@@ -510,7 +523,10 @@ func UpholdAppeal(ctx context.Context, pool db.Beginner, eventID ids.ID, t Targe
 		if code == "" {
 			code = "kept"
 		}
-		return modevents.Uphold(ctx, tx, ev, code, note, t.By, t.Now)
+		if err := modevents.Uphold(ctx, tx, ev, code, note, t.By, t.Now); err != nil {
+			return err
+		}
+		return t.log(ctx, tx)
 	})
 	return res, err
 }
@@ -542,8 +558,10 @@ func ReverseDecision(ctx context.Context, pool db.Beginner, eventID ids.ID, t Ta
 				res.Note = "the decision alone: the comment cannot come back (" + restorable(c) + ")"
 			}
 		}
-		_, err := modevents.Reverse(ctx, tx, ev, modevents.Reversal{Restored: &restored, By: t.By, Note: note, Now: t.Now})
-		return err
+		if _, err := modevents.Reverse(ctx, tx, ev, modevents.Reversal{Restored: &restored, By: t.By, Note: note, Now: t.Now}); err != nil {
+			return err
+		}
+		return t.log(ctx, tx)
 	})
 	return res, err
 }

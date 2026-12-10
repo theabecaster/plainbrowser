@@ -86,7 +86,7 @@ func closeReports(ctx context.Context, tx pgx.Tx, comment ids.ID, outcome string
 	var out []ids.ID
 	for _, c := range list {
 		host := c.host
-		if err := modevents.ReportOutcome(ctx, tx, c.reporter, c.id, c.at, &host, outcome != "no_action", now); err != nil {
+		if err := modevents.ReportOutcome(ctx, tx, modevents.ReportComment, c.reporter, c.id, c.at, &host, outcome != "no_action", now); err != nil {
 			return nil, err
 		}
 		out = append(out, c.id)

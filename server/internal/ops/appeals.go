@@ -511,24 +511,45 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 	if code != "" && !slices.Contains(modevents.AnswerCodes, code) {
 		return errors.New("--answer is kept, rule or context")
 	}
-	t := comments.Target{Account: account, Rev: rev, By: e.operator(), Now: e.Clock.Now()}
 	if note != nil {
 		e.printf("%s\n", noteWarning)
 	}
-	line, logRule := "", rule
+	// The audit rows are written in the change's own transaction: a change
+	// is never committed without them (a retry after a failure cannot add
+	// them, the revision having moved).
+	logRule := rule
+	if verb == "uphold" && ev.Kind == modevents.KindBan {
+		logRule = ev.Rule
+	}
+	if verb == "uphold" && ev.Kind == modevents.KindBan && code == "" {
+		code = "kept"
+	}
+	logNote := id.String()
+	if code != "" {
+		logNote += ": " + code
+	}
+	audit := func(ctx context.Context, tx pgx.Tx) error {
+		switch {
+		case verb == "uphold" && ev.Kind == modevents.KindComment && ev.Phase != nil && *ev.Phase == modevents.PhaseHidden && ev.Comment != nil:
+			// Upholding a hold's appeal is a removal: logged as one, so the
+			// repeat counts see it.
+			if err := e.logRowIn(ctx, tx, "comments remove", account, nil, rule, ev.Comment.String()+": appeals uphold"); err != nil {
+				return err
+			}
+		case verb == "reverse" && ev.Kind == modevents.KindBan:
+			if err := e.logRowIn(ctx, tx, "unban", account, nil, nil, "appeals reverse "+id.String()); err != nil {
+				return err
+			}
+		}
+		return e.logRowIn(ctx, tx, "appeals "+verb, account, nil, logRule, logNote)
+	}
+	t := comments.Target{Account: account, Rev: rev, By: e.operator(), Now: e.Clock.Now(), Log: audit}
+	line := ""
 	switch {
 	case verb == "uphold" && ev.Kind == modevents.KindComment:
-		hidden := ev.Phase != nil && *ev.Phase == modevents.PhaseHidden
 		res, err := comments.UpholdAppeal(ctx, e.Pool, id, t, rule, code, note)
 		if err != nil {
 			return err
-		}
-		if hidden && ev.Comment != nil {
-			// Upholding a hold's appeal is a removal: logged as one, so the
-			// repeat counts see it.
-			if err := e.logRow(ctx, "comments remove", account, nil, rule, ev.Comment.String()+": appeals uphold"); err != nil {
-				return err
-			}
 		}
 		phase := ""
 		if res.Event.Phase != nil {
@@ -539,14 +560,10 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 		if rule != nil {
 			return errors.New("refused: --rule is only for upholding a hidden comment's appeal. Nothing changed")
 		}
-		if code == "" {
-			code = "kept"
-		}
-		upheld, _, err := e.Auth.UpholdBan(ctx, *account, id, *rev, code, note, e.operator())
+		upheld, _, err := e.Auth.UpholdBan(ctx, *account, id, *rev, code, note, e.operator(), audit)
 		if err != nil {
 			return err
 		}
-		logRule = upheld.Rule
 		line = fmt.Sprintf("%s: upheld (%s)  %s  ban  rev %d", id, code, e.handleOf(ctx, *account), upheld.Rev)
 	case ev.Kind == modevents.KindComment:
 		if rule != nil || code != "" {
@@ -567,7 +584,7 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 		if e.NoBucket {
 			return errors.New("appeals reverse of a ban lifts it, which needs the bucket (PLAIN_BUCKET_*). Nothing changed")
 		}
-		res, err := e.Auth.Unban(ctx, *account, auth.Unbanning{Rev: rev, Event: &id, Note: note, By: e.operator(), RequireAppeal: true})
+		res, err := e.Auth.Unban(ctx, *account, auth.Unbanning{Rev: rev, Event: &id, Note: note, By: e.operator(), RequireAppeal: true, Log: audit})
 		if err != nil {
 			return err
 		}
@@ -575,16 +592,9 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 		if res.Event != nil {
 			line += fmt.Sprintf("  rev %d", res.Event.Rev)
 		}
-		if err := e.logRow(ctx, "unban", account, nil, nil, "appeals reverse "+id.String()); err != nil {
-			return err
-		}
 	}
 	e.printf("%s\n", line)
-	logNote := id.String()
-	if code != "" {
-		logNote += ": " + code
-	}
-	return e.logRow(ctx, "appeals "+verb, account, nil, logRule, logNote)
+	return nil
 }
 
 // accountHistory is `account history <account_id|@handle> [--json]`

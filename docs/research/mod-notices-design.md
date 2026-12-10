@@ -795,8 +795,9 @@ Where the build differs from the text above, and why:
 - `PLAIN_MOD_NOTICES` takes `off` (default), `routes` or `all`: one variable for R1 to R3
   (routes) and R4 (push and email), so the push and email never start before the email privacy
   sentence is published.
-- `report_holds` keys on `(report_id, event_id)` with a cascade from the decision, not an
-  `owner` text. `mod_outbox` has one push row per decision revision (the sender fans out to the
+- `report_holds` keys on `(kind, report_id, event_id)` with a cascade from the decision, not an
+  `owner` text: a Messages report and a comment report can share an id (a client picks it), so
+  the kind is part of every report key, and of the reporter's entry (`report_kind`). `mod_outbox` has one push row per decision revision (the sender fans out to the
   account's signed-in devices at send time) instead of one per device; its unique key is
   `(event_id, rev, channel)`. `mod_appeals` has `alerted_at` for the operator's alert mail.
 - The reporter's entry (step 5) is a `mod_events` row of kind `report` with `outcome` `acted` or

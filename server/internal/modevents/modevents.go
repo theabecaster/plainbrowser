@@ -313,7 +313,7 @@ func RecordComment(ctx context.Context, tx pgx.Tx, a NewComment) (*Event, error)
 		toast = rev
 	}
 	if !a.Silent {
-		if err := KeepReports(ctx, tx, a.Reports, a.Now); err != nil {
+		if err := KeepReports(ctx, tx, ReportComment, a.Reports, a.Now); err != nil {
 			return nil, err
 		}
 	}
@@ -327,7 +327,7 @@ func RecordComment(ctx context.Context, tx pgx.Tx, a NewComment) (*Event, error)
 		return nil, err
 	}
 	if !a.Silent {
-		if err := holdReports(ctx, tx, e.ID, a.Reports, a.Now); err != nil {
+		if err := holdReports(ctx, tx, e.ID, ReportComment, a.Reports, a.Now); err != nil {
 			return nil, err
 		}
 	}
@@ -359,16 +359,49 @@ func insert(ctx context.Context, tx pgx.Tx, e *Event) error {
 	return err
 }
 
-// holdReports records that the event's decision rests on the reports. The
-// caller ran KeepReports on them first (the lock order: report rows before
-// event rows).
-func holdReports(ctx context.Context, tx pgx.Tx, event ids.ID, reports []ids.ID, now time.Time) error {
+// holdReports records that the event's decision rests on the reports, all
+// of one kind (ReportMessage or ReportComment). The caller ran KeepReports
+// on them first (the lock order: report rows before event rows).
+func holdReports(ctx context.Context, tx pgx.Tx, event ids.ID, kind string, reports []ids.ID, now time.Time) error {
 	if len(reports) == 0 {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO report_holds (report_id, event_id, at) SELECT r, $2, $3 FROM unnest($1::uuid[]) r
-		ON CONFLICT DO NOTHING`, reports, event, now)
+	if reportTable(kind) == nil {
+		return fmt.Errorf("modevents: no report kind %q", kind)
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO report_holds (kind, report_id, event_id, at) SELECT $4, r, $2, $3 FROM unnest($1::uuid[]) r
+		ON CONFLICT DO NOTHING`, reports, event, now, kind)
 	return err
+}
+
+// The kinds of report a decision can rest on: a Messages report (table
+// reports) or a comment report (comment_reports). A client picks a
+// report's id, so the same id can name one of each.
+const (
+	ReportMessage = "message"
+	ReportComment = "comment"
+)
+
+// ReportKindOf is the kind of report a ban of that basis rests on:
+// "messages" a Messages report, "comments" a comment report; "" for an
+// account ban, which rests on none.
+func ReportKindOf(basis string) string {
+	switch basis {
+	case "messages":
+		return ReportMessage
+	case "comments":
+		return ReportComment
+	}
+	return ""
+}
+
+func reportTable(kind string) *ReportTable {
+	for i := range ReportTables {
+		if ReportTables[i].Kind == kind {
+			return &ReportTables[i]
+		}
+	}
+	return nil
 }
 
 // ReportTable is one table of reports a decision can rest on: its
@@ -377,7 +410,7 @@ type ReportTable struct{ Kind, Table, ID string }
 
 // ReportTables are the reports a decision can rest on. Their ids are
 // unique only within their own table.
-var ReportTables = []ReportTable{{"message", "reports", "report_id"}, {"comment", "comment_reports", "id"}}
+var ReportTables = []ReportTable{{ReportMessage, "reports", "report_id"}, {ReportComment, "comment_reports", "id"}}
 
 // releaseGrace is how long both builds' expire_reports keep a report after
 // its hold was released (moderation 9).
@@ -392,37 +425,39 @@ const releaseGrace = 7 * 24 * time.Hour
 // than it was). report_keeps remembers the value it had; Expire puts it
 // back once no decision rests on the report. It locks the report rows, so
 // it runs before the decision's own row is written (the package's order).
-func KeepReports(ctx context.Context, tx pgx.Tx, reports []ids.ID, decided time.Time) error {
+func KeepReports(ctx context.Context, tx pgx.Tx, kind string, reports []ids.ID, decided time.Time) error {
 	if len(reports) == 0 {
 		return nil
 	}
+	t := reportTable(kind)
+	if t == nil {
+		return fmt.Errorf("modevents: no report kind %q", kind)
+	}
 	until := decided.Add(HoldLife - releaseGrace)
-	for _, t := range ReportTables {
-		rows, err := tx.Query(ctx, `SELECT `+t.ID+`, hold_released_at FROM `+t.Table+` WHERE `+t.ID+` = ANY($1) ORDER BY `+t.ID+` FOR UPDATE`, reports)
-		if err != nil {
+	rows, err := tx.Query(ctx, `SELECT `+t.ID+`, hold_released_at FROM `+t.Table+` WHERE `+t.ID+` = ANY($1) ORDER BY `+t.ID+` FOR UPDATE`, reports)
+	if err != nil {
+		return err
+	}
+	type found struct {
+		id  ids.ID
+		was *time.Time
+	}
+	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (found, error) {
+		var f found
+		return f, r.Scan(&f.id, &f.was)
+	})
+	if err != nil {
+		return err
+	}
+	for _, f := range list {
+		if _, err := tx.Exec(ctx, `INSERT INTO report_keeps (kind, report_id, prev_released_at, kept_until) VALUES ($1, $2, $3, $4)
+			ON CONFLICT (kind, report_id) DO UPDATE SET kept_until = greatest(report_keeps.kept_until, EXCLUDED.kept_until)`,
+			t.Kind, f.id, f.was, until); err != nil {
 			return err
 		}
-		type found struct {
-			id  ids.ID
-			was *time.Time
-		}
-		list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (found, error) {
-			var f found
-			return f, r.Scan(&f.id, &f.was)
-		})
-		if err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE `+t.Table+` SET hold_released_at = $2 WHERE `+t.ID+` = $1
+			AND (hold_released_at IS NULL OR hold_released_at < $2)`, f.id, until); err != nil {
 			return err
-		}
-		for _, f := range list {
-			if _, err := tx.Exec(ctx, `INSERT INTO report_keeps (kind, report_id, prev_released_at, kept_until) VALUES ($1, $2, $3, $4)
-				ON CONFLICT (kind, report_id) DO UPDATE SET kept_until = greatest(report_keeps.kept_until, EXCLUDED.kept_until)`,
-				t.Kind, f.id, f.was, until); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `UPDATE `+t.Table+` SET hold_released_at = $2 WHERE `+t.ID+` = $1
-				AND (hold_released_at IS NULL OR hold_released_at < $2)`, f.id, until); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
@@ -449,7 +484,7 @@ func Remove(ctx context.Context, tx pgx.Tx, e *Event, rule int, by string, repor
 }
 
 func toRemoved(ctx context.Context, tx pgx.Tx, e *Event, rule int, by string, reports []ids.ID, now time.Time) error {
-	if err := KeepReports(ctx, tx, reports, now); err != nil {
+	if err := KeepReports(ctx, tx, ReportComment, reports, now); err != nil {
 		return err
 	}
 	phase := PhaseRemoved
@@ -459,7 +494,7 @@ func toRemoved(ctx context.Context, tx pgx.Tx, e *Event, rule int, by string, re
 		appeal_until = NULL, changed_at = $4, decided_by = coalesce($5, decided_by) WHERE id = $1`, e.ID, rule, e.Rev, now, strp(by)); err != nil {
 		return err
 	}
-	return holdReports(ctx, tx, e.ID, reports, now)
+	return holdReports(ctx, tx, e.ID, ReportComment, reports, now)
 }
 
 // Reversal is how a decision is undone (E4, E5, E7).
@@ -570,7 +605,7 @@ func Unsilence(ctx context.Context, tx pgx.Tx, e *Event, reports []ids.ID, now t
 	if e.State != StateActive || !e.Silent {
 		return errors.New("refused: only an active silent removal can be unsilenced. Nothing changed")
 	}
-	if err := KeepReports(ctx, tx, reports, now); err != nil {
+	if err := KeepReports(ctx, tx, ReportComment, reports, now); err != nil {
 		return err
 	}
 	e.Silent, e.Rev, e.ChangedAt = false, e.Rev+1, now
@@ -579,7 +614,7 @@ func Unsilence(ctx context.Context, tx pgx.Tx, e *Event, reports []ids.ID, now t
 		e.ID, e.Rev, now); err != nil {
 		return err
 	}
-	return holdReports(ctx, tx, e.ID, reports, now)
+	return holdReports(ctx, tx, e.ID, ReportComment, reports, now)
 }
 
 // NewBan is E6's record: what the ban was for (design §3: messages,
@@ -606,8 +641,12 @@ func RecordBan(ctx context.Context, tx pgx.Tx, a NewBan) (*Event, error) {
 	}
 	e := &Event{ID: ids.NewV7(a.Now), Account: a.Account, Kind: KindBan, Rule: &rule, Basis: strp(a.Basis), At: a.Now,
 		Source: &source, State: StateActive, DecidedBy: strp(a.By), Rev: rev, ToastRev: rev, ChangedAt: a.Now}
+	kind := ReportKindOf(a.Basis)
 	if a.Report != nil {
-		if err := KeepReports(ctx, tx, []ids.ID{*a.Report}, a.Now); err != nil {
+		if kind == "" {
+			return nil, errors.New("modevents: a ban on a report has a basis of messages or comments")
+		}
+		if err := KeepReports(ctx, tx, kind, []ids.ID{*a.Report}, a.Now); err != nil {
 			return nil, err
 		}
 	}
@@ -615,7 +654,7 @@ func RecordBan(ctx context.Context, tx pgx.Tx, a NewBan) (*Event, error) {
 		return nil, err
 	}
 	if a.Report != nil {
-		if err := holdReports(ctx, tx, e.ID, []ids.ID{*a.Report}, a.Now); err != nil {
+		if err := holdReports(ctx, tx, e.ID, kind, []ids.ID{*a.Report}, a.Now); err != nil {
 			return nil, err
 		}
 	}
@@ -730,7 +769,12 @@ func DeleteAccount(ctx context.Context, tx pgx.Tx, account ids.ID) error {
 // which action, never the reported person's outcome. A second close with
 // another outcome changes the entry; the same outcome changes nothing. A
 // reporter whose account is gone gets nothing.
-func ReportOutcome(ctx context.Context, tx pgx.Tx, reporter, report ids.ID, received time.Time, host *string, acted bool, now time.Time) error {
+// kind is the report's (ReportMessage or ReportComment): a Messages report
+// and a comment report can share an id, and each has its own entry.
+func ReportOutcome(ctx context.Context, tx pgx.Tx, kind string, reporter, report ids.ID, received time.Time, host *string, acted bool, now time.Time) error {
+	if reportTable(kind) == nil {
+		return fmt.Errorf("modevents: no report kind %q", kind)
+	}
 	outcome := "no_action"
 	if acted {
 		outcome = "acted"
@@ -743,11 +787,11 @@ func ReportOutcome(ctx context.Context, tx pgx.Tx, reporter, report ids.ID, rece
 	} else if err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO mod_events (id, account_id, kind, at, host, state, rev, toast_rev, changed_at, report_id, outcome)
-		VALUES ($1, $2, 'report', $3, $4, 'closed', 1, 0, $5, $6, $7)
-		ON CONFLICT (report_id) WHERE kind = 'report'
+	_, err := tx.Exec(ctx, `INSERT INTO mod_events (id, account_id, kind, at, host, state, rev, toast_rev, changed_at, report_id, report_kind, outcome)
+		VALUES ($1, $2, 'report', $3, $4, 'closed', 1, 0, $5, $6, $8, $7)
+		ON CONFLICT (report_kind, report_id) WHERE kind = 'report'
 		DO UPDATE SET outcome = $7, rev = mod_events.rev + 1, changed_at = $5 WHERE mod_events.outcome IS DISTINCT FROM $7`,
-		ids.NewV7(now), reporter, received, host, now, report, outcome)
+		ids.NewV7(now), reporter, received, host, now, report, outcome, kind)
 	return err
 }
 
@@ -864,9 +908,13 @@ func BackfillBan(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) 
 		return c, err
 	}
 	var reports []ids.ID
-	if banned != nil && report != nil && banned.After(now.Add(-HoldLife)) {
+	var kind string
+	if basis != nil {
+		kind = ReportKindOf(*basis)
+	}
+	if banned != nil && report != nil && kind != "" && banned.After(now.Add(-HoldLife)) {
 		reports = []ids.ID{*report}
-		if err := KeepReports(ctx, tx, reports, *banned); err != nil {
+		if err := KeepReports(ctx, tx, kind, reports, *banned); err != nil {
 			return c, err
 		}
 	}
@@ -889,7 +937,7 @@ func BackfillBan(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) 
 			return c, err
 		}
 		c.Bans++
-		return c, holdReports(ctx, tx, e.ID, reports, *banned)
+		return c, holdReports(ctx, tx, e.ID, kind, reports, *banned)
 	}
 	return c, nil
 }
@@ -1020,7 +1068,7 @@ func BackfillComment(ctx context.Context, tx pgx.Tx, cm Comment, now time.Time) 
 		return c, err
 	}
 	// Held from the decision's own time, so the 180 days never start again.
-	if err := KeepReports(ctx, tx, reports, e.At); err != nil {
+	if err := KeepReports(ctx, tx, ReportComment, reports, e.At); err != nil {
 		return c, err
 	}
 	if e.Rev, err = nextRev(ctx, tx, `comment_id = $1 AND kind = 'comment'`, cm.ID); err != nil {
@@ -1030,7 +1078,7 @@ func BackfillComment(ctx context.Context, tx pgx.Tx, cm Comment, now time.Time) 
 	if err := insertBackfilled(ctx, tx, e); err != nil {
 		return c, err
 	}
-	return c, holdReports(ctx, tx, e.ID, reports, e.At)
+	return c, holdReports(ctx, tx, e.ID, ReportComment, reports, e.At)
 }
 
 // lastRemoval is the rule and time of a comment's last removal in ops_log.
@@ -1127,9 +1175,6 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 			AND NOT EXISTS (SELECT 1 FROM mod_appeals p WHERE p.event_id = e.id AND p.state = 'waiting')
 			AND (e.appeal_until IS NULL OR e.appeal_until < $1)
 			AND ((e.seen_rev >= e.rev AND e.changed_at < $1::timestamptz - interval '90 days') OR e.changed_at < $1::timestamptz - interval '365 days')`,
-		`DELETE FROM report_holds h USING mod_events e WHERE h.event_id = e.id AND (e.state <> 'active' OR h.at < $1::timestamptz - interval '180 days'
-			OR (e.appeal_until IS NOT NULL AND e.appeal_until < $1
-				AND NOT EXISTS (SELECT 1 FROM mod_appeals p WHERE p.event_id = e.id AND p.state = 'waiting')))`,
 		`DELETE FROM mod_targets t WHERE (t.target LIKE 'c:%' AND NOT EXISTS (SELECT 1 FROM comments c WHERE 'c:' || c.id = t.target))
 			OR (t.target LIKE 'b:%' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE 'b:' || a.id = t.target))`,
 		`DELETE FROM mod_outbox WHERE (state <> 'pending' AND done_at < $1::timestamptz - interval '7 days') OR (state = 'pending' AND not_before < $1::timestamptz - interval '7 days')`,
@@ -1138,7 +1183,48 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 			return err
 		}
 	}
+	if err := expireHolds(ctx, q, now); err != nil {
+		return err
+	}
 	return releaseKeeps(ctx, q)
+}
+
+// holdEnded is when a report hold goes: its decision is no longer active,
+// or its appeal window closed with no appeal waiting, or 180 days passed.
+const holdEnded = `(e.state <> 'active' OR h.at < $1::timestamptz - interval '180 days'
+	OR (e.appeal_until IS NOT NULL AND e.appeal_until < $1
+		AND NOT EXISTS (SELECT 1 FROM mod_appeals p WHERE p.event_id = e.id AND p.state = 'waiting')))`
+
+// expireHolds deletes the report holds that ended. The decisions are read
+// first; then each batch's decision rows are locked and the end checked
+// again in a new statement, so a decision that changed while the read ran
+// (a removal that opens a new window) is seen as it is now and its holds
+// kept. The decision row comes before its holds (the package's order).
+func expireHolds(ctx context.Context, q db.Querier, now time.Time) error {
+	pool, ok := q.(db.Beginner)
+	if !ok {
+		return errors.New("modevents: expireHolds needs a pool")
+	}
+	list, err := collectIDs(q.Query(ctx, `SELECT DISTINCT h.event_id FROM report_holds h JOIN mod_events e ON e.id = h.event_id
+		WHERE `+holdEnded+` ORDER BY 1`, now))
+	if err != nil {
+		return err
+	}
+	for len(list) > 0 {
+		n := min(len(list), 500)
+		batch := list[:n]
+		list = list[n:]
+		if err := db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM mod_events WHERE id = ANY($1) ORDER BY id FOR SHARE`, batch); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, `DELETE FROM report_holds h USING mod_events e WHERE h.event_id = e.id AND e.id = ANY($2) AND `+holdEnded, now, batch)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // releaseKeeps gives a report no decision rests on any more its own
@@ -1152,7 +1238,7 @@ func releaseKeeps(ctx context.Context, q db.Querier) error {
 	}
 	for _, t := range ReportTables {
 		list, err := collectIDs(q.Query(ctx, `SELECT k.report_id FROM report_keeps k WHERE k.kind = $1
-			AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.report_id = k.report_id) ORDER BY 1`, t.Kind))
+			AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.kind = k.kind AND h.report_id = k.report_id) ORDER BY 1`, t.Kind))
 		if err != nil {
 			return err
 		}
@@ -1164,7 +1250,7 @@ func releaseKeeps(ctx context.Context, q db.Querier) error {
 				var prev *time.Time
 				var until time.Time
 				err := tx.QueryRow(ctx, `DELETE FROM report_keeps k WHERE k.kind = $1 AND k.report_id = $2
-					AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.report_id = k.report_id)
+					AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.kind = k.kind AND h.report_id = k.report_id)
 					RETURNING prev_released_at, kept_until`, t.Kind, id).Scan(&prev, &until)
 				if errors.Is(err, pgx.ErrNoRows) {
 					return nil // a decision rests on it again
@@ -1198,7 +1284,7 @@ func PurgeReports(ctx context.Context, pool interface {
 	cond := `NOT x.hold AND x.` + received + ` < $1
 		AND (x.hold_released_at IS NULL OR x.hold_released_at < $2 OR EXISTS (SELECT 1 FROM report_keeps k WHERE k.kind = $3
 			AND k.report_id = x.` + t.ID + ` AND k.kept_until = x.hold_released_at AND (k.prev_released_at IS NULL OR k.prev_released_at < $2)))
-		AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.report_id = x.` + t.ID + `)`
+		AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.kind = $3 AND h.report_id = x.` + t.ID + `)`
 	args := []any{now.Add(-90 * 24 * time.Hour), now.Add(-releaseGrace), t.Kind}
 	list, err := collectIDs(pool.Query(ctx, `SELECT x.`+t.ID+` FROM `+t.Table+` x WHERE `+cond+` ORDER BY 1`, args...))
 	if err != nil {

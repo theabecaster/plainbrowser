@@ -207,7 +207,7 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID, 
 			// lifted the ban) is repaired first, so the new one can be
 			// recorded.
 			if report != nil {
-				if err := modevents.KeepReports(ctx, tx, []ids.ID{*report}, now); err != nil {
+				if err := modevents.KeepReports(ctx, tx, modevents.ReportKindOf(basis), []ids.ID{*report}, now); err != nil {
 					return err
 				}
 			}
@@ -282,6 +282,9 @@ type Unbanning struct {
 	// Note is the operator's note with the answer of a waiting appeal.
 	Note *string
 	By   string
+	// Log, when set, writes the command's audit rows in the unban's own
+	// transaction, once the ban's decision changed.
+	Log func(ctx context.Context, tx pgx.Tx) error
 }
 
 // UnbanResult is what Unban did.
@@ -407,8 +410,13 @@ func (s *Service) Unban(ctx context.Context, id ids.ID, u Unbanning) (UnbanResul
 			}
 			res.Note = "already told: reversed, and the person is told"
 		}
-		_, err = modevents.Reverse(ctx, tx, ev, modevents.Reversal{By: u.By, Note: u.Note, Now: now})
-		return err
+		if _, err = modevents.Reverse(ctx, tx, ev, modevents.Reversal{By: u.By, Note: u.Note, Now: now}); err != nil {
+			return err
+		}
+		if u.Log != nil {
+			return u.Log(ctx, tx)
+		}
+		return nil
 	})
 	return res, err
 }
@@ -416,7 +424,9 @@ func (s *Service) Unban(ctx context.Context, id ids.ID, u Unbanning) (UnbanResul
 // UpholdBan is A2 for a ban's appeal: the ban stands; the appeal is
 // answered with code and note (checked by the caller). The account's row
 // is locked first, then the decision.
-func (s *Service) UpholdBan(ctx context.Context, account, event ids.ID, rev int, code string, note *string, by string) (*modevents.Event, string, error) {
+// log, when set, writes the command's audit rows in the same transaction.
+func (s *Service) UpholdBan(ctx context.Context, account, event ids.ID, rev int, code string, note *string, by string,
+	log func(ctx context.Context, tx pgx.Tx) error) (*modevents.Event, string, error) {
 	var ev *modevents.Event
 	handle := ""
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
@@ -442,7 +452,13 @@ func (s *Service) UpholdBan(ctx context.Context, account, event ids.ID, rev int,
 		if err := modevents.CheckRev(ev, &rev); err != nil {
 			return err
 		}
-		return modevents.Uphold(ctx, tx, ev, code, note, by, s.now())
+		if err := modevents.Uphold(ctx, tx, ev, code, note, by, s.now()); err != nil {
+			return err
+		}
+		if log != nil {
+			return log(ctx, tx)
+		}
+		return nil
 	})
 	return ev, handle, err
 }

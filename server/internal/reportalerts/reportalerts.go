@@ -518,7 +518,7 @@ func writeItem(b *strings.Builder, it Item, now time.Time) {
 			ban = it.Reported[0]
 		}
 		fmt.Fprintf(b, "  plain-server ban %s --rule <1-9> --report %s\n", ban, it.ID)
-		fmt.Fprintf(b, "  plain-server reports close %s --outcome no_action|banned --note \"<why>\"\n", it.ID)
+		fmt.Fprintf(b, "  plain-server reports close %s --outcome no_action|banned --note \"<why>\" --rev <n>\n", it.ID) // reports show: rev
 	case KindComment:
 		state := it.CommentState
 		switch {
@@ -544,12 +544,12 @@ func writeItem(b *strings.Builder, it Item, now time.Time) {
 			fmt.Fprintf(b, "  plain-server comments restore %s --account %s --rev <n>\n", it.Comment, account)
 		}
 		fmt.Fprintf(b, "  plain-server ban %s --rule <1-11> --comment-report %s\n", author, it.ID)
-		fmt.Fprintf(b, "  plain-server reports close %s --outcome no_action|banned --note \"<why>\"\n", it.ID)
+		fmt.Fprintf(b, "  plain-server reports close %s --outcome no_action|banned --note \"<why>\" --rev <n>\n", it.ID) // reports show: rev
 	case KindAI:
 		fmt.Fprintf(b, "AI summary report %s  %s  %s  %s ago\n", it.ID, it.Feature, AIReasons[it.Reason], Age(now, it.Received))
 		fmt.Fprintf(b, "  The summary, the page and the search are the reporter's: open with reports show.\n")
 		fmt.Fprintf(b, "  plain-server reports show %s\n", it.ID)
-		fmt.Fprintf(b, "  plain-server reports close %s --outcome no_action --note \"<what changes>\"\n", it.ID)
+		fmt.Fprintf(b, "  plain-server reports close %s --outcome no_action --note \"<what changes>\" --rev <n>\n", it.ID) // reports show: rev
 	}
 }
 

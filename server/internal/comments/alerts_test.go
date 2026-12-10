@@ -79,7 +79,7 @@ func TestReportAlertsCoalesce(t *testing.T) {
 	}
 	for _, want := range []string{first.String(), "Child safety", "0m ago", root.String(), host, "@ana", "Text: something rude",
 		"plain-server comments show " + root.String(), "plain-server comments remove " + root.String() + " --account @ana --rule <1-11>",
-		"plain-server ban @ana --rule <1-11> --comment-report " + first.String(), "plain-server reports close " + first.String(), "(visible)"} {
+		"plain-server ban @ana --rule <1-11> --comment-report " + first.String(), "plain-server reports close " + first.String(), "--note \"<why>\" --rev <n>", "(visible)"} {
 		if !strings.Contains(m.Text, want) {
 			t.Fatalf("the alert lacks %q:\n%s", want, m.Text)
 		}

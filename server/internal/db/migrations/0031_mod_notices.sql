@@ -43,13 +43,14 @@ CREATE TABLE mod_events (
     changed_at    timestamptz NOT NULL,
     backfilled    boolean NOT NULL DEFAULT false,
     report_id     uuid,                          -- kind report: the reporter's report
+    report_kind   text CHECK (report_kind IN ('message', 'comment')), -- its table (ids are unique only within one)
     outcome       text CHECK (outcome IN ('acted', 'no_action')),
     told_at       timestamptz,                   -- a push or email of it was first tried (no --mistake after)
     seen_at       timestamptz                    -- the last acknowledgment (keeps the list's pages stable)
 );
 CREATE UNIQUE INDEX mod_events_comment_active ON mod_events (comment_id) WHERE state = 'active' AND kind = 'comment';
 CREATE UNIQUE INDEX mod_events_ban_active ON mod_events (account_id) WHERE state = 'active' AND kind = 'ban';
-CREATE UNIQUE INDEX mod_events_report ON mod_events (report_id) WHERE kind = 'report';
+CREATE UNIQUE INDEX mod_events_report ON mod_events (report_kind, report_id) WHERE kind = 'report';
 CREATE INDEX mod_events_account ON mod_events (account_id, changed_at);
 CREATE INDEX mod_events_comment ON mod_events (comment_id) WHERE comment_id IS NOT NULL;
 
@@ -91,11 +92,14 @@ CREATE TABLE mod_appeals (
 CREATE INDEX mod_appeals_waiting ON mod_appeals (at) WHERE state = 'waiting';
 
 -- A report a decision rests on: expire_reports keeps a report with a row.
+-- Keyed by kind: the two report tables' ids are unique only in their own
+-- table (a client picks them).
 CREATE TABLE report_holds (
+    kind      text NOT NULL CHECK (kind IN ('message', 'comment')),
     report_id uuid NOT NULL,
     event_id  uuid NOT NULL REFERENCES mod_events (id) ON DELETE CASCADE,
     at        timestamptz NOT NULL,
-    PRIMARY KEY (report_id, event_id)
+    PRIMARY KEY (kind, report_id, event_id)
 );
 CREATE INDEX report_holds_event ON report_holds (event_id);
 
@@ -181,26 +185,46 @@ JOIN LATERAL (SELECT x.rule, x.at FROM ops_log x WHERE x.command = 'comments rem
 WHERE c.state = 'removed' AND c.body IS NOT NULL AND l.at > now() - interval '90 days'
   AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment' AND e.state = 'active');
 
--- The reports the backfilled comment decisions rest on.
-INSERT INTO report_holds (report_id, event_id, at)
-SELECT r.id, e.id, e.at FROM mod_events e JOIN comment_reports r ON r.comment_id = e.comment_id
+-- The reports the backfilled decisions rest on. Their rows are locked
+-- first, in id order, so the previous build's expire_reports cannot delete
+-- one between the read and the hold: a report it deleted before the lock
+-- is not found below and gets no hold; one it tries to delete after waits
+-- for this migration, then sees the release time moved (below) and keeps
+-- it. A ban's report is in the table its basis names (the ban event's
+-- basis is read from the same tables above).
+SELECT 1 FROM comment_reports r
+WHERE EXISTS (SELECT 1 FROM mod_events e WHERE e.backfilled AND e.kind = 'comment' AND e.comment_id = r.comment_id
+    AND e.at > now() - interval '180 days')
+   OR EXISTS (SELECT 1 FROM mod_events e JOIN LATERAL (SELECT x.report_id FROM sanctions x WHERE x.account_id = e.account_id
+        AND x.kind = 'ban' ORDER BY x.at DESC, x.id DESC LIMIT 1) s ON s.report_id = r.id
+      WHERE e.backfilled AND e.kind = 'ban' AND e.basis = 'comments' AND e.at > now() - interval '180 days')
+ORDER BY r.id FOR UPDATE OF r;
+SELECT 1 FROM reports r
+WHERE EXISTS (SELECT 1 FROM mod_events e JOIN LATERAL (SELECT x.report_id FROM sanctions x WHERE x.account_id = e.account_id
+        AND x.kind = 'ban' ORDER BY x.at DESC, x.id DESC LIMIT 1) s ON s.report_id = r.report_id
+      WHERE e.backfilled AND e.kind = 'ban' AND e.basis = 'messages' AND e.at > now() - interval '180 days')
+ORDER BY r.report_id FOR UPDATE OF r;
+INSERT INTO report_holds (kind, report_id, event_id, at)
+SELECT 'comment', r.id, e.id, e.at FROM mod_events e JOIN comment_reports r ON r.comment_id = e.comment_id
 WHERE e.backfilled AND e.kind = 'comment' AND e.at > now() - interval '180 days'
 ON CONFLICT DO NOTHING;
-INSERT INTO report_holds (report_id, event_id, at)
-SELECT s.report_id, e.id, e.at FROM mod_events e
+INSERT INTO report_holds (kind, report_id, event_id, at)
+SELECT CASE e.basis WHEN 'messages' THEN 'message' ELSE 'comment' END, s.report_id, e.id, e.at FROM mod_events e
 JOIN LATERAL (SELECT x.report_id FROM sanctions x WHERE x.account_id = e.account_id AND x.kind = 'ban'
     ORDER BY x.at DESC, x.id DESC LIMIT 1) s ON s.report_id IS NOT NULL
-WHERE e.backfilled AND e.kind = 'ban' AND e.at > now() - interval '180 days'
+WHERE e.backfilled AND e.kind = 'ban' AND e.basis IN ('messages', 'comments') AND e.at > now() - interval '180 days'
+  AND CASE e.basis WHEN 'messages' THEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id)
+      ELSE EXISTS (SELECT 1 FROM comment_reports r WHERE r.id = s.report_id) END
 ON CONFLICT DO NOTHING;
 
 -- The reports those decisions rest on are kept from the previous build's
 -- retention too (report_keeps above).
 INSERT INTO report_keeps (kind, report_id, prev_released_at, kept_until)
 SELECT 'message', r.report_id, r.hold_released_at, max(h.at) + interval '173 days'
-FROM report_holds h JOIN reports r ON r.report_id = h.report_id GROUP BY r.report_id, r.hold_released_at
+FROM report_holds h JOIN reports r ON h.kind = 'message' AND r.report_id = h.report_id GROUP BY r.report_id, r.hold_released_at
 UNION ALL
 SELECT 'comment', r.id, r.hold_released_at, max(h.at) + interval '173 days'
-FROM report_holds h JOIN comment_reports r ON r.id = h.report_id GROUP BY r.id, r.hold_released_at;
+FROM report_holds h JOIN comment_reports r ON h.kind = 'comment' AND r.id = h.report_id GROUP BY r.id, r.hold_released_at;
 UPDATE reports r SET hold_released_at = k.kept_until FROM report_keeps k
 WHERE k.kind = 'message' AND r.report_id = k.report_id AND (r.hold_released_at IS NULL OR r.hold_released_at < k.kept_until);
 UPDATE comment_reports r SET hold_released_at = k.kept_until FROM report_keeps k

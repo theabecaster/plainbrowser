@@ -139,14 +139,16 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, migrations []Migration) er
 			continue
 		}
 		// A migration that caps its lock wait (SET LOCAL lock_timeout) and hits it is tried
-		// again, so a busy live table delays the deploy instead of failing it half-way.
+		// again, so a busy live table delays the deploy instead of failing it half-way. A
+		// deadlock with the previous build (0031 locks report rows its retention deletes) is
+		// tried again too: the migration's transaction rolled back whole.
 		for try := 1; ; try++ {
 			err := apply(ctx, conn, m)
 			if err == nil {
 				break
 			}
 			var pgErr *pgconn.PgError
-			if !errors.As(err, &pgErr) || pgErr.Code != "55P03" || try == lockRetries {
+			if !errors.As(err, &pgErr) || (pgErr.Code != "55P03" && pgErr.Code != "40P01") || try == lockRetries {
 				return err
 			}
 			select {

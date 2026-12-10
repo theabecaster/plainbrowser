@@ -489,11 +489,16 @@ func (e *Env) reportsShow(ctx context.Context, id string) error {
 }
 
 func (e *Env) logRow(ctx context.Context, command string, account, report *ids.ID, rule *int, note string) error {
+	return e.logRowIn(ctx, e.Pool, command, account, report, rule, note)
+}
+
+// logRowIn is logRow in a transaction (or the pool).
+func (e *Env) logRowIn(ctx context.Context, q db.Querier, command string, account, report *ids.ID, rule *int, note string) error {
 	var n *string
 	if note != "" {
 		n = &note
 	}
-	_, err := e.Pool.Exec(ctx, `INSERT INTO ops_log (at, command, account_id, report_id, rule, note) VALUES ($1, $2, $3, $4, $5, $6)`,
+	_, err := q.Exec(ctx, `INSERT INTO ops_log (at, command, account_id, report_id, rule, note) VALUES ($1, $2, $3, $4, $5, $6)`,
 		e.Clock.Now(), command, account, report, rule, n)
 	return err
 }
@@ -552,6 +557,15 @@ type closing struct {
 	note bool
 }
 
+// kind is the reporter's entry's report kind: a Messages report or a
+// comment report (an AI report has no reporter).
+func (c closing) kind() string {
+	if c.table == "comment_reports" {
+		return modevents.ReportComment
+	}
+	return modevents.ReportMessage
+}
+
 // closeReport is reports close's one transaction, in modevents' lock
 // order: the reporter's account row, the report, then the reporter's
 // entry; the log row too, so no close commits unlogged. Under the report's
@@ -596,7 +610,7 @@ func (e *Env) closeReport(ctx context.Context, c closing, outcome, note string, 
 			return err
 		}
 		if c.reporter != nil {
-			if err := modevents.ReportOutcome(ctx, tx, *c.reporter, c.id, c.received, c.host, outcome == "banned", now); err != nil {
+			if err := modevents.ReportOutcome(ctx, tx, c.kind(), *c.reporter, c.id, c.received, c.host, outcome == "banned", now); err != nil {
 				return err
 			}
 		}

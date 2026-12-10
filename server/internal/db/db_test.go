@@ -615,3 +615,89 @@ func TestMigrationWaitsOutAnAccountWrite(t *testing.T) {
 		t.Fatalf("applied %d of %d", n, len(ms))
 	}
 }
+
+// 0031 beside the previous build's expire_reports: a report that build is
+// deleting (its DELETE not yet committed) when the migration reads the
+// reports gets no hold, so no decision rests on a report that is gone; a
+// report it did not delete keeps its hold.
+func TestModNoticesMigrationHoldsOnlyReportsThatStay(t *testing.T) {
+	ctx := context.Background()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, ms[:30]); err != nil {
+		t.Fatal(err)
+	}
+	author, reporter := [16]byte{0xAC, 3}, [16]byte{0xAC, 4}
+	comment := [16]byte{0xC0, 1}
+	going, staying := [16]byte{0x5E, 1}, [16]byte{0x5E, 2}
+	for _, a := range [][16]byte{author, reporter} {
+		if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`,
+			a, a[:]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A held comment (a decision the migration backfills) with two old
+	// reports, past the previous build's 90 days.
+	if _, err := pool.Exec(ctx, `INSERT INTO comments (id, host, account_id, body, body_hash, state, author_tag, created_at, last_reply_at, expires_at)
+		VALUES ($1, 'example.org', $2, 'x', '\x00', 'held', '\x00000000', now() - interval '100 days', now() - interval '100 days', now() + interval '200 days')`,
+		comment, author); err != nil {
+		t.Fatal(err)
+	}
+	for i, r := range [][16]byte{going, staying} {
+		if _, err := pool.Exec(ctx, `INSERT INTO comment_reports (id, comment_id, reporter, category, host, author, body_copy, created_at)
+			VALUES ($1, $2, $3, 4, 'example.org', $4, 'x', now() - interval '100 days' + $5 * interval '1 second')`,
+			r, comment, [16]byte{0xAC, 4, byte(i)}, author, i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The previous build's retention, mid-run: one report deleted, not yet
+	// committed.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `DELETE FROM comment_reports WHERE id = $1`, going); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- db.Migrate(ctx, pool, ms) }()
+	// The migration reaches the deleted row and waits for it.
+	waited := false
+	for i := 0; i < 500 && !waited; i++ {
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+			AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		waited = n > 0
+		if !waited {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if !waited {
+		t.Fatal("the migration never waited for the report being deleted")
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	var dangling, held int
+	if err := pool.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM report_holds h WHERE NOT EXISTS (SELECT 1 FROM comment_reports r WHERE r.id = h.report_id)),
+		(SELECT count(*) FROM report_holds h WHERE h.kind = 'comment' AND h.report_id = $1)`, staying).Scan(&dangling, &held); err != nil {
+		t.Fatal(err)
+	}
+	if dangling != 0 || held != 1 {
+		t.Fatalf("holds on deleted reports %d (want 0), on the staying report %d (want 1)", dangling, held)
+	}
+}

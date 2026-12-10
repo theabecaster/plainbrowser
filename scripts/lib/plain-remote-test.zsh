@@ -44,7 +44,7 @@ cat >$T/bin/ssh <<EOF
 while [[ \$1 == -* ]]; do case \$1 in -o) shift 2 ;; *) shift ;; esac; done
 h=\$1; shift
 root=$T/hosts/\$h
-[[ -d \$root && \$h != local ]] || { print -u2 "ssh: Could not resolve hostname \$h"; exit 255; }
+[[ -d \$root && \$h != local && ! -e $T/down.\$h ]] || { sleep 1; print -u2 "ssh: Could not resolve hostname \$h"; exit 255; }
 print -r -- "\$h \${\${*//\$'\\n'/ }[1,300]}" >>$T/ssh.log
 if [[ -e $T/drop-ack && "\$*" == *"echo ran"* ]]; then
   rm -f $T/drop-ack
@@ -55,7 +55,7 @@ exec env HOME=\$root/home PLAIN_REMOTE_TMP=\$root/tmp /bin/zsh -fc "\$*"
 EOF
 chmod +x $T/bin/ssh
 export PATH=$T/bin:$PATH HOME=$T/hosts/local/home PLAIN_REMOTE_TMP=$T/hosts/local/tmp
-export PLAIN_BUILD_HOSTS="mac1=fake1 mac2=fake2" PLAIN_REMOTE_SYNC=0 PLAIN_REMOTE_POLL=1 PLAIN_REMOTE_STALE=4
+export PLAIN_BUILD_HOSTS="mac1=fake1 mac2=fake2" PLAIN_LOCAL_SLOTS=2 PLAIN_REMOTE_SYNC=0 PLAIN_REMOTE_POLL=1 PLAIN_REMOTE_STALE=4
 unset ZDOTDIR PLAIN_PRIORITY PLAIN_REMOTE_SLOTS PLAIN_REMOTE_WAIT PLAIN_REMOTE_TRY PLAIN_TEST_HOST PLAIN_LANE
 
 ok() { (( checks++ )); print "  ok   $1"; }
@@ -97,7 +97,7 @@ free() { touch $T/free.$1-$2; wait_for "/usr/bin/lockf -s -t 0 -k $T/hosts/$1/tm
 reset_hosts() {
   local h
   stop_all
-  rm -f $T/stop $T/ssh.log $T/drop-ack $T/events $T/go.* $T/rc.* $T/pid.* $T/out.* $T/exit.* $T/hold.* $T/free.*
+  rm -f $T/stop $T/ssh.log $T/drop-ack $T/down.* $T/events $T/go.* $T/rc.* $T/pid.* $T/out.* $T/exit.* $T/hold.* $T/free.*
   for h in local fake1 fake2; do rm -rf $T/hosts/$h/tmp/* $T/hosts/$h/home/*(N) $T/hosts/$h/home/.*(N); done
 }
 
@@ -190,6 +190,31 @@ test_local_two() {
   check "both exit 0" wait_for "finished l1 && finished l2 && [[ \$(rc_of l1) == 0 && \$(rc_of l2) == 0 ]]" 10
   local log=$T/hosts/local/home/Library/Logs/plain-queue.log
   check "the log names both local slots" eval "[[ \$(cut -f3 $log 2>/dev/null | sort | tr '\n' ' ') == 'local local-2 ' ]]"
+}
+
+# Without PLAIN_LOCAL_SLOTS=2 this Mac keeps its one slot.
+test_local_one() {
+  export PLAIN_LOCAL_SLOTS=1
+  job m1 local
+  check "the first job starts" wait_for "started m1" 8
+  job m2 local DIR=$T/repo2
+  sleep 3
+  check "a second checkout's job waits for the one slot" eval '! started m2'
+  go m1 m2
+  check "it runs once the slot is free" wait_for "finished m1 && finished m2 && [[ \$(rc_of m2) == 0 ]]" 10
+  local log=$T/hosts/local/home/Library/Logs/plain-queue.log
+  check "both ran in slot local" eval "[[ \$(cut -f3 $log 2>/dev/null | tr '\n' ' ') == 'local local ' ]]"
+  export PLAIN_LOCAL_SLOTS=2
+}
+
+# A test Mac that does not answer never keeps a job from this Mac's free slot, and gets no ticket
+# left behind on the others.
+test_host_down() {
+  : >$T/down.fake2
+  go dn
+  job dn auto:mac1
+  check "the job runs here while a test Mac is down" wait_for "finished dn && [[ \$(rc_of dn) == 0 ]]" 20
+  check "no ticket left on the hosts that answer" eval "[[ \$(tickets local)\$(tickets fake1) == 00 ]]"
 }
 
 # Many jobs over every host: each runs exactly once, its exit status (75 too) comes back
@@ -290,7 +315,7 @@ test_mix() {
   check "no ticket left on any host" eval "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 000 ]]"
 }
 
-all=(chain first_ticket tickets priority two_slots held_lane local_two checkout sync_fail lost_answer once)
+all=(chain first_ticket tickets priority two_slots held_lane local_two local_one checkout host_down sync_fail lost_answer once)
 (( $# )) && all=($@)
 for t in $all; do
   print "plain-remote test: $t"

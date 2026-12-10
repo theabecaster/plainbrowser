@@ -54,8 +54,8 @@ lines.
 
 Every build, test and perf job runs on a test Mac (test Mac 1 or test Mac 2), never on this one,
 so the owner can keep working here. Every job goes through the shared queue,
-`~/.claude/scripts/plain-remote.zsh <host> <lane> '<command>'`: two job slots per test Mac (and two
-on this Mac, `local`, nice'd), taken in arrival order, one job per lane at a time, build and tests
+`~/.claude/scripts/plain-remote.zsh <host> <lane> '<command>'`: two job slots per test Mac (and one
+or two on this Mac, `local`, nice'd), taken in arrival order, one job per lane at a time, build and tests
 batched into one job. `scripts/check.sh` uses it for you.
 
 The repo never names a machine. The test Macs are aliases in the gitignored `scripts/local.env`:
@@ -87,13 +87,20 @@ rsync -az <mac1>:plain-lanes/<lane>/build/<path> build/      # bring results bac
 ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the lane's work is done
 ```
 
-- This Mac (`local`, or `auto:<name>` while one is free) has two job slots shared by every lane
-  (owner, 2026-12-10: 14 cores and 36 GB): `/usr/bin/lockf` on `/tmp/plain-local.lock` (slot
-  `local` in the log) and `/tmp/plain-local-2.lock` (slot `local-2`), run with `nice -n 10`, in
-  the checkout itself. After the job the matrix removes its build output (`build/sim`,
-  `build/build.log`) and its simulators. `auto:` falls back to the test Mac at once when both
-  are taken or other jobs wait for them. Two jobs of one lane at once would share the checkout's
-  `build/`: one job per lane at a time, here as on the test Macs.
+- This Mac (`local`, or `auto:<name>` while a slot is free) has job slots shared by every lane,
+  run with `nice -n 10` in the checkout itself: `/usr/bin/lockf` on `/tmp/plain-local.lock`
+  (slot `local` in the log) and, once `PLAIN_LOCAL_SLOTS=2` is set in the main checkout's
+  `scripts/local.env` (or the environment), `/tmp/plain-local-2.lock` (slot `local-2`; owner,
+  2026-12-10: 14 cores and 36 GB free for it). One job per checkout runs here at a time (they would
+  share its `build/`), under a checkout lock taken with the slot. After the job the matrix removes
+  its build output (`build/sim`, `build/build.log`) and its simulators. `auto:` falls back to the
+  test Mac at once when the slots are taken or other jobs wait for them.
+- Turn the second slot on (`PLAIN_LOCAL_SLOTS=2`) only when both hold: no queue copy from before
+  2026-12-10 is still waiting or running on this Mac (it knows one slot and no checkout lock, so a
+  job of its checkout could start beside it), and the lanes that queue jobs here run scripts from
+  this change or later (lane-unique simulator names in `test.sh`, `matrix.sh` and `perf-gate.sh`,
+  and the Device Hub lock in `duo-fold.sh`), or set their own `PLAIN_SIM_PREFIX`. Until then two
+  jobs here could share a simulator or press Device Hub at the same time. Unset it to go back.
 - It copies the checkout's sources to `<host>:~/plain-lanes/<lane>` with rsync (no `.git`, no
   build output, no `.claude`, no `local.env`), adds the gitignored signing config from the main
   checkout, and commits a snapshot there, since the scripts call git.
@@ -306,7 +313,7 @@ does not match.
 | `memoryMB` | `testMemoryWithTenTabs`: `XCTMemoryMetric`'s absolute physical footprint of the app process with ten local pages in tabs, after the gallery shows them. WebKit's processes are not counted. |
 | `heavyHitchMsPerS` | `testHeavyPageScrollHitches`: `XCTHitchMetric` while scrolling TestServer `/big` (6,300 elements, 4,000 rules) with Appearance set to Dark, so dark pages darken it. Device only. |
 
-- **Simulator (default):** trend only since 2026-12-04; the A/B below is the simulator check. Runs on the `plain-perf-duo` simulator (iPhone Duo; `PLAIN_SIM_PREFIX`
+- **Simulator (default):** trend only since 2026-12-04; the A/B below is the simulator check. Runs on the `plain-<lane>-perf-duo` simulator (iPhone Duo; `PLAIN_SIM_PREFIX`
   renames it), shut down afterwards and deleted when the run created it. Fails on a test failure or on a regression of more than 20%
   (`simRegressionTolerance` in `perf/budgets.json`) against the previous `sim` row for the same
   metric. Simulator numbers are not comparable to the device budgets.
@@ -400,8 +407,9 @@ scripts/perf-ab.sh perf-baseline --tests testLaunch,testKeystrokeToSuggestions -
 ## Simulators
 
 Create your own, named `plain-*`, and never touch others: other agents share the machine. The
-scripts use `plain-duo`, `plain-17` and `plain-perf-duo`; set `PLAIN_SIM_PREFIX` (e.g. `plain-r`) to
-get your own set. Delete yours when you finish
+scripts use `plain-<lane>-duo`, `plain-<lane>-17`, `plain-<lane>-perf-duo` and
+`plain-matrix-<lane>-<row>` (the lane: `PLAIN_LANE` or the checkout's folder name, so two jobs on
+one Mac never share one); set `PLAIN_SIM_PREFIX` (e.g. `plain-r`) to choose the prefix. Delete yours when you finish
 (`xcrun simctl delete <udid>`).
 
 Templates: a brand-new simulator spends its first boot setting itself up, minutes of CPU on a

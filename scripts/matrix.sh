@@ -14,7 +14,7 @@
 #   --out        where the shots, sheets and logs go (default build/matrix; relative paths are
 #                from the repo root). Emptied first.
 #   --host       run on this test Mac (scripts/lib/remote.zsh) and bring the results back to
-#                --out. `local`: one of this Mac's two shared slots (waits for it). `auto:<name>`:
+#                --out. `local`: a slot of this Mac's shared ones (waits for it). `auto:<name>`:
 #                this Mac's slot when one is free, else <name>. Default: PLAIN_TEST_HOST, from the
 #                environment or scripts/local.env.
 #   --local      run on this Mac even when PLAIN_TEST_HOST is set.

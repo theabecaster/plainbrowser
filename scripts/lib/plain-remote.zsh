@@ -5,9 +5,9 @@
 #
 # usage: plain-remote.zsh <host> <lane> '<command>'
 #   host: mac1 | mac2 -> that test Mac only (use when the job needs files that live only there)
-#         auto:<mac1|mac2> -> one of this Mac's two slots if free, else the first free slot on
+#         auto:<mac1|mac2> -> a slot on this Mac if free, else the first free slot on
 #                             <preferred>, then on the other test Macs (shared queue)
-#         local -> wait for one of this Mac's two slots (in arrival order, polled every 20 s)
+#         local -> wait for a slot on this Mac (in arrival order, polled every 20 s)
 #         device -> the test iPhone wired to this Mac (owner, 2026-12-07): one job at a time on
 #                   the phone, its own lock (/tmp/plain-device.lock), run in the worktree. It does
 #                   not take this Mac's slot. The job reads the phone's id from scripts/local.env.
@@ -27,7 +27,8 @@
 # Syncs the current git worktree to <host>:~/plain-lanes/<lane> (sources only: no build output,
 # no .git, no .claude), snapshots it as a git repo there (scripts call git), copies the signing
 # config, then runs <command> there under per-host slot locks: at most two jobs at a time per host
-# (this Mac too: /tmp/plain-local.lock and /tmp/plain-local-2.lock, nice'd, in the worktree).
+# (this Mac: /tmp/plain-local.lock, and /tmp/plain-local-2.lock with PLAIN_LOCAL_SLOTS=2, nice'd,
+# in the worktree, one job per worktree at a time).
 # Waiting jobs take whichever slot frees first (polled every 20 s), in arrival order (below).
 # Bring results back with: rsync -az <ssh host>:plain-lanes/<lane>/<path> <local dest>
 # Clean up when the lane's work is done (not after each job):
@@ -98,6 +99,15 @@ build_index() {
   print 0
 }
 load_build_hosts
+# This Mac's slots: 1, or 2 once PLAIN_LOCAL_SLOTS=2 is set (the environment, else the main
+# checkout's scripts/local.env, one setting for every worktree). The second slot waits for that
+# switch because two jobs at once here are only safe when every job's scripts name their
+# simulators per lane and lock Device Hub, and no queue copy from before 2026-12-10 is still
+# waiting or running here (those know one slot and no checkout lock): docs/development.md.
+local_slots=${PLAIN_LOCAL_SLOTS:-}
+[[ -z $local_slots && -n $main && -f $main/scripts/local.env ]] && local_slots=$(source $main/scripts/local.env >/dev/null 2>&1; print -r -- ${PLAIN_LOCAL_SLOTS:-})
+local_slots=${local_slots:-1}
+[[ $local_slots == (1|2) ]] || { echo "plain-remote: PLAIN_LOCAL_SLOTS is 1 or 2" >&2; exit 2; }
 no_hosts="plain-remote: no test Macs: add PLAIN_BUILD_HOSTS to scripts/local.env (see scripts/local.env.example)"
 if [[ ${1:-} == --hosts ]]; then
   (( ${#build_alias} )) || { echo $no_hosts >&2; exit 1; }
@@ -182,7 +192,8 @@ ticket=$(( prio ? 0 : 1 )).$queued.$(od -An -N4 -tu4 /dev/urandom | tr -d ' \n')
 #   go    the slots that live tickets ahead of this one need, plus this job's, fit in the host's
 #         free slots now (a both-slot job ahead counts 2, so later one-slot jobs leave its slots)
 #   wait  otherwise
-# $1 this job's ticket, $2 local (this Mac's slots) or sim (a test Mac's), $3 dead after seconds,
+# $1 this job's ticket, $2 local1 or local2 (this Mac's one or two slots) or sim (a test Mac's two),
+# $3 dead after seconds,
 # $4 the checkout's lock (local only). It runs under gate_lock, as does every ticket refresh, so a
 # ticket is never removed as dead in the moment its job refreshes it.
 gate='t=${PLAIN_REMOTE_TMP:-/tmp} me=$1 kind=$2 stale=$3 colock=${4:-}; q=$t/plain-queue
@@ -211,7 +222,11 @@ for f in "$q"/*; do
     ahead=$((ahead + n))
   fi
 done
-if [ "$kind" = local ]; then set -- "$t/plain-local.lock" "$t/plain-local-2.lock"; else set -- "$t/plain-sim-1.lock" "$t/plain-sim-2.lock"; fi
+case $kind in
+  local1) set -- "$t/plain-local.lock" ;;
+  local2) set -- "$t/plain-local.lock" "$t/plain-local-2.lock" ;;
+  *) set -- "$t/plain-sim-1.lock" "$t/plain-sim-2.lock" ;;
+esac
 free=0
 for k; do /usr/bin/lockf -s -t 0 -k "$k" true && free=$((free + 1)); done
 if [ $((ahead + mn)) -le $free ]; then echo go; else echo wait; fi'
@@ -306,7 +321,7 @@ on_host() {
 # waiton: every host this job may run on ("local" is this Mac's slots); ticketed: the hosts that
 # may hold its ticket; backoff[host]: the round until which this job leaves that host alone (its
 # sync there failed), so a lane that cannot sync never holds up the jobs behind it.
-waiton=() ticketed=() round=0 unmarked_off=()
+waiton=() ticketed=() round=0 unmarked_off=() down=()
 typeset -A backoff
 [[ $host == local || $host == auto:* ]] && waiton=(local)
 waiton+=($hosts)
@@ -315,6 +330,7 @@ put_tickets() {
   local h
   for h in $waiton; do
     backed_off $h && continue
+    (( ${down[(Ie)$h]} )) && continue
     on_host $h "$gate_lock" 'touch "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue/$1"' $ticket
     (( ${ticketed[(Ie)$h]} )) || ticketed+=($h)
   done
@@ -325,9 +341,13 @@ colock=""
 [[ -n $src ]] && colock=$qtmp/plain-local-co.$(print -rn -- $src | cksum | cut -d' ' -f1).lock
 # Removes this job's tickets, except on $1 (the host it is about to start on: the ticket there
 # goes from inside the slot, so a lost race never leaves this job out of that host's line).
+# A host whose last gate got no answer (down) is skipped: its ticket there runs out in 90 s, and
+# starting on a healthy host never waits for a host that does not answer.
 drop_tickets() {
   local keep=${1:-} h
-  for h in $ticketed; do [[ $h == $keep ]] || on_host $h 'rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue/$1"' $ticket; done
+  for h in $ticketed; do
+    [[ $h == $keep ]] || (( ${down[(Ie)$h]} )) || on_host $h 'rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue/$1"' $ticket
+  done
   ticketed=(${keep:+$keep})
 }
 napper=""
@@ -349,12 +369,13 @@ if (( prio )); then
     $sshq "$h" "touch \${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null && marked+=($h)
   done
 fi
-# This Mac's two slots (plain-local.lock, logged as slot "local", and plain-local-2.lock, slot
-# "local-2"), nice'd, in the worktree itself: the first free one. 75 = both taken.
+# This Mac's slots (plain-local.lock, logged as slot "local", and with PLAIN_LOCAL_SLOTS=2
+# plain-local-2.lock, slot "local-2"), nice'd, in the worktree itself: the first free one.
+# 75 = taken.
 run_local() {
   [[ -n $src ]] || { echo "plain-remote: local needs a git worktree" >&2; exit 2; }
   local ran r lock name
-  for name in local local-2; do
+  for name in local ${${(M)local_slots:#2}:+local-2}; do
     lock=$qtmp/plain-local.lock; [[ $name == local-2 ]] && lock=$qtmp/plain-local-2.lock
     ran=$(mktemp $qtmp/plain-remote-ran.XXXXXX) || exit 1
     rm -f $ran
@@ -401,12 +422,12 @@ sync_to() {
   (( ${synced[(Ie)$h]} )) && return 0
   # Mark the lane as in use before anything else, under the reaper's lock: a lane is never removed
   # while a job is being synced into it.
-  ssh "$h" "mkdir -p ~/plain-lanes/$lane && /usr/bin/lockf -k -t 60 \${PLAIN_REMOTE_TMP:-/tmp}/plain-lanes-reap.lock touch ~/plain-lanes/$lane/.plain-lane" || return 1
-  rsync -az --delete --exclude build --exclude .build --exclude '*.xcodeproj' --exclude .git \
+  $sshq "$h" "mkdir -p ~/plain-lanes/$lane && /usr/bin/lockf -k -t 60 \${PLAIN_REMOTE_TMP:-/tmp}/plain-lanes-reap.lock touch ~/plain-lanes/$lane/.plain-lane" || return 1
+  rsync -az --timeout=300 --delete --exclude build --exclude .build --exclude '*.xcodeproj' --exclude .git \
     --exclude 'scripts/local.env' --exclude /.claude --exclude .swiftpm --exclude DerivedData \
     --exclude node_modules --exclude .DS_Store --exclude /.plain-lane "$src/" "$h:plain-lanes/$lane/" || return 1
-  [[ -n $main && -f $main/Config/Signing.local.xcconfig ]] && rsync -az $main/Config/Signing.local.xcconfig "$h:plain-lanes/$lane/Config/"
-  ssh "$h" "cd ~/plain-lanes/$lane && rm -rf .claude && { [ -d .git ] || git init -q; grep -qx /.plain-lane .git/info/exclude 2>/dev/null || { mkdir -p .git/info; echo /.plain-lane >>.git/info/exclude; }; git rm -q --cached --ignore-unmatch .plain-lane >/dev/null 2>&1; git add -A >/dev/null 2>&1; git -c user.email=lane@local -c user.name=lane commit -qm snapshot >/dev/null 2>&1 || true; }
+  [[ -n $main && -f $main/Config/Signing.local.xcconfig ]] && rsync -az --timeout=300 $main/Config/Signing.local.xcconfig "$h:plain-lanes/$lane/Config/"
+  $sshq "$h" "cd ~/plain-lanes/$lane && rm -rf .claude && { [ -d .git ] || git init -q; grep -qx /.plain-lane .git/info/exclude 2>/dev/null || { mkdir -p .git/info; echo /.plain-lane >>.git/info/exclude; }; git rm -q --cached --ignore-unmatch .plain-lane >/dev/null 2>&1; git add -A >/dev/null 2>&1; git -c user.email=lane@local -c user.name=lane commit -qm snapshot >/dev/null 2>&1 || true; }
     /bin/sh -c ${(qq)reap} reap $lane; true"
   synced+=($h)
 }
@@ -428,8 +449,11 @@ while true; do
       $sshq "$h" "touch \${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null && unmarked_off=(${unmarked_off:#$h})
     fi
     (( ${ticketed[(Ie)$h]} )) || ticketed+=($h)
-    if [[ $h == local ]]; then v=$(on_host $h "$gate_lock" "$gate" $ticket local $stale $colock)
-    else v=$(on_host $h "$gate_lock" "$gate" $ticket sim $stale); fi
+    if [[ $h == local ]]; then v=$(on_host $h "$gate_lock" "$gate" $ticket local$local_slots $stale $colock)
+    else
+      v=$(on_host $h "$gate_lock" "$gate" $ticket sim $stale)
+      if [[ -z $v ]]; then (( ${down[(Ie)$h]} )) || down+=($h); else down=(${down:#$h}); fi
+    fi
     [[ $v == go ]] || continue
     if [[ $h == local ]]; then
       drop_tickets local
@@ -442,6 +466,7 @@ while true; do
       [[ $host == auto:* ]] && echo "plain-remote: ran on local" >&2
       exit $r
     fi
+    just_synced=0; (( sync && ! ${synced[(Ie)$h]} )) && just_synced=1
     if (( sync )) && ! sync_to $h; then
       # Out of this host's line for 3 rounds (the ticket comes back after, with its old place).
       echo "plain-remote: could not sync to ${label[$h]}; trying again in a minute" >&2
@@ -452,6 +477,12 @@ while true; do
         $sshq "$h" "rm -f \${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null; unmarked_off+=($h)
       fi
       continue
+    fi
+    # A sync can take long enough for this job's tickets to run out: refresh them, and ask the gate
+    # again, so a job never starts on an answer older than its ticket.
+    if (( sync && just_synced )); then
+      put_tickets
+      [[ $(on_host $h "$gate_lock" "$gate" $ticket sim $stale) == go ]] || continue
     fi
     drop_tickets $h
     unmark_others $h

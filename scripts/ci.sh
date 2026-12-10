@@ -90,9 +90,10 @@ cleanup_remote() {
   (( ! pushed )) && return 0
   if (( ! passed )); then
     # Not deleted: a failure's logs are the only record of its cause. An interrupted run still
-    # going is cancelled (it would hold the runners for nothing), and kept too.
+    # going is cancelled (it would hold the runners for nothing), and kept too; with --keep it
+    # goes on.
     [[ -n ${run:-} ]] || run=$(find_run 6 || true)
-    if [[ -n $run && $(gh run view $run -R $repo --json status -q .status 2>/dev/null) != completed ]]; then
+    if (( ! keep )) && [[ -n $run && $(gh run view $run -R $repo --json status -q .status 2>/dev/null) != completed ]]; then
       gh run cancel $run -R $repo >/dev/null 2>&1 || true
     fi
     if [[ -n $run ]]; then

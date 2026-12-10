@@ -142,7 +142,7 @@ if [[ $swift != none ]]; then
         --xunit-output $ROOT/build/test/swift-rerun/swift.xml) > build/test/swift-rerun.log 2>&1 || rerun_rc=$?
       # FLAKY only when the second run ended cleanly and every failed test passed in it (not
       # skipped, not missing).
-      print -l -- $fails > build/test/swift-rerun/ids.txt
+      print -rl -- $fails > build/test/swift-rerun/ids.txt
       again=(${(f)"$(python3 $results swift-unpassed build/test/swift-rerun/ids.txt build/test/swift-rerun.log build/test/swift-rerun/swift*.xml(N))"})
       if (( rerun_rc || ${#again} )); then
         failed=1

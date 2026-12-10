@@ -12,7 +12,8 @@ import UIKit
 /// A run stops at the keyboard's own move: a keyboard that goes or comes as the sheet settles (a
 /// sprung-back drag can end editing, on origin/dev too) relays the page out once for its new
 /// room, which is the keyboard's change and not the drag's. The summary says so:
-/// `keyboardMoved=1` once the sheet had stopped, `2` while it still moved (a test fails that).
+/// `keyboardMoved=1` once the sheet had stopped, `2` while it still moved or when it moved after
+/// (a test fails that).
 ///
 /// The page's scroll is recorded too. On a short screen the page stands scrolled to keep the
 /// focused field above the keyboard, and a drag down then takes the page back to its top before
@@ -75,7 +76,10 @@ enum SheetDragTrace {
             forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main
         ) { _ in
             MainActor.assumeIsolated {
-                if !frames.isEmpty, keyboardMovedAt == nil { keyboardMovedAt = frames.count }
+                if !frames.isEmpty, keyboardMovedAt == nil {
+                    keyboardMovedAt = frames.count
+                    keyboardMovedStill = stillFrames > 0
+                }
             }
         }
         let link = CADisplayLink(target: Ticker.shared, selector: #selector(Ticker.tick(_:)))
@@ -139,6 +143,8 @@ enum SheetDragTrace {
     private static var keyboardObserver: NSObjectProtocol?
     /// How many frames the run had when the keyboard began to move: the run ends there.
     private static var keyboardMovedAt: Int?
+    /// Whether the sheet stood still when the keyboard began to move.
+    private static var keyboardMovedStill = false
     private static var busySince: CFTimeInterval = 0
     private static var busy: CFTimeInterval = 0
     private static var bodies: [String: Int] = [:]
@@ -248,9 +254,10 @@ enum SheetDragTrace {
         let cut = min(keyboardMovedAt ?? frames.count, frames.count)
         let all = Array(frames.prefix(cut))
         let run = all.prefix(max(0, min(cut, frames.count - stillFrames)))
-        // 0: the keyboard stood still; 1: it moved once the sheet had stopped; 2: while it moved.
-        let moving = frames.count - stillFrames
-        let keyboardMoved = keyboardMovedAt.map { $0 < moving ? 2 : 1 } ?? 0
+        // 0: the keyboard stood still; 1: it moved once the sheet had stopped; 2: while the
+        // sheet still moved, or the sheet moved after it (its scroll may follow the keyboard).
+        let sheetMovedAfter = cut < frames.count && frames[cut...].contains { abs($0.sheetY - frames[cut - 1].sheetY) > 0.5 }
+        let keyboardMoved = keyboardMovedAt == nil ? 0 : keyboardMovedStill && !sheetMovedAfter ? 1 : 2
         frames = []
         stillFrames = 0
         stillSince = nil

@@ -89,6 +89,8 @@ final class SheetDragTests: XCTestCase {
                 let summary = traceRun(trace, number: Int(max(0, run)) + 1)
                 XCTAssertNotNil(summary, "\(scene) \(label): no trace of the drag")
                 guard let summary else { break }
+                // Checked first, so a run that the keyboard cut short is never only retried.
+                XCTAssertLessThanOrEqual(summary.value("keyboardMoved"), 1, "\(scene) \(label): the keyboard moved during the drag: \(summary.line)")
                 // Too few frames to tell (a starved Mac delivered under 3 while it moved): the
                 // same drag again, once. Never a pass on its own.
                 if summary.value("frames") < 3 {
@@ -133,10 +135,6 @@ final class SheetDragTests: XCTestCase {
         XCTAssertLessThanOrEqual(summary.value("heightChanges"), 1, "\(scene) \(label): the page relaid out while dragged: \(summary.line)")
         // A body or two may run as the finger lands or lifts; never one a frame.
         XCTAssertLessThanOrEqual(summary.value("bodies"), 4, "\(scene) \(label): the page's bodies ran while dragged: \(summary.line)")
-        // The trace stops where the keyboard moved on its own (a sprung-back drag can end
-        // editing): after the sheet stopped is the keyboard's change, while it moved is not
-        // allowed to hide the drag's frames.
-        XCTAssertLessThanOrEqual(summary.value("keyboardMoved"), 1, "\(scene) \(label): the keyboard moved during the drag: \(summary.line)")
     }
 
     struct Summary {

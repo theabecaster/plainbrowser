@@ -170,6 +170,20 @@ struct AddressPillCollapseTests {
         #expect(pill.hostLabelView.alpha == 1 && pill.hostLabelView.transform == .identity)
     }
 
+    /// A rest that narrows under the small pill (Forward's slot), same text and row: the resting
+    /// host is now drawn smaller, so the small pill takes over with its whole drawing.
+    @Test func aRestThatNarrowsUnderTheSmallPillHandsTheHostOver() throws {
+        let pill = pill(url: URL(string: "https://apple.com/"))
+        pill.setCollapse(1)
+        pill.setCollapseOutset(100, widening: 1, wideWidth: 500)
+        #expect(pill.wideHostView == nil)
+        pill.frame.size.width = 96
+        pill.layoutIfNeeded()
+        try #require(pill.restingHostScale < 1 || pill.restingHostFades, "the narrow rest draws the host smaller")
+        let wide = try #require(pill.wideHostView)
+        #expect(wide.alpha == 1 && pill.hostLabelView.alpha == 0)
+    }
+
     /// The widened glass takes taps anywhere on it, and VoiceOver sees it whole.
     @Test func theWidenedGlassTakesTapsAndIsVoiceOversFrame() {
         let pill = pill()

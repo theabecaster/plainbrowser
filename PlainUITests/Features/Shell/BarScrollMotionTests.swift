@@ -48,6 +48,7 @@ final class BarScrollMotionTests: XCTestCase {
         let state = app.descendants(matching: .any)["chrome.probe.state"]
         XCTAssertTrue(probe.waitFor(timeout: 5))
         waitForRest(state)
+        let restingWidth = samples(probe).last?.model.width ?? 0
 
         func point(_ y: CGFloat) -> XCUICoordinate { webView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y)) }
 
@@ -65,8 +66,11 @@ final class BarScrollMotionTests: XCTestCase {
         }
         // A fast flick: the bar collapses, the coast hides it.
         check("fast flick down", probe, state, reaches: 1.9) { webView.swipeUp(velocity: .fast) }
-        // A turn in the middle of the snap: a drag up while the bar is still on its way.
-        check("drag up", probe, state, returns: 0) {
+        // A turn right after a flick, with no wait for rest: a drag up as soon as the test can
+        // touch again (the page may still coast, the hide may still run; the summary says whether
+        // the touch came while the bar moved). Every frame of both is checked.
+        check("flick down, then drag up at once", probe, state, reaches: 1, returns: 0, notesInterruption: true) {
+            webView.swipeUp(velocity: .fast)
             point(0.4).press(forDuration: 0.05, thenDragTo: point(0.6), withVelocity: .fast, thenHoldForDuration: 0.3)
         }
         // A turn mid-collapse: down into the widening and held there (no coasting), then back up,
@@ -87,7 +91,10 @@ final class BarScrollMotionTests: XCTestCase {
         let reveal = samples(probe).filter { $0.time >= start }
         if let first = reveal.firstIndex(where: { $0.progress == 0 }) {
             let after = reveal[first...].prefix(2)
-            XCTAssertTrue(after.allSatisfy { $0.wideHostAlpha == 0 && $0.hostAlpha > 0 || $0.hostAlpha == 0 }, "one-step reveal: the small pill's host left with the bar")
+            // The small pill's drawing is gone with the bar's return, whatever the field does next.
+            XCTAssertTrue(after.allSatisfy { $0.wideHostAlpha == 0 }, "one-step reveal: the small pill's host left with the bar")
+            // The glass back at its resting width in the frame the bar is back.
+            XCTAssertLessThan(abs(reveal[first].model.width - restingWidth), 1, "one-step reveal: the glass at its resting width")
             // The glass as set in that frame (the probe's drawn rect is a frame behind, and the
             // next frames are the field opening).
             summaries.append(String(format: "one-step reveal: from %.2f to 0 in one frame; glass set %.1f wide in the first frame at rest", reveal[max(0, first - 1)].progress, reveal[first].model.width))
@@ -155,7 +162,8 @@ final class BarScrollMotionTests: XCTestCase {
     /// meanwhile. `reaches`: the collapse progress the gesture must get to, so its frames cover the
     /// motion they are meant to check (1 the small pill, past the widening; 2 hidden). `returns`:
     /// the progress it must come back to (0, the bar out).
-    private func check(_ name: String, _ probe: XCUIElement, _ state: XCUIElement, reaches: Double? = nil, returns: Double? = nil, gesture: () -> Void) {
+    private func check(_ name: String, _ probe: XCUIElement, _ state: XCUIElement, reaches: Double? = nil, returns: Double? = nil,
+                       notesInterruption: Bool = false, gesture: () -> Void) {
         let start = CACurrentMediaTime()
         gesture()
         waitForRest(state)
@@ -255,6 +263,14 @@ final class BarScrollMotionTests: XCTestCase {
             }
         }
         let span = (frames.last?.time ?? 0) - (frames.first?.time ?? 0)
+        if notesInterruption {
+            // A touch that began while the bar or the page still moved.
+            let interrupted = frames.indices.dropFirst(2).contains { i in
+                frames[i].tracking && !frames[i - 1].tracking
+                    && (frames[i - 1].progress != frames[i - 2].progress || frames[i - 1].offset != frames[i - 2].offset)
+            }
+            summaries.append("\(name): the second touch came \(interrupted ? "while the bar or the page moved" : "at rest")")
+        }
         summaries.append(String(format: "%@: %d frames over %.2f s (%.0f Hz); largest edge step %.1f pt/frame (%.1f while tracking, finger up to %.1f pt/frame); host pops %d",
                                 name, frames.count, span, span > 0 ? Double(frames.count - 1) / span : 0, largest, largestTracking, largestFinger, pops))
         XCTAssertTrue(steps.isEmpty, "\(name): \(steps.prefix(8).joined(separator: "; "))")

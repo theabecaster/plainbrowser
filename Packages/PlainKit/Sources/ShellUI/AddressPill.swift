@@ -408,8 +408,9 @@ final class AddressPill: UIView {
         }
         // The completion is the pill's view but follows the field's text.
         if addressField.showsCompletion { addressField.setNeedsLayout() }
-        // The small pill's host follows a host that changed under it (`prepareWideHost`).
-        if wideHostShown { applyHostWidening(hostWidening, wideWidth: wideHostWidth) }
+        // The small pill's host follows a host, or a resting fit, that changed under it
+        // (`prepareWideHost`): a narrower rest (Forward's slot) can make the two drawings differ.
+        if wideHostShown || collapseOutset > 0 { applyHostWidening(hostWidening, wideWidth: wideHostWidth) }
     }
 
     /// The glass, the rim and the soft ground under them, as drawn: the frame, less the skinny
@@ -485,8 +486,9 @@ final class AddressPill: UIView {
         glass.contentView.insertSubview(label, aboveSubview: hostLabel)
         return label
     }()
-    /// What `wideHost` was fitted from: the resting label's text, the room, the font.
-    private var wideHostKey: (text: NSAttributedString?, room: CGFloat, font: UIFont?)?
+    /// What `wideHost` was fitted from: the resting label's text, the room, the font, and whether
+    /// the resting label draws its text whole (a narrower rest can draw the same text smaller).
+    private var wideHostKey: (text: NSAttributedString?, room: CGFloat, font: UIFont?, restWhole: Bool)?
     /// The small pill's drawing differs from the resting one (`prepareWideHost`).
     private var wideHostDiffers = false
     private var wideHostShown = false
@@ -557,14 +559,16 @@ final class AddressPill: UIView {
     /// changes under the small pill.
     private func prepareWideHost(wideWidth: CGFloat) {
         let room = max(0, wideWidth - 2 * hostLeading.constant)
-        if let key = wideHostKey, key.text === hostLabel.attributedText, key.room == room, key.font == hostLabel.font { return }
-        wideHostKey = (hostLabel.attributedText, room, hostLabel.font)
+        let restWhole = hostLabel.fit == nil
+        if let key = wideHostKey, key.text === hostLabel.attributedText, key.room == room, key.font == hostLabel.font,
+           key.restWhole == restWhole { return }
+        wideHostKey = (hostLabel.attributedText, room, hostLabel.font, restWhole)
         guard let text = hostText(room: room), text.length > 0 else {
             wideHostDiffers = false
             return
         }
         // The same drawing: the same text, drawn whole at its size where it rests.
-        wideHostDiffers = !((hostLabel.attributedText.map { text.isEqual(to: $0) } ?? false) && hostLabel.fit == nil)
+        wideHostDiffers = !((hostLabel.attributedText.map { text.isEqual(to: $0) } ?? false) && restWhole)
         guard wideHostDiffers else { return }
         let label = wideHost
         label.font = hostLabel.font

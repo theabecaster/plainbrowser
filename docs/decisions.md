@@ -15153,7 +15153,9 @@ and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a f
   two motions: the pill shrank to 139 pt and then grew to 275 pt after the finger had stopped.
 - **The fix:** the pill's frame never changes while the bar moves. Its glass widens past the frame
   (`AddressPill.setCollapseOutset`; the glass, rim and soft ground placed by frame, the pill's own
-  views only, so the glyphs and the host are not laid out again for it), per frame, from the
+  views only: the pill's own pass, the glyphs' room and the host's fit and text measuring, does not
+  run for it; Auto Layout keeps the host centred in the resized glass, and the soft ground's
+  shadow follows it, one rounded rectangle a frame), per frame, from the
   collapse progress (`ChromeGeometry.phoneBarPill`): the capsules drop and fade over the first
   third (`phoneBarCapsulesGone`) while the pill keeps its place and width between them; then the
   pill widens to the row and comes to its centre over the other two thirds, at a steady pace with

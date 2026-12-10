@@ -54,9 +54,10 @@ final class CommentMentionTapTests: XCTestCase {
 
     // MARK: Cold start
 
-    /// Rows 30, 31: the tap launched Plain. The route waits for the window and the saved tabs,
-    /// then the page opens in a regular tab with the thread over it at the comment.
-    func test30_test31_aColdTapOpensANewTabWithTheCommentsAtTheComment() throws {
+    /// Rows 30, 31, 34: the tap launched Plain. The route waits for the window and the saved
+    /// tabs, then the page opens in a regular tab with the thread over it at the comment. The
+    /// window's untouched fallback tab takes the page: one tab, not two.
+    func test30_test31_test34_aColdTapOpensANewTabWithTheCommentsAtTheComment() throws {
         let app = launch(thread: "shared")
         XCTAssertTrue(sheet(app).waitFor(timeout: 60), "the thread opens over the new tab")
         XCTAssertTrue(sharedComment(app).waitFor(timeout: 30), "at the comment")
@@ -67,6 +68,20 @@ final class CommentMentionTapTests: XCTestCase {
         XCTAssertTrue(sheet(app).waitForAbsence(timeout: 10))
         expectPage(app)
         attachEveryScreen("cold-page")
+        app.buttons["tabs"].tap()
+        let cards = app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard")
+        XCTAssertTrue(waitUntil(timeout: 10) { cards.count == 1 }, "the fallback tab took the page")
+    }
+
+    /// Row 37: a mentioned reply opens under its parent.
+    func test37_aColdTapOnAReplyOpensItUnderItsParent() throws {
+        let app = launch(thread: "shared-reply")
+        XCTAssertTrue(sheet(app).waitFor(timeout: 60), "the thread opens over the new tab")
+        let reply = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@", "Turn off its animations in the puzzle's settings.")
+        ).firstMatch
+        XCTAssertTrue(reply.waitFor(timeout: 30), "the reply shows, under its parent")
+        attachEveryScreen("cold-reply")
     }
 
     /// Row 35: the comment is gone. The thread opens at its top with "This comment is no longer

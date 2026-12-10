@@ -142,13 +142,18 @@ public final class NoticesCenter {
     /// never brings them back.
     @ObservationIgnored private var removedAt: [String: Int] = [:]
     /// Bumped by each first-page read: a later page of an older list is dropped.
-    @ObservationIgnored private var listEpoch = 0
-    /// Which read of the list the pages follow: the list's end asks for its next page again
-    /// when a read replaces the list (a page asked before is dropped).
+    /// Which read of the list the pages follow. Observed: the list's end asks for its next page
+    /// again when a read replaces the list (a page asked before is dropped), even when the new
+    /// first page is the same as the old.
+    private var listEpoch = 0
     public var pagesOf: Int { listEpoch }
-    /// The account push's tap came before Plain became active: the open about to begin shows
-    /// Notices, so it takes no toast.
-    @ObservationIgnored private var tapOpensNext = false
+    /// The page under way: the list it was asked of, and which call it is.
+    @ObservationIgnored private var paging: (task: Task<Void, Never>, epoch: Int, id: Int)?
+    @ObservationIgnored private var pagingID = 0
+    /// The account push's tap came before Plain became active, and when: the open about to
+    /// begin shows Notices, so it takes no toast. A tap whose activation never came within the
+    /// open's wait (`NotificationChoices.openWait`) is forgotten.
+    @ObservationIgnored private var tapOpensNext: Date?
     /// The server's limit, by entry, until it lifts: Cancel and reopening never get around it.
     @ObservationIgnored private var limitedUntil: [String: Date] = [:]
     /// The decision each open field was written against (its phase and revision): a send names
@@ -219,8 +224,8 @@ public final class NoticesCenter {
 
     /// A new open: one toast may show again. Only an activation calls it, never an account change.
     public func beginOpen() {
-        toldThisOpen = tapOpensNext
-        tapOpensNext = false
+        toldThisOpen = tapOpensNext.map { now().timeIntervalSince($0) <= Double(NotificationChoices.openWait) } ?? false
+        tapOpensNext = nil
         // What was read before this open may have changed since.
         listFresh = false
     }
@@ -233,7 +238,7 @@ public final class NoticesCenter {
     /// either (its activation can come after the tap).
     public func notificationTapped(active: Bool) {
         toldThisOpen = true
-        if !active { tapOpensNext = true }
+        tapOpensNext = active ? nil : now()
     }
 
     /// Where the account update's tap opens the Passport.
@@ -388,10 +393,32 @@ public final class NoticesCenter {
             waited = readingID
             await reading.value
         }
-        guard let cursor = next, !isLoadingMore else { return }
+        // A page asked of a list a read has since replaced ends first (its answer is dropped);
+        // then this list's page is asked.
+        while let old = paging, old.epoch != listEpoch { await old.task.value }
+        guard !Task.isCancelled else { return }
+        // This list's page is already under way: its end is this call's.
+        if let current = paging {
+            await current.task.value
+            return
+        }
+        guard let cursor = next else { return }
+        pagingID &+= 1
+        let id = pagingID
+        let epoch = listEpoch
+        let task = Task { [weak self] in
+            await self?.page(before: cursor, epoch: epoch)
+            guard let self, self.paging?.id == id else { return }
+            self.paging = nil
+        }
+        paging = (task, epoch, id)
+        await task.value
+    }
+
+    /// One page after `cursor`, for the list read at `epoch`.
+    private func page(before cursor: String, epoch: Int) async {
         let generation = self.generation
         let started = nextTick()
-        let epoch = listEpoch
         isLoadingMore = true
         defer { if generation == self.generation { isLoadingMore = false } }
         do {
@@ -432,6 +459,7 @@ public final class NoticesCenter {
         outOfPlace = []
         answeredDuringRead = []
         typingIn = nil
+        tapOpensNext = nil
         sendStarted = [:]
         listFresh = false
         toldAt = [:]

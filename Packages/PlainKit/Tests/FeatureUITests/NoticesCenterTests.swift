@@ -839,6 +839,43 @@ import Testing
         #expect(await center.claimToast()?.id == "r1", "the next open shows it")
     }
 
+    /// A page asked of a list a push's read then replaced: its answer is dropped, and the list's
+    /// end, asking again while that page is still on its way, gets the new list's page (it waits
+    /// for the old one rather than giving up).
+    @Test func aPageAskedAgainWhileTheOldOneUnwindsIsLoaded() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
+        let box = CenterBox()
+        let ordered = Ordered(server: server, after: { url in
+            guard box.armed, !box.hooked, url.query?.contains("before") == true, let center = box.center else { return }
+            box.hooked = true
+            // The server answered the page; before it arrives, a push reads the list again and
+            // the list's end asks for its page once more.
+            await center.refresh(force: true)
+            box.waiters = [Task { @MainActor in await center.loadMore() }]
+            for _ in 0..<20 { await Task.yield() }
+        })
+        let center = NoticesCenter(client: NoticesClient(transport: ordered, now: { Self.now }), now: { Self.now })
+        box.center = center
+        await center.refresh(force: true)
+        box.armed = true
+        await center.loadMore()
+        for waiter in box.waiters { await waiter.value }
+        #expect(box.hooked)
+        #expect(center.notices.count == 60, "the new list's page arrived")
+    }
+
+    /// The account push tapped while Plain was not in front, its open never coming (a sign-out
+    /// meanwhile): the next open's toast is not taken.
+    @Test func anAbandonedTapLeavesTheNextOpensToast() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        center.notificationTapped(active: false)
+        center.reset()
+        await center.becameActive()
+        #expect(await center.claimToast()?.id == "r1")
+    }
+
     /// An acknowledgment answered with an older revision than it asked: the entry is asked again,
     /// never left a placeholder with no Try Again.
     @Test func anOlderAcknowledgmentIsAskedAgain() async throws {

@@ -499,13 +499,20 @@ public final class NoticesCenter {
             return nil
         }
         if let spending { release(spending) }
-        // The answer may have moved the entry on (a newer revision acknowledged in turn).
-        guard !toldThisOpen, let now = notice(candidate.id), acknowledged.contains(now.key), let kind = NoticeRules.toastKind(now) else {
+        // The answer may have moved the entry on (a newer revision acknowledged in turn), to one
+        // that gets no toast: the server's word, nothing owed.
+        guard let now = notice(candidate.id), acknowledged.contains(now.key), let kind = NoticeRules.toastKind(now) else {
             return nil
         }
         let toast = Toast(id: now.id, kind: kind, host: now.host, session: session, rev: now.rev, claimedAt: claimedAt)
         // Notices showed it while the server answered: it was seen there.
         if told(toast, since: claimedAt) { return nil }
+        // This open stopped taking a toast meanwhile (the account push opened Notices): owed to a
+        // later open, unless Notices draws its row first.
+        guard !toldThisOpen else {
+            keep(toast)
+            return nil
+        }
         toldThisOpen = true
         // The shell shows it now, or holds it (`hold`).
         Signposts.signposter.emitEvent(Signposts.noticesToast)
@@ -552,8 +559,21 @@ public final class NoticesCenter {
                 do {
                     let page = try await client.list()
                     guard held.session == session else { return false }
-                    guard let listed = page.notices.first(where: { $0.id == held.id }) else { return false }
-                    now = listed
+                    if let listed = page.notices.first(where: { $0.id == held.id }) {
+                        now = listed
+                    } else if page.next == nil {
+                        // Every entry read, and not one of them: gone.
+                        return false
+                    } else {
+                        // Notices are on (they may have just come back): the entry's own answer
+                        // says now.
+                        do {
+                            now = try await client.one(held.id)
+                        } catch {
+                            guard held.session == session else { return false }
+                            return error == .notFound ? false : nil
+                        }
+                    }
                 } catch {
                     if case .unavailable = error, held.session == session { handle(error, line: false) }
                     return held.session == session ? nil : false

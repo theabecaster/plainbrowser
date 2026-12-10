@@ -44,9 +44,9 @@ struct NoticesView: View {
                     if center.isDrawable(notice) {
                         NoticeEntryView(notice: notice, center: center, environment: environment)
                             .transition(arrival)
-                            // Drawn: a toast for it would tell it twice (one never scrolled to
-                            // keeps its toast).
-                            .onAppear { center.told([notice.id]) }
+                            // Drawn, at each revision it shows: a toast for it would tell it twice
+                            // (one never scrolled to keeps its toast).
+                            .task(id: notice.key) { center.told([notice.id]) }
                     } else {
                         // Not acknowledged yet: a quiet placeholder until the server agrees it
                         // was shown (only entries that come on screen are acknowledged).

@@ -899,6 +899,56 @@ import Testing
         #expect(await center.claimToast()?.id == "r1")
     }
 
+    // MARK: Review round 15 (Codex)
+
+    /// The account push opened Notices while the claim was with the server: the toast is owed to
+    /// a later open, not dropped.
+    @Test func aClaimThatThisOpenCanNoLongerShowIsKeptForTheNext() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), toast: true)
+        let box = CenterBox()
+        let hooked = Hooked(server: server) { path in
+            guard path.hasSuffix("/notices/seen"), let center = box.center else { return }
+            center.noToastThisOpen()
+        }
+        let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now })
+        box.center = center
+        await center.becameActive()
+        #expect(await center.claimToast() == nil)
+        #expect(center.heldToast?.id == "r1")
+        center.beginOpen()
+        #expect(await center.claimToast()?.id == "r1")
+    }
+
+    /// The one-entry check meets Notices off, and they are back for the list: the entry, past the
+    /// first page, is asked for again, and its toast shows.
+    @Test func aNotFoundThatWasNoticesOffIsAskedAgainOnceTheyAreBack() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(ModerationNotice(id: "r1", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now.addingTimeInterval(-3600), host: "example.com", text: "x"), toast: true)
+        for i in 0..<50 {
+            await server.add(ModerationNotice(id: "h\(i)", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now.addingTimeInterval(Double(i + 1)), text: "x"))
+        }
+        let box = CenterBox()
+        let hooked = Hooked(server: server) { path in
+            guard box.hooked else { return }
+            if path.hasSuffix("/notices/r1") {
+                box.ones += 1
+                // Off for the first check only.
+                await server.setRoutesOff(box.ones == 1)
+            } else if path.hasSuffix("/notices") {
+                await server.setRoutesOff(false)
+            }
+        }
+        let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now })
+        await center.becameActive()
+        center.hold(try #require(await center.claimToast()))
+        await center.becameActive()
+        #expect(center.notice("r1") == nil)
+        box.hooked = true
+        #expect(await center.claimToast()?.id == "r1")
+        #expect(box.ones == 2)
+    }
+
     // MARK: Wording
 
     /// A release build's entries point at production's support page, never dev's.
@@ -924,6 +974,7 @@ private final class CenterBox {
     var defaults: UserDefaults?
     var keptAfterTold: Bool?
     var hooked = false
+    var ones = 0
     var later: NoticesCenter.Toast?
 }
 

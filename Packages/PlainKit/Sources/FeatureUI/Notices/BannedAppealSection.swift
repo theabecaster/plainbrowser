@@ -28,6 +28,9 @@ struct BannedAppealSection: View {
                     .font(.subheadline)
                     .foregroundStyle(Style.ink)
                     .transition(.opacity)
+                    // Drawn, at each revision it shows: no toast says it again (another entry's
+                    // toast waits).
+                    .task(id: ban.key) { notices.told([ban.id]) }
                 standing(ban)
                     .transition(.opacity)
             } else {
@@ -58,8 +61,6 @@ struct BannedAppealSection: View {
             await notices.refresh(force: notices.ban == nil)
             await acknowledgeBan()
             asked = true
-            // The ban notice told the ban: no held toast says it again (another entry's waits).
-            if let ban = notices.ban { notices.told([ban.id]) }
         }
         // A newer revision of the ban (its appeal answered) while this is on screen: acknowledged
         // in turn, so its answer shows here.

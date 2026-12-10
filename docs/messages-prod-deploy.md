@@ -451,6 +451,7 @@ layer; without `PLAIN_TEAM_AI_KEY`, or with `PLAIN_TEAM_AI=off`, it never calls 
 | `PLAIN_TEAM_MAIL_DAILY` | Unset (2) on Resend's free plan; raise it after Resend Pro |
 | `PLAIN_TEAM_AI` | Unset (`on`); `off` is the kill switch: the bot never calls the provider |
 | `PLAIN_TEAM_AI_PROVIDER`, `PLAIN_TEAM_AI_MODEL`, `PLAIN_TEAM_AI_KEY` | Read by the assist package (§18); the key is the one the owner made |
+| `PLAIN_TEAM_AI_CONCURRENCY`, `PLAIN_TEAM_AI_TOTAL_DAY` | Unset: 4 calls at once and 1,000 answers a day; for a launch at ten times today's caps, 12 and 5,000 (design §8.5) |
 | `PLAIN_TEAM_BUCKET_NAME`, `PLAIN_TEAM_BUCKET_ENDPOINT`, `PLAIN_TEAM_BUCKET_REGION`, `PLAIN_TEAM_BUCKET_ACCESS_KEY_ID`, `PLAIN_TEAM_BUCKET_SECRET_ACCESS_KEY` | Step 1, as references |
 | `PLAIN_TEAM_AGE_IDENTITY`, `PLAIN_TEAM_AGE_RECIPIENT` | Step 5 |
 | `PLAIN_TEAM_HELP_DIR` | The shipped help bundles (`help-<build>.json`), as the assist package reads them; `feedback reply --place` also takes a newer build's places from them |

@@ -436,6 +436,33 @@ The fallback is whichever of the first two passes second.
 
 ### 4.6 Keys the owner creates (for the lead)
 
+**Note for the owner (the lead passes this on as is):**
+
+> Abe, Plain Team's answers need an AI provider, and I can't choose one fairly until two of them
+> answer our 196 test questions. Please make two keys, one each at OpenAI and Anthropic; after the
+> test you delete the loser's key.
+>
+> - **OpenAI, model `gpt-6-luna`** (my likely pick): $0.10 per million words-pieces in, $0.50 out,
+>   about $0.0005 an answer; fastest first words of the cheap models (about 1.4 s); does not train
+>   on what we send; keeps it up to 30 days for abuse checks only. Create it at
+>   platform.openai.com/api-keys, in a new project "Plain Team" (service account key). Buy $5 of
+>   credit (that also unlocks the limits we need). Set the project's spend limit to $10 a month,
+>   hard limit: project settings › Limits.
+> - **Anthropic, Claude Haiku 5.5** (runner-up until tested): same price; also no training. Its
+>   speed with thinking off is unmeasured, its retention pages disagree (30 days or less), and a
+>   new account may start on lower limits that can refuse a launch rush. Create it at
+>   platform.claude.com, Settings › Workspaces › new workspace "Plain Team" › API keys. Set that
+>   workspace's monthly spend limit to $10 at platform.claude.com/spending/spend-limits.
+> - Gemini was not chosen: about 2.6 times the price for new projects, logs kept 55 days.
+>
+> Send each key to the lead privately; he puts them in `PLAIN_TEAM_EVAL_OPENAI_KEY` and
+> `PLAIN_TEAM_EVAL_ANTHROPIC_KEY` for the test (about $0.20 for both), then the winner's in
+> `PLAIN_TEAM_AI_KEY` on the bot. The winner must pass the quality bar, or no AI ships.
+> Expected cost with every question answered by AI: about **$2** in the launch month (5,000
+> sign-ups), **$0.30 a month** after that, **$21** in a launch month at ten times today's caps
+> (we'd raise the cap to $25 for that month), **$3 a month** after it. The $10 cap holds except
+> in that last launch month; when a cap is hit, answers come from Plain's built-in help instead.
+
 Verified on each provider's own pages on 2026-12-09 (§16, "Build-time checks"). Ask for the
 **OpenAI key first** (provisional rank 1, and its spend limit is a documented hard stop), then the
 **Anthropic key** (same price; the eval picks between them). Gemini only if both fail the eval:
@@ -457,6 +484,7 @@ log (`railway variables set --service plain-team <NAME> --skip-deploys`):
 | `PLAIN_TEAM_AI_KEY` | the key (secret) |
 | `PLAIN_TEAM_AI` | `off` stops every provider call at once (the kill switch) |
 | `PLAIN_TEAM_AI_DAILY_USD`, `PLAIN_TEAM_AI_MONTHLY_USD` | optional; defaults 0.50 and 10 (the bot's own wall, under the provider's) |
+| `PLAIN_TEAM_AI_CONCURRENCY`, `PLAIN_TEAM_AI_TOTAL_DAY` | optional; defaults 4 calls at once (1 to 16) and 1,000 answers a day (1 to 20,000); raise for a 10x launch (§8.5) |
 | `PLAIN_TEAM_HELP_DIR` | the folder of `help-<build>.json`, one per shipped build |
 
 For the eval on a lead machine (never on the bot host): `PLAIN_TEAM_EVAL_OPENAI_KEY`,
@@ -815,10 +843,114 @@ from plain-mod is answered "accepted" only after its commit is confirmed in the 
 - **When the server itself is down,** its watchdog is too; that is the server's own outage, which
   `/readyz` monitoring already covers, not a new gap.
 
-### 8.5 Load
+### 8.5 Volume (owner, 2026-12-09: "keep in mind our projected volume")
 
-Greetings at most 500 a day plus a 200-a-day backfill; reports capped (§9.6); Abraham's replies by
-hand; layer 2 at most 500 answers a day. Idle almost all the time.
+Everything below is sized from these numbers. **They are assumptions; the owner can correct any of
+them** and the tables follow by arithmetic.
+
+**Assumptions.** Production caps today: 5,000 accounts, 500 sign-ups a day (owner decision,
+2026-12-09); 7 active accounts now; every new account gets Plain Team as a friend. Of new accounts,
+30 % ask anything in their first month, 3 questions each; of settled accounts, 5 % ask in a month,
+2 questions each; 2 % of accounts are deleted and replaced each month at the cap. Upper bound for
+money and load: **every question reaches the model** (in practice fewer do: safety, "tell Abe" and
+small talk are answered on the phone, and only people who tapped Continue are sent). A launch post
+brings 300 sign-ups in its first hour, half of them ask twice in that hour, and the busiest minute
+is 4 times the hour's average. An answer is the retrieval prompt (§4.4): about 4,000 tokens in,
+150 out, no cache.
+
+| | Launch month | Steady, at the 5,000 cap | 10x launch month (caps raised to 50,000 and 5,000 a day) | 10x steady |
+|---|---|---|---|---|
+| Sign-ups a day | 500 for 10 days, then the cap | about 3 | 5,000 for 10 days | about 33 |
+| Questions a month (= answers, upper bound) | 4,500 | 600 | 45,000 | 6,000 |
+| Busiest day | 450 | about 60 | 4,500 | about 600 |
+| Busiest minute (launch-post hour: 300 / 3,000 questions) | 20 | 3 | 200 | 20 |
+| Tokens a minute at the busiest minute | 83K | 12K | 830K | 83K |
+
+**Money a month, upper bound** (prices §4.4: `gpt-6-luna` and Haiku 5.5 $0.000475 an answer,
+Gemini 3.1 Flash-Lite $0.00123 before its unavoidable minimal thinking):
+
+| | Launch month | Steady | 10x launch month | 10x steady |
+|---|---|---|---|---|
+| OpenAI `gpt-6-luna` | $2.14 | $0.29 | $21.38 | $2.85 |
+| Anthropic Claude Haiku 5.5 | $2.14 | $0.29 | $21.38 | $2.85 |
+| Google Gemini 3.1 Flash-Lite | $5.54 | $0.74 | $55.35 | $7.38 |
+| $10 a month holds? | Yes, all three | Yes, all three | **No, none** | Yes, all three |
+
+The $10 cap holds at launch and at steady state on every candidate. In a 10x launch month it does
+not: the right cap there is **$25** on `gpt-6-luna` or Haiku 5.5 (**$60** on Gemini), back to $10
+once steady. The bot's own daily wall (`PLAIN_TEAM_AI_DAILY_USD`, default $0.50, about 1,050
+answers on the first two, 400 on Gemini) and its day total (`PLAIN_TEAM_AI_TOTAL_DAY`, default
+1,000) carry the launch month's busiest day (450) on the first two; on Gemini the last 40 or so of
+that day get the article answer. **When any wall is hit** (the bot's daily or monthly budget, its
+day total, or the provider's own spend limit), the bot answers "articles" and the phone answers
+from its own help with "Open …" cards, the same as without consent: no error, no promise of a
+later answer, and the chat stays usable. The budget resets at midnight UTC (day) or on the 1st
+(month). For a 10x month the lead raises the three variables (`PLAIN_TEAM_AI_MONTHLY_USD` 25,
+`PLAIN_TEAM_AI_DAILY_USD` 2.50, `PLAIN_TEAM_AI_TOTAL_DAY` 5,000) and the provider's limit; no
+release.
+
+**Provider rate limits at the tier a new account starts on** (fetched 2026-12-09):
+
+| | Starting tier | Requests a minute | Tokens a minute | Fits the 10x minute (200 req, 830K tokens)? | How tiers rise |
+|---|---|---|---|---|---|
+| OpenAI `gpt-6-luna` | Build, after $5 of credit bought (developers.openai.com/api/docs/models/gpt-6-luna; …/guides/rate-limits) | 5,000 | 2,000,000 | Yes, 25x and 2.4x headroom | Automatic on total credit bought: Launch at $100, Grow at $500; Build's usage limit is $500 a month |
+| Anthropic Claude Haiku 5.5 | Start (platform.claude.com/docs/en/api/rate-limits) | 4,000 | 2,000,000 in (uncached), 400,000 out | Yes on paper. **But** new organizations may begin in an unpublished, lower "Evaluation" tier, and "ramp limits" refuse a sharp rise in use even under the limits; a cold launch burst could get 429s | Automatic with usage history; Start's spend cap is $500 a month |
+| Google Gemini 3.1 Flash-Lite | Tier 1, after $5 prepaid (aistudio.google.com/docs/rate-limits) | **Not published**: shown only in AI Studio after sign-in (UNVERIFIED) | Not published | Unknown | Tier 2 at $100 prepaid; a $10 per 10 minutes spend rate on Tier 1; Tier 1 cap $250 a month |
+
+**Latency under that load.** These volumes are far under every provider's limit, so its latency is
+its normal one: `gpt-6-luna` about 1.4 s to the first token and about 2.5 to 3 s for a whole
+150-token answer (third-party figures, §4.4); Haiku 5.5 with thinking off and Gemini UNMEASURED
+until the eval keys exist. The person sees the typing dots meanwhile; the phone's 6-second wait
+(`teamCloudAnswerWait`) and the bot's 4.5-second deadline hold.
+
+**The bot's own throughput** (one process on the `plain-team` Railway service):
+- *Calls at once:* `PLAIN_TEAM_AI_CONCURRENCY`, default 4 (ceiling 16); the bot runs as many
+  question workers. At about 3 s a call, 4 carry 80 answers a minute: 4 times the launch minute.
+  The 10x minute needs about 10 in flight (200 a minute x 3 s): the lead sets 12. A question that
+  finds no free call within 1 s is answered "articles" at once, so a burst degrades to the
+  no-model answer, never to a hang. Per person: 3 a minute and 10 a day; past that, articles.
+- *Sending:* every answer is a `team_a` control bundle and every welcome a message bundle from
+  the one Plain Team account. A person may send 30 messages and 120 other bundles a minute; the
+  team account now gets 10 times that (300 and 1,200; server `teamRateFactor`, tested), so the
+  10x minute's 200 answers plus 20 welcomes fit.
+- *Stream:* one event stream for the bot's device; each question is one queue row and each answer
+  one bundle, a few kilobytes each: about 1 MB a minute at the 10x peak.
+- *Memory:* about 30 MB idle; each call in flight holds a request and a reply (tens of
+  kilobytes), so 16 at once stay under 50 MB. The state file grows with conversations (measured
+  on the server: 10,000 DMs list in 2 s; §7.2), a few hundred MB at 50,000 accounts on the 1 GB
+  volume.
+- *Railway cost:* about $1 a month at launch and steady state; at most about $9 with the service
+  held to 0.25 vCPU and 256 MB (§8.1). At 10x raise memory to 512 MB (at most about $12 with
+  0.25 vCPU). Either way it shares the owner's **$20 Railway hard limit** with the server, and at
+  10x the server's own use (50,000 accounts) is what will press on it first: that limit must
+  rise before the caps do.
+
+**Email.** Bug reports reach Abe as at most `PLAIN_TEAM_MAIL_DAILY` digests a day (default 2),
+health alerts through the server's report-alert path (8 a day), so Plain Team adds at most about
+10 mails a day in any scenario, well within Resend's free plan (100 a day, 3,000 a month;
+resend.com/pricing, 2026-12-09). The pressure is elsewhere: the server's **sign-in codes** share
+that Resend account, and 500 sign-ups a day means hundreds of codes a day, past the free plan's
+100. **Resend Pro ($20 a month, 50,000 mails, no daily cap) is needed for the launch itself,
+whatever Plain Team does**; at 10x (5,000 sign-ups a day, about 150,000 codes in the launch
+month, about 50,000 codes) the $20 tier is used up and the $35 tier (100,000) is the floor; the
+plan is sized with the server.
+
+**Welcome fan-out.** One welcome per sign-up: 500 a day at the cap. The bot sends at most 20
+welcomes a minute, answers and reports first (two queues), so a launch hour's 300 sign-ups are all
+greeted within 15 minutes and no answer waits behind them; at 10x (3,000 in an hour) the last
+welcome arrives about 2.5 hours after sign-up, silently (the first message never pushes), and
+answers still go first. **Backfill of existing accounts:** 200 a day (server), so today's 7
+accounts are greeted on the first day and even 5,000 would take 25 days; it runs only once, a
+week after sign-up greetings start without problems (owner decision 4).
+
+**What survives 10x without a re-architecture:** the queue (server rows, durable), backpressure
+(calls at once, a 1 s slot wait, the 4.5 s deadline), the per-person and global caps, the money
+walls and the "articles" fallback on the phone are all in place; 10x is variables (concurrency 12,
+day total 5,000, $25 a month, memory 512 MB) and the provider's limit. **Beyond 10x** (or 10x
+sustained): one bot process sends every answer through one device, and one Railway service holds
+one event stream; past about 16 calls at once the next steps are a provider batch tier or a second
+Plain Team device sharing the queue, which is a real change. The server, Railway's limit and the
+mail plan would need sizing before that, too.
 
 ### 8.6 Kill switch, without an app release
 

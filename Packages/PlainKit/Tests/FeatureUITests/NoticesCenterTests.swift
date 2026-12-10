@@ -174,7 +174,8 @@ import Testing
         #expect(center.line == .couldNotLoad && !center.isDrawable(entry))
         await center.refresh(force: true)
         await center.settled()
-        #expect(center.line == nil && center.isDrawable(try #require(center.notice("r1"))))
+        let r1 = try #require(center.notice("r1"))
+        #expect(center.line == nil && center.isDrawable(r1))
     }
 
     /// A page asked while a read runs waits for the read and for the once-more a forced caller

@@ -771,3 +771,63 @@ func TestModNoticesMigrationHoldsBothReportsOfAnAmbiguousBan(t *testing.T) {
 		t.Fatalf("holds %q, want both kinds", kinds)
 	}
 }
+
+// 0031 and bans the previous build made on report ids alone (a client picks
+// report ids): a report about someone else, or one received after the ban,
+// is not held as its evidence; the ban's own report is.
+func TestModNoticesMigrationHoldsOnlyTheBansOwnReport(t *testing.T) {
+	ctx := context.Background()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, ms[:modNoticesAt(t, ms)]); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	ben, cat, dan, author := [16]byte{0xAD, 1}, [16]byte{0xAD, 2}, [16]byte{0xAD, 3}, [16]byte{0xAD, 4}
+	for _, a := range [][16]byte{ben, cat, dan, author} {
+		exec(`INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`, a, a[:])
+	}
+	other, later, own, comment := [16]byte{0x5E, 4}, [16]byte{0x5E, 5}, [16]byte{0x5E, 6}, [16]byte{0xC0, 3}
+	exec(`INSERT INTO comments (id, host, account_id, body, body_hash, state, author_tag, created_at, last_reply_at, expires_at)
+		VALUES ($1, 'example.org', $2, 'x', '\x00', 'visible', '\x00000000', now(), now(), now() + interval '300 days')`, comment, author)
+	exec(`INSERT INTO comment_reports (id, comment_id, reporter, category, host, author, body_copy, created_at)
+		VALUES ($1, $2, $3, 4, 'example.org', $4, 'x', now() - interval '1 hour')`, other, comment, dan, author)
+	for _, r := range []struct {
+		id, about [16]byte
+		at        string
+	}{{later, cat, "now() + interval '1 hour'"}, {own, dan, "now() - interval '1 hour'"}} {
+		exec(`INSERT INTO reports (reporter, report_id, reporter_device, conversation_id, category, manifest_hash, request, reported, items, received_at)
+			VALUES ($1, $2, $1, $3, 4, '\x00', '{}', ARRAY[$4]::uuid[], 1, `+r.at+`)`, author, r.id, comment, r.about)
+	}
+	for _, b := range []struct{ account, report [16]byte }{{ben, other}, {cat, later}, {dan, own}} {
+		exec(`UPDATE accounts SET banned_at = now(), ban_rule = 3 WHERE id = $1`, b.account)
+		exec(`INSERT INTO sanctions (account_id, kind, rule, report_id, at) VALUES ($1, 'ban', 3, $2, now())`, b.account, b.report)
+	}
+	if err := db.Migrate(ctx, pool, ms); err != nil {
+		t.Fatal(err)
+	}
+	var stray, held int
+	var bases string
+	if err := pool.QueryRow(ctx, `SELECT
+			(SELECT count(*) FROM report_holds WHERE report_id = ANY($1)),
+			(SELECT count(*) FROM report_holds WHERE report_id = $2 AND kind = 'message'),
+			(SELECT string_agg(coalesce(basis, '-'), ',' ORDER BY account_id) FROM mod_events WHERE kind = 'ban')`,
+		[][16]byte{other, later}, own).Scan(&stray, &held, &bases); err != nil {
+		t.Fatal(err)
+	}
+	if stray != 0 || held != 1 || bases != "-,-,messages" {
+		t.Fatalf("holds on other reports %d (want 0), on the ban's own %d (want 1), bases %q", stray, held, bases)
+	}
+}

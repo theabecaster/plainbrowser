@@ -948,8 +948,8 @@ func TestNobodyToTellEndsEachRowWithWhy(t *testing.T) {
 	b := e.banEvent(ben)
 	e.clock.Advance(10 * time.Minute)
 	e.runJob("mod_notices")
-	if row(b.ID, "email") != "cancelled:no_email:true" || told(b.ID) != "<null>" {
-		t.Fatalf("no mail: email %s, told %s", row(b.ID, "email"), told(b.ID))
+	if row(b.ID, "push") != "cancelled:no_push:true" || row(b.ID, "email") != "cancelled:no_email:true" || told(b.ID) != "<null>" {
+		t.Fatalf("no mail: push %s, email %s, told %s", row(b.ID, "push"), row(b.ID, "email"), told(b.ID))
 	}
 	if len(e.mail.Sent()) != 0 || len(e.push.Sent()) != 0 {
 		t.Fatal("something was sent")

@@ -1,14 +1,18 @@
 package notices_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
 	"plainbrowser.com/server/internal/apns"
 	"plainbrowser.com/server/internal/config"
+	"plainbrowser.com/server/internal/mail"
+	"plainbrowser.com/server/internal/reportalerts"
 )
 
 // The push and the emails (design §6, §7): 10 minutes held, sent under the
@@ -175,5 +179,54 @@ func TestAppealsInOperatorMail(t *testing.T) {
 	// Nothing about appeals ever goes to a phone.
 	if len(e.push.Sent()) != 0 {
 		t.Fatal("a push for the operator")
+	}
+}
+
+// sendsWith runs during while a mail is on its way.
+type sendsWith struct {
+	mail.Sender
+	during func()
+}
+
+func (s *sendsWith) Send(ctx context.Context, m mail.Message) error {
+	if s.during != nil {
+		s.during()
+		s.during = nil
+	}
+	return s.Sender.Send(ctx, m)
+}
+
+// A hold's appeal is in the operator's alert; while that mail is on its
+// way, the hold is upheld (the comment removed) and its removal appealed.
+// That new appeal was in no mail: the next alert names it.
+func TestAnAppealMadeWhileItsAlertIsSentIsAlertedNext(t *testing.T) {
+	e := newEnvMode(t, "all", func(c *config.Config) { c.ReportAlertEmail = "ops@example.org" })
+	ana := e.user("ana")
+	c := e.post(ana, "public words")
+	e.mustOps("comments", "hold", c.String(), "--account", "@ana")
+	ev := e.commentEvent(c)
+	e.seen(ana, ev.ID, 1)
+	e.want(e.appeal(ana, ev.ID, "hidden", 1, "This was a fair comment."), 200, "")
+	sender := &sendsWith{Sender: e.mail, during: func() {
+		e.mustOps("appeals", "uphold", ev.ID, "--account", "@ana", "--rev", "1", "--rule", "3")
+		e.seen(ana, ev.ID, 2)
+		e.want(e.appeal(ana, ev.ID, "removed", 2, "Still a fair comment."), 200, "")
+	}}
+	alerts := &reportalerts.Service{Pool: e.app.Pool, Clock: e.clock, Log: slog.New(slog.DiscardHandler), Mail: sender,
+		To: "ops@example.org", Rules: config.DefaultReportAlerts()}
+	e.clock.Advance(time.Hour)
+	if err := alerts.Alert(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.str(`SELECT string_agg(phase || ':' || (alerted_at IS NOT NULL)::text, ',' ORDER BY phase) FROM mod_appeals WHERE event_id::text = $1`, ev.ID); got != "hidden:false,removed:false" {
+		t.Fatalf("after the first mail: %s", got)
+	}
+	e.clock.Advance(time.Hour)
+	before := len(e.mail.Sent())
+	if err := alerts.Alert(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.mail.Sent()) != before+1 || e.str(`SELECT (alerted_at IS NOT NULL)::text FROM mod_appeals WHERE event_id::text = $1 AND phase = 'removed'`, ev.ID) != "true" {
+		t.Fatal("the removal's appeal was not alerted")
 	}
 }

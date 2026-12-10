@@ -159,12 +159,17 @@ func (s *Service) Alert(ctx context.Context) error {
 		return err
 	}
 	if len(appeals) > 0 {
+		// Exactly the appeals the mail named: an entry's removal appealed
+		// while the mail about its hold was on its way is a new one.
 		var events []ids.ID
+		var phases []string
 		for _, a := range appeals {
 			events = append(events, a.Event)
+			phases = append(phases, a.Phase)
 		}
-		if _, err := s.Pool.Exec(wctx, `UPDATE mod_appeals SET alerted_at = $1 WHERE event_id = ANY($2) AND state = 'waiting' AND alerted_at IS NULL`,
-			now, events); err != nil {
+		if _, err := s.Pool.Exec(wctx, `UPDATE mod_appeals p SET alerted_at = $1 FROM unnest($2::uuid[], $3::text[]) AS n(event_id, phase)
+			WHERE p.event_id = n.event_id AND p.phase = n.phase AND p.state = 'waiting' AND p.alerted_at IS NULL`,
+			now, events, phases); err != nil {
 			return err
 		}
 	}
@@ -359,6 +364,7 @@ func reports(ctx context.Context, q *pgxpool.Pool, onlyNew bool, limit any) ([]I
 // AppealItem is a waiting appeal as an email may show it: never its text.
 type AppealItem struct {
 	Event  ids.ID
+	Phase  string // hidden, removed or ban: an entry's hold and removal are two appeals
 	Kind   string // comment or ban
 	At     time.Time
 	Handle string // "@ana", or "deleted account"
@@ -370,7 +376,7 @@ const AppealOverdue = 14 * 24 * time.Hour
 // Appeals lists the waiting appeals, oldest first; with onlyNew, only the
 // ones no alert has named. limit nil: all of them.
 func Appeals(ctx context.Context, q *pgxpool.Pool, onlyNew bool, limit any) ([]AppealItem, error) {
-	rows, err := q.Query(ctx, `SELECT p.event_id, e.kind, p.at, a.handle FROM mod_appeals p JOIN mod_events e ON e.id = p.event_id
+	rows, err := q.Query(ctx, `SELECT p.event_id, p.phase, e.kind, p.at, a.handle FROM mod_appeals p JOIN mod_events e ON e.id = p.event_id
 		LEFT JOIN accounts a ON a.id = e.account_id
 		WHERE p.state = 'waiting' AND (NOT $2 OR p.alerted_at IS NULL) ORDER BY p.at, p.event_id LIMIT $1`, limit, onlyNew)
 	if err != nil {
@@ -379,7 +385,7 @@ func Appeals(ctx context.Context, q *pgxpool.Pool, onlyNew bool, limit any) ([]A
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (AppealItem, error) {
 		var a AppealItem
 		var h *string
-		err := row.Scan(&a.Event, &a.Kind, &a.At, &h)
+		err := row.Scan(&a.Event, &a.Phase, &a.Kind, &a.At, &h)
 		a.Handle = handleOrGone(h)
 		return a, err
 	})

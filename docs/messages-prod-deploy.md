@@ -209,6 +209,12 @@ Delete Account knows nothing of them, so 0018 makes their rows go with the accou
 it that delete failed on the new foreign keys; `TestUpgradeFromProduction` covers both). Its
 streams drop the new `history` and `settings` events; a phone catches up at its next sync.
 
+**The policy pages ship with this build.** It serves the privacy policy and terms it embeds,
+which describe in-app notices, appeals and the ban emails (R3 and R4 of
+docs/research/mod-notices-design.md §12). Deploy it only after the owner's word on that wording
+and with the app that shows Notices; an earlier deploy first takes those sentences back to the R0
+text (§10, §12).
+
 **0031 and 0032 (moderation decisions) during the overlap.** No step waits for the old build to
 stop. 0031 alters no existing table; its backfill takes row locks only. 0032 alone adds a `rev`
 column (constant default, no rewrite) and a trigger to the three report tables, in a transaction

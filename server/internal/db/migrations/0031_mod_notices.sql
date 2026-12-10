@@ -150,13 +150,15 @@ CREATE INDEX mod_outbox_sent ON mod_outbox (account_id, first_pushed_at) WHERE f
 -- it. `plain-server notices backfill` runs the same steps again.
 
 -- A ban event for every banned account that has none. Its basis is the
--- kind of report its last ban rests on, or NULL.
+-- kind of report its last ban rests on, or NULL. A report counts only if
+-- it names the banned account and came before the ban: a client picks
+-- report ids, so an id alone can name a report about someone else.
 INSERT INTO mod_events (id, account_id, kind, rule, basis, at, source, state, rev, toast_rev, changed_at, backfilled)
 SELECT gen_random_uuid(), a.id, 'ban', a.ban_rule,
-    (SELECT CASE WHEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id)
-                      AND EXISTS (SELECT 1 FROM comment_reports r WHERE r.id = s.report_id) THEN NULL  -- an id both hold: not known
-                 WHEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id) THEN 'messages'
-                 WHEN EXISTS (SELECT 1 FROM comment_reports r WHERE r.id = s.report_id) THEN 'comments' END
+    (SELECT CASE WHEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id AND s.account_id = ANY (r.reported) AND r.received_at <= s.at)
+                      AND EXISTS (SELECT 1 FROM comment_reports r WHERE r.id = s.report_id AND (r.author IS NULL OR r.author = s.account_id) AND r.created_at <= s.at) THEN NULL  -- an id both hold: not known
+                 WHEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id AND s.account_id = ANY (r.reported) AND r.received_at <= s.at) THEN 'messages'
+                 WHEN EXISTS (SELECT 1 FROM comment_reports r WHERE r.id = s.report_id AND (r.author IS NULL OR r.author = s.account_id) AND r.created_at <= s.at) THEN 'comments' END
        FROM sanctions s WHERE s.account_id = a.id AND s.kind = 'ban' ORDER BY s.at DESC, s.id DESC LIMIT 1),
     a.banned_at,
     (SELECT CASE WHEN s.report_id IS NOT NULL THEN 'report' ELSE 'own' END
@@ -201,18 +203,21 @@ WHERE c.state = 'removed' AND c.body IS NOT NULL AND l.at > now() - interval '90
 -- for this migration, then sees the release time moved (below) and keeps
 -- it. A ban's sanction does not say which table its report is in (a
 -- client picks report ids, so both can hold one): every report with that
--- id is held, more evidence, never less.
+-- id that names the banned account and came before the ban is held, more
+-- evidence, never less; one about someone else, or later, is not.
 CREATE TEMPORARY TABLE ban_reports ON COMMIT DROP AS
-SELECT e.id AS event_id, e.at, s.report_id FROM mod_events e
-JOIN LATERAL (SELECT x.report_id FROM sanctions x WHERE x.account_id = e.account_id AND x.kind = 'ban'
+SELECT e.id AS event_id, e.at, s.report_id, e.account_id, s.at AS sanctioned FROM mod_events e
+JOIN LATERAL (SELECT x.report_id, x.at FROM sanctions x WHERE x.account_id = e.account_id AND x.kind = 'ban'
     ORDER BY x.at DESC, x.id DESC LIMIT 1) s ON s.report_id IS NOT NULL
 WHERE e.backfilled AND e.kind = 'ban' AND e.at > now() - interval '180 days';
-SELECT 1 FROM reports r WHERE EXISTS (SELECT 1 FROM ban_reports b WHERE b.report_id = r.report_id)
+SELECT 1 FROM reports r WHERE EXISTS (SELECT 1 FROM ban_reports b WHERE b.report_id = r.report_id
+    AND b.account_id = ANY (r.reported) AND r.received_at <= b.sanctioned)
 ORDER BY r.report_id FOR UPDATE OF r;
 SELECT 1 FROM comment_reports r
 WHERE EXISTS (SELECT 1 FROM mod_events e WHERE e.backfilled AND e.kind = 'comment' AND e.comment_id = r.comment_id
     AND e.at > now() - interval '180 days')
-   OR EXISTS (SELECT 1 FROM ban_reports b WHERE b.report_id = r.id)
+   OR EXISTS (SELECT 1 FROM ban_reports b WHERE b.report_id = r.id
+    AND (r.author IS NULL OR r.author = b.account_id) AND r.created_at <= b.sanctioned)
 ORDER BY r.id FOR UPDATE OF r;
 INSERT INTO report_holds (kind, report_id, event_id, at)
 SELECT 'comment', r.id, e.id, e.at FROM mod_events e JOIN comment_reports r ON r.comment_id = e.comment_id
@@ -220,8 +225,10 @@ WHERE e.backfilled AND e.kind = 'comment' AND e.at > now() - interval '180 days'
 ON CONFLICT DO NOTHING;
 INSERT INTO report_holds (kind, report_id, event_id, at)
 SELECT 'message', r.report_id, b.event_id, b.at FROM ban_reports b JOIN reports r ON r.report_id = b.report_id
+    AND b.account_id = ANY (r.reported) AND r.received_at <= b.sanctioned
 UNION ALL
 SELECT 'comment', r.id, b.event_id, b.at FROM ban_reports b JOIN comment_reports r ON r.id = b.report_id
+    AND (r.author IS NULL OR r.author = b.account_id) AND r.created_at <= b.sanctioned
 ON CONFLICT DO NOTHING;
 
 -- The reports those decisions rest on are kept from the previous build's

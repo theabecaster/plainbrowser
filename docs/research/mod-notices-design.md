@@ -656,6 +656,16 @@ call changes its answer. Events are recorded from R0 on, whatever the flag says;
 | R3 | App build with Notices; the terms sentence and the rest of the privacy bullet | on | New builds: notices, appeals, toasts. Old builds: a banned one shows the rule and the support link, as today, and appeals by email (the operator answers with `unban` or by mail); a hidden or removed comment shows nothing, as today, and its entry waits, with its whole window, for the update. Until R3 the published terms promise no in-app notice |
 | R4 | Outbox, push, email, the email privacy sentence | on | Push for a ban reaches old builds too (a plain alert; a tap opens Plain, whose Passport already shows the ban) |
 
+**The policy pages on this branch (2026-12-10).** The server embeds the privacy policy and
+terms it serves, so a deploy publishes the text it carries. At the lead's word the branch
+carries the R3 and R4 sentences now (the privacy bullet's in-app sentences, the email sentence,
+the terms item), as drafts waiting for the owner, so the app's words have a true page to point
+to. A deploy of this branch therefore belongs with R3 (the app with Notices on TestFlight or
+the App Store, and `PLAIN_MOD_NOTICES` at `routes` or `all`) and after the owner's word on the
+wording. An earlier R0 deploy first puts those sentences back to the R0 text above (privacy
+bullet without its R3 sentences, the email sentence and the terms item as on dev), in all four
+copies.
+
 **Turning the routes off again** is an emergency brake, not a state to stay in. Events keep
 being recorded and the operator's commands keep working on every record, waiting appeals
 included (`appeals list` reports `"routes": "off"`, never "no appeals"). The app gets `404`,

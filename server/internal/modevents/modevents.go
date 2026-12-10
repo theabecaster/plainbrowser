@@ -1155,20 +1155,22 @@ func BackfillBan(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) 
 	// row is touched (the package's order).
 	// The ban's report is in the table its sanction names; one the previous
 	// build wrote names none, and its id is looked for in both: when both
-	// hold a report with it, both are kept (more evidence, never less).
+	// hold a report with it, both are kept (more evidence, never less). A
+	// report counts only if it names the account and came before the ban: a
+	// client picks report ids, so an id alone can name someone else's.
 	var report *ids.ID
 	var basis, source *string
 	var kinds []string
 	err = tx.QueryRow(ctx, `SELECT s.report_id,
 			CASE s.report_kind WHEN 'message' THEN 'messages' WHEN 'comment' THEN 'comments' ELSE
-				CASE WHEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id)
-						AND EXISTS (SELECT 1 FROM comment_reports r WHERE r.id = s.report_id) THEN NULL -- not known: no guess
-					WHEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id) THEN 'messages'
-					WHEN EXISTS (SELECT 1 FROM comment_reports r WHERE r.id = s.report_id) THEN 'comments' END END,
+				CASE WHEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id AND s.account_id = ANY (r.reported) AND r.received_at <= s.at)
+						AND EXISTS (SELECT 1 FROM comment_reports r WHERE r.id = s.report_id AND (r.author IS NULL OR r.author = s.account_id) AND r.created_at <= s.at) THEN NULL -- not known: no guess
+					WHEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id AND s.account_id = ANY (r.reported) AND r.received_at <= s.at) THEN 'messages'
+					WHEN EXISTS (SELECT 1 FROM comment_reports r WHERE r.id = s.report_id AND (r.author IS NULL OR r.author = s.account_id) AND r.created_at <= s.at) THEN 'comments' END END,
 			CASE WHEN s.report_id IS NOT NULL THEN 'report' ELSE 'own' END,
 			CASE WHEN s.report_kind IS NOT NULL THEN ARRAY[s.report_kind] ELSE array_remove(ARRAY[
-				CASE WHEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id) THEN 'message' END,
-				CASE WHEN EXISTS (SELECT 1 FROM comment_reports r WHERE r.id = s.report_id) THEN 'comment' END], NULL) END
+				CASE WHEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id AND s.account_id = ANY (r.reported) AND r.received_at <= s.at) THEN 'message' END,
+				CASE WHEN EXISTS (SELECT 1 FROM comment_reports r WHERE r.id = s.report_id AND (r.author IS NULL OR r.author = s.account_id) AND r.created_at <= s.at) THEN 'comment' END], NULL) END
 		FROM sanctions s WHERE s.account_id = $1 AND s.kind = 'ban' ORDER BY s.at DESC, s.id DESC LIMIT 1`, account).Scan(&report, &basis, &source, &kinds)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return c, err

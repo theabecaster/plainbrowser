@@ -349,3 +349,42 @@ func TestRevisionsOutliveRetention(t *testing.T) {
 		t.Fatalf("repaired unban: %+v %s", ev, e.outbox(ev.ID))
 	}
 }
+
+// The previous build's ban names its report by id alone, and a client picks
+// report ids: only a report that names the banned account and came before
+// the ban is kept as its evidence; one about someone else, or a later one,
+// is not.
+func TestBackfillKeepsOnlyTheBansOwnReport(t *testing.T) {
+	e := newEnv(t)
+	ana, ben, cat, dan := e.user("ana"), e.user("ben"), e.user("cat"), e.user("dan")
+	c := e.post(ana, "words")
+	now := e.clock.Now()
+	other, later, own := ids.NewV4(), ids.NewV4(), ids.NewV4()
+	msg := func(id ids.ID, about *user, at time.Time) {
+		e.exec(`INSERT INTO reports (reporter, report_id, reporter_device, conversation_id, category, manifest_hash, request, reported, items, received_at)
+			VALUES ($1, $2, $1, $3, 4, '\x00', '{}', ARRAY[$4]::uuid[], 1, $5)`, ana.id, id, ids.NewV4(), about.id, at)
+	}
+	// ben's ban names a report about ana's comment; cat's names one about
+	// cat received after the ban; dan's names one about dan from before.
+	e.exec(`INSERT INTO comment_reports (id, comment_id, reporter, category, host, author, body_copy, created_at)
+		VALUES ($1, $2, $3, 4, 'example.org', $4, 'x', $5)`, other, c, dan.id, ana.id, now.Add(-time.Hour))
+	msg(later, cat, now.Add(time.Hour))
+	msg(own, dan, now.Add(-time.Hour))
+	for id, a := range map[ids.ID]*user{other: ben, later: cat, own: dan} {
+		e.exec(`UPDATE accounts SET banned_at = $2, ban_rule = 4 WHERE id = $1`, a.id, now)
+		e.exec(`INSERT INTO sanctions (account_id, kind, rule, report_id, at) VALUES ($1, 'ban', 4, $2, $3)`, a.id, id, now)
+	}
+	e.mustOps("notices", "backfill")
+	if n := e.count(`SELECT count(*) FROM report_holds WHERE report_id = ANY($1)`, []ids.ID{other, later}); n != 0 {
+		t.Fatalf("%d holds on reports the bans do not rest on", n)
+	}
+	if e.count(`SELECT count(*) FROM report_holds WHERE report_id = $1 AND kind = 'message'`, own) != 1 {
+		t.Fatal("dan's report is not held")
+	}
+	basis := func(a *user) string {
+		return e.str(`SELECT coalesce(basis, '') FROM mod_events WHERE account_id = $1 AND kind = 'ban'`, a.id)
+	}
+	if basis(ben) != "" || basis(cat) != "" || basis(dan) != "messages" {
+		t.Fatalf("bases: ben %q, cat %q, dan %q", basis(ben), basis(cat), basis(dan))
+	}
+}

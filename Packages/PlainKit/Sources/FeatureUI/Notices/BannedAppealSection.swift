@@ -31,6 +31,7 @@ struct BannedAppealSection: View {
                 Text(NoticeWording.banStops)
                     .font(.subheadline)
                     .foregroundStyle(Style.ink)
+                    .modifier(FadesInOnArrival(when: reduceMotion))
                     .transition(.opacity)
                     // Drawn, at each revision it shows: no toast says it again (another entry's
                     // toast waits).
@@ -59,7 +60,11 @@ struct BannedAppealSection: View {
                 .transition(.opacity)
             }
         }
-        .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: notices.ban)
+        // The ban's entry and each step of its appeal move what is below on the curve. Under
+        // Reduce Motion places take their end at once and what arrives fades in where it stands
+        // (`FadesInOnArrival`, docs/ui-motion.md §4.4): a crossfade curve here still slid Sign Out
+        // (a strip, 2026-12-10).
+        .animation(reduceMotion ? nil : Motion.content, value: notices.ban)
         .onChange(of: notices.others.isEmpty, initial: true) { old, empty in
             guard listed == empty else { return }
             // The first look sets it as it is; a change after it moves on the curve. Under
@@ -97,8 +102,10 @@ struct BannedAppealSection: View {
         case .canAppeal(let until):
             NoticeAppealArea(notice: ban, center: notices, until: until, opener: NoticeWording.askForReview, centered: true)
                 .frame(maxWidth: 420)
+                .modifier(FadesInOnArrival(when: reduceMotion))
         case .waiting(let since):
             WaitingLine(since: since, justSent: notices.justSent.contains(ban.id)) { notices.settledSent(ban.id) }
+                .modifier(FadesInOnArrival(when: reduceMotion))
         case .answered(let appeal):
             VStack(spacing: Spacing.xs) {
                 Text(NoticeWording.kept).foregroundStyle(Style.ink).accessibilityIdentifier("notice.answered")
@@ -109,8 +116,10 @@ struct BannedAppealSection: View {
                 SupportLink(url: supportURL)
             }
             .font(.subheadline)
+            .modifier(FadesInOnArrival(when: reduceMotion))
         default:
             link
+                .modifier(FadesInOnArrival(when: reduceMotion))
         }
     }
 

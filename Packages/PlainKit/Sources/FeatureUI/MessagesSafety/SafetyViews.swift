@@ -297,8 +297,9 @@ public struct BannedNoticeView: View {
                 .padding(.top, Spacing.s)
             }
             // The ban's entry arriving grows what is above the buttons: they move with it, on the
-            // same curve, never in a jump.
-            .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: notices?.ban)
+            // same curve, never in a jump. Under Reduce Motion they take their place at once
+            // (docs/ui-motion.md §4.4); what arrives fades in (`BannedAppealSection`).
+            .animation(reduceMotion ? nil : Motion.content, value: notices?.ban)
             // The Notices link's own arrival moves them by an explicit animation in
             // `BannedAppealSection`.
             .multilineTextAlignment(.center)

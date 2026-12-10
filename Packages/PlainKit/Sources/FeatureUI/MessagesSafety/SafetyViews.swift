@@ -300,7 +300,9 @@ public struct BannedNoticeView: View {
             // same curve, never in a jump. Under Reduce Motion they take their place at once and
             // the Passport crossfades from how it was (docs/ui-motion.md §4.4).
             .animation(reduceMotion ? nil : Motion.content, value: notices?.ban)
-            .crossfadesUnderReduceMotion("\(String(describing: notices?.ban?.key))|\(String(describing: basis))")
+            .crossfadesUnderReduceMotion(
+                "\(String(describing: notices?.ban?.key))|\(String(describing: basis))|\(String(describing: leaving))|\(String(describing: line))"
+            )
             // The Notices link's own arrival moves them by an explicit animation in
             // `BannedAppealSection`.
             .multilineTextAlignment(.center)

@@ -95,8 +95,10 @@ struct NoticesView: View {
         .onChange(of: center.notices.isEmpty) { _, empty in if empty, center.line == nil, !center.isWorking { onEmpty() } }
         .onDisappear { center.screenClosed() }
         .animation(reduceMotion ? nil : Motion.quick, value: center.line)
+        // The wait, and the end of the list's next page (its wait or Try Again).
+        .animation(reduceMotion ? nil : Motion.quick, value: tail)
         .crossfadesUnderReduceMotion(
-            "\(center.shown.map(\.key))|\(center.notices.map(\.key))|\(layout)|\(String(describing: center.line))"
+            "\(center.shown.map(\.key))|\(center.notices.map(\.key))|\(layout)|\(String(describing: center.line))|\(tail)"
         )
         // On the list itself: put after the header, it would name the header's Back too.
         .accessibilityIdentifier("notices")
@@ -119,6 +121,9 @@ struct NoticesView: View {
             if center.availability == .unavailable || (center.notices.isEmpty && center.line == nil) { onEmpty() }
         }
     }
+
+    /// What shows after the rows: the first wait, another page's wait, or its Try Again.
+    private var tail: String { "\(showsWait)|\(center.next != nil)|\(center.pageFailed)" }
 
     /// What decides each row's shape: its standing and its field's state.
     private var layout: [String] {
@@ -161,6 +166,7 @@ struct NoticeEntryView: View {
     @Bindable var center: NoticesCenter
     let environment: PassportEnvironment
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
 
     var body: some View {
@@ -194,6 +200,11 @@ struct NoticeEntryView: View {
         .accessibilityIdentifier("notice.\(notice.id)")
     }
 
+    /// The text opens or closes in place, the rows under it moving with it.
+    private func toggleText() {
+        withAnimation(reduceMotion ? nil : Motion.reveal) { expanded.toggle() }
+    }
+
     @ViewBuilder private var details: some View {
         if let host = notice.host {
             Text(host)
@@ -210,9 +221,11 @@ struct NoticeEntryView: View {
                 .lineLimit(expanded ? nil : FixedChoices.noticesTextLines)
                 .fixedSize(horizontal: false, vertical: true)
                 .contentShape(Rectangle())
-                .onTapGesture { expanded.toggle() }
+                .onTapGesture { toggleText() }
                 .accessibilityLabel(text)
-                .accessibilityAction(named: expanded ? Text("Show Less") : Text("Show All")) { expanded.toggle() }
+                .accessibilityAction(named: expanded ? Text("Show Less") : Text("Show All")) { toggleText() }
+                // Under Reduce Motion the list crossfades as the text opens or closes.
+                .crossfadesUnderReduceMotion(expanded)
                 .accessibilityIdentifier("notice.text")
         }
         if notice.kind == .ban, notice.state == .active {
@@ -479,6 +492,9 @@ struct NoticeAppealField: View {
                 }
             }
             .animation(reduceMotion ? nil : Motion.quick, value: line)
+            .animation(reduceMotion ? nil : Motion.quick, value: counterShows)
+            // The failure line is in the screen's own crossfade (its state); the counter is not.
+            .crossfadesUnderReduceMotion(counterShows)
         }
         .onChange(of: line) { _, new in
             if let new {
@@ -520,6 +536,8 @@ struct NoticeAppealField: View {
         .accessibilityLabel(sending ? NoticeWording.sending : NoticeWording.send)
         .accessibilityIdentifier("notice.send")
     }
+
+    private var counterShows: Bool { NoticeRules.appealCounter(center.drafts[notice.id] ?? "") != nil }
 
     private var line: String? {
         guard case .failed(let failure)? = state else { return nil }

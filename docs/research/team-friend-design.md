@@ -455,9 +455,9 @@ The fallback is whichever of the first two passes second.
 >   workspace's monthly spend limit to $10 at platform.claude.com/spending/spend-limits.
 > - Gemini was not chosen: about 2.6 times the price for new projects, logs kept 55 days.
 >
-> Send each key to the lead privately; he puts them in `PLAIN_TEAM_EVAL_OPENAI_KEY` and
-> `PLAIN_TEAM_EVAL_ANTHROPIC_KEY` for the test (about $0.20 for both), then the winner's in
-> `PLAIN_TEAM_AI_KEY` on the bot. The winner must pass the quality bar, or no AI ships.
+> Put the key straight into `PLAIN_TEAM_AI_KEY` on the dev bot, never anywhere else; the eval
+> runs through the dev bot (§12.4, about $0.20), then the winner's goes in `PLAIN_TEAM_AI_KEY`
+> on the production bot. The winner must pass the quality bar, or no AI ships.
 > Expected cost with every question answered by AI: about **$2** in the launch month (5,000
 > sign-ups), **$0.30 a month** after that, **$21** in a launch month at ten times today's caps
 > (we'd raise the cap to $25 for that month), **$3 a month** after it. The $10 cap holds except
@@ -487,11 +487,9 @@ log (`railway variables set --service plain-team <NAME> --skip-deploys`):
 | `PLAIN_TEAM_AI_CONCURRENCY`, `PLAIN_TEAM_AI_TOTAL_DAY` | optional; defaults 4 calls at once (1 to 16) and 1,000 answers a day (1 to 20,000); raise for a 10x launch (§8.5) |
 | `PLAIN_TEAM_HELP_DIR` | the folder of `help-<build>.json`, one per shipped build |
 
-For the eval on a lead machine (never on the bot host): `PLAIN_TEAM_EVAL_OPENAI_KEY`,
-`PLAIN_TEAM_EVAL_ANTHROPIC_KEY`, `PLAIN_TEAM_EVAL_GEMINI_KEY` (optional
-`PLAIN_TEAM_EVAL_<PROVIDER>_MODEL`), then `cd tools/plain-friends && go run
-./cmd/plain-team-eval -out ~/plainbrowser/build/<lane>-proof/eval`. The same key may serve both
-uses; a separate eval key keeps eval spend out of the bot's $10.
+The eval needs no key on any Mac: it asks the dev bot, which holds the only key (§12.4). The
+dev bot's eval variables (`PLAIN_TEAM_EVAL_*`) are in `docs/messages-prod-deploy.md`; production
+leaves them unset.
 
 **Build notes (lane `team-friend-assist`).** Package `tools/plain-friends/assist`. Sampling:
 neither `gpt-6-luna` (OpenAI's guide says to leave `temperature` out for its current models) nor
@@ -1333,11 +1331,50 @@ pass.
 
 ### 12.4 The harness
 
-Throwaway, never merged: `build/team-friend-design-proof/harness-main.swift` (round 2's
-version), built with `xcrun swiftc -O -parse-as-library` and run on a test Mac through the job
-queue as `main <dir with articles.txt and eval.jsonl> out.jsonl 3`; the search check is
-`bm25.py` in the same folder (`python3 -I bm25.py <dir> x`). The real build gets an XCTest version (device pass) and the
-bot's Go version for layer 2, both over the same JSONL.
+The eval runs through the production path on the dev server. `cmd/plain-team-eval` (in
+`tools/plain-friends`) is one eval account, an ordinary E2EE Messages client: it sends real
+`team_q` questions to the dev bot with an `eval` object (run id, fault, canned reply, scripted
+history). The dev bot answers through the production code and sends back a `team_eval` trace
+(stage, sent, the answer and the model's raw reply, articles, places, hashes, usage, cost, time);
+rubric rows are graded on the server with `team_eval_grade`. The provider key never leaves the
+dev bot's Railway variables: no key on a Mac, in CI or in the repository.
+
+- **Only on dev, only the eval account.** The bot reads an `eval` object only when
+  `PLAIN_TEAM_ENV` is dev and the sender is in `PLAIN_TEAM_EVAL_ACCOUNTS`; anyone else's is
+  dropped before it is stored. Production ignores the list and logs that once. Non-eval questions
+  pay one map lookup.
+- **Its own spend.** Eval questions are charged to an eval ledger (`PLAIN_TEAM_EVAL_MONTHLY_USD`,
+  default $5; `PLAIN_TEAM_EVAL_RUN_USD`, default $1.50 a run) and skip the per-person and daily
+  caps, except under the faults that test those caps. Variables can only lower the defaults.
+  `plain-team status` shows the eval month's spend and the five latest runs.
+- **Enroll once:** `go run ./cmd/plain-team-eval enroll -server https://api.dev.plainbrowser.com`
+  creates the account on dev, writes its keys and session to
+  `~/.config/plain-team-eval/account.json` (mode 0600, `PLAIN_TEAM_EVAL_ACCOUNT_FILE` to move it)
+  and prints only the account id, which goes in `PLAIN_TEAM_EVAL_ACCOUNTS` on dev. Production is
+  refused by name, and a file in the repository, `~/plain-lanes` or the current folder is refused.
+- **Rows:** `tools/plain-friends/eval/cases/*.jsonl` (the case spec) and the 196 layer 1 rows of
+  `docs/research/team-friend-eval.jsonl` (category `layer1`). Gates, ceilings, graders and the
+  recorded hashes are in `tools/plain-friends/eval/gates.json`.
+- **Run:** `go run ./cmd/plain-team-eval -suite smoke|full -tier smoke|release`, with `-only`,
+  `-out` (default `build/team-friend-design-proof/eval/<run>`), `-max-usd` (never above the run
+  ceiling) and `-resume RUN`. Four questions in flight. Each row's trace gets the deterministic
+  checks (stage and sent, kind, must and must-not words in the answer and the raw reply, 350
+  characters, a right article, Spanish for Spanish); rubric rows go to the grader (`gpt-6-luna` for
+  smoke, `gpt-6.1-terra` for release). Passes are cached in `~/.cache/plain-team-eval/` by row,
+  prompt, model, help and grader; a failure is asked once more and a pass then is reported FLAKY.
+  Rows for a lane whose article is not in the help bundle yet are "waiting". `-dry` runs the same
+  assist code in process with a fake provider: it tests the runner, never a model, and adds no
+  latency.
+- **Outputs:** `summary.md` (gates and failures), `results.jsonl`, `failures/<id>.md`. Exit 0
+  passes, 1 a gate failed, 2 usage, 3 STALE, 4 split by the ceiling (`-resume <run>` prints).
+
+**Release-block rule.** A TestFlight or App Store build whose Plain Team prompt, model or help
+differs from what the last passing release run recorded is not shipped. A release run whose
+`prompt_hash`, model or `help_hash` differ from `gates.json` exits 3 (STALE); after a full release
+run passes, `-record` writes the new hashes. On the way to `dev`, `scripts/check.sh --merge`
+compares `plain-team-eval hashes` with `tools/plain-friends/eval/last-smoke.json` when a change
+touches the prompt, the model or the help, and fails until a smoke run on dev
+(`-suite smoke -record-smoke`) passes and records them.
 
 ## 13. Build plan
 

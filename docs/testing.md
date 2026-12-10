@@ -160,3 +160,22 @@ seeds) run only with `PLAIN_SLOW_TESTS=1`. Tier 3 sets it; tiers 1 and 2 leave i
   change touches with `--rows` and `-only-testing:` (`docs/device-matrix.md`).
 - `scripts/perf-ab.sh`, `scripts/perf-gate.sh`: perf (`docs/development.md`).
 - `scripts/ci.sh`: any of the above on hosted runners, for a lane.
+
+## Plain Team's eval
+
+Plain Team's AI answers are tested through the dev bot, never with a key on a Mac
+(`docs/research/team-friend-design.md` §12.4). From `tools/plain-friends`:
+
+- **Smoke** (`go run ./cmd/plain-team-eval -suite smoke`): the rows marked smoke, a few cents.
+  Run it after any change to the prompt, the model or the help; `-record-smoke` then writes
+  `tools/plain-friends/eval/last-smoke.json`.
+- **Full** (`-suite full -tier release`): every row, graded by the release grader, before a
+  TestFlight build whose prompt, model or help changed. It exits 3 (STALE) until a passing full
+  release run records the hashes with `-record`.
+- `-dry` runs the runner against an in-process fake bot, offline, at no cost; `go test` covers it.
+
+`check.sh --merge` (not tier 1, not `--lint`) checks it: when the change touches
+`tools/plain-friends/assist/`, `tools/plain-friends/help/` or `docs/help/`, it computes the
+hashes (`plain-team-eval hashes`) and fails with "Plain Team's prompt, model or help changed: run
+the smoke eval on dev (go run ./cmd/plain-team-eval -suite smoke -record-smoke) before merging"
+until `last-smoke.json` matches. Commit the new `last-smoke.json` with the change.

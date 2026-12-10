@@ -82,7 +82,7 @@ final class PlainTeamCaptureTests: XCTestCase {
         app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list"] + extra
         app.launch()
         let cancel = app.buttons["search.cancel"].firstMatch
-        if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }
+        if cancel.waitFor(timeout: 5), cancel.isHittable { cancel.tap(); pause(1) }
         return app
     }
 
@@ -100,13 +100,21 @@ final class PlainTeamCaptureTests: XCTestCase {
         // At the largest text sizes the row is further down.
         for _ in 0..<6 where !rows.firstMatch.exists { list.swipeUp() }
         XCTAssertTrue(rows.firstMatch.waitFor(timeout: 5), "Plain Team is in the list")
-        for _ in 0..<10 {
-            if let row = rows.allElementsBoundByIndex.first(where: { $0.isHittable }) {
-                row.tap()
-                break
+        // Beside the page the launch search can come up late, and then the row's tap only ends
+        // it: put it away and tap again, up to three times.
+        let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        for _ in 0..<3 where !conversation.exists {
+            let cancel = app.buttons["search.cancel"].firstMatch
+            if cancel.exists, cancel.isHittable { cancel.tap(); pause(1) }
+            for _ in 0..<10 {
+                if let row = rows.allElementsBoundByIndex.first(where: { $0.isHittable }) {
+                    row.tap()
+                    break
+                }
+                list.swipeUp()
+                pause(0.5)
             }
-            app.descendants(matching: .any)["messages.list"].firstMatch.swipeUp()
-            pause(0.5)
+            _ = conversation.waitFor(timeout: 5)
         }
         XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10), "the chat opens")
     }

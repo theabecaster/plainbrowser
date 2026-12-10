@@ -63,7 +63,11 @@ final class HiddenMessagesCaptureTests: XCTestCase {
         XCTAssertTrue(hideMedia.waitFor(timeout: 5), "Info shows Hide Media")
         pause(1)
         shot("hidden-info")
-        close(hideMedia, in: app, what: "Info")
+        // Its Done, an element tap (a point tap missed on the Duo's inner screen, above).
+        let done = app.buttons["Done"].firstMatch
+        XCTAssertTrue(done.waitFor(timeout: 3), "Info has Done")
+        done.tap()
+        XCTAssertTrue(hideMedia.waitForNonExistence(timeout: 5), "Info closed")
 
         // The list: the kind only.
         let back = app.buttons["chat.back"].firstMatch

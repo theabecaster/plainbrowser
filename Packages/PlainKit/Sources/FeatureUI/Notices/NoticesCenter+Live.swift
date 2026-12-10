@@ -1,4 +1,5 @@
 #if os(iOS)
+import BrowserCore
 import Foundation
 import Messages
 
@@ -9,7 +10,9 @@ extension NoticesCenter {
         #if DEBUG
         if let fixture = fixture() { return fixture }
         #endif
-        return NoticesCenter(client: NoticesClient(transport: messages), isOnline: { PassportReachability.shared.isOnline })
+        return NoticesCenter(
+            client: NoticesClient(transport: messages), isOnline: { PassportReachability.shared.isOnline }, defaults: TestIsolation.defaults
+        )
     }
 
     #if DEBUG

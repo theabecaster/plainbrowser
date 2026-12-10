@@ -296,6 +296,10 @@ public struct BannedNoticeView: View {
                 .disabled(leaving != nil)
                 .padding(.top, Spacing.s)
             }
+            // The ban's entry arriving grows what is above the buttons: they move with it, on the
+            // same curve, never in a jump.
+            .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: notices?.ban)
+            .animation(Motion.quick, value: notices?.others.isEmpty)
             .multilineTextAlignment(.center)
             .padding(.horizontal, Spacing.xl)
             .padding(.vertical, typeSize.isAccessibilitySize ? Spacing.l : 48)

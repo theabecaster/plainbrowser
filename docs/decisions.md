@@ -15023,6 +15023,24 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
 - **A notice toast goes when its entry is on screen:** on an iPad the Passport is a form sheet
   over the page, so a toast that came just before it stayed in view beside the same answer. When
   Notices or the ban notice shows the entry, the toast leaves (`NoticesCenter.onTold`).
+- **Review round 11 (Neon), all five blocking findings fixed:**
+  - A held toast is kept across a quit (`notices.pendingToast` in the app's defaults). The server
+    counts its entry seen when it answers the claim, so a toast lost with the process never came
+    again. It is saved before the claim is sent: an answer lost to a quit or a dropped connection
+    may still have counted. The next open shows it only if the server says the entry is seen at
+    that revision; if the server never got the claim, the entry is claimed again like any
+    unseen one. A sign-out forgets it.
+  - A toast shows only for an entry the server agreed was seen (`stillCurrent` checks it).
+  - A placeholder asks for the entry at the revision held now, not the one it appeared with. A read
+    that moved the entry on meanwhile left the placeholder up for good.
+  - A new appeal field on an entry starts from its own draft, never from the words already sent.
+  - A 404 clears the page spinner and the first-read state: once Notices came back, later pages
+    stayed unreachable.
+  - An appeal's 404 keeps the field sending while the server is asked what happened. Before, it
+    showed a failure for a moment and allowed a second send.
+- **The banned Passport's buttons move with the ban's entry.** The strip showed Sign Out and
+  Delete Account jump 41 pt in one frame while the notice above eased in. The animation now sits
+  on the stack that holds both.
 - **Review round 4 (two Codex reads; Neon out of quota):** a toast the server agreed to but
   that could not show (a sheet came up, or Plain left the front, while it answered) is held and
   shows at the next free open with no second claim; Notices or the ban notice showing first drops

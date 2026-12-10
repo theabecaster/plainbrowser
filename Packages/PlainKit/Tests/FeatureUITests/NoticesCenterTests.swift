@@ -564,6 +564,153 @@ import Testing
         #expect(center.availability == .available && center.canSend("r1"))
     }
 
+    // MARK: Review round 11 (Neon)
+
+    /// A process that starts after a quit, on the same server and the same saved defaults.
+    private static func relaunch(_ server: NoticesFixtureServer, _ defaults: UserDefaults) -> NoticesCenter {
+        NoticesCenter(client: NoticesClient(transport: server, now: { now }), now: { now }, defaults: defaults)
+    }
+
+    private static func scratchDefaults() -> (UserDefaults, String) {
+        let name = "plain.tests.notices.\(UUID().uuidString)"
+        return (UserDefaults(suiteName: name)!, name)
+    }
+
+    /// A read moved an entry on while its placeholder was asking: the placeholder asks for the
+    /// revision held now and is drawn, never left up.
+    @Test func aPlaceholderWhoseEntryMovedOnIsAcknowledgedAtItsNewRevision() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed())
+        await center.becameActive()
+        center.entryAppeared(try #require(center.notice("r1")))
+        await server.operatorChanges("r1") { $0.state = .reversed; $0.restored = true }
+        await center.refresh(force: true)
+        #expect(center.notice("r1")?.rev == 2)
+        await center.settled()
+        #expect(await server.acknowledged == [.init(id: "r1", rev: 2)])
+        #expect(center.shown.map(\.id) == ["r1"])
+    }
+
+    /// The toast the server agreed to, held because Plain left the front, outlives a quit: the
+    /// next launch shows it, with no second claim, and only once.
+    @Test func aHeldToastShowsAfterAQuit() async throws {
+        let (defaults, name) = Self.scratchDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), toast: true)
+        let before = Self.relaunch(server, defaults)
+        await before.becameActive()
+        before.hold(try #require(await before.claimToast()))
+        let calls = await server.acknowledged.count
+        let after = Self.relaunch(server, defaults)
+        await after.becameActive()
+        #expect(await after.claimToast()?.id == "r1")
+        #expect(await server.acknowledged.count == calls, "no second claim")
+        let third = Self.relaunch(server, defaults)
+        await third.becameActive()
+        #expect(await third.claimToast() == nil, "shown: never again")
+    }
+
+    /// A claim whose answer was lost to a quit: the next launch shows the toast once the server
+    /// says it counted the entry seen, and claims it as any unseen entry when it did not.
+    @Test func aClaimLostToAQuitToastsOnceEitherWay() async throws {
+        let (defaults, name) = Self.scratchDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let saved = NoticesCenter.Toast(id: "r1", kind: .removed, host: "example.com", rev: 1).saved
+        // The server got the claim.
+        let counted = NoticesFixtureServer(now: { Self.now })
+        await counted.add(Self.removed(), seen: true)
+        defaults.set(saved, forKey: NoticesCenter.pendingKey)
+        let one = Self.relaunch(counted, defaults)
+        await one.becameActive()
+        #expect(await one.claimToast()?.id == "r1")
+        #expect(await counted.acknowledged.isEmpty)
+        // The server never got it: claimed again, one toast.
+        let lost = NoticesFixtureServer(now: { Self.now })
+        await lost.add(Self.removed(), toast: true)
+        defaults.set(saved, forKey: NoticesCenter.pendingKey)
+        let two = Self.relaunch(lost, defaults)
+        await two.becameActive()
+        #expect(await two.claimToast()?.id == "r1")
+        #expect(await lost.acknowledged == [.init(id: "r1", rev: 1)])
+        // The decision moved on meanwhile: no toast for the old one.
+        let moved = NoticesFixtureServer(now: { Self.now })
+        await moved.add(Self.removed(), seen: true)
+        await moved.operatorChanges("r1", toast: false) { $0.state = .reversed; $0.restored = true }
+        defaults.set(saved, forKey: NoticesCenter.pendingKey)
+        let three = Self.relaunch(moved, defaults)
+        await three.becameActive()
+        #expect(await three.claimToast() == nil)
+        #expect(defaults.dictionary(forKey: NoticesCenter.pendingKey) == nil)
+    }
+
+    /// A claim the server could not answer is kept for the next open, and a sign-out forgets it.
+    @Test func aClaimWithNoAnswerIsKeptAndASignOutForgetsIt() async throws {
+        let (defaults, name) = Self.scratchDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), toast: true)
+        let center = Self.relaunch(server, defaults)
+        await center.becameActive()
+        await server.fail("seen", with: .offline)
+        #expect(await center.claimToast() == nil)
+        #expect(defaults.dictionary(forKey: NoticesCenter.pendingKey) != nil)
+        center.reset()
+        #expect(defaults.dictionary(forKey: NoticesCenter.pendingKey) == nil)
+    }
+
+    /// An appeal sent, then a new decision on the same entry: its field starts empty, not with
+    /// the words already sent.
+    @Test func aNewAppealOnTheSameEntryStartsFromItsOwnDraft() async {
+        let (server, center) = Self.make()
+        await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, text: "x"), seen: true)
+        await center.becameActive()
+        center.startAppeal("h1")
+        center.drafts["h1"] = "This was a fair point."
+        await center.sendAppeal("h1")
+        #expect(center.notice("h1")?.appeal?.state == .waiting && center.sentWords["h1"] != nil)
+        await server.operatorChanges("h1") { $0.phase = .removed; $0.rule = 6 }
+        _ = try? await NoticesClient(transport: server, now: { Self.now }).seen([.init(id: "h1", rev: 2)])
+        await center.refresh(force: true)
+        #expect(center.notice("h1")?.canAppeal == true)
+        center.startAppeal("h1")
+        #expect(center.sentWords["h1"] == nil && (center.drafts["h1"] ?? "").isEmpty)
+    }
+
+    /// Notices turned off while a later page loads, then back on: the page loads, no spinner
+    /// stuck from the 404.
+    @Test func aPageThatMetNoticesOffLoadsOnceTheyAreBack() async {
+        let (server, center) = Self.make()
+        for i in 0..<60 {
+            await server.add(ModerationNotice(id: "h\(i)", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now.addingTimeInterval(Double(i)), text: "x"), seen: true)
+        }
+        await center.becameActive()
+        #expect(center.next != nil)
+        await server.setRoutesOff(true)
+        await center.loadMore()
+        #expect(center.availability == .unavailable && !center.isLoadingMore && !center.isWorking)
+        await server.setRoutesOff(false)
+        await center.becameActive()
+        await center.loadMore()
+        #expect(center.notices.count == 60)
+    }
+
+    /// An appeal's 404: the field stays sending while the server is asked what happened, so no
+    /// second send goes and no failure shows for a moment.
+    @Test func anAppealsNotFoundStaysSendingWhileTheServerIsAsked() async {
+        let server = NoticesFixtureServer(now: { Self.now })
+        let box = CenterBox()
+        let watch = ListWatch(server: server) { box.center.map { ($0.appeals["r1"], $0.canSend("r1")) } }
+        let center = NoticesCenter(client: NoticesClient(transport: watch, now: { Self.now }), now: { Self.now })
+        box.center = center
+        await Self.ready(server, center)
+        await server.fail("appeal", with: .notFound)
+        await center.sendAppeal("r1")
+        let during = await watch.states.last
+        #expect(during?.0 == .sending && during?.1 == false)
+        #expect(center.appeals["r1"] == .failed(.couldNotSend) && center.canSend("r1"))
+    }
+
     // MARK: Wording
 
     /// A release build's entries point at production's support page, never dev's.
@@ -580,5 +727,29 @@ import Testing
         #expect(NoticeWording.banReason(rule: nil, basis: .account) == "Reason: breaking Plain's rules on this account.")
         #expect(NoticeWording.banRule("Spam and scams", basis: .account) == "Spam and scams on this account")
         #expect(NoticeWording.banReason(rule: "Harassment", basis: .unknown("x")) == "Reason: Harassment.")
+    }
+}
+
+@MainActor
+private final class CenterBox {
+    var center: NoticesCenter?
+}
+
+/// The fixture server, noting the appeal field's state (and its arrow) as each list read starts.
+private actor ListWatch: NoticesTransport {
+    nonisolated let server: NoticesFixtureServer
+    nonisolated var apiBaseURL: URL { server.apiBaseURL }
+    nonisolated var clientHeader: String { server.clientHeader }
+    private let read: @MainActor @Sendable () -> (NoticesCenter.AppealState?, Bool)?
+    private(set) var states: [(NoticesCenter.AppealState?, Bool)] = []
+
+    init(server: NoticesFixtureServer, read: @escaping @MainActor @Sendable () -> (NoticesCenter.AppealState?, Bool)?) {
+        self.server = server
+        self.read = read
+    }
+
+    func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if request.url?.path.hasSuffix("/notices") == true, let state = await read() { states.append(state) }
+        return try await server.accountData(for: request)
     }
 }

@@ -49,6 +49,8 @@ public final class NoticesCenter {
     /// A toast claimed (the server agreed it is shown) that could not show then: a sheet came up,
     /// or Plain left the front, while the server answered. It shows at the next free moment; it
     /// goes once Notices or the ban notice has shown its entry (never told twice).
+    /// Kept across a quit too (`pendingKey`): the server counted its entry seen when it answered,
+    /// so a toast lost with the process would never come again.
     @ObservationIgnored public private(set) var heldToast: Toast?
     /// When Notices showed every entry (`toldAllAt`) or the ban notice its own (`toldAt`), on the
     /// `toldTick` count: a claim under way then is not held for a later open.
@@ -77,6 +79,9 @@ public final class NoticesCenter {
     @ObservationIgnored private let client: NoticesClient
     @ObservationIgnored private let isOnline: @MainActor () -> Bool
     @ObservationIgnored private let now: () -> Date
+    /// Where a toast not yet shown is kept across a quit (nil: in memory only).
+    @ObservationIgnored private let defaults: UserDefaults?
+    static let pendingKey = "notices.pendingToast"
     @ObservationIgnored private var lastRead: Date?
     @ObservationIgnored private var reading: Task<Void, Never>?
     @ObservationIgnored private var readingID = 0
@@ -107,16 +112,25 @@ public final class NoticesCenter {
     /// it, so a draft never moves to a newer decision without the server saying so (`409 changed`).
     @ObservationIgnored private var targets: [String: (phase: String, rev: Int)] = [:]
     /// Entries the screen asked to acknowledge as they came on screen, sent together.
-    @ObservationIgnored private var asked: Set<ModerationNotice.Key> = []
+    @ObservationIgnored private var asked: Set<String> = []
     @ObservationIgnored private var asking: Task<Void, Never>?
+    /// Counts calls: only the call under way clears `asking`.
+    @ObservationIgnored private var askingID = 0
     /// Placeholders on screen now, by entry id.
     @ObservationIgnored private var onScreen: Set<String> = []
     @ObservationIgnored private var limitTasks: [String: Task<Void, Never>] = [:]
 
-    public init(client: NoticesClient, isOnline: @escaping @MainActor () -> Bool = { true }, now: @escaping () -> Date = { Date() }) {
+    public init(
+        client: NoticesClient, isOnline: @escaping @MainActor () -> Bool = { true }, now: @escaping () -> Date = { Date() },
+        defaults: UserDefaults? = nil
+    ) {
         self.client = client
         self.isOnline = isOnline
         self.now = now
+        self.defaults = defaults
+        // A toast claimed before a quit and never shown: this open's, once the server says its
+        // entry still stands and was seen (`stillStands`).
+        heldToast = defaults?.dictionary(forKey: Self.pendingKey).flatMap(Toast.init(saved:))
     }
 
     // MARK: What shows
@@ -239,7 +253,7 @@ public final class NoticesCenter {
         notices = []
         next = nil
         unseenTotal = 0
-        heldToast = nil
+        keep(nil)
         toldAt = [:]
         onTold = nil
         line = nil
@@ -257,6 +271,7 @@ public final class NoticesCenter {
         onScreen = []
         asking?.cancel()
         asking = nil
+        askingID &+= 1
         limitTasks.values.forEach { $0.cancel() }
         limitTasks = [:]
         lastRead = nil
@@ -282,29 +297,40 @@ public final class NoticesCenter {
     /// The screen drew a placeholder for this entry (it came on screen): acknowledge it, with the
     /// others that arrive in the same moment, then draw it (design §4: "the entries on screen").
     public func entryAppeared(_ notice: ModerationNotice) {
-        guard !notice.seen, !acknowledged.contains(notice.key) else { return }
+        guard !isDrawable(notice) else { return }
         onScreen.insert(notice.id)
-        asked.insert(notice.key)
-        guard asking == nil else { return }
+        asked.insert(notice.id)
+        askSoon()
+    }
+
+    /// One call for the rows asked for since the last one.
+    private func askSoon() {
+        guard asking == nil, !asked.isEmpty else { return }
+        askingID &+= 1
+        let mine = askingID
         asking = Task { [weak self] in
             // One frame's worth of rows arrive together; one call for them.
             try? await Task.sleep(for: .milliseconds(50))
-            guard let self else { return }
-            let keys = self.asked
+            guard let self, !Task.isCancelled else { return }
+            let ids = self.asked
             self.asked = []
             // Only what is still on screen: a row scrolled away or a screen closed meanwhile
-            // was never read.
-            let entries = self.notices.filter { keys.contains($0.key) && self.onScreen.contains($0.id) }
-            if !entries.isEmpty, !Task.isCancelled { await self.acknowledge(entries) }
+            // was never read. By entry, at the revision held now: a read that moved one on
+            // meanwhile keeps its placeholder up, and the newer revision is what will be drawn.
+            let entries = self.notices.filter { ids.contains($0.id) && self.onScreen.contains($0.id) && !self.isDrawable($0) }
+            if !entries.isEmpty { await self.acknowledge(entries) }
+            // Only this call's own end: a screen closed and opened again meanwhile has its own.
+            guard self.askingID == mine else { return }
             self.asking = nil
-            if !self.asked.isEmpty, let any = self.notices.first(where: { self.asked.contains($0.key) }) { self.entryAppeared(any) }
+            // Rows that came on screen while it was asked: their own call.
+            if !Task.isCancelled { self.askSoon() }
         }
     }
 
     /// A placeholder left the screen before its entry was acknowledged.
     public func entryDisappeared(_ id: String) {
         onScreen.remove(id)
-        asked = asked.filter { $0.id != id }
+        asked.remove(id)
     }
 
     /// The screen closed: nothing it asked for and did not draw is acknowledged.
@@ -313,6 +339,7 @@ public final class NoticesCenter {
         asked = []
         asking?.cancel()
         asking = nil
+        askingID &+= 1
     }
 
     /// Try Again: the placeholders on screen are asked for again.
@@ -354,10 +381,13 @@ public final class NoticesCenter {
                         continue
                     }
                     put(now, at: started)
-                    if now.rev == key.rev, notice(key.id)?.rev == key.rev {
+                    guard let local = notice(key.id) else { continue }
+                    if now.rev == key.rev, local.rev == key.rev {
                         acknowledged.insert(key)
-                    } else if now.rev > key.rev {
-                        newer.append(now.key)
+                    } else if local.rev > key.rev, !isDrawable(local) {
+                        // Moved on, in this answer or a read meanwhile: the revision held now is
+                        // what will be drawn, so it is the one acknowledged in turn.
+                        newer.append(local.key)
                     }
                 }
             }
@@ -385,6 +415,7 @@ public final class NoticesCenter {
         public var claimedAt = 0
     }
 
+
     /// The toast still speaks for this session and this decision: checked just before it shows.
     public func stillCurrent(_ toast: Toast) -> Bool {
         guard toast.generation == generation, availability == .available else { return false }
@@ -393,7 +424,9 @@ public final class NoticesCenter {
             // server before a held one shows), unless an answer removed it.
             return next != nil && removedAt[toast.id] == nil
         }
-        return now.rev == toast.rev && NoticeRules.toastKind(now) == toast.kind
+        // Shown only once the server agreed it was seen: a toast kept from a claim whose answer
+        // was lost is not, if the server never got it.
+        return now.rev == toast.rev && NoticeRules.toastKind(now) == toast.kind && isDrawable(now)
     }
 
     /// The one toast of this open, if an entry deserves one (the gravest: a closed account, a
@@ -415,30 +448,73 @@ public final class NoticesCenter {
             let stands = await stillStands(held)
             guard generation == self.generation else { return nil }
             // Notices or the ban notice showed it while the server was asked: told already.
-            if told(held, since: held.claimedAt) { return nil }
+            if told(held, since: held.claimedAt) {
+                keep(nil)
+                return nil
+            }
             switch stands {
             case true?:
-                guard !toldThisOpen else { return nil }
+                guard !toldThisOpen else {
+                    keep(held)
+                    return nil
+                }
                 toldThisOpen = true
+                // The shell shows it now, or holds it again (`hold`).
+                keep(nil)
                 return held
             case nil:
                 // Couldn't ask now (offline, the server failing): it keeps waiting.
-                heldToast = held
+                keep(held)
                 return nil
             case false?:
-                break
+                keep(nil)
             }
         }
         guard let candidate = await toastCandidate(), generation == self.generation else { return nil }
-        guard await acknowledge([candidate]), generation == self.generation, !toldThisOpen else { return nil }
+        // Kept before the server is asked: an answer lost to a quit or a dropped connection may
+        // still have counted the entry seen. The next open asks whether it did (`stillStands`).
+        if let kind = NoticeRules.toastKind(candidate) {
+            save(Toast(id: candidate.id, kind: kind, host: candidate.host, generation: generation, rev: candidate.rev, claimedAt: claimedAt))
+        }
+        let agreed = await acknowledge([candidate])
+        guard generation == self.generation else { return nil }
+        guard agreed else {
+            // No answer: held for the next open, which shows it only if the server did count it
+            // seen (a claim it never got is claimed again then, as any unseen entry).
+            if let kind = NoticeRules.toastKind(candidate), notice(candidate.id) != nil {
+                keep(Toast(id: candidate.id, kind: kind, host: candidate.host, generation: generation, rev: candidate.rev, claimedAt: claimedAt))
+            } else {
+                keep(nil)
+            }
+            return nil
+        }
         // The answer may have moved the entry on (a newer revision acknowledged in turn).
-        guard let now = notice(candidate.id), acknowledged.contains(now.key), let kind = NoticeRules.toastKind(now) else { return nil }
+        guard !toldThisOpen, let now = notice(candidate.id), acknowledged.contains(now.key), let kind = NoticeRules.toastKind(now) else {
+            keep(nil)
+            return nil
+        }
         let toast = Toast(id: now.id, kind: kind, host: now.host, generation: generation, rev: now.rev, claimedAt: claimedAt)
         // Notices showed it while the server answered: it was seen there.
-        if told(toast, since: claimedAt) { return nil }
+        if told(toast, since: claimedAt) {
+            keep(nil)
+            return nil
+        }
         toldThisOpen = true
+        // The shell shows it now, or holds it (`hold`).
+        keep(nil)
         Signposts.signposter.emitEvent(Signposts.noticesToast)
         return toast
+    }
+
+    /// The toast held for a later open (nil: none), in memory and across a quit.
+    private func keep(_ toast: Toast?) {
+        heldToast = toast
+        save(toast)
+    }
+
+    private func save(_ toast: Toast?) {
+        guard let defaults else { return }
+        if let toast { defaults.set(toast.saved, forKey: Self.pendingKey) } else { defaults.removeObject(forKey: Self.pendingKey) }
     }
 
     /// Notices (every entry) or the ban notice (its own) showed the toast's entry after `tick`.
@@ -456,7 +532,7 @@ public final class NoticesCenter {
         do {
             let now = try await client.one(held.id)
             guard held.generation == generation, availability == .available else { return false }
-            return now.rev == held.rev && NoticeRules.toastKind(now) == held.kind
+            return now.rev == held.rev && NoticeRules.toastKind(now) == held.kind && now.seen
         } catch {
             guard held.generation == generation else { return false }
             switch error {
@@ -472,7 +548,7 @@ public final class NoticesCenter {
         guard stillCurrent(toast) else { return }
         // Notices or the ban notice showed it while the server answered: told already.
         if told(toast, since: toast.claimedAt) { return }
-        heldToast = toast
+        keep(toast)
     }
 
     /// Notices showed the entries (`ids` nil: the whole list), or the ban notice showed the ban
@@ -487,7 +563,7 @@ public final class NoticesCenter {
             toldAllAt = toldTick
         }
         guard let held = heldToast else { return }
-        if ids == nil || ids?.contains(held.id) == true { heldToast = nil }
+        if ids == nil || ids?.contains(held.id) == true { keep(nil) }
     }
 
     /// The gravest unseen entry that deserves a toast, looking past the first page while the
@@ -510,6 +586,8 @@ public final class NoticesCenter {
     /// Appeal opens the field in place (no second screen, no confirmation).
     public func startAppeal(_ id: String) {
         guard let notice = notice(id), notice.canAppeal, let phase = notice.appealPhase else { return }
+        // A new field starts from its own draft, never from the words of an appeal sent before.
+        sentWords[id] = nil
         // Words written against an earlier decision keep naming it: the server then says it
         // changed, and nothing is spent on a decision the words were not written for.
         if targets[id] == nil || (drafts[id] ?? "").isEmpty { targets[id] = (phase, notice.rev) }
@@ -608,14 +686,28 @@ public final class NoticesCenter {
             case .notFound:
                 // The entry is gone, or the server turned Notices off (§12b: every route answers
                 // 404 then). The words stay until the list says which: off keeps them for when
-                // Notices come back; on, the entry really went.
-                appeals[id] = .failed(.couldNotSend)
+                // Notices come back; on, the entry really went. The field stays sending until the
+                // server says which: no second send meanwhile, and no failure shown for a moment.
+                //
+                // Still there, or the server couldn't say: the words stay and the arrow tries
+                // again, on a field kept open only while the entry can be appealed.
+                func stays(_ failure: AppealFailure = .couldNotSend) {
+                    appeals[id] = notice(id)?.canAppeal == true ? .failed(failure) : nil
+                }
+                func probeFailed(_ error: NoticesError) {
+                    switch error {
+                    case .unavailable: handle(error, line: false)
+                    case .notSignedIn: reset()
+                    case .offline: stays(.offline)
+                    default: stays()
+                    }
+                }
                 let page: NoticesPage
                 do {
                     page = try await client.list()
                 } catch {
                     guard generation == self.generation else { return }
-                    if case .unavailable = error { handle(error, line: false) }
+                    probeFailed(error)
                     return
                 }
                 guard generation == self.generation else { return }
@@ -623,15 +715,21 @@ public final class NoticesCenter {
                 // back on between the calls): the words stay and the arrow tries again.
                 if let listed = page.notices.first(where: { $0.id == id }) {
                     put(listed, at: started)
+                    stays()
                     return
                 }
                 do {
                     let entry = try await client.one(id)
                     guard generation == self.generation else { return }
                     put(entry, at: started)
+                    stays()
                     return
                 } catch {
-                    guard generation == self.generation, error == .notFound else { return }
+                    guard generation == self.generation else { return }
+                    guard error == .notFound else {
+                        probeFailed(error)
+                        return
+                    }
                 }
                 remove(id, at: started)
                 appeals[id] = nil
@@ -741,6 +839,7 @@ public final class NoticesCenter {
         limitedUntil[id] = nil
         limitTasks[id]?.cancel()
         limitTasks[id] = nil
+        sentWords[id] = nil
         justSent.remove(id)
         removedAt[id] = started
         written[id] = nil
@@ -755,11 +854,17 @@ public final class NoticesCenter {
             reading = nil
             asking?.cancel()
             asking = nil
+            askingID &+= 1
             availability = .unavailable
             notices = []
             next = nil
             appeals = [:]
             line = nil
+            // The calls under way end with the old generation and leave these alone: cleared
+            // here, so Notices coming back never meet a spinner stuck from this answer.
+            isWorking = false
+            isLoadingMore = false
+            pageFailed = false
         case .notSignedIn:
             reset()
         case .offline:
@@ -768,6 +873,29 @@ public final class NoticesCenter {
             if shows { line = .couldNotLoad }
         }
     }
+}
+
+extension NoticesCenter.Toast {
+    /// What is kept across a quit: the entry, its revision and what the toast says. The session
+    /// is the one the process starts with (a sign-out clears it).
+    var saved: [String: Any] {
+        var out: [String: Any] = ["id": id, "rev": rev, "kind": Self.name(kind)]
+        if let host { out["host"] = host }
+        return out
+    }
+
+    init?(saved: [String: Any]) {
+        guard let id = saved["id"] as? String, let rev = saved["rev"] as? Int,
+              let name = saved["kind"] as? String, let kind = Self.kind(name) else { return nil }
+        self.init(id: id, kind: kind, host: saved["host"] as? String, rev: rev)
+    }
+
+    private static let names: [(NoticeRules.ToastKind, String)] = [
+        (.closed, "closed"), (.removed, "removed"), (.restored, "restored"),
+        (.reversed, "reversed"), (.reopened, "reopened"), (.answered, "answered"),
+    ]
+    private static func name(_ kind: NoticeRules.ToastKind) -> String { names.first { $0.0 == kind }?.1 ?? "" }
+    private static func kind(_ name: String) -> NoticeRules.ToastKind? { names.first { $0.1 == name }?.0 }
 }
 
 extension NoticesCenter.AppealFailure {

@@ -389,6 +389,8 @@ jobs:
           trap 'xcrun simctl shutdown $udid >/dev/null 2>&1; xcrun simctl delete $udid >/dev/null 2>&1' EXIT
           sim_prepare $udid
           # Exit 0: it passed; 1: it ran and did not; 2: it never started (sim_warm_screen_time).
+          # A try that did not pass leaves the app and the test runner running: ended before the next.
+          PLAIN_WARM_APPS="dev.abrahamgonzalez.plainbrowser dev.abrahamgonzalez.plainbrowser.uitests.xctrunner" \
           sim_warm_screen_time $udid zsh -c 'xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan Check \
             -destination "id=$1" -derivedDataPath build/sim test-without-building \
             -only-testing:PlainUITests/ShellTests/testTypeAndGo > $PLAIN_WARM_LOG 2>&1

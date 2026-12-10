@@ -193,6 +193,11 @@ sim_boot_quiet() {
 # group of its own (with_timeout_group: no try outlives its limit) and all of them at most 25, so
 # the wait ends when a page has loaded, never on a guess. Each try's log is $PLAIN_WARM_LOG, set
 # here to build/warm-<try>.log. Returns 1 when no try passed (the caller says why and goes on).
+# The simulator's own processes are not in the try's group: after a try that did not pass, the
+# apps $PLAIN_WARM_APPS names (bundle ids; the UI warm-up's app and its test runner) are ended
+# and checked gone before the next (sim_stop_apps). The package warm-up's test host is xctest,
+# which simctl can neither name nor end; a host a timeout left waits on Screen Time in its own
+# process, whose threads no later try shares, and goes with the simulator at the step's end.
 # Safari can't stand in: run 48536975700 opened a page in it and the agent never logged an answer
 # in 25 minutes. Leaves the simulator booted; the time goes to stderr.
 sim_warm_screen_time() {
@@ -212,9 +217,27 @@ sim_warm_screen_time() {
     fi
     # The test never ran: no wait helps; the tests themselves say why.
     (( rc == 2 )) && { print -u2 "sim: the warm-up test did not run (build/warm-$tries.log)"; break; }
+    sim_stop_apps $udid ${=PLAIN_WARM_APPS:-} || print -u2 "sim: an app of try $tries is still running"
   done
   print -u2 "sim: no page loaded after $(( EPOCHSECONDS - start )) s ($tries tries)"
   return 1
+}
+
+# sim_stop_apps <udid> <bundle id...>: ends each app in the simulator and waits (at most 30 s)
+# until launchd no longer lists it. Fails when one is still listed.
+sim_stop_apps() {
+  local udid=$1 bundle i listed; shift
+  for bundle in "$@"; do
+    with_timeout 120 xcrun simctl terminate $udid $bundle >/dev/null 2>&1 || true
+    for i in {1..30}; do
+      # Read whole, not into grep -q: under pipefail its early exit can fail the pipe on a match.
+      # A simulator that can't list its jobs runs none.
+      listed=$(with_timeout 60 xcrun simctl spawn $udid launchctl list 2>/dev/null) || listed=""
+      [[ $listed == *"UIKitApplication:${bundle}["* ]] || continue 2
+      sleep 1
+    done
+    return 1
+  done
 }
 
 # sim_prepare <udid>: a new simulator's first boot on a hosted runner, quieted (sim_boot_quiet),

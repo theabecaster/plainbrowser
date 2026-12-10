@@ -839,7 +839,10 @@ extension MessagesEngine {
                     """,
                 arguments: [
                     conversationID, author, u.client.bytes, Int64(u.seq), Int64(u.seq), Int64(Identifiers.clientIDTimestamp(u.client) ?? u.at),
-                    Int64(u.at), StoredMessageKind.text.rawValue, StoredMessageState.unsent.rawValue,
+                    // Only its own time, as the unsend's placeholder has (Apply): a record a
+                    // build before 2026-12-10 wrote from a placeholder carries the unsend's time
+                    // as `at` (`m16.unsent-list-time`).
+                    nil as Int64?, StoredMessageKind.text.rawValue, StoredMessageState.unsent.rawValue,
                 ]
             )
             try Self.bumpConversation(conversationID, seq: u.seq, unread: false, in: db)

@@ -139,6 +139,71 @@ import Testing
         #expect(try await time(store) == 9_000)
     }
 
+    /// Deleted for me, a chat's only message leaves the row at the time the chat was made here,
+    /// not at the deleted message's (Codex, 2026-12-10: it kept 9,000).
+    @Test func deletingTheOnlyMessageReturnsToTheChatsOwnTime() async throws {
+        let store = try MessagesStore.inMemory()
+        let conversation = ID16.random(), author = ID16.random(), client = ID16.random()
+        try await store.write { db in
+            let contact = try db.contactID(author, nowMs: 1)
+            try db.execute(
+                sql: "INSERT INTO conversation (server_id, kind, state, last_activity_at, created_at) VALUES (?, 0, 0, 1000, 1000)",
+                arguments: [conversation.uuidString]
+            )
+            try db.execute(
+                sql: """
+                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state)
+                    VALUES (1, ?, ?, 9, 9, 1, 9000, 9000, 0, 3)
+                    """,
+                arguments: [contact, client.bytes]
+            )
+            try MessagesEngine.bumpConversation(1, seq: 9, unread: false, in: db)
+        }
+        #expect(try await time(store) == 9_000)
+        _ = try await store.write { db in
+            try MessagesEngine.deleteForMe(.init(conversation: conversation, author: author, client: client, seq: 9, at: 9_000), in: db)
+        }
+        #expect(try await time(store) == 1_000)
+    }
+
+    /// "Message unsent" placeholders a phone wrote before 2026-12-10 from the history log carry the
+    /// unsend's server time as their own: the repair (`m16.unsent-list-time`) clears it, and the
+    /// row is dated by the message's own time. A real message unsent later keeps its server time.
+    @Test func theRepairDatesARestoredPlaceholderByItsOwnTime() async throws {
+        let (store, contact) = try await store()
+        try await message(store, contact, seq: 9, sent: 9_000, server: 9_100)
+        // As the old placeholder path wrote it: no device, membership version 0, the unsend's time.
+        try await store.write { db in
+            try db.execute(
+                sql: """
+                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state)
+                    VALUES (1, ?, ?, 10, 10, 0, 10000, 70000, 0, 4)
+                    """,
+                arguments: [contact, ID16.random().bytes]
+            )
+            try MessagesEngine.bumpConversation(1, seq: 10, unread: false, in: db)
+            // A second chat: a message from a device, unsent later, keeps its server time.
+            try db.execute(sql: "INSERT INTO conversation (server_id, kind, state, last_activity_at, created_at) VALUES ('d', 0, 0, 500, 500)")
+            try db.execute(
+                sql: """
+                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state, author_device)
+                    VALUES (2, ?, ?, 3, 3, 1, 3000, 3200, 0, 4, 'dev')
+                    """,
+                arguments: [contact, ID16.random().bytes]
+            )
+            try MessagesEngine.bumpConversation(2, seq: 3, unread: false, in: db)
+        }
+        #expect(try await time(store) == 70_000)
+        let times = { try await store.read { db in try Int64.fetchAll(db, sql: "SELECT last_activity_at FROM conversation ORDER BY id") } }
+        for _ in 0..<2 {
+            try await store.write { db in
+                try MessagesEngine.repairUnsentPlaceholderTimes(in: db)
+                try MessagesEngine.repairListTimes(in: db)
+            }
+            #expect(try await times() == [10_000, 3_200])
+        }
+    }
+
     /// An unsend from the history log whose message was forgotten stands at the message's place,
     /// dated by the message's own time, not the unsend's.
     @Test func aRestoredUnsendIsDatedByItsMessage() async throws {
@@ -420,6 +485,35 @@ import Testing
         #expect(after[group] == before[group])
         #expect(await order(ana).first == withCat)
         await stop(ana, ben, cat)
+    }
+
+    /// A chat's only message, written while offline and taken back before it left: the row goes
+    /// back to the time the chat was made, not the time of the message that never went.
+    @Test func takingBackTheOnlySendReturnsTheChatToItsOwnTime() async throws {
+        let ana = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let withBen = try await dm(ana, with: "ben")
+        let store = try #require(await ana.engine.store)
+        let made: @Sendable () async -> Int64? = {
+            (try? await store.read { db in try db.int("SELECT created_at FROM conversation WHERE upper(server_id) = upper(?)", [withBen]) }) ?? nil
+        }
+        // The row comes with the chain the server answers with: wait for it.
+        try await eventually("the chat is stored") { await made() != nil }
+        let created = try #require(await made())
+        try await ana.engine.closeForTest()
+        clock.advance(600)
+        let id = await ana.send("never mind", in: withBen)
+        try await eventually("the send leads") {
+            await ana.engine.publishAll()
+            return await times(ana)[withBen].map { $0.timeIntervalSince1970 * 1000 > Double(created) } ?? false
+        }
+        try await ana.engine.unsend(messageID: id, conversationID: withBen)
+        #expect(await ana.texts(in: withBen).isEmpty)
+        try await eventually("back at the chat's own time") {
+            await ana.engine.publishAll()
+            return await times(ana)[withBen] == Date(timeIntervalSince1970: Double(created) / 1000)
+        }
+        await stop(ana, ben)
     }
 
     /// Ana's new phone without the account key, Set Up Again, active, on this suite's clock.

@@ -937,10 +937,11 @@ Accepted limits:
   - `last_seq = MAX(seq)` over the conversation's messages, or its previous value when none;
   - `last_activity_at` = the list's time (`MessagesEngine.listTime`, 2026-12-09): the later of
     the `server_at` of the message with the highest `sort_key` below 2^62 that is not kind 3, and
-    the newest `sent_at` of the user's own messages not yet ordered (`sort_key` from 2^62); the
-    value it had (from `created_at`) when it has no message. Never the time this phone wrote the
-    row (a deletion reads it again, `relist`): migration `m15.list-time` dated every row by its
-    messages once;
+    the newest `sent_at` of the user's own messages not yet ordered (`sort_key` from 2^62);
+    `created_at` when it has no message (also after its only one was deleted). Never the time this
+    phone wrote the row (a deletion reads it again, `relist`): migration `m15.list-time` dated
+    every row by its messages once, and `m16.unsent-list-time` again after clearing the unsend's
+    time from restored "Message unsent" placeholders (their `server_at` is NULL);
   - `preview_message_id` = the `id` of the message with the highest `sort_key` that is not kind 3,
     or NULL.
 - **S6.10 Change events.** The engine knows what each write changed. It registers one

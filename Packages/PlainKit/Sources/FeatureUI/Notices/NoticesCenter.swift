@@ -79,6 +79,8 @@ public final class NoticesCenter {
     @ObservationIgnored private var readingID = 0
     /// A toast is being claimed (one at a time).
     @ObservationIgnored private var claiming = false
+    /// Counts claims: only the claim that set `claiming` clears it.
+    @ObservationIgnored private var claimID = 0
     /// The last page could not load: its row offers Try Again instead of a spinner.
     public private(set) var pageFailed = false
     /// One toast per open (design §7): set when one was offered in this activation.
@@ -395,32 +397,49 @@ public final class NoticesCenter {
     /// retracted, and never again once seen. Nil when there is none or the server did not agree.
     public func claimToast() async -> Toast? {
         guard availability == .available, !toldThisOpen, !claiming else { return nil }
+        // Bound to this session and this claim: a claim that outlives a sign-out never joins the
+        // next account's, nor ends its lock.
+        let generation = self.generation
+        claimID &+= 1
+        let mine = claimID
         claiming = true
-        defer { claiming = false }
+        defer { if claimID == mine { claiming = false } }
+        let claimedAt = toldTick
         // One claimed before and never seen: it is this open's toast, with no second claim.
         if let held = heldToast {
             heldToast = nil
-            switch await stillStands(held) {
+            let stands = await stillStands(held)
+            guard generation == self.generation else { return nil }
+            // Notices or the ban notice showed it while the server was asked: told already.
+            if told(held, since: held.claimedAt) { return nil }
+            switch stands {
             case true?:
                 guard !toldThisOpen else { return nil }
                 toldThisOpen = true
                 return held
             case nil:
                 // Couldn't ask now (offline, the server failing): it keeps waiting.
-                if held.generation == generation { heldToast = held }
+                heldToast = held
                 return nil
             case false?:
                 break
             }
         }
-        let claimedAt = toldTick
-        guard let candidate = await toastCandidate() else { return nil }
-        guard await acknowledge([candidate]) else { return nil }
+        guard let candidate = await toastCandidate(), generation == self.generation else { return nil }
+        guard await acknowledge([candidate]), generation == self.generation, !toldThisOpen else { return nil }
         // The answer may have moved the entry on (a newer revision acknowledged in turn).
         guard let now = notice(candidate.id), acknowledged.contains(now.key), let kind = NoticeRules.toastKind(now) else { return nil }
+        let toast = Toast(id: now.id, kind: kind, host: now.host, generation: generation, rev: now.rev, claimedAt: claimedAt)
+        // Notices showed it while the server answered: it was seen there.
+        if told(toast, since: claimedAt) { return nil }
         toldThisOpen = true
         Signposts.signposter.emitEvent(Signposts.noticesToast)
-        return Toast(id: now.id, kind: kind, host: now.host, generation: generation, rev: now.rev, claimedAt: claimedAt)
+        return toast
+    }
+
+    /// Notices (every entry) or the ban notice (its own) showed the toast's entry after `tick`.
+    private func told(_ toast: Toast, since tick: Int) -> Bool {
+        toldAllAt > tick || (toldAt[toast.id] ?? -1) > tick
     }
 
     /// A held toast still tells the decision as it stands: from the list, or, for an entry past
@@ -448,7 +467,7 @@ public final class NoticesCenter {
     public func hold(_ toast: Toast) {
         guard stillCurrent(toast) else { return }
         // Notices or the ban notice showed it while the server answered: told already.
-        if toldAllAt > toast.claimedAt || (toldAt[toast.id] ?? -1) > toast.claimedAt { return }
+        if told(toast, since: toast.claimedAt) { return }
         heldToast = toast
     }
 

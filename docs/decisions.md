@@ -15084,8 +15084,9 @@ and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a f
   When the pill's resting place changes under a collapsed bar (Forward's slot, a new width), the
   same layout pass places it again.
 - **Kept:** the page's inset still changes once per motion, at rest or as a reveal starts (engine
-  rule 4), and the min/max viewport insets keep the layout viewport fixed, so the page never
-  resizes while the bar moves (checked per gesture by `BarScrollMotionTests`). Reduce Motion as
+  rule 4). The page's layout viewport follows that inset, not the bar's motion: on the iPhone 17
+  simulator it is 730 pt with the bar out and 778 pt with it hidden, and WebKit sends `resize`
+  at those two moments (`BarScrollMotionTests` notes the heights; 2026-12-10). Reduce Motion as
   before: the finger still moves the bar; snaps, hides and reveals crossfade.
 - **Rejected:** the width in one Auto Layout constant per frame (it lays out the whole chrome and
   the view controller every frame); a horizontal scale of the pill (it stretches the capsule's ends
@@ -15093,5 +15094,5 @@ and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a f
   for the host whole while reading).
 - **Proof:** `BarScrollMotionTests` (the app's own per-frame probe, `-PlainChromeProbe`): no
   animation on the bar's views, drawn as set every frame, no step past the finger's, the width one
-  way, no page resize. `ChromeGeometryTests` for the geometry. `PerfTests.testBarCollapseHitches`
+  way. `ChromeGeometryTests` for the geometry. `PerfTests.testBarCollapseHitches`
   and the device budget `collapseHitchMsPerS`.

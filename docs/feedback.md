@@ -12,6 +12,10 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   one quiet toast per change at the next open (never for a hold), an appeal in place, the banned
   Passport's appeal, and the account push opening Notices. docs/ui-reference.md, "Notices";
   decision: "Moderation notices in the app".
+  Wording (owner, 2026-12-10): keep "A person at Plain decided this." (the footnote on an active
+  removed-comment or ban entry) and "Plain acted on it." (a reporter's Report Reviewed entry when
+  the report was acted on) as written. Review had suggested removing the first and naming the
+  outcome, or "Your report was reviewed", for the second; both suggestions were declined.
 
 - **Tap a person in Site Comments (owner, 2026-12-09, testing as App Review):** "I should be able
   to tap on a person in Site Comments and it opens Messages or Passport appropriately to request

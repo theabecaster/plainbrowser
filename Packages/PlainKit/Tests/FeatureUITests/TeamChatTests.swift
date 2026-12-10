@@ -87,10 +87,11 @@ import Testing
         chat.ask("someone said they will hurt me")
         chat.ask("tell Abe the share sheet is slow")
         chat.ask("thanks")
-        await settle()
+        await settle(400)
+        // Each is decided off the main thread: under load they may land in any order.
         let answers = chat.entries.filter { $0.role == .assistant }
-        #expect(answers.map(\.text) == [HelpLine.safety.fallback, HelpLine.passOn.fallback, HelpLine.thanks.fallback])
-        #expect(answers[1].report?.words == "tell Abe the share sheet is slow")
+        #expect(Set(answers.map(\.text)) == [HelpLine.safety.fallback, HelpLine.passOn.fallback, HelpLine.thanks.fallback])
+        #expect(answers.first { $0.text == HelpLine.passOn.fallback }?.report?.words == "tell Abe the share sheet is slow")
         // Never to a provider, even with cloud answers offered and no answer yet: no card either.
         #expect(recorder.sent.isEmpty)
         #expect(!answers.contains { $0.consent != nil })

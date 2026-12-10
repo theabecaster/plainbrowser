@@ -292,9 +292,10 @@ struct PassportHomeView: View {
                             LabeledContent { Text(value) } label: { row("Notifications", "bell") }
                         }
                         .accessibilityIdentifier("passportNotifications")
+                        .paperRows()
                     }
                 }
-                .paperRows()
+                // The entries draw their own paper (`placeMarkRow`), so the mark's tint lies on it.
             }
 
             Section {
@@ -306,6 +307,7 @@ struct PassportHomeView: View {
                     }
                 }
                 .accessibilityIdentifier("passportSignOut")
+                // Its own paper too (`placeMarkRow`), in place of the section's.
                 .placeMarkRow("passport.signOut")
             } footer: {
                 // Delete Account (owner, 2026-12-09: "more elegant… a text-only button… the text
@@ -342,7 +344,7 @@ struct PassportHomeView: View {
                 .padding(.top, Spacing.xl * 2)
                 .padding(.bottom, Spacing.l)
             }
-            .paperRows()
+            // Sign Out draws its own paper (`placeMarkRow`).
             // Start Fresh running holds the fresh sign-in and its code alert: no Delete Account
             // or Sign Out meanwhile.
             .disabled(home.leaving != nil || home.isSettingUpAgain)

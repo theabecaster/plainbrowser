@@ -55,7 +55,8 @@ extension View {
     }
 
     /// A list row that can take the mark, by the place's id. It draws the row's paper ground
-    /// itself (the same as `paperRows`) so the tint can lie on it.
+    /// itself (the same as `paperRows`) so the tint can lie on it: put it in place of
+    /// `paperRows`, never under it (the ground set around a row wins over the row's own).
     func placeMarkRow(_ id: String) -> some View {
         modifier(PlaceMarkRow(id: id, isRow: true))
     }
@@ -129,12 +130,16 @@ private struct PlaceMarkRow: ViewModifier {
     func body(content: Content) -> some View {
         Group {
             if isRow {
+                // The wash is a rounded highlight behind the row's content, inside its card (a
+                // row's own background view does not redraw for a change of state: the tint never
+                // showed there), and it pulses with the content.
                 content
+                    .background(wash.padding(.horizontal, -Spacing.m).padding(.vertical, -Spacing.s)
+                        .clipShape(.rect(cornerRadius: Radius.large)))
                     .scaleEffect(scale)
-                    .listRowBackground(ZStack {
-                        isNight ? Color(uiColor: Palette.nightLifted) : Style.card
-                        wash
-                    })
+                    .listRowBackground(isNight ? Color(uiColor: Palette.nightLifted) : Style.card)
+                    .listRowSeparatorTint(Style.hairline)
+                    .listSectionSeparatorTint(Style.hairline)
             } else {
                 content
                     .background(wash.padding(-Spacing.s).clipShape(.rect(cornerRadius: Radius.large)))
@@ -143,8 +148,10 @@ private struct PlaceMarkRow: ViewModifier {
         }
         .accessibilityFocused($focused)
         .id(id)
-        .onChange(of: request?.pulseToken) { _, token in
-            guard let request, token != nil, request.target == id else { return }
+        // On a change, and on appearing: a row the list makes only once it scrolls in (a footer
+        // below the fold) may come after the pulse was asked for. Once per request.
+        .task(id: request?.pulseToken) {
+            guard let request, request.pulseToken > 0, request.target == id, request.marked == nil else { return }
             pulse(request)
         }
     }

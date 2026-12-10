@@ -15162,6 +15162,7 @@ in `makeMessagesController`, so the chat reaches the browser only through it.
   pane that had the whole width steps down to Narrow first (`messagesMakeWayForPage`).
 - **The mark** (`PlaceMark`, `placeMarkRow`): the target comes into view (`Motion.content`), then
   one pulse to `Motion.pulseScale` on `quick`, back on `zoomReturn`, the pressed wash
+<<<<<<< HEAD
   (`Palette.pressed`, the selection tint) in on `quick` and fading on `content`. A target wider
   than 60% of the window (a full-width row) keeps its tint and does not scale: 4% of a row is
   16 pt past its card. Reduce Motion: the tint alone. VoiceOver moves to the target
@@ -15184,3 +15185,33 @@ in `makeMessagesController`, so the chat reaches the browser only through it.
   `HelpPlaceTests` (phone) and `HelpPlaceWideTests` (Wide plan) open every id, one launch each,
   through `-PlainHelpPlace <id>` (Debug: Messages opens, then the place through Messages'
   `helpPlaces`), and read the probe each mark leaves (`helpPlace.mark`).
+||||||| merged common ancestors
+>>>>>>>>> Temporary merge branch 2
+=======
+  (`Palette.pressed`, the selection tint) in on `quick` and fading on `content`. In SwiftUI lists
+  the wash is a rounded highlight behind the row's content, inside its card, and pulses with it:
+  a row's `listRowBackground` never redrew for the change, and a ground set around the rows
+  (`paperRows` on a section) wins over the row's own, so markable rows draw their own paper. A target wider
+  than 60% of the window (a full-width row) keeps its tint and does not scale: 4% of a row is
+  16 pt past its card. Reduce Motion: the tint alone. VoiceOver moves to the target
+  (`.layoutChanged`; `accessibilityFocused` in SwiftUI). It waits for the screen to rest first
+  (`FixedChoices.helpPlaceSettle`, 0.45 s: `surfaceArrive` and a few frames).
+- **Menus can't pulse.** UIKit draws them, so an item in Site Settings, the pill's Appearance menu
+  and the tabs menu is marked by opening the menu (`performPrimaryAction`, the tabs button's
+  long-press menu by the same call for that one time) and drawing the item's glyph in the accent
+  while it is open (`updateVisibleMenu`). Where the item is not in the menu on this page (Pop-ups
+  before a site tried one, a permission never asked, Reopen Closed Tab with nothing closed) the
+  control itself pulses instead. Site Settings itself (`page.siteSettings`) pulses its row.
+- **Places with nothing to mark** (`page.menu`, `tabs.switcher`, `tabs.archived`, the lists,
+  `messages`, `passport`): the screen is the arrival; VoiceOver moves to it. `tabs.private` slides
+  the switcher to its Private side with the switcher's own control, then pulses that side.
+  `messages.new` and `messages.addFriends` pulse the list's header button, never open the picker:
+  the person does the rest.
+- **Signpost** `team.place.open`, the tap to the mark, ended `marked`, `shown`, `missing`,
+  `unavailable` or `replaced` (a second Open before the first landed).
+- **Tests.** BrowserCoreTests `HelpPlaceTests` (availability and the catalog); UI tests
+  `HelpPlaceTests` (phone) and `HelpPlaceWideTests` (Wide plan) open every id, one launch each,
+  through `-PlainHelpPlace <id>` (Debug: Messages opens, then the place through Messages'
+  `helpPlaces`), and read the probe each mark leaves (`helpPlace.mark`).
+||||||| 201181cd1
+>>>>>>> origin/team-friend-places

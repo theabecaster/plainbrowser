@@ -37,7 +37,7 @@ lists who learns what; the new privacy sentences there are **not approved** unti
   author's username is a button; it opens the person card from the account id and username the
   comment carries and the phone's own lists, with no request. Signed out: the sign-in first.
 - **A comment card** (site-comments §9): an ordinary protocol `card` body, `url`
-  `https://plainbrowser.com/c#<host>/<id>`, `title` the host, `author` the handle, `caption` the
+  `https://plainbrowser.com/c#<host>/<id>`, `title` the host, `handle` the writer's handle, `caption` the
   text. A tap runs `openSiteComments(host:comment:)`: a child tab on `https://<host>/` and the
   sheet at the comment. Its notification row reads "Sent a link".
 - **Group mentions** (`docs/research/group-mentions-design.md`): `@` opens `ComposerMentionList`
@@ -207,9 +207,11 @@ everyone. The route works in every mode and for a banned account.
 
 What the person sees: in the thread, the name turns back into the plain words `@robin` with the
 mention's fade (the change itself is the answer). On the card, the item leaves the menu once the
-server answered `204`: the phone records the card's comment id as removed (`comment_mention_removed`,
-kept with the chat; another phone of the same account may still offer it, and a repeat is a
-harmless `204`). A failure (offline, a server error) shows "Couldn't remove your name." with OK,
+server answered `204`: the phone records the card's comment id as removed (`comment_mention_removed`;
+another phone of the same account may still offer it, and a repeat is a harmless `204`). The mark
+lives with the card: the engine's upkeep deletes a mark once this device holds no message whose
+card names that comment (the message or the chat deleted, history trimmed); Clear History and
+Data, Sign Out and Delete Account delete every mark. A failure (offline, a server error) shows "Couldn't remove your name." with OK,
 the same form as "Couldn't delete.", and the item stays. A card exists only for a mention the
 server stored (2.2), so with the flag off there is no card to offer it on.
 
@@ -292,7 +294,7 @@ members are ignored):
 ```json
 {"t": "card",
  "url": "https://plainbrowser.com/c#nytimes.com/<comment id>",
- "title": "nytimes.com", "author": "ana", "caption": "<the comment's text as the server stored it>",
+ "title": "nytimes.com", "handle": "ana", "caption": "<the comment's text as the server stored it>",
  "mention": {"page": "https://www.nytimes.com/2026/12/09/tech/x.html"}}
 ```
 
@@ -700,7 +702,7 @@ Friend's device
 | 16 | Answer lost, retry returns the stored comment | One card per recipient | engine |
 | 17 | Sheet closed while posting | Delivery continues | engine |
 | 18 | Answer's `mentions` lacks a frozen recipient | That row `cancelled` | engine |
-| 18a | Answer without `mentions` (flag off) | Safety by the stored text's handles | engine |
+| 18a | Answer without `mentions` (flag off, an older server) | No card; every row `cancelled` (2.2 step 2) | engine |
 | 19 | Card body | `url`, `caption` = stored body, `mention.page` as kept | unit, encoder |
 | 20 | Page capsule removed; other host key; `http`; over 2,048 bytes; too long for 3 lines | No `page`; no capsule when it fails a rule | unit, model |
 | 20a | The tab commits a new address while the capsule shows | Crossfade; Post sends the string on screen | model |
@@ -767,6 +769,7 @@ Friend's device
 | 50 | Reader: own mention washed in any thread | Wash | unit |
 | 51 | Remove My Name: in the comment menu for the mentioned account; on the mention card's menu; tap → plain words | As listed | unit, model, UI test |
 | 51a | Remove My Name on a sent mention card | Not offered | unit |
+| 51f | The mark of a removed name: card held / chat deleted / Clear History and Data | Kept / pruned at upkeep / gone | engine |
 | 51b | Card's Remove My Name: `204` / offline or server error | Item leaves the menu (`comment_mention_removed`) / "Couldn't remove your name.", item stays | model, UI test |
 | 51c | Comment card in a group or a request carrying `mention.page` | Ordinary card; the tap opens the host root, `page` ignored | unit |
 | 51d | A token after a pasted address ending in `/` or `=` | A space before the `@`; the mention is stored | unit |
@@ -895,6 +898,7 @@ finding. Each open finding, decided on what the user should see:
 
 **Owner question (a product choice, not built):** Q1 in section 8.
 
+| 11 | Codex (Neon still out of quota) | Clear | Then the build's three spec questions, settled: row 18a now says what 2.2 says (no card without stored mentions: D1's public mention and D2's card both rest on the stored mention); the card's sender member is `handle`, as the existing comment card and the code spell it; the Remove My Name mark lives with its card (row 51f) |
 | 10 | Codex (Neon still out of quota) | Codex 3 | Taken: `/mine` also requires the words (a Delete of a held comment keeps the row "removed" without them); "Robin.dev" is no link for `ParseLinks`, so it is kept and the test says so; a thread-level `"mentions": true` on `read` and `one`, so an empty thread can offer mentions |
 | 9 | Codex (Neon's quota ran out until about 2026-12-16; its run returned nothing) | Codex 5 (+2 minor) | Taken: the mention read checks the comment again in its own snapshot (a held comment could show a name unbanned in between); a Delete's later refusal after a lost answer is settled by `GET /v1/comments/{id}/mine`, never taken as "still there"; an answer without `mentions` sends no card and the field offers none; serialization spaces a token from `.` + handle character; the name-rule test gives each case its own writer; the alert prints account id and range. Rejected with proof: the "literal \u201c" finding (a Go escape; the test now checks the quotes) |
 | 8 | Codex and Neon in parallel, on the doc and the server code (first review of the code) | Codex 9, Neon 5 (+3 minor); 4 found by both | All taken. Server: ranges checked on the numbers as sent (an int64 overflow panicked the handler; both), U+2028 and U+2029 in names, the member kept raw so the flag off ignores any type (both), a retry answered before mention faults, the name counter checked before each name and only for eligible mentions (both), mentions in `plain-server` and the report alert (both), a broken name dropped instead of a 400, ASCII-only case folding, `.` then a handle character continues a handle. Design: a Delete that never left the phone fails as today, an unknown outcome is pending and repeated, never read back (Codex, Neon: a present comment proves nothing); hold retention in §7; Q1 gates the flag; Remove My Name only on incoming cards, with its answer shown; the card tap's page only for a mention card; no handle sent as a name; a space where a link would swallow a token |

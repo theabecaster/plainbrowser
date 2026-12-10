@@ -367,8 +367,9 @@ extension MessagesEngine {
         }
     }
 
-    /// Rows past 24 hours in `queued`, `cancelled` or `unsent`, and retractions whose cards were
-    /// taken back once their 24 hours ended.
+    /// Rows past 24 hours in `queued`, `cancelled` or `unsent`, retractions whose cards were
+    /// taken back once their 24 hours ended, and Remove My Name marks whose card this device no
+    /// longer holds (the card's chat or message is gone; design §1.4: the mark lives with the card).
     func pruneCommentMentions() async {
         let since = Int64(nowMs) - Int64(FixedChoices.commentMentionWindow * 1000)
         await store?.attempt("messages.commentMentionPrune") { db -> Void in
@@ -379,6 +380,10 @@ extension MessagesEngine {
                 ]
             )
             try db.execute(sql: "DELETE FROM comment_retraction WHERE phase = 1 AND unsends_done = 1 AND tapped_at < ?", arguments: [since])
+            try db.execute(sql: """
+                DELETE FROM comment_mention_removed
+                WHERE NOT EXISTS (SELECT 1 FROM message m WHERE m.card_url LIKE '%/' || comment_mention_removed.comment_id)
+                """)
         }
     }
 

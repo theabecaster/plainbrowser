@@ -507,6 +507,39 @@ import Testing
         await stop([ana, ben.device])
     }
 
+    /// The Remove My Name mark lives with its card (design §1.4): kept while this device holds a
+    /// card of that comment, pruned once the chat is deleted; Clear History and Data takes it too.
+    @Test func test51f_theRemovedMarkGoesWithItsCard() async throws {
+        let (ana, friends, _) = try await scene()
+        let ben = friends[0]
+        let benRemote = Remote()
+        await ben.device.engine.setCommentsRemote(benRemote)
+        benRemote.setRemove(.success(()))
+        let id = newComment(), other = newComment()
+        let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
+        await post(ana, draft(id, friends)) { .success(stored) }
+        try await eventually("ben has the card") { await mentionCards(ben.device, in: ben.dm).count == 1 }
+        #expect((try? await ben.device.engine.removeMyName(fromComment: id).get()) != nil)
+        // A mark for a comment this device holds no card of (removed from the thread).
+        #expect((try? await ben.device.engine.removeMyName(fromComment: other).get()) != nil)
+        #expect(await removedMarks(ben.device) == [id.uuidString.lowercased(), other.uuidString.lowercased()].sorted())
+        await ben.device.engine.pruneCommentMentions()
+        #expect(await removedMarks(ben.device) == [id.uuidString.lowercased()])
+        try await ben.device.engine.deleteConversation(conversationID: ben.dm)
+        await ben.device.engine.pruneCommentMentions()
+        #expect(await removedMarks(ben.device).isEmpty)
+        // Clear History and Data.
+        #expect((try? await ben.device.engine.removeMyName(fromComment: other).get()) != nil)
+        await ben.device.engine.clearCommentMentions()
+        #expect(await removedMarks(ben.device).isEmpty)
+        await stop([ana, ben.device])
+    }
+
+    private func removedMarks(_ d: TestDevice) async -> [String] {
+        let store = await d.engine.store
+        return (try? await store?.read { db in try String.fetchAll(db, sql: "SELECT comment_id FROM comment_mention_removed ORDER BY comment_id") }) ?? []
+    }
+
     // MARK: Step 5: a Delete within 2 minutes
 
     /// One delivered mention card, Ben holding it.

@@ -74,6 +74,9 @@ extension World {
             // countdown held (Eligible), so only the selection reads it before the read.
             if o == .ignored { return false }
             if a.postEnd && o == .pending { return false }
+            // A late one that cannot show it was made before the end (no moment, or at or after
+            // the end) answers nothing: the answer before it stands.
+            if o == .late, !(a.moment.map { $0 < f.end } ?? false) { return false }
             return true
         }
     }

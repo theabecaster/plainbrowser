@@ -954,8 +954,11 @@ extension World {
         case .cut:
             phones[p].cutLc = e.lc
             cov.hit("G11.cut")
-        case .tap(let v, let moment, let postEnd, let unread):
+        case .tap(let v, let moment, _, let unread):
             let f = fold(p, cfg)
+            // "A plain reaction after the end" is decided here, after the read to the head, from
+            // the tap's own moment: the fold at the tap may have missed a +5.
+            let postEnd = v == .none && f.held && f.state == .running && (moment.map { $0 >= f.end } ?? false)
             var a = Action(lc: e.lc, value: v, moment: moment)
             if !signedInR(p) {
                 a.sent = .ignored

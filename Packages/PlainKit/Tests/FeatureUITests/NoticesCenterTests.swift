@@ -695,6 +695,54 @@ import Testing
         #expect(center.notice("a") == nil, "the late answer brought back a retracted entry")
     }
 
+    /// A toast's acknowledgment answered, its answer late, while a first page asked for after it
+    /// no longer holds the entry (it moved further down, behind 50 newer ones): the server is
+    /// asked about the entry, and the toast owed is told, not lost.
+    @Test func aToastWhoseEntryMovedPastThePageIsStillTold() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(id: "a"), toast: true)
+        await center.becameActive()
+        await server.holdSeenAnswers(true)
+        let claim = Task { await center.claimToast() }
+        do {
+            #expect(try await Self.held(server, 1), "the claim's acknowledgment was answered, the answer held")
+            for i in 0..<50 { await server.add(Self.removed(id: "n\(i)")) }
+            await center.refresh(force: true)
+            #expect(center.notice("a") == nil, "past the first page now")
+        } catch {
+            await server.holdSeenAnswers(false)
+            await server.releaseSeen()
+            throw error
+        }
+        await server.holdSeenAnswers(false)
+        await server.releaseSeen()
+        #expect(await claim.value?.id == "a", "the toast owed was lost")
+    }
+
+    /// A row the person reads past the first page stays in its place through a refresh (a push
+    /// while they read), asked about alone; one the server no longer has leaves.
+    @Test func aRowBeingReadPastTheFirstPageStaysThroughARefresh() async throws {
+        let (server, center) = Self.make()
+        // Newest first by change: n0 to n49 on the first page, n50 on the second.
+        func entry(_ id: String, minutes: Double) -> ModerationNotice {
+            ModerationNotice(id: id, rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now,
+                             changedAt: Self.now.addingTimeInterval(minutes * 60), host: "example.com", text: "Buy now")
+        }
+        for i in 0..<51 { await server.add(entry("n\(i)", minutes: -Double(i)), seen: true) }
+        await center.becameActive()
+        await center.loadMore()
+        let far = "n50", gone = "n49"
+        #expect(center.notice(far) != nil && center.notice(gone) != nil)
+        center.rowAppeared(far)
+        center.rowAppeared(gone)
+        // Newer entries push both further down; one of them is retracted.
+        for i in 0..<5 { await server.add(entry("x\(i)", minutes: Double(i + 1)), seen: true) }
+        await server.retract(gone)
+        await center.refresh(force: true)
+        #expect(center.notice(far) != nil, "the row being read left")
+        #expect(center.notice(gone) == nil, "a retracted row stayed")
+    }
+
     /// An appeal answered "at the next open": reads while Notices is still in front do not
     /// bring it; the first read after Plain left the front does.
     @Test func anAnswerAfterLeavingWaitsForTheNextOpen() async throws {

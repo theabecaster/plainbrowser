@@ -330,11 +330,18 @@ public final class NoticesCenter {
             // place until its page loads.
             let newer = notices.filter { !freshIDs.contains($0.id) && appeals[$0.id] == nil && answeredDuringRead.contains($0.id) }
                 .map(\.id)
-            open = held.filter { appeals[$0] != .sending }
-            notices = fresh + notices.filter { held.contains($0.id) || newer.contains($0.id) }
+            // An entry past the first page that the person is reading (in view) stays in its
+            // place while more pages follow, untrusted, and is asked about alone like an open
+            // field's: a push while they read far down the list never takes the row away.
+            let reading = page.next == nil ? [] : notices.filter {
+                !freshIDs.contains($0.id) && appeals[$0.id] == nil && !newer.contains($0.id) && rowsShown[$0.id] != nil
+            }.map(\.id)
+            let kept = held + reading
+            open = kept.filter { appeals[$0] != .sending }
+            notices = fresh + notices.filter { kept.contains($0.id) || newer.contains($0.id) }
             listedAt = started
-            heldPast = Set(held)
-            outOfPlace = Set(held).union(newer)
+            heldPast = Set(kept)
+            outOfPlace = Set(kept).union(newer)
             next = page.next
             pagesAsked = []
             // A new first page: an earlier page's failure is not this list's.
@@ -368,11 +375,15 @@ public final class NoticesCenter {
                 heldPast.remove(id)
             } catch {
                 guard generation == self.generation else { return }
-                if error == .notFound, appeals[id] != .sending, (sendStarted[id] ?? 0) < asked {
+                // Gone, unless a later request wrote the entry meanwhile (an acknowledgment that
+                // confirmed it); an earlier answer arriving after never brings it back.
+                if error == .notFound, appeals[id] != .sending, (sendStarted[id] ?? 0) < asked, (written[id] ?? 0) <= asked {
                     notices.removeAll { $0.id == id }
                     appeals[id] = nil
                     heldPast.remove(id)
                     outOfPlace.remove(id)
+                    removedAt[id] = asked
+                    written[id] = nil
                 }
             }
             pruneAppeals()
@@ -668,6 +679,24 @@ public final class NoticesCenter {
                         continue
                     }
                     put(now, at: started)
+                    if notice(key.id) == nil, started < listedAt, (removedAt[key.id] ?? 0) < started {
+                        // A first page asked for after this request left the entry out: retracted,
+                        // or further down the list. The server says which, so a toast owed for it
+                        // is neither lost nor told for a decision that is gone.
+                        let probed = nextTick()
+                        do {
+                            let entry = try await client.one(key.id)
+                            guard generation == self.generation else { return false }
+                            put(entry, at: probed)
+                        } catch {
+                            guard generation == self.generation, !Task.isCancelled else { return false }
+                            guard error == .notFound else {
+                                handle(error, line: true)
+                                return false
+                            }
+                            remove(key.id, at: probed)
+                        }
+                    }
                     guard let local = notice(key.id) else { continue }
                     if now.rev == key.rev, local.rev == key.rev {
                         acknowledged.insert(key)

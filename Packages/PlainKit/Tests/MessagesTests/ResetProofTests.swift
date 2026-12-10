@@ -165,6 +165,27 @@ struct ResetProofTests {
         }
     }
 
+    /// Sign Out on a phone that never heard its session end, with the Keychain refusing both a
+    /// pending sign-out and the vault: Sign Out fails and erases nothing, since the token in memory
+    /// alone could be lost; once the Keychain answers, it signs out and the proof is kept.
+    @Test func aSignOutThatCannotKeepItsTokenFails() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        let account = try #require(ID16(uuidString: await old.accountID))
+        let oldToken = try #require(try old.secrets.read(.session))
+        await server.setProofOnReplace(true)
+        try await new.engine.replaceAccountKey()
+        old.secrets.refusesWrite = Self.refusing(["vault", "signOut"])
+        await #expect(throws: MessagesError.server(code: "keychain")) { try await old.engine.signOut() }
+        #expect(await old.probe.account != .signedOut, "nothing was erased")
+        old.secrets.refusesWrite = nil
+        try await old.engine.signOut()
+        await old.engine.leavingTask?.value
+        await old.engine.checkEndedAccount()
+        await old.engine.retryPendingSignOut()
+        #expect(try proofs(old, account) == [oldToken])
+    }
+
     /// An answer that cannot say why (a stream connect racing the Start Fresh answers a bare
     /// `session_invalid`): the token is kept to ask about, and the next start's answer keeps the
     /// proof, even when the person signed in again first.

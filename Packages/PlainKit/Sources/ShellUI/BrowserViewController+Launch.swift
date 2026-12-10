@@ -194,11 +194,14 @@ extension BrowserViewController {
     }
 
     /// `onLaunchPictureShown`, when the cover with its picture is in the window, not hidden, and
-    /// above the page container's other views.
+    /// above the page container's other views. A picture that came after
+    /// `FixedChoices.launchPictureMaxHold` (kept up only by a UI test's longer hold) is `expired`:
+    /// without that hold it would never have been seen.
     private func reportLaunchPicture(_ how: String, on cover: LaunchCoverView) {
         guard cover.image != nil, cover.window != nil, !cover.isHidden,
               cover.superview?.subviews.last === cover else { return }
-        onLaunchPictureShown?(how)
+        let isInTime = ContinuousClock.now - launchUI.coverShownAt <= FixedChoices.launchPictureMaxHold
+        onLaunchPictureShown?(isInTime ? how : "expired")
     }
 
     /// The restored session is in (`startSession`): the real tab takes over from the placeholder.

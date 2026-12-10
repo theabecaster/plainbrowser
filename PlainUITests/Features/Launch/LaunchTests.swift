@@ -77,8 +77,9 @@ final class LaunchTests: XCTestCase {
     }
 
     /// How the last tab's saved picture came on screen at launch, as the app reports it on the
-    /// isolation marker once it is there: `picture` (there for the first frame) or `late` (faded
-    /// in once decoded); nil when it never was. The first screen itself, which no screenshot
+    /// isolation marker once it is there: `picture` (there for the first frame), `late` (faded
+    /// in once decoded, inside the usual hold) or `expired` (after the usual hold, so seen only
+    /// because the test holds the page back); nil when it never was. The first screen itself, which no screenshot
     /// after `launch()` can see on a slow host.
     private func launchPicture(of app: XCUIApplication) -> String? {
         let shown = NSPredicate(

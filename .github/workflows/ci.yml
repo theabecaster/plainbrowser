@@ -261,6 +261,7 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.plan.outputs.ref }}
       - name: Restore the compilation cache
+        timeout-minutes: 5
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.PLAIN_CAS }}
@@ -311,14 +312,6 @@ jobs:
               | sed 's/^/rerun: -only-testing:/' || true
           fi
           exit $rc
-      - name: Save the compilation cache
-        # Also after failed tests (the build was good); not in a cancelled run, which a newer run
-        # replaces: saving 260 MB there kept a runner from the queue for minutes.
-        if: ${{ !cancelled() && needs.plan.outputs.save_cache == 'true' }}
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ env.PLAIN_CAS }}
-          key: cas-package-ios-${{ needs.plan.outputs.ref }}
       - name: Keep the failure's results
         # Also when a test was FLAKY: its first failure is what explains it.
         # Also when the warm-up needed another try or failed (build/warm-save): its logs.
@@ -332,6 +325,16 @@ jobs:
             build/pkg-build.log
             build/warm-*.log
           retention-days: 3
+
+      - name: Save the compilation cache
+        timeout-minutes: 5
+        # Also after failed tests (the build was good); not in a cancelled run, which a newer run
+        # replaces: saving 260 MB there kept a runner from the queue for minutes.
+        if: ${{ !cancelled() && needs.plan.outputs.save_cache == 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.PLAIN_CAS }}
+          key: cas-package-ios-${{ needs.plan.outputs.ref }}
 
   smoke:
     needs: plan
@@ -367,6 +370,7 @@ jobs:
         # Before anything launches Plain (the warm-up does, ahead of scripts/test.sh's own check).
         run: scripts/lib/check-isolation.zsh
       - name: Restore the compilation cache
+        timeout-minutes: 5
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.PLAIN_CAS }}
@@ -378,6 +382,7 @@ jobs:
           export PLAIN_BUILD_SETTINGS="COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH=$PLAIN_CAS"
           scripts/build.sh || { tail -60 build/build.log; exit 1; }
       - name: Save the compilation cache
+        timeout-minutes: 5
         # One copy is enough (every device builds the same simulator app): the first job to get
         # here saves it, the others find the key taken and skip.
         if: ${{ !cancelled() && matrix.shard == 1 && needs.plan.outputs.save_cache == 'true' }}
@@ -386,8 +391,9 @@ jobs:
           path: ${{ env.PLAIN_CAS }}
           key: cas-app-${{ needs.plan.outputs.ref }}
       - name: Smoke
-        # With the build (25) ends before the job (120): the failure upload gets its time.
-        timeout-minutes: 85
+        # With the cache steps (5 each) and the build (25), ends before the job (120): the
+        # failure upload gets its time.
+        timeout-minutes: 80
         shell: zsh {0}
         run: |
           set -euo pipefail

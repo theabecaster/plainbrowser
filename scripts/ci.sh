@@ -132,18 +132,32 @@ save_run() {
   for name in ${(f)names}; do
     gh run download $run -R $repo -n $name -D $part/artifacts/$name >/dev/null 2>&1 || return 1
   done
-  # A test job that failed uploads its results (Keep the failure's results): one missing (the job
-  # ran out of time or lost its runner first) keeps the run, whose page may still say why.
-  local job want missing=()
-  for job in ${(f)"$(awk -F'\t' '$1 == "failure" || $1 == "timed_out" { print $2 }' $part/jobs.txt)"}; do
+  # A test job that did not pass after its test step started uploads its results (Keep the
+  # failure's results): the result bundle for the package and UI tests, the logs for swift test,
+  # the shots for a matrix row. One missing (the job ran out of time, was cancelled or lost its
+  # runner first) keeps the run, whose page may still say why.
+  local job started want found missing=()
+  gh run view $run -R $repo --json jobs -q '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out"
+      or .conclusion == "cancelled") | "\(.name)\t\([.steps[] | select((.name == "swift test (PlainKit)"
+      or .name == "PlainKit tests on an iOS simulator" or .name == "Smoke" or .name == "Matrix row")
+      and .conclusion != "skipped" and .status != "pending" and .status != "queued")] | length)"' \
+    > $part/tested.txt 2>/dev/null || return 1
+  while IFS=$'\t' read -r job started; do
+    (( started )) || continue
     case $job in
       unit|package-ios) want=$job ;;
       smoke\ *) want=${${(s: :)job}[4]}-${${(s: :)job}[2]}-${${${(s: :)job}[3]}%%/*} ;;
       matrix\ *) want=matrix-${job#matrix } ;;
       *) continue ;;
     esac
-    (( ${${(f)names}[(Ie)$want]} )) || missing+=$want
-  done
+    if [[ $want == unit || $want == matrix-* ]]; then
+      found=($part/artifacts/$want/**/*(N.))
+    else
+      found=($part/artifacts/$want/**/*.xcresult(N/))
+    fi
+    (( $#found )) || missing+=$want
+  done < $part/tested.txt
+  rm -f $part/tested.txt
   (( ! $#missing )) || { print -u2 "ci: run $run has no results for: $missing"; return 1; }
   rm -rf $dir && mv $part $dir || return 1
   print -u2 "ci: saved run $run's logs and artifacts to $dir (failures.txt first)"

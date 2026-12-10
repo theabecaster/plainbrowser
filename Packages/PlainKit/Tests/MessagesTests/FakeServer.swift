@@ -122,6 +122,9 @@ actor FakeServer: MessagesTransport {
     private(set) var signedOut: Set<ID16> = []
     /// Banned accounts, by name, with their rule.
     var banned: [String: Int] = [:]
+    /// Accounts whose ban shows only in the status answer: nothing else is refused, so no
+    /// refusal starts a status ask of the phone's own (tests that hold status answers).
+    private var statusOnlyBans: Set<String> = []
     /// Each account's settings record (api §4B) and history log (api §4C), by account name.
     private(set) var settings: [String: (revision: UInt64, blob: Data)] = [:]
     private(set) var history: [String: [(pos: UInt64, id: Data, blob: Data)]] = [:]
@@ -1209,9 +1212,6 @@ extension FakeServer {
     }
 
     func ban(_ name: String, rule: Int) { banned[name] = rule }
-    /// Accounts whose ban shows only in the status answer: nothing else is refused, so no
-    /// refusal starts a status ask of the phone's own (tests that hold status answers).
-    private var statusOnlyBans: Set<String> = []
     func banShowsOnlyInStatus(_ name: String) { statusOnlyBans.insert(name) }
     func unban(_ name: String) { banned[name] = nil }
 }

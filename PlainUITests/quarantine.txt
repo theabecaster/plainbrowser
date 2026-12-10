@@ -3,3 +3,4 @@
 # date, the reason and who fixes it, e.g.:
 #   TabsTests/testSwipingTheAddressBarSwitchesTabs   # 2026-12-06 flaked twice this week; tests-ui
 # A test leaves this list when it is fixed. An empty list is the goal.
+HomeScreenTests/testAPageCanBeAddedToTheHomeScreen   # 2026-12-10 flaked twice this week (signin-sheet-stutter tier 1, msg-button-taps tier 1): SpringBoard gives the new icon no hit point ("Activation point invalid") right after Home; passes alone; test-infra lane

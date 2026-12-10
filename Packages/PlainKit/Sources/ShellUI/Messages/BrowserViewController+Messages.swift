@@ -1486,6 +1486,13 @@ final class MessagesSurfaceShield: UIView {
         return down == "held" ? "fired" : "firedInPlace"
     }
 
+    /// Done is drawn wholly inside the window this frame (the tap script's `D` waits for it).
+    func debugDoneIsOnScreen() -> Bool {
+        guard let window, let done = visibleDone() else { return false }
+        let drawn = convert(Self.onScreenRect(of: done, in: self), to: window)
+        return window.bounds.contains(drawn)
+    }
+
     /// The tap script's `H`: a finger down on Done where it is drawn, held. "held", or the
     /// step that failed. `checkingRest`: first a press where Done will rest must hold nothing.
     func debugPressDone(checkingRest: Bool = false) -> String {

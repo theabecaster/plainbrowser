@@ -165,6 +165,13 @@ extension BrowserViewController {
                         // window: through the shield's own hit, as a finger's touch goes. At
                         // rest (or beside the page) Done's own action.
                         if !messagesShowsInPane, messagesUI.surfaceShield.superview != nil {
+                            // A finger taps Done only once it is on screen: after a slow frame the
+                            // rise may not have drawn yet at the step's time (tier 1, 2026-12-10:
+                            // D40 found Done still below the window, `routed`). Frame by frame, a
+                            // second at most; the step's time is a floor, as `U`'s is.
+                            for _ in 0..<120 where !messagesUI.surfaceShield.debugDoneIsOnScreen() {
+                                try? await Task.sleep(for: .milliseconds(8))
+                            }
                             done = messagesUI.surfaceShield.debugTapDone()
                         } else {
                             done = isMessagesOpen ? "rest" : "closed"

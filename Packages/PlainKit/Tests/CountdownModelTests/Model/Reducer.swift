@@ -56,12 +56,13 @@ extension World {
     }
 
     /// Work a running process does at once (its own computation takes no time): unstarted queue
-    /// work, a step whose call returned, the tap's fast path with the lock free.
+    /// work, a step whose call returned, a removal (removals need no time and never stall, G2),
+    /// the tap's fast path with the lock free.
     func instantWork(_ p: Int, _ cfg: Config) -> Bool {
         let ph = phones[p]
         guard runs(p) else { return false }
-        if let o = ph.op, o.phase == 1 { return true }
-        if let o = ph.fastOp, o.phase == 1 { return true }
+        if let o = ph.op, o.phase == 1 || o.kind.isRemoval { return true }
+        if let o = ph.fastOp, o.phase == 1 || o.kind.isRemoval { return true }
         if ph.op == nil, ph.lock == nil, queueWork(p, cfg) != nil { return true }
         if ph.fastOp == nil, ph.lock == nil, stopWork(p) || ph.fastRedraw { return true }
         return false
@@ -342,7 +343,8 @@ extension World {
             add(.reboot(p))
             if !ph.unlocked { add(.unlock(p)) }
             if ph.sampled { add(.wallJump(p, 2)) }
-            if cfg.memberEvents.contains(.historyGap), !ph.historyIncomplete { add(.member(.historyGap, p)) }
+            // A history gap is something Plain's own sync finds: only a running process learns it.
+            if cfg.memberEvents.contains(.historyGap), !ph.historyIncomplete, running { add(.member(.historyGap, p)) }
             add(.notifications(p, !ph.notifAuth))
             add(.liveActivities(p, !ph.laAuth))
             if ph.unlocked {

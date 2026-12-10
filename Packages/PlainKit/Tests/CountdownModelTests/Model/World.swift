@@ -615,3 +615,13 @@ struct World: Hashable, Sendable {
     var sender = SenderPhone()
     var used: [UInt8] = Array(repeating: 0, count: Family.allCases.count)
 }
+
+extension Op.Kind {
+    /// A removal needs no time and never stalls (G2).
+    var isRemoval: Bool {
+        switch self {
+        case .remRemove, .rowRemove: true
+        default: false
+        }
+    }
+}

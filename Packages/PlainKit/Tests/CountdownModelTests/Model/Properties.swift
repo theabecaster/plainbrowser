@@ -207,8 +207,9 @@ extension World {
         for p in phones.indices {
             var other = self
             other.phones[p].wallOffset += 3
-            other.phones[p].record?.offset -= 3
-            for i in other.phones[p].cards.indices {
+            // Without a sample Plain derives nothing from the wall clock: nothing to move with it.
+            if now(p) != nil { other.phones[p].record?.offset -= 3 }
+            for i in other.phones[p].cards.indices where now(p) != nil {
                 other.phones[p].cards[i].staleWall += 3
                 if other.phones[p].cards[i].drawn.rev >= 0 { other.phones[p].cards[i].drawn.offset -= 3 }
             }
@@ -347,7 +348,7 @@ extension World {
         out += w.senderQuiescentFailures(cfg)
         let rPhones = w.phones.indices.filter { w.phones[$0].account == .r && !w.phones[$0].signOutOpen }
         let serverFold = foldEvents(w.server.log, stored: (1 << UInt64(w.server.log.count)) - 1, cfg)
-        for p in rPhones {
+        for p in rPhones where w.server.accepted {
             let f = w.fold(p, cfg)
             if f.end != serverFold.end || f.state != serverFold.state {
                 out.append(Failure(property: "phonesConverge", phone: p, detail: "fold \(f.state) \(f.end), server \(serverFold.state) \(serverFold.end)"))

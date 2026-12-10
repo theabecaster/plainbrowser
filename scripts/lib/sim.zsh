@@ -123,51 +123,69 @@ sim_quiet() {
 }
 
 # A new simulator made from scratch (no template: PLAIN_SIM_TEMPLATES=0, or none could be made),
-# quieted as a template is when PLAIN_SIM_QUIET=1: booted once, sim_quiet, shut down. For a
-# throwaway machine that keeps no template, such as a hosted CI runner (3 cores, where the
-# wallpaper extensions alone took about 3). Its counts go to stderr, for the log.
+# quieted as a template is when PLAIN_SIM_QUIET=1 (sim_boot_quiet). For a throwaway machine that
+# keeps no template, such as a hosted CI runner.
 sim_create_quiet() {
   local name=$1 type=$2 runtime=$3 udid
   udid=$(xcrun simctl create $name $type $runtime) || return 1
-  if [[ ${PLAIN_SIM_QUIET:-0} == 1 ]]; then
-    xcrun simctl boot $udid 2>/dev/null || true
-    if with_timeout 900 xcrun simctl bootstatus $udid -b >/dev/null; then
-      sim_quiet $udid $SIM_QUIET_LABELS
-      print -u2 "sim: $name quieted: $(xcrun simctl spawn $udid launchctl print-disabled system 2>/dev/null | grep -c '=> disabled') launchd labels off, $(xcrun simctl spawn $udid pluginkit -m -A 2>/dev/null | grep -i poster | grep -c '^-') of $(xcrun simctl spawn $udid pluginkit -m -A 2>/dev/null | grep -ci poster) poster extensions ignored"
-    else
-      print -u2 "sim: $name did not finish booting; left as created"
-    fi
-    xcrun simctl shutdown $udid 2>/dev/null || true
-  fi
+  [[ ${PLAIN_SIM_QUIET:-0} == 1 ]] && sim_boot_quiet $udid
   print -r -- $udid
 }
 
-# sim_warm_screen_time <udid>: boots the simulator and leaves it booted with Screen Time's agent
-# ready. On a fresh simulator ScreenTimeAgent answers its first clients only after it has loaded
-# the (empty) account state, 30 s to 7 minutes on a hosted runner; WebKit asks it with a
-# synchronous XPC call ("Checking for a restrictions passcode"), and the 3 Swift task threads
-# that waited were the whole cooperative pool of a 3-core runner, so every test froze with them
-# (lane ci-green, 2026-12-10, from the runners' simulator logs). Safari asks it the same way, so
-# its first launch takes that wait here, before any test. Prints how long it took to stderr.
+# sim_boot_quiet <udid>: boots a new simulator once, turns off what no job needs (sim_quiet, as
+# in a template) and shuts it down; the choices hold from its next boot. On a 3-core hosted runner
+# the wallpaper extensions alone took about 3 cores. Its counts go to stderr, for the log.
+sim_boot_quiet() {
+  local udid=$1
+  xcrun simctl boot $udid 2>/dev/null || true
+  if with_timeout 900 xcrun simctl bootstatus $udid -b >/dev/null; then
+    sim_quiet $udid $SIM_QUIET_LABELS
+    print -u2 "sim: quieted: $(xcrun simctl spawn $udid launchctl print-disabled system 2>/dev/null | grep -c '=> disabled') launchd labels off, $(xcrun simctl spawn $udid pluginkit -m -A 2>/dev/null | grep -i poster | grep -c '^-') of $(xcrun simctl spawn $udid pluginkit -m -A 2>/dev/null | grep -ci poster) poster extensions ignored"
+  else
+    print -u2 "sim: did not finish its first boot; left as created"
+  fi
+  xcrun simctl shutdown $udid 2>/dev/null || true
+}
+
+# sim_warm_screen_time <udid>: boots the simulator and leaves it booted with Screen Time ready to
+# answer. Every web view asks Screen Time for the browser's settings with a synchronous XPC call
+# (WebKit's Screen Time controller, on a Swift task: "Checking for a restrictions passcode",
+# answered by ScreenTimeSettingsAgent). On a fresh simulator the agent answered its first request
+# only after half a minute to 18 minutes (it waits on dasd, busy with first-boot work), and the 3 Swift task
+# threads that waited were the whole cooperative pool of a 3-core runner, so every test of the
+# process froze (lane ci-green, 2026-12-10, from the runners' simulator logs and a spindump).
+# Safari asks the same way, so its first launch takes that wait here, before any test: done when
+# the agent has answered once ("Fetched settings"). Prints how long it took to stderr.
 sim_warm_screen_time() {
   local udid=$1 start=$EPOCHSECONDS i ready=0
   xcrun simctl boot $udid 2>/dev/null || true
   with_timeout 900 xcrun simctl bootstatus $udid -b >/dev/null || { print -u2 "sim: $udid did not boot"; return 1; }
   xcrun simctl launch $udid com.apple.mobilesafari >/dev/null 2>&1 || true
-  for i in {1..60}; do
-    if xcrun simctl spawn $udid log show --last 20m --style compact \
-        --predicate 'process == "ScreenTimeAgent" AND eventMessage CONTAINS "Reloaded user description"' 2>/dev/null \
-        | grep -q 'Reloaded user description'; then
+  # At most 30 minutes: the longest first answer seen was 18.
+  for i in {1..180}; do
+    if xcrun simctl spawn $udid log show --last 40m --style compact \
+        --predicate 'process == "ScreenTimeSettingsAgent" AND eventMessage CONTAINS "Fetched settings"' 2>/dev/null \
+        | grep -q 'Fetched settings'; then
       ready=1; break
     fi
     sleep 10
   done
   xcrun simctl terminate $udid com.apple.mobilesafari >/dev/null 2>&1 || true
   if (( ready )); then
-    print -u2 "sim: Screen Time ready after $(( EPOCHSECONDS - start )) s"
+    print -u2 "sim: Screen Time answered after $(( EPOCHSECONDS - start )) s"
   else
-    print -u2 "sim: Screen Time not ready after $(( EPOCHSECONDS - start )) s; going on"
+    print -u2 "sim: Screen Time had not answered after $(( EPOCHSECONDS - start )) s; going on"
   fi
+}
+
+# sim_prepare <udid>: what a new simulator on a hosted runner needs before its tests, in one go
+# (the CI workflow runs it in the background while it builds): its first boot and sim_boot_quiet,
+# then sim_warm_screen_time. Leaves it booted. Writes "ready" to $2 when done.
+sim_prepare() {
+  local udid=$1 marker=$2
+  sim_boot_quiet $udid
+  sim_warm_screen_time $udid
+  print ready > $marker
 }
 
 # Makes simulator <name> (<device type id> <runtime id>), a clone of its template when it can be,

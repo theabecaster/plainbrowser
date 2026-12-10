@@ -146,7 +146,7 @@ if [[ -n $reruns ]]; then
   print -r -- $reruns | awk -F'\t' '{ d = $1; sub(/^smoke /, "", d); sub(/ .*/, "", d); a[d] = a[d] " " $2 } END { for (d in a) print "  " d ":" a[d] }'
 fi
 
-if [[ $(jq -r .matrix <<<$request) != none ]]; then
+if [[ $(jq -r '.matrix // "none"' <<<$request) != none ]]; then
   rm -rf $out $tmp/dl
   mkdir -p $out
   if gh run download $run -R $repo -D $tmp/dl >/dev/null 2>&1; then

@@ -139,12 +139,12 @@ public final class MessagesFixtureModel: MessagesUIModel {
     @ObservationIgnored private var arrivalPlays = false
     @ObservationIgnored private var arrivalPlay: Task<Void, Never>?
 
-    /// Noor's "Home safe", a minute after the made-up now, three seconds after the first
-    /// conversation opened is left (the list is back on screen by then).
+    /// Noor's "Home safe", a minute after the made-up now, five seconds after the first
+    /// conversation opened is left (the list is back and still by then, at a quarter speed too).
     private func playArrival() {
         guard let noor = friends.first(where: { $0.handle == "noor" }) else { return }
         arrivalPlay = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(for: .seconds(5))
             guard let self, !Task.isCancelled else { return }
             let message = ChatMessage(id: UUID(), sender: noor, isOwn: false, text: "Home safe", date: self.now.addingTimeInterval(60))
             self.history[Conversation.studio, default: []].append(message)

@@ -81,21 +81,28 @@ final class MessagesListOrderTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = launch(["-PlainAnimationSpeed", "0.25"])
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30), "Messages opens on its list")
-        try startArrival(app)
-        // The back move has settled, even at a quarter speed (the arrival comes three seconds after
-        // the chat is left).
-        pause(2)
-        // Shot after shot with no query between them (a query takes longer than the move): the
-        // two before the first change, then 24 more.
+        try startArrival(app, waitForList: false)
+        // Shot after shot from the back tap, with no query between them (a query takes longer
+        // than the move): the back move runs until two shots in a row are the same; the next
+        // change is Noor's row (it comes five seconds after the chat is left). The two shots
+        // before it, then 24 more.
         let start = Date()
         var before: [XCUIScreenshot] = [], after: [XCUIScreenshot] = []
         var last: Data?
+        var still = 0, moved = false
         while Date().timeIntervalSince(start) < 30, after.count < 24 {
             let shot = XCUIScreen.main.screenshot()
             let data = shot.pngRepresentation
-            if after.isEmpty, let last, last != data {
+            let changed = last.map { $0 != data } ?? false
+            // Still once the back move was seen (or had time to end before the first shot).
+            let settled = still >= 2 && (moved || Date().timeIntervalSince(start) > 1.5)
+            if !after.isEmpty {
                 after.append(shot)
-            } else if !after.isEmpty {
+            } else if !settled {
+                moved = moved || changed
+                still = changed || last == nil ? 0 : still + 1
+                before = Array((before + [shot]).suffix(2))
+            } else if changed {
                 after.append(shot)
             } else {
                 before = Array((before + [shot]).suffix(2))
@@ -116,12 +123,13 @@ final class MessagesListOrderTests: XCTestCase {
 
     /// Opens the top conversation and comes back: the fixture plays Noor's message after that,
     /// so the test has seen the order before it whatever the launch took.
-    private func startArrival(_ app: XCUIApplication) throws {
+    private func startArrival(_ app: XCUIApplication, waitForList: Bool = true) throws {
         let row = try XCTUnwrap(topRow(in: app), "a row to open")
         row.tap()
         let back = app.buttons["chat.back"].firstMatch
         XCTAssertTrue(back.waitFor(timeout: 15), "the conversation opens")
         back.tap()
+        guard waitForList else { return }
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 15), "back on the list")
     }
 

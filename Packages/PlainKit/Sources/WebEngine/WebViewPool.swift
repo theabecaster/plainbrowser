@@ -31,6 +31,9 @@ public final class WebViewPool {
     public var onMemoryWarning: (() -> Void)?
     /// Page loads a tap on a link or form started (`noteTappedNavigation`).
     public internal(set) var tappedNavigations = 0
+    /// Back and Forward in a page on screen (the buttons, the keys, the history menu, the page's
+    /// edge swipe), never a restore: a mention row's tap waiting meanwhile gives way to them.
+    public internal(set) var historyNavigations = 0
 
     /// The size of a page pane when the tab is not attached: the shell sets it to its main pane's
     /// size. Attached tabs use their container's bounds. Desktop or mobile is decided from it when

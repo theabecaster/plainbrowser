@@ -88,6 +88,9 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         tab.navigationCount &+= 1
         pool.noteTappedNavigation(tab, action)
         let slot = pool.slot(for: tab)
+        if action.navigationType == .backForward, let slot, !slot.isRestoring, pool.isAttached(tab) {
+            pool.historyNavigations &+= 1
+        }
         slot?.pendingNavigationIsFormSubmission =
             action.request.httpMethod == "POST" || action.navigationType == .formResubmitted
         let mode = pool.contentMode(for: url, in: tab)

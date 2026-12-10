@@ -147,6 +147,7 @@ extension BrowserViewController {
         guard let id = command.propertyList as? String, let shortcut = KeyShortcut(identifier: id),
               allowsShortcut(shortcut) else { return }
         Signposts.signposter.emitEvent(Signposts.keyShortcut, "\(id, privacy: .public)")
+        notePersonAction()
         // Keys play no haptic (docs/ui-reference.md, "Haptics": a keyboard means a desk or stand).
         Haptic.withoutFeedback { perform(shortcut) }
     }

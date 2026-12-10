@@ -14,6 +14,10 @@ import UIKit
     /// What the person is doing in the window (the tab on screen, the switcher, the address
     /// field). A change after the tap means they started something else: the route is dropped.
     var commentMentionMark: AnyHashable { get }
+    /// How many things the person has started in the window: a tap or a press anywhere in it, a
+    /// key, Back or Forward, a link or form they followed. Any change after the tap, up to and
+    /// through the turn that opens the tab (a sheet giving way included), drops the route.
+    var commentMentionActions: Int { get }
     /// Opens the comment: whatever covers the window gives way, then a regular tab on `target`'s
     /// page with the sheet at the comment. `check` runs again in the turn that opens the tab;
     /// false runs `otherwise` (the chat path, or nothing for a route cancelled meanwhile).
@@ -53,8 +57,8 @@ import UIKit
 /// open: the chat path. Then it waits, with no deadline, for the window, and opens there; the
 /// check runs once more in the turn that opens the tab. A sign-out or an account switch after the
 /// account step cancels the route, as do Plain going to the background, the person starting
-/// something else in the window first and a newer tap, up to the turn that opens the tab: a
-/// cancelled route opens nothing and takes no chat path. The card is looked up at a known count
+/// something else in the window first and a newer tap, up to and through the turn that opens the
+/// tab: a cancelled route opens nothing and takes no chat path. The card is looked up at a known count
 /// of its chat's changes; a change before the opening turn (an unsend, a delete) looks it up
 /// again, and the opening turn requires the count unchanged.
 @MainActor public final class CommentMentionRoute {
@@ -139,7 +143,7 @@ import UIKit
         let signpost = CommentMentionSignpost(source: "notification")
         self.signpost = signpost
         // What the person was doing at the tap, when the window is already up (a warm tap).
-        let mark = environment.window().flatMap { $0.isReadyForCommentMention ? $0.commentMentionMark : nil }
+        let mark = environment.window().flatMap { $0.isReadyForCommentMention ? Mark($0) : nil }
         generation += 1
         let generation = generation
         task = Task { [weak self] in
@@ -159,7 +163,18 @@ import UIKit
         handed = nil
     }
 
-    private func run(_ tap: CommentMentionTap, mark: AnyHashable?, signpost: CommentMentionSignpost, generation: Int) async {
+    /// What the person was doing in the window, and how many things they had started there.
+    private struct Mark: Equatable {
+        let state: AnyHashable
+        let actions: Int
+
+        init(_ window: any CommentMentionWindow) {
+            state = window.commentMentionMark
+            actions = window.commentMentionActions
+        }
+    }
+
+    private func run(_ tap: CommentMentionTap, mark: Mark?, signpost: CommentMentionSignpost, generation: Int) async {
         let environment = environment
         let chat: @MainActor () -> Void = {
             signpost.end("chat")
@@ -197,8 +212,8 @@ import UIKit
         guard !Task.isCancelled else { return }
         guard sameAccount(tap) else { return signpost.end("cancelled") }
         guard target.host == tap.host, target.comment == tap.comment else { return chat() }
-        // 4. The window, with no deadline (a cold launch's saved tabs, a slow first frame).
-        var mark = mark
+        // 4. The window, with no deadline (a cold launch's saved tabs, a slow first frame). A
+        // sign-out or an account switch meanwhile cancels the route.
         var window: (any CommentMentionWindow)?
         while true {
             if let front = environment.window(), front.isReadyForCommentMention {
@@ -207,9 +222,10 @@ import UIKit
             }
             await environment.poll()
             if Task.isCancelled { return }
+            guard sameAccount(tap) else { return signpost.end("cancelled") }
         }
         guard let window else { return }
-        if mark == nil { mark = window.commentMentionMark }
+        let mark = mark ?? Mark(window)
         // The chat changed while the route waited (an unsend, a delete): the card is looked up
         // again (a chat that keeps changing: the chat path).
         var lookups = 0
@@ -223,9 +239,10 @@ import UIKit
             guard let again, again.host == tap.host, again.comment == tap.comment else { return chat() }
             target = again
         }
-        // The person started something else meanwhile: theirs wins.
-        guard window.commentMentionMark == mark else { return signpost.end("cancelled") }
-        guard sameAccount(tap), environment.stillValid(tap) else { return chat() }
+        // The person started something else meanwhile: theirs wins. An account change cancels
+        // too; only a card that no longer passes takes the chat path.
+        guard Mark(window) == mark, sameAccount(tap) else { return signpost.end("cancelled") }
+        guard environment.stillValid(tap) else { return chat() }
         // Handed over: the window ends the signpost once the comment is on screen. Until that
         // turn the route is still this one's: a cancel meanwhile makes the turn do nothing.
         self.signpost = nil
@@ -233,11 +250,19 @@ import UIKit
         let changedAt = checkedAt
         window.openCommentMention(
             target,
-            check: { [weak self, environment] in
+            check: { [weak self, weak window, environment] in
                 guard let self, self.handed?.generation == generation else { return false }
-                // The full check (design §3 step 3): the account, the chat and the card as
-                // published, and the card's chat unchanged since it was looked up.
-                guard Self.accountMatches(environment, tap), environment.stillValid(tap), environment.changes(tap) == changedAt else { return false }
+                // Something the person started while a sheet gave way, or an account change:
+                // cancelled, so `otherwise` does nothing (not even the chat path). The window's
+                // state is left out here: the route's own dismissal may change it.
+                guard let window, window.commentMentionActions == mark.actions, Self.accountMatches(environment, tap) else {
+                    self.handed?.signpost.end("cancelled")
+                    self.handed = nil
+                    return false
+                }
+                // The full check (design §3 step 3): the chat and the card as published, and the
+                // card's chat unchanged since it was looked up.
+                guard environment.stillValid(tap), environment.changes(tap) == changedAt else { return false }
                 self.handed = nil
                 return true
             },

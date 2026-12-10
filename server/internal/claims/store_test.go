@@ -577,6 +577,10 @@ func TestDeleteAccount(t *testing.T) {
 	ana := e.old("ana")
 	a := e.prove(ana, host)
 	e.want(e.call("DELETE", "/v1/sites/claims/"+a.id, ana, nil), 204, "")
+	e.prove(ana, "three.com")
+	if _, err := e.ops("claims", "revoke", "three.com", "--note", "x"); err != nil {
+		t.Fatal(err)
+	}
 	e.start(ana, "two.com")
 	err := pgx.BeginFunc(context.Background(), e.app.Pool, func(tx pgx.Tx) error { return e.app.Claims.DeleteAccountTx(context.Background(), tx, ana.id) })
 	if err != nil {
@@ -590,6 +594,10 @@ func TestDeleteAccount(t *testing.T) {
 	}
 	if e.count(`SELECT count(*) FROM site_claims WHERE state <> 'ended'`) != 0 {
 		t.Fatal("a claim lives on")
+	}
+	if e.count(`SELECT count(*) FROM site_claim_denied WHERE account_id IS NOT NULL`)+
+		e.count(`SELECT count(*) FROM site_claim_denied WHERE host = 'three.com'`) != 0 {
+		t.Fatal("its bar outlived the account, or became everyone's")
 	}
 }
 
@@ -655,17 +663,33 @@ func TestLookNow(t *testing.T) {
 	if e.zone.asked != asked {
 		t.Fatal("S32: looked under the job's lease")
 	}
-	// L8: 30 a day.
+	// L9: 20 an hour per account and host, then L8: 30 a day per claim.
+	// A refused look asks nothing and counts nothing.
 	e.exec(`UPDATE site_claim_hosts SET leased_until = NULL`)
-	for i := 0; i < 40; i++ {
-		e.clock.Advance(31 * time.Second)
-		e.want(e.call("POST", "/v1/sites/claims/"+d.id+"/check", ben, nil), 200, "")
+	e.clock.Set(e.clock.Now().Truncate(day).Add(day)) // a fresh UTC day and hour
+	looks := func(n int, step time.Duration) int {
+		asked := 0
+		for i := 0; i < n; i++ {
+			e.clock.Advance(step)
+			before := e.zone.asked
+			e.want(e.call("POST", "/v1/sites/claims/"+d.id+"/check", ben, nil), 200, "")
+			if e.zone.asked > before {
+				asked++
+			}
+		}
+		return asked
 	}
-	if n := e.count(`SELECT coalesce(sum(n), 0) FROM rate_counters WHERE kind = 'claim_look_host' AND scope = 'ben.com'`); n > 20 {
-		t.Fatalf("L9: %d looks in an hour", n)
+	if n := looks(25, 31*time.Second); n != 20 {
+		t.Fatalf("L9: %d looks in an hour, want 20", n)
 	}
-	if n := e.count(`SELECT coalesce(sum(n), 0) FROM rate_counters WHERE kind = 'claim_look' AND scope = $1`, d.id); n > 30 {
-		t.Fatalf("L8: %d looks counted", n)
+	if n := e.count(`SELECT coalesce(sum(n), 0) FROM rate_counters WHERE kind = 'claim_look_host' AND scope = 'ben.com'`); n != 20 {
+		t.Fatalf("L9: %d counted", n)
+	}
+	if n := looks(15, 2*time.Hour); n != 10 {
+		t.Fatalf("L8: %d more looks that day, want 10", n)
+	}
+	if n := e.count(`SELECT coalesce(sum(n), 0) FROM rate_counters WHERE kind = 'claim_look' AND scope = $1`, d.id); n != 30 {
+		t.Fatalf("L8: %d counted", n)
 	}
 }
 
@@ -883,5 +907,65 @@ func TestRetryCap(t *testing.T) {
 	}
 	if looks > 1+4+1 {
 		t.Fatalf("L17: %d looks in a day", looks)
+	}
+}
+
+// S12 in both id orders: the replaced holder ends before its successor
+// activates, whichever row comes first.
+func TestReplacementIDOrder(t *testing.T) {
+	for _, holderFirst := range []bool{true, false} {
+		e := newEnv(t)
+		ana, ben := e.old("ana"), e.old("ben")
+		lo, hi := ids.ID{15: 1}, ids.ID{0: 0xff, 15: 2}
+		holder, rival := lo, hi
+		if !holderFirst {
+			holder, rival = hi, lo
+		}
+		now := e.clock.Now()
+		va, vb := claims.NewValue(), claims.NewValue()
+		e.exec(`INSERT INTO site_claims (id, host, account_id, record_value, state, created_at, active_at, confirmed_until, effects_until, replace_after)
+			VALUES ($1, $2, $3, $4, 'paused', $5, $5, $6, $7, $8)`, holder, host, ana.id, va, now.Add(-5*day), now.Add(-time.Hour), now.Add(5*day), now.Add(-time.Minute))
+		e.exec(`INSERT INTO site_claims (id, host, account_id, record_value, state, created_at, expires_at)
+			VALUES ($1, $2, $3, $4, 'waiting', $5, $6)`, rival, host, ben.id, vb, now.Add(-2*day), now.Add(20*day))
+		e.exec(`INSERT INTO site_claim_hosts (host, next_check, held_until) VALUES ($1, $2, $3)`, host, now, now.Add(-time.Hour))
+		e.zone.set(name(host), vb)
+		e.job()
+		h, r := started{id: holder.String()}, started{id: rival.String()}
+		if e.reason(h) != "replaced" || e.state(r) != "active" {
+			t.Fatalf("holder first %v: %s %s / %s", holderFirst, e.state(h), e.reason(h), e.state(r))
+		}
+	}
+}
+
+// A pending claim not yet proved keeps its schedule: 15 minutes, then an
+// hour after the start (§2.5), though its row is never loaded.
+func TestPendingSchedule(t *testing.T) {
+	e := newEnv(t)
+	ana := e.old("ana")
+	e.start(ana, host)
+	e.later(claims.FirstLook)
+	if n := e.count(`SELECT count(*) FROM site_claim_hosts WHERE host = $1 AND next_check = $2`, host, t0.Add(time.Hour)); n != 1 {
+		t.Fatalf("next look at %s, want an hour after the start", e.text(`SELECT next_check::text FROM site_claim_hosts WHERE host = $1`, host))
+	}
+}
+
+// L19: a spent lane waits for the next UTC day and never crowds out the
+// other lane.
+func TestBudgetLanes(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.old("ana"), e.old("ben")
+	e.prove(ana, host)
+	e.later(time.Hour) // a held check: the held lane's counter exists
+	e.exec(`UPDATE rate_counters SET n = 250000 WHERE kind = 'claim_checks' AND scope = 'held'`)
+	e.exec(`UPDATE site_claim_hosts SET next_check = $2 WHERE host = $1`, host, e.clock.Now())
+	b := e.start(ben, "ben.com")
+	e.zone.add(name("ben.com"), b.value)
+	e.later(claims.FirstLook)
+	if e.state(b) != "active" {
+		t.Fatalf("the other lane starved: %s", e.state(b))
+	}
+	tomorrow := e.clock.Now().Truncate(day).Add(day)
+	if n := e.count(`SELECT count(*) FROM site_claim_hosts WHERE host = $1 AND next_check >= $2`, host, tomorrow); n != 1 {
+		t.Fatal("the spent lane's host is due again today")
 	}
 }

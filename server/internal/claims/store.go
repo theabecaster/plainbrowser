@@ -309,6 +309,12 @@ func (s *Service) HandleStart(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		if m, err = mode(ctx, tx); err != nil {
+			return err
+		}
+		if m == "off" {
+			return httpx.ErrNotFound
+		}
 		if m == "staff" {
 			var staff bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM moderators WHERE account_id = $1)`, sess.Account).Scan(&staff); err != nil {
@@ -485,17 +491,21 @@ func (s *Service) HandleLook(w http.ResponseWriter, r *http.Request) error {
 			}
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE site_claims SET looked_at = $2 WHERE id = $1`, c.ID, now); err != nil {
-			return err
-		}
+		// The host's row before the claim's (lock order).
 		err := tx.QueryRow(ctx, `UPDATE site_claim_hosts SET leased_until = $2, lease_seq = lease_seq + 1
 			WHERE host = $1 AND (leased_until IS NULL OR leased_until <= $3) RETURNING lease_seq`,
 			c.Host, now.Add(leaseFor), now).Scan(&seq)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil // the job is looking: the claim as it stands
+			return errAsItStands // the job is looking: rolled back, nothing counted
 		}
-		look = err == nil
-		return err
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE site_claims SET looked_at = $2 WHERE id = $1`, c.ID, now); err != nil {
+			return err
+		}
+		look = true
+		return nil
 	})
 	if errors.Is(err, errAsItStands) {
 		err = nil
@@ -742,10 +752,14 @@ func (s *Service) apply(ctx context.Context, host string, seq int64, l Lookup, l
 			o.Refuse(i, reason, now)
 		}
 		// Write the rows and their log, and queue the pushes.
-		holderVerdict := Unknown
-		for i := range o.Claims {
-			c := &o.Claims[i]
-			if o.Changed[i] {
+		// A replaced holder ends before its successor activates: the
+		// one-holder index sees at most one at every statement.
+		for pass := 0; pass < 2; pass++ {
+			for i := range o.Claims {
+				c := &o.Claims[i]
+				if !o.Changed[i] || (c.State == Active) != (pass == 1) {
+					continue
+				}
 				var ended *time.Time
 				if c.State == Ended {
 					ended = &now
@@ -757,6 +771,10 @@ func (s *Service) apply(ctx context.Context, host string, seq int64, l Lookup, l
 					return err
 				}
 			}
+		}
+		holderVerdict := Unknown
+		for i := range o.Claims {
+			c := &o.Claims[i]
 			if c.ID == looker && c.State != Ended {
 				if _, err := tx.Exec(ctx, `UPDATE site_claims SET problem = $2 WHERE id = $1`, c.ID, sptr(l.Problem(c.Value))); err != nil {
 					return err
@@ -805,7 +823,11 @@ func (s *Service) apply(ctx context.Context, host string, seq int64, l Lookup, l
 		if holderVerdict == Unknown && o.Holder >= 0 && retryOK {
 			retries++
 		}
-		next := NextLook(now, o.Claims, holderVerdict, retryOK, s.Jitter)
+		marks, err := pendingMarks(ctx, tx, host, now)
+		if err != nil {
+			return err
+		}
+		next := NextLook(now, append(append([]Claim(nil), o.Claims...), marks...), holderVerdict, retryOK, s.Jitter)
 		if lookAgain {
 			next = now
 		}
@@ -817,6 +839,35 @@ func (s *Service) apply(ctx context.Context, host string, seq int64, l Lookup, l
 			retry_day = $5, retries = $6 WHERE host = $1`, host, next, heldUntil, now, today, retries)
 		return err
 	})
+}
+
+// pendingMarks stands for the host's pending claims in NextLook without
+// loading them (S38): one claim per schedule step that some pending claim
+// is in, at that step's earliest creation time.
+func pendingMarks(ctx context.Context, tx pgx.Tx, host string, now time.Time) ([]Claim, error) {
+	var first, second *time.Time
+	var mid, late bool
+	err := tx.QueryRow(ctx, `SELECT min(created_at) FILTER (WHERE created_at > $2),
+		min(created_at) FILTER (WHERE created_at <= $2 AND created_at > $3),
+		coalesce(bool_or(created_at <= $3 AND created_at > $4), false), coalesce(bool_or(created_at <= $4), false)
+		FROM site_claims WHERE host = $1 AND state = 'pending'`,
+		host, now.Add(-FirstLook), now.Add(-time.Hour), now.Add(-72*time.Hour)).Scan(&first, &second, &mid, &late)
+	if err != nil {
+		return nil, err
+	}
+	var out []Claim
+	for _, t := range []*time.Time{first, second} {
+		if t != nil {
+			out = append(out, Claim{State: Pending, CreatedAt: *t})
+		}
+	}
+	if mid {
+		out = append(out, Claim{State: Pending, CreatedAt: now.Add(-2 * time.Hour)})
+	}
+	if late {
+		out = append(out, Claim{State: Pending, CreatedAt: now.Add(-73 * time.Hour)})
+	}
+	return out, nil
 }
 
 func claimsOf(rows []*row) []Claim {
@@ -855,10 +906,16 @@ func (s *Service) Run(ctx context.Context) error {
 		return err
 	}
 	now := s.now()
+	m, err := mode(ctx, s.Pool)
+	if err != nil {
+		return err
+	}
+	// While off only holders are looked at (they renew quietly, S37).
 	rows, err := s.Pool.Query(ctx, `UPDATE site_claim_hosts h SET leased_until = $2, lease_seq = h.lease_seq + 1
 		FROM (SELECT host FROM site_claim_hosts WHERE next_check <= $1 AND (leased_until IS NULL OR leased_until <= $1)
+			AND ($4 OR held_until IS NOT NULL)
 			ORDER BY (held_until IS NULL), held_until, next_check LIMIT $3 FOR UPDATE SKIP LOCKED) d
-		WHERE h.host = d.host RETURNING h.host, h.lease_seq, h.held_until IS NOT NULL`, now, now.Add(leaseFor), hostsPerRun)
+		WHERE h.host = d.host RETURNING h.host, h.lease_seq, h.held_until IS NOT NULL`, now, now.Add(leaseFor), hostsPerRun, m != "off")
 	if err != nil {
 		return err
 	}
@@ -881,22 +938,27 @@ func (s *Service) Run(ctx context.Context) error {
 		mu   sync.Mutex
 		errs []error
 	)
+	tomorrow := now.Truncate(24 * time.Hour).Add(24 * time.Hour)
 	for _, l := range leases {
 		sem <- struct{}{}
-		budget := true
-		if time.Since(wall) > runFor {
-			budget = false
-		} else {
+		next := time.Time{} // out of time: due again at once
+		budget := time.Since(wall) <= runFor
+		if budget {
 			lane, limit := "other", otherChecksPerDay
 			if l.held {
 				lane, limit = "held", heldChecksPerDay
 			}
 			ok, _, err := ratelimit.Take(ctx, s.Pool, s.now(), ids.Nil, "claim_checks", lane, limit, ratelimit.Day)
-			budget = err == nil && ok
+			if budget = err == nil && ok; err == nil && !ok {
+				// The lane's day is spent: its hosts wait for the next UTC
+				// day, so they never crowd out the other lane (L19).
+				next = tomorrow.Add(s.Jitter(time.Hour))
+			}
 		}
 		if !budget {
 			<-sem
-			_, _ = s.Pool.Exec(ctx, `UPDATE site_claim_hosts SET leased_until = NULL WHERE host = $1 AND lease_seq = $2`, l.host, l.seq)
+			_, _ = s.Pool.Exec(ctx, `UPDATE site_claim_hosts SET leased_until = NULL, next_check = CASE WHEN $3::timestamptz IS NULL THEN next_check ELSE $3 END
+				WHERE host = $1 AND lease_seq = $2`, l.host, l.seq, tptr(next))
 			continue
 		}
 		wg.Add(1)
@@ -929,16 +991,9 @@ func (s *Service) expire(ctx context.Context) error {
 			n := 0
 			err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 				now := s.now()
-				if _, err := tx.Exec(ctx, `SELECT 1 FROM site_claim_hosts WHERE host IN (SELECT host FROM site_claims WHERE `+q.where+` LIMIT $2)
-					ORDER BY host FOR UPDATE`, now, batch); err != nil {
-					return err
-				}
-				cs, err := scanRows(tx.Query(ctx, rowSelect+`WHERE `+q.where+` ORDER BY id LIMIT $2 FOR UPDATE`, now, batch))
-				if err != nil {
-					return err
-				}
-				n = len(cs)
-				return s.endHeld(ctx, tx, now, cs, q.reason, nil, true)
+				var err error
+				n, err = s.endBatch(ctx, tx, now, q.where, now, q.reason, true, batch)
+				return err
 			})
 			if err != nil {
 				return err
@@ -954,14 +1009,20 @@ func (s *Service) expire(ctx context.Context) error {
 // Sweep is the daily sweep_site_claims job (§5.4, L21, L22).
 func (s *Service) Sweep(ctx context.Context) error {
 	now := s.now()
-	for _, q := range []string{
-		`DELETE FROM site_claim_log WHERE at < $1`,
-		`DELETE FROM site_claim_log WHERE claim_id IN (SELECT id FROM site_claims WHERE state = 'ended' AND active_at IS NULL AND ended_at < $2)`,
-		`DELETE FROM site_claims WHERE state = 'ended' AND active_at IS NULL AND ended_at < $2`,
-		`DELETE FROM site_claims WHERE state = 'ended' AND ended_at < $1`,
-		`DELETE FROM site_claim_hosts h WHERE NOT EXISTS (SELECT 1 FROM site_claims c WHERE c.host = h.host AND c.state <> 'ended')`,
+	held, never := now.Add(-heldLife), now.Add(-neverHeldLife)
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`DELETE FROM site_claim_log WHERE at < $1`, []any{held}},
+		{`DELETE FROM site_claim_log WHERE claim_id IN (SELECT id FROM site_claims WHERE state = 'ended' AND active_at IS NULL AND ended_at < $1)`, []any{never}},
+		{`DELETE FROM site_claims WHERE state = 'ended' AND active_at IS NULL AND ended_at < $1`, []any{never}},
+		{`DELETE FROM site_claim_log WHERE claim_id IN (SELECT id FROM site_claims WHERE state = 'ended' AND ended_at < $1)`, []any{held}},
+		{`DELETE FROM site_claims WHERE state = 'ended' AND ended_at < $1`, []any{held}},
+		{`DELETE FROM site_claim_hosts h WHERE NOT EXISTS (SELECT 1 FROM site_claims c WHERE c.host = h.host AND c.state <> 'ended')
+			AND (h.leased_until IS NULL OR h.leased_until <= $1)`, []any{now}},
 	} {
-		if _, err := s.Pool.Exec(ctx, q, now.Add(-heldLife), now.Add(-neverHeldLife)); err != nil {
+		if _, err := s.Pool.Exec(ctx, q.sql, q.args...); err != nil {
 			return fmt.Errorf("claims sweep: %w", err)
 		}
 	}
@@ -971,15 +1032,35 @@ func (s *Service) Sweep(ctx context.Context) error {
 // endAll ends every live claim that where selects ($1 is the argument),
 // host rows first, for reason. It returns how many it ended.
 func (s *Service) endAll(ctx context.Context, tx pgx.Tx, now time.Time, where string, arg any, reason string, push bool) (int, error) {
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM site_claim_hosts WHERE host IN (SELECT host FROM site_claims WHERE state <> 'ended' AND `+where+`)
-		ORDER BY host FOR UPDATE`, arg); err != nil {
-		return 0, err
+	return s.endBatch(ctx, tx, now, where, arg, reason, push, 0)
+}
+
+// endBatch is endAll for at most limit claims (0: all). It picks one set
+// of ids, locks their hosts' rows, then locks those claims and checks them
+// again, so it never waits for a host while holding a claim. It returns
+// how many ids it picked.
+func (s *Service) endBatch(ctx context.Context, tx pgx.Tx, now time.Time, where string, arg any, reason string, push bool, limit int) (int, error) {
+	q := `SELECT id FROM site_claims WHERE state <> 'ended' AND ` + where + ` ORDER BY id`
+	if limit > 0 {
+		q += fmt.Sprintf(" LIMIT %d", limit)
 	}
-	cs, err := scanRows(tx.Query(ctx, rowSelect+`WHERE state <> 'ended' AND `+where+` ORDER BY id FOR UPDATE`, arg))
+	rows, err := tx.Query(ctx, q, arg)
 	if err != nil {
 		return 0, err
 	}
-	return len(cs), s.endHeld(ctx, tx, now, cs, reason, nil, push)
+	picked, err := pgx.CollectRows(rows, pgx.RowTo[ids.ID])
+	if err != nil || len(picked) == 0 {
+		return 0, err
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM site_claim_hosts WHERE host IN (SELECT host FROM site_claims WHERE id = ANY($1))
+		ORDER BY host FOR UPDATE`, picked); err != nil {
+		return 0, err
+	}
+	cs, err := scanRows(tx.Query(ctx, rowSelect+`WHERE id = ANY($2) AND state <> 'ended' AND `+where+` ORDER BY id FOR UPDATE`, arg, picked))
+	if err != nil {
+		return 0, err
+	}
+	return len(picked), s.endHeld(ctx, tx, now, cs, reason, nil, push)
 }
 
 // BanTx is the ban's step (moderation 7.1), after auth's locks: every
@@ -998,7 +1079,11 @@ func (s *Service) DeleteAccountTx(ctx context.Context, tx pgx.Tx, account ids.ID
 	if _, err := tx.Exec(ctx, `UPDATE site_claims SET account_id = NULL, record_value = NULL WHERE account_id = $1`, account); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `UPDATE site_claim_log SET actor = NULL WHERE actor = $1`, account)
+	if _, err := tx.Exec(ctx, `UPDATE site_claim_log SET actor = NULL WHERE actor = $1`, account); err != nil {
+		return err
+	}
+	// Its bars go too: nulling the account would bar everyone.
+	_, err := tx.Exec(ctx, `DELETE FROM site_claim_denied WHERE account_id = $1`, account)
 	return err
 }
 
@@ -1040,26 +1125,51 @@ var ErrNoHolder = errors.New("no claim holds this host")
 // host (§2.7). It returns the account.
 func (s *Service) Revoke(ctx context.Context, host, note string) (ids.ID, error) {
 	var account ids.ID
-	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		now := s.now()
+	holderOf := func(q db.Querier) (ids.ID, error) {
 		var holder *ids.ID
-		err := tx.QueryRow(ctx, `SELECT account_id FROM site_claims WHERE host = $1 AND state IN ('active', 'paused')`, host).Scan(&holder)
+		err := q.QueryRow(ctx, `SELECT account_id FROM site_claims WHERE host = $1 AND state IN ('active', 'paused')`, host).Scan(&holder)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && holder == nil) {
-			return ErrNoHolder
+			return ids.Nil, ErrNoHolder
 		}
 		if err != nil {
-			return err
+			return ids.Nil, err
 		}
-		account = *holder
-		if err := guard(ctx, tx, account); err != nil {
-			return err
+		return *holder, nil
+	}
+	for try := 0; try < 3; try++ {
+		moved := false
+		err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+			now := s.now()
+			var err error
+			if account, err = holderOf(tx); err != nil {
+				return err
+			}
+			if err := guard(ctx, tx, account); err != nil {
+				return err
+			}
+			if err := lockHost(ctx, tx, host); err != nil {
+				return err
+			}
+			// The holder may have changed before the locks: never bar
+			// an account that no longer holds the host.
+			again, err := holderOf(tx)
+			if err != nil {
+				return err
+			}
+			if again != account {
+				moved = true
+				return nil
+			}
+			if _, err := s.endAll(ctx, tx, now, `host = $1 AND state IN ('active', 'paused')`, host, Revoked, true); err != nil {
+				return err
+			}
+			return bar(ctx, tx, now, host, account, note)
+		})
+		if err != nil || !moved {
+			return account, err
 		}
-		if _, err := s.endAll(ctx, tx, now, `host = $1 AND state IN ('active', 'paused')`, host, Revoked, true); err != nil {
-			return err
-		}
-		return bar(ctx, tx, now, host, account, note)
-	})
-	return account, err
+	}
+	return ids.Nil, errors.New("claims revoke: the holder keeps changing; try again")
 }
 
 func bar(ctx context.Context, tx pgx.Tx, now time.Time, host string, account ids.ID, note string) error {
@@ -1120,7 +1230,7 @@ func (s *Service) Deny(ctx context.Context, host string, add, exact bool, note s
 		n := 0
 		err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 			var err error
-			n, err = s.endAll(ctx, tx, s.now(), where+` AND id IN (SELECT id FROM site_claims WHERE state <> 'ended' AND `+where+` ORDER BY id LIMIT 500)`, host, Denied, true)
+			n, err = s.endBatch(ctx, tx, s.now(), where, host, Denied, true, batch)
 			return err
 		})
 		if err != nil {

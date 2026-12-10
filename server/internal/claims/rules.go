@@ -204,7 +204,7 @@ func Classify(msg []byte, name string) Result {
 	}
 	want := strings.TrimSuffix(name, ".") + "."
 	qs, err := p.AllQuestions()
-	if err != nil || len(qs) != 1 || qs[0].Type != dnsmessage.TypeTXT || !strings.EqualFold(qs[0].Name.String(), want) {
+	if err != nil || len(qs) != 1 || qs[0].Type != dnsmessage.TypeTXT || qs[0].Class != dnsmessage.ClassINET || !strings.EqualFold(qs[0].Name.String(), want) {
 		return Result{Kind: Broken}
 	}
 	switch h.RCode {
@@ -240,13 +240,13 @@ func Classify(msg []byte, name string) Result {
 			if err != nil {
 				return Result{Kind: Broken}
 			}
-			if rh.Class != dnsmessage.ClassINET || !strings.EqualFold(rh.Name.String(), want) {
-				continue
-			}
 			joined := strings.Join(txt.TXT, "")
-			total += len(joined)
+			total += len(joined) // every TXT in the answer counts (§9.1 L16)
 			if total > maxTXTBytes {
 				return Result{Kind: Broken}
+			}
+			if rh.Class != dnsmessage.ClassINET || !strings.EqualFold(rh.Name.String(), want) {
+				continue
 			}
 			values = append(values, normalize(joined))
 		default:

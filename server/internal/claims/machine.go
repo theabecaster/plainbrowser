@@ -323,8 +323,8 @@ func NextLook(now time.Time, claims []Claim, holderVerdict Verdict, retryOK bool
 		if c.Holds() && !c.EffectsUntil.IsZero() {
 			take(c.EffectsUntil)
 		}
-		if c.State == Paused && !c.ReplaceAfter.IsZero() {
-			take(c.ReplaceAfter)
+		if c.State == Paused && c.ReplaceAfter.After(now) {
+			take(c.ReplaceAfter) // once it has passed, the paused schedule rules
 		}
 	}
 	if !live {

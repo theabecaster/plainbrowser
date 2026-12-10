@@ -248,3 +248,13 @@ func TestNextLook(t *testing.T) {
 		t.Errorf("no retry left: %v", got)
 	}
 }
+
+// A passed notice no longer drives the schedule (no look every minute).
+func TestNextLookPassedNotice(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	c := Claim{State: Paused, ActiveAt: now.Add(-5 * 24 * time.Hour), ConfirmedUntil: now.Add(-time.Hour),
+		EffectsUntil: now.Add(5 * 24 * time.Hour), ReplaceAfter: now.Add(-time.Minute)}
+	if got := NextLook(now, []Claim{c}, Gone, true, func(time.Duration) time.Duration { return 0 }); !got.Equal(now.Add(6 * time.Hour)) {
+		t.Fatalf("next look %s", got)
+	}
+}

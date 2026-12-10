@@ -108,6 +108,8 @@ public enum OpenTabSearch {
     /// actor (the shell's main actor) for one search session.
     public struct Index: Sendable {
         private var folded: [TabID: Folded] = [:]
+        /// Tabs folded by this index so far: the work a keystroke did, which tests count.
+        package private(set) var foldCount = 0
 
         public init() {}
 
@@ -184,6 +186,7 @@ public enum OpenTabSearch {
                 address: address.lowercased()
             )
             folded[candidate.id] = tab
+            foldCount += 1
             return tab
         }
     }

@@ -1,6 +1,7 @@
 import Foundation
 @testable import PlainSQLite
 import SQLite3
+import Synchronization
 import Testing
 
 /// The writer's busy timeout (`writerBusyTimeoutMilliseconds`). A READONLY reader holds SQLite's
@@ -33,6 +34,14 @@ import Testing
     /// Holds the WAL write lock from another connection (`BEGIN IMMEDIATE`) until `release`.
     final class LockHolder: @unchecked Sendable {
         private let raw: RawSQLite
+        /// The timed release's own serial queue. GCD gives a serial queue's work a thread when it
+        /// is due; `DispatchQueue.global()` waits until fewer of the process's pool threads than
+        /// cores are busy at its priority or above. With the other suites running, a 3-core CI
+        /// runner gave the release that thread seconds late: the suite took 4 to 5 s where it
+        /// takes 0.4, and once all three timed releases came after the writer's 5 s limit
+        /// (2026-12-10).
+        private let queue = DispatchQueue(label: "WriterLockTests.release", qos: .userInteractive)
+        private let failure = Mutex<String?>(nil)
 
         init(path: String) throws {
             raw = try RawSQLite(path: path)
@@ -45,8 +54,13 @@ import Testing
 
         /// Releases the lock `seconds` from now, from another thread.
         func release(after seconds: Double) {
-            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { try? self.release() }
+            queue.asyncAfter(deadline: .now() + seconds) {
+                do { try self.release() } catch { self.failure.withLock { $0 = "\(error)" } }
+            }
         }
+
+        /// Why the timed release failed (the lock is then still held), or nil.
+        var releaseFailure: String? { failure.withLock { $0 } }
     }
 
     /// The lock frees after 0.3 s: the write waits for it and commits. Without a busy timeout it
@@ -56,6 +70,8 @@ import Testing
         let holder = try LockHolder(path: files.path)
         let start = ContinuousClock.now
         holder.release(after: 0.3)
+        // Also when the write throws: a release that failed is why the lock stayed.
+        defer { #expect(holder.releaseFailure == nil) }
         try await files.pool.write { db in try db.execute(sql: "INSERT INTO t VALUES (1)") }
         #expect(ContinuousClock.now - start >= .milliseconds(250), "the write did not wait for the lock")
         #expect(try await files.rows() == [1])
@@ -67,6 +83,8 @@ import Testing
         let holder = try LockHolder(path: files.path)
         let start = ContinuousClock.now
         holder.release(after: 0.3)
+        // Also when the write throws: a release that failed is why the lock stayed.
+        defer { #expect(holder.releaseFailure == nil) }
         try await files.pool.writeWithoutTransaction { db in try db.execute(sql: "INSERT INTO t VALUES (2)") }
         #expect(ContinuousClock.now - start >= .milliseconds(250), "the write did not wait for the lock")
         #expect(try await files.rows() == [2])
@@ -112,6 +130,8 @@ import Testing
         let holder = try LockHolder(path: files.path)
         let waitStart = ContinuousClock.now
         holder.release(after: 0.3)
+        // Also when the write throws: a release that failed is why the lock stayed.
+        defer { #expect(holder.releaseFailure == nil) }
         try await files.pool.write { db in try db.execute(sql: "INSERT INTO t VALUES (7)") }
         #expect(ContinuousClock.now - waitStart >= .milliseconds(250), "the write did not wait for the lock")
         #expect(try await files.rows() == [5, 6, 7])

@@ -141,8 +141,11 @@ private actor FakeIconFetcher: SiteIconFetching {
         try await database.addFavorite(url: URL(string: "https://www.a.example/")!, title: "A")
         try await database.addFavorite(url: URL(string: "https://b.example/page")!, title: "B")
         try await database.addFavorite(url: URL(string: "https://c.example")!, title: "C")
-        try await eventually("the icons") { file.read().map { $0.icon != nil } == [true, true, false] }
+        try await eventually("c written") { file.read().count == 3 }
+        // The fetch runs after the list is written, in the background, and writes the list again.
+        await sync.settled()
         let shared = file.read()
+        try #require(shared.map { $0.icon != nil } == [true, true, false])
         #expect(file.iconData(for: shared[0]) == visited)
         #expect(file.iconData(for: shared[1]) == fetched)
         #expect(try await database.favicon(forHost: "b.example")?.data == fetched, "the app's lists get it too")
@@ -151,8 +154,7 @@ private actor FakeIconFetcher: SiteIconFetching {
         // Another change asks no site twice.
         try await database.addFavorite(url: URL(string: "https://d.example")!, title: "D")
         try await eventually("d written") { file.read().count == 4 }
-        // The fetch runs after the list is written, in the background.
-        try await eventually("three sites asked") { await fetcher.asked.count >= 3 }
+        await sync.settled()
         #expect(await fetcher.asked.sorted() == ["b.example", "c.example", "d.example"])
 
         // An icon no favorite names any more goes.

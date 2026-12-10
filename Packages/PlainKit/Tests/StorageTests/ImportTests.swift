@@ -2,6 +2,7 @@ import BrowserCore
 import Foundation
 import PlainSQLite
 import PlainTestSupport
+import SQLite3
 @testable import Storage
 import Testing
 
@@ -306,22 +307,40 @@ import Testing
             ImportedFavorite(url: url("https://site\($0).example/path/\($0)"), title: "Bookmark number \($0)")
         }
         _ = try await database.importFavorites(favorites)
-        // Thread CPU time: the read is synchronous on the database's queue, and host load must
-        // not fail it.
-        let worst = try await database.writer.read { db in
+        let read = try await database.writer.read { db in
             try ["s", "si", "sit", "site1", "bookmark 12"].map { text in
                 var matched = 0
-                let time = try ThreadCPU.measure { matched = try AppDatabase.favoriteMatches(text, in: db).count }
+                let rows = try Self.rowsRead(in: db) { matched = try AppDatabase.favoriteMatches(text, in: db).count }
                 #expect(matched > 0, "\(text)")
-                return time
-            }.max() ?? .zero
+                return (text: text, rows: rows)
+            }
         }
-        print("favoriteMatches with \(FixedChoices.importMaxFavorites) favorites, worst keystroke: \(worst)")
-        // A guard against the full scan coming back (27 ms here before SQLite narrowed them), on
-        // the worst data there is: every favorite on one name, every keystroke matching them all.
-        // Debug build on a shared Mac (3 to 5 ms); the address bar's whole keystroke with 5,000
-        // imported favorites and 100k history pages is held to its 16 ms p95 budget by
-        // OmniboxPerformanceTests.
-        #expect(worst < .milliseconds(10), "\(worst)")
+        print("favoriteMatches with \(FixedChoices.importMaxFavorites) favorites, rows read per keystroke: \(read)")
+        // A guard against the full scan coming back: before SQLite narrowed them and the read
+        // stopped at the limit, every keystroke decoded and matched all of them in Swift (27 ms
+        // here). Counted in rows, not time, so a slow or busy machine can never fail it. SQLite
+        // still looks at every favorite (`LIKE` on a substring cannot use an index), which costs
+        // little; the rows it hands to Swift are what cost. On the worst data there is, every
+        // keystroke matching hundreds to all of them, a keystroke reads its pages up to the limit
+        // and the address bar's top hit past it (`limit + 1` rows, then one or two more). The
+        // address bar's whole keystroke with 5,000 imported favorites and 100k history pages is
+        // held to its 16 ms p95 budget by OmniboxPerformanceTests.
+        for (text, rows) in read {
+            #expect(rows <= 2 * FixedChoices.favoriteMatchLimit, "\"\(text)\" read \(rows) rows")
+        }
+    }
+
+    /// The rows SQLite hands back on `db`'s connection while `body` runs (`SQLITE_TRACE_ROW`).
+    private static func rowsRead(in db: Database, _ body: () throws -> Void) rethrows -> Int {
+        let count = UnsafeMutablePointer<Int>.allocate(capacity: 1)
+        count.initialize(to: 0)
+        defer { count.deallocate() }
+        sqlite3_trace_v2(db.sqliteConnection, UInt32(SQLITE_TRACE_ROW), { _, context, _, _ in
+            context?.assumingMemoryBound(to: Int.self).pointee += 1
+            return 0
+        }, count)
+        defer { sqlite3_trace_v2(db.sqliteConnection, 0, nil, nil) }
+        try body()
+        return count.pointee
     }
 }

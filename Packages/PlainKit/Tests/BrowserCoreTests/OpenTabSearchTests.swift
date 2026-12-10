@@ -142,16 +142,20 @@ import Testing
     @Test func aKeystrokeOverFiveHundredTabsIsCheap() {
         let tabs = (0..<500).map { tab("https://site\($0).example.com/path/\($0)", "Page number \($0) about things", ago: Double($0)) }
         var index = OpenTabSearch.Index()
-        // Thread CPU time, not wall time: the search is synchronous, and a loaded test Mac
-        // preempting the thread must not fail it. The first keystroke folds every tab's words.
-        let cold = ThreadCPU.measure { _ = index.matches(.init("pa"), in: tabs, limit: 2) }
-        var warm: [Duration] = []
+        // Counted in folds, not time, so a slow or busy machine can never fail it. Folding a tab's
+        // words is a keystroke's cost; comparing them is little. The first keystroke folds every
+        // tab once, and the ones after fold none: they only compare words.
+        #expect(!index.matches(.init("pa"), in: tabs, limit: 2).isEmpty)
+        #expect(index.foldCount == tabs.count, "the first keystroke folds each tab once")
         for text in ["pag", "page", "page n", "page nu", "site4"] {
-            warm.append(ThreadCPU.measure { _ = index.matches(.init(text), in: tabs, limit: 2) })
+            #expect(!index.matches(.init(text), in: tabs, limit: 2).isEmpty, "\(text)")
         }
-        print("OpenTabSearch 500 tabs: first keystroke \(cold), then \(warm) (thread CPU)")
-        // Generous for a Debug build; the phone's numbers come from the A/B.
-        #expect(cold < .milliseconds(40), "\(cold)")
-        #expect(warm.max()! < .milliseconds(8), "\(warm)")
+        #expect(index.foldCount == tabs.count, "a later keystroke folded again")
+        #expect(index.stale(in: tabs).isEmpty)
+        // A changed title is folded again, that tab alone.
+        var renamed = tabs
+        renamed[7].title = "Renamed"
+        _ = index.matches(.init("ren"), in: renamed, limit: 2)
+        #expect(index.foldCount == tabs.count + 1)
     }
 }

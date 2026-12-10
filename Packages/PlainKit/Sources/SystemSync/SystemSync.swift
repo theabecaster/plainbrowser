@@ -63,6 +63,9 @@ public actor SystemSync {
     private var triedIconSites: Set<String> = []
     /// Bumped by a clear: a fetch started before it stores nothing.
     private var iconGeneration = 0
+    /// The icon fetches still running, by number (`settled` waits for them).
+    private var iconFetches: [Int: Task<Void, Never>] = [:]
+    private var nextIconFetch = 0
 
     /// - Parameters:
     ///   - file: the App Group file; nil where the group is not available (then only Spotlight).
@@ -124,8 +127,11 @@ public actor SystemSync {
     /// unchanged list costs two small reads and one icon lookup per favorite.
     func apply(_ favorites: [SharedFavorite], database: AppDatabase? = nil) async {
         latest = (favorites.map(\.withoutIcon), database)
-        await serially { await self.write(favorites, database: database) }
-        if let database { fetchMissingIcons(of: favorites, into: database) }
+        await serially {
+            await self.write(favorites, database: database)
+            // Started inside the operation, so `settled` finds it once the operation ended.
+            if let database { await self.fetchMissingIcons(of: favorites, into: database) }
+        }
     }
 
     /// Clear History and Data: everything Plain gave Spotlight and iOS goes. Favorites stay in
@@ -135,17 +141,24 @@ public actor SystemSync {
         await serially {
             await self.clearIndex()
             await self.dropIcons()
+            await self.fetchLatestMissingIcons()
         }
-        if let database = latest.database { fetchMissingIcons(of: latest.favorites, into: database) }
     }
 
     /// The list and database last applied: what an icon that arrives later is written into.
     private var latest: (favorites: [SharedFavorite], database: AppDatabase?) = ([], nil)
 
     /// Returns once every operation queued so far has ended, the list's icons, Spotlight and its
-    /// record included (tests: a write is seen in the shared file before the rest of it is done).
+    /// record included (tests: a write is seen in the shared file before the rest of it is done),
+    /// and the icon fetches they started with the list each one writes again. Waiting for a fetch
+    /// raises its background priority to the caller's: on a busy machine a background task can
+    /// wait longer than any test deadline (30 s on the 3-core CI runner, every run, 2026-12-10).
     func settled() async {
-        await last?.value
+        while true {
+            await last?.value
+            guard let fetch = iconFetches.values.first else { return }
+            await fetch.value
+        }
     }
 
     private func serially(_ operation: @escaping @Sendable () async -> Void) async {
@@ -200,8 +213,8 @@ public actor SystemSync {
 
     /// Fetches, in the background, the icon of each site in `favorites` that `database` has none
     /// for, once per site per launch (and again after a clear), then writes the latest list again
-    /// with what arrived. Outside the operation queue: a slow site never holds up a change or a
-    /// clear.
+    /// with what arrived. An operation starts it, but it runs outside the operation queue: a slow
+    /// site never holds up a change or a clear.
     private func fetchMissingIcons(of favorites: [SharedFavorite], into database: AppDatabase) {
         guard let iconFetcher, file != nil else { return }
         let sites = favorites.compactMap { favorite in
@@ -209,7 +222,10 @@ public actor SystemSync {
         }
         guard !sites.isEmpty else { return }
         let generation = iconGeneration
-        Task(priority: .background) {
+        let number = nextIconFetch
+        nextIconFetch += 1
+        iconFetches[number] = Task(priority: .background) {
+            defer { self.iconFetches[number] = nil }
             var stored = false
             for (url, site) in sites {
                 guard self.iconGeneration == generation else { return }
@@ -227,6 +243,12 @@ public actor SystemSync {
             }
             if stored { await self.rewriteLatest(from: database) }
         }
+    }
+
+    /// `fetchMissingIcons` for the list and database last applied.
+    private func fetchLatestMissingIcons() {
+        guard let database = latest.database else { return }
+        fetchMissingIcons(of: latest.favorites, into: database)
     }
 
     /// Writes the latest list again with the icons now stored, when it is still `database`'s.

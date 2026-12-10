@@ -48,8 +48,8 @@ final class AutoFillTests: XCTestCase {
         let ada = suggestion(in: app)
         XCTAssertTrue(ada.waitFor(timeout: 5), "the suggestion did not show")
         XCTAssertEqual(ada.label, "Fill address, Ada Lovelace")
-        // The keyboard's own bar is untouched.
-        XCTAssertTrue(app.buttons["Done"].exists)
+        // The keyboard's own bar is untouched (a phone's: an iPad's keyboard has no Done bar).
+        if UIDevice.current.userInterfaceIdiom == .phone { XCTAssertTrue(app.buttons["Done"].exists) }
         ada.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { self.value("First name", in: app) == "Ada" }, "the form was not filled")
         XCTAssertEqual(value("Last name", in: app), "Lovelace")
@@ -314,7 +314,19 @@ final class AutoFillTests: XCTestCase {
 
     /// On a long page the keyboard and its bar cover the fields below the focused one, and a
     /// tap aimed at one of them would land on the keyboard's bar.
-    private func putKeyboardAway(_ app: XCUIApplication) {
+    private func putKeyboardAway(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            // An iPad's keyboard has no Done bar, and a swipe on the page leaves it up: its own
+            // key puts it away.
+            let hide = app.keyboards.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'hide' OR label BEGINSWITH[c] 'dismiss'")).firstMatch
+            XCTAssertTrue(hide.waitFor(timeout: 5), "no key puts the keyboard away: \(app.keyboards.buttons.allElementsBoundByIndex.map(\.label))", file: file, line: line)
+            hide.tap()
+            // What stays is at most the keyboard's thin bar at the bottom, clear of the fields.
+            let keyboard = app.keyboards.firstMatch
+            XCTAssertTrue(waitUntil(timeout: 5) { !keyboard.exists || keyboard.frame.height < 120 },
+                          "the keyboard stayed up: \(keyboard.frame), keys \(app.keyboards.buttons.allElementsBoundByIndex.map(\.label).prefix(8))", file: file, line: line)
+            return
+        }
         let done = app.buttons["Done"].firstMatch
         if done.waitFor(timeout: 2) { done.tap() } else { app.webViews.firstMatch.swipeDown() }
         XCTAssertTrue(app.keyboards.firstMatch.waitForAbsence(timeout: 5))

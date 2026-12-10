@@ -256,10 +256,11 @@ public final class NoticesCenter {
     /// cancelled, say for a conversation's notification): nothing opens over what it showed.
     public func openFromNotification() async -> NotificationOpen? {
         noToastThisOpen()
-        let generation = self.generation
+        let session = self.session
         await refresh(force: true)
-        // A sign-out meanwhile: nothing of that account opens.
-        guard !Task.isCancelled, generation == self.generation else { return nil }
+        // A sign-out meanwhile: nothing of that account opens (a server without Notices still
+        // opens the Passport).
+        guard !Task.isCancelled, session == self.session else { return nil }
         return availability == .unavailable ? .passport : .notices
     }
 

@@ -923,9 +923,40 @@ import Testing
         await center.refresh(force: true)
         #expect(center.notices.first?.id == "a")
         await server.operatorChanges("a") { $0.appeal?.state = .upheld; $0.appeal?.answeredAt = Self.now; $0.appeal?.answer = .kept }
+        // Seen (here, on another phone): it sorts with the rest, last, on page two.
+        await server.seenOnAnotherPhone("a")
         await center.loadMore()
+        #expect(await Self.pageTwoHolds("a", server))
         #expect(center.notice("a")?.appeal?.state == .upheld, "the answer, not Appeal sent")
         #expect(center.notices.count == 60 && Set(center.notices.map(\.id)).count == 60)
+    }
+
+    /// Whether the fixture's second page holds `id`.
+    private static func pageTwoHolds(_ id: String, _ server: NoticesFixtureServer) async -> Bool {
+        let client = NoticesClient(transport: server, now: { now })
+        guard let page = try? await client.list(before: "50") else { return false }
+        return page.notices.contains { $0.id == id }
+    }
+
+    /// A page with no new row whose cursor points back where it began: Try Again, not a loop.
+    /// One whose cursor moved asks on.
+    @Test func aPageThatGoesNowhereOffersTryAgain() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
+        let stuck = Stuck(server: server)
+        let center = NoticesCenter(client: NoticesClient(transport: stuck, now: { Self.now }), now: { Self.now })
+        await center.refresh(force: true)
+        let cursor = try #require(center.next)
+        await stuck.answer(next: cursor)
+        await center.loadMore()
+        #expect(center.pageFailed && center.next == cursor && center.notices.count == 50)
+        await stuck.answer(next: "55")
+        await center.loadMore()
+        #expect(!center.pageFailed && center.next == "55", "a page that moves the cursor is no failure")
+        await stuck.answer(next: nil)
+        await center.loadMore()
+        // The server's page after "55": the last five.
+        #expect(center.notices.count == 55 && center.next == nil && !center.pageFailed)
     }
 
     /// Yields until `condition` holds, at most `limit` times (a broken handshake fails the test
@@ -1839,6 +1870,28 @@ private actor Stale: NoticesTransport {
 }
 
 /// The fixture server, with a hook on the main actor before each request (by path).
+/// Answers a page with no rows and the cursor it is told, until told nothing (then the server).
+private actor Stuck: NoticesTransport {
+    nonisolated let server: NoticesFixtureServer
+    nonisolated var apiBaseURL: URL { server.apiBaseURL }
+    nonisolated var clientHeader: String { server.clientHeader }
+    private var next: String??
+
+    init(server: NoticesFixtureServer) { self.server = server }
+
+    func answer(next: String?) { self.next = .some(next) }
+
+    func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        guard request.url?.query?.contains("before") == true, case .some(let cursor) = next, let cursor else {
+            if request.url?.query?.contains("before") == true { next = nil }
+            return try await server.accountData(for: request)
+        }
+        let body = try JSONSerialization.data(withJSONObject: ["notices": [Any](), "unseen": 0, "next": cursor])
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        return (body, response)
+    }
+}
+
 private actor Hooked: NoticesTransport {
     nonisolated let server: NoticesFixtureServer
     nonisolated var apiBaseURL: URL { server.apiBaseURL }

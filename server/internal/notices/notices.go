@@ -59,9 +59,9 @@ const (
 )
 
 var (
-	limRead          = ratelimit.Rule{Bucket: "notices_read", Limit: 120, Window: time.Hour}
-	limSeen          = ratelimit.Rule{Bucket: "notices_seen", Limit: 120, Window: time.Hour}
-	limAppealAccount = ratelimit.Rule{Bucket: "appeal_account", Limit: 3, Window: 24 * time.Hour}
+	limRead          = ratelimit.Rule{Bucket: modevents.BucketNoticesRead, Limit: 120, Window: time.Hour}
+	limSeen          = ratelimit.Rule{Bucket: modevents.BucketNoticesSeen, Limit: 120, Window: time.Hour}
+	limAppealAccount = ratelimit.Rule{Bucket: modevents.BucketAppealAccount, Limit: 3, Window: 24 * time.Hour}
 	limAppealDevice  = ratelimit.Rule{Bucket: "appeal_device", Limit: 3, Window: 24 * time.Hour}
 	limAppealAddr    = ratelimit.Rule{Bucket: "appeal_addr", Limit: 10, Window: 24 * time.Hour}
 )
@@ -234,7 +234,7 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ctx := r.Context()
-	if err := ratelimit.Hit(ctx, s.Pool, s.now(), limRead, accountKey(sess.Account)); err != nil {
+	if err := s.hit(ctx, limRead, sess.Account); err != nil {
 		return err
 	}
 	var after *cursor
@@ -321,7 +321,7 @@ func (s *Service) HandleOne(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ctx := r.Context()
-	if err := ratelimit.Hit(ctx, s.Pool, s.now(), limRead, accountKey(sess.Account)); err != nil {
+	if err := s.hit(ctx, limRead, sess.Account); err != nil {
 		return err
 	}
 	id, err := pathID(r)
@@ -346,6 +346,24 @@ func (s *Service) HandleOne(w http.ResponseWriter, r *http.Request) error {
 
 // lockAccount takes the account's row lock, first in the notices routes'
 // transactions (design §6's order), as Delete Account and a ban do.
+// hit counts one call of the account's (rule keyed by its id) under a key
+// share lock on its row: Delete Account, which locks the row, either waits
+// for it and then deletes the count, or goes first and the call is refused.
+// No count outlives the account.
+func (s *Service) hit(ctx context.Context, rule ratelimit.Rule, account ids.ID) error {
+	return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		var one int
+		err := tx.QueryRow(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR KEY SHARE`, account).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return httpx.ErrSessionInvalid
+		}
+		if err != nil {
+			return err
+		}
+		return ratelimit.Hit(ctx, tx, s.now(), rule, accountKey(account))
+	})
+}
+
 func lockAccount(ctx context.Context, tx pgx.Tx, id ids.ID) (bool, error) {
 	var one int
 	err := tx.QueryRow(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE`, id).Scan(&one)
@@ -366,7 +384,7 @@ func (s *Service) HandleSeen(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ctx := r.Context()
-	if err := ratelimit.Hit(ctx, s.Pool, s.now(), limSeen, accountKey(sess.Account)); err != nil {
+	if err := s.hit(ctx, limSeen, sess.Account); err != nil {
 		return err
 	}
 	var req struct {
@@ -517,7 +535,7 @@ func (s *Service) HandleAppeal(w http.ResponseWriter, r *http.Request) error {
 	// Every call, refused or not, answers with the entry: it counts as a
 	// read, so a refusal repeated (a stale revision) is bounded too. The
 	// appeal limits below count only an appeal that is stored.
-	if err := ratelimit.Hit(ctx, s.Pool, s.now(), limRead, accountKey(sess.Account)); err != nil {
+	if err := s.hit(ctx, limRead, sess.Account); err != nil {
 		return err
 	}
 	addr := ratelimit.AddressKey(s.RateKey, httpx.ClientAddr(r))

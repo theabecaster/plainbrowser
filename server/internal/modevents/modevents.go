@@ -889,9 +889,26 @@ func ClearAccountLog(ctx context.Context, tx pgx.Tx, account ids.ID) error {
 }
 
 func DeleteAccount(ctx context.Context, tx pgx.Tx, account ids.ID) error {
-	_, err := tx.Exec(ctx, `DELETE FROM mod_events WHERE account_id = $1`, account)
+	if _, err := tx.Exec(ctx, `DELETE FROM mod_events WHERE account_id = $1`, account); err != nil {
+		return err
+	}
+	// The Notices counters keyed by the account go too (design §9). Every
+	// count of them is written under a lock on the account row, which the
+	// deletion holds: one written before is seen here, one after is refused.
+	_, err := tx.Exec(ctx, `DELETE FROM rate_limits WHERE key = $1 AND bucket = ANY($2)`, account[:], AccountRateBuckets)
 	return err
 }
+
+// The rate_limits buckets the Notices routes key by account id
+// (notices' limRead, limSeen and limAppealAccount).
+const (
+	BucketNoticesRead   = "notices_read"
+	BucketNoticesSeen   = "notices_seen"
+	BucketAppealAccount = "appeal_account"
+)
+
+// AccountRateBuckets are deleted with the account (DeleteAccount).
+var AccountRateBuckets = []string{BucketNoticesRead, BucketNoticesSeen, BucketAppealAccount}
 
 // ReportOutcome records the reporter's quiet entry for a closed report
 // (design §11 step 5): "Report reviewed" with whether Plain acted. Never

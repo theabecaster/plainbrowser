@@ -446,7 +446,16 @@ func TestE11DeleteAccount(t *testing.T) {
 	ev := e.commentEvent(c)
 	e.seen(ana, ev.ID, 1)
 	e.want(e.appeal(ana, ev.ID, "removed", 1, "Please look again at it."), 200, "")
+	e.want(e.notices(ana), 200, "")
+	ben := e.user("ben")
+	e.want(e.notices(ben), 200, "")
 	e.mustOps("ban", "@ana", "--rule", "6", "--reason", "x")
+	counters := func(u *user) int {
+		return e.count(`SELECT count(*) FROM rate_limits WHERE key = $1 AND bucket IN ('notices_read', 'notices_seen', 'appeal_account')`, u.id[:])
+	}
+	if counters(ana) != 3 {
+		t.Fatalf("Ana's Notices counters before: %d", counters(ana))
+	}
 	if err := e.app.Auth.DeleteWithoutSession(t.Context(), ana.id, true, nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -454,6 +463,10 @@ func TestE11DeleteAccount(t *testing.T) {
 		if n := e.count(`SELECT count(*) FROM `+table+` WHERE account_id = $1`, ana.id); n != 0 {
 			t.Fatalf("%s kept %d rows", table, n)
 		}
+	}
+	// The counters keyed by the account go with it (design §9); another's stay.
+	if counters(ana) != 0 || counters(ben) != 1 {
+		t.Fatalf("Notices counters after the deletion: Ana's %d (want 0), Ben's %d (want 1)", counters(ana), counters(ben))
 	}
 	key := "banned/" + ana.id.String() + ".json"
 	if !e.bucket.Has(key) || e.count(`SELECT count(*) FROM sanctions WHERE account_id = $1`, ana.id) == 0 {
@@ -538,4 +551,39 @@ func TestTargetChecks(t *testing.T) {
 	if e.count(`SELECT count(*) FROM mod_events WHERE comment_id = $1`, d) != 0 {
 		t.Fatal("an event for a comment without an author")
 	}
+}
+
+// A Notices read counts under a lock on the account's row, the one Delete
+// Account takes first: while that row is locked for an update the read
+// waits, so a count is never written beside a deletion and left behind.
+func TestANoticesCountWaitsForTheAccountRow(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	ctx := t.Context()
+	tx, err := e.app.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE`, ana.id); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan resp, 1)
+	go func() { done <- e.notices(ana) }()
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if e.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the read never waited for the account's row")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if e.count(`SELECT count(*) FROM rate_limits WHERE key = $1`, ana.id[:]) != 0 {
+		t.Fatal("counted before the account's row was free")
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.want(<-done, 200, "")
 }

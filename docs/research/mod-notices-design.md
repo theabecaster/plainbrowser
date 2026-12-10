@@ -558,7 +558,7 @@ from an event that rests on reports holds nothing of them.
 | `ops_log` | Commands, ids, rule; never text | 12 months; rows are inserted and aged out, never updated or deleted by a command | Stays (ids only); the comment and appeal rows lose the account id (a ban's keep it) |
 | Tombstones, the `banned/` object | The ban record: keyed hashes of the sign-in methods, the account id, the rule, the date, and in the object the handle (as today) | Until `unban` | **Stay**, as today |
 | `sanctions` | Ban and unban, rule, date, report id | While the ban stands; 12 months after an unban (existing) | Stays, as today |
-| `rate_limits` | Appeal counters | Their window | Go (existing) |
+| `rate_limits` | The Notices counters keyed by the account (`notices_read`, `notices_seen`, `appeal_account`) | Their window | Go. Each count is written under a lock on the account row, which the deletion holds first, so none is left behind |
 
 Legal basis for what stays after deletion, in one line: the ban record is kept to enforce the
 ban and to answer a later complaint (legitimate interest, GDPR Art. 6(1)(f); Art. 17(3)(e)).

@@ -502,8 +502,8 @@ def respec_entry(entry, key):
         def one(m):
             nonlocal n
             t = m.group(0)
-            if t == "%%":
-                return t
+            if t == "%%" or t.startswith("%#@") or m.string.startswith("%arg", m.start()):
+                return t  # a substitution's own placeholder, not an argument
             pm = re.match(r"%(\d+)\$", t)
             n += 1
             pos = int(pm.group(1)) if pm else n
@@ -652,13 +652,28 @@ def wordless(key):
     return not re.search(r"[^\W\d_]", SPEC_RE.sub("", key))
 
 
+def flat_units(loc):
+    """units(), with each substitution's `%#@name@` and `%arg` written as the argument it stands for."""
+    subs = loc.get("substitutions", {})
+    spec_of = lambda sb: f"%{sb.get('argNum', 1)}${sb.get('formatSpecifier', '@')}"
+    def resolve(val, own=None):
+        for name, sb in subs.items():
+            val = val.replace(f"%#@{name}@", spec_of(sb))
+        return val.replace("%arg", spec_of(own)) if own else val
+    out = []
+    for name, val, st in units(loc):
+        own = subs.get(name.split(".")[1]) if name.startswith("subst.") else None
+        out.append((name, resolve(val, own), st))
+    return out
+
+
 def check_translation(key, entry, problems, pend):
     if entry.get("shouldTranslate") is False:
         return
     if wordless(key) and "es" not in entry.get("localizations", {}):
         return
     locs = entry.get("localizations", {})
-    en_units = units(locs["en"]) if "en" in locs else [("", key, "")]
+    en_units = flat_units(locs["en"]) if "en" in locs else [("", key, "")]
     for lang in LANGS:
         if ("key", key) in pend:
             continue
@@ -666,7 +681,7 @@ def check_translation(key, entry, problems, pend):
         if not loc:
             problems.append(f"(b) no Spanish: {key!r}")
             continue
-        us = units(loc)
+        us = flat_units(loc)
         if not us:
             problems.append(f"(b) no Spanish: {key!r}")
             continue

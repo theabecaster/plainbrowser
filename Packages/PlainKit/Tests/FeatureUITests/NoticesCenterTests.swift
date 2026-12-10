@@ -928,7 +928,10 @@ import Testing
         await center.loadMore()
         #expect(await Self.pageTwoHolds("a", server))
         #expect(center.notice("a")?.appeal?.state == .upheld, "the answer, not Appeal sent")
-        #expect(center.notices.count == 60 && Set(center.notices.map(\.id)).count == 60)
+        // The fixture pages by offset: with "a" gone from page one, n49 moves up onto page one,
+        // which was already read, so page two brings n50 to n58 and "a" again (n49 is missed).
+        #expect(center.notices.count == 59 && Set(center.notices.map(\.id)).count == 59)
+        #expect(center.notice("a")?.rev == 2)
     }
 
     /// Whether the fixture's second page holds `id`.

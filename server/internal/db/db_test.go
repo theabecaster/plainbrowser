@@ -48,6 +48,7 @@ func TestLoadMigrationsRefusesGapsAndBadNames(t *testing.T) {
 	for name, fsys := range map[string]fstest.MapFS{
 		"gap":       {"0001_a.sql": file, "0003_b.sql": file},
 		"duplicate": {"0001_a.sql": file, "0001_b.sql": file},
+		"same name": {"0001_a.sql": file, "0002_a.sql": file},
 		"from zero": {"0000_a.sql": file},
 		"bad name":  {"1_a.sql": file},
 		"not sql":   {"0001_a.sql": file, "README.md": file},

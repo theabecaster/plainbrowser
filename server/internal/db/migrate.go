@@ -42,7 +42,9 @@ func Migrations() ([]Migration, error) {
 
 // LoadMigrations reads NNNN_name.sql files from fsys. Versions must be
 // unique and contiguous from 1, so a merge that adds two migrations with
-// one number fails at start, not in production data.
+// one number fails at start, not in production data. Names are unique too:
+// code finds a migration by its name (schema_migrations.name), so a
+// renumbering is a file rename.
 func LoadMigrations(fsys fs.FS) ([]Migration, error) {
 	entries, err := fs.ReadDir(fsys, ".")
 	if err != nil {
@@ -66,6 +68,13 @@ func LoadMigrations(fsys fs.FS) ([]Migration, error) {
 		out = append(out, Migration{Version: v, Name: m[2], SQL: string(b), Sum: hex.EncodeToString(sum[:])})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Version < out[j].Version })
+	names := map[string]bool{}
+	for _, m := range out {
+		if names[m.Name] {
+			return nil, fmt.Errorf("migrations: two migrations named %q", m.Name)
+		}
+		names[m.Name] = true
+	}
 	for i, m := range out {
 		if m.Version != i+1 {
 			return nil, fmt.Errorf("migrations: version %d where %d was expected", m.Version, i+1)

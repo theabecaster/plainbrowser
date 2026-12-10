@@ -83,6 +83,9 @@ type Service struct {
 	// Mail sends the ban emails; WebHost names the terms page in them.
 	Mail    mail.Sender
 	WebHost string
+
+	// betweenSteps, in tests only, runs between a send's mark and its send.
+	betweenSteps func()
 }
 
 func (s *Service) routesOn() bool { return s.Mode == ModeRoutes || s.Mode == ModeAll }

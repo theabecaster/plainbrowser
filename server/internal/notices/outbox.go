@@ -96,6 +96,9 @@ func (s *Service) sendOne(ctx context.Context, o outRow) error {
 	if err := s.sendStep(ctx, o, true); err != nil {
 		return err
 	}
+	if s.betweenSteps != nil {
+		s.betweenSteps()
+	}
 	return s.sendStep(ctx, o, false)
 }
 
@@ -134,6 +137,9 @@ func (s *Service) sendStep(ctx context.Context, o outRow, mark bool) error {
 		if state != "pending" {
 			return nil
 		}
+		// The time after the locks: a send that waited on them past the
+		// day's end is judged by now.
+		now = s.now()
 		finish := func(state, outcome string) error {
 			// A row some device already took is sent, whatever stops it now
 			// (moved on, the retry window): the rest never get it.
@@ -182,14 +188,23 @@ func (s *Service) sendStep(ctx context.Context, o outRow, mark bool) error {
 			_, err := tx.Exec(ctx, `UPDATE mod_events SET told_at = coalesce(told_at, $2) WHERE id = $1`, ev.ID, now)
 			return err
 		}
+		reaches, err := s.reaches(ctx, tx, o, ev, pushedTo, now)
+		if err != nil {
+			return err
+		}
 		if mark {
 			// Before anything leaves: told_at, committed, when the send
 			// would reach a device or an address.
-			reaches, err := s.reaches(ctx, tx, o, ev, pushedTo, now)
-			if err != nil || !reaches {
-				return err
+			if !reaches {
+				return nil
 			}
 			return tried()
+		}
+		// Nothing leaves unless told_at was committed first: a device or
+		// an address that came after the mark waits for the next run,
+		// which marks first.
+		if ev.ToldAt == nil && reaches {
+			return nil
 		}
 		var sendErr error
 		var outcome string

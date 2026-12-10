@@ -52,8 +52,9 @@ final class SearchSheetIdleTests: XCTestCase {
 
     /// Submitting an address lets the app idle: the action after it waits for nothing. On an
     /// iPad (and the Duo) the wait after typing an address and Return stuck at 60 s on loaded
-    /// test Macs (Wide plan, 2026-12-10). Five rounds, each timed from the tap on the pill to the
-    /// page; the tap is the first action after the submit before it, so it pays any stuck wait.
+    /// test Macs (Wide plan, 2026-12-10). Five rounds of a timed tap on the pill and a timed
+    /// address and Return; each tap is the first action after the submit before it, so it pays any
+    /// stuck wait, and one more timed tap follows the last submit.
     func testSubmittingAnAddressLetsTheAppIdle() throws {
         continueAfterFailure = false
         let server = try TestServer()
@@ -77,5 +78,8 @@ final class SearchSheetIdleTests: XCTestCase {
             XCTAssertLessThan(tap, idleBudget, "round \(round + 1): the app idled after the submit")
             XCTAssertLessThan(submit, idleBudget, "round \(round + 1): the app idled after the tap")
         }
+        XCTAssertTrue(pill.waitFor(timeout: 5))
+        let last = timed("after the last submit: tap the pill") { pill.tap() }
+        XCTAssertLessThan(last, idleBudget, "the app idled after the last submit")
     }
 }

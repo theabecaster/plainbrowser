@@ -19,8 +19,9 @@ import UIKit
 /// known to be in the chain, so both count the same starts. XCTest wraps the two callbacks with
 /// its own functions (`class_replaceMethod`), so its wrapper is the implementation that lives in
 /// XCTAutomationSupport: the one ours replaced (XCTest first), or the outermost one at a start
-/// (XCTest later, as in practice: its session starts after launch). This installs before
-/// IdleProbe's wrapper, so that one never hides XCTest's from either check. Once seen, it stays:
+/// (XCTest later, as in practice: its session starts after launch). This installs just before
+/// IdleProbe's wrapper, in the same call at launch, so XCTest's can't come between them and
+/// the probe's never hides it from either check. Once seen, it stays:
 /// XCTest never unwraps. And it never reports more stops than XCTest has open (`isAnimationInProgress`).
 @MainActor
 enum TestAnimationIdle {

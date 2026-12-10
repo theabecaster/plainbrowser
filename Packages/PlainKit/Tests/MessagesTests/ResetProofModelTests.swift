@@ -133,7 +133,9 @@ struct ResetProofModelTests {
                 store.refusesDelete = d
             }
             if try store.read(.session) == proof { return true }
-            for name in try store.resetProofNames() where try store.read(.resetProof(name)) == proof { return true }
+            for name in try store.resetProofNames() {
+                if try store.read(.resetProof(name)) == proof { return true }
+            }
             // A pending sign-out counts only when its list names it: the list is what is retried.
             if let id = PendingSignOuts.id(of: proof), try store.read(.signOutToken(id)) == proof,
                PendingSignOuts.read(in: directory).contains(id)

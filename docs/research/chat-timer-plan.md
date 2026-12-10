@@ -577,6 +577,7 @@ Lock Screen and Dynamic Island were read from screenshots and the accessibility 
 | P2b | What shows when the message arrives late | "Countdown" and the time, until Plain writes the label (`1-…`) | Fill switched off |
 | P2c | Redraw at the stale date | **REFUTED**: no redraw; 15 s after the end the card still read "live", timer 0:00 (`5-…`) | Screenshot past the end |
 | P3 | Channels | **Not tested**: the Broadcast capability is not on for Plain Dev's App ID, and the App Store Connect API cannot switch it on. Lead step | — |
+| C14 | ActivityKit orders the app's own `update` against a push by `timestamp` (older dropped), both arrival orders (§13.4's write stamps rest on it) | **Open, not run (2026-12-10)**: a push can update an existing card only through its update token, which never arrives while the Lock Screen's Allow prompt is undecided (P1d; answering it changes a setting on the phone), or through a broadcast channel, which needs the Broadcast capability on Plain Dev's App ID (a lead step, as P3). Documented by Apple for `update(_:alertConfiguration:timestamp:)` and `end(_:dismissalPolicy:timestamp:)`: "If this is older than a previous update or push payload, the system ignores this update". Goes to the final device pass (§15 C14); the tier B design depends on it | — |
 | P1e | Start alert sound, after a reboot | Not tested (a screenshot cannot hear; no reboot of the phone) | Device checklist |
 
 What changes in the design (each carried into §13 and §14):

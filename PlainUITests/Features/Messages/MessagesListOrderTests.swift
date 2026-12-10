@@ -79,13 +79,13 @@ final class MessagesListOrderTests: XCTestCase {
     /// The move at a quarter speed, shot after shot.
     func testCaptureArrival() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
-        let app = launch(["-PlainAnimationSpeed", "0.25"])
+        // On a timer, no taps: under Reduce Motion a tap waited a minute for the app to idle and
+        // the message came before the first shot (2026-12-09). Nothing asserts the order before.
+        let app = launch(["-PlainAnimationSpeed", "0.25", "-PlainMessagesArrivalAfter", "10"])
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30), "Messages opens on its list")
-        try startArrival(app, waitForList: false)
-        // Shot after shot from the back tap, with no query between them (a query takes longer
-        // than the move): the back move runs until two shots in a row are the same; the next
-        // change is Noor's row (it comes five seconds after the chat is left). The two shots
-        // before it, then 24 more.
+        // Shot after shot, with no query between them (a query takes longer than the move): the
+        // opening settles until two shots in a row are the same; the next change is Noor's row.
+        // The two shots before it, then 24 more.
         let start = Date()
         var before: [XCUIScreenshot] = [], after: [XCUIScreenshot] = []
         var last: Data?
@@ -94,7 +94,7 @@ final class MessagesListOrderTests: XCTestCase {
             let shot = XCUIScreen.main.screenshot()
             let data = shot.pngRepresentation
             let changed = last.map { $0 != data } ?? false
-            // Still once the back move was seen (or had time to end before the first shot).
+            // Still once the opening was seen to move (or had time to end before the first shot).
             let settled = still >= 2 && (moved || Date().timeIntervalSince(start) > 1.5)
             if !after.isEmpty {
                 after.append(shot)

@@ -129,7 +129,17 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if scenario == .pending { buildPending() }
         if scenario == .typing { buildTyping() }
         if scenario == .seen { buildSeen() }
-        if scenario == .arrival { arrivalPlays = true }
+        if scenario == .arrival {
+            // `-PlainMessagesArrivalAfter <seconds>`: on a timer from the start instead, for the
+            // Reduce Motion frame strip (a tap there waits a minute for the app to idle).
+            let arguments = ProcessInfo.processInfo.arguments
+            if let index = arguments.firstIndex(of: "-PlainMessagesArrivalAfter"), index + 1 < arguments.count,
+               let seconds = Double(arguments[index + 1]) {
+                playArrival(after: seconds)
+            } else {
+                arrivalPlays = true
+            }
+        }
         if scenario == .mentions { buildMentions() }
         loadPictures()
     }
@@ -141,10 +151,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     /// Noor's "Home safe", a minute after the made-up now, five seconds after the first
     /// conversation opened is left (the list is back and still by then, at a quarter speed too).
-    private func playArrival() {
+    private func playArrival(after seconds: Double = 5) {
         guard let noor = friends.first(where: { $0.handle == "noor" }) else { return }
         arrivalPlay = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(for: .seconds(seconds))
             guard let self, !Task.isCancelled else { return }
             let message = ChatMessage(id: UUID(), sender: noor, isOwn: false, text: "Home safe", date: self.now.addingTimeInterval(60))
             self.history[Conversation.studio, default: []].append(message)

@@ -163,7 +163,9 @@ final class NoticesTests: XCTestCase {
         XCTAssertTrue(passport.waitForAbsence(timeout: 5), "the Passport closes")
         let pill = app.buttons["addressPill"].firstMatch
         XCTAssertTrue(pill.waitFor(timeout: 10), "a tab shows the page")
-        XCTAssertTrue(pill.label.contains("plainbrowser.com"), "the support page, in Plain: \(pill.label)")
+        // The pill's label names it ("Address"); its value is the page's address.
+        XCTAssertTrue(waitUntil(timeout: 10) { (pill.value as? String)?.contains("plainbrowser.com") == true },
+                      "the support page, in Plain: \(String(describing: pill.value))")
     }
 
     // MARK: A server without Notices

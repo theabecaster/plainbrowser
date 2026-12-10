@@ -286,6 +286,11 @@ final class ChatMessageCell: UICollectionViewCell {
             coverView.layer.removeAllAnimations()
             coverView.isHidden = true
             coverView.alpha = 1
+            // A fade still waiting to bring in the last message's parts (its caption's words, its
+            // reactions) never holds the next one's unseen.
+            var waiting: [UIView] = [textLabel, reactions]
+            for (bubble, label) in editBubbles { waiting += [bubble, label] }
+            for part in waiting { part.layer.removeAnimation(forKey: "opacity") }
             releaseContent()
         }
         // A row reused as a separator or a notice never shows the last bubble's faces.
@@ -695,13 +700,19 @@ final class ChatMessageCell: UICollectionViewCell {
     private func holdCaptionWords(opening from: CGRect, to: CGRect) {
         // Two points of room: the outline's rounded corners.
         let words = textLabel.frame.insetBy(dx: -2, dy: -2)
-        // How far along its way each edge of the outline must be to have passed the words.
-        func share(_ start: CGFloat, _ end: CGFloat, _ edge: CGFloat) -> Double {
-            abs(end - start) < 0.5 ? 0 : Double((edge - start) / (end - start))
+        // How far along its way an edge of the outline must be for the words to be on its inner
+        // side (`outward`: a trailing or bottom edge, which must reach past them). With no bounce
+        // an edge moves one way only: one that ends short of them waits for the end (1), one
+        // past them from start to end never cuts them (0).
+        func share(_ start: CGFloat, _ end: CGFloat, _ words: CGFloat, outward: Bool) -> Double {
+            let past = { (edge: CGFloat) in outward ? edge >= words : edge <= words }
+            guard past(end) else { return 1 }
+            if past(start) { return 0 }
+            return Double((words - start) / (end - start))
         }
         let needed = max(
-            share(from.minX, to.minX, words.minX), share(from.maxX, to.maxX, words.maxX),
-            share(from.minY, to.minY, words.minY), share(from.maxY, to.maxY, words.maxY)
+            share(from.minX, to.minX, words.minX, outward: false), share(from.maxX, to.maxX, words.maxX, outward: true),
+            share(from.minY, to.minY, words.minY, outward: false), share(from.maxY, to.maxY, words.maxY, outward: true)
         )
         let alpha = textLabel.alpha
         textLabel.layer.removeAnimation(forKey: "opacity")

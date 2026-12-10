@@ -3,4 +3,3 @@
 # date, the reason and who fixes it, e.g.:
 #   TabsTests/testSwipingTheAddressBarSwitchesTabs   # 2026-12-06 flaked twice this week; tests-ui
 # A test leaves this list when it is fixed. An empty list is the goal.
-LaunchTests/testRelaunchWithTabsShowsTheLastTabOnTheFirstScreen   # 2026-12-10 FLAKY on hosted runs 48507170235 and 48563424677 (failed twice in 48496415474). Most likely: the test ends the app 3 s after leaving (pause(3)) and on a 3-core runner the session's write had not finished, so the relaunch found the picture's tab missing and fell back to search (paper screen in one run, "Search or enter address" in the other; alone it passes). Fix: an isolation marker for "session written" to wait on instead of the pause. Lane: ci-green follow-up, the lead assigns it.

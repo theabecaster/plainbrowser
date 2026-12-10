@@ -476,9 +476,25 @@ func (s *Service) HandleJoinsCapable(w http.ResponseWriter, r *http.Request) err
 	return nil
 }
 
+// SessionsEnded implements auth.Hooks: a session's join codes end with it
+// (Sign Out, an expiry, a replacement), and the other devices hear
+// "cancelled", so their Scan Code rows go at once instead of at expiry.
+func (s *Service) SessionsEnded(ctx context.Context, tx pgx.Tx, account ids.ID, sessions []ids.ID) error {
+	for _, session := range sessions {
+		if err := endJoinsOf(ctx, tx, account, session, "cancelled"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // endSessionJoins deletes a session's joins when it enrolls, telling the
 // other devices (their rows go).
 func endSessionJoins(ctx context.Context, tx pgx.Tx, account, session ids.ID) error {
+	return endJoinsOf(ctx, tx, account, session, "used")
+}
+
+func endJoinsOf(ctx context.Context, tx pgx.Tx, account, session ids.ID, reason string) error {
 	rows, err := tx.Query(ctx, `DELETE FROM device_joins WHERE session_id = $1 RETURNING join_id`, session)
 	if err != nil {
 		return err
@@ -488,7 +504,7 @@ func endSessionJoins(ctx context.Context, tx pgx.Tx, account, session ids.ID) er
 		return err
 	}
 	for _, id := range gone {
-		if err := joinEvent(ctx, tx, account, "join_ended", map[string]any{"join_id": B64(id), "reason": "used"}); err != nil {
+		if err := joinEvent(ctx, tx, account, "join_ended", map[string]any{"join_id": B64(id), "reason": reason}); err != nil {
 			return err
 		}
 	}

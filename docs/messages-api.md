@@ -277,7 +277,9 @@ review address, counted against the daily send budget, and deletes the row whate
 | `PUT /v1/devices/me/joins` | bound | — | 204: this build can scan a join code |
 
 `POST /v1/devices` takes `"joins": true` too. Enrolling deletes the session's joins
-(`join_ended` `used`); `identity/replace` and account deletion delete the account's. Joins live 10
+(`join_ended` `used`); a session that ends (Sign Out, an expiry, a replacement) takes its joins
+with it (`join_ended` `cancelled`, in the same transaction); `identity/replace` and account
+deletion delete the account's. Joins live 10
 minutes; every read checks the expiry and the minute job `expire_joins` deletes them. The
 `join` and `join_ended` events are ephemeral (§6 "Event stream"): a device that opens Plain later
 reads `/joins/live`.

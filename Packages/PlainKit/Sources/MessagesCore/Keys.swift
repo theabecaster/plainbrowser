@@ -135,6 +135,11 @@ public enum SecretItem: Hashable, Sendable {
     /// `localAccountKey` this device made. If exactly that key reappears in iCloud Keychain (a
     /// late copy), the device writes its own key back there.
     case replacedAccountKey(ID16)
+    /// The public key of the `localAccountKey` this device made, beside `replacedAccountKey`:
+    /// the copy is "made" only while it is that key. Two writes are never one, so an
+    /// interrupted write leaves a marker that names another key, and the copy reads as one a
+    /// scan brought (Sign Out drops it), never the other way round.
+    case madeAccountKeyID(ID16)
 
     public enum Group: Sendable { case appOnly, shared }
     public enum Accessibility: Sendable { case whenUnlocked, whenUnlockedThisDeviceOnly, afterFirstUnlockThisDeviceOnly }
@@ -155,6 +160,7 @@ public enum SecretItem: Hashable, Sendable {
         case .endedSession: "ended-session"
         case .localAccountKey(let id): "local-account-key.\(id.hex)"
         case .replacedAccountKey(let id): "replaced-account-key.\(id.hex)"
+        case .madeAccountKeyID(let id): "made-account-key-id.\(id.hex)"
         }
     }
 
@@ -162,7 +168,8 @@ public enum SecretItem: Hashable, Sendable {
     /// pending one.
     public var group: Group {
         switch self {
-        case .pendingAccountKey, .pendingReplacedKey, .signOutToken, .endedSession, .localAccountKey, .replacedAccountKey: .appOnly
+        case .pendingAccountKey, .pendingReplacedKey, .signOutToken, .endedSession, .localAccountKey, .replacedAccountKey, .madeAccountKeyID:
+            .appOnly
         default: isAccountKey ? .appOnly : .shared
         }
     }
@@ -174,7 +181,7 @@ public enum SecretItem: Hashable, Sendable {
     /// device (rules 2 and 3).
     public var accessibility: Accessibility {
         switch self {
-        case .localAccountKey, .replacedAccountKey, .pendingAccountKey, .pendingReplacedKey: .whenUnlockedThisDeviceOnly
+        case .localAccountKey, .replacedAccountKey, .madeAccountKeyID, .pendingAccountKey, .pendingReplacedKey: .whenUnlockedThisDeviceOnly
         default: isAccountKey ? .whenUnlocked : .afterFirstUnlockThisDeviceOnly
         }
     }
@@ -233,7 +240,9 @@ extension SecretStore {
     public func localAccountKey(_ account: ID16) throws -> LocalAccountKey? {
         guard let seed = try read(.localAccountKey(account)) else { return nil }
         let key = try AccountKey(seed: seed)
-        if let replaced = try read(.replacedAccountKey(account)).flatMap(Bytes32.init) {
+        if let replaced = try read(.replacedAccountKey(account)).flatMap(Bytes32.init),
+           try read(.madeAccountKeyID(account)).flatMap(Bytes32.init) == key.publicKey
+        {
             return LocalAccountKey(key: key, provenance: .made(replaced: replaced))
         }
         return LocalAccountKey(key: key, provenance: .joined)
@@ -241,6 +250,7 @@ extension SecretStore {
 
     /// Keeps a key a scan brought: device-only, never synced.
     public func storeJoined(_ key: AccountKey, account: ID16) throws {
+        try delete(.madeAccountKeyID(account))
         try delete(.replacedAccountKey(account))
         try write(.localAccountKey(account), key.signing.seed)
     }
@@ -248,6 +258,7 @@ extension SecretStore {
     /// Keeps a key this device made by Start Fresh, with the key it replaced.
     public func storeMade(_ key: AccountKey, replacing old: Bytes32, account: ID16) throws {
         try write(.replacedAccountKey(account), old.raw)
+        try write(.madeAccountKeyID(account), key.publicKey.raw)
         try write(.localAccountKey(account), key.signing.seed)
     }
 
@@ -271,6 +282,7 @@ extension SecretStore {
     public func deleteLocalAccountKey(_ account: ID16) throws {
         try delete(.localAccountKey(account))
         try delete(.replacedAccountKey(account))
+        try delete(.madeAccountKeyID(account))
     }
 
     /// Drops this device's copy of the account's key where nothing needs it: a key a scan

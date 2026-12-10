@@ -86,6 +86,8 @@ func (h *hooks) DevicesSignedOut(_ context.Context, _ pgx.Tx, _ ids.ID, devices 
 	return nil
 }
 
+func (h *hooks) SessionsEnded(context.Context, pgx.Tx, ids.ID, []ids.ID) error { return nil }
+
 func (h *hooks) DeleteAccountData(_ context.Context, _ pgx.Tx, account ids.ID, _ time.Time) error {
 	h.mu.Lock()
 	h.deleted = append(h.deleted, account)

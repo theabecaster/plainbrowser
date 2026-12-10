@@ -226,6 +226,26 @@ func TestJoinCancelEndsItAndTellsTheOthers(t *testing.T) {
 	e.answerJoin(d1.token, j, 404, "not_found")
 }
 
+// Signing out of the phone that shows a code ends the code: the other
+// devices hear "cancelled" at once, and nobody can answer it.
+func TestSignOutEndsTheSessionsCodes(t *testing.T) {
+	e := newDeviceEnv(t)
+	_, d1 := e.emailPerson("ana@example.com", "ana")
+	tok := e.freshSignIn("ana@example.com")
+	s1 := e.open(d1.token, 0, false)
+	s1.want("meta")
+	j, _ := e.startJoin(tok, 201, "")
+	s1.want("join")
+	e.want(e.call("POST", "/v1/auth/sign-out", tok, nil), 204, "")
+	if ev := s1.want("join_ended"); ev.json(t)["reason"] != "cancelled" {
+		t.Fatalf("ended %v", ev.json(t))
+	}
+	if n := e.count(`SELECT count(*) FROM device_joins`); n != 0 {
+		t.Fatalf("%d joins outlived the sign-out", n)
+	}
+	e.answerJoin(d1.token, j, 404, "not_found")
+}
+
 func TestJoinsEndWithAStartFreshAndTheAccount(t *testing.T) {
 	e := newDeviceEnv(t)
 	ana, _ := e.emailPerson("ana@example.com", "ana")

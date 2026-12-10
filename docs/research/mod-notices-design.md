@@ -459,7 +459,7 @@ Every number is enforced on the server; the app only mirrors it. App-side mirror
 | Appeals per device | 3 a day (a bound session's device id) | Several accounts on one phone | bucket `appeal_device` |
 | Appeals per address | 10 a day (keyed hash, as auth's limits) | Unbound sessions have no device | bucket `appeal_addr` |
 | A banned session may call | `GET /v1/account`, `GET /v1/account/status`, `POST /v1/auth/apple/nonce`, `POST /v1/auth/apple`, `POST /v1/auth/email/start`, `POST /v1/auth/email/finish`, `POST /v1/auth/passkey/sign-in/begin`, `POST /v1/auth/passkey/sign-in/finish` (re-authentication), `POST /v1/auth/sign-out`, `POST /v1/account/delete`, and the four notices routes. Everything else is `403 account_banned`, as today. Reading Site Comments needs no session | The least that lets a banned person see why, appeal, and leave | `auth.Need`; a test walks every route with a banned session |
-| Notices reads | 120 an hour per account; every appeal call counts as one (it answers with the entry) | Each activation reads once | bucket `notices_read` |
+| Notices reads | 120 an hour per account; every appeal call counts as one, malformed ones too, before its body is read | Each activation reads once | bucket `notices_read` |
 | Seen writes | 120 an hour per account, 50 entries a call, never a revision above the event's | Same; a faulty client cannot silence the future | bucket `notices_seen`; the route |
 | A deleted account | Loses every event, appeal and draft; a waiting appeal ends unanswered; the ban record stays (§9) and `unban` still lifts it. It can write to support | Deletion means deletion | The deletion transaction |
 | **Notices** | | | |

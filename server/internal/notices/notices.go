@@ -518,6 +518,13 @@ func (s *Service) HandleAppeal(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ctx := r.Context()
+	// Every call, refused or not, counts as a read, before anything else is
+	// looked at: a malformed or refused request repeated (a stale revision,
+	// a bad body) is bounded too, as on the other routes. The appeal limits
+	// below count only an appeal that is stored.
+	if err := s.hit(ctx, limRead, sess.Account); err != nil {
+		return err
+	}
 	id, err := pathID(r)
 	if err != nil {
 		return err
@@ -544,12 +551,6 @@ func (s *Service) HandleAppeal(w http.ResponseWriter, r *http.Request) error {
 	text, ok := CleanAppeal(*req.Text)
 	if !ok {
 		return errBadRequest
-	}
-	// Every call, refused or not, answers with the entry: it counts as a
-	// read, so a refusal repeated (a stale revision) is bounded too. The
-	// appeal limits below count only an appeal that is stored.
-	if err := s.hit(ctx, limRead, sess.Account); err != nil {
-		return err
 	}
 	addr := ratelimit.AddressKey(s.RateKey, httpx.ClientAddr(r))
 	var out *Notice

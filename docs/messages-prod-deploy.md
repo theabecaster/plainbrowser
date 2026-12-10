@@ -222,8 +222,12 @@ stop. 0031 (`report_revisions`) runs first, in a transaction of its own: a `rev`
 writes wait). Its locks last until it commits, a few statements. While it waits for a lock,
 writes to that table queue behind it; it gives up any one wait after 3 seconds, rolls back and
 is tried again, like 0018, which lets them through. Accounts are never locked. 0032 (`mod_notices`) alters no
-existing table; its backfill takes row locks only (the held and removed comments' rows, then
-the reports'). The old build knows nothing of decisions: a ban, unban, hold or removal it makes
+existing table. It adds an insert trigger on `comments`, `comment_reports` and `reports` (the
+same share lock, taken before any row lock): an id a decision, hold or keep still names is
+refused to a new row from either build, as the unique violation the old handlers already answer
+as a reused id (409), so the old build cannot give an expired comment's or purged report's id to
+someone else's new row. Its backfill takes row locks only (the held and removed comments' rows,
+then the reports'). The old build knows nothing of decisions: a ban, unban, hold or removal it makes
 in the overlap has none. A comment the old build restores and then holds or removes again gets a
 decision of its own: the one before is reversed (0031's trigger counts every lifted hold or
 removal in the restoring transaction, before any decision exists; a decision notes the count

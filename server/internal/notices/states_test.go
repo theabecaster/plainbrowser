@@ -682,3 +682,21 @@ func TestANoticesReadOverTheLimitIsCounted(t *testing.T) {
 		t.Fatalf("stored count %d, want 122", n)
 	}
 }
+
+// A malformed appeal (a bad body, phase or text) counts as a read before
+// anything is looked at: repeated, it is refused like any other read past
+// the allowance (review 51).
+func TestAMalformedAppealCountsAsARead(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	path := "/v1/account/notices/" + ids.NewV4().String() + "/appeal"
+	bad := []map[string]any{{}, {"text": "Please look again.", "phase": "elsewhere", "rev": 1}, {"text": "", "phase": "removed", "rev": 1}}
+	for i := 0; i < 120; i++ {
+		e.want(e.call("POST", path, ana.token, bad[i%len(bad)]), 400, "bad_request")
+	}
+	e.want(e.call("POST", path, ana.token, bad[0]), 429, "rate_limited")
+	e.want(e.call("GET", "/v1/account/notices", ana.token, nil), 429, "rate_limited")
+	if n := e.count(`SELECT n FROM rate_limits WHERE key = $1 AND bucket = 'notices_read'`, ana.id[:]); n != 122 {
+		t.Fatalf("stored count %d, want 122", n)
+	}
+}

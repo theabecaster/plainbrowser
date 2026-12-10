@@ -241,10 +241,20 @@ private struct PlaceMarkRow: ViewModifier {
         // one not measured yet, or in a list not measured yet: never a growth past the margins.
         let scales = !(reduceMotion || Motion.prefersCrossfade) && width > 0 && listWidth > 0
             && width < listWidth * FixedChoices.helpPlaceMarkScalesBelow
-        request.look = scales ? "tint+scale" : "tint"
         request.marked = id
         request.report(true)
         focused = true
+        // Debug builds' drawn-mark tests: held, unmarked, while the test looks at it.
+        if PlaceMark.debugHold > 0 {
+            request.look = PlaceMark.heldLook
+            DispatchQueue.main.asyncAfter(deadline: .now() + PlaceMark.debugHold) { play(request, scales: scales) }
+            return
+        }
+        play(request, scales: scales)
+    }
+
+    private func play(_ request: PlaceMarkRequest, scales: Bool) {
+        request.look = scales ? "tint+scale" : "tint"
         pulses += 1
         let this = pulses
         withAnimation(PlaceMark.slowed(Motion.quick)) {

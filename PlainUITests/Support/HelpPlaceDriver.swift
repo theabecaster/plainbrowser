@@ -59,7 +59,9 @@ struct HelpPlaceDriver {
     }
 
     /// Launches the app on `id` and returns it with the mark's probe found (nil: none came).
-    func open(_ id: String, timeout: TimeInterval = 30, slowed: Bool = false) -> (XCUIApplication, XCUIElement?) {
+    /// - Parameter hold: seconds a target in view waits unmarked, its probe "ready", before its
+    ///   pulse (`-PlainHelpPlaceHold`); 0 plays at once.
+    func open(_ id: String, timeout: TimeInterval = 30, slowed: Bool = false, hold: Double = 0) -> (XCUIApplication, XCUIElement?) {
         let app = XCUIApplication.introSeen()
         let (pages, extra) = setup(for: id)
         let place = Self.placeID(id)
@@ -70,6 +72,7 @@ struct HelpPlaceDriver {
         if reduceMotion { app.launchArguments.append("-PlainReduceMotion") }
         // A quarter speed: the mark lasts long enough to be seen in a screenshot.
         if slowed { app.launchArguments += ["-PlainAnimationSpeed", "0.25"] }
+        if hold > 0 { app.launchArguments += ["-PlainHelpPlaceHold", String(hold)] }
         if !pages.isEmpty { app.launchArguments += ["-PlainOpen", pages.map { "http://" + server.address($0) }.joined(separator: ",")] }
         app.launch()
         let probes = app.descendants(matching: .any).matching(identifier: "helpPlace.mark")
@@ -225,42 +228,96 @@ struct HelpPlaceDriver {
         test.attachEveryScreen(id)
     }
 
-    /// The mark is drawn, not only played: slowed to a quarter, the marked element as it shows
-    /// mid-mark differs in color from the same element at rest (the tint was on screen), and at
-    /// rest it is back to how it looked. One per way a mark is drawn (UIKit's pulse, a SwiftUI
-    /// row, a SwiftUI footer): every place goes through one of them.
+    /// The mark is drawn, not only played, and leaves nothing behind. The target is held in view
+    /// unmarked first (`-PlainHelpPlaceHold`): that is the baseline. Slowed to a quarter, the
+    /// pulse is sampled until it rests: its tint shows (the mean color moves off the baseline), and
+    /// it grows where its probe says it scales (the span of its ink widens) and never where it
+    /// does not (Reduce Motion, a full-width row). At rest it looks as it did before, and a tap
+    /// on it still does what it does (the screen moves on). One per way a mark is drawn (UIKit's
+    /// pulse, a SwiftUI row, a SwiftUI footer): every place goes through one of them.
     func expectVisiblyMarked(_ id: String, element identifier: String, file: StaticString = #filePath, line: UInt = #line) {
-        let (app, probe) = open(id, timeout: 60, slowed: true)
+        let (app, probe) = open(id, timeout: 60, slowed: true, hold: 4)
         defer { app.terminate() }
         guard let probe else { return XCTFail("\(id): no mark", file: file, line: line) }
         let element = app.descendants(matching: .any)[identifier].firstMatch
         XCTAssertTrue(element.waitFor(timeout: 5), "\(id): \(identifier) shows", file: file, line: line)
-        // As soon as the probe says the mark began, before it came back.
-        let during = Self.meanColor(element.screenshot().image)
-        let rests = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in Self.probedState(probe).hasPrefix("rested:") }, object: nil)
-        XCTAssertEqual(XCTWaiter().wait(for: [rests], timeout: 20), .completed, "\(id): the mark came back to rest", file: file, line: line)
-        let after = Self.meanColor(element.screenshot().image)
-        let change = zip(during, after).map { abs($0 - $1) }.max() ?? 0
-        XCTAssertGreaterThan(change, 0.01, "\(id): the mark showed on \(identifier) (mean color \(during) mid-mark, \(after) at rest)", file: file, line: line)
+        XCTAssertEqual(Self.probedState(probe), "ready", "\(id): held unmarked for the baseline", file: file, line: line)
+        // A margin around it: a growth reaches past its rest frame.
+        let region = element.frame.insetBy(dx: -12, dy: -6)
+        let window = app.windows.firstMatch
+        let baseline = Self.look(of: region, in: window)
+        var colorChange = 0.0, widest = 0.0, narrowest = Double.infinity
+        var look = ""
+        let deadline = Date().addingTimeInterval(25)
+        while Date() < deadline {
+            let state = Self.probedState(probe)
+            if state.hasPrefix("rested:") || state.hasPrefix("unrested:") { look = state; break }
+            guard state != "ready" else { continue }
+            let now = Self.look(of: region, in: window)
+            colorChange = max(colorChange, zip(now.color, baseline.color).map { abs($0 - $1) }.max() ?? 0)
+            if baseline.inkSpan > 0, now.inkSpan > 0 {
+                widest = max(widest, now.inkSpan / baseline.inkSpan)
+                narrowest = min(narrowest, now.inkSpan / baseline.inkSpan)
+            }
+        }
+        XCTAssertTrue(look.hasPrefix("rested:"), "\(id): the mark came back to rest (\(look))", file: file, line: line)
+        XCTAssertGreaterThan(colorChange, 0.01, "\(id): the tint showed on \(identifier)", file: file, line: line)
+        XCTAssertGreaterThan(baseline.inkSpan, 0, "\(id): \(identifier) has ink to measure", file: file, line: line)
+        if look.contains("scale") {
+            XCTAssertGreaterThan(widest, 1.01, "\(id): the growth showed (widest \(widest)x)", file: file, line: line)
+        } else {
+            XCTAssertLessThan(widest, 1.005, "\(id): no growth with the tint alone (widest \(widest)x)", file: file, line: line)
+        }
+        XCTAssertGreaterThan(narrowest, 0.995, "\(id): never smaller than at rest", file: file, line: line)
+        // Back as it was.
+        let after = Self.look(of: region, in: window)
+        let left = zip(after.color, baseline.color).map { abs($0 - $1) }.max() ?? 0
+        XCTAssertLessThan(left, 0.004, "\(id): at rest it looks as before (\(baseline.color) then \(after.color))", file: file, line: line)
+        XCTAssertEqual(after.inkSpan, baseline.inkSpan, accuracy: 2, "\(id): at rest its size is as before", file: file, line: line)
         test.attachEveryScreen("\(id)-drawn")
+        // Still itself: a tap reaches it and the screen moves on (a pushed screen, a confirmation,
+        // the sheet closing for Reader). Nothing is confirmed after it.
+        XCTAssertTrue(element.isHittable, "\(id): \(identifier) takes a tap", file: file, line: line)
+        element.tap()
+        let movedOn = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: element)
+        XCTAssertEqual(XCTWaiter().wait(for: [movedOn], timeout: 5), .completed, "\(id): the tap on \(identifier) did what it does", file: file, line: line)
     }
 
-    /// The image's mean red, green and blue, 0 to 1.
-    static func meanColor(_ image: UIImage) -> [Double] {
-        guard let cg = image.cgImage else { return [0, 0, 0] }
-        let side = 16
-        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+    /// How `region` (window points) looks: its mean red, green and blue (0 to 1), and the width,
+    /// in pixels, from its leftmost to its rightmost dark pixel (its ink: text and glyphs, which
+    /// the tint does not darken) along its middle half.
+    static func look(of region: CGRect, in window: XCUIElement) -> (color: [Double], inkSpan: Double) {
+        let shot = window.screenshot().image
+        guard let cg = shot.cgImage else { return ([0, 0, 0], 0) }
+        let scale = Double(cg.width) / window.frame.width
+        let crop = CGRect(
+            x: (region.minX - window.frame.minX) * scale, y: (region.minY - window.frame.minY) * scale,
+            width: region.width * scale, height: region.height * scale
+        ).integral.intersection(CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        guard !crop.isEmpty, let part = cg.cropping(to: crop) else { return ([0, 0, 0], 0) }
+        let width = part.width, height = part.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
         guard let context = CGContext(
-            data: &pixels, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+            data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return [0, 0, 0] }
-        context.interpolationQuality = .medium
-        context.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+        ) else { return ([0, 0, 0], 0) }
+        context.draw(part, in: CGRect(x: 0, y: 0, width: width, height: height))
         var sums = [0.0, 0.0, 0.0]
-        for i in stride(from: 0, to: pixels.count, by: 4) {
-            for c in 0..<3 { sums[c] += Double(pixels[i + c]) }
+        var left = width, right = -1
+        for y in 0..<height {
+            let middle = y >= height / 4 && y < height * 3 / 4
+            for x in 0..<width {
+                let i = (y * width + x) * 4
+                let r = Double(pixels[i]), g = Double(pixels[i + 1]), b = Double(pixels[i + 2])
+                sums[0] += r; sums[1] += g; sums[2] += b
+                if middle, (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.45 {
+                    left = min(left, x)
+                    right = max(right, x)
+                }
+            }
         }
-        return sums.map { $0 / Double(side * side) / 255 }
+        let count = Double(width * height) * 255
+        return (sums.map { $0 / count }, right >= left ? Double(right - left + 1) : 0)
     }
 
     /// A place that does not apply on this screen opens nothing (its card says why).

@@ -21,7 +21,9 @@ extension ConversationViewController {
         let build = Int(info?["CFBundleVersion"] as? String ?? "") ?? 0
         let ios = UIDevice.current.systemVersion
         let width = view.window?.bounds.width ?? view.bounds.width
-        let isPad = traitCollection.horizontalSizeClass == .regular && traitCollection.verticalSizeClass == .regular
+        // A fact for the report, not a layout choice: the Duo's inner screen is regular both ways
+        // and still a phone, so the idiom says which.
+        let isPad = traitCollection.userInterfaceIdiom == .pad
         let lang = Locale.preferredLanguages.first.map { String($0.prefix(2)) } ?? "en"
         return TeamDeviceFacts(version: version, build: build, ios: ios, device: TeamDeviceFacts.deviceClass(width: width, isPad: isPad), lang: lang)
     }
@@ -93,6 +95,27 @@ extension ConversationViewController {
             (taken ? Haptic.success : Haptic.failed).play(in: self.view)
         }
         if !team.sendReport(entry: entry, subject: subject, words: words) { Haptic.nothingThere.play(in: view) }
+    }
+
+    /// AI Answers was turned on in Info: Info closes, the consent card comes into view, and
+    /// VoiceOver goes to its first button, so the next step is the thing on screen.
+    func showConsentCard(_ id: UUID, tries: Int = 10) {
+        guard isViewLoaded, view.window != nil else { return }
+        if presentedViewController != nil {
+            return dismiss(animated: true) { [weak self] in self?.showConsentCard(id, tries: tries) }
+        }
+        // The card's row arrives with the next update of the chat: looked for a few times.
+        guard let index = indexByMessage[id] else {
+            guard tries > 0 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.showConsentCard(id, tries: tries - 1) }
+            return
+        }
+        scroll(to: id, flash: false)
+        // Once the scroll has come to rest.
+        DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.helpPlaceSettle) { [weak self] in
+            guard let self, let cell = self.collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell else { return }
+            UIAccessibility.post(notification: .screenChanged, argument: cell.teamControls.first ?? cell)
+        }
     }
 
     /// Opens a place a card names, if it can open now (checked again at the tap, §6.2).

@@ -635,6 +635,9 @@ final class ChatMessageCell: UICollectionViewCell {
         }
     }
 
+    /// Plain Team's card controls in this cell, in reading order (none without a card).
+    var teamControls: [UIView] { teamCardViewIfLoaded?.controls ?? [] }
+
     private func placed(_ rect: CGRect) -> CGRect {
         let width = bounds.width
         return effectiveUserInterfaceLayoutDirection == .rightToLeft

@@ -163,11 +163,11 @@ nonisolated enum TeamCardMetrics {
             defer { y += height + gap }
             return CGRect(x: pad, y: y, width: inner, height: height)
         }
-        let title = block(ceil(titleFont(fonts).lineHeight))
+        let title = block(ChatMeasurer.height(of: TeamWording.reportTitle, font: titleFont(fonts), width: inner))
         // All of it, as it will be sent (§9.2: nothing goes that the card did not show).
         let subject = block(ChatMeasurer.height(of: draft.subject, font: fonts.cardAuthor, width: inner))
         if sent {
-            let state = CGRect(x: pad, y: y, width: inner, height: ceil(fonts.cardAuthor.lineHeight))
+            let state = CGRect(x: pad, y: y, width: inner, height: ChatMeasurer.height(of: TeamWording.sent, font: fonts.cardAuthor, width: inner))
             let empty = CGRect(x: pad, y: subject.maxY, width: inner, height: 0)
             return Report(height: state.maxY + pad, title: title, subject: subject, words: empty, device: empty, footer: empty, buttons: state)
         }
@@ -175,8 +175,13 @@ nonisolated enum TeamCardMetrics {
         let device = block(ChatMeasurer.height(of: line, font: fonts.cardMeta, width: inner))
         let footer = block(ChatMeasurer.height(of: TeamWording.reportFooter, font: fonts.cardMeta, width: inner))
         y += gap
+        // The buttons' room, which "Sending…" takes over while it goes: tall enough for either.
         let buttons = CGRect(
-            x: pad, y: y, width: inner, height: buttons(quiet: TeamWording.edit, filled: TeamWording.sendToAbe, width: inner, fonts: fonts).height
+            x: pad, y: y, width: inner,
+            height: max(
+                buttons(quiet: TeamWording.edit, filled: TeamWording.sendToAbe, width: inner, fonts: fonts).height,
+                ChatMeasurer.height(of: TeamWording.sending, font: fonts.cardAuthor, width: inner)
+            )
         )
         y = buttons.maxY + pad
         return Report(height: y, title: title, subject: subject, words: words, device: device, footer: footer, buttons: buttons)
@@ -189,15 +194,24 @@ nonisolated enum TeamCardMetrics {
         var buttons: CGRect
     }
 
+    /// What an answered consent card says in place of its buttons.
+    static func consentState(_ answer: TeamConsentCard.Answer) -> String {
+        answer == .yes ? "\(TeamWording.aiAnswers): On" : "\(TeamWording.aiAnswers): Off"
+    }
+
     static func consent(_ card: TeamConsentCard, width: CGFloat, fonts: ChatFonts) -> Consent {
         let inner = width - pad * 2
         // No title of its own: the bubble's line above it ("Answers with AI") is its title.
         let title = CGRect(x: pad, y: pad, width: inner, height: 0)
         let text = TeamWording.consentBody(provider: card.provider)
         let body = CGRect(x: pad, y: pad, width: inner, height: ChatMeasurer.height(of: text, font: fonts.cardCaption, width: inner))
+        // The buttons' room, which the answer ("AI Answers: On") takes over once given.
         let buttons = CGRect(
             x: pad, y: body.maxY + gap * 2, width: inner,
-            height: buttons(quiet: TeamWording.noThanks, filled: TeamWording.continueTitle, width: inner, fonts: fonts).height
+            height: max(
+                buttons(quiet: TeamWording.noThanks, filled: TeamWording.continueTitle, width: inner, fonts: fonts).height,
+                card.answer.map { ChatMeasurer.height(of: consentState($0), font: fonts.cardMeta, width: inner) } ?? 0
+            )
         )
         return Consent(height: buttons.maxY + pad, title: title, body: body, buttons: buttons)
     }
@@ -438,10 +452,8 @@ final class TeamReportCard: UIView {
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (card: TeamReportCard, _) in
             card.layer.borderColor = Palette.paperHairline.resolvedColor(with: card.traitCollection).cgColor
         }
-        subject.numberOfLines = 0
-        words.numberOfLines = 0
-        device.numberOfLines = 0
-        footer.numberOfLines = 0
+        // Every label wraps: nothing on the card is cut at any text size.
+        for label in [title, subject, words, device, footer, state] { label.numberOfLines = 0 }
         for label in [title, subject] { label.textColor = Palette.ink }
         words.textColor = Palette.ink
         for label in [device, footer, state] { label.textColor = Palette.inkSecondary }
@@ -520,6 +532,7 @@ final class TeamConsentCardView: UIView {
         title.textColor = Palette.ink
         body.textColor = Palette.ink
         body.numberOfLines = 0
+        state.numberOfLines = 0
         state.textColor = Palette.inkSecondary
         state.textAlignment = .right
         for view in [title, body, state, no, yes] { addSubview(view) }
@@ -543,7 +556,7 @@ final class TeamConsentCardView: UIView {
         state.font = fonts.cardMeta
         state.frame = metrics.buttons
         let open = card.answer == nil
-        state.text = card.answer.map { $0 == .yes ? "\(TeamWording.aiAnswers): On" : "\(TeamWording.aiAnswers): Off" }
+        state.text = card.answer.map(TeamCardMetrics.consentState)
         let changes = { [self] in
             no.alpha = open ? 1 : 0
             yes.alpha = open ? 1 : 0

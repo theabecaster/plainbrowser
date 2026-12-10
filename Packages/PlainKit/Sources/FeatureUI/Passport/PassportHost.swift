@@ -104,6 +104,10 @@ public final class PassportHost {
 
     public var isInstalled: Bool { service != nil }
 
+    /// The Passport's sheet while it is presented (a Plain Team card's mark plays only while it
+    /// is the screen on top).
+    public var shownSheet: UIViewController? { presented?.presentingViewController != nil ? presented : nil }
+
     /// Runs `action(true)` once the Passport's sheet is up and settled (at once when it already
     /// shows): where a Plain Team card's mark goes out (`PassportCoordinator.placeMark`). A sheet
     /// on its way out is not shown: the action waits for the next one. It runs with `false` when

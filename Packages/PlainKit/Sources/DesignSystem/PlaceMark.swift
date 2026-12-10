@@ -20,11 +20,18 @@ public enum PlaceMark {
     /// Debug builds' frame strips (`-PlainAnimationSpeed`): how many times slower the window's
     /// animations run, so SwiftUI's marks and the waits between steps slow with them.
     public static var debugSlowdown: Double = 1
+    /// Debug builds' drawn-mark tests (`-PlainHelpPlaceHold <s>`): how long a target in view
+    /// waits, its probe saying "ready", before its pulse plays, so a test can see it unmarked.
+    public static var debugHold: Double = 0
     #else
-    /// Release: no probes, nothing slowed.
+    /// Release: no probes, nothing slowed, nothing held.
     public static let leavesProbe = false
     public static let debugSlowdown: Double = 1
+    public static let debugHold: Double = 0
     #endif
+
+    /// The probe's look while a held target waits for its pulse (`debugHold`).
+    public static let heldLook = "ready"
 
     /// `animation` slowed for a frame strip; itself otherwise.
     public static func slowed(_ animation: Animation) -> Animation {
@@ -107,6 +114,15 @@ public enum PlaceMark {
 
     /// The pulse alone, on a target already in view.
     public static func pulse(_ target: UIView, place id: String, scales: Bool = true) {
+        guard debugHold > 0 else { return pulseNow(target, place: id, scales: scales) }
+        leaveProbe(beside: target, place: id, target: target.accessibilityIdentifier, look: heldLook)
+        DispatchQueue.main.asyncAfter(deadline: .now() + debugHold) { [weak target] in
+            guard let target, target.window != nil else { return }
+            pulseNow(target, place: id, scales: scales)
+        }
+    }
+
+    private static func pulseNow(_ target: UIView, place id: String, scales: Bool) {
         let key = ObjectIdentifier(target)
         let earlier = playing[key]
         earlier?.wash.removeFromSuperview()

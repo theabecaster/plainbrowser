@@ -48,21 +48,32 @@ import UIKit
         for category in sizes {
             let fonts = ChatFonts(category: category)
             for width in widths {
-                let mark = ChatTeamMark(
-                    byline: .automatic, places: [.settingsClearHistory, .pagePermissions],
-                    report: TeamReportDraft(subject: "Back leaves a blank page", words: "After two taps on Back the page is blank."),
-                    reportState: .ready, reportLine: "Plain 1.0 (7) · iOS 27.2 · iPhone", isLocal: true
-                )
-                let card = TeamCardView()
-                card.configure(mark, width: width, fonts: fonts, places: nil)
-                let consent = TeamCardView()
-                consent.configure(
-                    ChatTeamMark(byline: .automatic, consent: TeamConsentCard(provider: "openai", question: "q"), isLocal: true),
-                    width: width, fonts: fonts, places: nil
-                )
-                for view in Self.leaves(card) + Self.leaves(consent) where !view.isHidden && view.bounds.width > 0 {
-                    let needed = view.sizeThatFits(CGSize(width: view.bounds.width, height: .greatestFiniteMagnitude)).height
-                    #expect(needed <= view.bounds.height + 1, "\(type(of: view)) '\(Self.text(view))' at \(category.rawValue), \(width): \(needed) > \(view.bounds.height)")
+                var cards: [TeamCardView] = []
+                for state in [TeamEntry.ReportState.ready, .sending, .sent] {
+                    let card = TeamCardView()
+                    card.configure(ChatTeamMark(
+                        byline: .automatic, places: [.settingsClearHistory, .pagePermissions],
+                        report: TeamReportDraft(subject: "Back leaves a blank page", words: "After two taps on Back the page is blank."),
+                        reportState: state, reportLine: "Plain 1.0 (7) · iOS 27.2 · iPhone", isLocal: true
+                    ), width: width, fonts: fonts, places: nil)
+                    cards.append(card)
+                }
+                for answer in [nil, TeamConsentCard.Answer.yes, .no] {
+                    let card = TeamCardView()
+                    card.configure(
+                        ChatTeamMark(byline: .automatic, consent: TeamConsentCard(provider: "openai", question: "q", answer: answer), isLocal: true),
+                        width: width, fonts: fonts, places: nil
+                    )
+                    cards.append(card)
+                }
+                for view in cards.flatMap(Self.leaves) where !view.isHidden && view.alpha > 0 && view.bounds.width > 0 {
+                    let needed = view.sizeThatFits(CGSize(width: view.bounds.width, height: .greatestFiniteMagnitude))
+                    let where_ = "\(type(of: view)) '\(Self.text(view))' at \(category.rawValue), \(width)"
+                    #expect(needed.height <= view.bounds.height + 1, "\(where_): \(needed.height) tall in \(view.bounds.height)")
+                    // A one-line label is never cut across.
+                    if let label = view as? UILabel, label.numberOfLines == 1 {
+                        #expect(label.intrinsicContentSize.width <= view.bounds.width + 1, "\(where_): cut across")
+                    }
                 }
             }
         }

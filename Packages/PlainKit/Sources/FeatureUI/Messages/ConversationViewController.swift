@@ -193,6 +193,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if let resolvedTeam { return resolvedTeam }
         resolvedTeam = model.team(in: conversationID)
         if resolvedTeam != nil, isViewLoaded { composer.setHelpChat() }
+        resolvedTeam?.onShowConsentCard = { [weak self] id in self?.showConsentCard(id) }
         return resolvedTeam
     }
     private var resolvedTeam: TeamChat?
@@ -1134,7 +1135,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         composer.setSeparated(distanceFromEnd > 1)
     }
 
-    private func scroll(to message: UUID, flash: Bool) {
+    func scroll(to message: UUID, flash: Bool) {
         guard let index = indexByMessage[message] else { return }
         let indexPath = IndexPath(item: index, section: 0)
         collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: !Motion.prefersCrossfade)

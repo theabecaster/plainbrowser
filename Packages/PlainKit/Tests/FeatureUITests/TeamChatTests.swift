@@ -23,7 +23,21 @@ import Testing
         /// Ids the outbox never got (the app ended between choosing one and queuing it).
         var unknownIDs: Set<String> = []
 
-        func isTrusted() async -> Bool { trusted }
+        /// The key's read waits until `releaseTrust()` (a slow server).
+        var holdsTrust = false
+        private(set) var trustWaiters: [CheckedContinuation<Void, Never>] = []
+
+        func isTrusted() async -> Bool {
+            if holdsTrust { await withCheckedContinuation { trustWaiters.append($0) } }
+            return trusted
+        }
+
+        func releaseTrust() {
+            holdsTrust = false
+            let waiting = trustWaiters
+            trustWaiters = []
+            for waiter in waiting { waiter.resume() }
+        }
         func assistProvider() async -> String? { provider }
         func send(_ body: Data, clientID: String?, stillWanted: @escaping @MainActor () -> Bool) async throws -> String {
             if failSends || !stillWanted() { throw CancellationError() }
@@ -157,6 +171,28 @@ import Testing
         chat.sendReport(entry: chat.entries.last!.id, subject: "a", words: "b")
         #expect(recorder.sent.isEmpty)
         #expect(chat.entries.last?.text == HelpLine.cantReach.fallback)
+    }
+
+    @Test func refusedReportsDoNotUseUpTheDaysFive() async {
+        let recorder = Recorder()
+        let chat = await make(recorder)
+        chat.ask("the page goes blank when I rotate")
+        await until("the report card") { chat.entries.last?.report != nil }
+        let card = chat.entries.last!
+        // Refused five times: each try gives its place back.
+        for i in 0..<5 {
+            recorder.holdsAll = true
+            chat.sendReport(entry: card.id, subject: "a", words: "b")
+            await until("try \(i) queued") { recorder.sentIDs.count == i + 1 }
+            recorder.refusedIDs = Set(recorder.sentIDs)
+            recorder.holdsAll = false
+            await until("try \(i) ready again") { chat.entries.first { $0.id == card.id }?.reportState == .ready }
+        }
+        // The sixth goes, and is taken.
+        recorder.refusedIDs = []
+        #expect(chat.sendReport(entry: card.id, subject: "a", words: "b"))
+        await until("taken") { chat.entries.first { $0.id == card.id }?.reportState == .sent }
+        #expect(!chat.entries.contains { $0.text == HelpLine.tooMany.fallback })
     }
 
     @Test func fiveReportsADayThenTheLine() async {
@@ -365,6 +401,24 @@ import Testing
         await until("the report ready again") { chat.entries.first?.reportState == .ready }
         #expect(chat.entries.first?.reportClient == nil)
         #expect(settled == false)
+    }
+
+    @Test func aCheckWhileTheKeyIsBeingReadWaitsForThatRead() async {
+        let recorder = Recorder()
+        let chat = await make(recorder)
+        #expect(chat.isTrusted)
+        // The key changed: a read on its way will say so.
+        recorder.trusted = false
+        recorder.holdsTrust = true
+        let refreshing = Task { await chat.refresh() }
+        await until("the read on its way") { recorder.trustWaiters.count == 1 }
+        // A card's Open meanwhile gets that read's answer, not the one from before it.
+        let open = Task { await chat.recheckTrust() }
+        recorder.releaseTrust()
+        #expect(await open.value == false)
+        await refreshing.value
+        #expect(!chat.isTrusted)
+        #expect(recorder.trustWaiters.isEmpty)
     }
 
     @Test func closeErasesAndStopsEverything() async {

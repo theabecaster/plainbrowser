@@ -22,6 +22,8 @@ final class HelpPlacesUIState {
     var placeMark: PlaceMarkRequest?
     /// The Passport's waiter for this Open (`PassportHost.whenShown`): cancelled when it ends.
     var passportWaiter: Int?
+    /// The Settings sheet this Open presented: its mark plays only while it is the screen on top.
+    weak var settingsSheet: UIViewController?
 }
 
 /// How an Open ended, the interval's end message.
@@ -247,12 +249,15 @@ extension BrowserViewController: HelpPlaceOpening {
     private func openSettingsPlace(_ place: HelpPlace, generation: Int) {
         let mark = PlaceMarkRequest(target: place.id)
         mark.onMarked = { [weak self] found in self?.finishPlace(found ? .marked : .missing, generation: generation) }
-        mark.stillWanted = sheetMarkWanted(generation)
+        mark.stillWanted = sheetMarkWanted(generation) { [weak self] in self?.helpPlacesUI.settingsSheet }
         helpPlacesUI.placeMark = mark
+        helpPlacesUI.settingsSheet = nil
         endPlaceIfNoMark(generation)
         clearSheetsForPlace(generation) { [weak self] in
             guard let self, self.isPlaceOpen(generation) else { return }
             self.showSettings(mark: mark)
+            // Bound to the sheet it presented (nothing was up: the sheets were cleared first).
+            if self.isPlaceOpen(generation) { self.helpPlacesUI.settingsSheet = self.presentedViewController }
         }
     }
 
@@ -262,26 +267,32 @@ extension BrowserViewController: HelpPlaceOpening {
         helpPlacesUI.generation == generation && helpPlacesUI.interval != nil
     }
 
-    /// A SwiftUI sheet's mark may still play: the Open is in progress, nothing in the chain of
-    /// presented screens is on its way out, and the screen on top is the one that was on top when
-    /// the mark was first asked about (nothing came over the sheet since).
-    private func sheetMarkWanted(_ generation: Int) -> () -> Bool {
-        weak var first: UIViewController?
-        var asked = false
-        return { [weak self] in
-            guard let self, self.isPlaceOpen(generation), var top = self.presentedViewController else { return false }
-            while true {
-                if top.isBeingDismissed { return false }
-                guard let above = top.presentedViewController else { break }
-                top = above
+    /// A SwiftUI sheet's mark may still play: the Open is in progress and its `destination` (the
+    /// sheet this Open put up, Settings or the Passport) is the screen on top, with nothing over
+    /// it (an alert, another sheet) and nothing in the chain on its way out.
+    private func sheetMarkWanted(_ generation: Int, destination: @escaping () -> UIViewController?) -> () -> Bool {
+        { [weak self] in
+            guard let self, self.isPlaceOpen(generation) else { return false }
+            var chain: [PresentedScreen] = []
+            var next = self.presentedViewController
+            while let screen = next {
+                chain.append(PresentedScreen(id: ObjectIdentifier(screen), isLeaving: screen.isBeingDismissed))
+                next = screen.presentedViewController
             }
-            guard asked else {
-                asked = true
-                first = top
-                return true
-            }
-            return top === first
+            return Self.isOnTopAndStaying(destination().map(ObjectIdentifier.init), chain: chain)
         }
+    }
+
+    /// A presented screen, bottom first, as the mark's check reads it.
+    struct PresentedScreen: Equatable {
+        var id: ObjectIdentifier
+        var isLeaving: Bool
+    }
+
+    /// `destination` is the last screen of `chain` and nothing in the chain is leaving.
+    static func isOnTopAndStaying(_ destination: ObjectIdentifier?, chain: [PresentedScreen]) -> Bool {
+        guard let destination, let top = chain.last, top.id == destination else { return false }
+        return !chain.contains(where: \.isLeaving)
     }
 
     private func openMessagesPlace(_ place: HelpPlace, generation: Int) {
@@ -319,7 +330,7 @@ extension BrowserViewController: HelpPlaceOpening {
             // first, and the words under it come into view with it.
             let mark = PlaceMarkRequest(target: place.id, scrollTo: place == .passportDeleteAccount ? HelpPlace.passportSignOut.id : nil)
             mark.onMarked = { [weak self] found in self?.finishPlace(found ? .marked : .missing, generation: generation) }
-            mark.stillWanted = self.sheetMarkWanted(generation)
+            mark.stillWanted = self.sheetMarkWanted(generation) { host.shownSheet }
             self.helpPlacesUI.placeMark = mark
             coordinator.placeMark = mark
             self.helpPlacesUI.passportWaiter = host.whenShown { [weak self] shown in
@@ -702,6 +713,7 @@ extension BrowserViewController: HelpPlaceOpening {
         guard let id = DesignPrototypes.value(after: "-PlainHelpPlace") else { return }
         PlaceMark.leavesProbe = true
         if let speed = Self.debugAnimationSpeed { PlaceMark.debugSlowdown = 1 / Double(speed) }
+        if let hold = DesignPrototypes.value(after: "-PlainHelpPlaceHold").flatMap(Double.init) { PlaceMark.debugHold = hold }
         let arguments = ProcessInfo.processInfo.arguments
         Task { [weak self] in
             guard let place = HelpPlace(id: id) else { self?.noteOutcomeForTests("unknown id"); return }

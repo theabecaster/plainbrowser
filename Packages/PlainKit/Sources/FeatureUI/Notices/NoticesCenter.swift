@@ -303,6 +303,8 @@ public final class NoticesCenter {
             heldPast = Set(held)
             outOfPlace = Set(held).union(newer)
             next = page.next
+            // A new first page: an earlier page's failure is not this list's.
+            pageFailed = false
             unseenTotal = page.unseen
             // Placeholders on screen that a failed acknowledgment left: asked again, and the
             // line (with Try Again) stays until they are.

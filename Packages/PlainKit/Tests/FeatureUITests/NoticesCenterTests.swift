@@ -608,6 +608,21 @@ import Testing
         #expect(toast.id == "r1" && toast.kind == .removed)
     }
 
+    /// A page that failed while the toast was chosen: the next read's first page clears it, so
+    /// Notices pages on by itself and shows no Try Again for the old failure.
+    @Test func aFirstPageClearsAnEarlierPagesFailure() async throws {
+        let (server, center) = Self.make()
+        for i in 0..<51 {
+            await server.add(ModerationNotice(id: "h\(i)", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now.addingTimeInterval(Double(i)), text: "x"))
+        }
+        await center.becameActive()
+        await server.fail("list", with: .server)
+        await center.loadMore()
+        #expect(center.pageFailed)
+        await center.refresh(force: true)
+        #expect(!center.pageFailed)
+    }
+
     /// Notices turned off while an appeal is written: the send's 404 keeps the words, and they
     /// are there when Notices come back.
     @Test func notFoundFromRoutesOffKeepsTheDraft() async {

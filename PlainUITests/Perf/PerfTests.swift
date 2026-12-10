@@ -781,6 +781,43 @@ final class PerfTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.3)
     }
 
+    /// The signed-out sign-in sheet dragged down and back with the email keyboard up (owner,
+    /// 2026-12-09: it "stutters a bunch as I drag the dialog up and down with the keyboard out").
+    /// The hitch ratio of the drags and their springs back; device only (XCTHitchMetric reports
+    /// nothing on a simulator). On a simulator `SheetDragTests` guards the cause instead: no
+    /// relayout and no body of the page while the sheet moves.
+    func testSignInSheetDragHitches() throws {
+        let app = XCUIApplication.introSeen()
+        app.launch()
+        let field = app.textFields["searchField"]
+        if field.waitFor(timeout: 8), field.hasKeyboardFocus { app.closeSearchSheet() }
+        let messages = app.buttons["bar.messages"].firstMatch
+        guard messages.waitFor(timeout: 10) else { throw SetupFailed() }
+        messages.tap()
+        let email = app.descendants(matching: .any)["passportContinueWithEmail"].firstMatch
+        guard email.waitFor(timeout: 10) else { throw SetupFailed() }
+        email.tap()
+        let keyboard = app.keyboards.firstMatch
+        guard keyboard.waitFor(timeout: 10), keyboard.waitForStableFrame(timeout: 5) else { throw SetupFailed() }
+        let done = app.buttons["Done"].firstMatch
+        let window = app.windows.firstMatch.frame
+        let start = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: window.midX, dy: done.exists ? done.frame.midY : window.minY + 80))
+        let options = self.options
+        options.invocationOptions = [.manuallyStop]
+        measure(metrics: [XCTHitchMetric(application: app)], options: options) {
+            // Slow, held still before the finger lifts: the sheet springs back, it never closes.
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 220)),
+                        withVelocity: XCUIGestureVelocity(300), thenHoldForDuration: 0.1)
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)),
+                        withVelocity: XCUIGestureVelocity(300), thenHoldForDuration: 0.1)
+            // The second spring back, inside the measured span; the app is not queried meanwhile.
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "sheet settles")], timeout: 1)
+            stopMeasuring()
+        }
+        XCTAssertTrue(keyboard.exists, "the drags closed the keyboard")
+    }
+
     /// Scrolling a long real page. Needs the network: it loads a Wikipedia article.
     func testPageScrollHitches() {
         let app = XCUIApplication.introSeen()

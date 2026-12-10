@@ -697,7 +697,11 @@ actor MessagesEngine: MessagesBackend {
             // answers say nothing now.
             statusAsks &+= 1
             statusApplied = statusAsks
-            guard session?.banned != true else { return }
+            guard session?.banned != true else {
+                // A rule ask this refusal overtook is asked again: the ban shows its rule.
+                if session?.bannedRule == nil { Task { _ = try? await self.banRule() } }
+                return
+            }
             session?.banned = true
             saveSession()
             stopLoops()

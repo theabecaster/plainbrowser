@@ -437,7 +437,11 @@ public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
         }
     }
 
+    /// Tests: called as `deleteDeviceItems` begins, to see what is still here at that moment.
+    public var beforeDeviceItemsDeleted: (@Sendable () -> Void)?
+
     public func deleteDeviceItems() throws {
+        beforeDeviceItemsDeleted?()
         // As the Keychain store: the shared group's items only (the app's own group keeps the
         // account key, a pending one and pending sign-outs).
         withItems { items in items = items.filter { $0.key.synchronizable || $0.key.group == .appOnly } }

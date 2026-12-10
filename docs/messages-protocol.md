@@ -466,8 +466,11 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    key that signs the list never drops a different pending key. No list, or an account the
    server says is gone, proves nothing either: the keys stay on the phone. A transient failure
    reading the list that checks a delivered join answer keeps the answer; it opens again later. A
-   replacement elsewhere deletes this device's copy, whatever its provenance; a removal
-   elsewhere deletes a joined one. A joined key whose list no longer chains from its checkpoint
+   replacement elsewhere deletes this device's copy when another device holds it too (a
+   joined key; a made key iCloud Keychain holds); a made key iCloud Keychain lacks may be the
+   account's only copy and stays. A removal elsewhere deletes a joined one. Both act on the
+   server's unsigned reason, on purpose: a lost phone keeps no key, a joined key is still on the
+   device that let this one in, and a server could retire the key by itself anyway. A joined key whose list no longer chains from its checkpoint
    is not used, and setup asks again; the key stays (a replay proves nothing against a key the
    scan sealed), so the real list later sets the phone up with it, with no new scan. If iCloud
    Keychain holds the same key, the list is refused.

@@ -1177,6 +1177,44 @@ struct NewDeviceJoinTests {
         return Int((try? await store?.read { db in try db.int("SELECT count(*) FROM history_out") ?? 0 }) ?? 0)
     }
 
+    /// A key this phone made that iCloud Keychain lost (its write failed) is the account's only
+    /// copy: a server saying another phone replaced it never deletes it.
+    @Test func aReplacedSessionKeepsAnUnsettledKey() async throws {
+        let server = FakeServer()
+        let newCloud = InMemorySecretStore()
+        let (_, new) = try await phoneWithoutTheKey(server, oldCloud: InMemorySecretStore(), newCloud: newCloud)
+        let account = try #require(ID16(uuidString: await new.accountID))
+        try await new.engine.replaceAccountKey()
+        try await eventually("ready") { await new.probe.account.isReady }
+        let made = try #require(try new.secrets.localAccountKey(account)).key
+        try newCloud.forgetRetiredAccountKey(made.publicKey, account: account)
+        try newCloud.delete(.accountKey(account))
+        let body = Data(#"{"error":"session_invalid","message":"","reason":"device_replaced"}"#.utf8)
+        await new.engine.handleSessionError(APIError.http(status: 401, code: "session_invalid", body: body, retryAfter: nil))
+        #expect(try new.secrets.localAccountKey(account)?.key == made, "the server's word cost the account its only key")
+    }
+
+    /// Sign Out of a joined phone deletes the key before the session's token: an app stopped in
+    /// between never keeps the key with nothing left to finish the erase.
+    @Test func aJoinedKeyGoesBeforeTheSessionToken() async throws {
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server)
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        _ = try await old.engine.allowJoin(try await old.engine.inspectJoin(text: text))
+        try await eventually("ready") { await new.probe.account.isReady }
+        let account = try #require(ID16(uuidString: await new.accountID))
+        let secrets = new.secrets
+        let called = Flag(), keyStayed = Flag()
+        secrets.beforeDeviceItemsDeleted = {
+            if !called.isSet, (try? secrets.read(.localAccountKey(account))) != nil { keyStayed.set() }
+            called.set()
+        }
+        await new.engine.signOut()
+        #expect(called.isSet)
+        #expect(!keyStayed.isSet, "the joined key outlived the session's token")
+    }
+
     /// The scan lets the phone in and Messages starts at once: the stream runs with no return to
     /// Plain needed.
     @Test func aJoinedPhoneStartsMessagesAtOnce() async throws {

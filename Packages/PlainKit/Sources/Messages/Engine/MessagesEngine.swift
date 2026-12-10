@@ -698,11 +698,15 @@ actor MessagesEngine: MessagesBackend {
                 return
             }
             // This device's own copy of the key (key-recovery-design §7.3): a replacement elsewhere
-            // made it worthless, whatever its provenance; a removal ends a key a scan brought, so a
-            // borrowed or lost phone the owner removed keeps nothing.
+            // made it worthless, and a removal ends a key a scan brought, so a borrowed or lost
+            // phone the owner removed keeps nothing. Both go on the server's word: a key a scan
+            // brought is still on the device that let this one in, and a replaced key is one the
+            // server could retire by itself (Start Fresh needs only a session). A key nothing has
+            // settled (made here, iCloud Keychain without it) may be the account's only copy: it
+            // stays, as at every end of a session (`eraseLocalNow`).
             if let account = session.flatMap({ ID16(uuidString: $0.accountID) }) {
                 if reason == .replaced {
-                    try? config.secrets.deleteLocalAccountKey(account)
+                    try? config.secrets.dropSettledLocalCopy(account)
                 } else if reason == .removed, (try? config.secrets.localAccountKey(account))?.provenance == .joined {
                     try? config.secrets.deleteLocalAccountKey(account)
                 }

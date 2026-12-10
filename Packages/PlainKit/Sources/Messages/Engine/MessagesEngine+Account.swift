@@ -1775,19 +1775,23 @@ extension MessagesEngine {
         if deleteAccountKey, let account {
             try? config.secrets.deleteEverything(account: account)
         } else {
+            // A joined key goes first, before the session's token it is recognized by: a stop
+            // between the two never leaves it on the phone with nothing to finish the erase.
+            if let account, (try? config.secrets.localAccountKey(account))?.provenance == .joined {
+                try? config.secrets.deleteLocalAccountKey(account)
+            }
             try? config.secrets.deleteDeviceItems()
             if let account {
                 // This device's own copy goes with it (a key a scan brought leaves a borrowed
                 // phone with nothing; a key made here stays in iCloud Keychain), §7.3. A key
                 // this device made stays while a sign-out still has to reach the server (its
                 // leftovers are sealed under it, and its removal from the list is signed with
-                // it), until that is done; a joined key goes now, whatever is still to send.
+                // it), until that is done; a joined key went first, whatever is still to send.
                 // A key nothing has settled (a Start Fresh's pending key, a made key iCloud
                 // Keychain does not hold) never goes here, whatever ended the session or failed
                 // on the way: the sign-out's pass settles it with the session's token
                 // (`settleUnresolvedKeys`), else this account's next enrollment here does.
                 let waiting = !pendingSignOutIDs().isEmpty
-                if (try? config.secrets.localAccountKey(account))?.provenance == .joined { try? config.secrets.deleteLocalAccountKey(account) }
                 if waiting { keepLocalKeyUntilSignedOut(account) } else { dropSettledCopies(account) }
             }
         }

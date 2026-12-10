@@ -645,10 +645,10 @@ extension MessagesEngine {
     /// not written: the sign-out waits for its next try. Anything else proves nothing (a key the
     /// list is not signed by may still be on its way to the server; no list, or an account the
     /// server says is gone, which it could say falsely; a session that can no longer ask): the
-    /// keys stay on this phone, off the
-    /// sign-out's list, for the account's next sign-in here. Its enrollment uses a key that signs
-    /// the list, and drops the others only once it has published a list of its own: the server
-    /// takes each list only on the one before, so an older Start Fresh can no longer land.
+    /// keys stay on this phone, off the sign-out's list, for the account's next sign-in here. Its
+    /// enrollment uses a key that signs the list, and drops the others only once it has published
+    /// a list of its own: the server takes each list only on the one before, so an older Start
+    /// Fresh can no longer land.
     func settleUnresolvedKeys(token: String) async -> Bool {
         for account in accountsWaitingForSignOut() where session?.accountID != account.uuidString {
             let pendingItem: (key: AccountKey, replaces: Bytes32?)?

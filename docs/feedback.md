@@ -4,6 +4,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **The bottom bar stutters while scrolling, on a regular iPhone (owner, 2026-12-09, a TestFlight
+  tester's video beside Basement Browser):** "it is sort of the handling of the conversion of the
+  bar as we scroll." Fixed on branch `bar-scroll-stutter`, for the next TestFlight once merged.
+  The video showed it: once the bar reached the small pill, a short spring of its own widened the
+  pill to the row and held the pill's place on screen while it ran, so the pill froze for about
+  ten frames and then jumped (down and away as it hid, or up to full size as the bar came back,
+  after the buttons were already out). Now the pill follows the scroll on every frame, in one
+  motion: it keeps its place while the buttons drop away, then widens to the row, and back the
+  same way; nothing runs after the finger. docs/decisions.md, "The bar's collapse follows the
+  finger".
+
 - **Tap a person in Site Comments (owner, 2026-12-09, testing as App Review):** "I should be able
   to tap on a person in Site Comments and it opens Messages or Passport appropriately to request
   them as a friend." Built on branch `comment-person`, for the next TestFlight once merged. The

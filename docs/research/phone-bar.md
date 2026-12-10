@@ -322,8 +322,9 @@ refinements, all now in the prototype:
 - What A does, as shipped: the phone bar is the one row compact height already had
   (`BrowserViewController.usesSingleRow`), with both capsules holding only what shows
   (`ButtonBar`) and the pill's ends following them (`updateSingleRowPillInsets`). Forward's place
-  is `placeForward`, held under a finger by `BarTouchTracker`. Once the bar starts to collapse the
-  pill takes the whole row (`pillWideWhileCollapsed`). In the narrow pill
+  is `placeForward`, held under a finger by `BarTouchTracker`. Once the capsules have gone the pill's
+  glass widens to the whole row with the scroll (`ChromeGeometry.phoneBarPill`; until 2026-12-09 one
+  spring, `pillWideWhileCollapsed`, which stuttered). In the narrow pill
   (`AddressPill.fitsNarrowRow`) Page Appearance's glyph yields when the host wouldn't fit
   (`appearanceYields`), and a private page keeps the word and cuts the host at its head, or drops
   the word under ten host characters (`fitPrivateHost`). The page sheet's New Tab chip is

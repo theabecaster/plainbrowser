@@ -4913,8 +4913,8 @@ has." Three options were prototyped, captured on four phones and reviewed three 
   Appearance glyph gives the host its room (Site Settings and the page sheet keep the control);
   a private page cuts the host at its head and keeps "Private" until fewer than ten host
   characters would be left (`FixedChoices.privatePillKeepsHostCharacters`), then keeps the mark
-  alone. The collapsed pill takes the whole row once the collapse rests (and narrows before the
-  capsules show again), so the reading pill is as wide as before and never lies over a capsule. These
+  alone. The collapsed pill takes the whole row once the capsules are gone, widening with the scroll
+  (2026-12-09, "The bar's collapse follows the finger"), so the reading pill is as wide as before and never lies over a capsule. These
   rules apply only between the phone bar's capsules (`AddressPill.fitsNarrowRow`); the Duo's
   pills are as they were.
 - **A dimmed Back on the phone bar's private glass is half white** (`Palette.privateGlyphDimmed`), set through
@@ -15052,3 +15052,42 @@ itself, its re-authentication and the trust policy are unchanged.
   before iCloud Keychain delivers loses the account's synced history; two Apple IDs cannot share
   one account until step 2; a friend who never verified moves to the new key with the quiet row
   only (owner, 2026-12-06).
+
+## The bar's collapse follows the finger (2026-12-09, bar-scroll-stutter)
+
+A TestFlight tester on a regular iPhone sent a video of Plain beside Basement Browser: the bottom
+bar "stutters" as it turns into the small pill and back. The frames (60 fps capture, 664x1440;
+`build/bar-scroll-stutter-proof/tester/`) show what it was. The pill tracked the finger into the
+small pill in 4 frames, 9 px a frame, then held still for 10 frames (167 ms) while the hide had
+already started, and dropped 45 px (27 pt) in one frame. Coming back, the buttons were out by the
+6th frame, but the pill stayed small and low for 10 frames, then jumped 34 px up, 70 px sideways
+and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a frame, eased over
+11 frames.
+
+- **The cause:** `applyCollapse` changed the phone bar's pill from between the capsules to the
+  whole row once the collapse reached the pill (`pillWideWhileCollapsed`), on the next run loop
+  turn, inside `Motion.animate(Motion.quick)` with the pill's transform set in the same block. That
+  0.15 s UIKit animation owned the pill's drawn transform until it ended: every frame the scroll or
+  the snap set meanwhile was not drawn, and the last one appeared at once. It also made the motion
+  two motions: the pill shrank to 139 pt and then grew to 275 pt after the finger had stopped.
+- **The fix:** the pill's frame never changes while the bar moves. Its glass widens past the frame
+  (`AddressPill.setCollapseOutset`, the glass's two side constraints, the pill's own views only),
+  per frame, from the collapse progress (`ChromeGeometry.phoneBarPill`): while the capsules show
+  (up to `barGoneProgress`, 60%) the pill keeps its place and width between them; then it widens
+  to the row and comes to its centre on a smoothstep, so its width only ever grows on the way down
+  and shrinks on the way back. No animation of its own, nothing after the finger, the same at
+  120 Hz. Page Appearance fades with Reload over the first third instead of leaving, so the host
+  keeps its room and its text through the motion (the narrow pill's fits are the resting ones).
+  The widened glass takes taps and is VoiceOver's frame.
+- **Kept:** the page's inset still changes once per motion, at rest or as a reveal starts (engine
+  rule 4), and the min/max viewport insets keep the layout viewport fixed, so the page never
+  resizes while the bar moves (checked per gesture by `BarScrollMotionTests`). Reduce Motion as
+  before: the finger still moves the bar; snaps, hides and reveals crossfade.
+- **Rejected:** the width in one Auto Layout constant per frame (it lays out the whole chrome and
+  the view controller every frame); a horizontal scale of the pill (it stretches the capsule's ends
+  and the text); dropping the wide collapsed pill (round 2 of the phone bar's design review asked
+  for the host whole while reading).
+- **Proof:** `BarScrollMotionTests` (the app's own per-frame probe, `-PlainChromeProbe`): no
+  animation on the bar's views, drawn as set every frame, no step past the finger's, the width one
+  way, no page resize. `ChromeGeometryTests` for the geometry. `PerfTests.testBarCollapseHitches`
+  and the device budget `collapseHitchMsPerS`.

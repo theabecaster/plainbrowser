@@ -168,7 +168,7 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 | `report_reminder` | 1 h | Nothing. Moderation 6.1's one "Report waiting" push per report |
 | `expire_history` | 1 day | Conversations (with their commits and counting rows) for which no account that was ever a member exists (every account in its member list, where deleted accounts stay, and every former member); then the list history, device rows and identity row of a deleted account that signed no remaining commit, is named in no remaining report, and was deleted more than 90 days ago. Built 2026-12-05 (M19, `devices/history.go`); attachment rows stay for section 8 |
 | `sweep` | 1 day | Bucket objects by age (8.2) |
-| `team_greetings` | 10 min | Nothing. A Plain Team greeting still pending an hour after its last `team_greet` row gets another, at most 3 times; one whose account is gone or banned is cancelled (9.7) |
+| `team_greetings` | 10 min | Nothing. A Plain Team greeting still pending an hour after its last `team_greet` row gets another, at most 3 times, and expires an hour after the third; one whose account is gone, banned or has every device signed out is cancelled (9.7) |
 | `team_watch` | 5 min | Nothing. Plain Team's watchdog (9.7) |
 
 ## 6. The deletion list
@@ -610,9 +610,10 @@ an open event stream in this process (the service runs one replica), its oldest 
 queue row is under 15 minutes old, and no greeting is still pending after 2 hours. A failure that
 lasts 15 minutes sends one email to `PLAIN_REPORT_ALERT_EMAIL`, and its end one more; both count
 against the report alerts' 8 a day, and with those used the mail waits for the next run. Every
-alert mail, report or watchdog, takes its place in that budget before it is sent and gives it
-back if the send fails. Each watchdog mail carries a Resend idempotency key per failure, so a
-crash between the send and its record never mails it twice. No
+alert mail, report or watchdog, takes its place in that budget before it is sent. A watchdog mail
+is stored in `team_state` with its place before the first try; a failed or unanswered send is
+tried again at the next run with the same text and the same Resend idempotency key, keeps its one
+place, and is recorded done only once a send answered. No
 address: nothing is mailed; `team status` shows the state.
 
 ## 10. Failure handling

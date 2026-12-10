@@ -15016,6 +15016,17 @@ itself, its re-authentication and the trust policy are unchanged.
   the first identity takes the ban's account-level locks; the backfill's day cap is counted
   under one advisory lock in each greeting's transaction; report alerts reserve their budget place
   before sending, as the watchdog does; watchdog mails carry an idempotency key.
+- **Review round 2 (Codex):** a welcome the bot already held when the greeting was cancelled is
+  refused at send time (Plain Team's first message bundle in the DM, unless the person wrote
+  first); the watchdog stores its mail, key and budget place before the first try, and its text
+  depends only on stored values, so a retry sends the same bytes.
+- **Review round 2 (Gemini 4 Neon):** the bot's sign-in makes its session before taking lock 3,
+  and takes it through the shared gate (`db.IdentityGate`), so it never upgrades a lock; a person
+  who writes first ends their greeting; spent greetings expire and signed-out accounts' are
+  cancelled, so one stuck greeting never holds the watchdog failing; the backfill takes the
+  account rows first, as a ban does, and rechecks Plain Team; Delete Account deletes the greeting
+  row; the alert budget's day never moves back; a clear mail that waits for the budget leaves no
+  problem behind.
 - **Not done here:** `GET /v1/conversations` has no pagination; at 10,000 DMs it answers one list
   (measured in `TestTeamAtManyDMs`). The bot reads it rarely; paging is a later change if it grows.
 

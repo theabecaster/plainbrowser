@@ -182,6 +182,17 @@ func (s *Service) teamSignIn(ctx context.Context, req *teamSignInRequest) (*sign
 		if a == nil || a.Banned {
 			return errTeamSecretWrong
 		}
+		// The new session first: it may end the account's expired sessions,
+		// whose devices are then signed out under lock 3 taken exclusively.
+		// Only then lock 3 shared, gate first, as every reader takes it, so
+		// this transaction never upgrades a lock it holds.
+		token, expires, err := s.newSession(ctx, tx, a.ID, "team", now)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared($1)`, db.IdentityGate(a.ID)); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM account_identity WHERE account_id = $1 FOR SHARE`, a.ID); err != nil {
 			return err
 		}
@@ -214,10 +225,6 @@ func (s *Service) teamSignIn(ctx context.Context, req *teamSignInRequest) (*sign
 					return err
 				}
 			}
-		}
-		token, expires, err := s.newSession(ctx, tx, a.ID, "team", now)
-		if err != nil {
-			return err
 		}
 		if fresh {
 			outcome = "unbound"

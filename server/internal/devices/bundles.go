@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -517,6 +518,10 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 		}
 		if first {
 			pushes = nil
+		}
+	} else if team != ids.Nil && sender != team && c.Kind == "dm" && b.class == protocol.ClassMessage && slices.Contains(accounts, team) {
+		if err := s.teamPersonWrote(ctx, tx, sender, now); err != nil {
+			return fail(err)
 		}
 	}
 	// One notification job per recipient row whose precedence allows a push.

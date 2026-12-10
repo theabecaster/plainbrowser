@@ -7,9 +7,7 @@ package devices
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -156,10 +154,7 @@ func lockIdentity(ctx context.Context, tx pgx.Tx, account ids.ID, forUpdate bool
 }
 
 // identityGate is the advisory lock key of an account's lock 3.
-func identityGate(account ids.ID) int64 {
-	h := sha256.Sum256(append([]byte("plain.identity\x00"), account[:]...))
-	return int64(binary.BigEndian.Uint64(h[:8]))
-}
+func identityGate(account ids.ID) int64 { return db.IdentityGate(account) }
 
 func currentList(ctx context.Context, q db.Querier, account ids.ID, version uint64) (dl, sig []byte, err error) {
 	err = q.QueryRow(ctx, `SELECT dl, sig FROM device_lists WHERE account_id = $1 AND version = $2`, account, int64(version)).Scan(&dl, &sig)
@@ -803,8 +798,12 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 	if err := s.endDevices(ctx, tx, own, "signed_out_at", now); err != nil {
 		return err
 	}
-	// Plain Team never greets a deleted account (team.go).
+	// Plain Team never greets a deleted account (team.go): its queued rows
+	// are voided and its greeting row goes with its data.
 	if err := auth.CancelTeamGreeting(ctx, tx, s.team(), account, now); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM team_greetings WHERE account_id = $1`, account); err != nil {
 		return err
 	}
 	// Withdraw what it sent: every envelope row it sent that still sits in

@@ -3,14 +3,15 @@
 
 -- One welcome per account, ever. Made pending in the transaction of the account's first identity
 -- publish (or by `plain-server team backfill`), with a team_greet row queued to Plain Team's
--- devices. Done once the server stores a message bundle from Plain Team in their DM; cancelled
+-- devices. Done once the server stores a message bundle from Plain Team in their DM, or one from
+-- the person (they wrote first: the bot answers instead); expired once its 3 tries are spent; cancelled
 -- by a ban, a block either way or Delete Account, each in its own transaction, which also voids
 -- its queued team_greet rows; a block before any greeting leaves a cancelled row (source
 -- 'block'). A row of any state means "never again": no second greeting after Start Fresh, a new
 -- device, an unblock or a backfill.
 CREATE TABLE team_greetings (
     account_id   uuid PRIMARY KEY,
-    state        text NOT NULL CHECK (state IN ('pending', 'done', 'cancelled')),
+    state        text NOT NULL CHECK (state IN ('pending', 'done', 'cancelled', 'expired')),
     source       text NOT NULL CHECK (source IN ('identity', 'backfill', 'block')),
     tries        integer NOT NULL DEFAULT 0,  -- re-enqueues after the first row: at most 3
     created_at   timestamptz NOT NULL,
@@ -38,6 +39,13 @@ CREATE TABLE team_state (
     failing_since timestamptz,              -- the first watchdog run of the current failure
     problems      text[] NOT NULL DEFAULT '{}',
     alerted_at    timestamptz,              -- the failure's one email went; the clear mail is owed
+    -- The watchdog's mail being sent: stored with its place in the alert budget before the first
+    -- try, so every retry sends the same bytes under the same key and spends no second place.
+    mail_kind     text CHECK (mail_kind IN ('alert', 'clear')),
+    mail_to       text,
+    mail_subject  text,
+    mail_text     text,
+    mail_key      text,
     CHECK (assist = 'articles' OR provider IS NOT NULL)
 );
 INSERT INTO team_state DEFAULT VALUES;

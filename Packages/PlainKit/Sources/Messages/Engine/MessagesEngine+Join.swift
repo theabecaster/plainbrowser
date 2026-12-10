@@ -613,9 +613,9 @@ extension MessagesEngine {
     /// the list could not be read, or the key not written: the sign-out waits for its next try.
     /// Anything else proves nothing (a key the list is not signed by may still be on its way to
     /// the server; a session that can no longer ask): the keys stay on this phone, off the
-    /// sign-out's list, for the account's next sign-in here, whose enrollment reads the list
-    /// with a session no earlier request can outlast, uses a key that signs it and drops one
-    /// that does not.
+    /// sign-out's list, for the account's next sign-in here. Its enrollment uses a key that signs
+    /// the list, and drops the others only once it has published a list of its own: the server
+    /// takes each list only on the one before, so an older Start Fresh can no longer land.
     func settleUnresolvedKeys(token: String) async -> Bool {
         for account in accountsWaitingForSignOut() where session?.accountID != account.uuidString {
             let pending: AccountKey?
@@ -646,16 +646,20 @@ extension MessagesEngine {
                 continue
             }
             if let head {
-                guard let serving = candidates.first(where: { $0.publicKey == head.list.accountKey }) else {
-                    // Not the list's key now proves nothing: a Start Fresh still on its way to the
-                    // server can make it the key after this read, as late as the sign-out itself.
-                    // It stays here until this account signs in again, when the list is read
-                    // with that session (no request of this one can land after it).
+                // The key that signs the list goes to iCloud Keychain, whichever it is.
+                if let serving = candidates.first(where: { $0.publicKey == head.list.accountKey }) {
+                    let replaced: Bytes32? = if let local, local.key == serving, case .made(let r) = local.provenance { r } else { nil }
+                    do { try promoteAccountKey(serving, account: account, retiring: replaced) } catch { return false }
+                }
+                // Any other key proves nothing by not signing it: a Start Fresh still on its way
+                // can make it the key after this read, as late as the sign-out itself (a sign-out
+                // publishes no list, so nothing here outdates it). It stays until this account
+                // signs in here again; that enrollment publishes a list, after which an older
+                // Start Fresh can never land (the server takes each list only on the one before).
+                if candidates.contains(where: { $0.publicKey != head.list.accountKey }) {
                     keepUntilSignedInAgain(account)
                     continue
                 }
-                let replaced: Bytes32? = if let local, local.key == serving, case .made(let r) = local.provenance { r } else { nil }
-                do { try promoteAccountKey(serving, account: account, retiring: replaced) } catch { return false }
             } else {
                 try? config.secrets.deleteLocalAccountKey(account) // the account is gone
             }

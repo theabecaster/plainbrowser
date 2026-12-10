@@ -571,6 +571,9 @@ extension MessagesEngine {
                 accountKey = newKey
             }
         } else {
+            // A scan proved the account has a list (its checkpoint): a server showing none is
+            // refused, and no first list is ever signed under it (protocol §6A step 4).
+            if self.session?.joinCheckpointVersion != nil { throw MessagesError.server(code: "join_checkpoint") }
             let first = accountKey ?? AccountKey()
             try config.secrets.store(first, account: account)
             accountKey = first
@@ -822,9 +825,13 @@ extension MessagesEngine {
     /// Keychain, beside any other key there (a newer one another phone wrote meanwhile stays, and
     /// the list says which serves). Then the pending copy goes. `retiring`: the key it replaced,
     /// when known (for older builds' single item).
+    /// A pending Start Fresh key goes only when it is the key promoted: another one may still
+    /// be on its way to the server, and nothing here proves it never lands.
     func promoteAccountKey(_ key: AccountKey, account: ID16, retiring: Bytes32? = nil) throws {
         try config.secrets.store(key, account: account, retiring: retiring)
-        try? config.secrets.delete(.pendingAccountKey(account))
+        if let seed = try? config.secrets.read(.pendingAccountKey(account)), (try? AccountKey(seed: seed))?.publicKey == key.publicKey {
+            try? config.secrets.delete(.pendingAccountKey(account))
+        }
     }
 
     /// The enrollment's prekeys are kept with the session before they are sent: a lost answer

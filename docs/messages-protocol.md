@@ -448,16 +448,18 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    that signs the list goes to iCloud Keychain, and without an answer the sign-out waits for its
    next try. A key the list is not signed by proves nothing (the Start Fresh may still be on its
    way to the server and land before the sign-out), nor does a session that can no longer ask:
-   the key stays on the phone until the account signs in there again, and that enrollment, which
-   reads the list with a session no earlier request can outlast, uses it if it signs the list
-   and drops it if not. Only a gone account drops it at the sign-out. A transient failure
+   the key stays on the phone until the account signs in there again. That enrollment uses it
+   if it signs the list, and drops it only after publishing a list of its own: the server takes
+   each list only on the one before, so an older Start Fresh can no longer land. Promoting the
+   key that signs the list never drops a different pending key. Only a gone account drops it at the sign-out. A transient failure
    reading the list that checks a delivered join answer keeps the answer; it opens again later. A
    replacement elsewhere deletes this device's copy, whatever its provenance; a removal
    elsewhere deletes a joined one. A joined key whose list no longer chains from its checkpoint
    is dropped, and setup asks again; if iCloud Keychain holds the same key, the list is refused.
    The checkpoint stays with the session either way, kept with the key it came for, and is
    checked whenever enrollment signs with that key, however it came; only a newer scan replaces
-   it. A new install drops the deleted install's settled copies (a joined key; a made key iCloud
+   it. Under a checkpoint the account has a list: a server showing none is refused, and no
+   first list is signed. A new install drops the deleted install's settled copies (a joined key; a made key iCloud
    Keychain holds) and keeps a key only that phone holds. Ending a session never drops an unsettled key (a pending key, or a made
    key iCloud Keychain does not hold), even when the sign-out could not be kept on disk.
 

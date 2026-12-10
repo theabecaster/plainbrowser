@@ -433,6 +433,74 @@ struct NewDeviceJoinTests {
         #expect(await !new.probe.account.isReady)
     }
 
+    /// A scan brought the key and its checkpoint, iCloud Keychain brings the same key before
+    /// enrollment, and the server shows no list at all: nothing signs a first list under it.
+    @Test func aHiddenListNeverStartsANewIdentityAfterAScan() async throws {
+        let server = FakeServer()
+        let newCloud = InMemorySecretStore()
+        let old = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore())
+        try await old.signUp(name: "ana", handle: "ana")
+        await old.engine.reportJoinCapable()
+        let new = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "s", sleep: Self.shortPause, cloud: newCloud, keyWait: 0.1, enrollRetry: 0.05
+        )
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("the ask") { await new.probe.setupStep == .keyMissing }
+        let account = try #require(ID16(uuidString: await new.accountID))
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        await server.fail("/v1/devices", times: 100_000)
+        let allowing = Task { try? await old.engine.allowJoin(try await old.engine.inspectJoin(text: text)) }
+        defer { allowing.cancel() }
+        try await eventually("the joined key kept, unenrolled") {
+            await new.probe.joinCode == .idle && (try? new.secrets.localAccountKey(account))?.provenance == .joined
+        }
+        try newCloud.store(try #require(try new.secrets.localAccountKey(account)).key, account: account)
+        let identities = await server.exact("POST /v1/account/identity") // Ana's sign-up
+        await server.hideList(of: "ana")
+        let devices = "GET /v1/accounts/\(account.uuidString)/devices"
+        let reads = await server.count(devices)
+        await new.engine.setActive(true)
+        try await eventually("tries with no list") { await server.count(devices) >= reads + 3 }
+        #expect(await server.exact("POST /v1/account/identity") == identities, "signed a first list for an account a scan proved has one")
+        #expect(await !new.probe.account.isReady)
+    }
+
+    /// A returning phone holds a key it made (it signs the list) and starts fresh again; the
+    /// answer times out while the server still runs it, and Sign Out reads the list before it
+    /// lands. Promoting the key that signs the list keeps the newer one, which then becomes the
+    /// account's: the next sign-in here sets up with it.
+    @Test func aSecondStartFreshLandingDuringSignOutKeepsItsKey() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "join-inflight2-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let (oldCloud, newCloud) = (InMemorySecretStore(), InMemorySecretStore())
+        let (_, new) = try await phoneWithoutTheKey(server, oldCloud: oldCloud, newCloud: newCloud, directory: directory)
+        let account = try #require(ID16(uuidString: await new.accountID))
+        // The key that signs the list, kept here as one this phone made (an earlier Start Fresh
+        // whose copy never reached this phone's iCloud Keychain).
+        let head = try #require(await server.headAccountKey(account))
+        let current = try #require(try oldCloud.accountKey(account, signing: head))
+        try new.secrets.storeMade(current, replacing: AccountKey().publicKey, account: account)
+        let replace = "/v1/account/identity/replace", signOut = "/v1/auth/sign-out"
+        await server.deferRequests(replace)
+        await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
+        let pending = try #require(try new.secrets.read(.pendingAccountKey(account)))
+        await server.hold(signOut)
+        await new.engine.signOut()
+        try await eventually("the sign-out on its way") { await server.waitingCount(signOut) > 0 }
+        await server.commitDeferred()
+        #expect(await server.headAccountKey(account)?.raw == (try AccountKey(seed: pending)).publicKey.raw)
+        await server.release(signOut)
+        await new.engine.leavingTask?.value
+        #expect(try new.secrets.read(.pendingAccountKey(account)) == pending, "the account's only key went with the sign-out")
+
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("ready with the kept key") { await new.probe.account.isReady }
+        // The key it replaced may stay there too, retired; the list picks the one that signs it.
+        #expect(try newCloud.accountKey(account, signing: AccountKey(seed: pending).publicKey) != nil)
+    }
+
     /// The list read that checks a delivered answer fails for a while (503): the answer waits on
     /// the server and opens once the list reads again; nobody scans again.
     @Test func aDeliveredAnswerOutlastsAListReadThatFails() async throws {

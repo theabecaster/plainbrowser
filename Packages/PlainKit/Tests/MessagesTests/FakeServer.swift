@@ -384,6 +384,9 @@ actor FakeServer: MessagesTransport {
         if shown { shownBehind.insert(id) }
     }
     private var shownBehind: Set<ID16> = []
+    /// `GET .../devices` answers with no list at all: a server hiding an account's list.
+    func hideList(of name: String) { if let id = accounts[name]?.id { hiddenLists.insert(id) } }
+    private var hiddenLists: Set<ID16> = []
 
     // Typing (api §10).
     private var typingMarks: [String: UInt64] = [:]
@@ -967,7 +970,7 @@ actor FakeServer: MessagesTransport {
             let now = nowMs()
             return (200, [
                 "account_id": a.id.uuidString, "handle": a.handle as Any? ?? NSNull(), "deleted": false,
-                "list": (shownBehind.contains(a.id) ? behind[a.id] : nil) ?? a.list as Any? ?? NSNull(),
+                "list": hiddenLists.contains(a.id) ? NSNull() : (shownBehind.contains(a.id) ? behind[a.id] : nil) ?? a.list as Any? ?? NSNull(),
                 "devices": a.devices.map { device, prekeys -> [String: Any] in
                     // The current window's prekey and the next (api §4); the fake sends the first two.
                     _ = now

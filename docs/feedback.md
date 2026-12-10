@@ -4,6 +4,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Plain in Spanish (owner, 2026-12-09 and 2026-12-10):** "Spanish only first, with full
+  string-catalog plumbing; more languages later." On branch `spanish`, not merged. Owner,
+  2026-12-10: the 40 most visible strings approved as sent; neutral Latin American Spanish with
+  "tú"; Reading List is "Lista de lectura" (not Apple's "Lecturas"); Friends "amigos", Friend
+  Requests "Solicitudes de amistad"; Passport stays "Passport", a product name. Lead, 2026-12-10,
+  until the owner says otherwise: Browse for Me "Navega por mí", Leave Private "Salir de
+  privada", Spain gets the Latin American wording ("Configuración"). Open for the owner: privacy
+  policy and terms in Spanish (English stays binding meanwhile). Glossary: docs/localization.md.
+
 - **Archive after a day by default (owner, 2026-12-09):** "change the default clean up for tabs to one day, I like it better." Built on branch `tab-cleanup-day`, not merged: `FixedChoices.defaultArchiveAfter` is One Day. Owner, asked about testers with One Week saved: "everyone gets one day": a one-time change at first launch turns a saved One Week into One Day and touches no other value. The first pass archives every tab idle for a day at once (up to the archive room of 1,000 tabs, longest idle first; the switcher says "N tabs archived · Show"); they stay in Archived Tabs for 30 days. Decision: "Archive after a day by default, again".
 - **A thread's order differs between the two phones after a request (tester, 2026-12-09):**
   someone wrote first while their request waited; the other side accepted and replied; the

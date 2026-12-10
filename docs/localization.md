@@ -4,8 +4,8 @@ Plain speaks English and Spanish (owner, 2026-12-09: "Spanish only first, with f
 plumbing; more languages later"). This file is the how-to and the Spanish glossary. The design and
 its reasons are in docs/decisions.md, "Localization: one String Catalog, Spanish first".
 
-Status: DRAFT (2026-12-10, spanish lane). The glossary waits for the owner's approval before the
-bulk of the translation.
+Status (2026-12-10): the owner approved the 40 most visible strings and the choices marked
+"owner" below; the ones marked "lead" stand until the owner says otherwise.
 
 ## For every change that adds or changes a string
 
@@ -45,7 +45,7 @@ applelocalization.com (bundles named per row).
 | Private (the mode's word on the pill, the switcher) | Privada (pill), Privadas (switcher side) | Plain: agrees with "pestaña" |
 | Private Browsing | Navegación privada | MobileSafari |
 | Private Browsing is Locked | La navegación privada está bloqueada | MobileSafari |
-| Leave Private | Salir de privada | Plain; open question |
+| Leave Private | Salir de privada | lead, 2026-12-10 |
 | Close Tab | Cerrar pestaña | MobileSafari |
 | Close All 5 Tabs | Cerrar las 5 pestañas | MobileSafari (plural rule) |
 | Close Other Tabs | Cerrar las otras pestañas | MobileSafari |
@@ -53,12 +53,12 @@ applelocalization.com (bundles named per row).
 | Archive, Archived Tabs, Archive Tabs | Archivo, Pestañas archivadas, Archivar pestañas | Mail: "Archivar" |
 | Favorites, Favorite, Add to Favorites | Favoritos, Favorito, Agregar a Favoritos | MobileSafariUI |
 | Bookmarks | Marcadores | MobileSafariUI |
-| Reading List | Lecturas | MobileSafariUI (Apple's es_419 word; "Lista de lectura" is Spain's) |
+| Reading List | Lista de lectura | owner, 2026-12-10 (chosen over Apple's es_419 "Lecturas") |
 | Read Later, Saved | Leer después, Guardado | Plain |
 | Reader, Show Reader | Lector, Mostrar lector | MobileSafari |
 | History | Historial | MobileSafariUI |
 | Downloads | Descargas | MobileSafari |
-| Settings | Configuración | Preferences (Spain's iOS says "Ajustes") |
+| Settings | Configuración | Preferences (Spain's iOS says "Ajustes"; Spain gets the Latin American wording: lead, 2026-12-10) |
 | Done | Listo | UIKit |
 | Cancel, OK | Cancelar, OK | UIKit, Preferences |
 | Not Now, Continue, Skip, Next | Ahora no, Continuar, Omitir, Siguiente | Safari, UIKit |
@@ -87,9 +87,9 @@ applelocalization.com (bundles named per row).
 | Home Screen | pantalla de inicio | Home Screen settings |
 | Messages | Mensajes | Messages |
 | Site Comments, Comments | Comentarios del sitio, Comentarios | Plain |
-| Passport | Pasaporte | Plain; open question |
+| Passport | Passport | owner, 2026-12-10: a product name, never translated |
 | Username | Nombre de usuario | system-wide |
-| Friends, Add Friends, Friend Requests | amigos, Agregar amigos, Solicitudes de amistad | Plain; open question ("amistades" is Game Center's gender-free word) |
+| Friends, Add Friends, Friend Requests | amigos, Agregar amigos, Solicitudes de amistad | owner, 2026-12-10 |
 | People Nearby | Personas cerca | Plain |
 | Sign In, Sign Out | Iniciar sesión, Cerrar sesión | system-wide |
 | Reply, Edit, Edited, Undo Send | Responder, Editar, Editado, Deshacer envío | UIKit; Plain |
@@ -98,10 +98,10 @@ applelocalization.com (bundles named per row).
 | Mute, Block, Report, Delete | Silenciar, Bloquear, Reportar, Eliminar | system-wide |
 | Turn On, Turn Off | Activar, Desactivar | system-wide |
 | Start Fresh | Empezar de cero | Plain |
-| Browse for Me | Navega por mí | Plain; open question |
+| Browse for Me | Navega por mí | lead, 2026-12-10 |
 
 ## Stays in English
 
-Plain, iPhone, iPad, iPhone Duo, Face ID, Touch ID, Optic ID, iCloud, Apple Intelligence, Siri,
+Plain, Passport (owner, 2026-12-10), iPhone, iPad, iPhone Duo, Face ID, Touch ID, Optic ID, iCloud, Apple Intelligence, Siri,
 Wi-Fi, and site and app names. The system's own controls (Continue with Apple, the share sheet,
 the keyboard, iOS's permission prompts) are the system's and already Spanish.

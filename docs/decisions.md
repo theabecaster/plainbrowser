@@ -15076,9 +15076,14 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
 - **A late iPad keyboard, not the app, made the banned appeal test flaky.** On the iPad
   simulator the full keyboard can rise a second after the typing and slide the sheet up; a tap
   computed before the slide lands on nothing (log: field shot without a keyboard at 12.38 s, tap
-  at 12.93 s, keyboard up at 14.15 s, no send). The Notices tests tap Send where it rests and
-  tap again only when the first changed nothing (round 23: a send that started, or failed, is
-  never sent again by the test).
+  at 12.93 s, keyboard up at 14.15 s, no send). The Notices tests wait for the full keyboard,
+  tap Send where it rests, and tap again only when the first changed nothing (rounds 23 to 28:
+  a send that started, or failed, is never sent again by the test). The rest of the flake is
+  XCUITest's: on a loaded iPad simulator its typing can leave its wait for the app to idle stuck
+  at 60 s before every later action, while the app's main thread is idle (spindump), so the test
+  ran past 2 minutes. The same signature shows on origin/dev in AutoFillTests (typing into the
+  search field). The banned appeal gets a 300 s ceiling, the runner's cap, which its four
+  idle-waiting actions fit (rounds 29 to 31). No plan runs NoticesTests on an iPad.
 - **The banned Passport's buttons move with the ban's entry.** The strip showed Sign Out and
   Delete Account jump 41 pt in one frame while the notice above eased in. The animation now sits
   on the stack that holds both.

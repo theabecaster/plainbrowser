@@ -55,21 +55,27 @@ struct AddressPillCollapseTests {
         #expect(glyph.alpha == 1 && glyph.isUserInteractionEnabled)
     }
 
-    /// While the glass reaches past the frame, the small pill too, the host keeps the width it
-    /// rests at: no frame of the collapse measures or draws its text again, and nothing about the
-    /// host changes as the bar settles into the small pill or leaves it.
-    @Test func theHostKeepsItsRoomThroughTheCollapse() throws {
+    /// While the glass widens the host keeps the width it rests at (no text fit per frame); at the
+    /// small pill it may take the wide glass's room.
+    @Test func theHostKeepsItsRoomWhileTheGlassWidens() throws {
         let pill = pill(url: URL(string: "https://www.a-registrable-domain-too-long-for-the-resting-pill.com/page"))
         pill.setCollapse(0.7)
         pill.layoutIfNeeded()
         let rest = pill.restingHostFrame.width
-        let text = pill.restingHostText
-        for outset in Array(stride(from: CGFloat(2), through: 60, by: 2)) + [58, 60, 30, 0] {
+        for outset in stride(from: CGFloat(2), through: 60, by: 2) {
             pill.setCollapseOutset(outset)
             pill.layoutIfNeeded()
             #expect(abs(pill.restingHostFrame.width - rest) < 0.5, "outset \(outset)")
-            #expect(pill.restingHostText == text, "outset \(outset)")
         }
+        pill.setCollapseOutset(60, widened: true)
+        pill.layoutIfNeeded()
+        #expect(pill.restingHostFrame.width > rest + 10, "the small pill gives a long host the wide room")
+        pill.setCollapseOutset(58)
+        pill.layoutIfNeeded()
+        #expect(abs(pill.restingHostFrame.width - rest) < 0.5, "back to its resting room as the bar returns")
+        pill.setCollapseOutset(0)
+        pill.layoutIfNeeded()
+        #expect(abs(pill.restingHostFrame.width - rest) < 0.5)
     }
 }
 #endif

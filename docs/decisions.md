@@ -15149,10 +15149,8 @@ unhide." Findings, numbers and the review: docs/research/hidden-rework.md.
   that arrives hidden comes covered even while others show (both the owner's, 2026-12-10;
   `FixedChoices.messagesHiddenTapShowsAll`). Face ID: the unlock lasts "Until I leave the chat",
   one Face ID per visit, later taps show at once (the owner's own answer, 2026-12-10). Hide Again,
-  or hiding the last shown message, also ends the unlock, so the next tap asks: the lead's
-  decision (2026-12-10), not the owner's, as the safer reading of his words (a cover put back by
-  hand stays shut for anyone who taps it). If he objects, the unlock outlives them instead: a
-  small change in `HiddenVisit` (`end`, `closeIfNothingShows`) and its tests.
+  or hiding the last shown message, also ends the unlock, so the next tap asks (the owner,
+  2026-12-10: "sounds good to me"): a cover put back by hand stays shut for anyone who taps it.
 - **Chosen, the place:** the message acted on (a tap, a cover's Show All, Hide, Unhide) keeps its
   top on screen; what is below makes room. One that would open past the bottom rises just enough
   to show whole, never past the top (`ConversationViewController.pinnedOffset`). Show All and

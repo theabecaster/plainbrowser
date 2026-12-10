@@ -115,8 +115,8 @@ No new setting. One constant keeps the owner's choice cheap: `FixedChoices.messa
    Face ID (owner, 2026-12-10, his own answer): the unlock lasts "Until I leave the chat": one
    Face ID per visit, later taps in that visit show at once; everything covers again on leaving.
    Built so, and Hide Again or hiding the last shown message also ends the visit, so the next
-   show asks: a cover put back by hand stays shut. That early end is the lead's decision
-   (2026-12-10), not the owner's (docs/decisions.md).
+   show asks: a cover put back by hand stays shut. The owner accepted that early end
+   (2026-12-10).
 3. **Say "until you leave" anywhere while the chat is open: no (recommended), or under the header
    word?** Built: no line under the header; a cover's menu says it on Show All ("Until you
    leave"), and VoiceOver reads it with that action. The covers coming back on leaving, and Hide

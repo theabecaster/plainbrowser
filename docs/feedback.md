@@ -14,8 +14,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   tapped, never every hidden message in the chat; (2) a new message that would be hidden arrives
   covered, even while others are shown; (3) his own answer, the same day: the Face ID unlock lasts
   "Until I leave the chat": one Face ID per visit to a chat, later taps in that visit show at
-  once, and everything covers again on leaving. Built that way, with one difference the lead
-  decided (2026-12-10, docs/decisions.md): Hide Again, or hiding the last message that shows, also ends the
+  once, and everything covers again on leaving. Built that way, and (4) accepted by the owner the
+  same day ("sounds good to me"): Hide Again, or hiding the last message that shows, also ends the
   visit, so the next show asks (otherwise a cover put back by hand would open for anyone who taps
   it).
 - **The bottom bar stutters while scrolling, on a regular iPhone (owner, 2026-12-09, a TestFlight

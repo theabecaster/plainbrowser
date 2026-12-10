@@ -15084,6 +15084,15 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
   ran past 2 minutes. The same signature shows on origin/dev in AutoFillTests (typing into the
   search field). The banned appeal gets a 300 s ceiling, the runner's cap, which its four
   idle-waiting actions fit (rounds 29 to 31). No plan runs NoticesTests on an iPad.
+- Notices under Reduce Motion use the project's own form (`crossfadesUnderReduceMotion` with no
+  animation on the change), not `Motion.crossfadeAnimation` on the change: a frame strip with
+  Reduce Motion on showed Sign Out sliding as the ban's entry arrived, because an ease still moves
+  what changes place (docs/ui-motion.md §4.4). The list, an entry, the appeal field and the banned
+  Passport now take their places at once inside a 0.2 s crossfade (rounds 35 to 39). The
+  Passport's own screen change and its scan line (`PassportView.swift`, from dev) still use the
+  crossfade curve: left to the Passport's owner.
+- The Notices tests leave Plain for Settings (`leaveForAnotherApp`), not Home: Home does not
+  background Plain on the iPhone Duo simulator, and two tests failed there.
 - **The banned Passport's buttons move with the ban's entry.** The strip showed Sign Out and
   Delete Account jump 41 pt in one frame while the notice above eased in. The animation now sits
   on the stack that holds both.

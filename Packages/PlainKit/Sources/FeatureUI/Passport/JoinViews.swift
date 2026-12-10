@@ -214,6 +214,13 @@ struct JoinCodeView: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(JoinWording.codeSpoken)
                     .accessibilityIdentifier("joinCode")
+            } else if isDimmed {
+                // A wait with no code yet: a still mark, never a spinner that suggests work.
+                Image(systemName: service.joinCode == .offline ? Glyph.offline.rawValue : Glyph.waiting.rawValue)
+                    .font(.largeTitle)
+                    .foregroundStyle(Style.inkSecondary)
+                    .transition(.opacity)
+                    .accessibilityHidden(true)
             } else {
                 ProgressView().transition(.opacity)
             }

@@ -14422,7 +14422,11 @@ stays on the Messages sheet; it should dismiss then and just show me the link I 
     up next).
   - A post card: the post viewer over the chat, which stays inside Messages by design
     (`openPostViewer`); its Open as Tab and a card's zoom into a tab close Messages as part of
-    their own motion (`.placed`), as before.
+    their own motion (`.placed`), as before. Its Show Website is a page asked for: the viewer's
+    page becomes a tab first (`postFrameWillShowWebsite`, then Open as Tab's way), then the
+    website loads in it. Beside the page the pane stays.
+  - A fold or unfold while the viewer's own zoom runs: Messages follows the layout at the zoom's
+    end, as after a card's zoom into a tab (`messagesFollowLayout`).
   - A link's menu (the post viewer's page over a chat), Open in New Tab, Open in Private Tab,
     Open in Other Pane, and the "Opened in background" toast's Show (`tab(_:open:placement:)`):
     give the page back. Open in Background and Open in New Window keep Messages.

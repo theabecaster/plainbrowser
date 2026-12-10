@@ -1,0 +1,50 @@
+# Literals the scanner sees that a person never does, one per line: file<TAB>literal (or * for the whole file)<TAB>why.
+# scripts/l10n.py lint fails on a line that no longer matches anything. See docs/localization.md.
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillClassifier.swift	*	form-field keywords and autocomplete tokens matched against web pages, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	Amex	card-type spellings matched against a form's list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	April	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	August	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	China UnionPay	card-type spellings matched against a form's list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	December	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	Diners	card-type spellings matched against a form's list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	February	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	January	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	July	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	June	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	March	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	Master Card	card-type spellings matched against a form's list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	May	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	November	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	October	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	September	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillWording.swift	address/\(…)/\(…)	dedupe key for a save offer, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillWording.swift	card/\(…)/\(…)/\(…)/\(…)	dedupe key for a save offer, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/Regions.swift	*	state/province names and country aliases matched against form fields, never shown; Settings shows countries via Locale.current
+Packages/PlainKit/Sources/BrowserCore/CalendarFile.swift	*	iCalendar property names and Windows time-zone names parsed from .ics files, never shown
+Packages/PlainKit/Sources/BrowserCore/FixedChoices+ShortTitles.swift	*	title words matched to trim page titles (multilingual heuristics), never shown
+Packages/PlainKit/Sources/BrowserCore/HiddenItemsChoices.swift	*	internal marker id, never shown
+Packages/PlainKit/Sources/BrowserCore/PostFrame/EmbedHostPage.swift	*	HTML, CSS, JS and URL parameters of the embed host page, never shown
+Packages/PlainKit/Sources/BrowserCore/Proofs/PostCard.swift	Spotify	brand name, not translated
+Packages/PlainKit/Sources/BrowserCore/SearchEngine.swift	*	engine ids, URL templates, URL charset; engine names are brands (Google, DuckDuckGo, Bing, Brave Search, Kagi, Ecosia, Startpage, Yahoo, Perplexity, ChatGPT), not translated
+Packages/PlainKit/Sources/BrowserCore/ShortTitles/ShortTitleGuard.swift	*	labels stripped from the model's answer, never shown
+Packages/PlainKit/Sources/BrowserCore/ShortTitles/TitleShortener.swift	*	separators matched in page titles, never shown
+Packages/PlainKit/Sources/PlainSQLite/Backend/Connection.swift	*	SQL and SQLite error text for logs and crashes, never shown (errors shown are Plain's own)
+Packages/PlainKit/Sources/PlainSQLite/Backend/ObservationRegistry.swift	*	SQLite internal error text, never shown
+Packages/PlainKit/Sources/PlainSQLite/Frontend/DatabaseError.swift	*	SQLite error descriptions for logs, never shown
+Packages/PlainKit/Sources/PlainSQLite/Frontend/DatabaseValue.swift	*	debug description, never shown
+Packages/PlainKit/Sources/PlainSQLite/Frontend/Migrator.swift	*	migration error text for logs and crashes, never shown
+Packages/PlainKit/Sources/PlainSQLite/Frontend/Records.swift	*	programmer error text, never shown
+Packages/PlainKit/Sources/PlainSQLite/Frontend/Row.swift	*	programmer error text, never shown
+Packages/PlainKit/Sources/PlainSQLite/Frontend/StatementArguments.swift	*	SQL argument error text for logs, never shown
+Packages/PlainKit/Sources/Soundtrack/HapticCompanionPlayer.swift	*	trace log lines, never shown
+Packages/PlainKit/Sources/Soundtrack/HapticScore.swift	*	Core Haptics AHAP dictionary keys, never shown
+Packages/PlainKit/Sources/Soundtrack/SoundtrackPlayer.swift	*	trace log lines, never shown
+Packages/PlainKit/Sources/Soundtrack/SoundtrackSessionWatch.swift	*	trace log lines, never shown
+Packages/PlainKit/Sources/Storage/AutoFillStore.swift	*	Keychain service names, DEBUG probe, and seed data only for isolated test runs (-PlainAutoFillSeed), never shown in Release use
+Packages/PlainKit/Sources/Storage/Favorites.swift	*	SQL, never shown
+Packages/PlainKit/Sources/Storage/History.swift	*	SQL and FTS patterns, never shown
+Packages/PlainKit/Sources/Storage/HistorySearchIndex.swift	*	SQL, never shown
+Packages/PlainKit/Sources/Storage/ProfileData.swift	*	precondition message, never shown
+Packages/PlainKit/Sources/Storage/Schema.swift	*	SQL, never shown
+Packages/PlainKit/Sources/Storage/Sync.swift	*	SQL, never shown
+Packages/PlainKit/Sources/Storage/SyncSchema.swift	*	SQL triggers, never shown

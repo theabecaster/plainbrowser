@@ -174,13 +174,13 @@ LOCALIZED_BEFORE = re.compile(
     r'\bPicker\(|\bMenu\(|\bLink\(|\bTextField\(|\bSecureField\(|\.accessibilityLabel\(|\.accessibilityHint\(|'
     r'\.accessibilityValue\(|\.help\(|\bLabeledContent\(|\bContentUnavailableView\(|\bProgressView\(|\bStepper\(|'
     r'\.accessibilityAction\(\s*named:|\.badge\(|\bShareLink\(|\bControlGroup\(|\bGroupBox\(|\bDisclosureGroup\(|'
-    r'\.searchable\([^()]*prompt:|\.navigationSubtitle\(|\.accessibilityInputLabels\(\[)\s*$')
+    r'\.searchable\([^()]*prompt:|\.navigationSubtitle\(|\.accessibilityInputLabels\(\[|\bdefaultValue:)\s*$')
 # A localized call whose literal comes after other words: `Text(flag ? "A" : "B")`, `String(localized: x ? "A" : "B")`.
 LOCALIZED_TERNARY = re.compile(r'(?:\bText\(|String\(\s*localized:|Button\(|Label\()[^()"]*\?\s*(?:"[^"]*"\s*:\s*)?$')
 VERBATIM_BEFORE = re.compile(r'(?:Text\(\s*verbatim:|verbatim:)\s*$')
 # Code, not words for a person: the literal is a key, name, id, format, query or log.
 NOT_SHOWN_BEFORE = re.compile(
-    r'(?:accessibilityIdentifier|\bidentifier:|\bid:|forKey:|forKeyPath:|systemName:|systemImage:|\bnamed:|'
+    r'(?:\bcomment:|accessibilityIdentifier|\bidentifier:|\bid:|forKey:|forKeyPath:|systemName:|systemImage:|\bnamed:|'
     r'UserDefaults|URL\(string:|URLComponents\(string:|evaluateJavaScript\(|callAsyncJavaScript\(|NSPredicate\(format:|'
     r'Notification\.Name\(|forResource:|ofType:|withExtension:|subsystem:|category:|\bLogger\(|\blogger\.|\blog\.|'
     r'os_log\(|signpost|Signpost|print\(|debugPrint\(|NSLog\(|fatalError\(|precondition\(|preconditionFailure\(|'

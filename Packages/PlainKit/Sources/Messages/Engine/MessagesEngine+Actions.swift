@@ -258,10 +258,15 @@ extension MessagesEngine {
     /// - Parameter answered: the caller holds the server's answer for that bundle and settles
     ///   the row right after this returns: the row waits `messagesHandoffSettleWait` before the
     ///   outbox may post it, so the two never race into a post nobody needs.
+    /// - Parameter keepsDraft: a message the person did not write in the composer (a mention
+    ///   card, design §2.2 step 2): the chat's saved draft stays.
+    /// - Parameter condition: runs first in the transaction, once the conversation is found;
+    ///   false stores nothing (what it wrote commits). A mention card's recheck and claim.
     @discardableResult
     func store(
         _ message: OutgoingMessage, id: String, conversationID: String, sealed: Data? = nil, answered: Bool = false,
-        uploaded: HandoffRecord.Picture? = nil, fromShare: Bool = false
+        uploaded: HandoffRecord.Picture? = nil, fromShare: Bool = false, keepsDraft: Bool = false,
+        condition: (@Sendable (Database) throws -> Bool)? = nil
     ) async -> Bool {
         // A notification's reply can be the first thing a background launch does.
         await boot()
@@ -329,13 +334,14 @@ extension MessagesEngine {
             )
         }
 
-        enum Stored { case unknownConversation, exists, new(conversationRow: Int64, messageID: Int64, reply: (ID16, ID16)?) }
+        enum Stored { case unknownConversation, declined, exists, new(conversationRow: Int64, messageID: Int64, reply: (ID16, ID16)?) }
         // The bubble and its outbox row commit together, so a quit can neither lose the send nor
         // leave a bubble that never goes.
         // Not stored: false, and the caller keeps the words (the composer, a notification's
         // reply as the draft, the Share extension's record).
         let stored = await store.attempt("messages.storeMessage") { db -> Stored in
             guard let conversationRow = try db.conversationRowID(conversation) else { return .unknownConversation }
+            if let condition, try !condition(db) { return .declined }
             let me = try db.contactID(own.account, nowMs: now)
             try Self.replyAccepts(conversationRow: conversationRow, in: db)
             // The id was used before (a handoff record imported twice, a message already consumed).
@@ -372,7 +378,7 @@ extension MessagesEngine {
             // Until the server gives it a `seq`, it sorts after every ordered message (S5).
             try db.execute(sql: "UPDATE message SET sort_key = ? WHERE id = ?", arguments: [(Int64(1) << 62) + messageID, messageID])
             try db.execute(sql: "UPDATE conversation SET last_activity_at = max(last_activity_at, ?) WHERE id = ?", arguments: [Int64(now), conversationRow])
-            try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [conversationRow])
+            if !keepsDraft { try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [conversationRow]) }
             let replyTarget = reply.map { ($0.client, $0.author) }
             try Self.enqueue(content(firstCard, reply: replyTarget), kind: .message, clientID: client, conversationRow: conversationRow, messageID: messageID, nowMs: now, in: db)
             if let sealed {

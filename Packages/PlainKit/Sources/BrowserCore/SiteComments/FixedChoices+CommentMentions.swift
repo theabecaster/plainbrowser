@@ -27,6 +27,10 @@ extension FixedChoices {
     /// (`GET /v1/comments/{id}/mine`) is asked only once the last DELETE is this old, so no
     /// earlier request is still in flight to change the answer.
     public static let commentMentionDeleteSettleAfter: TimeInterval = 10 * 60
+    /// How many times a mention row's tap looks its card up again when the card's chat changed
+    /// while the route waited for the window: a chat that keeps changing past this sends the
+    /// tap down the chat path rather than holding it.
+    public static let commentMentionRelookups = 3
     /// A mention's name, in Unicode scalars: the profile name's own limit, so any name a friend
     /// can set fits.
     public static let commentMentionNameScalars = 64

@@ -288,6 +288,10 @@ actor MessagesEngine: MessagesBackend {
     var trustReconciled: Set<String> = []
     var settingsSyncing = false
     var settingsAgain = false
+    /// Settings passes started, and the calls waiting for a pass that began after them
+    /// (`syncSettings`), each told whether that pass read the record.
+    var settingsPasses: UInt64 = 0
+    var settingsWaiters: [(pass: UInt64, done: CheckedContinuation<Bool, Never>)] = []
     var historyFlushing = false
     var historyFlushAgain = false
     /// Flush passes started, and the calls waiting for a pass to end (`flushHistory`).
@@ -297,7 +301,7 @@ actor MessagesEngine: MessagesBackend {
     var historyReadAgain = false
     /// Read passes started, and the calls waiting for a pass to end (`readHistory`).
     var historyReadPasses: UInt64 = 0
-    var historyReadWaiters: [(pass: UInt64, done: CheckedContinuation<Void, Never>)] = []
+    var historyReadWaiters: [(pass: UInt64, done: CheckedContinuation<Bool, Never>)] = []
     /// An upload waits out `historyUploadDelay`; batches meanwhile join it.
     var historyFlushScheduled = false
     /// Senders whose device lists one history pass already fetched again (review N7).
@@ -416,6 +420,9 @@ actor MessagesEngine: MessagesBackend {
     func setCommentUpkeepEvery(_ value: TimeInterval?) { commentUpkeepEvery = value }
     var commentUpkeepTask: Task<Void, Never>?
     var commentUpkeepRunning = false
+    /// Tests run something between a post's answer and its cards' enqueue (a Clear, a Delete).
+    var commentMentionBeforeEnqueue: (@Sendable () async -> Void)?
+    func setCommentMentionBeforeEnqueue(_ work: (@Sendable () async -> Void)?) { commentMentionBeforeEnqueue = work }
 
     private var continuations: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
 
@@ -443,6 +450,8 @@ actor MessagesEngine: MessagesBackend {
     private func addContinuation(_ key: UUID, _ continuation: AsyncStream<MessagesBackendEvent>.Continuation) async {
         continuations[key] = continuation
         await boot()
+        // Pending Deletes before the account: no comment screen reads a thread without them.
+        continuation.yield(.commentsDeleting(await commentsDeleting()))
         continuation.yield(.account(accountState))
         continuation.yield(.connection(connection))
         continuation.yield(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))

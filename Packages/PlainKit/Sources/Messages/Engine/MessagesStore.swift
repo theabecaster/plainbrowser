@@ -316,6 +316,35 @@ final class MessagesStore: Sendable {
                 ) WITHOUT ROWID;
                 """)
         }
+        // Comment mentions, review C1 (2026-12-10, design §2.2 steps 1 and 2): a row is the
+        // reservation, keyed by comment and recipient; its card's `client_id` (a UUIDv7 the
+        // server refuses after 30 days, the NSE after 7) is minted only when the card first
+        // enters the outbox, so `client_id` is NULL until then. Rows from m15 that never had a
+        // card lose the id minted at Post; `queued` and `unsent` rows keep theirs.
+        m.registerMigration("m16.comment-mention-client-at-enqueue") { db in
+            try db.execute(sql: """
+                CREATE TABLE comment_mention_new (
+                  comment_id TEXT NOT NULL,
+                  host TEXT NOT NULL,
+                  page TEXT,
+                  created_at INTEGER NOT NULL,
+                  last_attempt_at INTEGER NOT NULL,
+                  recipient_account TEXT NOT NULL,
+                  client_id BLOB,
+                  state INTEGER NOT NULL,
+                  post_unknown INTEGER NOT NULL DEFAULT 0,
+                  PRIMARY KEY (comment_id, recipient_account)
+                ) WITHOUT ROWID;
+                INSERT INTO comment_mention_new
+                  (comment_id, host, page, created_at, last_attempt_at, recipient_account, client_id, state, post_unknown)
+                  SELECT comment_id, host, page, created_at, last_attempt_at, recipient_account,
+                    CASE WHEN state IN (2, 4) THEN client_id END, state, post_unknown
+                  FROM comment_mention;
+                DROP TABLE comment_mention;
+                ALTER TABLE comment_mention_new RENAME TO comment_mention;
+                CREATE INDEX comment_mention_on_recipient ON comment_mention(recipient_account, created_at);
+                """)
+        }
         return m
     }
 

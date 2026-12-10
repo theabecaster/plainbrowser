@@ -25,6 +25,17 @@ enum CommentMentionState: Int64 {
     case unsent = 4
 }
 
+/// What freezing a post's recipients came to (design §2.2 step 1).
+enum CommentMentionFreeze: Sendable, Equatable {
+    /// No recipients and no rows: the post only posts.
+    case none
+    /// The comment has rows to settle.
+    case frozen
+    /// The reservations could not be written: the post must not be sent (a name is never
+    /// published without its notification work).
+    case failed
+}
+
 /// What a lookup of one's comment found.
 enum CommentLookup: Sendable {
     case found(Comment)
@@ -148,11 +159,14 @@ extension MessagesEngine {
         await boot()
         let key = Self.commentKey(draft.commentID)
         let frozen = await freezeCommentMentions(draft)
+        // The reservations commit before the post is sent; not written, the post fails with
+        // today's line ("Couldn't post.") and Try Again freezes them again.
+        if frozen == .failed { return .failure(.server) }
         commentPostsInFlight[key, default: 0] += 1
         let result = await post()
         commentPostsInFlight[key] = (commentPostsInFlight[key] ?? 1) - 1
         if commentPostsInFlight[key] == 0 { commentPostsInFlight[key] = nil }
-        guard frozen else { return result }
+        guard frozen == .frozen else { return result }
         switch result {
         case .success(let comment):
             await deliverCommentMentions(comment, host: draft.host)
@@ -162,22 +176,21 @@ extension MessagesEngine {
         return result
     }
 
-    /// Step 1: one row per recipient, upserted. An existing row keeps its `client_id`; unless
-    /// `queued` or `unsent` it takes this Post's page and time and goes `waiting`; a new one gets
-    /// a fresh UUIDv7 `client_id`. A row whose friend is no longer in the set is `cancelled`.
-    /// True when the comment has rows to settle.
+    /// Step 1: one row per recipient, upserted: the reservation, keyed by comment and recipient.
+    /// Unless `queued` or `unsent` an existing row takes this Post's page and time and goes
+    /// `waiting`; a new one is `waiting` with no `client_id` (minted when its card first enters
+    /// the outbox, step 2). A row whose friend is no longer in the set is `cancelled`.
     @discardableResult
-    func freezeCommentMentions(_ draft: CommentMentionDraft) async -> Bool {
-        guard let store, let own else { return false }
+    func freezeCommentMentions(_ draft: CommentMentionDraft) async -> CommentMentionFreeze {
+        var named = [String]()
+        for account in draft.recipients.map({ $0.lowercased() }) where ID16(uuidString: account) != nil && !named.contains(account) {
+            named.append(account)
+        }
+        guard let store, let own else { return named.isEmpty ? .none : .failed }
         let key = Self.commentKey(draft.commentID)
         let host = draft.host
         let page = CommentMentionRules.page(draft.page, host: host) == nil ? nil : draft.page
-        var recipients = [String]()
-        for account in draft.recipients.map({ $0.lowercased() })
-        where ID16(uuidString: account) != nil && account != own.account.uuidString && !recipients.contains(account) {
-            recipients.append(account)
-        }
-        recipients = Array(recipients.prefix(FixedChoices.commentMentionsPerComment))
+        let recipients = Array(named.filter { $0 != own.account.uuidString }.prefix(FixedChoices.commentMentionsPerComment))
         let now = nowMs
         let chosen = recipients
         let done = await store.attempt("messages.commentMentionFreeze") { db -> Bool in
@@ -209,18 +222,16 @@ extension MessagesEngine {
             for account in chosen where !existing.contains(where: { $0.account == account }) {
                 try db.execute(
                     sql: """
-                        INSERT INTO comment_mention (comment_id, host, page, created_at, last_attempt_at, recipient_account, client_id, state)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        INSERT INTO comment_mention (comment_id, host, page, created_at, last_attempt_at, recipient_account, state)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
                         """,
-                    arguments: [
-                        key, host, page, Int64(now), Int64(now), account, Identifiers.makeClientID(nowMs: now).bytes,
-                        CommentMentionState.waiting.rawValue,
-                    ]
+                    arguments: [key, host, page, Int64(now), Int64(now), account, CommentMentionState.waiting.rawValue]
                 )
             }
             return try db.int("SELECT 1 FROM comment_mention WHERE comment_id = ? LIMIT 1", [key]) != nil
         }
-        return done ?? false
+        guard let done else { return chosen.isEmpty ? .none : .failed }
+        return done ? .frozen : .none
     }
 
     /// Step 3, and step 4's unknown outcome. A refusal of a post whose id never had an unknown
@@ -251,8 +262,10 @@ extension MessagesEngine {
     /// Step 2: the server's answer (a 201, a retry's 201, or the comment found by `one`). Each
     /// `waiting` row is checked for safety only (still a friend, not blocked, in the answer's
     /// `mentions`); a row that fails is `cancelled`, nobody is added or promoted. Each row that
-    /// passes becomes one card in its DM under the row's own `client_id` (an outbox row already
-    /// holding it is never added twice), then `queued`. Returns the cards queued.
+    /// passes becomes one card in its DM: the recheck (`claimCommentMention`), a fresh
+    /// `client_id`, the message and its outbox row and `queued` commit in one transaction, so a
+    /// Clear History and Data or a confirmed Delete in between sends nothing; the DM's saved
+    /// draft stays. Returns the cards queued.
     @discardableResult
     func deliverCommentMentions(_ comment: Comment, host: String) async -> Int {
         guard let store, let own, comment.authorID?.lowercased() == own.account.uuidString,
@@ -264,14 +277,13 @@ extension MessagesEngine {
         let waits = waitsSQL()
         struct Pass: Sendable {
             var account: String
-            var client: ID16
             var page: String?
             var conversation: String
         }
         let passes = await store.attempt("messages.commentMentionAnswer") { db -> [Pass] in
             var passes = [Pass]()
             let rows = try Row.fetchAll(
-                db, sql: "SELECT recipient_account, client_id, page FROM comment_mention WHERE comment_id = ? AND state = ?",
+                db, sql: "SELECT recipient_account, page FROM comment_mention WHERE comment_id = ? AND state = ?",
                 arguments: [key, CommentMentionState.waiting.rawValue]
             )
             for row in rows {
@@ -280,33 +292,64 @@ extension MessagesEngine {
                 // card: the server stored no mention and readers see plain words.
                 var conversation: String?
                 if mentioned?.contains(account) == true { conversation = try Self.friendDM(account, waits: waits, in: db) }
-                guard let conversation, let client = ID16(blob: row["client_id"] as Data) else {
-                    try db.execute(
-                        sql: "UPDATE comment_mention SET state = ? WHERE comment_id = ? AND recipient_account = ? AND state = ?",
-                        arguments: [CommentMentionState.cancelled.rawValue, key, account, CommentMentionState.waiting.rawValue]
-                    )
+                guard let conversation else {
+                    try Self.cancelCommentMention(key, account: account, in: db)
                     continue
                 }
-                passes.append(Pass(account: account, client: client, page: row["page"], conversation: conversation))
+                passes.append(Pass(account: account, page: row["page"], conversation: conversation))
             }
             return passes
         } ?? []
+        if !passes.isEmpty, let work = commentMentionBeforeEnqueue { await work() }
         var queued = 0
         for pass in passes {
             var card = MessageCard(url: link, title: host, caption: comment.body, handle: comment.handle ?? own.handle)
             card.commentMention = CommentMentionCard(page: CommentMentionRules.page(pass.page, host: host))
-            guard await self.store(OutgoingMessage(text: "", card: card), id: pass.client.uuidString, conversationID: pass.conversation)
-            else { continue }
-            await store.attempt("messages.commentMentionQueued") { db -> Void in
-                try db.execute(
-                    sql: "UPDATE comment_mention SET state = ? WHERE comment_id = ? AND recipient_account = ? AND state = ?",
-                    arguments: [CommentMentionState.queued.rawValue, key, pass.account, CommentMentionState.waiting.rawValue]
-                )
-            }
+            let client = Identifiers.makeClientID(nowMs: nowMs)
+            let account = pass.account, conversation = pass.conversation
+            guard await self.store(
+                OutgoingMessage(text: "", card: card), id: client.uuidString, conversationID: conversation, keepsDraft: true,
+                condition: { db in try Self.claimCommentMention(key, account: account, conversation: conversation, client: client, waits: waits, in: db) }
+            ) else { continue }
             queued += 1
         }
         signposter.endInterval(Signposts.commentsMentionSend, interval, "\(queued)")
         return queued
+    }
+
+    /// In the transaction that puts a mention card in the outbox: the reservation still
+    /// `waiting` (not cleared, not settled meanwhile), no retraction of its comment, and still
+    /// eligible (its DM the friend's, accepted, the friend not blocked). Passing, it takes the
+    /// card's fresh `client_id` and goes `queued`; no longer eligible, `cancelled`; under a
+    /// Delete still pending it stays `waiting` (a refused Delete leaves the comment, and the
+    /// reconcile sends it then). False: nothing is stored.
+    nonisolated static func claimCommentMention(
+        _ key: String, account: String, conversation: String, client: ID16, waits: String, in db: Database
+    ) throws -> Bool {
+        guard try db.int(
+            "SELECT 1 FROM comment_mention WHERE comment_id = ? AND recipient_account = ? AND state = ?",
+            [key, account, CommentMentionState.waiting.rawValue]
+        ) != nil else { return false }
+        if let phase = try db.int("SELECT phase FROM comment_retraction WHERE comment_id = ?", [key]) {
+            if phase == 1 { try cancelCommentMention(key, account: account, in: db) }
+            return false
+        }
+        guard try friendDM(account, waits: waits, in: db) == conversation else {
+            try cancelCommentMention(key, account: account, in: db)
+            return false
+        }
+        try db.execute(
+            sql: "UPDATE comment_mention SET client_id = ?, state = ? WHERE comment_id = ? AND recipient_account = ? AND state = ?",
+            arguments: [client.bytes, CommentMentionState.queued.rawValue, key, account, CommentMentionState.waiting.rawValue]
+        )
+        return true
+    }
+
+    nonisolated static func cancelCommentMention(_ key: String, account: String, in db: Database) throws {
+        try db.execute(
+            sql: "UPDATE comment_mention SET state = ? WHERE comment_id = ? AND recipient_account = ? AND state = ?",
+            arguments: [CommentMentionState.cancelled.rawValue, key, account, CommentMentionState.waiting.rawValue]
+        )
     }
 
     /// The server id of this account's DM with `account` when they are friends on this phone: an
@@ -389,9 +432,10 @@ extension MessagesEngine {
 
     // MARK: The 24-hour count (design §2.3)
 
-    /// For each friend: the union, by `client_id`, of this device's rows (`waiting`, `queued`,
-    /// `unsent`, other comments' only) and the mention cards from this account it holds in that
-    /// DM, in the last 24 hours. A card and its row count once.
+    /// For each friend, in the last 24 hours: this device's `waiting` rows (other comments' only;
+    /// each counts once, it has no card yet) plus the union, by `client_id`, of its `queued` and
+    /// `unsent` rows (other comments' only) and the mention cards from this account it holds in
+    /// that DM. A card and its row count once.
     func commentMentionCounts(accountIDs: [String], excluding commentID: UUID?) async -> [String: Int] {
         guard let store, let own else { return [:] }
         let since = Int64(nowMs) - Int64(FixedChoices.commentMentionWindow * 1000)
@@ -408,14 +452,18 @@ extension MessagesEngine {
         return (try? await store.read { db -> [String: Int] in
             var out = [String: Int]()
             for account in accounts {
+                let waiting = try db.int(
+                    "SELECT count(*) FROM comment_mention WHERE recipient_account = ? AND state = ? AND created_at >= ? AND comment_id != ?",
+                    [account, CommentMentionState.waiting.rawValue, since, excluded]
+                ) ?? 0
                 var clients = Set<Data>()
                 for row in try Row.fetchAll(
                     db,
-                    sql: "SELECT client_id FROM comment_mention WHERE recipient_account = ? AND state IN (?, ?, ?) AND created_at >= ? AND comment_id != ?",
-                    arguments: [
-                        account, CommentMentionState.waiting.rawValue, CommentMentionState.queued.rawValue, CommentMentionState.unsent.rawValue,
-                        since, excluded,
-                    ]
+                    sql: """
+                        SELECT client_id FROM comment_mention
+                        WHERE recipient_account = ? AND state IN (?, ?) AND client_id IS NOT NULL AND created_at >= ? AND comment_id != ?
+                        """,
+                    arguments: [account, CommentMentionState.queued.rawValue, CommentMentionState.unsent.rawValue, since, excluded]
                 ) {
                     clients.insert(row["client_id"])
                 }
@@ -435,7 +483,7 @@ extension MessagesEngine {
                     else { continue }
                     clients.insert(row["client_id"])
                 }
-                out[account] = clients.count
+                out[account] = Int(waiting) + clients.count
             }
             return out
         }) ?? [:]
@@ -461,20 +509,30 @@ extension MessagesEngine {
         await boot()
         guard let store else { return .notDeleted(.notSignedIn) }
         let key = Self.commentKey(id)
-        // The row is written before the request goes.
+        let sentAt = nowMs
+        // The row, and when this request leaves, are written before it goes: a kill while it is
+        // on its way never leaves an older time for `/mine` to settle against.
         let written: Void? = await store.attempt("messages.commentRetraction") { db -> Void in
             try db.execute(
                 sql: "INSERT OR IGNORE INTO comment_retraction (comment_id, host, tapped_at) VALUES (?, ?, ?)",
                 arguments: [key, host, Int64(tap)]
             )
+            try Self.recordDeleteSent(key, at: sentAt, in: db)
         }
         guard written != nil else { return .notDeleted(.server) }
         publishCommentsDeleting()
         commentDeletesInFlight.insert(key)
-        let sentAt = nowMs
         let result = await sendCommentDelete(id)
         commentDeletesInFlight.remove(key)
         return await settleDelete(key, id: id, result: result, sentAt: sentAt)
+    }
+
+    /// A DELETE of `key` leaves at `ms`: recorded before it is sent (never moved back).
+    nonisolated static func recordDeleteSent(_ key: String, at ms: UInt64, in db: Database) throws {
+        try db.execute(
+            sql: "UPDATE comment_retraction SET last_sent_at = max(coalesce(last_sent_at, 0), ?) WHERE comment_id = ? AND phase = 0",
+            arguments: [Int64(ms), key]
+        )
     }
 
     /// Applies one DELETE's result to its retraction row.
@@ -560,12 +618,13 @@ extension MessagesEngine {
                 }
             } else {
                 // A row nobody is sending: whatever became of the request before, its outcome
-                // is unknown.
-                await store.attempt("messages.commentRetractionRepeat") { db -> Void in
-                    try db.execute(sql: "UPDATE comment_retraction SET unknown = 1 WHERE comment_id = ? AND phase = 0", arguments: [row.key])
-                }
-                commentDeletesInFlight.insert(row.key)
+                // is unknown. This attempt is recorded before it leaves; not recorded, it waits.
                 let sentAt = nowMs
+                guard await store.attempt("messages.commentRetractionRepeat", { db -> Void in
+                    try db.execute(sql: "UPDATE comment_retraction SET unknown = 1 WHERE comment_id = ? AND phase = 0", arguments: [row.key])
+                    try Self.recordDeleteSent(row.key, at: sentAt, in: db)
+                }) != nil else { continue }
+                commentDeletesInFlight.insert(row.key)
                 let result = await sendCommentDelete(id)
                 commentDeletesInFlight.remove(row.key)
                 _ = await settleDelete(row.key, id: id, result: result, sentAt: sentAt)
@@ -601,36 +660,53 @@ extension MessagesEngine {
     /// Takes back every **mention card** (never an ordinary comment card) from this account whose
     /// `url` names the comment, through the existing unsend path: a card that never left the
     /// outbox is dropped, one whose upload may have landed waits for its `seq`. Only within the
-    /// recipients' 24 hours from the tap; past them the unsends are skipped.
+    /// recipients' 24 hours from the tap; past them the unsends are skipped. The work is done
+    /// (`unsends_done`) only once every card has a durable outcome: its unsend stored, or a
+    /// definite no (gone, already unsent, past its window). A read or a write that failed
+    /// leaves it owed, and the next upkeep runs it again.
     private func takeBackMentionCards(_ key: String, id: UUID) async {
         guard let store, let own else { return }
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.commentsMentionUnsend, id: signposter.makeSignpostID())
-        let row = try? await store.read { db in
-            try Row.fetchOne(db, sql: "SELECT host, tapped_at FROM comment_retraction WHERE comment_id = ? AND phase = 1", arguments: [key])
-                .map { (host: $0["host"] as String, tapped: UInt64($0["tapped_at"] as Int64)) }
-        }
         var count = 0
-        if let row = row ?? nil, nowMs <= row.tapped + UInt64(FixedChoices.commentMentionWindow * 1000),
+        defer { signposter.endInterval(Signposts.commentsMentionUnsend, interval, "\(count)") }
+        let row: (host: String, tapped: UInt64)?
+        do {
+            row = try await store.read { db in
+                try Row.fetchOne(db, sql: "SELECT host, tapped_at FROM comment_retraction WHERE comment_id = ? AND phase = 1", arguments: [key])
+                    .map { (host: $0["host"] as String, tapped: UInt64($0["tapped_at"] as Int64)) }
+            }
+        } catch {
+            Self.logFailure("messages.commentRetractionRead", error)
+            return
+        }
+        if let row, nowMs <= row.tapped + UInt64(FixedChoices.commentMentionWindow * 1000),
            let url = SiteCommentLink.url(host: row.host, comment: id)?.absoluteString {
-            for card in await ownMentionCards(url: url, own: own.account) {
+            guard let cards = await ownMentionCards(url: url, own: own.account) else { return }
+            var settled = true
+            for card in cards {
                 do {
                     try await unsendMessage(messageID: card.message, conversationID: card.conversation, retracting: true)
                     count += 1
+                } catch let error as MessagesError where [.notFound, .notAllowed, .tooLate].contains(error) {
+                    // A definite no: nothing of that card is left to take back.
+                    Self.logFailure("messages.commentMentionUnsend", error)
                 } catch {
                     Self.logFailure("messages.commentMentionUnsend", error)
+                    settled = false
                 }
             }
+            guard settled else { return }
         }
         await store.attempt("messages.commentRetractionDone") { db -> Void in
             try db.execute(sql: "UPDATE comment_retraction SET unsends_done = 1 WHERE comment_id = ? AND phase = 1", arguments: [key])
         }
-        signposter.endInterval(Signposts.commentsMentionUnsend, interval, "\(count)")
     }
 
     /// This account's mention cards naming `url` that are not unsent: (client id, conversation).
-    private func ownMentionCards(url: String, own: ID16) async -> [(message: String, conversation: String)] {
-        (try? await store?.read { db -> [(message: String, conversation: String)] in
+    /// Nil when they could not be read.
+    private func ownMentionCards(url: String, own: ID16) async -> [(message: String, conversation: String)]? {
+        try? await store?.read { db -> [(message: String, conversation: String)] in
             try Row.fetchAll(
                 db,
                 sql: """
@@ -644,7 +720,7 @@ extension MessagesEngine {
                       let client = ID16(blob: r["client_id"] as Data) else { return nil }
                 return (message: client.uuidString, conversation: r["server_id"] as String)
             }
-        }) ?? []
+        }
     }
 
     /// A mention card of a confirmed retraction that reached this device after it (a self copy
@@ -658,7 +734,7 @@ extension MessagesEngine {
         }) ?? []
         for row in rows {
             guard let id = UUID(uuidString: row.key), let url = SiteCommentLink.url(host: row.host, comment: id)?.absoluteString else { continue }
-            for card in await ownMentionCards(url: url, own: own.account) {
+            for card in await ownMentionCards(url: url, own: own.account) ?? [] {
                 do { try await unsendMessage(messageID: card.message, conversationID: card.conversation, retracting: true) } catch {
                     Self.logFailure("messages.commentMentionLateUnsend", error)
                 }
@@ -668,14 +744,19 @@ extension MessagesEngine {
 
     /// The comments whose Delete is still being repeated, for the sheet.
     func publishCommentsDeleting() {
-        guard let store else {
+        guard store != nil else {
             emit(.commentsDeleting([]))
             return
         }
-        Task {
-            let keys = (try? await store.read { db in try String.fetchAll(db, sql: "SELECT comment_id FROM comment_retraction WHERE phase = 0") }) ?? []
-            self.emit(.commentsDeleting(Set(keys.compactMap(UUID.init(uuidString:)))))
-        }
+        Task { self.emit(.commentsDeleting(await self.commentsDeleting())) }
+    }
+
+    /// The comments whose Delete is still being repeated, as stored: a new subscriber has them
+    /// before the account (a restart's reopened thread keeps them hidden from its first read).
+    func commentsDeleting() async -> Set<UUID> {
+        guard let store else { return [] }
+        let keys = (try? await store.read { db in try String.fetchAll(db, sql: "SELECT comment_id FROM comment_retraction WHERE phase = 0") }) ?? []
+        return Set(keys.compactMap(UUID.init(uuidString:)))
     }
 
     // MARK: The upkeep

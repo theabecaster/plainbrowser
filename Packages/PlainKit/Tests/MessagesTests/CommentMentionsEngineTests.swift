@@ -161,11 +161,12 @@ import Testing
         return out
     }
 
-    private func clientIDs(_ d: TestDevice, _ id: UUID) async -> [Data] {
+    /// Each row's card id, by recipient; nil until its card is queued.
+    private func clientIDs(_ d: TestDevice, _ id: UUID) async -> [Data?] {
         let store = await d.engine.store
         return (try? await store?.read { db in
             try Row.fetchAll(db, sql: "SELECT client_id FROM comment_mention WHERE comment_id = ? ORDER BY recipient_account", arguments: [id.uuidString.lowercased()])
-                .map { $0["client_id"] as Data }
+                .map { $0["client_id"] as Data? }
         }) ?? []
     }
 
@@ -273,17 +274,19 @@ import Testing
         await stop([ana, ben.device, cy.device])
     }
 
-    @Test func test10c_test12_aRefusalLeavesRowsIdleAndTryAgainKeepsTheirIds() async throws {
+    @Test func test10c_test12_aRefusalLeavesRowsIdleAndTryAgainKeepsTheReservations() async throws {
         let (ana, friends, _) = try await scene(["ben", "cy"])
         let id = newComment()
         await post(ana, draft(id, friends)) { .failure(.blockedText) }
         #expect(await states(ana, id) == [friends[0].id: .idle, friends[1].id: .idle])
-        let before = await clientIDs(ana, id)
+        // No card yet: no `client_id` yet.
+        #expect(await clientIDs(ana, id) == [nil, nil])
         #expect(await cards(ana, in: friends[0].dm).isEmpty)
-        // Try Again, the same draft.
+        // Try Again, the same draft: the same two rows, each with its card's id now.
         let stored = comment(id, by: await ana.accountID, mentioning: friends.map(\.id))
         await post(ana, draft(id, friends)) { .success(stored) }
-        #expect(await clientIDs(ana, id) == before && before.count == 2)
+        let after = await clientIDs(ana, id)
+        #expect(after.count == 2 && after.allSatisfy { $0 != nil })
         #expect(await states(ana, id) == [friends[0].id: .queued, friends[1].id: .queued])
         try await eventually("both have one card") {
             let first = await mentionCards(friends[0].device, in: friends[0].dm).count
@@ -331,6 +334,104 @@ import Testing
         await stop([ana, ben.device])
     }
 
+    /// Review C1 item 10: the card's id was minted at Post and reused however late the
+    /// reconcile; the server refuses one over 30 days old, the NSE over 7. Now the reservation
+    /// has none until its card enters the outbox, and the card's id is that moment's.
+    @Test func test10d_c1_10_aReservationReconciledLateGetsAFreshClientIDAtEnqueue() async throws {
+        let (ana, friends, remote) = try await scene()
+        let ben = friends[0]
+        let id = newComment()
+        await ana.engine.freezeCommentMentions(draft(id, friends))
+        #expect(await clientIDs(ana, id) == [nil])
+        remote.keep(comment(id, by: await ana.accountID, mentioning: [ben.id]))
+        // Eight days on (the rows made that old; moving the clock that far would age the
+        // Messages session), and the clock past the Post.
+        let store = try #require(await ana.engine.store)
+        let eightDays = Int64(8 * 24 * 3_600_000)
+        try await store.write { db in
+            try db.execute(sql: "UPDATE comment_mention SET created_at = created_at - ?, last_attempt_at = last_attempt_at - ?", arguments: [eightDays, eightDays])
+        }
+        clock.advance(FixedChoices.commentMentionUnknownAfter + 1)
+        let reconciledAt = clock.now
+        await ana.engine.commentMentionsUpkeep()
+        #expect(await states(ana, id) == [ben.id: .queued])
+        let client = try #require(await clientIDs(ana, id).first.flatMap { $0 }.flatMap { ID16(blob: $0) })
+        #expect(try #require(Identifiers.clientIDTimestamp(client)) >= reconciledAt)
+        try await eventually("ben has the card") { await mentionCards(ben.device, in: ben.dm).count == 1 }
+        #expect(await cards(ben.device, in: ben.dm).first?.id.lowercased() == client.uuidString.lowercased())
+        await stop([ana, ben.device])
+    }
+
+    /// Review C1 item 1: the answer's check, the outbox write and `queued` were separate
+    /// transactions, so a Clear History and Data or a confirmed Delete in between still sent.
+    @Test func test10e_c1_1_aClearOrAConfirmedDeleteBeforeTheEnqueueSendsNothing() async throws {
+        let (ana, friends, remote) = try await scene()
+        let ben = friends[0]
+        let engine = ana.engine
+        // Clear History and Data between the answer and the enqueue.
+        let cleared = newComment()
+        let first = comment(cleared, by: await ana.accountID, mentioning: [ben.id])
+        await engine.setCommentMentionBeforeEnqueue { await engine.clearCommentMentions() }
+        await post(ana, draft(cleared, friends)) { .success(first) }
+        #expect(await states(ana, cleared).isEmpty)
+        // A Delete confirmed there.
+        let deleted = newComment()
+        let second = comment(deleted, by: await ana.accountID, mentioning: [ben.id])
+        remote.keep(second)
+        let tap = tapped(clock.now)
+        await engine.setCommentMentionBeforeEnqueue {
+            _ = await engine.deleteComment(deleted, host: Self.host, tappedAt: tap)
+        }
+        await post(ana, draft(deleted, friends)) { .success(second) }
+        #expect(await states(ana, deleted) == [ben.id: .cancelled])
+        await engine.setCommentMentionBeforeEnqueue(nil)
+        try await settled(ana, ben)
+        #expect(await cards(ben.device, in: ben.dm).isEmpty)
+        #expect(await cards(ana, in: ben.dm).isEmpty)
+        await stop([ana, ben.device])
+    }
+
+    /// Review C1 item 2: the card went in through the composer's path, which deletes the
+    /// chat's saved draft.
+    @Test func test10f_c1_2_aMentionCardKeepsTheDraft() async throws {
+        let (ana, friends, _) = try await scene()
+        let ben = friends[0]
+        await ana.engine.setDraft("half a thought", conversationID: ben.dm)
+        let id = newComment()
+        let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
+        await post(ana, draft(id, friends)) { .success(stored) }
+        #expect(await states(ana, id) == [ben.id: .queued])
+        #expect(await ana.engine.draft(conversationID: ben.dm) == "half a thought")
+        try await eventually("ben has the card") { await mentionCards(ben.device, in: ben.dm).count == 1 }
+        await stop([ana, ben.device])
+    }
+
+    /// Review C1 item 7: a failed reservation write still let the post go, publishing the
+    /// name with no notification work. The post is not sent and fails with today's line.
+    @Test func test10g_c1_7_aReservationWriteThatFailsSendsNoPost() async throws {
+        let (ana, friends, _) = try await scene()
+        let ben = friends[0]
+        try await ana.failWrites(.insert, on: "comment_mention")
+        let id = newComment()
+        let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
+        let posted = Flag()
+        let result = await post(ana, draft(id, friends)) {
+            posted.set()
+            return .success(stored)
+        }
+        #expect({ if case .failure(.server) = result { true } else { false } }())
+        #expect(!posted.isSet)
+        // No recipients: the post goes as ever.
+        let plain = newComment()
+        let words = comment(plain, by: await ana.accountID, mentioning: [])
+        #expect((try? await post(ana, draft(plain, [])) { .success(words) }.get())?.id == plain)
+        // Written again, Try Again posts and the card goes.
+        try await ana.healWrites(.insert, on: "comment_mention")
+        #expect((try? await post(ana, draft(id, friends)) { .success(stored) }.get())?.id == id)
+        try await eventually("ben has the card") { await mentionCards(ben.device, in: ben.dm).count == 1 }
+        await stop([ana, ben.device])
+    }
+
     @Test func test15_test15a_notFoundAfterTenMinutesGoesIdleAndTryAgainRearms() async throws {
         let (ana, friends, _) = try await scene()
         let ben = friends[0]
@@ -341,11 +442,11 @@ import Testing
         clock.advance(FixedChoices.commentMentionUnknownAfter + 1)
         await ana.engine.commentMentionsUpkeep()
         #expect(await states(ana, id) == [ben.id: .idle])
-        let ids = await clientIDs(ana, id)
+        #expect(await clientIDs(ana, id) == [nil])
         let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
         await post(ana, draft(id, friends)) { .success(stored) }
         #expect(await states(ana, id) == [ben.id: .queued])
-        #expect(await clientIDs(ana, id) == ids)
+        #expect(await clientIDs(ana, id).first??.isEmpty == false)
         try await eventually("ben has the card") { await mentionCards(ben.device, in: ben.dm).count == 1 }
         await stop([ana, ben.device])
     }
@@ -691,6 +792,84 @@ import Testing
         #expect(await states(ana, id) == [ben.id: .queued])
         try await settled(ana, ben)
         #expect(await mentionCards(ben.device, in: ben.dm).count == 1)
+        await stop([ana, ben.device])
+    }
+
+    private func lastSent(_ d: TestDevice, _ id: UUID) async -> UInt64? {
+        let store = await d.engine.store
+        let value = (try? await store?.read { db in
+            try Int64.fetchOne(db, sql: "SELECT last_sent_at FROM comment_retraction WHERE comment_id = ?", arguments: [id.uuidString.lowercased()])
+        }) ?? nil
+        return value.map { UInt64($0) }
+    }
+
+    private func unsendsDone(_ d: TestDevice, _ id: UUID) async -> Int64? {
+        let store = await d.engine.store
+        return (try? await store?.read { db in
+            try Int64.fetchOne(db, sql: "SELECT unsends_done FROM comment_retraction WHERE comment_id = ?", arguments: [id.uuidString.lowercased()])
+        }) ?? nil
+    }
+
+    /// Review C1 item 6: a repeated DELETE was recorded only once answered, so a kill while it
+    /// was on its way left the older time, and `/mine` could settle against it.
+    @Test func test52f5_c1_6_eachRepeatedDeleteIsRecordedBeforeItLeaves() async throws {
+        let (ana, friends, remote, id) = try await delivered()
+        remote.script(deletes: [.unknown, .unknown])
+        let tap = clock.now
+        #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(tap)) == .pending)
+        let first = try #require(await lastSent(ana, id))
+        #expect(first >= tap)
+        clock.advance(FixedChoices.commentMentionDeleteSettleAfter + 1)
+        let repeatAt = clock.now
+        let gate = Gate()
+        remote.deleteGate = gate
+        let engine = ana.engine
+        let upkeep = Task { await engine.commentMentionsUpkeep() }
+        try await eventually("the repeat is on its way") { remote.count("delete") == 2 }
+        // Killed now, the row already holds when this one left.
+        #expect(try #require(await lastSent(ana, id)) >= repeatAt)
+        await gate.open()
+        await upkeep.value
+        await stop([ana, friends[0].device])
+    }
+
+    /// Review C1 item 8: the pending Deletes were published only when one changed, so after a
+    /// restart a reopened thread showed a comment that must stay hidden. A new subscriber (the
+    /// service of a new run) has them before the account.
+    @Test func test52b3_c1_8_pendingDeletesComeBeforeTheAccountToANewSubscriber() async throws {
+        let (ana, friends, remote, id) = try await delivered()
+        remote.script(deletes: [.unknown])
+        #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .pending)
+        var deleting: Set<UUID>?
+        events: for await event in ana.engine.events() {
+            switch event {
+            case .commentsDeleting(let ids): if deleting == nil { deleting = ids }
+            case .account: break events
+            default: continue
+            }
+        }
+        #expect(deleting == [id])
+        await stop([ana, friends[0].device])
+    }
+
+    /// Review C1 item 9: an unsend that failed (here its outbox write) still marked the
+    /// take-back done, and no run tried it again. It stays owed until every card has its unsend.
+    @Test func test52g2_c1_9_aFailedUnsendKeepsTheTakeBackOwed() async throws {
+        let (ana, friends, _, id) = try await delivered()
+        let ben = friends[0]
+        // The card has its `seq`: its unsend is an outbox row.
+        try await eventually("the card left ana's outbox") { await ana.probe.unsent == 0 }
+        try await ana.failWrites(.insert, on: "outbox")
+        #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .deleted)
+        #expect(await retraction(ana, id)?.phase == 1)
+        #expect(await unsendsDone(ana, id) == 0)
+        // No unsend could be queued (every outbox write fails): Ben keeps the card for now.
+        #expect(await mentionCards(ben.device, in: ben.dm).count == 1)
+        // Writes work again: the next run takes the card back, once.
+        try await ana.healWrites(.insert, on: "outbox")
+        await ana.engine.commentMentionsUpkeep()
+        #expect(await unsendsDone(ana, id) == 1)
+        try await eventually("ben's card is taken back") { await unsentCount(ben.device, in: ben.dm) == 1 }
         await stop([ana, ben.device])
     }
 

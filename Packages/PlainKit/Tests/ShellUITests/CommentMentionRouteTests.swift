@@ -39,16 +39,29 @@ import UIKit
         var opened: [CommentMentionTarget] = []
         /// What the check in the opening turn said.
         var checks: [Bool] = []
+        /// The opening turn waits (a sheet giving way) until `runDeferred`.
+        var defers = false
+        private(set) var deferred: [@MainActor () -> Void] = []
 
         func openCommentMention(
             _ target: CommentMentionTarget, check: @escaping @MainActor () -> Bool, otherwise: @escaping @MainActor () -> Void,
             signpost: CommentMentionSignpost
         ) {
-            let valid = check()
-            checks.append(valid)
-            guard valid else { return otherwise() }
-            opened.append(target)
-            signpost.end("found")
+            let turn: @MainActor () -> Void = { [unowned self] in
+                let valid = check()
+                checks.append(valid)
+                guard valid else { return otherwise() }
+                opened.append(target)
+                signpost.end("found")
+            }
+            if defers { deferred.append(turn) } else { turn() }
+        }
+
+        /// The sheet has gone: each waiting opening turn runs.
+        func runDeferred() {
+            let turns = deferred
+            deferred = []
+            for turn in turns { turn() }
         }
     }
 
@@ -62,6 +75,8 @@ import UIKit
         var storedAfterCatchUp = false
         var stored = true
         var valid = true
+        /// How many times the tap's chat changed (an unsend, a delete).
+        var changes = 0
         var window: Window? = Window()
         var log: [String] = []
         var chats: [String] = []
@@ -87,6 +102,7 @@ import UIKit
                 stillValid: { [unowned self] _ in valid },
                 window: { [unowned self] in window },
                 openChat: { [unowned self] tap in chats.append(tap.conversationID) },
+                changes: { [unowned self] _ in changes },
                 accountWait: accountWait, catchUpWait: catchUpWait,
                 poll: { [unowned self] in
                     polls += 1
@@ -251,7 +267,82 @@ import UIKit
         #expect(script.chats.count == 1)
     }
 
+    /// Review C1 item 3: the card was checked only before the wait; an unsend while the route
+    /// waited for the window still opened the page. The card is looked up again.
+    @Test func test28_c1_3_anUnsendWhileWaitingForTheWindowTakesTheChatPath() async throws {
+        let script = Script()
+        let window = try #require(script.window)
+        let route = CommentMentionRoute(script.environment())
+        route.take(tap())
+        try await eventually("waiting for the window") { script.log == ["catchUp", "target"] }
+        // The unsend lands: the chat changed and the card is gone.
+        script.changes += 1
+        script.stored = false
+        window.isReadyForCommentMention = true
+        try await settled(route)
+        #expect(script.log == ["catchUp", "target", "target"])
+        #expect(window.opened.isEmpty)
+        #expect(script.chats.count == 1)
+        // A change that leaves the card (another message): looked up again, then opened.
+        script.stored = true
+        window.isReadyForCommentMention = false
+        route.take(tap())
+        try await eventually("waiting for the window") { script.log.count == 5 }
+        script.changes += 1
+        window.isReadyForCommentMention = true
+        try await settled(route)
+        #expect(script.log.suffix(3) == ["catchUp", "target", "target"])
+        #expect(window.opened.count == 1)
+    }
+
+    /// Review C1 item 3: an unsend while a sheet gives way, before the opening turn.
+    @Test func test28_c1_3_anUnsendDuringTheSheetsDismissalTakesTheChatPath() async throws {
+        let script = Script()
+        let window = try #require(script.window)
+        window.isReadyForCommentMention = true
+        window.defers = true
+        let route = CommentMentionRoute(script.environment())
+        route.take(tap())
+        try await eventually("handed to the window") { window.deferred.count == 1 }
+        script.changes += 1
+        window.runDeferred()
+        #expect(window.checks == [false])
+        #expect(window.opened.isEmpty)
+        #expect(script.chats.count == 1)
+        #expect(!route.isPending)
+    }
+
     // MARK: Cancelled
+
+    /// Review C1 item 5: once handed to the window the route could no longer be cancelled.
+    /// Going to the background, or a newer tap, before the opening turn: that turn does nothing,
+    /// not even the chat path.
+    @Test func test31e_c1_5_aRouteCancelledBeforeItsOpeningTurnDoesNothing() async throws {
+        let script = Script()
+        let window = try #require(script.window)
+        window.isReadyForCommentMention = true
+        window.defers = true
+        let route = CommentMentionRoute(script.environment())
+        route.take(tap())
+        try await eventually("handed to the window") { window.deferred.count == 1 }
+        #expect(route.isPending)
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        #expect(!route.isPending)
+        window.runDeferred()
+        #expect(window.opened.isEmpty)
+        #expect(script.chats.isEmpty)
+        // A newer tap while the first waits for its turn: only the newer one opens.
+        route.take(tap())
+        try await eventually("the first handed over") { window.deferred.count == 1 }
+        var second = tap()
+        second.comment = UUID(uuidString: "00000000-0000-7000-8000-0000000000dd")!
+        route.take(second)
+        try await eventually("the second handed over") { window.deferred.count == 2 }
+        window.runDeferred()
+        #expect(window.opened.map(\.comment) == [second.comment])
+        #expect(script.chats.isEmpty)
+        #expect(!route.isPending)
+    }
 
     @Test func test31e_goingToTheBackgroundBeforeTheRouteRunsCancelsIt() async throws {
         let script = Script()

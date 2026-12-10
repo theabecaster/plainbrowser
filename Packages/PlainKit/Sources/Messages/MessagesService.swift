@@ -64,6 +64,8 @@ public final class MessagesService {
 
     @ObservationIgnored let backend: any MessagesBackend
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
+    /// How many times each conversation's messages changed (`messagesChanged`), by lowercase id.
+    @ObservationIgnored private var messageChanges: [String: Int] = [:]
     /// Lists received so far: a hide set ahead ends only with a list received after it (`settle`).
     @ObservationIgnored private var listGeneration = 0
     /// The change that set each value ahead ("media:" or "mark:" and the id): only it ends it.
@@ -125,6 +127,7 @@ public final class MessagesService {
         case .sessionEnd(let end):
             if sessionEnd != end { sessionEnd = end }
         case .messagesChanged(let id):
+            messageChanges[id.lowercased(), default: 0] += 1
             threads[id]?.thread?.reload()
         case .transfer(_, let message, let fraction):
             if transfers[message] != fraction { transfers[message] = fraction }
@@ -137,6 +140,11 @@ public final class MessagesService {
             commentDeletesRefused.insert(id)
         }
     }
+
+    /// How many times this conversation's messages have changed so far (an unsend, a delete, an
+    /// arrival). A mention row's tap looks its card up at one count and opens the page only at
+    /// the same count (design §3 step 3, "again in the opening turn").
+    public func messageChangeCount(for conversationID: String) -> Int { messageChanges[conversationID.lowercased()] ?? 0 }
 
     // MARK: Lifecycle
 

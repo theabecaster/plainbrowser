@@ -403,6 +403,9 @@ extension World {
         // the other phone's answer counted after it (§13.2).
         if let a = t.answer, a.phone != p, a.at > tap.at { return Set([counted] + nearEnd) }
         if let a = t.answer, a.phone != p, a.at == tap.at { return Set([counted, tap.value] + nearEnd) }
+        // A sign-out after the tap: drained before it, the tap waits in the outbox for the next
+        // sign-in; still in the journal, it answers nothing (§13.3, Sign-out).
+        if tap.signOutAfter { return Set([counted, tap.value] + nearEnd) }
         return nearEnd.isEmpty ? [tap.value] : Set([counted, tap.value] + nearEnd)
     }
 

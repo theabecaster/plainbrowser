@@ -1004,7 +1004,10 @@ this order:
 pending request **and every delivered row** under `countdown.<accountTag>.`, each read back like any
 removal (consumed stays, G12), ends every card of the account and deletes its App Group records,
 then closes the intent. An open sign-out intent is finished first at the next launch, before any
-pass; the next sign-in starts from that.
+pass; the next sign-in starts from that. A tap still in the intake journal when the intent opens is
+drained as a tap of an account not signed in, so it is ignored: an answer tapped a moment before
+signing out can be lost (model round 3). An action already in the outbox stays with the account
+(G12) and is sent at its next sign-in.
 
 | # | From | Event | To |
 |---|---|---|---|

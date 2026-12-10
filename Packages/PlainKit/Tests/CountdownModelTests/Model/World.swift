@@ -607,6 +607,8 @@ struct TapRecord: Hashable, Sendable {
     var acct = Acct.r
     var blocked = false
     var gap = false
+    /// The phone signed out after the tap: a tap not yet drained then answers nothing (§13.3).
+    var signOutAfter = false
 }
 
 /// S's sending phone (`Config.senderPhone`): skew 0, always sampled, no Hide or sign-out (those

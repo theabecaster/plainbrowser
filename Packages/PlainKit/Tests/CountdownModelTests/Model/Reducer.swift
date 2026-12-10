@@ -562,6 +562,7 @@ extension World {
         case .unhide(let p):
             phones[p].hidden = false; open(p)
         case .signOut(let p):
+            for i in phones[p].tapLog.indices { phones[p].tapLog[i].signOutAfter = true }
             firstRemoval(p, cfg, &cov)
             phones[p].signOutOpen = true; open(p)
         case .signIn(let p, let a):

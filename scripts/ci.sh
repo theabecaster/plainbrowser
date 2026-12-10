@@ -150,7 +150,12 @@ note_flaky() {
   print -r -- ${#list}
 }
 cleanup_remote() {
-  (( keep || ! pushed )) && return 0
+  (( pushed )) || return 0
+  # --keep keeps the branch and the run; its flaky tests still go to build/flaky.log.
+  if (( keep )); then
+    [[ -n ${run:-} ]] && { note_flaky >/dev/null || print -u2 "ci: could not read run $run's flaky tests"; }
+    return 0
+  fi
   # Only while the branch is still this run's commit: a newer scripts/ci.sh for the lane keeps its own.
   git push -q --force-with-lease="refs/heads/${branch}:${commit}" origin ":refs/heads/${branch}" 2>/dev/null || true
   local left

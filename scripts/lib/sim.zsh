@@ -54,8 +54,9 @@ with_timeout() {
 }
 
 # with_timeout for a command that starts others (a shell running xcodebuild): it runs in a
-# process group of its own, and at the limit, or when this is interrupted, the whole group gets
-# TERM, then KILL 10 s later, and is waited for. Exit status: the command's, 142 at the limit.
+# process group of its own, and at the limit, when this is interrupted, or when the command ends
+# with others of its group still running, the whole group gets TERM, then KILL 10 s later, and is
+# waited for. Exit status: the command's, 142 at the limit.
 with_timeout_group() {
   local secs=$1; shift
   perl -e '
@@ -74,7 +75,11 @@ with_timeout_group() {
     $SIG{INT} = sub { $end->(130) };
     alarm $secs;
     waitpid($pid, 0);
-    exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
+    my $status = ($? & 127) ? 128 + ($? & 127) : $? >> 8;
+    alarm 0;
+    # What the command left running in its group goes with it.
+    $end->($status) if kill(0, -$pid);
+    exit $status;
   ' $secs "$@"
 }
 
@@ -195,13 +200,14 @@ sim_boot_quiet() {
 # here to build/warm-<try>.log. Returns 1 when no try passed (the caller says why and goes on).
 # The simulator's own processes are not in the try's group: after a try that did not pass, the
 # apps $PLAIN_WARM_APPS names (bundle ids; the UI warm-up's app and its test runner) are ended
-# and checked gone before the next (sim_stop_apps). The package warm-up's test host is xctest,
+# and checked gone before the next (sim_stop_apps), and when that can't be confirmed no other try
+# starts. An interrupted try (130, 143) ends the warm-up with its status. The package warm-up's test host is xctest,
 # which simctl can neither name nor end; a host a timeout left waits on Screen Time in its own
 # process, whose threads no later try shares, and goes with the simulator at the step's end.
 # Safari can't stand in: run 48536975700 opened a page in it and the agent never logged an answer
 # in 25 minutes. Leaves the simulator booted; the time goes to stderr.
 sim_warm_screen_time() {
-  local udid=$1 start=$EPOCHSECONDS tries=0 rc; shift
+  local udid=$1 start=$EPOCHSECONDS tries=0 rc left; shift
   xcrun simctl boot $udid 2>/dev/null || true
   with_timeout 900 xcrun simctl bootstatus $udid -b >/dev/null || { print -u2 "sim: the simulator did not boot"; return 1; }
   mkdir -p build
@@ -209,7 +215,7 @@ sim_warm_screen_time() {
     (( ++tries ))
     rc=0
     PLAIN_WARM_LOG=$PWD/build/warm-$tries.log \
-      with_timeout_group $(( 1500 - (EPOCHSECONDS - start) < 300 ? 1500 - (EPOCHSECONDS - start) : 300 )) "$@" \
+      with_timeout_group $(( left = 1500 - (EPOCHSECONDS - start), left < 1 ? 1 : left < 300 ? left : 300 )) "$@" \
       >/dev/null 2>&1 || rc=$?
     if (( rc == 0 )); then
       print -u2 "sim: a page loaded after $(( EPOCHSECONDS - start )) s ($tries tries): Screen Time answers"
@@ -219,7 +225,9 @@ sim_warm_screen_time() {
     (( rc == 130 || rc == 143 )) && return $rc
     # The test never ran: no wait helps; the tests themselves say why.
     (( rc == 2 )) && { print -u2 "sim: the warm-up test did not run (build/warm-$tries.log)"; break; }
-    sim_stop_apps $udid $(( start + 1500 )) ${=PLAIN_WARM_APPS:-} || print -u2 "sim: an app of try $tries may still be running"
+    # A try's app still running would race the next one for the simulator: no more tries then.
+    sim_stop_apps $udid $(( start + 1500 )) ${=PLAIN_WARM_APPS:-} \
+      || { print -u2 "sim: an app of try $tries may still be running; no more tries"; break; }
   done
   print -u2 "sim: no page loaded after $(( EPOCHSECONDS - start )) s ($tries tries)"
   return 1

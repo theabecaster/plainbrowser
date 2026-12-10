@@ -377,6 +377,9 @@ extension MessagesEngine {
         let asked = session.keyAsked == true && !replaceKey && setupStep == .keyMissing
         if !asked { setSetupStep(.publishing) }
         emit(.account(accountState))
+        // What iCloud Keychain holds before the list is read: a key that comes meanwhile is newer
+        // than the list, and nothing this enrollment learns from it writes over that key.
+        let syncedBefore = try config.secrets.accountKey(account)
         let current: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
         try stillCurrent(epoch, token)
 
@@ -451,6 +454,20 @@ extension MessagesEngine {
         // Signed out while the list was read: nothing below may write a key for this session.
         try stillCurrent(epoch, token)
         let pendingKey = try config.secrets.read(.pendingAccountKey(account)).map { try AccountKey(seed: $0) }
+        // A Start Fresh of this phone that the server took and that never settled (its answer
+        // lost; a sign-out that could not ask kept it): its key serves when it signs the list,
+        // whether or not this device is in it, and no second replacement is needed.
+        var replacing = replaceKey
+        if let pendingKey, let serverHead, serverHead.isSignedByOwnKey, pendingKey.publicKey == serverHead.list.accountKey,
+           accountKey?.publicKey != pendingKey.publicKey
+        {
+            let held = try? config.secrets.localAccountKey(account)
+            if held?.key.publicKey != pendingKey.publicKey {
+                try config.secrets.storeMade(pendingKey, replacing: held?.key.publicKey ?? pendingKey.publicKey, account: account)
+            }
+            accountKey = pendingKey
+            replacing = false
+        }
         let signed: SignedDeviceList
         var prekeys: [SignedPrekey]
         let now = nowMs
@@ -459,24 +476,20 @@ extension MessagesEngine {
             // Its prekeys are the ones it sent, which the server holds (review M13).
             signed = serverHead
             prekeys = (session.enrollmentPrekeys ?? []).compactMap { try? SignedPrekey(pk: $0.pk, sig: $0.sig) }
-            // A replacement the server took while its answer was lost: its key syncs now. A copy
-            // this device held back while it still served (a joined key) is the one it replaced.
-            if let pendingKey, pendingKey.publicKey == serverHead.list.accountKey {
-                if let held = try? config.secrets.localAccountKey(account), held.key.publicKey != pendingKey.publicKey {
-                    try config.secrets.storeMade(pendingKey, replacing: held.key.publicKey, account: account)
-                }
-                try promoteAccountKey(pendingKey, account: account)
-                accountKey = pendingKey
+            // A replacement the server took while its answer was lost (taken up above): its key
+            // syncs now.
+            if let pendingKey, accountKey?.publicKey == pendingKey.publicKey {
+                try promoteAccountKey(pendingKey, account: account, ifStill: syncedBefore)
             }
             if accountKey?.publicKey != serverHead.list.accountKey { accountKey = nil }
         } else if let serverHead {
-            if accountKey?.publicKey != serverHead.list.accountKey, !replaceKey {
+            if accountKey?.publicKey != serverHead.list.accountKey, !replacing {
                 // The key is on the person's other device: iCloud Keychain brings it, usually in
                 // seconds. A first-time user sees "Waiting for iCloud Keychain", never a dead end.
                 keyWanted = (account, serverHead.list.accountKey)
                 accountKey = try await waitForAccountKey(account, serverHead.list.accountKey, asked: asked, epoch: epoch, token: token)
             }
-            if let accountKey, accountKey.publicKey == serverHead.list.accountKey, !replaceKey {
+            if let accountKey, accountKey.publicKey == serverHead.list.accountKey, !replacing {
                 // The key is here: the ask, if it was up, gives way to the work. (Start Fresh at
                 // the device cap makes a new key all the same: its one-device list is never full.)
                 setSetupStep(.publishing)
@@ -495,7 +508,7 @@ extension MessagesEngine {
                     )
                 }
             } else {
-                guard replaceKey else {
+                guard replacing else {
                     // The wait ran out: the person decides (Start Fresh), and the phone keeps
                     // looking for the key meanwhile.
                     try stillCurrent(epoch, token)
@@ -548,6 +561,7 @@ extension MessagesEngine {
                 // since: the key reaches iCloud Keychain only once a list read now is signed by
                 // it, as every key that goes there (a lost answer, a sign-out's pass). No answer:
                 // it stays pending, and the next try reads the list first.
+                let before = try config.secrets.accountKey(account)
                 let now: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
                 try stillCurrent(epoch, token)
                 guard let head = try now.list?.parsed(), head.isSignedByOwnKey, head.list.accountKey == newKey.publicKey else {
@@ -556,9 +570,12 @@ extension MessagesEngine {
                 }
                 // This device keeps its own copy too, with the key it replaced (§7.3): a late copy
                 // of that key in iCloud Keychain is written over again, and a joined key is
-                // forgotten.
+                // forgotten. A key that reached iCloud Keychain while the list was read is newer
+                // than that list: it stays, and the next enrollment reads the list again.
                 try config.secrets.storeMade(newKey, replacing: serverHead.list.accountKey, account: account)
-                try promoteAccountKey(newKey, account: account)
+                guard try promoteAccountKey(newKey, account: account, ifStill: before) else {
+                    throw MessagesError.server(code: "replaced_since")
+                }
                 accountKey = newKey
             }
         } else {
@@ -698,7 +715,7 @@ extension MessagesEngine {
         if let pendingKey {
             // The key this enrollment signed with is a Start Fresh's that never settled (kept
             // from an earlier sign-in): it signs the list now, so it syncs.
-            if pendingKey.publicKey == signer { try? promoteAccountKey(pendingKey, account: account) }
+            if pendingKey.publicKey == signer { _ = try? promoteAccountKey(pendingKey, account: account, ifStill: syncedBefore) }
             else { try? config.secrets.delete(.pendingAccountKey(account)) }
         }
         if let held = try? config.secrets.localAccountKey(account), held.key.publicKey != signer {
@@ -809,10 +826,18 @@ extension MessagesEngine {
         return false
     }
 
-    /// The new account key, accepted by the server, becomes the account key and syncs.
-    private func promoteAccountKey(_ key: AccountKey, account: ID16) throws {
+    /// A new account key, read as signing the server's list, becomes the account key and syncs;
+    /// only while iCloud Keychain still holds what it held before that list was read (`before`),
+    /// or this key. A key another phone wrote there meanwhile is newer than the list and is never
+    /// written over: false, and the next read of the list decides. Every key that goes to iCloud
+    /// Keychain goes through here.
+    @discardableResult
+    func promoteAccountKey(_ key: AccountKey, account: ID16, ifStill before: AccountKey?) throws -> Bool {
+        let now = try config.secrets.accountKey(account)
+        guard now?.publicKey == before?.publicKey || now?.publicKey == key.publicKey else { return false }
         try config.secrets.store(key, account: account)
         try? config.secrets.delete(.pendingAccountKey(account))
+        return true
     }
 
     /// The enrollment's prekeys are kept with the session before they are sent: a lost answer

@@ -429,10 +429,14 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    back. A joined key that still signs the list is written over only after the server takes the
    replacement: a refused Start Fresh leaves it, and once setup finishes with the account's key,
    nothing of the refused one stays. A new key goes to iCloud Keychain only once a list read at
-   that moment is signed by it (another phone may have started fresh since the server's yes). A
-   Start Fresh whose answer was lost, or came after Sign Out, is settled by the sign-out with its
-   token before the session ends: the key that signs the list goes to iCloud Keychain, any other
-   is dropped, and without an answer the sign-out waits for its next try. A
+   that moment is signed by it (another phone may have started fresh since the server's yes), and
+   only while iCloud Keychain still holds what it held before that read: a key that came
+   meanwhile is newer, and the next read decides. A Start Fresh whose answer was lost, or came
+   after Sign Out, is settled by the sign-out with its token before the session ends: the key
+   that signs the list goes to iCloud Keychain, any other is dropped, and without an answer the
+   sign-out waits for its next try. A session that can no longer ask proves nothing: the key
+   stays on the phone until the account signs in there again, and that enrollment uses it if it
+   signs the list, as it uses any key of this phone's own that does. A
    replacement elsewhere deletes this device's copy, whatever its provenance; a removal
    elsewhere deletes a joined one. A joined key whose list no longer chains from its checkpoint
    is dropped, and setup asks again.

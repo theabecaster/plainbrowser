@@ -281,6 +281,76 @@ struct NewDeviceJoinTests {
         #expect(try new.secrets.read(.pendingAccountKey(account)) == nil)
     }
 
+    /// The list read after Start Fresh's yes lands late, after another phone on the same iCloud
+    /// Keychain started fresh again: that older list never puts its key over the newer one.
+    @Test func aLateListAfterStartFreshNeverOverwritesANewerKey() async throws {
+        let server = FakeServer()
+        let shared = InMemorySecretStore()
+        let (_, first) = try await phoneWithoutTheKey(server, oldCloud: InMemorySecretStore(), newCloud: shared)
+        let second = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: shared, keyWait: 0.1)
+        try await second.engine.signInForDevelopment(name: "ana")
+        try await eventually("the second ask") { await second.probe.setupStep == .keyMissing }
+        let account = try #require(ID16(uuidString: await first.accountID))
+        let (replace, list) = ("/v1/account/identity/replace", "/v1/accounts/")
+        await server.holdAnswers(replace)
+        let late = Task { try? await first.engine.replaceAccountKey() }
+        try await eventually("the first replacement taken") { await server.answersWaiting(replace) > 0 }
+        // Its list read after the yes is answered now (its key signs it) and lands late.
+        await server.holdAnswers(list)
+        await server.releaseAnswers(replace)
+        try await eventually("the first list read on its way") { await server.answersWaiting(list) > 0 }
+        await server.stopHoldingAnswers(list)
+        try await second.engine.replaceAccountKey()
+        let newer = try #require(try shared.read(.accountKey(account)))
+        await server.releaseAnswers(list)
+        await late.value
+        #expect(try shared.read(.accountKey(account)) == newer)
+    }
+
+    /// A joined key that never enrolled, then Start Fresh with its answer lost, Sign Out offline,
+    /// and the kept session ended: the new key lives only in the pending item. The next sign-in
+    /// sets up with it all the same (a new device id), and syncs it.
+    @Test func anUnsettledKeyAfterAJoinedKeyStillSetsUpTheNextSignIn() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "join-unsettled-j-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let newCloud = InMemorySecretStore()
+        let old = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore())
+        try await old.signUp(name: "ana", handle: "ana")
+        await old.engine.reportJoinCapable()
+        let new = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "s", directory: directory, sleep: { @Sendable _ in try? await Task.sleep(for: .milliseconds(20)) },
+            cloud: newCloud, keyWait: 0.1
+        )
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("the ask") { await new.probe.setupStep == .keyMissing }
+        let account = try #require(ID16(uuidString: await new.accountID))
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        await server.fail("/v1/devices", times: 1000)
+        let allowing = Task { try? await old.engine.allowJoin(try await old.engine.inspectJoin(text: text)) }
+        defer { allowing.cancel() }
+        try await eventually("the joined key kept, unenrolled") {
+            await new.probe.joinCode == .idle && (try? new.secrets.localAccountKey(account))?.provenance == .joined
+        }
+        await server.fail("/v1/devices", times: 0)
+        await server.loseAnswer("/v1/account/identity/replace", times: 1)
+        await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
+        let pending = try #require(try new.secrets.read(.pendingAccountKey(account)))
+        await server.fail("/v1/", times: 1000)
+        await new.engine.signOut()
+        await new.engine.leavingTask?.value
+        await server.expireSessions(of: "ana")
+        await server.fail("/v1/", times: 0)
+        await new.engine.retryPendingSignOut()
+        #expect(try new.secrets.read(.pendingAccountKey(account)) == pending, "the only copy of the account's key went")
+
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("ready with the kept key") { await new.probe.account.isReady }
+        #expect(try newCloud.read(.accountKey(account)) == pending)
+        #expect(try new.secrets.read(.pendingAccountKey(account)) == nil)
+    }
+
     /// A Start Fresh whose yes arrives late, after another phone on the same iCloud Keychain
     /// started fresh again: the late key never writes over the newer one.
     @Test func aLateStartFreshAnswerNeverOverwritesANewerKey() async throws {

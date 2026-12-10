@@ -604,9 +604,11 @@ extension MessagesEngine {
         for account in accountsWaitingForSignOut() where session?.accountID != account.uuidString {
             let pending: AccountKey?
             let local: LocalAccountKey?
+            let before: AccountKey?
             do {
                 pending = try config.secrets.read(.pendingAccountKey(account)).map { try AccountKey(seed: $0) }
                 local = try config.secrets.localAccountKey(account)
+                before = try config.secrets.accountKey(account)
             } catch {
                 return false
             }
@@ -630,7 +632,9 @@ extension MessagesEngine {
                 continue
             }
             if let head, let serving = candidates.first(where: { $0.publicKey == head.list.accountKey }) {
-                do { try config.secrets.store(serving, account: account) } catch { return false }
+                // A key that came to iCloud Keychain meanwhile is newer than this list: the next
+                // try reads it again.
+                guard (try? promoteAccountKey(serving, account: account, ifStill: before)) == true else { return false }
             }
             try? config.secrets.delete(.pendingAccountKey(account))
         }
@@ -677,7 +681,7 @@ extension MessagesEngine {
               let again = try? config.secrets.localAccountKey(account), again.key == local.key, again.provenance == local.provenance,
               ((try? config.secrets.accountKey(account)) ?? nil).map({ $0.publicKey == replaced }) ?? true
         else { return }
-        try? config.secrets.store(local.key, account: account)
+        try? promoteAccountKey(local.key, account: account, ifStill: synced)
     }
 
     /// This device's account key: the one that signs the list it pinned, from iCloud Keychain or

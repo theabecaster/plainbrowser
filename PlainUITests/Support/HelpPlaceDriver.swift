@@ -71,7 +71,7 @@ struct HelpPlaceDriver {
     ///   pulse (`-PlainHelpPlaceHold`); 0 plays at once.
     /// `timeout` bounds the whole launch: the app's hook waits up to 30 s for the page, 20 s for
     /// the place to apply and 10 s for Messages to settle before it opens the place.
-    func open(_ id: String, timeout: TimeInterval = 75, slowed: Bool = false, hold: Double = 0) -> (XCUIApplication, XCUIElement?) {
+    func open(_ id: String, timeout: TimeInterval = 75, speed: Double? = nil, hold: Double = 0) -> (XCUIApplication, XCUIElement?) {
         let app = XCUIApplication.introSeen()
         let (pages, extra) = setup(for: id)
         let place = Self.placeID(id)
@@ -80,8 +80,8 @@ struct HelpPlaceDriver {
         // narrow it and every other place keep it (the app ends "not full width" if it could not).
         if wide { app.launchArguments.append("-PlainHelpPlaceFullWidth") }
         if reduceMotion { app.launchArguments.append("-PlainReduceMotion") }
-        // A quarter speed: the mark lasts long enough to be seen in a screenshot.
-        if slowed { app.launchArguments += ["-PlainAnimationSpeed", "0.25"] }
+        // Slowed: the mark lasts long enough to be seen in a screenshot.
+        if let speed { app.launchArguments += ["-PlainAnimationSpeed", String(speed)] }
         if hold > 0 { app.launchArguments += ["-PlainHelpPlaceHold", String(hold)] }
         if !pages.isEmpty { app.launchArguments += ["-PlainOpen", pages.map { "http://" + server.address($0) }.joined(separator: ",")] }
         app.launch()
@@ -246,8 +246,8 @@ struct HelpPlaceDriver {
     }
 
     /// The mark is drawn, not only played, and leaves nothing behind. The target is held in view
-    /// unmarked first (`-PlainHelpPlaceHold`): that is the baseline. Slowed to a quarter, the
-    /// pulse is sampled until it rests: its tint shows (the mean color moves off the baseline), and
+    /// unmarked first (`-PlainHelpPlaceHold`): that is the baseline. Slowed to a tenth (a 5 s
+    /// pulse), the pulse is sampled until it rests: its tint shows (the mean color moves off the baseline), and
     /// it grows where its probe says it scales (the span of its ink widens) and never where it
     /// does not (Reduce Motion, a full-width row). At rest it looks as it did before, and a tap
     /// on it still does what it does (the screen moves on). One per way a mark is drawn (UIKit's
@@ -255,7 +255,10 @@ struct HelpPlaceDriver {
     /// - Parameter grows: whether this target must grow, known here apart from the app (a narrow
     ///   control grows; a full-width row and anything under Reduce Motion keep the tint alone).
     func expectVisiblyMarked(_ id: String, element identifier: String, grows: Bool, file: StaticString = #filePath, line: UInt = #line) {
-        let (app, probe) = open(id, timeout: 60, slowed: true, hold: 4)
+        // A tenth, not a quarter: on a loaded test Mac a sample (the probe, then a screenshot)
+        // took 0.4 to 0.7 s and one query 3.2 s, so the quarter's 2 s pulse got 2, 4 or no
+        // samples and its tint went unseen (build/flaky.log, 2026-12-10).
+        let (app, probe) = open(id, timeout: 60, speed: 0.1, hold: 4)
         defer { app.terminate() }
         guard let probe else { return XCTFail("\(id): no mark", file: file, line: line) }
         let element = Self.element(identifier, in: app)
@@ -264,15 +267,22 @@ struct HelpPlaceDriver {
         // A margin around it: a growth reaches past its rest frame.
         let region = element.frame.insetBy(dx: -12, dy: -6)
         let window = app.windows.firstMatch
-        let baseline = Self.look(of: region, in: window)
+        // Asked once: each ask is a query, and a sample should cost one screenshot.
+        let windowFrame = window.frame
+        let baseline = Self.look(of: region, in: window, frame: windowFrame)
         var colorChange = 0.0, widest = 0.0, narrowest = Double.infinity
         var look = ""
-        let deadline = Date().addingTimeInterval(25)
+        // How densely the pulse was seen: its samples and the longest gap between two.
+        var samples = 0, lastSample: Date?, widestGap = 0.0
+        let deadline = Date().addingTimeInterval(40)
         while Date() < deadline {
             let state = Self.probedState(probe)
             if state.hasPrefix("rested:") || state.hasPrefix("unrested:") { look = state; break }
             guard state != "ready" else { continue }
-            let now = Self.look(of: region, in: window)
+            let now = Self.look(of: region, in: window, frame: windowFrame)
+            samples += 1
+            if let lastSample { widestGap = max(widestGap, Date().timeIntervalSince(lastSample)) }
+            lastSample = Date()
             colorChange = max(colorChange, zip(now.color, baseline.color).map { abs($0 - $1) }.max() ?? 0)
             if baseline.inkSpan > 0, now.inkSpan > 0 {
                 widest = max(widest, now.inkSpan / baseline.inkSpan)
@@ -280,7 +290,8 @@ struct HelpPlaceDriver {
             }
         }
         XCTAssertTrue(look.hasPrefix("rested:"), "\(id): the mark came back to rest (\(look))", file: file, line: line)
-        XCTAssertGreaterThan(colorChange, 0.01, "\(id): the tint showed on \(identifier)", file: file, line: line)
+        let seen = String(format: "%d samples, widest gap %.1f s", samples, widestGap)
+        XCTAssertGreaterThan(colorChange, 0.01, "\(id): the tint showed on \(identifier) (\(seen))", file: file, line: line)
         XCTAssertGreaterThan(baseline.inkSpan, 0, "\(id): \(identifier) has ink to measure", file: file, line: line)
         XCTAssertEqual(look.contains("scale"), grows, "\(id): the mark's look \(look)", file: file, line: line)
         if grows {
@@ -290,7 +301,7 @@ struct HelpPlaceDriver {
         }
         XCTAssertGreaterThan(narrowest, 0.995, "\(id): never smaller than at rest", file: file, line: line)
         // Back as it was.
-        let after = Self.look(of: region, in: window)
+        let after = Self.look(of: region, in: window, frame: windowFrame)
         let left = zip(after.color, baseline.color).map { abs($0 - $1) }.max() ?? 0
         XCTAssertLessThan(left, 0.004, "\(id): at rest it looks as before (\(baseline.color) then \(after.color))", file: file, line: line)
         XCTAssertEqual(after.inkSpan, baseline.inkSpan, accuracy: 2, "\(id): at rest its size is as before", file: file, line: line)
@@ -306,12 +317,12 @@ struct HelpPlaceDriver {
     /// How `region` (window points) looks: its mean red, green and blue (0 to 1), and the width,
     /// in pixels, from its leftmost to its rightmost dark pixel (its ink: text and glyphs, which
     /// the tint does not darken) along its middle half.
-    static func look(of region: CGRect, in window: XCUIElement) -> (color: [Double], inkSpan: Double) {
+    static func look(of region: CGRect, in window: XCUIElement, frame: CGRect) -> (color: [Double], inkSpan: Double) {
         let shot = window.screenshot().image
         guard let cg = shot.cgImage else { return ([0, 0, 0], 0) }
-        let scale = Double(cg.width) / window.frame.width
+        let scale = Double(cg.width) / frame.width
         let crop = CGRect(
-            x: (region.minX - window.frame.minX) * scale, y: (region.minY - window.frame.minY) * scale,
+            x: (region.minX - frame.minX) * scale, y: (region.minY - frame.minY) * scale,
             width: region.width * scale, height: region.height * scale
         ).integral.intersection(CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
         guard !crop.isEmpty, let part = cg.cropping(to: crop) else { return ([0, 0, 0], 0) }

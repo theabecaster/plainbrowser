@@ -114,7 +114,7 @@ struct HelpPlaceDriver {
         case "page.desktopSite": ["menu.desktopSite"]
         case "page.permissions": ["menu.siteSettings"]
         case "page.appearance": ["menu.pageAppearance"]
-        case "tabs.private": ["galleryPrivate"]
+        case "tabs.private", "tabs.private+fade": ["galleryPrivate"]
         case "tabs.menu": ["menu.reopenClosedTab"]
         case "messages.new", "messages.addFriends": [id]
         case "page.menu", "tabs.switcher", "tabs.archived", "history", "readingList", "favorites", "downloads", "messages", "passport":

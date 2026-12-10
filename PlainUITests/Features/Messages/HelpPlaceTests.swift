@@ -73,6 +73,8 @@ final class HelpPlaceTests: XCTestCase {
 
     func testTabsSwitcher() { driver.expectMarked("tabs.switcher") }
     func testTabsPrivate() { driver.expectMarked("tabs.private") }
+    /// From a lone empty tab the switcher fades in (no card to zoom into): Private still opens.
+    func testTabsPrivateWhenTheSwitcherFadesIn() { driver.expectMarked("tabs.private+fade") }
     func testTabsArchived() { driver.expectMarked("tabs.archived") }
     func testTabsMenu() { driver.expectMarked("tabs.menu") }
     func testHistory() { driver.expectMarked("history") }

@@ -560,7 +560,10 @@ extension BrowserViewController: HelpPlaceOpening {
             guard currentRules().menuReopenClosedTab else { return mark(tabs, place: place, generation: generation) }
             openMenu(of: tabs, marking: "menu.reopenClosedTab", place: place, generation: generation)
         default:
-            if !isShowingGallery, presentGallery(source: "help") == nil {
+            // `presentGallery` returns its zoom, nil when the switcher fades in (a lone empty
+            // tab): whether the switcher shows is what counts.
+            if !isShowingGallery { _ = presentGallery(source: "help") }
+            guard isShowingGallery else {
                 Haptic.nothingThere.play(in: view)
                 return finishPlace(.missing, generation: generation)
             }
@@ -663,12 +666,18 @@ extension BrowserViewController: HelpPlaceOpening {
         }) { [weak self] shown in
             guard let self, self.helpPlacesUI.generation == generation else { return }
             guard shown, Self.isOnScreen(control) else { return self.finishPlace(.missing, generation: generation) }
-            PlaceMark.openMenu(of: control)
+            let opened = PlaceMark.openMenu(of: control)
             self.afterPlaceSettles(generation) { [weak self] in
-                guard let self else { return }
-                if PlaceMark.markMenuItem(identifier, of: control, place: place.id) {
+                guard let self, self.isPlaceOpen(generation) else { return }
+                switch PlaceMark.markMenuItem(identifier, of: control, place: place.id) {
+                case .marked:
                     self.finishPlace(.marked, generation: generation)
-                } else {
+                case .notShown where opened:
+                    // Opened, then closed by the person before it settled: they moved on, and
+                    // nothing pulses behind them or takes VoiceOver back.
+                    self.finishPlace(.missing, generation: generation)
+                case .shownWithoutItem, .notShown:
+                    // Up without the item to mark, or no menu to open: the control pulses.
                     self.mark(control, place: place, generation: generation)
                 }
             }

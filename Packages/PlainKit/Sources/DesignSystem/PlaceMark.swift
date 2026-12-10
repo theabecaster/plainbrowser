@@ -180,36 +180,52 @@ public enum PlaceMark {
 
     // MARK: Menus
 
+    /// How `markMenuItem` went.
+    public enum MenuMark: Sendable {
+        /// The item carries the accent.
+        case marked
+        /// The menu shows, without the item or with no glyph to carry the mark: the caller
+        /// pulses the control instead.
+        case shownWithoutItem
+        /// No menu shows (it never opened, or it was closed).
+        case notShown
+    }
+
     /// Marks `identifier` in the menu `control` shows now: its glyph in the accent while the menu
     /// is open. UIKit draws menus, so an item can't move or fade; the accent is the mark it can
     /// carry. A submenu with that identifier is marked the same way. VoiceOver reads the item.
-    /// Returns whether the item was in the menu with a glyph to carry the mark; false (an item
-    /// with no glyph, nothing would change) leaves the caller to pulse the control instead.
     @discardableResult
-    public static func markMenuItem(_ identifier: String, of control: UIControl, place id: String) -> Bool {
-        guard let interaction = control.contextMenuInteraction else { return false }
+    public static func markMenuItem(_ identifier: String, of control: UIControl, place id: String) -> MenuMark {
+        guard let interaction = control.contextMenuInteraction else { return .notShown }
         var found: String?
+        var shown = false
+        // UIKit calls this only while a menu is visible.
         interaction.updateVisibleMenu { menu in
+            shown = true
             let (marked, title) = marking(identifier, in: menu)
             found = title
             return marked
         }
-        guard let title = found else { return false }
+        guard shown else { return .notShown }
+        guard let title = found else { return .shownWithoutItem }
         // The accent is the mark the eye gets; VoiceOver gets the item's name.
         UIAccessibility.post(notification: .announcement, argument: title)
         leaveProbe(beside: control, place: id, target: identifier, look: "accent", rested: true)
-        return true
+        return .marked
     }
 
     /// Opens `control`'s menu, as a tap does (`performPrimaryAction`). A control whose menu opens
     /// on a long press (`showsMenuAsPrimaryAction` false, its tap doing something else) opens the
     /// menu the same way for this one call.
-    public static func openMenu(of control: UIControl) {
-        guard control.menuForPlaceMark != nil else { return }
+    /// - Returns: whether it had a menu to open.
+    @discardableResult
+    public static func openMenu(of control: UIControl) -> Bool {
+        guard control.menuForPlaceMark != nil else { return false }
         let wasPrimary = control.showsMenuAsPrimaryAction
         control.showsMenuAsPrimaryAction = true
         control.performPrimaryAction()
         control.showsMenuAsPrimaryAction = wasPrimary
+        return true
     }
 
     /// `menu` with the item `identifier` accented, and the item's title; the title is nil when

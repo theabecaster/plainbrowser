@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -195,8 +196,8 @@ func TestTeamGreetingCancelled(t *testing.T) {
 	if err := e.app.Auth.DeleteWithoutSession(context.Background(), dan.account, true, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := e.greeting(dan); st != "cancelled" {
-		t.Fatalf("after Delete Account: %q", st)
+	if st, _ := e.greeting(dan); st != "" {
+		t.Fatalf("after Delete Account the greeting row stays: %q", st)
 	}
 	// Each cancel voided its queued row, and the job never queues a cancelled one again.
 	e.clock.Advance(2 * time.Hour)
@@ -241,12 +242,99 @@ func TestTeamGreetingRequeue(t *testing.T) {
 	if e.greets(td, ana) != 1 {
 		t.Fatal("queued again before the hour")
 	}
-	for i := 1; i <= 5; i++ {
+	for i := 1; i <= 3; i++ {
 		e.clock.Advance(61 * time.Minute)
 		e.run("team_greetings")
 	}
 	if st, tries := e.greeting(ana); st != "pending" || tries != 3 || e.greets(td, ana) != 4 {
 		t.Fatalf("%q tries %d rows %d", st, tries, e.greets(td, ana))
+	}
+	// Its tries spent, it expires an hour later: it stops holding the
+	// watchdog's greeting_late, and is never tried again.
+	e.clock.Advance(61 * time.Minute)
+	e.run("team_greetings")
+	e.clock.Advance(61 * time.Minute)
+	e.run("team_greetings")
+	if st, _ := e.greeting(ana); st != "expired" || e.greets(td, ana) != 4 {
+		t.Fatalf("%q rows %d", st, e.greets(td, ana))
+	}
+	if p, err := e.app.Devs.TeamProblems(context.Background()); err != nil || strings.Contains(strings.Join(p, ","), "greeting_late") {
+		t.Fatalf("%v %v", p, err)
+	}
+	// An account whose devices all signed out has its greeting cancelled.
+	ben, _, btok := e.signUp("ben")
+	bd := ben.first(btok)
+	e.exec(`UPDATE devices SET signed_out_at = $2 WHERE device_id = $1`, bd.id, e.clock.Now())
+	e.clock.Advance(61 * time.Minute)
+	e.run("team_greetings")
+	if st, _ := e.greeting(ben); st != "cancelled" || e.greets(td, ben) != 0 {
+		t.Fatalf("signed out: %q rows %d", st, e.greets(td, ben))
+	}
+}
+
+// Neon finding 3: a person who writes first ends their greeting: the bot
+// answers instead of welcoming, and the queued row is withdrawn.
+func TestTeamPersonWritesFirst(t *testing.T) {
+	e, team, td := teamEnv(t, true)
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	c := e.dmChat(ana, ad, team)
+	c.say(ana, ad.token, protocol.NotifyNormal)
+	if st, _ := e.greeting(ana); st != "done" || e.greets(td, ana) != 0 {
+		t.Fatalf("%q rows %d", st, e.greets(td, ana))
+	}
+	c.say(team, td.token, protocol.NotifyNormal) // the answer goes
+}
+
+// Neon finding 9: a clear mail waiting for the day's budget leaves no
+// problem behind; the status says the mail waits.
+func TestTeamWatchdogClearWaits(t *testing.T) {
+	e, _, td := teamEnv(t, true, func(c *config.Config) { c.ReportAlertEmail = "ops@plainbrowser.com" })
+	e.exec(`UPDATE device_queues SET acked_through = last_q WHERE device_id = $1`, td.id)
+	for i := 0; i < 4; i++ {
+		e.run("team_watch")
+		e.clock.Advance(5 * time.Minute)
+	}
+	if e.count(`SELECT count(*) FROM team_state WHERE alerted_at IS NOT NULL`) != 1 {
+		t.Fatal("no alert")
+	}
+	s := e.open(td.token, -1, false)
+	s.next()
+	e.exec(`UPDATE report_alert_state SET day_count = 8`)
+	e.run("team_watch")
+	if e.count(`SELECT cardinality(problems) FROM team_state`) != 0 {
+		t.Fatal("problems stayed while the clear mail waits")
+	}
+	if out := e.mustOps("team", "status"); !strings.Contains(out, "mail waits") {
+		t.Fatalf("status:\n%s", out)
+	}
+}
+
+// Neon finding 6: a new Plain Team device enrolling at 10,000 DMs (a lost
+// volume and bucket, §8.2) re-sends every head commit in one transaction.
+// Measured only with PLAIN_TEST_TEAM_SCALE=1: it is slow by design.
+func TestTeamEnrollAtManyDMs(t *testing.T) {
+	if os.Getenv("PLAIN_TEST_TEAM_SCALE") == "" {
+		t.Skip("set PLAIN_TEST_TEAM_SCALE=1 to measure")
+	}
+	e := newDeviceEnv(t)
+	e.gateOff()
+	team, tpk, ttok := e.signUp("teamhelp")
+	team.first(ttok)
+	const n = 10000
+	e.exec(`INSERT INTO conversations (id, kind, membership_version, membership_hash, last_seq, created_at)
+		SELECT gen_random_uuid(), 'dm', 1, '\x00'::bytea, 1, now() FROM generate_series(1, $1)`, n)
+	e.exec(`INSERT INTO conversation_members (conversation_id, account_id, role, state) SELECT id, $1, 'admin', 'accepted' FROM conversations`, team.account)
+	e.exec(`INSERT INTO conversation_members (conversation_id, account_id, role, state) SELECT id, gen_random_uuid(), 'admin', 'accepted' FROM conversations`)
+	e.exec(`INSERT INTO commits (conversation_id, version, seq, commit, sig, commit_hash, at)
+		SELECT id, 1, 1, '\x01'::bytea, '\x02'::bytea, gen_random_uuid()::text::bytea, now() FROM conversations`)
+	start := time.Now()
+	d, r := team.enroll(tpk)
+	took := time.Since(start)
+	e.want(r, 200, "")
+	t.Logf("a new Plain Team device enrolling at %d DMs: %v (the API's write timeout is 60 s)", n, took)
+	if got := e.count(`SELECT count(*) FROM queue_rows WHERE device_id = $1 AND kind = 'commit'`, d.id); got != n {
+		t.Fatalf("%d head commits queued", got)
 	}
 }
 
@@ -569,8 +657,9 @@ func TestTeamBackfillCapConcurrent(t *testing.T) {
 	}
 }
 
-// Finding 6: a report alert takes its place in the day's budget before it
-// sends, and gives it back when the send fails, as the watchdog does.
+// Finding 6 (round 1), and round 2's finding 3: the watchdog's mail takes
+// one place in the day's budget before its first try and keeps it through
+// failed tries; it never takes a second one.
 func TestTeamWatchdogBudgetShared(t *testing.T) {
 	e, _, td := teamEnv(t, true, func(c *config.Config) { c.ReportAlertEmail = "ops@plainbrowser.com" })
 	e.exec(`UPDATE device_queues SET acked_through = last_q WHERE device_id = $1`, td.id)
@@ -581,12 +670,84 @@ func TestTeamWatchdogBudgetShared(t *testing.T) {
 		_ = e.app.Jobs.RunNow(context.Background(), "team_watch") // the failed send is the job's error
 		e.clock.Advance(5 * time.Minute)
 	}
-	if n := e.count(`SELECT day_count FROM report_alert_state`); n != 7 {
-		t.Fatalf("a failed send kept its place: day_count %d", n)
+	if n := e.count(`SELECT day_count FROM report_alert_state`); n != 8 {
+		t.Fatalf("failed tries took %d places", n-7)
 	}
 	e.mail.SetFail(nil)
 	e.run("team_watch")
-	if n := e.count(`SELECT day_count FROM report_alert_state`); n != 8 {
+	if n := e.count(`SELECT day_count FROM report_alert_state`); n != 8 || len(e.mail.Sent()) == 0 {
 		t.Fatalf("day_count %d after the alert", n)
+	}
+}
+
+// Review round 2, finding 2: the bot may already hold a welcome when the
+// greeting is cancelled (it opened the DM, then the person blocked and
+// unblocked): Plain Team's first message bundle in that DM is refused. Once
+// the person writes, the bot's answers go as usual.
+func TestTeamCancelledWelcomeRefusedAtSend(t *testing.T) {
+	e, team, td := teamEnv(t, true)
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	c := e.dmChat(team, td, ana)
+	e.want(e.call("PUT", "/v1/blocks/"+team.account.String(), ad.token, nil), 204, "")
+	e.want(e.call("DELETE", "/v1/blocks/"+team.account.String(), ad.token, nil), 204, "")
+	e.want(c.send(team, td.token, protocol.ClassMessage, protocol.NotifyNormal), 403, "not_allowed")
+	if e.count(`SELECT count(*) FROM team_dms WHERE conversation_id = $1`, c.id) != 0 {
+		t.Fatal("the refused welcome was recorded")
+	}
+	c.say(ana, ad.token, protocol.NotifyNormal)
+	c.say(team, td.token, protocol.NotifyNormal)
+	// A greeting that is still pending is not refused.
+	ben, _, btok := e.signUp("ben")
+	ben.first(btok)
+	e.dmChat(team, td, ben).say(team, td.token, protocol.NotifyNormal)
+}
+
+// Finding 3: a watchdog mail whose answer was lost is sent again with the
+// same bytes and key, and takes one place in the day's budget, not two.
+func TestTeamWatchdogRetrySameMail(t *testing.T) {
+	e, _, td := teamEnv(t, true, func(c *config.Config) { c.ReportAlertEmail = "ops@plainbrowser.com" })
+	e.exec(`UPDATE device_queues SET acked_through = last_q WHERE device_id = $1`, td.id)
+	run := func() { _ = e.app.Jobs.RunNow(context.Background(), "team_watch") }
+	budget := func() int { return e.count(`SELECT day_count FROM report_alert_state`) }
+	base := len(e.mail.Sent())
+	for i := 0; i < 3; i++ {
+		run()
+		e.clock.Advance(5 * time.Minute)
+	}
+	e.mail.SetLoseReply(true)
+	run()
+	e.mail.SetLoseReply(false)
+	e.clock.Advance(5 * time.Minute)
+	run()
+	sent := e.mail.Sent()[base:]
+	if len(sent) != 2 || sent[0] != sent[1] || sent[0].IdempotencyKey == "" {
+		t.Fatalf("the retry differs from the first send: %+v", sent)
+	}
+	if budget() != 1 {
+		t.Fatalf("day_count %d after one alert sent twice", budget())
+	}
+	run()
+	if len(e.mail.Sent()) != base+2 {
+		t.Fatal("mailed again after the alert went")
+	}
+	// The clear mail: the same.
+	s := e.open(td.token, -1, false)
+	s.next()
+	e.mail.SetLoseReply(true)
+	run()
+	e.mail.SetLoseReply(false)
+	e.clock.Advance(5 * time.Minute)
+	run()
+	sent = e.mail.Sent()[base+2:]
+	if len(sent) != 2 || sent[0] != sent[1] || sent[0].Subject != "Plain Team is working again" || sent[0].IdempotencyKey == "" {
+		t.Fatalf("clear mails: %+v", sent)
+	}
+	if budget() != 2 {
+		t.Fatalf("day_count %d", budget())
+	}
+	run()
+	if len(e.mail.Sent()) != base+4 {
+		t.Fatal("mailed again after the clear went")
 	}
 }

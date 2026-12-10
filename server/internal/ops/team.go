@@ -136,6 +136,8 @@ func (e *Env) teamStatus(ctx context.Context) error {
 	switch {
 	case failing == nil:
 		e.printf("watchdog  ok\n")
+	case len(problems) == 0:
+		e.printf("watchdog  ok again; the \"working again\" mail waits for the day's alert budget\n")
 	default:
 		mailed := "not mailed yet"
 		if alerted != nil {

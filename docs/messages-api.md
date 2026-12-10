@@ -140,13 +140,18 @@ The rules around it, all server-side:
   one. A ban, a block either way or Delete Account cancels a pending greeting in its own
   transaction and turns its queued `team_greet` rows `void`; a block before any greeting leaves a
   cancelled one, so an unblock or a backfill never greets. The first identity takes the account
-  row and its guard first, the order a ban takes them, so the two never cross. The greeting is done when the server stores a message bundle from Plain Team in
-  that DM; one still pending an hour after its row gets another row, at most 3 times.
+  row and its guard first, the order a ban takes them, so the two never cross. The greeting is
+  done when the server stores a message bundle in that DM from Plain Team, or from the person
+  (they wrote first: the bot answers instead, and the queued row is voided). One still pending an
+  hour after its row gets another row, at most 3 times; an hour after the third it expires. An
+  account whose devices are all signed out has it cancelled. Delete Account removes the row.
 - **No push for the welcome:** Plain Team's first message bundle in a DM makes no push job (it
   still counts as unread). Later ones push as any message.
 - **Refusals:** a group create or add naming Plain Team, and Plain Team's DM create toward a
   banned account or one whose greeting was cancelled, answer 403 `not_allowed` ("Couldn't add").
-  The person may still open the chat themselves.
+  The person may still open the chat themselves. Plain Team's first message bundle in a DM whose
+  greeting was cancelled (a welcome the bot already held) answers 403 `not_allowed` too, unless
+  the person has written in that DM: then it is an answer and goes.
 
 ## 4. Accounts, devices and prekeys
 

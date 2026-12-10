@@ -105,12 +105,49 @@ func (s *Service) greet(ctx context.Context, tx pgx.Tx, account ids.ID, devices 
 // teamBundle runs for a message bundle Plain Team sends in a DM, after the
 // bundle's queue locks: the conversation's first one is recorded (and the
 // caller skips its push), and the other member's pending greeting is done.
+//
+// The first one is the welcome unless the person wrote first. A welcome the
+// bot already held when the greeting was cancelled (it opened the DM, then
+// the person blocked and unblocked) is refused with not_allowed. The
+// greeting row is read FOR SHARE, so a ban's cancel (which updates it)
+// either commits first or waits; a block takes the members' identities
+// FOR UPDATE, which this bundle holds FOR SHARE.
 func (s *Service) teamBundle(ctx context.Context, tx pgx.Tx, conv ids.ID, members []ids.ID, now time.Time) (first bool, err error) {
+	team := s.team()
+	var recorded bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM team_dms WHERE conversation_id = $1)`, conv).Scan(&recorded); err != nil {
+		return false, err
+	}
+	if !recorded {
+		for _, m := range members {
+			if m == team {
+				continue
+			}
+			var state string
+			err := tx.QueryRow(ctx, `SELECT state FROM team_greetings WHERE account_id = $1 FOR SHARE`, m).Scan(&state)
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return false, err
+			}
+			if state != "cancelled" {
+				continue
+			}
+			var wrote bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sent_bundles WHERE conversation_id = $1 AND account_id = $2 AND class = $3)`,
+				conv, m, int16(protocol.ClassMessage)).Scan(&wrote); err != nil {
+				return false, err
+			}
+			if !wrote {
+				return false, errNotAllowed
+			}
+		}
+	}
 	tag, err := tx.Exec(ctx, `INSERT INTO team_dms (conversation_id, first_at) VALUES ($1, $2) ON CONFLICT DO NOTHING`, conv, now)
 	if err != nil {
 		return false, err
 	}
-	team := s.team()
 	for _, m := range members {
 		if m == team {
 			continue
@@ -121,6 +158,20 @@ func (s *Service) teamBundle(ctx context.Context, tx pgx.Tx, conv ids.ID, member
 		}
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+// teamPersonWrote runs for a message bundle a person sends in their DM
+// with Plain Team: their greeting is done (the bot answers instead of
+// welcoming, §7.1.3), and its queued team_greet rows are voided.
+func (s *Service) teamPersonWrote(ctx context.Context, tx pgx.Tx, sender ids.ID, now time.Time) error {
+	tag, err := tx.Exec(ctx, `UPDATE team_greetings SET state = 'done', done_at = $2 WHERE account_id = $1 AND state = 'pending'`, sender, now)
+	if err != nil || tag.RowsAffected() == 0 {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE queue_rows SET kind = 'void', body = '{}'::jsonb
+		WHERE device_id IN (SELECT device_id FROM device_queues WHERE account_id = $1)
+		AND kind = 'team_greet' AND body->>'account_id' = $2`, s.team(), sender.String())
+	return err
 }
 
 // teamCommitRules refuses, with not_allowed ("Couldn't add"), a group
@@ -190,14 +241,22 @@ func (s *Service) teamBlock(ctx context.Context, tx pgx.Tx, blocker, blocked ids
 // hour after its last team_greet row gets another, at most greetRetries
 // times. So a lost row, a bot that acknowledged one without acting, or a
 // replaced bot device never loses a welcome silently (§7.1.4). An account
-// that cannot be greeted any more (gone or banned) has its greeting
-// cancelled instead.
+// that cannot be greeted any more (gone, banned, every device signed out)
+// has its greeting cancelled instead, and one whose tries are spent expires.
 func (s *Service) RequeueGreetings(ctx context.Context) error {
 	team := s.team()
 	if team == ids.Nil {
 		return nil
 	}
 	now := s.now()
+	// A greeting whose tries are spent and whose last row went unanswered
+	// for an hour is expired: it stops holding the watchdog's
+	// greeting_late (which mailed about it already), and it is never tried
+	// again.
+	if _, err := s.Pool.Exec(ctx, `UPDATE team_greetings SET state = 'expired' WHERE state = 'pending' AND tries >= $1 AND enqueued_at <= $2`,
+		greetRetries, now.Add(-greetRetryAfter)); err != nil {
+		return err
+	}
 	rows, err := s.Pool.Query(ctx, `SELECT account_id FROM team_greetings WHERE state = 'pending' AND tries < $1 AND enqueued_at <= $2
 		ORDER BY enqueued_at LIMIT 100`, greetRetries, now.Add(-greetRetryAfter))
 	if err != nil {
@@ -232,9 +291,11 @@ func (s *Service) RequeueGreetings(ctx context.Context) error {
 			if state != "pending" || tries >= greetRetries || at.After(now.Add(-greetRetryAfter)) {
 				return nil // done, cancelled or queued again meanwhile
 			}
+			// Gone, banned, or every device signed out: nobody to welcome.
 			var live bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts a JOIN account_identity i ON i.account_id = a.id
-				WHERE a.id = $1 AND a.banned_at IS NULL AND i.deleted_at IS NULL)`, account).Scan(&live); err != nil {
+				WHERE a.id = $1 AND a.banned_at IS NULL AND i.deleted_at IS NULL)
+				AND EXISTS (SELECT 1 FROM devices WHERE account_id = $1 AND in_list AND signed_out_at IS NULL)`, account).Scan(&live); err != nil {
 				return err
 			}
 			if !live {
@@ -318,6 +379,7 @@ func (h *Hub) HasStream(device ids.ID) bool {
 // Team, not a review account, not banned, no block either way, no DM with
 // Plain Team, no greeting row of any state.
 const backfillWhere = `a.state = 'active' AND a.banned_at IS NULL AND a.id <> $1
+	AND EXISTS (SELECT 1 FROM accounts t WHERE t.id = $1 AND t.state = 'active' AND t.banned_at IS NULL)
 	AND EXISTS (SELECT 1 FROM account_identity i WHERE i.account_id = a.id AND i.deleted_at IS NULL)
 	AND NOT EXISTS (SELECT 1 FROM email_identities e WHERE e.account_id = a.id AND e.review)
 	AND NOT EXISTS (SELECT 1 FROM blocks WHERE (blocker = a.id AND blocked = $1) OR (blocker = $1 AND blocked = a.id))
@@ -405,10 +467,14 @@ func (s *Service) Backfill(ctx context.Context, only *ids.ID, dryRun bool) (Back
 			if used >= BackfillPerDay {
 				return errBackfillFull
 			}
-			// A block's order: both guards (lock 1) and both identities
-			// (lock 3) in id order, then Plain Team's queues (lock 5).
+			// The account rows FOR SHARE first (a ban takes them FOR UPDATE
+			// first), then a block's order: both guards (lock 1) and both
+			// identities (lock 3) in id order, then Plain Team's queues (lock 5).
 			pair := []ids.ID{account, team}
 			sortIDs(pair)
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = ANY($1) ORDER BY id FOR SHARE`, pair); err != nil {
+				return err
+			}
 			for _, a := range pair {
 				if err := guard(ctx, tx, a); err != nil {
 					return err

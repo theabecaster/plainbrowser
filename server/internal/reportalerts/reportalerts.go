@@ -25,6 +25,7 @@ import (
 	"plainbrowser.com/server/internal/clock"
 	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/config"
+	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/mail"
@@ -137,7 +138,7 @@ func (s *Service) Alert(ctx context.Context) error {
 	// The mail's place in the day's budget is taken before it is sent and
 	// given back if the send fails: the Plain Team watchdog (team.go)
 	// spends from the same budget, so the two never pass it together.
-	n, ok, err := s.reserve(ctx, today)
+	n, ok, err := s.reserve(ctx, s.Pool, today)
 	if err != nil || !ok {
 		return err
 	}
@@ -163,13 +164,13 @@ func (s *Service) Alert(ctx context.Context) error {
 
 // reserve takes one place in today's alert budget, atomically: n is the
 // day's count with it. ok false: the day's places are used.
-func (s *Service) reserve(ctx context.Context, today time.Time) (n int, ok bool, err error) {
+func (s *Service) reserve(ctx context.Context, q db.Querier, today time.Time) (n int, ok bool, err error) {
 	limit := s.Rules.PerDay
 	if limit <= 0 {
 		limit = 1 << 30
 	}
-	err = s.Pool.QueryRow(ctx, `UPDATE report_alert_state SET day = $1, day_count = CASE WHEN day = $1 THEN day_count + 1 ELSE 1 END
-		WHERE day IS DISTINCT FROM $1 OR day_count < $2 RETURNING day_count`, today, limit).Scan(&n)
+	err = q.QueryRow(ctx, `UPDATE report_alert_state SET day = $1, day_count = CASE WHEN day = $1 THEN day_count + 1 ELSE 1 END
+		WHERE day IS NULL OR day < $1 OR (day = $1 AND day_count < $2) RETURNING day_count`, today, limit).Scan(&n)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, false, nil
 	}

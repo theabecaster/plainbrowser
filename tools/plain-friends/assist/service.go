@@ -225,6 +225,10 @@ type Outcome struct {
 	Send                     bool
 	Kind, Text, Place, Offer string
 	Deadline                 time.Time // deliver only before this
+	// AI is true only when Text is the model's own words (Check passed the
+	// model's text); every fixed line (local answers, the safety, off-topic
+	// and identity lines) is false. The app shows the "AI" byline on it.
+	AI bool
 	// Trace is the eval trace, only for a question with an allowed eval object.
 	Trace *Trace
 }
@@ -706,7 +710,7 @@ func (s *Service) finish(ctx context.Context, q Question, ev *Eval, tr *Trace, h
 	}
 	tr.at(StageSent, "")
 	s.count(ctx, start, CountSent)
-	return Outcome{Send: true, Kind: c.Kind, Text: c.Text, Place: c.Place, Offer: c.Offer, Deadline: deadline}, nil
+	return Outcome{Send: true, Kind: c.Kind, Text: c.Text, Place: c.Place, Offer: c.Offer, Deadline: deadline, AI: c.Model}, nil
 }
 
 // questionDeadline is the earliest of the question's expiry (sent + 5 s, from

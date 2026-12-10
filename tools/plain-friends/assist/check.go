@@ -41,6 +41,8 @@ type Checked struct {
 	Place  string
 	Offer  string
 	Reason string // why Send is false, for logs and the eval; never shown to anyone
+	// Model is true when Text is the model's own text, false for a fixed line.
+	Model bool
 }
 
 // Check applies the output checks in code (§4.5; the model's text is never
@@ -80,7 +82,7 @@ func Check(r Reply, req Request, h *Help) Checked {
 	if reason := TextProblem(r.Text, h); reason != "" {
 		return Checked{Reason: reason}
 	}
-	return Checked{Send: true, Kind: r.Kind, Text: r.Text, Place: r.Place, Offer: r.Offer}
+	return Checked{Send: true, Kind: r.Kind, Text: r.Text, Place: r.Place, Offer: r.Offer, Model: true}
 }
 
 func validKind(k string) bool { return contains(Kinds, k) }

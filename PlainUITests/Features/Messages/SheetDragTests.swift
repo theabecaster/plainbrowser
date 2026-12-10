@@ -40,8 +40,10 @@ final class SheetDragTests: XCTestCase {
         XCTAssertTrue(field.waitFor(timeout: 20), "\(scene): no field")
         let keyboard = app.keyboards.firstMatch
         if !keyboard.waitFor(timeout: 3) {
-            // Add Friends opens with no field focused: a tap takes the keyboard.
-            field.tap()
+            // Add Friends opens with no field focused: a tap takes the keyboard, once the sheet's
+            // presentation has ended (UIKit drops a touch that lands while it runs).
+            XCTAssertTrue(waitForPassportPresented(app), "\(scene): the sheet is up")
+            XCTAssertTrue(field.tapToFocus(), "\(scene): the field has the keyboard focus")
         }
         XCTAssertTrue(keyboard.waitFor(timeout: 10), "\(scene): the keyboard is up")
         XCTAssertTrue(keyboard.waitForStableFrame(timeout: 5), "\(scene): the keyboard settled")

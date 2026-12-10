@@ -260,13 +260,14 @@ enum SheetDragTrace {
         let run = all.prefix(max(0, min(cut, frames.count - stillFrames)))
         // 0: the keyboard stood still; 1: it moved once the sheet had stopped; 2: while the
         // sheet still moved, or the sheet moved after it (its scroll may follow the keyboard).
-        // A sheet that the drag moved and that had come back to where it was taken from was done:
-        // a move after that is the keyboard's own (UIKit sets a form sheet lower once the keyboard
-        // goes, on an iPad). One that never left (the page's scroll alone moved) was not.
+        // A sheet that the drag moved and that had come back to where it was taken from was done,
+        // even when the keyboard's note came on the very frame it arrived (sparse frames on a
+        // loaded Mac): a move after that is the keyboard's own (UIKit sets a form sheet lower once
+        // the keyboard goes, on an iPad). One that never left (the page's scroll alone moved) was not.
         let sheetMovedAfter = cut < frames.count && frames[cut...].contains { abs($0.sheetY - frames[cut - 1].sheetY) > 0.5 }
         let sheetLeft = all.contains { abs($0.sheetY - rest.sheetY) > 0.5 }
         let backAtRest = sheetLeft && abs(frames[cut - 1].sheetY - rest.sheetY) <= 0.5
-        let keyboardMoved = keyboardMovedAt == nil ? 0 : keyboardMovedStill && (backAtRest || !sheetMovedAfter) ? 1 : 2
+        let keyboardMoved = keyboardMovedAt == nil ? 0 : backAtRest || (keyboardMovedStill && !sheetMovedAfter) ? 1 : 2
         frames = []
         stillFrames = 0
         stillSince = nil

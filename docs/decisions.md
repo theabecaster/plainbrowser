@@ -15198,3 +15198,52 @@ itself, its re-authentication and the trust policy are unchanged.
   on its way in its place (`repairThreadOrder`); no path writes that today.
   Drafts stay on the phone that wrote them and do not come back after a reinstall, as before.
 
+## A confirmation hangs on its control, outside its `.disabled` (owner, 2026-12-09, passport-dialog-anchor)
+
+The owner, on the Duo: Sign Out's and Delete Account's dialogs came up at the top of the screen,
+not from their buttons. Cause: `d15291a09` moved the Passport's confirmations off a section that
+is disabled while one runs onto the whole List (`PassportView.swift:341-362` on dev `7140b7f08`),
+so no dialog took a disabled state. In a regular width SwiftUI draws `confirmationDialog` as a
+popover from the view it is attached to (Apple's docs for `confirmationDialog`: "In regular size
+classes in iOS, the system renders confirmation dialogs as a popover"); the modifier has no anchor
+parameter on iOS 27.2, so the view it hangs on is its anchor. Hung on the screen, it pointed at
+the screen.
+
+- **Chosen: the dialog on the control itself, after the control's own `.disabled`.** The
+  section-wide `.disabled` became one on each control (Sign Out, Delete Account, Start Fresh),
+  and each `confirmationDialog` comes after it. `.disabled` sets the enabled state of the view it
+  wraps; a modifier outside it is outside that state, so the dialog's buttons never inherit it.
+  The single state that asks stays (`confirming`, `ask(_:)`, `canAskStartFresh`): one question
+  at a time. The code alert stays on the screen: the system centers an alert, and it must work
+  while Delete Account is disabled.
+- **Rejected: a clear zero-size anchor view in the control's background.** It works, but it
+  is a second view per control to keep in step with the control's frame, for nothing the
+  modifier's placement doesn't already give. `.disabled(false)` inside a disabled container does
+  not re-enable (SwiftUI ANDs the enabled state down the tree), so the dialog cannot simply sit
+  in the old disabled section.
+- **Start Fresh asked from outside** (the Messages list) comes from the Passport's Start Fresh
+  button: when the button is off the screen the list scrolls to it and the question waits for it
+  to show, then asks only if the choice is still there; a question left up when the button goes
+  is cleared, so nothing waits unseen and blocks Sign Out or Delete Account.
+- **Start Fresh at the accessibility text sizes is an alert.** Its question (a title and three
+  sentences) is taller there than the room above or below its button: on iPhone 17 at AX3 the
+  system laid the popover over the button, its arrow at the card below. An alert is centered and
+  scrolls its text; the same state asks (`asksStartFresh`), so one question at a time still
+  holds. Sign Out's and Delete Account's shorter questions fit beside their controls at AX3 and
+  keep the popover.
+- **The same fix elsewhere:** the banned Passport's Sign Out and Delete Account
+  (`BannedNoticeView` asks from each button, given `Questions`), History's Clear menu, and
+  Downloads' Delete File (on the row). "This is a different account" after a sign-in is an alert:
+  no control asked it.
+- **Checked, already right:** Settings' Clear History and Data (on its button, after its
+  `.disabled`); Close All Tabs (the switcher's More button, the tabs button or the menu's item as
+  `sourceItem`/`sourceView`); Close Other Tabs; a conversation's mute and delete action sheets
+  (the cell or header); the intro's Start Fresh, Use a New Account, Open Email App (each on its
+  button). Alerts, centered by the system: Block (the person card, chat info, menus), chat info's
+  Leave Group, Delete Conversation and Remove, the email-code alert. No confirmation at all:
+  Unblock in the Blocked list, Site Comments' Report (a sheet) and Delete (one's own comment).
+- **Tests:** `PassportDialogAnchorTests` (Sign Out, Delete Account, Start Fresh, banned) and
+  `NewPhoneStartFreshTests` assert the popover sits beside its control on the screen (a wide
+  screen must show it; iOS 27 shows it on the phones too, where the bottom sheet is also
+  accepted), and that each dismissal leaves the control usable; the class is in the Wide plan
+  for the iPad run.

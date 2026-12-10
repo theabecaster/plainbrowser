@@ -33,6 +33,18 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   (as a commenter's name does); a mention of you alerts in a muted group
   (as `@username` already did), at most 10 times an hour per sender. Design:
   docs/research/group-mentions-design.md; decision: "Messages: group mentions".
+- **Sign Out's and Delete Account's dialogs came up at the top of the screen (owner, 2026-12-09,
+  TestFlight, iPhone Duo):** "in the Duo at least, the dialogs for Sign Out and Delete Account
+  show way off, like in the top of the screen; they should come from the button it came from
+  respectively." Fixed on branch `passport-dialog-anchor`, for the next TestFlight once merged.
+  The same day's change had moved every Passport question onto the screen; on a wide screen a
+  confirmation is a popover pointing at the view it hangs on, so it pointed at the whole screen.
+  Each now comes from its control: Sign Out's row, Delete Account's red words, Start Fresh's
+  button (asked from the Messages list too), the banned Passport's two buttons, History's Clear
+  and a download's row. A different-account sign-in asks with a centered alert. Rule:
+  docs/ui-reference.md, "A confirmation comes from the control that asked"; decision: "A
+  confirmation hangs on its control, outside its `.disabled`".
+
 - **Tap a person in Site Comments (owner, 2026-12-09, testing as App Review):** "I should be able
   to tap on a person in Site Comments and it opens Messages or Passport appropriately to request
   them as a friend." Built on branch `comment-person`, for the next TestFlight once merged. The

@@ -288,10 +288,11 @@ struct PassportSignInForm: View {
             if let line = failure?.line { UIAccessibility.post(notification: .announcement, argument: line) }
         }
         // "Sign in again" reached another account (review M10): nothing is erased unless asked.
-        .confirmationDialog(
+        // An alert, centered: the sign-in raised it, not a control (a dialog on the whole form
+        // pointed at the screen's top on a wide screen).
+        .alert(
             "This is a different account",
-            isPresented: Binding(get: { flow.asksAccountSwitch }, set: { if !$0 { Task { await flow.cancelAccountSwitch() } } }),
-            titleVisibility: .visible
+            isPresented: Binding(get: { flow.asksAccountSwitch }, set: { if !$0 { Task { await flow.cancelAccountSwitch() } } })
         ) {
             Button("Use This Account", role: .destructive) { Task { await flow.confirmAccountSwitch() } }
             Button("Cancel", role: .cancel) { Task { await flow.cancelAccountSwitch() } }

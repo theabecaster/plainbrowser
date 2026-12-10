@@ -41,7 +41,10 @@ final class SignedOutPassportTests: XCTestCase {
             let app = XCUIApplication.introSeen()
             app.launchArguments += ["-PlainPassport", scene]
             app.launch()
-            XCTAssertTrue(any(app, "passportContinueWithApple").waitFor(timeout: 10), "\(scene): no sign-in")
+            // The email sign-in in progress shows its code field; on a short screen (the Duo's
+            // outer screen) the form scrolls to it and Continue with Apple goes off the list.
+            let signIn = scene == "email-code" ? "passportCodeField" : "passportContinueWithApple"
+            XCTAssertTrue(any(app, signIn).waitFor(timeout: 10), "\(scene): no sign-in")
             XCTAssertFalse(any(app, "passportCard").exists, "\(scene): a card while signed out")
             XCTAssertFalse(any(app, "passportSignUpCard").exists, "\(scene): a card while signed out")
             app.terminate()

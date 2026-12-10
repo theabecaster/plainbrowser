@@ -22,7 +22,7 @@
 1 Packages/PlainKit/Tests/FeatureUITests/ReadingListModelTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/SettingsModelTests.swift
 6 Packages/PlainKit/Tests/FeatureUITests/SiteCommentsModelTests.swift
-1 Packages/PlainKit/Tests/FeatureUITests/TeamChatTests.swift
+4 Packages/PlainKit/Tests/FeatureUITests/TeamChatTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/UpdateIntroTests.swift
 1 Packages/PlainKit/Tests/IntelligenceTests/HiddenBrowsingTests.swift
 8 Packages/PlainKit/Tests/IntelligenceTests/SummaryRunTests.swift

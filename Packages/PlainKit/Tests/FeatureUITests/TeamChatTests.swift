@@ -359,6 +359,7 @@ import Testing
         #expect(chat.reportsAwaitingFeedback == 0)
         recorder.failSends = true
         recorder.releaseSends()
+        // A "nothing happens" pause (docs/testing.md): a slow Mac makes it pass, never fail.
         try? await Task.sleep(for: .milliseconds(200))
         #expect(heard.isEmpty)
     }
@@ -461,6 +462,7 @@ import Testing
         #expect(ContinuousClock.now - tapped < FixedChoices.teamCloudAnswerWait + .seconds(2))
         // The stalled sends end late: nothing more shows.
         recorder.releaseSends()
+        // A "nothing happens" pause (docs/testing.md): a slow Mac makes it pass, never fail.
         try? await Task.sleep(for: .milliseconds(300))
         #expect(chat.entries.filter { $0.text == "Yes, in Settings › AutoFill." }.count == 2)
         #expect(!chat.isWriting)
@@ -530,6 +532,7 @@ import Testing
         #expect(!after.entries.contains { $0.text == "Yes, in Settings › AutoFill." })
         after.answerConsent(false, entry: legacy.id)
         await until("both answered once") { after.entries.filter { $0.text == "Yes, in Settings › AutoFill." }.count == 2 }
+        // A "nothing happens" pause (docs/testing.md): no third answer; a slow Mac makes it pass, never fail.
         try? await Task.sleep(for: .milliseconds(200))
         #expect(after.entries.filter { $0.text == "Yes, in Settings › AutoFill." }.count == 2)
         #expect(after.entries.first { $0.id == asker }?.owed == nil)

@@ -294,6 +294,9 @@ public struct BannedNoticeView: View {
                     }
                 }
                 .disabled(leaving != nil)
+                // The wait beside Sign Out and the line under the buttons come in on the curve.
+                .animation(reduceMotion ? nil : Motion.quick, value: leaving)
+                .animation(reduceMotion ? nil : Motion.quick, value: line)
                 .padding(.top, Spacing.s)
             }
             // The ban's entry arriving grows what is above the buttons: they move with it, on the

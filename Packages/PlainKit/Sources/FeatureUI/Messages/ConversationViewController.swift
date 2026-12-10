@@ -638,9 +638,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             layout.setHeights(heights, width: width)
             // Rows that changed shape (a cover closing or opening) in cells UIKit keeps off
             // screen take the new one before a scroll brings them back (`reconfigureKept`).
-            reconfigureKept(new.indices.lazy.filter {
+            let reshaped = new.indices.filter {
                 old[$0].height != new[$0].height || old[$0].cover != new[$0].cover || Self.seenIDs(old[$0]) != Self.seenIDs(new[$0])
-            })
+            }
             // Someone read on: their face leaves one message for another, and the rows make and
             // close its room in the same move.
             let seenMoved = isGroup && zip(old, new).contains { Self.seenIDs($0) != Self.seenIDs($1) }
@@ -651,6 +651,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 ($0.keyChange?.isPending == true && $1.keyChange?.isPending == false) || ($0.footerWaits && !$1.footerWaits)
             } || animateNextLayout || seenMoved
             animateNextLayout = false
+            // A reconfigure lays every visible row out in its new place at once, so a move does
+            // it after its own layout pass (Hide Again jumped in one frame, docs/research/hidden-rework.md).
+            if !settles || Motion.prefersCrossfade { reconfigureKept(reshaped) }
             if settles, Motion.prefersCrossfade, moves.values.contains(true) {
                 // Reduce Motion: Hide covers in one frame, nothing fades (with a show in the
                 // same change too: no crossfade ever draws a covered message).
@@ -705,6 +708,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                         Signposts.signposter.endInterval(reveals ? Signposts.messagesHiddenRevealMove : Signposts.messagesHiddenCoverMove, interval)
                     }
                 }
+                // The rows are in their moving layout now: kept cells off screen take their shape.
+                reconfigureKept(reshaped)
             } else {
                 collectionView.layoutIfNeeded()
                 if wasAtEnd, pinned == nil { scrollToEnd(animated: false) } else { restoreAnchor() }

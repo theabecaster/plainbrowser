@@ -45,17 +45,30 @@ final class HiddenMessagesTests: XCTestCase {
         return visibleCovers(app).count == count
     }
 
+    /// Taps `cover` and waits for its message to show: no cover is left where it was (the row
+    /// keeps its top; rows below make room, so a cover lower down may leave the screen too).
+    private func tapAndWaitForShown(_ app: XCUIApplication, _ cover: XCUIElement, timeout: TimeInterval = 4) -> Bool {
+        // Read before the tap: the element is bound by index and means another cover after.
+        let y = cover.frame.minY, count = visibleCovers(app).count
+        cover.tap()
+        let end = Date().addingTimeInterval(timeout)
+        repeat {
+            let now = visibleCovers(app)
+            if now.count < count, !now.contains(where: { abs($0.frame.minY - y) < 2 }) { return true }
+            pause(0.2)
+        } while Date() < end
+        return false
+    }
+
     /// The visit's first show asks and shows that one; the next tap shows without asking.
     func testShowOneAsksOnceThenShowsTheNextAtOnce() throws {
         let app = launch(answer: "unlock")
         let before = visibleCovers(app)
         XCTAssertGreaterThanOrEqual(before.count, 2, "two covers on screen")
         XCTAssertFalse(app.buttons["chat.hideAgain"].exists, "no Hide Again before anything shows")
-        before[0].tap()
-        XCTAssertTrue(waitForCoverCount(app, before.count - 1), "the tapped message shows")
+        XCTAssertTrue(tapAndWaitForShown(app, before[0]), "the tapped message shows")
         XCTAssertTrue(app.buttons["chat.hideAgain"].waitFor(timeout: 2), "Hide Again comes")
-        visibleCovers(app)[0].tap()
-        XCTAssertTrue(waitForCoverCount(app, before.count - 2), "the next one shows")
+        XCTAssertTrue(tapAndWaitForShown(app, visibleCovers(app)[0]), "the next one shows")
         // Hide Again: everything covers again.
         app.buttons["chat.hideAgain"].tap()
         XCTAssertTrue(app.buttons["chat.hideAgain"].waitForNonExistence(timeout: 4), "Hide Again goes with what it covered")
@@ -73,8 +86,7 @@ final class HiddenMessagesTests: XCTestCase {
         before[0].tap()
         pause(1)
         XCTAssertEqual(visibleCovers(app).count, before.count, "Cancel shows nothing")
-        visibleCovers(app)[0].tap()
-        XCTAssertTrue(waitForCoverCount(app, before.count - 1), "the next ask shows it")
+        XCTAssertTrue(tapAndWaitForShown(app, visibleCovers(app)[0]), "the next ask shows it")
     }
 
     /// A failed ask leaves every cover.

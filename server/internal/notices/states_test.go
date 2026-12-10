@@ -368,15 +368,15 @@ func TestE8Mistake(t *testing.T) {
 	e.clock.Advance(11 * time.Minute)
 	e.runJob("mod_notices")
 	e.exec(`DELETE FROM mod_outbox WHERE account_id = $1`, ben.id)
-	e.mustOps("unban", "@ben", "--rev", "2", "--mistake")
+	e.mustOps("unban", "@ben", "--rev", "3", "--mistake")
 	if bev = e.banEvent(ben); bev.State != "reversed" {
 		t.Fatalf("sent ban's mistake: %+v", bev)
 	}
 	// A retried unban of the first ban never lifts a newer one, and a
 	// retried ban sent before that unban never closes the account again.
-	e.refused("pass --rev 3", "ban", "@ben", "--rule", "6", "--reason", "z")
+	e.refused("pass --rev 4", "ban", "@ben", "--rule", "6", "--reason", "z")
 	e.mustOps("ban", "@ben", "--rule", "6", "--reason", "z", "--rev", e.banRev(ben))
-	e.refused("revision 4, not 3", "unban", "@ben", "--rev", "3")
+	e.refused("revision 5, not 4", "unban", "@ben", "--rev", "4")
 	e.refused("--mistake is only for", "comments", "hold", d.String(), "--account", "@ana", "--mistake")
 }
 

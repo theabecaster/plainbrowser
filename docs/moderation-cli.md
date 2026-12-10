@@ -353,8 +353,9 @@ keeps getting these so I can ban them"). It informs; nothing acts on it.
 
 `counts` are of the decisions as they stand and as long as they are kept (a hold that became a
 removal counts as a removal; docs/privacy.md's retention). `counts_12m` come from the moderation
-log and the sanctions (ids, rule, date): they count commands, outlive the decisions and Delete
-Account, and are what `Repeat` shows.
+log and the sanctions (ids, rule, date): they count commands, outlive the decisions, and are
+what `Repeat` shows. After Delete Account only the bans and unbans still count: the log's
+comment and appeal rows no longer name the account.
 
 ## Commands that change state
 
@@ -399,7 +400,8 @@ Nothing changed` on stderr with exit 1. Every change below:
   author's account is gone). A waiting appeal is answered `reversed` in the same transaction.
 - `--mistake` (restore, unban): when nobody was told yet (no app acknowledged the decision, no
   push or email left; they wait 10 minutes), the decision is **retracted**: never listed,
-  nothing sent; the line ends `(retracted: the person was never told)`. Otherwise it is an
+  nothing sent; the line ends `(retracted: the person was never told)`. Its revision still
+  moves on, so a command read before the retraction is refused. Otherwise it is an
   ordinary reversal and the line ends `(already told: reversed, and the person is told)`.
 - `appeals uphold` on a hidden comment's appeal **is the removal**: `--rule` is needed, `--answer`
   and `--note` are refused; the removal can then be appealed once more. On a removal or a ban:

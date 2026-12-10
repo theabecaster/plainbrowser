@@ -248,6 +248,7 @@ the `comments` commands: `report-alerts`' contract and `mod-tui` must follow.
   nothing has told the person yet: no app has acknowledged showing it (`shown_at` is null) and
   no push or email for it has left. Pushes and emails wait 10 minutes in the outbox before they
   go, so a slip noticed at once is always retractable; they are cancelled by the retraction.
+  The retraction moves the event's `rev` (no toast), so a command read before it is refused.
   Otherwise `--mistake` is an ordinary reversal and the person is told. The acknowledgment and
   the retraction lock the same row: one wins, and the loser sees the other's result.
 - **The answer to the person** is a fixed line by code (`kept`: "Plain kept its decision.";
@@ -370,7 +371,8 @@ Notice = {"id", "rev": 3, "kind": "comment" | "ban", "phase": "hidden" | "remove
                             "note": "…" | null},      // of the current decision only
           "can_appeal": true,              // active, no appeal of this decision yet, window not over
           "appeal_until": <ms> | null,     // null until the decision has been shown
-          "seen": true, "toast": false}    // toast: this revision deserves a toast and had none
+          "seen": true, "toast": false,    // toast: this revision deserves a toast and had none
+          "claimed": false}                // seen by this session's acknowledgment (seen_by): its toast alone
 ```
 
 An app that meets a `kind`, `phase` or `answer` it does not know shows the entry's date and
@@ -553,7 +555,7 @@ from an event that rests on reports holds nothing of them.
 | `mod_events`, `mod_appeals` | The decision, the person's own comment text, their appeal, the answer | **Never deleted while it matters:** while the restriction stands as a hold or a ban; while an appeal waits; until `appeal_until`. Otherwise 90 days after its last change, or 1 year after it when no app has shown that change (so a rare user still finds it). A silent event: 90 days after the action | All rows of the account go, silent ones too |
 | `report_holds` | That a report is evidence for a decision | From the decision until its appeal window has closed and any appeal is answered, at most 180 days after the decision; after that the operator decides without the report and says so (moderation §7.6). So a report can live up to 180 days past the decision it supports, whenever it was received | The holds of the account's own events go. A report the person filed, or that names them, stays under its own rules and under another event's hold |
 | `mod_outbox` | Pending pushes and emails (device ids; no address) | 7 days after sent, failed or cancelled | Pending rows cancelled, all rows go |
-| `ops_log` | Commands, ids, rule; never text | 12 months; append-only: rows are inserted and aged out, never updated or deleted by a command | Stays (ids only) |
+| `ops_log` | Commands, ids, rule; never text | 12 months; rows are inserted and aged out, never updated or deleted by a command | Stays (ids only); the comment and appeal rows lose the account id (a ban's keep it) |
 | Tombstones, the `banned/` object | The ban record: keyed hashes of the sign-in methods, the account id, the rule, the date, and in the object the handle (as today) | Until `unban` | **Stay**, as today |
 | `sanctions` | Ban and unban, rule, date, report id | While the ban stands; 12 months after an unban (existing) | Stays, as today |
 | `rate_limits` | Appeal counters | Their window | Go (existing) |
@@ -685,8 +687,8 @@ a removed comment; Mistake on restore and unban, shown only while `can_retract`;
      list behind them. It reads `mod_events` and `mod_appeals` (with text, while those rows
      live: §9) and `ops_log` and `sanctions` (ids, rule and date only, 12 months). Nothing new
      is stored for it, so its reach is bounded by §9: text for as long as the event lives, the
-     bare counts for 12 months, and after Delete Account only the id rows of `ops_log` and
-     `sanctions` and a ban's record.
+     bare counts for 12 months, and after Delete Account only `sanctions`, a ban's record and
+     its `ops_log` rows (the comment and appeal rows no longer name the account).
      `{"v": 1, "now", "account": Account, "counts": {"holds", "removals", "silent_removals",
      "bans", "unbans", "appeals": {"waiting", "upheld", "reversed", "withdrawn"}},
      "counts_12m": {"holds", "removals", "bans", "unbans"}, "events": [history rows of §6]}`
@@ -839,7 +841,9 @@ Where the build differs from the text above, and why:
   (`seen_rev = 0`), not only the current one: a person who saw "Comment Hidden" is told of the
   reversal.
 - The comment commands now write the author's account id into `ops_log` (ids only), so
-  `account history`'s 12-month counts and `Repeat` count holds and removals.
+  `account history`'s 12-month counts and `Repeat` count holds and removals. Delete Account
+  clears that id from the comment and appeal rows (review 19): the privacy policy keeps only
+  the log of bans with the account.
 - Appeals reach the operator by email only (owner, 2026-12-09: no push to his phone): the report
   alert mail and the daily digest, by decision id, kind, age and handle.
 - A hidden decision whose comment row is gone (its thread expired) no longer counts as a

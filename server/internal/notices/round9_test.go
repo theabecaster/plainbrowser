@@ -690,3 +690,83 @@ func TestAPartialPushEndsSentWhenItsDecisionCloses(t *testing.T) {
 		t.Fatalf("a delivered push after its decision closed: %s", got)
 	}
 }
+
+// A command read before a retraction is refused after it: the retraction
+// moves the decision's revision, for a comment and for a ban.
+func TestACommandReadBeforeARetractionIsRefused(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	c := e.post(ana, "held by a slip")
+	e.mustOps("comments", "hold", c.String(), "--account", "@ana")
+	e.mustOps("comments", "restore", c.String(), "--account", "@ana", "--rev", "1", "--mistake")
+	if ev := e.commentEvent(c); ev.State != "retracted" || ev.Rev != 2 {
+		t.Fatalf("retraction: %+v", ev)
+	}
+	e.refused("revision 2, not 1", "comments", "remove", c.String(), "--account", "@ana", "--rule", "6", "--rev", "1")
+	e.refused("revision 2, not 1", "comments", "hold", c.String(), "--account", "@ana", "--rev", "1")
+	e.mustOps("ban", "@ben", "--rule", "6", "--reason", "slip")
+	e.mustOps("unban", "@ben", "--rev", "1", "--mistake")
+	if ev := e.banEvent(ben); ev.State != "retracted" || ev.Rev != 2 {
+		t.Fatalf("ban retraction: %+v", ev)
+	}
+	e.refused("revision 2, not 1", "ban", "@ben", "--rule", "6", "--reason", "late", "--rev", "1")
+}
+
+// A reporter's entry goes 90 days after its report arrived, seen or not:
+// never longer than the report it tells of.
+func TestAReportersEntryGoesWithItsReportsTime(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	c := e.post(ana, "reported")
+	r := e.report(ben, c)
+	e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", itoa(e.crev(r)))
+	entry := `SELECT count(*) FROM mod_events WHERE kind = 'report' AND report_id = $1 AND account_id = $2`
+	if e.count(entry, r, ben.id) != 1 {
+		t.Fatal("no entry")
+	}
+	e.clock.Advance(89 * day)
+	e.runJob("expire_mod_events")
+	if e.count(entry, r, ben.id) != 1 {
+		t.Fatal("the entry went before 90 days")
+	}
+	e.clock.Advance(2 * day)
+	e.runJob("expire_mod_events")
+	if e.count(entry, r, ben.id) != 0 {
+		t.Fatal("an unseen reporter's entry outlived 90 days")
+	}
+}
+
+// Two phones of one account acknowledge the same revision: only the one
+// whose acknowledgment counted it gets the entry back claimed, and keeps
+// it claimed on later reads; the other never does.
+func TestOnlyThePhoneThatCountedItClaimsTheToast(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	other := e.session(ana)
+	c := e.post(ana, "removed")
+	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "6")
+	ev := e.commentEvent(c)
+	ack := func(token string) map[string]any {
+		r := e.call("POST", "/v1/account/notices/seen", token, map[string]any{"seen": []any{map[string]any{"id": ev.ID, "rev": 1}}})
+		e.want(r, 200, "")
+		return r.list("notices")[0]
+	}
+	first, second := ack(ana.token), ack(other)
+	if first["claimed"] != true || second["claimed"] != false || second["seen"] != true {
+		t.Fatalf("claims: %v %v", first, second)
+	}
+	for token, want := range map[string]bool{ana.token: true, other: false} {
+		got := e.call("GET", "/v1/account/notices/"+ev.ID, token, nil)
+		e.want(got, 200, "")
+		if got.obj("notice")["claimed"] != want {
+			t.Fatalf("read again: %v, want claimed %v", got.obj("notice"), want)
+		}
+	}
+	// A newer revision is claimed by whichever phone counts it first.
+	e.mustOps("comments", "restore", c.String(), "--account", "@ana", "--rev", "1")
+	r := e.call("POST", "/v1/account/notices/seen", other, map[string]any{"seen": []any{map[string]any{"id": ev.ID, "rev": 2}}})
+	e.want(r, 200, "")
+	if r.list("notices")[0]["claimed"] != true {
+		t.Fatal("the second phone did not claim the newer revision")
+	}
+}

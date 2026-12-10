@@ -125,6 +125,9 @@ type Notice struct {
 	AppealUntil *int64  `json:"appeal_until"`
 	Seen        bool    `json:"seen"`
 	Toast       bool    `json:"toast"`
+	// Claimed: this session's acknowledgment counted the revision seen.
+	// Of two phones that acknowledge at once, only that one shows the toast.
+	Claimed bool `json:"claimed"`
 }
 
 func msp(t *time.Time) *int64 {
@@ -135,11 +138,13 @@ func msp(t *time.Time) *int64 {
 	return &v
 }
 
-// NoticeOf builds an event's Notice. q reads its appeal.
-func NoticeOf(ctx context.Context, q db.Querier, ev *modevents.Event, now time.Time) (*Notice, error) {
+// NoticeOf builds an event's Notice for the session that asks. q reads
+// its appeal.
+func NoticeOf(ctx context.Context, q db.Querier, ev *modevents.Event, session ids.ID, now time.Time) (*Notice, error) {
 	n := &Notice{ID: ev.ID, Rev: ev.Rev, Kind: ev.Kind, Phase: ev.Phase, Rule: ev.Rule, At: ev.At.UnixMilli(), ChangedAt: ev.ChangedAt.UnixMilli(),
 		Host: ev.Host, State: ev.State, AppealUntil: msp(ev.AppealUntil), Seen: ev.SeenRev >= ev.Rev,
-		Toast: ev.ToastRev == ev.Rev && ev.SeenRev < ev.Rev}
+		Toast:   ev.ToastRev == ev.Rev && ev.SeenRev < ev.Rev,
+		Claimed: ev.SeenRev >= ev.Rev && ev.SeenBy != nil && *ev.SeenBy == session}
 	switch ev.Kind {
 	case modevents.KindComment:
 		n.Text = ev.Body
@@ -274,7 +279,7 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) error {
 	now := s.now()
 	out := []*Notice{}
 	for _, x := range list {
-		n, err := NoticeOf(ctx, s.Pool, x.ev, now)
+		n, err := NoticeOf(ctx, s.Pool, x.ev, sess.ID, now)
 		if err != nil {
 			return err
 		}
@@ -327,7 +332,7 @@ func (s *Service) HandleOne(w http.ResponseWriter, r *http.Request) error {
 	if ev == nil {
 		return httpx.ErrNotFound
 	}
-	n, err := NoticeOf(ctx, s.Pool, ev, s.now())
+	n, err := NoticeOf(ctx, s.Pool, ev, sess.ID, s.now())
 	if err != nil {
 		return err
 	}
@@ -422,6 +427,9 @@ func (s *Service) HandleSeen(w http.ResponseWriter, r *http.Request) error {
 			}
 			firstAck := ev.SeenRev < ev.Rev
 			ev.SeenRev = max(ev.SeenRev, ev.Rev)
+			if firstAck {
+				ev.SeenBy = &sess.ID
+			}
 			if ev.ShownAt == nil && ev.State == modevents.StateActive && ev.Kind != modevents.KindReport && !ev.Silent {
 				until := now.Add(modevents.AppealWindow)
 				ev.ShownAt, ev.AppealUntil = &now, &until
@@ -429,8 +437,8 @@ func (s *Service) HandleSeen(w http.ResponseWriter, r *http.Request) error {
 			if !firstAck {
 				continue // already acknowledged: nothing changes, the pages keep their order
 			}
-			if _, err := tx.Exec(ctx, `UPDATE mod_events SET seen_rev = $2, shown_at = $3, appeal_until = $4, seen_at = $5 WHERE id = $1`,
-				ev.ID, ev.SeenRev, ev.ShownAt, ev.AppealUntil, now); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE mod_events SET seen_rev = $2, shown_at = $3, appeal_until = $4, seen_at = $5, seen_by = $6 WHERE id = $1`,
+				ev.ID, ev.SeenRev, ev.ShownAt, ev.AppealUntil, now, ev.SeenBy); err != nil {
 				return err
 			}
 		}
@@ -439,7 +447,7 @@ func (s *Service) HandleSeen(w http.ResponseWriter, r *http.Request) error {
 			if ev == nil {
 				continue
 			}
-			n, err := NoticeOf(ctx, tx, ev, now)
+			n, err := NoticeOf(ctx, tx, ev, sess.ID, now)
 			if err != nil {
 				return err
 			}
@@ -525,7 +533,7 @@ func (s *Service) HandleAppeal(w http.ResponseWriter, r *http.Request) error {
 		if ev == nil || ev.Kind == modevents.KindReport {
 			return httpx.ErrNotFound
 		}
-		n, err := NoticeOf(ctx, tx, ev, now)
+		n, err := NoticeOf(ctx, tx, ev, sess.ID, now)
 		if err != nil {
 			return err
 		}
@@ -561,7 +569,7 @@ func (s *Service) HandleAppeal(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		ev.ChangedAt = now
-		out, err = NoticeOf(ctx, tx, ev, now)
+		out, err = NoticeOf(ctx, tx, ev, sess.ID, now)
 		return err
 	})
 	if err != nil {

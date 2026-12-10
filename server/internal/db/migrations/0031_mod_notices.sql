@@ -38,6 +38,7 @@ CREATE TABLE mod_events (
     rev           integer NOT NULL DEFAULT 1,
     toast_rev     integer NOT NULL DEFAULT 0,
     seen_rev      integer NOT NULL DEFAULT 0,
+    seen_by       uuid,                          -- the session whose acknowledgment counted seen_rev: its toast alone
     shown_at      timestamptz,
     appeal_until  timestamptz,
     changed_at    timestamptz NOT NULL,

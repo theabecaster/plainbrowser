@@ -79,13 +79,24 @@ func TestOperatorJSON(t *testing.T) {
 	if out := e.mustOps("account", "history", "@ana"); !strings.Contains(out, "REPEAT: 2 holds, 3 removals, 1 bans in 12 months") {
 		t.Fatalf("human history: %s", out)
 	}
-	// After Delete Account the bare counts stay (ids only), the decisions go.
+	// After Delete Account the decisions go, and the log of comment
+	// decisions and appeals no longer names the account (its ids and rules
+	// stay); the ban's record and log keep it.
+	unnamed := e.count(`SELECT count(*) FROM ops_log WHERE account_id IS NULL AND command = 'comments remove'`)
 	if err := e.app.Auth.DeleteWithoutSession(t.Context(), ana.id, true, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	h = decode(t, e.mustOps("account", "history", ana.id.String(), "--json"))
-	if h["deleted"] != true || len(h["events"].([]any)) != 0 || h["counts_12m"].(map[string]any)["removals"] != float64(3) {
+	c12 = h["counts_12m"].(map[string]any)
+	if h["deleted"] != true || len(h["events"].([]any)) != 0 || c12["removals"] != float64(0) || c12["holds"] != float64(0) || c12["bans"] != float64(1) {
 		t.Fatalf("after deletion: %v", h)
+	}
+	if n := e.count(`SELECT count(*) FROM ops_log WHERE account_id = $1 AND (command LIKE 'comments %' OR command LIKE 'appeals %')`, ana.id); n != 0 {
+		t.Fatalf("the log still names the deleted account on %d comment or appeal rows", n)
+	}
+	if e.count(`SELECT count(*) FROM ops_log WHERE account_id = $1 AND command = 'ban'`, ana.id) != 1 ||
+		e.count(`SELECT count(*) FROM ops_log WHERE account_id IS NULL AND command = 'comments remove'`) != unnamed+3 {
+		t.Fatal("the ban's log row or the comment rows' ids went")
 	}
 }
 

@@ -870,7 +870,8 @@ Notice = {
   "can_appeal": true,        // active, not yet appealed, shown, window open
   "appeal_until": <ms> | null,                  // null until the decision has been shown
   "seen": true,              // seen_rev >= rev
-  "toast": false             // this revision deserves a toast and no app has acknowledged it
+  "toast": false,            // this revision deserves a toast and no app has acknowledged it
+  "claimed": false           // seen, and this session's acknowledgment counted it: its toast alone
 }
 ```
 
@@ -884,7 +885,7 @@ operator's own words (at most 280 characters, no links, no other handles).
 |---|---|
 | `GET /v1/account/notices[?before=<cursor>]` | 200 `{"notices": [Notice], "unseen": n, "next": "<cursor>" \| null}`. Order: the standing ban; entries with a waiting appeal; unseen ones; the rest; inside each, newest `changed_at` first. 50 a page; pass `next` as `before` for the next. A cursor the server did not make: 400 `bad_request`. Reading changes nothing |
 | `GET /v1/account/notices/{id}` | 200 `{"notice": Notice}` |
-| `POST /v1/account/notices/seen` `{"seen": [{"id": "<uuid>", "rev": 3}]}` | 1 to 50 entries. The app sends this **before** it draws an entry (a toast, or a row on Notices) at that revision. A `rev` equal to the entry's marks it seen and, the first time the current decision is shown, sets `appeal_until` (90 days). An older `rev` changes nothing; a higher one refuses the whole call, 400 `bad_request`. 200 `{"notices": [Notice]}`: each named entry as it now stands (a retracted or unknown id is left out). Show what comes back, and acknowledge a newer `rev` in turn |
+| `POST /v1/account/notices/seen` `{"seen": [{"id": "<uuid>", "rev": 3}]}` | 1 to 50 entries. The app sends this **before** it draws an entry (a toast, or a row on Notices) at that revision. A `rev` equal to the entry's marks it seen and, the first time the current decision is shown, sets `appeal_until` (90 days). An older `rev` changes nothing; a higher one refuses the whole call, 400 `bad_request`. 200 `{"notices": [Notice]}`: each named entry as it now stands (a retracted or unknown id is left out). Show what comes back, and acknowledge a newer `rev` in turn. Of two phones that acknowledge the same revision at once, only the one whose entry comes back `"claimed": true` shows its toast |
 | `POST /v1/account/notices/{id}/appeal` `{"text": "…", "phase": "hidden" \| "removed" \| "ban", "rev": 3}` | 200 `{"notice": Notice}`. 400 `bad_request` (text out of bounds, a member missing); 404 `not_found`; 409 `changed` with `"notice"` (the phase or revision moved on: show the new decision, keep the draft); 409 `appeal_exists` with `"notice"` (a lost answer: show it); 409 `appeal_closed` with `"notice"` (not active, not yet acknowledged as shown, or past `appeal_until`); 429 `rate_limited` |
 
 The appeal's text: line breaks become spaces; control, format and bidi characters are dropped;

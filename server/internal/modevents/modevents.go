@@ -116,8 +116,11 @@ type Event struct {
 	Rev          int
 	ToastRev     int
 	SeenRev      int
-	ShownAt      *time.Time
-	AppealUntil  *time.Time
+	// SeenBy is the session whose acknowledgment counted SeenRev seen: of
+	// two phones that ask at once, only its toast shows.
+	SeenBy      *ids.ID
+	ShownAt     *time.Time
+	AppealUntil *time.Time
 	// ToldAt is when a push or an email of the decision was first tried:
 	// from then on the person may have been told, and --mistake no longer
 	// retracts. It outlives the outbox rows.
@@ -130,7 +133,7 @@ type Event struct {
 
 // Columns are mod_events' columns in Scan's order.
 const Columns = `id, account_id, kind, phase, rule, auto, basis, at, silent, silent_reason, source, comment_id, host, body, state,
-	restored, reversed_at, decided_by, rev, toast_rev, seen_rev, shown_at, appeal_until, changed_at, backfilled, report_id, outcome, told_at`
+	restored, reversed_at, decided_by, rev, toast_rev, seen_rev, shown_at, appeal_until, changed_at, backfilled, report_id, outcome, told_at, seen_by`
 
 // Scan reads one event; nil without an error when there is no row. extra
 // receives columns selected after Columns.
@@ -138,7 +141,7 @@ func Scan(row pgx.Row, extra ...any) (*Event, error) {
 	var e Event
 	dest := []any{&e.ID, &e.Account, &e.Kind, &e.Phase, &e.Rule, &e.Auto, &e.Basis, &e.At, &e.Silent, &e.SilentReason, &e.Source,
 		&e.Comment, &e.Host, &e.Body, &e.State, &e.Restored, &e.ReversedAt, &e.DecidedBy, &e.Rev, &e.ToastRev, &e.SeenRev,
-		&e.ShownAt, &e.AppealUntil, &e.ChangedAt, &e.Backfilled, &e.ReportID, &e.Outcome, &e.ToldAt}
+		&e.ShownAt, &e.AppealUntil, &e.ChangedAt, &e.Backfilled, &e.ReportID, &e.Outcome, &e.ToldAt, &e.SeenBy}
 	err := row.Scan(append(dest, extra...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -659,10 +662,11 @@ func Retractable(ctx context.Context, q db.Querier, e *Event) (bool, error) {
 
 // Retract is E8: the event is withdrawn as if it never was (never
 // listed); its pending notices are cancelled. The caller has checked
-// Retractable under the event's lock.
+// Retractable under the event's lock. Its revision still moves (no toast:
+// nobody sees it), so a command read before the retraction is refused.
 func Retract(ctx context.Context, tx pgx.Tx, e *Event, now time.Time) error {
-	e.State, e.ChangedAt = StateRetracted, now
-	if _, err := tx.Exec(ctx, `UPDATE mod_events SET state = 'retracted', changed_at = $2 WHERE id = $1`, e.ID, now); err != nil {
+	e.State, e.Rev, e.ChangedAt = StateRetracted, e.Rev+1, now
+	if _, err := tx.Exec(ctx, `UPDATE mod_events SET state = 'retracted', rev = $2, changed_at = $3 WHERE id = $1`, e.ID, e.Rev, now); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE mod_outbox SET done_at = $2,
@@ -860,7 +864,13 @@ func queue(ctx context.Context, tx pgx.Tx, e *Event, email bool, now time.Time) 
 // tables' cascade). The ban record (tombstones, sanctions, the banned/
 // object) is not here and stays.
 func DeleteAccount(ctx context.Context, tx pgx.Tx, account ids.ID) error {
-	_, err := tx.Exec(ctx, `DELETE FROM mod_events WHERE account_id = $1`, account)
+	if _, err := tx.Exec(ctx, `DELETE FROM mod_events WHERE account_id = $1`, account); err != nil {
+		return err
+	}
+	// The operator's log of comment decisions and appeals keeps its ids and
+	// rules, never the account once it is gone (the privacy policy keeps
+	// only the log of bans with the account).
+	_, err := tx.Exec(ctx, `UPDATE ops_log SET account_id = NULL WHERE account_id = $1 AND (command LIKE 'comments %' OR command LIKE 'appeals %')`, account)
 	return err
 }
 
@@ -1401,6 +1411,9 @@ func Backfill(ctx context.Context, tx pgx.Tx, now time.Time) (Counts, error) {
 func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 	for _, s := range []string{
 		`DELETE FROM mod_events e WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = e.account_id)`,
+		// A reporter's entry goes with its report's own time: 90 days from
+		// when the report arrived, seen or not.
+		`DELETE FROM mod_events e WHERE e.kind = 'report' AND e.at < $1::timestamptz - interval '90 days'`,
 		`DELETE FROM mod_events e WHERE (e.silent OR e.state = 'retracted') AND e.changed_at < $1::timestamptz - interval '90 days'
 			AND NOT EXISTS (SELECT 1 FROM mod_appeals p WHERE p.event_id = e.id AND p.state = 'waiting')`,
 		`DELETE FROM mod_events e WHERE NOT e.silent AND e.state <> 'retracted'

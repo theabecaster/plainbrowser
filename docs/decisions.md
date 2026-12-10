@@ -14486,7 +14486,10 @@ stays on the Messages sheet; it should dismiss then and just show me the link I 
     is refused mid-resize): a pane left at the whole width comes back at its rest width, and in
     a split the first page takes the focus, as `openSidePane` does, without closing the post.
     Beside the pane the viewer is not modal for VoiceOver (it was, from its first version), so
-    the chat and the bar stay in reach; over Messages it is. Proof:
+    the chat and the bar stay in reach; over Messages it is. It also sits under the top bar and
+    under the pane and its divider (`stackPostViewer`): before, it was in front of everything,
+    over the bar this table says stays in reach and over a pane taking the whole width (second
+    round 2, 2026-12-10; true of a post opened beside the pane on dev too). Proof:
     `MessagesButtonTapsTests/testWideningKeepsThePostOpen`, which lays the window out narrow
     until the post opens (`-PlainStartNarrow`) because a test cannot unfold at a chosen moment.
   - Reduce Motion: the bar fades with Messages' surface, its place set at once, instead of

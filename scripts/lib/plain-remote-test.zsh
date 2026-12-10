@@ -46,6 +46,9 @@ h=\$1; shift
 root=$T/hosts/\$h
 [[ -d \$root && \$h != local && ! -e $T/down.\$h ]] || { sleep 1; print -u2 "ssh: Could not resolve hostname \$h"; exit 255; }
 print -r -- "\$h \${\${*//\$'\\n'/ }[1,300]}" >>$T/ssh.log
+cd \$root/home
+# While slow-sync exists, a sync's first step takes 6 s (longer than the tests' 4 s ticket life).
+[[ -e $T/slow-sync && "\$*" == *"plain-lanes-reap.lock touch"* ]] && sleep 6
 if [[ -e $T/drop-ack && "\$*" == *"echo ran"* ]]; then
   rm -f $T/drop-ack
   env HOME=\$root/home PLAIN_REMOTE_TMP=\$root/tmp /bin/zsh -fc "\$*" >/dev/null 2>&1
@@ -97,7 +100,7 @@ free() { touch $T/free.$1-$2; wait_for "/usr/bin/lockf -s -t 0 -k $T/hosts/$1/tm
 reset_hosts() {
   local h
   stop_all
-  rm -f $T/stop $T/ssh.log $T/drop-ack $T/down.* $T/events $T/go.* $T/rc.* $T/pid.* $T/out.* $T/exit.* $T/hold.* $T/free.*
+  rm -f $T/stop $T/ssh.log $T/drop-ack $T/down.* $T/slow-sync $T/events $T/go.* $T/rc.* $T/pid.* $T/out.* $T/exit.* $T/hold.* $T/free.*
   for h in local fake1 fake2; do rm -rf $T/hosts/$h/tmp/* $T/hosts/$h/home/*(N) $T/hosts/$h/home/.*(N); done
 }
 
@@ -190,6 +193,48 @@ test_local_two() {
   check "both exit 0" wait_for "finished l1 && finished l2 && [[ \$(rc_of l1) == 0 && \$(rc_of l2) == 0 ]]" 10
   local log=$T/hosts/local/home/Library/Logs/plain-queue.log
   check "the log names both local slots" eval "[[ \$(cut -f3 $log 2>/dev/null | sort | tr '\n' ' ') == 'local local-2 ' ]]"
+}
+
+# A priority waiter killed outright (SIGKILL: no cleanup) leaves its mark; once its ticket runs out
+# the other lanes run again (an empty mark, from an older queue copy, would hold them 3 hours).
+test_dead_priority() {
+  hold fake1 plain-sim-1.lock; hold fake1 plain-sim-2.lock
+  go dp n2
+  job dp mac1 PLAIN_PRIORITY=1
+  check "the priority waiter's mark holds its ticket" wait_for "[[ -s $T/hosts/fake1/tmp/plain-priority.dp ]]" 5
+  kill -KILL $(<$T/pid.dp)
+  job n2 mac1
+  free fake1 plain-sim-1.lock
+  check "another lane runs once the dead ticket runs out" wait_for "finished n2 && [[ \$(rc_of n2) == 0 ]]" 20
+  check "the killed job never ran" eval '! started dp'
+}
+
+# A priority job waiting for its checkout (another of its jobs runs there) keeps no one off this
+# Mac's other slot.
+test_prio_checkout() {
+  job pc1 local
+  check "the first job starts" wait_for "started pc1" 8
+  job pc2 local PLAIN_PRIORITY=1
+  sleep 2
+  go ob
+  job ob local DIR=$T/repo2
+  check "another checkout's job takes the second slot" wait_for "finished ob" 10
+  check "the priority job waits for its checkout" eval '! started pc2'
+  go pc1 pc2
+  check "it runs after" wait_for "finished pc2 && [[ \$(rc_of pc2) == 0 ]]" 10
+}
+
+# A sync that takes longer than a ticket's life keeps the job's place: a newer job does not pass it.
+test_slow_sync() {
+  hold fake1 plain-sim-2.lock
+  : >$T/slow-sync
+  go sy nw
+  job sy mac1 PLAIN_REMOTE_SYNC=1
+  check "the syncing job has asked the host" wait_for "grep -q 'plain-lanes-reap.lock touch' $T/ssh.log" 10
+  job nw mac1
+  check "both run" wait_for "finished sy && finished nw" 40
+  check "the syncing job first" before sy nw
+  check "both exit 0" eval "[[ \$(rc_of sy)\$(rc_of nw) == 00 ]]"
 }
 
 # Without PLAIN_LOCAL_SLOTS=2 this Mac keeps its one slot.
@@ -315,7 +360,7 @@ test_mix() {
   check "no ticket left on any host" eval "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 000 ]]"
 }
 
-all=(chain first_ticket tickets priority two_slots held_lane local_two local_one checkout host_down sync_fail lost_answer once)
+all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync lost_answer once)
 (( $# )) && all=($@)
 for t in $all; do
   print "plain-remote test: $t"

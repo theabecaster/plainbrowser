@@ -97,10 +97,11 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
   test Mac at once when the slots are taken or other jobs wait for them.
 - Turn the second slot on (`PLAIN_LOCAL_SLOTS=2`) only when both hold: no queue copy from before
   2026-12-10 is still waiting or running on this Mac (it knows one slot and no checkout lock, so a
-  job of its checkout could start beside it), and the lanes that queue jobs here run scripts from
-  this change or later (lane-unique simulator names in `test.sh`, `matrix.sh` and `perf-gate.sh`,
-  and the Device Hub lock in `duo-fold.sh`), or set their own `PLAIN_SIM_PREFIX`. Until then two
-  jobs here could share a simulator or press Device Hub at the same time. Unset it to go back.
+  job of its checkout could start beside it), and every lane that queues jobs here runs scripts
+  from this change or later: the Device Hub lock in `duo-fold.sh` (no `PLAIN_SIM_PREFIX` makes up
+  for it) and the lane-unique simulator names in `test.sh`, `matrix.sh` and `perf-gate.sh`. Until
+  then two jobs here could press Device Hub at the same time or share a simulator. Unset it to go
+  back.
 - It copies the checkout's sources to `<host>:~/plain-lanes/<lane>` with rsync (no `.git`, no
   build output, no `.claude`, no `local.env`), adds the gitignored signing config from the main
   checkout, and commits a snapshot there, since the scripts call git.
@@ -112,8 +113,9 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
   itself removes lanes no job has used for 2 days (`.plain-lane` in the lane marks its last job).
 - It runs the command in a login shell (for Homebrew's PATH) in one of the host's two job slots
   (`/usr/bin/lockf` on `/tmp/plain-sim-1.lock` and `/tmp/plain-sim-2.lock`): whichever frees
-  first, polled every 20 s. While another lane's priority mark (`/tmp/plain-priority.<lane>`,
-  under 3 hours old) is on the host, it waits. Expect to queue behind other lanes.
+  first, polled every 20 s. A priority job also leaves a mark (`/tmp/plain-priority.<lane>`)
+  holding its ticket; an empty mark under 3 hours old (from a queue copy older than 2026-12-10)
+  keeps the other lanes off that host, as before. Expect to queue behind other lanes.
 - Waiting jobs run in arrival order on each host (2026-12-10; before, a lane that queued its next
   job right after one ended took the slot ahead of jobs that had waited for hours). Before its
   first try a job puts a ticket in `/tmp/plain-queue` on every host it may use and refreshes it

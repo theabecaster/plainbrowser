@@ -179,11 +179,10 @@ func TestFrontMatterTolerant(t *testing.T) {
 	json.Unmarshal([]byte(embedHelpJSON), &b)
 	arts := b["articles"].([]any)
 	pin := arts[0].(map[string]any)
-	pin["context"] = "Messages: the list of your chats"
-	pin["context_es"] = "Mensajes: la lista de tus chats"
-	pin["asks"] = []string{"how do I keep a chat first"}
-	pin["asks_es"] = map[string]any{"es": []string{"cómo dejo un chat arriba"}}
-	arts[1].(map[string]any)["asks"] = 42 // a shape nobody expects: ignored
+	pin["context"] = map[string]string{"en": "Messages: the list of your chats", "es": "Mensajes: la lista de tus chats"}
+	pin["asks"] = map[string][]string{"en": {"glue my bestie to the summit"}, "es": {"cómo dejo un chat arriba"}}
+	arts[1].(map[string]any)["asks"] = 42          // a shape nobody expects: ignored
+	arts[2].(map[string]any)["context"] = []int{1} // ignored too
 	data, _ := json.Marshal(b)
 	h2, err := ParseHelpJSON(data)
 	if err != nil {
@@ -194,11 +193,14 @@ func TestFrontMatterTolerant(t *testing.T) {
 		t.Fatalf("context: %+v", a)
 	}
 	texts := a.embedTexts()
-	if len(texts) != 4 || !strings.HasPrefix(texts[0], "Messages: the list") || texts[2] != "how do I keep a chat first" || texts[3] != "cómo dejo un chat arriba" {
+	if len(texts) != 4 || !strings.HasPrefix(texts[0], "Messages: the list") || texts[2] != "glue my bestie to the summit" || texts[3] != "cómo dejo un chat arriba" {
 		t.Fatalf("texts: %q", texts)
 	}
-	if got := h2.Search("keep a chat first", 1); len(got) != 1 || got[0].ID != "pin-chat" {
-		t.Fatalf("BM25 did not index asks: %v", got)
+	if got := h2.FrontMatterBM25().Search("glue bestie summit", 1); len(got) != 1 || got[0].ID != "pin-chat" {
+		t.Fatalf("configuration A did not index asks: %v", got)
+	}
+	if got := h2.Search("glue bestie summit", 1); len(got) == 1 && got[0].ID == "pin-chat" {
+		t.Fatal("the bot's BM25 indexed the asks")
 	}
 }
 

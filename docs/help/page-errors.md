@@ -2,6 +2,8 @@
 title: What a page error says
 title_es: Qué dice un error de página
 keys: { en: [you're offline, can't find this site, site isn't answering, site took too long to answer, error page, this address doesn't work, cellular data is off for plain, wi-fi is off for plain], es: [estás sin conexión, no encuentra este sitio, el sitio no responde, el sitio tardó demasiado, página de error, los datos móviles están apagados para plain] }
+context: { en: "Error lines on a page that won't open and what each one means.", es: "Líneas de error en una página que no abre y qué significa cada una." }
+asks: { en: ["the page won't load", "it says you're offline", "can't find this site", "page took too long", "site isn't answering", "wifi off for plain", "blank page with an error", "why is the website down"], es: ["la pagina no carga", "dice you're offline", "can't find this site", "la pagina tardo mucho", "el sitio no responde", "el wifi esta apagado para plain"] }
 place: none
 kind: problem
 since: 2612091530

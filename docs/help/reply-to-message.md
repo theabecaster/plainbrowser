@@ -2,6 +2,8 @@
 title: Reply to a message
 title_es: Responder a un mensaje
 keys: { en: [reply, reply to message, answer a message, quote, respond to one message, swipe to reply, reply to a specific message, replying, replies], es: [responder, responder a un mensaje, citar, contestar un mensaje, deslizar para responder, responder a un mensaje específico, contestar a un mensaje] }
+context: { en: "Chat: answer one specific message and show what you're replying to.", es: "Chat: responde a un mensaje en concreto y muestra a cuál contestas." }
+asks: { en: ["answer one message in a busy group", "quote what a friend said", "respond to an older message", "show which message i'm replying to", "reply to a photo", "swipe to answer", "how do i quote someone", "see the time of each message"], es: ["contestar un mensaje en un grupo con mucho movimiento", "citar lo que dijo un amigo", "responder a un mensaje anterior", "mostrar a cual mensaje respondo", "responder a una foto", "ver la hora de cada mensaje"] }
 place: none
 kind: howto
 since: 2612091530

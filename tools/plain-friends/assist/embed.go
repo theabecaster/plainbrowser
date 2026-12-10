@@ -198,9 +198,6 @@ func firstOf(s ...string) string {
 // contextIn is the article's context line in lang, or "" (never another
 // language's: BM25 would count it twice).
 func (a HelpArticle) contextIn(lang string) string {
-	if lang == "es" {
-		return firstOf(a.ContextES["en"], a.ContextES["es"], a.Context["es"])
-	}
 	return firstOf(a.Context[lang])
 }
 
@@ -213,12 +210,6 @@ func (a HelpArticle) asksIn(lang string) []string {
 				out = append(out, s)
 			}
 		}
-	}
-	if lang == "es" {
-		add(a.AsksES["en"])
-		add(a.AsksES["es"])
-		add(a.Asks["es"])
-		return out
 	}
 	add(a.Asks[lang])
 	return out
@@ -793,6 +784,16 @@ func (h *Help) pickArticles(question, previous []int, k int) []HelpArticle {
 	return append(out, prev)
 }
 
+// RetrieveK is Retrieve with k articles: BM25 and the follow-up rule (the
+// eval's k option, and the offline gate's k report).
+func (h *Help) RetrieveK(question, previous string, k int) []HelpArticle {
+	var prev []int
+	if previous != "" {
+		prev = h.bm25Rank(previous, 1)
+	}
+	return h.pickArticles(h.bm25Rank(question, k), prev, k)
+}
+
 // useArticles sets the request's articles and the places they allow.
 func (req *Request) useArticles(h *Help, arts []HelpArticle) {
 	req.Articles, req.Places = nil, nil
@@ -860,11 +861,7 @@ func (s *Service) retrieve(ctx context.Context, q Question, ev *Eval, tr *Trace,
 		}
 	}
 	if arts == nil {
-		var prevRank []int
-		if prev != "" {
-			prevRank = h.bm25Rank(prev, 1)
-		}
-		arts = h.pickArticles(h.bm25Rank(q.Text, k), prevRank, k)
+		arts = h.RetrieveK(q.Text, prev, k)
 	}
 	req.useArticles(h, arts)
 	if tr != nil {

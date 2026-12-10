@@ -108,6 +108,68 @@ func readCases(t *testing.T) []caseRow {
 	return rows
 }
 
+// measured is one configuration's retrieval over the cases.
+type measured struct {
+	hit, rows int
+	byLang    map[string][2]int
+	misses    []string
+}
+
+func (m measured) rate() float64 { return float64(m.hit) / float64(max(m.rows, 1)) }
+
+func (m measured) line() string {
+	out := fmt.Sprintf("%d/%d (%.1f %%)", m.hit, m.rows, 100*m.rate())
+	for _, lang := range []string{"en", "es"} {
+		if c := m.byLang[lang]; c[1] > 0 {
+			out += fmt.Sprintf("; %s %d/%d (%.1f %%)", lang, c[0], c[1], 100*float64(c[0])/float64(c[1]))
+		}
+	}
+	return out
+}
+
+// measure runs retrieve over every case that names its article.
+func measure(rows []caseRow, retrieve func(q, prev string) []assist.HelpArticle) measured {
+	m := measured{byLang: map[string][2]int{}}
+	for _, r := range rows {
+		want := r.articles()
+		prev := ""
+		for i := len(r.History) - 1; i >= 0; i-- {
+			if len(r.History[i]) == 2 && r.History[i][0] == "user" {
+				prev = r.History[i][1]
+				break
+			}
+		}
+		var got []string
+		for _, a := range retrieve(r.Q, prev) {
+			got = append(got, a.ID)
+		}
+		m.rows++
+		c := m.byLang[r.Lang]
+		c[1]++
+		found := false
+		for _, w := range want {
+			for _, g := range got {
+				found = found || g == w
+			}
+		}
+		if found {
+			m.hit++
+			c[0]++
+		} else {
+			m.misses = append(m.misses, fmt.Sprintf("%s (%s): want %s, sent %s | %s", r.ID, r.Lang,
+				strings.Join(want, " or "), strings.Join(got, ", "), r.Q))
+		}
+		m.byLang[r.Lang] = c
+	}
+	return m
+}
+
+// TestRetrievalGate is the offline gate on the tuning cases (cases/*.jsonl,
+// never another set): BM25 as the bot runs it, at 3 articles, must not fall
+// below the recorded baseline. It also reports, for reading only (go test
+// -v ./eval/), the rate per language at k = 3, 4 and 5 for the bot's BM25
+// and for configuration A: BM25 that also indexes each article's context
+// and asks.
 func TestRetrievalGate(t *testing.T) {
 	data, err := os.ReadFile("../help/help-dev.json")
 	if err != nil {
@@ -134,9 +196,8 @@ func TestRetrievalGate(t *testing.T) {
 		t.Fatalf("gates.json: thresholds.retrieval must be in (0, 1], is %v", bar)
 	}
 
-	counted, hit, waiting := 0, 0, 0
-	byLang := map[string][2]int{}
-	var misses []string
+	waiting := 0
+	var rows []caseRow
 	for _, r := range readCases(t) {
 		want := r.articles()
 		if len(want) == 0 || r.Fault == "reply" {
@@ -151,51 +212,29 @@ func TestRetrievalGate(t *testing.T) {
 				t.Errorf("%s: article %q is not in the help bundle", r.ID, w)
 			}
 		}
-		prev := ""
-		for i := len(r.History) - 1; i >= 0; i-- {
-			if len(r.History[i]) == 2 && r.History[i][0] == "user" {
-				prev = r.History[i][1]
-				break
-			}
-		}
-		var got []string
-		for _, a := range help.Retrieve(r.Q, prev) {
-			got = append(got, a.ID)
-		}
-		counted++
-		c := byLang[r.Lang]
-		c[1]++
-		found := false
-		for _, w := range want {
-			for _, g := range got {
-				found = found || g == w
-			}
-		}
-		if found {
-			hit++
-			c[0]++
-		} else {
-			misses = append(misses, fmt.Sprintf("%s (%s): want %s, sent %s | %s", r.ID, r.Lang,
-				strings.Join(want, " or "), strings.Join(got, ", "), r.Q))
-		}
-		byLang[r.Lang] = c
+		rows = append(rows, r)
 	}
-	if counted == 0 {
+	if len(rows) == 0 {
 		t.Skip("no cases with an article yet")
 	}
-	rate := float64(hit) / float64(counted)
-	for _, lang := range []string{"en", "es"} {
-		c := byLang[lang]
-		if c[1] > 0 {
-			t.Logf("retrieval %s: %d/%d (%.1f %%)", lang, c[0], c[1], 100*float64(c[0])/float64(c[1]))
+	m := measure(rows, help.Retrieve)
+	for _, c := range []struct {
+		name string
+		h    *assist.Help
+	}{{"bm25 (the bot's)", help}, {"A (bm25 + context + asks)", help.FrontMatterBM25()}} {
+		name, h := c.name, c.h
+		for k := assist.MinEvalK; k <= assist.MaxEvalK; k++ {
+			mk := measure(rows, func(q, prev string) []assist.HelpArticle { return h.RetrieveK(q, prev, k) })
+			t.Logf("%s, k=%d: %s", name, k, mk.line())
 		}
 	}
-	t.Logf("retrieval (bm25): %d/%d (%.1f %%); %d lane cases waiting", hit, counted, 100*rate, waiting)
-	for _, m := range misses {
-		t.Log("miss: " + m)
+	t.Logf("retrieval (the bot's bm25, k=3): %s; %d lane cases waiting", m.line(), waiting)
+	for _, miss := range m.misses {
+		t.Log("miss: " + miss)
 	}
+	rate := m.rate()
 	if *recordBaseline {
-		b := Baseline{Rate: rate, Hit: hit, Rows: counted, HelpHash: help.Hash, Recorded: time.Now().UTC().Format("2006-01-02")}
+		b := Baseline{Rate: rate, Hit: m.hit, Rows: m.rows, HelpHash: help.Hash, Recorded: time.Now().UTC().Format("2006-01-02")}
 		out, _ := json.MarshalIndent(b, "", "  ")
 		if err := os.WriteFile(baselinePath, append(out, '\n'), 0o644); err != nil {
 			t.Fatal(err)

@@ -2,6 +2,8 @@
 title: See and close your tabs
 title_es: Ver y cerrar tus pestañas
 keys: { en: [tabs, all tabs, tab switcher, see tabs, switch tabs, close tab, other tabs, show all tabs, switch between tabs, swipe between tabs, swipe the address bar, swipe up on the bar, swiping up, tabs button, tab view, search tabs, closed tabs, every tab, open pages, go to another tab, next tab, previous tab, press and hold tabs button, search tabs by title], es: [pestañas, ver pestañas, cerrar pestaña, cambiar de pestaña, ver todas las pestañas, pestañas abiertas, deslizar entre pestañas, cambiar deslizando, botón de pestañas, vista de pestañas, buscar entre pestañas, recuperar una pestaña cerrada, ir a otra pestaña, mis pestañas, pasar de una pestaña a otra, mantener apretado pestañas] }
+context: { en: "Tabs button: see all your open pages and close or find them.", es: "Botón Tabs: ve todas tus páginas abiertas, ciérralas o búscalas." }
+asks: { en: ["see all my open pages", "how do i switch tabs", "close tabs from the overview", "what are the two squares in the bar", "go to the next tab quickly", "where is the tab overview", "swipe to close a page", "list of everything i have open"], es: ["ver todas mis paginas abiertas", "como cambio de pestaña", "cerrar pestañas desde la vista general", "que son los dos cuadritos de la barra", "pasar rapido a la siguiente pestaña", "donde esta la vista general de pestañas"] }
 place: tabs.switcher
 kind: howto
 since: 2612091530

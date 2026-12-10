@@ -129,7 +129,7 @@ func TestRetrievalRunDry(t *testing.T) {
 func TestRetrievalRunUsage(t *testing.T) {
 	f := newRetrievalFixture(t)
 	for _, args := range [][]string{{"-mode", "rerank"}, {"-k", "2"}, {"-k", "6"}, {"-force"},
-		{"-record"},                     // -dry
+		{"-record"},                    // -dry
 		{"-record", "-cases", f.cases}, // not the repository's set
 	} {
 		if code, _, se := f.run(t, noModel(t), append([]string{"-cases", f.cases}, args...)...); code != exitUsage {

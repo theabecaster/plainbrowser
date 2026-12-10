@@ -2,6 +2,8 @@
 title: Search your chats
 title_es: Buscar en tus chats
 keys: { en: [search, search chats, find a chat, find a conversation, look for a person, search messages, search friends, searching], es: [buscar, buscar chats, encontrar un chat, buscar conversación, buscar personas, buscar en mis conversaciones] }
+context: { en: "Messages: find a chat by name or by a word from its last message.", es: "Messages: encuentra un chat por nombre o por una palabra del último mensaje." }
+asks: { en: ["find a conversation fast", "look for a friend in my chats", "search for a word in my messages", "where is the search in messages", "can i search old messages", "no conversations match", "find the chat with my mom", "list is too long to scroll"], es: ["encontrar una conversacion rapido", "buscar a un amigo en mis chats", "buscar una palabra en mis mensajes", "donde esta la busqueda en messages", "puedo buscar mensajes viejos", "encontrar el chat con mi mama"] }
 place: none
 kind: howto
 since: 2612091530

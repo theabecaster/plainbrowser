@@ -34,21 +34,20 @@ type Help struct {
 
 // HelpArticle is one article of the bundle.
 type HelpArticle struct {
-	ID     string              `json:"id"`
-	Title  string              `json:"title"`
-	Keys   map[string][]string `json:"keys"`
-	Place  *string             `json:"place"`
-	Kind   string              `json:"kind"`
-	Since  int64               `json:"since"`
-	Answer map[string]string   `json:"answer"`
-	Body   map[string]string   `json:"body"`
-	// Optional, read when present (embed.go): the title per language, the
-	// one-line context of the screen and the likely questions.
-	Titles    LangText `json:"titles"`
-	Context   LangText `json:"context"`
-	ContextES LangText `json:"context_es"`
-	Asks      LangList `json:"asks"`
-	AsksES    LangList `json:"asks_es"`
+	ID    string              `json:"id"`
+	Title string              `json:"title"`
+	Keys  map[string][]string `json:"keys"`
+	// Context is one line on where the article lives; Asks are questions it
+	// answers; Titles is the title per language. All optional, per language,
+	// and read tolerantly (embed.go): a value of another shape is ignored.
+	Context LangText          `json:"context,omitempty"`
+	Asks    LangList          `json:"asks,omitempty"`
+	Titles  LangText          `json:"titles,omitempty"`
+	Place   *string           `json:"place"`
+	Kind    string            `json:"kind"`
+	Since   int64             `json:"since"`
+	Answer  map[string]string `json:"answer"`
+	Body    map[string]string `json:"body"`
 }
 
 // text returns m[lang], else the English text.
@@ -248,7 +247,7 @@ func firstSentences(text string, n, max int) string {
 // lint checks those against the app's strings), and every run of capitalised
 // words inside a sentence (not its first word, where any word is capitalised).
 func (h *Help) prepare() {
-	h.index = newBM25(h.Articles)
+	h.index = newBM25(h.Articles, false)
 	h.names = map[string]bool{}
 	add := func(name string) {
 		if name = strings.Trim(strings.TrimSpace(name), namePunct); name != "" {

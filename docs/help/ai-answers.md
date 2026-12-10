@@ -2,6 +2,8 @@
 title: AI Answers in this chat
 title_es: AI Answers: respuestas con IA en este chat
 keys: { en: [ai answers, turn off ai, ai, artificial intelligence, chatgpt answers, answers with ai, stop sending to ai, consent, no thanks, continue], es: [respuestas con ia, apagar ia, inteligencia artificial, desactivar ia] }
+context: { en: "Chat with Plain Team: stop questions going to an AI, or let them.", es: "Chat con Plain Team: evita que tus preguntas vayan a una IA, o permítelo." }
+asks: { en: ["stop sending my questions to an ai", "turn off ai in this chat", "which ai company gets my questions", "what gets sent along with my question", "what is that card asking about ai", "how do i turn ai answers back on", "i tapped continue and want to undo it", "keep my questions on my phone"], es: ["como apago la ia en este chat", "no quiero que mis preguntas vayan a una ia", "que empresa de ia recibe mis preguntas", "que es esa tarjeta sobre ia", "como vuelvo a prender la ia", "como dejo mis preguntas solo en mi iphone"] }
 place: none
 kind: privacy
 since: 2612091530

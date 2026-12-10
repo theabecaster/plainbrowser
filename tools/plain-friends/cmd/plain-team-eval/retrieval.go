@@ -432,7 +432,6 @@ func retrievalReport(sum retrievalSum, rows []RetrievalRow, mode string, k int, 
 	return b.String()
 }
 
-
 // readLastRetrieval reads last-retrieval.json; a missing file is empty.
 func readLastRetrieval(path string) (LastRetrieval, error) {
 	var l LastRetrieval

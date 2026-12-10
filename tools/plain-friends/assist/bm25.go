@@ -80,7 +80,11 @@ type bm25Index struct {
 	df     map[string]int
 }
 
-func newBM25(articles []HelpArticle) *bm25Index {
+// newBM25 indexes the articles; with frontMatter, also their context (like
+// the title) and asks (like the keys). The bot's index has no front matter:
+// on the tuning cases it lowered BM25 from 96.6 % to 94.0 % (2026-12-10), so
+// it is measured (FrontMatterBM25), not used.
+func newBM25(articles []HelpArticle, frontMatter bool) *bm25Index {
 	ix := &bm25Index{df: map[string]int{}}
 	total := 0.0
 	for _, a := range articles {
@@ -96,9 +100,10 @@ func newBM25(articles []HelpArticle) *bm25Index {
 				add(k, keysWeight)
 			}
 		}
-		// The optional front matter (embed.go): context like the title, asks
-		// like the keys. An article without them indexes as before.
 		for _, lang := range []string{"en", "es"} {
+			if !frontMatter {
+				break
+			}
 			add(a.contextIn(lang), titleWeight)
 			for _, ask := range a.asksIn(lang) {
 				add(ask, keysWeight)
@@ -120,6 +125,13 @@ func newBM25(articles []HelpArticle) *bm25Index {
 		ix.avg = total / float64(len(articles))
 	}
 	return ix
+}
+
+// FrontMatterBM25 is a copy of h whose BM25 also indexes each article's
+// context and asks: configuration A, for the offline measurements.
+func (h *Help) FrontMatterBM25() *Help {
+	return &Help{Build: h.Build, Articles: h.Articles, Places: h.Places, Phrases: h.Phrases, Lines: h.Lines,
+		Strings: h.Strings, Hash: h.Hash, names: h.names, index: newBM25(h.Articles, true)}
 }
 
 // Hit is one search result.

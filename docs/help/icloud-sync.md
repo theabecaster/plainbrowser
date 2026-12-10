@@ -2,6 +2,8 @@
 title: iCloud sync between your devices
 title_es: Sincronizar con iCloud entre tus dispositivos
 keys: { en: [sync, icloud, other devices, ipad, sync tabs, tabs from my ipad, on other devices, sync bookmarks, syncing, synced, other phone, tabs on my other iphone], es: [sincronizar, icloud, otros dispositivos, pestañas del ipad] }
+context: { en: "Your devices: what follows you on iCloud and how to stop it.", es: "Tus dispositivos: qué te sigue con iCloud y cómo detenerlo." }
+asks: { en: ["open my iphone tabs on my ipad", "will my bookmarks show on other devices", "is my history shared between devices", "stop sharing my data with icloud", "do private tabs sync", "see tabs from my other phone", "how do i turn sync off", "where is my reading list on my ipad"], es: ["abrir en mi ipad las pestañas del iphone", "mis marcadores salen en otros dispositivos", "se comparte mi historial entre dispositivos", "dejar de compartir mis datos con icloud", "las pestañas privadas se sincronizan", "ver pestañas de mi otro telefono"] }
 place: none
 kind: howto
 since: 2612091530

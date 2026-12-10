@@ -2,6 +2,8 @@
 title: Add friends
 title_es: Añadir amigos
 keys: { en: [add friend, add my friend, add a friend, find friends, username, qr code, my code, nearby, friend request, local network, add friends by username], es: [agregar amigos, añadir amigo, código qr, solicitud de amistad, agrego a alguien, agregar a alguien, buscar amigos, añadir por usuario, mi código, escanear código, compartir mi enlace, amigos cerca] }
+context: { en: "Messages: find people and become friends before you chat.", es: "Messages: encuentra gente y hazte su amigo antes de chatear." }
+asks: { en: ["how do i add someone to chat with", "how do i find my friend on plain", "add a friend who is next to me", "share my code so friends can add me", "someone sent me a request", "why does my friend say requested", "nearby says local network is off", "how do i accept a friend request"], es: ["como agrego a un amigo", "como me encuentra mi amigo en plain", "agregar a alguien que esta a mi lado", "como comparto mi codigo", "alguien me mando una solicitud", "como acepto una solicitud de amistad"] }
 place: messages.addFriends
 kind: howto
 since: 2612091530

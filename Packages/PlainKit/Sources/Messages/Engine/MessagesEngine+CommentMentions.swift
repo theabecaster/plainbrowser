@@ -457,7 +457,7 @@ extension MessagesEngine {
         guard let store else { return .notDeleted(.notSignedIn) }
         let key = Self.commentKey(id)
         // The row is written before the request goes.
-        let written = await store.attempt("messages.commentRetraction") { db -> Void in
+        let written: Void? = await store.attempt("messages.commentRetraction") { db -> Void in
             try db.execute(
                 sql: "INSERT OR IGNORE INTO comment_retraction (comment_id, host, tapped_at) VALUES (?, ?, ?)",
                 arguments: [key, host, Int64(tap)]

@@ -473,9 +473,9 @@ import Testing
         other = tap
         other.comment = newComment()
         #expect(await ben.device.engine.commentMentionTarget(for: other) == nil)
-        await ben.device.engine.setHidden(true, messageID: message, conversationID: ben.dm)
+        _ = await ben.device.engine.setHidden(true, messageID: message, conversationID: ben.dm)
         #expect(await ben.device.engine.commentMentionTarget(for: tap) == nil)
-        await ben.device.engine.setHidden(false, messageID: message, conversationID: ben.dm)
+        _ = await ben.device.engine.setHidden(false, messageID: message, conversationID: ben.dm)
         #expect(await ben.device.engine.commentMentionTarget(for: tap) != nil)
         try await ben.device.engine.setBlocked(true, accountID: await ana.accountID)
         #expect(await ben.device.engine.commentMentionTarget(for: tap) == nil)

@@ -55,14 +55,16 @@ import Testing
         )
         _ = try await client.post(id: Self.id, host: "nytimes.com", parent: nil, replyTo: nil, body: "hi")
         let sent = session.requests
-        let first = try #require(try JSONSerialization.jsonObject(with: try #require(sent[0].httpBody)) as? [String: Any])
+        let firstBody = try #require(sent[0].httpBody)
+        let first = try #require(try JSONSerialization.jsonObject(with: firstBody) as? [String: Any])
         let mentions = try #require(first["mentions"] as? [[String: Any]])
         #expect(mentions.count == 2)
         #expect(mentions[0]["account_id"] as? String == Self.robin && mentions[0]["s"] as? Int == 3 && mentions[0]["l"] as? Int == 6)
         #expect(mentions[0]["name"] as? String == "Robin García")
         // No name: no member (readers then see `@handle`).
         #expect(mentions[1]["name"] == nil && mentions[1]["account_id"] as? String == Self.sam)
-        let second = try #require(try JSONSerialization.jsonObject(with: try #require(sent[1].httpBody)) as? [String: Any])
+        let secondBody = try #require(sent[1].httpBody)
+        let second = try #require(try JSONSerialization.jsonObject(with: secondBody) as? [String: Any])
         #expect(second["mentions"] == nil)
     }
 

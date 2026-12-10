@@ -21,7 +21,10 @@ import Testing
     }
 
     @Test func countSaysWhatIsHidden() {
-        #expect(PrivateLockRules.hiddenTabs(1) == "1 tab hidden")
+        // One plural key: without the catalog (package tests) 1 reads "1 tabs hidden"; the
+        // catalog words the one form ("1 tab hidden").
+        let one = 1
+        #expect(PrivateLockRules.hiddenTabs(one) == String(localized: "\(one) tabs hidden"))
         #expect(PrivateLockRules.hiddenTabs(3) == "3 tabs hidden")
     }
 

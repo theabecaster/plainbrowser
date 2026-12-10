@@ -41,7 +41,8 @@ import WebEngine
 //           failed (`early`, `missed`, `routed`, `atRest`, `noDone`, `lost`).
 //   pops:   frames at which Messages moved against the state: more of it on screen than the
 //           frame before while the state says closed, or less while it says open (a flash, or
-//           a pane that leaves and comes back). A spring's small settle back is allowed.
+//           a pane that leaves and comes back), other than carrying on, no faster, the way it
+//           already moved (a spring's speed past a turn). `popAt`: the first one, traced.
 //   frames: the run's frames on the main thread, how many came later than one and a half frame
 //           times, and the longest wait in ms (the toggle's hitches, as the simulator shows them).
 extension BrowserViewController {
@@ -101,6 +102,7 @@ extension BrowserViewController {
                 // moving (A: the pane's spring, D: the divider, S: the surface, H: pane hidden),
                 // then the next frames' shares.
                 var popAt = "-", traceLeft = 0, frame = 0
+                var lastMoved: CGFloat?
                 var before: (open: Bool, seen: CGFloat)?
                 let watch = DebugFrameWatch { [weak self] in
                     guard let self else { return }
@@ -112,13 +114,16 @@ extension BrowserViewController {
                         popAt += ">" + share(now.seen)
                         traceLeft -= 1
                     }
-                    // Against the state's way by more than a frame's travel. Across a turn too (the
-                    // frame where a reopen once threw the pane back to the edge): there the spring
-                    // may carry on its old way for a frame, so the bar is higher, not off.
+                    // A frame where Messages moves against the state, unless it only carries on
+                    // the way it already went, no faster: a spring's speed past a turn, slowing.
+                    // A fresh reversal or a jump is a pop (a flash, or the pane thrown back to the
+                    // edge by a reopen), across a turn too.
                     if let before {
                         let moved = now.seen - before.seen
-                        let allowed: CGFloat = before.open == now.open ? 0.1 : 0.2
-                        if now.open ? moved < -allowed : moved > allowed {
+                        let against = now.open ? -moved : moved
+                        let carrying = lastMoved.map { $0 * moved > 0 && abs(moved) <= abs($0) + 0.005 } ?? false
+                        lastMoved = moved
+                        if against > 0.02, !carrying {
                             pops += 1
                             if popAt == "-" {
                                 let moving = (sidePaneUI.isAnimating ? "A" : "") + (sidePaneUI.divider?.isActive == true ? "D" : "")
@@ -316,22 +321,31 @@ extension BrowserViewController {
     /// How much of Messages is on screen at this frame, 0 to 1, as drawn (presentation layers):
     /// the share of the surface or the pane inside the window, times its opacity. The pane counts
     /// only while it shows Messages.
+    /// How much of the window Messages covers as drawn this frame: the surface or the pane
+    /// showing Messages, its visible area (inside the window, and inside its mask: the divider
+    /// slides the pane as a card as wide as the pages, masked to its column) over the window's,
+    /// times its opacity. Read from the presentation tree only, hidden included: the model is
+    /// what the next frame will draw, not this one (a tap that unhides the pane, read before
+    /// the frame commits, once counted the pane as fully drawn).
     private var debugMessagesSeen: CGFloat {
+        let root = view.layer.presentation() ?? view.layer
+        let window = view.bounds
+        guard window.width > 0, window.height > 0 else { return 0 }
         func seen(_ candidate: UIView?) -> CGFloat {
             guard let candidate, candidate.window != nil else { return 0 }
             var opacity: CGFloat = 1
             var walk: UIView? = candidate
             while let current = walk, current !== view.superview {
-                if current.isHidden { return 0 }
-                opacity *= CGFloat((current.layer.presentation() ?? current.layer).opacity)
+                let drawn = current.layer.presentation() ?? current.layer
+                if drawn.isHidden { return 0 }
+                opacity *= CGFloat(drawn.opacity)
                 walk = current.superview
             }
-            let frame = (candidate.layer.presentation() ?? candidate.layer)
-                .convert(candidate.layer.bounds, to: view.layer.presentation() ?? view.layer)
-            guard frame.width > 0, frame.height > 0 else { return 0 }
-            let inside = frame.intersection(view.bounds)
-            guard !inside.isNull else { return 0 }
-            return opacity * (inside.width * inside.height) / (frame.width * frame.height)
+            let drawn = candidate.layer.presentation() ?? candidate.layer
+            var visible = drawn.convert(drawn.bounds, to: root).intersection(window)
+            if let mask = drawn.mask { visible = visible.intersection(drawn.convert(mask.frame, to: root)) }
+            guard !visible.isNull, visible.width > 0, visible.height > 0 else { return 0 }
+            return opacity * (visible.width * visible.height) / (window.width * window.height)
         }
         let pane = sidePaneUI.controller?.section == .messages ? seen(sidePaneUI.controller?.view) : 0
         return max(seen(messagesUI.surface?.view), pane)

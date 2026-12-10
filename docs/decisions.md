@@ -15175,9 +15175,11 @@ itself, its re-authentication and the trust policy are unchanged.
   it was made here (`created_at`), and m16 dates every chat again. A "Message unsent" placeholder
   a phone wrote while reading the history log (the unsend there, its message's words forgotten)
   stored the unsend's server time as the message's, and the list reads that time first: the chat
-  was dated by the unsend. Both placeholder paths (the unsend from the log, and the log's own
-  "unsent" record, which builds before this one filled from such a placeholder) now store no
-  server time, so new restores are right.
+  was dated by the unsend. The unsend read from the log now stores no server time for the
+  placeholder, so new restores are right. The log's own "unsent" record keeps the time it
+  carries (Codex round 4): a real message unsent later exports its server time there, while
+  builds before this one exported a placeholder's unsend time the same way, and the record does
+  not say which; a restore that dropped it would date real chats by the sender's clock.
 - **Placeholders already stored keep the unsend's time (accepted, Codex rounds 2 and 3,
   2026-12-10).** A message restored from a snapshot and unsent later carries every mark of such
   a placeholder (unsent, no sending device, membership version 0, its words gone) and its own,
@@ -15187,8 +15189,9 @@ itself, its re-authentication and the trust policy are unchanged.
   its wall clock (`clock.System`, `time.Now()`, no guard against a step back), so a later message
   can carry an earlier time. Clearing the time would damage real messages, so m16 leaves every
   server time alone. Residual: on a phone that restored a chat from the history log on a build
-  before this one, with the unsent message's words already forgotten there, a chat whose newest
-  row is such a placeholder is dated by the unsend: up to about 2 minutes late (the Undo Send
+  before this one, with the unsent message's words already forgotten there (or on any phone
+  that restores such a phone's exported "unsent" record later), a chat whose newest row is such a
+  placeholder is dated by the unsend: up to about 2 minutes late (the Undo Send
   window; more if the unsend waited to leave), until the next message in that chat. A
   placeholder that is not the newest row changes nothing the list shows.
 - **Proven on the upgrade path.** `ListTimeUpgradeTests` opens a store file written by the

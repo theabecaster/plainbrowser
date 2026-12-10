@@ -38,7 +38,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   read its height before layout. Two holes found after it shipped (review, 2026-12-10), fixed on
   branch `ship-gaps-msgs`: a chat whose only message was deleted kept that message's time, and a
   restored "Message unsent" dated its chat by the unsend. The first is healed by a second
-  migration; new restores get the second right. One already stored stays: such a chat may be
+  migration; new restores get the second right, except from an "unsent" record an older build
+  wrote, which keeps its time (it may be a real message's). One already stored stays: such a chat may be
   dated up to about 2 minutes late until its next message (nothing stored tells it from a real
   message, and changing it would damage real ones). The
   repair is now proven on a store the previous TestFlight build wrote, not only on fresh data.

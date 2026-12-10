@@ -202,6 +202,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     // MARK: View
 
+    override func loadView() {
+        view = ConversationRootView()
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         openInterval = Signposts.signposter.beginInterval(Signposts.messagesOpenConversation)
@@ -301,7 +305,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // VoiceOver reads the header (back, the chat's name, its word) before the history, the way
         // it is seen; the header stays last among the subviews so it draws and takes touches over
         // the history it floats on (hidden-rework, docs/research/hidden-rework.md section 5).
-        view.accessibilityElements = [header, collectionView, jumpButton, composer]
+        (view as? ConversationRootView)?.readFirst = header
+        (view as? ConversationRootView)?.readLast = composer
         let composerWidth = composer.widthAnchor.constraint(equalTo: view.widthAnchor)
         composerWidth.priority = .defaultHigh
         NSLayoutConstraint.activate([
@@ -2590,6 +2595,23 @@ final class JumpToLatestButton: UIControl {
         count.text = text
         count.isHidden = text == nil
         accessibilityValue = value > 0 ? MessagesWording.newBelow(value) : nil
+    }
+}
+
+/// A conversation's root view: VoiceOver reads its subviews in their order, except that the header
+/// comes first and the composer last, the way they are seen (the header is the last subview so it
+/// draws and takes touches over the history). Whatever else is added later (the reactions picker)
+/// is read in its place among the rest.
+final class ConversationRootView: UIView {
+    weak var readFirst: UIView?
+    weak var readLast: UIView?
+
+    override var accessibilityElements: [Any]? {
+        get {
+            let rest = subviews.filter { $0 !== readFirst && $0 !== readLast }
+            return [readFirst].compactMap { $0 } + rest + [readLast].compactMap { $0 }
+        }
+        set {}
     }
 }
 #endif

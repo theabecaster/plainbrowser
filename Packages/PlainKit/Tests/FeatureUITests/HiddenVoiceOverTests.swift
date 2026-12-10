@@ -77,10 +77,16 @@ struct HiddenVoiceOverTests {
     @Test func aCoverSaysWhoAndWhenNeverWhatAndOffersItsActions() async throws {
         let (controller, window, model) = try await open()
         defer { withExtendedLifetime(window) {} }
-        // The header (back, name, its word) is read before the history, the composer last.
-        let order = try #require(controller.view.accessibilityElements as? [UIView])
-        #expect(order.first is ChatHeaderView && order.last is ChatComposerView, "\(order.map { type(of: $0) })")
-        #expect(order.contains { $0 is UICollectionView })
+        // The header (back, name, its word) is read before the history, the composer last, and
+        // what comes later (the reactions picker) is read too (Codex code round 11).
+        func order() -> [String] {
+            (controller.view.accessibilityElements ?? []).map { "\(type(of: $0))" }
+        }
+        #expect(order() == ["ChatHeaderView", "UICollectionView", "JumpToLatestButton", "ChatComposerView"], "\(order())")
+        let later = UIView()
+        controller.view.addSubview(later)
+        #expect(order() == ["ChatHeaderView", "UICollectionView", "JumpToLatestButton", "UIView", "ChatComposerView"], "\(order())")
+        later.removeFromSuperview()
         for cover in covered(controller) {
             let label = try #require(cover.accessibilityLabel)
             #expect(cover.isAccessibilityElement)

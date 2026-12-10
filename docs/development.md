@@ -142,7 +142,9 @@ never use a larger runner label (`-large`, `-xlarge`), which is billed. Why and 
   author email goes up; uncommitted changes are not included. It waits for the run, prints each
   job's result and the Smoke tests' times, lists per device the tests that did not pass (failed,
   timed out, or never ran), brings matrix rows back into `build/ci-matrix` (sheets
-  made here), and deletes the branch and the run (`--keep` keeps them).
+  made here), and deletes the branch and the run (`--keep` keeps them). A run that did not pass
+  is saved first, logs, failing tests and artifacts, to `build/ci-runs/<lane>-<run>/`; when that
+  fails, the run stays.
 - The default run: `swift test`, then the Smoke plan on the Duo and the iPhone 17, three runners
   each (`scripts/lib/smoke-shards.zsh` splits it by test class and checks that every class is in
   exactly one shard). The same tests as `scripts/test.sh` with no options, with the runners' own

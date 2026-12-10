@@ -3,7 +3,9 @@
 # waits for the result: swift test, the Smoke plan sharded over several runners on the iPhone Duo
 # and iPhone 17 simulators, and, when asked, matrix rows (one runner each). Free (public
 # repository, standard runners), and nothing is left behind: the ci branch and the run are
-# deleted afterwards (--keep keeps them).
+# deleted afterwards (--keep keeps them). A run that did not pass is saved first, logs, failing
+# tests and artifacts, to build/ci-runs/<lane>-<run>/ (the path is printed); if that fails, the
+# run is kept.
 #
 #   scripts/ci.sh [--tests '<PlainUITests/Class[/test]> ...'] [--shards 1-4] [--devices duo,17]
 #                 [--matrix none|quick|full] [--rows <id,id>] [--matrix-tests '<test> ...']
@@ -91,6 +93,25 @@ find_run() {
   return 1
 }
 pushed=0
+# A run that did not pass is never deleted unsaved: its failed jobs' logs, the failing tests and
+# their lines, the job table and its artifacts go to build/ci-runs/<lane>-<run>/ first. Fails
+# (and the run stays) when the logs could not be saved.
+save_run() {
+  local dir=$ROOT/build/ci-runs/$lane-$run
+  rm -rf $dir && mkdir -p $dir || return 1
+  gh run view $run -R $repo --log-failed > $dir/failed.log 2>/dev/null || true
+  # A cancelled run has no failed step: then its whole log.
+  [[ -s $dir/failed.log ]] || gh run view $run -R $repo --log > $dir/failed.log 2>/dev/null || true
+  [[ -s $dir/failed.log ]] || return 1
+  gh run view $run -R $repo --json jobs -q '.jobs[] | "\(.conclusion // .status)\t\(.name)"' > $dir/jobs.txt 2>/dev/null || true
+  # The failing tests and where: Swift Testing's and XCTest's failure lines, the compiler's
+  # errors, test.sh's summary lines and the rerun ids.
+  grep -E $'\t[0-9TZ:.-]+ .*(error:|✘|(PASS|FLAKY|FAIL) |  [A-Za-z]+Tests/|[0-9]+s Failed |rerun: |##\\[error\\])' \
+    $dir/failed.log | grep -vF '[36;1m' | sed -E $'s/^([^\t]*)\t[^\t]*\t[0-9TZ:.-]+ /\\1: /' \
+    | awk '!seen[$0]++' > $dir/failures.txt || true
+  gh run download $run -R $repo -D $dir/artifacts >/dev/null 2>&1 || print -u2 "ci: run $run kept no artifacts"
+  print -u2 "ci: run $run did not pass; saved its logs to $dir (failures.txt first)"
+}
 cleanup_remote() {
   (( keep || ! pushed )) && return 0
   # Only while the branch is still this run's commit: a newer scripts/ci.sh for the lane keeps its own.
@@ -114,6 +135,10 @@ cleanup_remote() {
       [[ $(gh run view $run -R $repo --json status -q .status 2>/dev/null) == completed ]] && break
       sleep 10
     done
+  fi
+  if [[ $(gh run view $run -R $repo --json conclusion -q .conclusion 2>/dev/null) != success ]] && ! save_run; then
+    print -u2 "ci: kept run $run: its logs could not be saved (https://github.com/$repo/actions/runs/$run)"
+    return 0
   fi
   gh run delete $run -R $repo >/dev/null 2>&1 \
     || print -u2 "ci: could not delete run $run; delete it with: gh run delete $run -R $repo"

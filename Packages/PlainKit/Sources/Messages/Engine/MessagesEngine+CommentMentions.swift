@@ -461,20 +461,30 @@ extension MessagesEngine {
         await boot()
         guard let store else { return .notDeleted(.notSignedIn) }
         let key = Self.commentKey(id)
-        // The row is written before the request goes.
+        let sentAt = nowMs
+        // The row, and when this request leaves, are written before it goes: a kill while it is
+        // on its way never leaves an older time for `/mine` to settle against.
         let written: Void? = await store.attempt("messages.commentRetraction") { db -> Void in
             try db.execute(
                 sql: "INSERT OR IGNORE INTO comment_retraction (comment_id, host, tapped_at) VALUES (?, ?, ?)",
                 arguments: [key, host, Int64(tap)]
             )
+            try Self.recordDeleteSent(key, at: sentAt, in: db)
         }
         guard written != nil else { return .notDeleted(.server) }
         publishCommentsDeleting()
         commentDeletesInFlight.insert(key)
-        let sentAt = nowMs
         let result = await sendCommentDelete(id)
         commentDeletesInFlight.remove(key)
         return await settleDelete(key, id: id, result: result, sentAt: sentAt)
+    }
+
+    /// A DELETE of `key` leaves at `ms`: recorded before it is sent (never moved back).
+    nonisolated static func recordDeleteSent(_ key: String, at ms: UInt64, in db: Database) throws {
+        try db.execute(
+            sql: "UPDATE comment_retraction SET last_sent_at = max(coalesce(last_sent_at, 0), ?) WHERE comment_id = ? AND phase = 0",
+            arguments: [Int64(ms), key]
+        )
     }
 
     /// Applies one DELETE's result to its retraction row.
@@ -560,12 +570,13 @@ extension MessagesEngine {
                 }
             } else {
                 // A row nobody is sending: whatever became of the request before, its outcome
-                // is unknown.
-                await store.attempt("messages.commentRetractionRepeat") { db -> Void in
-                    try db.execute(sql: "UPDATE comment_retraction SET unknown = 1 WHERE comment_id = ? AND phase = 0", arguments: [row.key])
-                }
-                commentDeletesInFlight.insert(row.key)
+                // is unknown. This attempt is recorded before it leaves; not recorded, it waits.
                 let sentAt = nowMs
+                guard await store.attempt("messages.commentRetractionRepeat", { db -> Void in
+                    try db.execute(sql: "UPDATE comment_retraction SET unknown = 1 WHERE comment_id = ? AND phase = 0", arguments: [row.key])
+                    try Self.recordDeleteSent(row.key, at: sentAt, in: db)
+                }) != nil else { continue }
+                commentDeletesInFlight.insert(row.key)
                 let result = await sendCommentDelete(id)
                 commentDeletesInFlight.remove(row.key)
                 _ = await settleDelete(row.key, id: id, result: result, sentAt: sentAt)
@@ -601,36 +612,53 @@ extension MessagesEngine {
     /// Takes back every **mention card** (never an ordinary comment card) from this account whose
     /// `url` names the comment, through the existing unsend path: a card that never left the
     /// outbox is dropped, one whose upload may have landed waits for its `seq`. Only within the
-    /// recipients' 24 hours from the tap; past them the unsends are skipped.
+    /// recipients' 24 hours from the tap; past them the unsends are skipped. The work is done
+    /// (`unsends_done`) only once every card has a durable outcome: its unsend stored, or a
+    /// definite no (gone, already unsent, past its window). A read or a write that failed
+    /// leaves it owed, and the next upkeep runs it again.
     private func takeBackMentionCards(_ key: String, id: UUID) async {
         guard let store, let own else { return }
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.commentsMentionUnsend, id: signposter.makeSignpostID())
-        let row = try? await store.read { db in
-            try Row.fetchOne(db, sql: "SELECT host, tapped_at FROM comment_retraction WHERE comment_id = ? AND phase = 1", arguments: [key])
-                .map { (host: $0["host"] as String, tapped: UInt64($0["tapped_at"] as Int64)) }
-        }
         var count = 0
-        if let row = row ?? nil, nowMs <= row.tapped + UInt64(FixedChoices.commentMentionWindow * 1000),
+        defer { signposter.endInterval(Signposts.commentsMentionUnsend, interval, "\(count)") }
+        let row: (host: String, tapped: UInt64)?
+        do {
+            row = try await store.read { db in
+                try Row.fetchOne(db, sql: "SELECT host, tapped_at FROM comment_retraction WHERE comment_id = ? AND phase = 1", arguments: [key])
+                    .map { (host: $0["host"] as String, tapped: UInt64($0["tapped_at"] as Int64)) }
+            }
+        } catch {
+            Self.logFailure("messages.commentRetractionRead", error)
+            return
+        }
+        if let row, nowMs <= row.tapped + UInt64(FixedChoices.commentMentionWindow * 1000),
            let url = SiteCommentLink.url(host: row.host, comment: id)?.absoluteString {
-            for card in await ownMentionCards(url: url, own: own.account) {
+            guard let cards = await ownMentionCards(url: url, own: own.account) else { return }
+            var settled = true
+            for card in cards {
                 do {
                     try await unsendMessage(messageID: card.message, conversationID: card.conversation, retracting: true)
                     count += 1
+                } catch let error as MessagesError where [.notFound, .notAllowed, .tooLate].contains(error) {
+                    // A definite no: nothing of that card is left to take back.
+                    Self.logFailure("messages.commentMentionUnsend", error)
                 } catch {
                     Self.logFailure("messages.commentMentionUnsend", error)
+                    settled = false
                 }
             }
+            guard settled else { return }
         }
         await store.attempt("messages.commentRetractionDone") { db -> Void in
             try db.execute(sql: "UPDATE comment_retraction SET unsends_done = 1 WHERE comment_id = ? AND phase = 1", arguments: [key])
         }
-        signposter.endInterval(Signposts.commentsMentionUnsend, interval, "\(count)")
     }
 
     /// This account's mention cards naming `url` that are not unsent: (client id, conversation).
-    private func ownMentionCards(url: String, own: ID16) async -> [(message: String, conversation: String)] {
-        (try? await store?.read { db -> [(message: String, conversation: String)] in
+    /// Nil when they could not be read.
+    private func ownMentionCards(url: String, own: ID16) async -> [(message: String, conversation: String)]? {
+        try? await store?.read { db -> [(message: String, conversation: String)] in
             try Row.fetchAll(
                 db,
                 sql: """
@@ -644,7 +672,7 @@ extension MessagesEngine {
                       let client = ID16(blob: r["client_id"] as Data) else { return nil }
                 return (message: client.uuidString, conversation: r["server_id"] as String)
             }
-        }) ?? []
+        }
     }
 
     /// A mention card of a confirmed retraction that reached this device after it (a self copy
@@ -658,7 +686,7 @@ extension MessagesEngine {
         }) ?? []
         for row in rows {
             guard let id = UUID(uuidString: row.key), let url = SiteCommentLink.url(host: row.host, comment: id)?.absoluteString else { continue }
-            for card in await ownMentionCards(url: url, own: own.account) {
+            for card in await ownMentionCards(url: url, own: own.account) ?? [] {
                 do { try await unsendMessage(messageID: card.message, conversationID: card.conversation, retracting: true) } catch {
                     Self.logFailure("messages.commentMentionLateUnsend", error)
                 }
@@ -668,14 +696,19 @@ extension MessagesEngine {
 
     /// The comments whose Delete is still being repeated, for the sheet.
     func publishCommentsDeleting() {
-        guard let store else {
+        guard store != nil else {
             emit(.commentsDeleting([]))
             return
         }
-        Task {
-            let keys = (try? await store.read { db in try String.fetchAll(db, sql: "SELECT comment_id FROM comment_retraction WHERE phase = 0") }) ?? []
-            self.emit(.commentsDeleting(Set(keys.compactMap(UUID.init(uuidString:)))))
-        }
+        Task { self.emit(.commentsDeleting(await self.commentsDeleting())) }
+    }
+
+    /// The comments whose Delete is still being repeated, as stored: a new subscriber has them
+    /// before the account (a restart's reopened thread keeps them hidden from its first read).
+    func commentsDeleting() async -> Set<UUID> {
+        guard let store else { return [] }
+        let keys = (try? await store.read { db in try String.fetchAll(db, sql: "SELECT comment_id FROM comment_retraction WHERE phase = 0") }) ?? []
+        return Set(keys.compactMap(UUID.init(uuidString:)))
     }
 
     // MARK: The upkeep

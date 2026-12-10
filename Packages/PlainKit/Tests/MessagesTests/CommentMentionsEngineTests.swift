@@ -694,6 +694,84 @@ import Testing
         await stop([ana, ben.device])
     }
 
+    private func lastSent(_ d: TestDevice, _ id: UUID) async -> UInt64? {
+        let store = await d.engine.store
+        let value = (try? await store?.read { db in
+            try Int64.fetchOne(db, sql: "SELECT last_sent_at FROM comment_retraction WHERE comment_id = ?", arguments: [id.uuidString.lowercased()])
+        }) ?? nil
+        return value.map { UInt64($0) }
+    }
+
+    private func unsendsDone(_ d: TestDevice, _ id: UUID) async -> Int64? {
+        let store = await d.engine.store
+        return (try? await store?.read { db in
+            try Int64.fetchOne(db, sql: "SELECT unsends_done FROM comment_retraction WHERE comment_id = ?", arguments: [id.uuidString.lowercased()])
+        }) ?? nil
+    }
+
+    /// Review C1 item 6: a repeated DELETE was recorded only once answered, so a kill while it
+    /// was on its way left the older time, and `/mine` could settle against it.
+    @Test func test52f5_c1_6_eachRepeatedDeleteIsRecordedBeforeItLeaves() async throws {
+        let (ana, friends, remote, id) = try await delivered()
+        remote.script(deletes: [.unknown, .unknown])
+        let tap = clock.now
+        #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(tap)) == .pending)
+        let first = try #require(await lastSent(ana, id))
+        #expect(first >= tap)
+        clock.advance(FixedChoices.commentMentionDeleteSettleAfter + 1)
+        let repeatAt = clock.now
+        let gate = Gate()
+        remote.deleteGate = gate
+        let engine = ana.engine
+        let upkeep = Task { await engine.commentMentionsUpkeep() }
+        try await eventually("the repeat is on its way") { remote.count("delete") == 2 }
+        // Killed now, the row already holds when this one left.
+        #expect(try #require(await lastSent(ana, id)) >= repeatAt)
+        await gate.open()
+        await upkeep.value
+        await stop([ana, friends[0].device])
+    }
+
+    /// Review C1 item 8: the pending Deletes were published only when one changed, so after a
+    /// restart a reopened thread showed a comment that must stay hidden. A new subscriber (the
+    /// service of a new run) has them before the account.
+    @Test func test52b3_c1_8_pendingDeletesComeBeforeTheAccountToANewSubscriber() async throws {
+        let (ana, friends, remote, id) = try await delivered()
+        remote.script(deletes: [.unknown])
+        #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .pending)
+        var deleting: Set<UUID>?
+        events: for await event in ana.engine.events() {
+            switch event {
+            case .commentsDeleting(let ids): if deleting == nil { deleting = ids }
+            case .account: break events
+            default: continue
+            }
+        }
+        #expect(deleting == [id])
+        await stop([ana, friends[0].device])
+    }
+
+    /// Review C1 item 9: an unsend that failed (here its outbox write) still marked the
+    /// take-back done, and no run tried it again. It stays owed until every card has its unsend.
+    @Test func test52g2_c1_9_aFailedUnsendKeepsTheTakeBackOwed() async throws {
+        let (ana, friends, _, id) = try await delivered()
+        let ben = friends[0]
+        // The card has its `seq`: its unsend is an outbox row.
+        try await eventually("the card left ana's outbox") { await ana.probe.unsent == 0 }
+        try await ana.failWrites(.insert, on: "outbox")
+        #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .deleted)
+        #expect(await retraction(ana, id)?.phase == 1)
+        #expect(await unsendsDone(ana, id) == 0)
+        // No unsend could be queued (every outbox write fails): Ben keeps the card for now.
+        #expect(await mentionCards(ben.device, in: ben.dm).count == 1)
+        // Writes work again: the next run takes the card back, once.
+        try await ana.healWrites(.insert, on: "outbox")
+        await ana.engine.commentMentionsUpkeep()
+        #expect(await unsendsDone(ana, id) == 1)
+        try await eventually("ben's card is taken back") { await unsentCount(ben.device, in: ben.dm) == 1 }
+        await stop([ana, ben.device])
+    }
+
     @Test func test52g_killedInConfirmedBeforeTheUnsendsRunsThemWithoutASecondDelete() async throws {
         let (ana, friends, remote, id) = try await delivered()
         let ben = friends[0]

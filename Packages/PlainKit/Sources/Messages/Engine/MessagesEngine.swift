@@ -447,6 +447,8 @@ actor MessagesEngine: MessagesBackend {
     private func addContinuation(_ key: UUID, _ continuation: AsyncStream<MessagesBackendEvent>.Continuation) async {
         continuations[key] = continuation
         await boot()
+        // Pending Deletes before the account: no comment screen reads a thread without them.
+        continuation.yield(.commentsDeleting(await commentsDeleting()))
         continuation.yield(.account(accountState))
         continuation.yield(.connection(connection))
         continuation.yield(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))

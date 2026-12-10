@@ -77,8 +77,9 @@ final class BarScrollMotionTests: XCTestCase {
         // then back up, as a reader who went too far. Two touches: a test's touch takes one
         // straight drag. The same drag reaches about 0.5 on the Duo's outer screen.
         // Where the bar widens (capsules beside a narrower pill), the turn must reach well into
-        // the widening; the Duo's outer screen, whose pill spans the row, has none to reach.
-        let widens = restingWidth < app.windows.firstMatch.frame.width * 0.8
+        // the widening; the Duo's outer screen, whose pill spans the row, has none to reach (its
+        // pill rests at 77% of the window, beside the side bar; the iPhone 17's at 47%).
+        let widens = restingWidth < app.windows.firstMatch.frame.width * 0.65
         check("turn mid-collapse", probe, state, reaches: widens ? 0.6 : 0.4, returns: 0) {
             point(0.7).press(forDuration: 0.02, thenDragTo: point(0.635), withVelocity: .slow, thenHoldForDuration: 0.3)
             point(0.5).press(forDuration: 0.02, thenDragTo: point(0.6), withVelocity: .slow, thenHoldForDuration: 0.3)

@@ -54,6 +54,21 @@ final class PlainTeamTests: XCTestCase {
         shot("team-answer")
     }
 
+    /// A card's Open, tapped as a person taps it (no test hook): Settings rises over the chat with
+    /// the card's row on screen. `HelpPlaceTests` cover every place through the hook.
+    func testAPlaceCardOpensItsPlace() throws {
+        let app = launch("team")
+        XCTAssertTrue(open(app), "Plain Team opens")
+        ask("how do I change my search engine to duckduckgo", in: app)
+        let card = app.descendants(matching: .any).matching(identifier: "team.place").matching(NSPredicate(format: "label BEGINSWITH 'Search Engine'")).firstMatch
+        XCTAssertTrue(card.waitFor(timeout: 3), "the Search Engine card")
+        tapOnceStill(card, in: app)
+        let row = app.descendants(matching: .any)["settings.searchEngine"].firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 10), "Settings with its Search Engine row")
+        XCTAssertTrue(row.isHittable, "the row is on screen")
+        shot("team-place-opened")
+    }
+
     /// Send to Abe: the card's button, then "Sent" once taken, and the assistant says so.
     func testSendToAbe() throws {
         let app = launch("team")
@@ -77,7 +92,7 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "OpenAI's AI can answer here")).firstMatch.exists,
                       "it names the provider")
         shot("team-consent")
-        yes.tap()
+        tapOnceStill(yes, in: app)
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Plain Team, Answers with AI'")).firstMatch
             .waitFor(timeout: 5), "the header follows")
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "That's AutoFill.")).firstMatch.waitFor(timeout: 5),
@@ -93,7 +108,7 @@ final class PlainTeamTests: XCTestCase {
         ask("tell Abe the share sheet is slow", in: app)
         let send = app.buttons["team.report.send"].firstMatch
         XCTAssertTrue(send.waitFor(timeout: 3), "the report card")
-        send.tap()
+        tapOnceStill(send, in: app)
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "can't be reached safely")).firstMatch.waitFor(timeout: 3),
                       "it says so")
         shot("team-untrusted")
@@ -133,6 +148,17 @@ final class PlainTeamTests: XCTestCase {
         field.tap()
         field.typeText(text)
         app.buttons["chat.composer.send"].firstMatch.tap()
+    }
+
+    /// Taps `element` once the chat has stopped moving under it. After a question the field keeps
+    /// the focus, and on the simulator the keyboard typing had hidden comes back up a moment
+    /// after the answer arrives: the chat rises with it (as it should), and a tap read before the
+    /// rise lands where the card was (a run of testAnUntrustedPlainTeamShowsPlainText tapped the
+    /// empty space under Send to Abe). The keyboard is up, or never came, then the card is still.
+    private func tapOnceStill(_ element: XCUIElement, in app: XCUIApplication) {
+        _ = app.keyboards.firstMatch.waitFor(timeout: 2)
+        XCTAssertTrue(element.waitForStableFrame(), "it comes to rest")
+        element.tap()
     }
 
     private func shot(_ name: String) {

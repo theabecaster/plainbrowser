@@ -223,7 +223,10 @@ extension XCTestCase {
     func scrollUntilHittable(_ app: XCUIApplication, _ element: XCUIElement) {
         let swipes: [(XCUIElement) -> Void] = [{ $0.swipeUp() }, { $0.swipeLeft() }, { $0.swipeRight() }]
         var tries = swipes.flatMap { Array(repeating: $0, count: 6) }[...]
-        while !(element.exists && element.isHittable), let swipe = tries.popFirst() {
+        // Wholly on the screen, not just its middle at the bottom edge, where a tap asked nothing.
+        let window = app.windows.firstMatch
+        func inView() -> Bool { element.exists && element.isHittable && window.frame.contains(element.frame) }
+        while !inView(), let swipe = tries.popFirst() {
             swipe(app)
         }
         // Settled: a tap on a list still coasting only stops it.

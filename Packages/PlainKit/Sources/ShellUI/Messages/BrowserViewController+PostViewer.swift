@@ -340,14 +340,21 @@ extension BrowserViewController {
 
     /// Messages left the screen beside the page (the pane shows another section, or closed): a
     /// post beside the chat is Messages', and goes with it, as Done takes it on a phone. At rest
-    /// it fades as its Close does; still fading in, it goes at once; already closing, it runs on.
+    /// or still fading in, it fades as its Close does; already closing, it runs on.
     func postViewerLeavesWithMessages() {
         let viewer = viewerUI
         guard viewer.placement == .pageArea else { return }
         switch viewer.rules.phase {
         case .closed, .closing: return
         case .shown: closePostViewer()
-        case .opening: dismissPostViewer()
+        case .opening where messagesUI.zoom == nil:
+            // Still fading in beside the pane: the opening ends where it is (no new focus to
+            // speak of), and the Close fade leaves from the opacity drawn (ui-motion §4.3).
+            // Its generation moves on, so the fade-in's end does nothing.
+            viewer.rules.openEnded(landed: true)
+            closePostViewer()
+        case .opening:
+            dismissPostViewer()
         }
     }
 

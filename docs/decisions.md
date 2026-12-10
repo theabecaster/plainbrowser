@@ -14510,7 +14510,9 @@ stays on the Messages sheet; it should dismiss then and just show me the link I 
       before it shows (Codex r34, second round 5: the layout's own section switch ran first).
       Messages leaving the pane (another section, the pane closed) takes a post beside it,
       with its Close fade; before, the post filled the window over whatever was there. A page
-      arriving mid-resize clears Full Width in the state, and the resize's layout draws it.
+      arriving mid-resize, from outside or from a chat's link, clears Full Width in the state,
+      and the resize's layout draws it. A post still fading in when Messages leaves fades out
+      from where it is drawn (second round 6).
     Proof: `MessagesButtonTapsTests/testWideningKeepsThePostOpen` (during the zoom, at rest, and
     with a pane left at the whole width), which lays the window out narrow until the post opens
     (`-PlainStartNarrow`) because a test cannot unfold at a chosen moment.

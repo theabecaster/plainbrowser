@@ -127,6 +127,14 @@ extension BrowserViewController {
     /// (`Motion.surfaceArrive`; design review, 2026-12-07: as two steps it read as two).
     func messagesMakeWayForPage() {
         guard isMessagesInPane else { return }
+        if duo.isResizing, sidePaneUI.takesOver {
+            // Mid-resize the divider cannot move: the state gives the page its room now, and the
+            // resize's own layout draws it, as for a page arriving from outside
+            // (`showPageBesideSidePane(arriving:)`; second round 6).
+            sidePaneUI.takesOver = false
+            saveSidePaneState()
+            return
+        }
         let signposter = Signposts.signposter
         if FixedChoices.messagesLinkNarrowsPane, sidePaneDividerMayAct, let divider = duo.layout?.sidePaneDivider,
            case let toWhole = sidePaneUI.takesOver || sidePaneUI.divider?.isSettlingToTakeOver == true,

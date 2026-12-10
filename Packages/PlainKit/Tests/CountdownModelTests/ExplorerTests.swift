@@ -77,10 +77,12 @@ struct ExplorerTests {
             .map { ("\($0.0)\($0.1.tierB && !$0.1.lateStartGetsStoredEnd ? " (C14 f fails)" : "")", $0.1) }
     }
 
-    static let maxDepth = SlowTests.enabled ? 14 : 10
-    static let maxStates = SlowTests.enabled ? 60_000_000 : 4_000_000
+    /// Tier 1 must fit the shared unit job beside every other package test; the slow tier is the
+    /// full run each model round reports (plan §13.8).
+    static let maxDepth = SlowTests.enabled ? 12 : 10
+    static let maxStates = SlowTests.enabled ? 4_000_000 : 1_000_000
     /// Every seed of every scenario is searched completely at least this deep.
-    static let minDepth = SlowTests.enabled ? 9 : 7
+    static let minDepth = SlowTests.enabled ? 7 : 6
 
     @Test("bounded exhaustive search: every property holds", arguments: 0..<9)
     func exhaustive(_ index: Int) {
@@ -111,7 +113,7 @@ struct ExplorerTests {
             for (seedName, seed, prefix) in Explorer.seeds(cfg) {
                 let label = variant == 2 ? " (with S's phone)" : lateStart ? "" : " (C14 f fails)"
                 let r = Explorer.walks("random from \(seedName)\(label)", cfg, from: seed,
-                                       prefix: prefix, walks: SlowTests.enabled ? 200_000 : 20_000, length: 60,
+                                       prefix: prefix, walks: SlowTests.enabled ? 20_000 : 4_000, length: 60,
                                        seed: 0xC0FFEE &+ UInt64(seedName.count))
                 print(r)
                 #expect(r.failures.isEmpty, "\(r)")

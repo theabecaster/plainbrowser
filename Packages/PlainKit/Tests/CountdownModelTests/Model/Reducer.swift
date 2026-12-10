@@ -401,6 +401,7 @@ extension World {
             server.failed = true
             cov.hit("send.failed")
         case .member(let m, let p):
+            if m == .leave || m == .deleteConversation { firstRemoval(p, cfg, &cov) }
             switch m {
             case .leave: server.log.append(SEvent(kind: .leave, at: server.now)); open(p)
             case .rejoin: server.log.append(SEvent(kind: .rejoin, at: server.now)); open(p)
@@ -498,10 +499,12 @@ extension World {
         case .unhide(let p):
             phones[p].hidden = false; open(p)
         case .signOut(let p):
+            firstRemoval(p, cfg, &cov)
             phones[p].signOutOpen = true; open(p)
         case .signIn(let p, let a):
             phones[p].account = a; open(p)
         case .block(let p):
+            firstRemoval(p, cfg, &cov)
             phones[p].blocked = true
             open(p)
             phones[p].journal.append(Entry(lc: phones[p].nextLc, kind: .cut))
@@ -536,6 +539,18 @@ extension World {
     mutating func senderSends(_ k: SEvent.Kind, _ cfg: Config) {
         server.log.append(SEvent(kind: k, at: server.now))
         server.publish(cfg)
+    }
+
+    /// A person's action on this phone that ends `Wants` (sign-out, block, leave, Delete
+    /// Conversation) removes the reminder first, before its record and without the effect lock,
+    /// like a Can't (§13.9): a stalled call never holds it back. Recorded as Plain's own removal.
+    mutating func firstRemoval(_ p: Int, _ cfg: Config, _ cov: inout Coverage) {
+        guard phones[p].request != nil || phones[p].deliveredRow != nil else { return }
+        let fired = firedEvidence(p)
+        phones[p].request = nil
+        phones[p].deliveredRow = nil
+        if phones[p].rem == .armed { phones[p].rem = fired ? .consumed : .none }
+        cov.hit("13.9.firstRemoval")
     }
 
     /// A process start: the first pass redraws every live card once (§13.4 row 4).
@@ -968,6 +983,13 @@ extension World {
                     phones[p].rem = o.sawFire ? .consumed : .none
                     cov.hit("13.3.stopMarkAfterAdd")
                 }
+                // Whatever ended Wants while the call was out (a sign-out, a block, a leave) is
+                // checked after it too, like the marks.
+                if phones[p].request != nil, phones[p].signOutOpen || !wants(p, cfg) {
+                    phones[p].request = nil
+                    phones[p].rem = o.sawFire ? .consumed : .none
+                    cov.hit("13.3.wantsEndedAfterAdd")
+                }
             case .remRemove(let decided, let stop, let nse, _, let andThen):
                 if decided || phones[p].rem == .consumed || nse || o.sawFire {
                     phones[p].rem = .consumed
@@ -1012,8 +1034,12 @@ extension World {
                     next = Op(kind: .cardEnd(id, stop: false))
                     phones[p].ending.append(id)
                 }
-            case .redraw:
-                if o.failed { cov.hit("redraw.failed") }
+            case .redraw(let id, _, _, _, _):
+                // A failed redraw is retried by the next pass (the card keeps what it drew).
+                if o.failed {
+                    if !phones[p].redrawPending.contains(id) { phones[p].redrawPending.append(id) }
+                    cov.hit("redraw.failed")
+                }
             }
         }
         if done {

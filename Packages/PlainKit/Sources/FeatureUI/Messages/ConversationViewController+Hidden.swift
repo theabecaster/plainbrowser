@@ -123,6 +123,9 @@ extension ConversationViewController {
     func hide(_ message: ChatMessage) {
         Signposts.signposter.emitEvent(Signposts.messagesHiddenHide)
         let id = message.id
+        #if DEBUG
+        HiddenTrace.begin("hide", target: id, in: self)
+        #endif
         hiddenVisit.hide(id)
         lastCovered.insert(id)
         revoke([id], animated: true)
@@ -157,6 +160,9 @@ extension ConversationViewController {
         let raw = model.messages(in: conversationID)
         let covered = Set(raw.filter { hiddenVisit.isCovered($0, hidesMedia: hidesMedia) }.map(\.id)).intersection(ids)
         guard !covered.isEmpty else { return }
+        #if DEBUG
+        HiddenTrace.begin(ids.count == 1 ? "showOne" : "showAll", target: firstOnScreen(covered), in: self)
+        #endif
         hiddenVisit.show(covered, in: raw, hidesMedia: hidesMedia)
         lastCovered.subtract(covered)
         for id in covered { coverMoves[id] = false }
@@ -197,6 +203,18 @@ extension ConversationViewController {
         }
     }
 
+    #if DEBUG
+    /// Of `ids`, the one highest on screen (`HiddenTrace`).
+    private func firstOnScreen(_ ids: Set<UUID>) -> UUID? {
+        let visible = collectionView.indexPathsForVisibleItems.map(\.item).sorted()
+        return visible.lazy.compactMap { index -> UUID? in
+            guard self.rows.indices.contains(index), case .bubble(_, let bubble) = self.rows[index].row, ids.contains(bubble.message.id),
+                  let frame = self.layout.frame(at: index), frame.minY >= self.collectionView.bounds.minY else { return nil }
+            return bubble.message.id
+        }.first
+    }
+    #endif
+
     // MARK: The visit's end
 
     /// Everything covers again and the next show asks: Hide Again, the screen leaving, the
@@ -212,6 +230,9 @@ extension ConversationViewController {
         let hidden = Set(raw.lazy.filter { self.hiddenVisit.isHidden($0, hidesMedia: self.hidesMedia) }.map(\.id))
         lastCovered.formUnion(hidden)
         let animated = isShowing && view.window != nil
+        #if DEBUG
+        if animated { HiddenTrace.begin("hideAgain", target: firstOnScreen(hidden), in: self) }
+        #endif
         // What was shown, loaded or not: a reply quoting it covers its quote too.
         revoke(hidden, quoting: shown, animated: animated)
         measure(shownMessages(), width: columnWidth)
@@ -344,6 +365,17 @@ extension ConversationViewController {
             }
         }
         at(0) { if let speed, speed > 0 { $0.view.window?.layer.speed = Float(speed) } }
+        if let index = arguments.firstIndex(of: "-PlainHiddenWalk"), arguments.indices.contains(index + 1), arguments[index + 1] == "reveal" {
+            // The reveal strips (hidden-rework): the cover highest on screen shown alone, then
+            // Show All, then Hide Again.
+            at(2) { controller in
+                let covered = Set(controller.shownMessages().filter(\.isCovered).map(\.id))
+                if let id = controller.firstOnScreen(covered) { controller.showHidden(id) }
+            }
+            at(8) { $0.showAllHidden() }
+            at(15) { $0.endHiddenVisit("hideAgain") }
+            return
+        }
         at(2) { controller in
             let shown = controller.shownMessages().last { !$0.isCovered && $0.kind == .message && $0.media.isEmpty && !$0.text.isEmpty }
             if let shown { controller.hide(shown) }

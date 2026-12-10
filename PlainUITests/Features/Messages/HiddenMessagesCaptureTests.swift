@@ -97,6 +97,29 @@ final class HiddenMessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// Frame strips at 12% speed of the reveal (hidden-rework): the cover highest on screen shown
+    /// alone, then Show All, then Hide Again (`-PlainHiddenWalk reveal`).
+    func testCapture3RevealStrips() throws {
+        let app = launch(extra: ["-PlainHiddenWalk", "reveal", "-PlainAnimationSpeed", "0.12", "-PlainMediaWalkLead", "30"])
+        XCTAssertTrue(app.descendants(matching: .any)["chat.messages"].firstMatch.waitFor(timeout: 30))
+        let marker = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        let began = (marker.value as? String).flatMap(Double.init).map { Date(timeIntervalSince1970: $0) }
+        let start = began ?? Date().addingTimeInterval(30)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2, "the walk's strips start after the runner is ready")
+        func strip(_ name: String, from: Double, to: Double) {
+            while Date().timeIntervalSince(start) < from { pause(0.03) }
+            var frame = 0
+            while Date().timeIntervalSince(start) < to {
+                shot(String(format: "strip-\(name)-%02d", frame), screens: 1)
+                frame += 1
+            }
+        }
+        strip("reveal-one", from: 1.9, to: 7)
+        strip("reveal-all", from: 7.9, to: 14)
+        strip("reveal-again", from: 14.9, to: 20)
+        app.terminate()
+    }
+
     // MARK: Pieces
 
     private func launch(extra: [String] = []) -> XCUIApplication {

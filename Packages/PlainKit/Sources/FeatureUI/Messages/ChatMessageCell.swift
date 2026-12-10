@@ -640,6 +640,20 @@ final class ChatMessageCell: UICollectionViewCell {
         }
     }
 
+    #if DEBUG
+    /// The cover and the message's parts as drawn now, in the row (`HiddenTrace`).
+    func debugCoverParts() -> (cover: CGRect?, coverAlpha: CGFloat?, glyphAlpha: CGFloat?, contentAlpha: CGFloat?, footerY: CGFloat?) {
+        func shown(_ view: UIView) -> CALayer { view.layer.presentation() ?? view.layer }
+        let cover = hasCoverView && !coverView.isHidden ? coverView : nil
+        let content: UIView? = hasMediaView && !mediaView.isHidden ? mediaView : hasCardView && !cardView.isHidden ? cardView
+            : !bubbleView.isHidden ? bubbleView : nil
+        return (
+            cover.map { shown($0).frame }, cover.map { CGFloat(shown($0).opacity) }, cover.map { CGFloat(shown($0.glyphView).opacity) },
+            content.map { CGFloat(shown($0).opacity) }, footerLabel.isHidden ? nil : shown(footerLabel).frame.minY
+        )
+    }
+    #endif
+
     /// What the message holds (not who sent it, when, or how its send stands) waits unseen, each
     /// part keeping the alpha it comes back to.
     private func holdContent() {
@@ -963,6 +977,9 @@ final class LiftView: UIView {
 final class HiddenCoverView: UIView {
     private let glyph = UIImageView(image: UIImage(systemName: "eye.slash"))
     private var own: Bool?
+    #if DEBUG
+    var glyphView: UIView { glyph }
+    #endif
 
     override init(frame: CGRect) {
         super.init(frame: frame)

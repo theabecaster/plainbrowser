@@ -11,12 +11,12 @@ final class HiddenMessagesTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func launch(answer: String) -> XCUIApplication {
+    private func launch(answer: String, trace: Bool = false) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += [
             "-PlainMessagesDesign", "hidden", "-PlainMessagesOpen", "conversation:0",
             "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", answer,
-        ]
+        ] + (trace ? ["-PlainHiddenTrace"] : [])
         app.launch()
         let cancel = app.buttons["search.cancel"].firstMatch
         if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }
@@ -112,6 +112,99 @@ final class HiddenMessagesTests: XCTestCase {
         XCTAssertTrue(hide.waitFor(timeout: 3), "Hide is in the menu")
         hide.tap()
         XCTAssertTrue(waitForCoverCount(app, before + 1), "the message is covered")
+    }
+
+    // MARK: The reader's place (hidden-rework)
+
+    /// A tap on a cover opens it where it is: every frame of the motion (`-PlainHiddenTrace`) has
+    /// the tapped message's top where the tap found it, so nothing above it moves. At the newest
+    /// message, and again part way up the history.
+    func testRevealKeepsTheReadersPlace() throws {
+        let app = launch(answer: "unlock", trace: true)
+        for place in ["end", "up"] {
+            if place == "up" {
+                // Part way up: one short drag down, then the newest cover still on screen.
+                let history = app.descendants(matching: .any)["chat.messages"].firstMatch
+                history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+                    .press(forDuration: 0.05, thenDragTo: history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)))
+                pause(1.5)
+            }
+            let covers = visibleCovers(app).sorted { $0.frame.minY < $1.frame.minY }
+            guard let cover = covers.first else { return XCTFail("\(place): a cover on screen") }
+            cover.tap()
+            let rows = traceRows(app, "show-\(place)")
+            XCTAssertGreaterThan(rows.count, 20, "\(place): the trace ran")
+            let tops = rows.compactMap { $0.targetTop }
+            guard let first = tops.first else { return XCTFail("\(place): the tapped row is in the trace") }
+            let drift = tops.map { abs($0 - first) }.max() ?? 0
+            XCTAssertLessThanOrEqual(drift, 1, "\(place): the tapped message stays where it was (moved \(drift) pt)")
+        }
+    }
+
+    /// Hide Again closes every cover with no step: between two frames the history moves no more
+    /// than a spring can (no frame where it lands at once), and it ends where it started.
+    func testHideAgainMovesInOneMotion() throws {
+        let app = launch(answer: "unlock", trace: true)
+        visibleCovers(app)[0].press(forDuration: 0.8)
+        let showAll = app.buttons["chat.menu.showAll"].firstMatch
+        XCTAssertTrue(showAll.waitFor(timeout: 3))
+        showAll.tap()
+        let shown = traceRows(app, "show-all")
+        XCTAssertGreaterThan(shown.count, 20)
+        pause(1)
+        let again = app.buttons["chat.hideAgain"].firstMatch
+        XCTAssertTrue(again.waitFor(timeout: 3))
+        again.tap()
+        let rows = traceRows(app, "hide-again")
+        XCTAssertGreaterThan(rows.count, 20)
+        for (name, column) in [("offset", \TraceRow.offset), ("eye", \TraceRow.eyeTop)] {
+            let values = rows.compactMap { $0[keyPath: column] }
+            guard values.count > 2 else { continue }
+            let steps = zip(values, values.dropFirst()).map { abs($1 - $0) }
+            let total = abs(values.last! - values.first!)
+            // A move spread over the spring: no single frame carries most of it.
+            if total > 20 {
+                XCTAssertLessThan(steps.max() ?? 0, total * 0.5, "hide again: \(name) moves in one motion, not a step")
+            }
+        }
+    }
+
+    struct TraceRow {
+        var time: Double
+        var offset: Double?
+        var targetTop: Double?
+        var eyeTop: Double?
+    }
+
+    private var lastTrace: String?
+
+    /// The next run's table, attached under `name`.
+    private func traceRows(_ app: XCUIApplication, _ name: String) -> [TraceRow] {
+        let mark = app.otherElements["plainHiddenTrace"]
+        let deadline = Date().addingTimeInterval(6)
+        var table: String?
+        while Date() < deadline {
+            if mark.exists, let value = mark.value as? String, value.split(separator: "\n").first.map(String.init) != lastTrace {
+                table = value
+                break
+            }
+            pause(0.2)
+        }
+        guard let table else {
+            XCTFail("\(name): no trace")
+            return []
+        }
+        lastTrace = table.split(separator: "\n").first.map(String.init)
+        let attachment = XCTAttachment(string: table)
+        attachment.name = "trace-\(name)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        for line in table.split(separator: "\n") { print("HIDDENTRACE \(name) \(line)") }
+        return table.split(separator: "\n").dropFirst(2).compactMap { line in
+            let cells = line.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+            guard cells.count >= 7, let time = Double(cells[0]) else { return nil }
+            return TraceRow(time: time, offset: Double(cells[2]), targetTop: Double(cells[4]), eyeTop: Double(cells[6]))
+        }
     }
 
     private func pause(_ seconds: TimeInterval) {

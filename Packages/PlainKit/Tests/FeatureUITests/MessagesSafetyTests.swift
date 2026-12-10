@@ -99,10 +99,10 @@ import Testing
     // MARK: Words
 
     @Test func limitWords() {
-        #expect(MessagesLimit.wait(0) == "1 minute")
-        #expect(MessagesLimit.wait(61) == "2 minutes")
-        #expect(MessagesLimit.wait(3600) == "1 hour")
-        #expect(MessagesLimit.wait(3601) == "2 hours")
+        #expect(MessagesLimit.when(0) == "in a minute")
+        #expect(MessagesLimit.when(61) == "in 2 minutes")
+        #expect(MessagesLimit.when(3600) == "in an hour")
+        #expect(MessagesLimit.when(3601) == "in 2 hours")
         #expect(MessagesLimit.reports.message(retryAfter: 9) == "You can send more reports tomorrow. You can still block.")
         #expect(MessagesLimit.lookups.message(retryAfter: 600) == "Too many searches. Try again in 10 minutes.")
     }

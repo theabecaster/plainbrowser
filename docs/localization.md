@@ -117,6 +117,8 @@ applelocalization.com (bundles named per row).
 | Turn On, Turn Off | Activar, Desactivar | system-wide |
 | Start Fresh | Empezar de cero | Plain |
 | Browse for Me | Navega por mí | lead, 2026-12-10 |
+| App icon names Dawn, Night, Coral, Paper | Amanecer, Noche, Coral, Papel | lead, 2026-12-10 |
+| Tagline "The web, *plainly*." | open: the owner picks. Candidates: "La web, *sin más*." (just the web, nothing added; calm), "La web, *tal cual*." (the web as it is, honest and unadorned), "La web, *sin rodeos*." (direct, no detours; a little more spoken). English shows until he answers (Localization/pending.txt). | owner |
 | Pin, Unpin | Anclar, Desanclar | Messages (es_419) |
 | Post View | Vista de publicación | Plain |
 | Split Tabs, Close Split | Dividir pestañas, Cerrar división | Plain |

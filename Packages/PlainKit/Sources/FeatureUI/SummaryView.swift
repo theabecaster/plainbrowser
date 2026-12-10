@@ -458,7 +458,7 @@ private struct PointRow: View {
         let names = point.sources.compactMap { number in sources.first { $0.number == number }?.site }
         guard !names.isEmpty else { return point.text }
         let end = point.text.last.map { ".!?".contains($0) } == true ? " " : ". "
-        return point.text + end + String(localized: "Sources: \(names.formatted(.list(type: .and)))")
+        return point.text + end + String(localized: "Sources: \(names.joined(separator: ", "))")
     }
 }
 

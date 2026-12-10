@@ -117,7 +117,7 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
         switch self {
         case .offline: String(localized: "You're offline. Check your connection, then try again.")
         case .unreachable: String(localized: "Messages can't be reached right now.")
-        case .rateLimited(let seconds): String(localized: "Too many tries. Try again in \(MessagesLimit.wait(seconds)).")
+        case .rateLimited(let seconds): String(localized: "Too many tries. Try again \(MessagesLimit.when(seconds)).")
         case .signIn, .reauthRequired, .notAllowed, .notFound: String(localized: "Couldn't sign in. Try again.")
         case .signUpsClosed: String(localized: "New accounts are paused for now.")
         case .signUpsPausedToday: String(localized: "New accounts are paused for now. Try again tomorrow.")

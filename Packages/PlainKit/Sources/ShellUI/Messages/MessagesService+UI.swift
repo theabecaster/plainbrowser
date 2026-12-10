@@ -662,28 +662,30 @@ final class MessagesServiceModel: MessagesUIModel {
     /// A group's notice row as one sentence: who did what, "you" for this account.
     nonisolated static func noticeText(_ notice: MessageItem.Notice, by actor: MessageItem.Sender) -> String {
         let who = actor.shownName
-        // "You" is its own sentence: Spanish says it as a pronoun before the verb ("te agregó"), so
-        // it can't be one more name in the list.
+        // "You" in a list is its own sentence: Spanish says "te" or "a ti", never a name in the
+        // list. English reads as it always did: "Ana added you.", "Ana added Ben and you.",
+        // "Ana added Ben, Cy, and you."
         func names(_ people: [MessageItem.Sender]) -> String {
-            ListFormatter.localizedString(byJoining: people.filter { !$0.isMe }.map(\.shownName))
+            ListFormatter.localizedString(byJoining: people.map(\.shownName))
         }
-        let includesMe: ([MessageItem.Sender]) -> Bool = { $0.contains(where: \.isMe) }
-        let onlyMe: ([MessageItem.Sender]) -> Bool = { $0.allSatisfy(\.isMe) }
+        func others(_ people: [MessageItem.Sender]) -> [String] { people.filter { !$0.isMe }.map(\.shownName) }
         switch notice {
         case .created:
             return actor.isMe ? String(localized: "You created the group.") : String(localized: "\(who) created the group.")
         case .added(let people):
             if actor.isMe { return String(localized: "You added \(names(people)).") }
-            if includesMe(people) {
-                return onlyMe(people) ? String(localized: "\(who) added you.") : String(localized: "\(who) added you and \(names(people)).")
-            }
-            return String(localized: "\(who) added \(names(people)).")
+            guard people.contains(where: \.isMe) else { return String(localized: "\(who) added \(names(people)).") }
+            let rest = others(people)
+            if rest.isEmpty { return String(localized: "\(who) added you.") }
+            if rest.count == 1 { return String(localized: "\(who) added \(rest[0]) and you.") }
+            return String(localized: "\(who) added \(rest.joined(separator: ", ")), and you.")
         case .removed(let people):
             if actor.isMe { return String(localized: "You removed \(names(people)).") }
-            if includesMe(people) {
-                return onlyMe(people) ? String(localized: "\(who) removed you.") : String(localized: "\(who) removed you and \(names(people)).")
-            }
-            return String(localized: "\(who) removed \(names(people)).")
+            guard people.contains(where: \.isMe) else { return String(localized: "\(who) removed \(names(people)).") }
+            let rest = others(people)
+            if rest.isEmpty { return String(localized: "\(who) removed you.") }
+            if rest.count == 1 { return String(localized: "\(who) removed \(rest[0]) and you.") }
+            return String(localized: "\(who) removed \(rest.joined(separator: ", ")), and you.")
         case .left:
             return actor.isMe ? String(localized: "You left the group.") : String(localized: "\(who) left the group.")
         case .renamed(let name?):

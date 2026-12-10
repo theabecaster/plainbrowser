@@ -232,7 +232,10 @@ extension BrowserViewController: EngineHost {
     /// its own way.
     static func permissionQuestion(_ permissions: [SitePermission], site: String) -> String {
         if permissions.contains(.camera) && permissions.contains(.microphone) {
-            return String(localized: "Allow \(site) to use your camera and microphone?")
+            // In the order WebKit asked, as the English always read.
+            return permissions.first == .microphone
+                ? String(localized: "Allow \(site) to use your microphone and camera?")
+                : String(localized: "Allow \(site) to use your camera and microphone?")
         }
         switch permissions.first {
         case .camera?: return String(localized: "Allow \(site) to use your camera?")

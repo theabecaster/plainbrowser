@@ -108,6 +108,38 @@
         }
       }
     },
+    "%@ added %@ and you." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ added %2$@ and you."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ agregó a %2$@ y a ti."
+          }
+        }
+      }
+    },
+    "%@ added %@, and you." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ added %2$@, and you."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ agregó a %2$@ y a ti."
+          }
+        }
+      }
+    },
     "%@ added %@." : {
       "localizations" : {
         "en" : {
@@ -120,22 +152,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@ agregó a %2$@."
-          }
-        }
-      }
-    },
-    "%@ added you and %@." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ added you and %2$@."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ te agregó a ti y a %2$@."
           }
         }
       }
@@ -578,6 +594,38 @@
         }
       }
     },
+    "%@ removed %@ and you." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ removed %2$@ and you."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ quitó a %2$@ y a ti."
+          }
+        }
+      }
+    },
+    "%@ removed %@, and you." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ removed %2$@, and you."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ quitó a %2$@ y a ti."
+          }
+        }
+      }
+    },
     "%@ removed %@." : {
       "localizations" : {
         "en" : {
@@ -614,28 +662,22 @@
         }
       }
     },
-    "%@ removed you and %@." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ removed you and %2$@."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ te quitó a ti y a %2$@."
-          }
-        }
-      }
-    },
     "%@ removed you." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ te quitó."
+          }
+        }
+      }
+    },
+    "%@ s" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ s"
           }
         }
       }
@@ -1369,6 +1411,16 @@
         }
       }
     },
+    "%lld h" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld h"
+          }
+        }
+      }
+    },
     "%lld history pages" : {
       "comment" : "In a sentence: Added 3 history pages.",
       "localizations" : {
@@ -1606,6 +1658,16 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "%lld min" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld min"
           }
         }
       }
@@ -2207,6 +2269,56 @@
         }
       }
     },
+    "%lldd" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lldd"
+          }
+        }
+      }
+    },
+    "%lldh" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lldh"
+          }
+        }
+      }
+    },
+    "%lldm" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lldmin"
+          }
+        }
+      }
+    },
+    "%lldmo" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lldm"
+          }
+        }
+      }
+    },
+    "%lldy" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%llda"
+          }
+        }
+      }
+    },
     "214 partners use cookies to follow you." : {
       "localizations" : {
         "es" : {
@@ -2763,6 +2875,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "¿Permitir que %@ use tu ubicación?"
+          }
+        }
+      }
+    },
+    "Allow %@ to use your microphone and camera?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Permitir que %@ use tu micrófono y tu cámara?"
           }
         }
       }
@@ -5563,6 +5685,17 @@
         }
       }
     },
+    "GuitarSet by Xi, Bittner, Pauwels, Ye and Bello" : {
+      "comment" : "A sample library and its authors (names stay; only by and and change)",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GuitarSet de Xi, Bittner, Pauwels, Ye y Bello"
+          }
+        }
+      }
+    },
     "Half" : {
       "localizations" : {
         "es" : {
@@ -6691,6 +6824,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mensajes se configuró en otro dispositivo. Vuelve a iniciar sesión para usarlo aquí."
+          }
+        }
+      }
+    },
+    "Mic and camera are off for Plain" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El micrófono y la cámara están desactivados para Plain"
+          }
+        }
+      }
+    },
+    "Mic and camera are restricted" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El micrófono y la cámara están restringidos"
           }
         }
       }
@@ -12128,12 +12281,7 @@
     },
     "The web, *plainly*." : {
       "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La web, *sin más*."
-          }
-        }
+
       }
     },
     "They arrive on their own from a device that shares your iCloud Keychain." : {
@@ -12687,22 +12835,22 @@
         }
       }
     },
-    "Too many searches. Try again in %@." : {
+    "Too many searches. Try again %@." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Demasiadas búsquedas. Vuelve a intentarlo en %@."
+            "value" : "Demasiadas búsquedas. Vuelve a intentarlo %@."
           }
         }
       }
     },
-    "Too many tries. Try again in %@." : {
+    "Too many tries. Try again %@." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Demasiados intentos. Vuelve a intentarlo en %@."
+            "value" : "Demasiados intentos. Vuelve a intentarlo %@."
           }
         }
       }
@@ -13703,32 +13851,32 @@
         }
       }
     },
-    "You can add more people in %@." : {
+    "You can add more people %@." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Podrás agregar más personas en %@."
+            "value" : "Podrás agregar más personas %@."
           }
         }
       }
     },
-    "You can create more groups in %@." : {
+    "You can create more groups %@." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Podrás crear más grupos en %@."
+            "value" : "Podrás crear más grupos %@."
           }
         }
       }
     },
-    "You can message more new people in %@." : {
+    "You can message more new people %@." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Podrás escribir a más personas nuevas en %@."
+            "value" : "Podrás escribir a más personas nuevas %@."
           }
         }
       }
@@ -14192,24 +14340,6 @@
     },
     "and %@ more tabs" : {
       "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "and %@ more tab"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "and %@ more tabs"
-                }
-              }
-            }
-          }
-        },
         "es" : {
           "variations" : {
             "plural" : {
@@ -14314,6 +14444,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "iPhone"
+          }
+        }
+      }
+    },
+    "in %lld hours" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "en %lld horas"
+          }
+        }
+      }
+    },
+    "in %lld minutes" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "en %lld minutos"
+          }
+        }
+      }
+    },
+    "in a minute" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "en un minuto"
+          }
+        }
+      }
+    },
+    "in an hour" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "en una hora"
           }
         }
       }

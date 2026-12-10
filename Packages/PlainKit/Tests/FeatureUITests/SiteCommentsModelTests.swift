@@ -383,7 +383,7 @@ import Testing
         #expect(SiteCommentsWording.message(SiteCommentsOff.host) == "Comments are off for this site.")
         #expect(SiteCommentsWording.message(SiteCommentsOff.everywhere) == "Site Comments are off right now.")
         #expect(SiteCommentsWording.message(SiteCommentsPostFailure.limited(seconds: 240)) == "You can post again in 4 min.")
-        #expect(SiteCommentsWording.message(SiteCommentsPostFailure.limited(seconds: 40)) == "You can post again in 40 sec.")
+        #expect(SiteCommentsWording.message(SiteCommentsPostFailure.limited(seconds: 40)) == "You can post again in 40 s.")
     }
 
     @Test func aLimitCountsDownToItsEnd() async {
@@ -408,9 +408,9 @@ import Testing
         let limit = start.addingTimeInterval(240)
         #expect(SiteCommentsWording.limitLine(until: limit, now: start) == "You can post again in 4 min.")
         #expect(SiteCommentsWording.limitLine(until: limit, now: start.addingTimeInterval(61)) == "You can post again in 3 min.")
-        #expect(SiteCommentsWording.limitLine(until: limit, now: start.addingTimeInterval(200)) == "You can post again in 40 sec.")
+        #expect(SiteCommentsWording.limitLine(until: limit, now: start.addingTimeInterval(200)) == "You can post again in 40 s.")
         // Past the end, before Post is back: never "0 s".
-        #expect(SiteCommentsWording.limitLine(until: limit, now: start.addingTimeInterval(241)) == "You can post again in 1 sec.")
+        #expect(SiteCommentsWording.limitLine(until: limit, now: start.addingTimeInterval(241)) == "You can post again in 1 s.")
     }
 
     @Test func twoLinksToOneSiteAreSpokenApart() {

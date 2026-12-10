@@ -247,7 +247,7 @@ final class RecordedMusic: PassportMusic {
         #expect(online.failure?.line == "Couldn't sign in. Try again.")
         service.script.nextFailure = .rateLimited(retryAfter: 30)
         await online.continueWithApple()
-        #expect(online.failure?.line == "Too many tries. Try again in 1 minute.")
+        #expect(online.failure?.line == "Too many tries. Try again in a minute.")
         // The server's account cap: no code to ask for, one plain line.
         service.script.signUpsClosed = true
         await online.continueWithApple()
@@ -725,7 +725,7 @@ final class RecordedMusic: PassportMusic {
         let limited = found("ben", .scan)
         service.script.nextFailure = .rateLimited(retryAfter: 60)
         await limited.check()
-        #expect(limited.line == "Too many searches. Try again in 1 minute.")
+        #expect(limited.line == "Too many searches. Try again in a minute.")
         #expect(!limited.canRetry)
     }
 

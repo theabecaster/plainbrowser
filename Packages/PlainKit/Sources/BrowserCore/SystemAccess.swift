@@ -137,7 +137,10 @@ public nonisolated enum SystemAccessRules {
 
     /// "Camera is off for Plain", "Camera and mic are off for Plain".
     static func offLine(_ features: [SystemFeature]) -> String {
-        if Set(features) == [.camera, .microphone] { return String(localized: "Camera and mic are off for Plain") }
+        if Set(features) == [.camera, .microphone] {
+            // In the order the site asked, as the English always read.
+            return features.first == .microphone ? String(localized: "Mic and camera are off for Plain") : String(localized: "Camera and mic are off for Plain")
+        }
         switch features.first ?? .camera {
         case .camera: return String(localized: "Camera is off for Plain")
         case .microphone: return String(localized: "Microphone is off for Plain")
@@ -149,7 +152,9 @@ public nonisolated enum SystemAccessRules {
 
     /// "Camera is restricted", "Camera and mic are restricted" (Screen Time's word).
     static func restrictedLine(_ features: [SystemFeature]) -> String {
-        if Set(features) == [.camera, .microphone] { return String(localized: "Camera and mic are restricted") }
+        if Set(features) == [.camera, .microphone] {
+            return features.first == .microphone ? String(localized: "Mic and camera are restricted") : String(localized: "Camera and mic are restricted")
+        }
         switch features.first ?? .camera {
         case .camera: return String(localized: "Camera is restricted")
         case .microphone: return String(localized: "Microphone is restricted")

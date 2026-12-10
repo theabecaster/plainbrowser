@@ -59,7 +59,7 @@ public nonisolated struct AboutInfo: Sendable {
                license: String(localized: "free to use", comment: "A license: the sounds are free to use"),
                url: URL(string: "https://www.voxengo.com/impulses/")!),
         Credit(part: String(localized: "Timing", comment: "The music's timing, measured from a data set"),
-               source: String(localized: "\("GuitarSet") by \(["Xi", "Bittner", "Pauwels", "Ye", "Bello"].formatted(.list(type: .and)))", comment: "A sample library and its authors"),
+               source: String(localized: "GuitarSet by Xi, Bittner, Pauwels, Ye and Bello", comment: "A sample library and its authors (names stay; only by and and change)"),
                license: "CC BY 4.0",
                url: URL(string: "https://zenodo.org/records/3371780")!),
     ]

@@ -1,0 +1,3 @@
+# Known and not done yet: scripts/l10n.py lint skips these. Each line says why.
+# The intro tagline: the owner picks the Spanish (candidates in docs/localization.md); English shows meanwhile.
+key	The web, *plainly*.

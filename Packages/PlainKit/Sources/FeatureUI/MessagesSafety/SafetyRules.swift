@@ -186,18 +186,20 @@ nonisolated public enum MessagesLimit: Sendable {
         switch self {
         // The spec's words: a report's day ends at midnight UTC, close enough to "tomorrow".
         case .reports: String(localized: "You can send more reports tomorrow. You can still block.")
-        case .requests: String(localized: "You can message more new people in \(Self.wait(seconds)).")
-        case .groups: String(localized: "You can create more groups in \(Self.wait(seconds)).")
-        case .groupAdds: String(localized: "You can add more people in \(Self.wait(seconds)).")
-        case .lookups: String(localized: "Too many searches. Try again in \(Self.wait(seconds)).")
+        case .requests: String(localized: "You can message more new people \(Self.when(seconds)).")
+        case .groups: String(localized: "You can create more groups \(Self.when(seconds)).")
+        case .groupAdds: String(localized: "You can add more people \(Self.when(seconds)).")
+        case .lookups: String(localized: "Too many searches. Try again \(Self.when(seconds)).")
         }
     }
 
-    /// "1 minute", "12 minutes", "3 hours" (the system's words, in the person's language): always
-    /// rounded up, so the promise holds.
-    static func wait(_ seconds: TimeInterval) -> String {
-        let minutes = Int64((max(seconds, 1) / 60).rounded(.up))
-        let rounded: Duration = minutes < 60 ? .seconds(minutes * 60) : .seconds(((minutes + 59) / 60) * 3600)
-        return rounded.formatted(.units(allowed: [.hours, .minutes], width: .wide))
+    /// "in a minute", "in 12 minutes", "in 3 hours": always rounded up, so the promise holds. Each
+    /// is a whole phrase ("en un minuto"), so the sentence around it reads in any language.
+    static func when(_ seconds: TimeInterval) -> String {
+        let minutes = Int((max(seconds, 1) / 60).rounded(.up))
+        if minutes <= 1 { return String(localized: "in a minute") }
+        if minutes < 60 { return String(localized: "in \(minutes) minutes") }
+        let hours = Int((Double(minutes) / 60).rounded(.up))
+        return hours == 1 ? String(localized: "in an hour") : String(localized: "in \(hours) hours")
     }
 }

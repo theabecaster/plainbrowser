@@ -303,33 +303,57 @@ extension MessagesEngine {
         if !passes.isEmpty, let work = commentMentionBeforeEnqueue { await work() }
         var queued = 0
         for pass in passes {
-            var card = MessageCard(url: link, title: host, caption: comment.body, handle: comment.handle ?? own.handle)
-            card.commentMention = CommentMentionCard(page: CommentMentionRules.page(pass.page, host: host))
-            let client = Identifiers.makeClientID(nowMs: nowMs)
             let account = pass.account, conversation = pass.conversation
-            guard await self.store(
-                OutgoingMessage(text: "", card: card), id: client.uuidString, conversationID: conversation, keepsDraft: true,
-                condition: { db in try Self.claimCommentMention(key, account: account, conversation: conversation, client: client, waits: waits, in: db) }
-            ) else { continue }
-            queued += 1
+            // The card carries the reservation's page as the enqueue's transaction finds it: a Try
+            // Again that changed it meanwhile (the page left out) makes this card stale, and it
+            // is built once more from the row as it is now (review C2 item 6). Stale again, the
+            // row stays `waiting`: that Try Again's own answer, or the reconcile, sends it.
+            var page = pass.page
+            for attempt in 0..<2 {
+                var card = MessageCard(url: link, title: host, caption: comment.body, handle: comment.handle ?? own.handle)
+                card.commentMention = CommentMentionCard(page: CommentMentionRules.page(page, host: host))
+                let client = Identifiers.makeClientID(nowMs: nowMs)
+                let expected = page
+                if await self.store(
+                    OutgoingMessage(text: "", card: card), id: client.uuidString, conversationID: conversation, keepsDraft: true,
+                    condition: { db in
+                        try Self.claimCommentMention(key, account: account, conversation: conversation, client: client, page: expected, waits: waits, in: db)
+                    }
+                ) {
+                    queued += 1
+                    break
+                }
+                guard attempt == 0 else { break }
+                // Not stored: still `waiting` with another page is a stale card; anything else
+                // (settled, cancelled, under a Delete, a failed write) waits for its own path.
+                let now: [String?]? = try? await store.read { db in
+                    try Row.fetchAll(
+                        db, sql: "SELECT page FROM comment_mention WHERE comment_id = ? AND recipient_account = ? AND state = ?",
+                        arguments: [key, account, CommentMentionState.waiting.rawValue]
+                    ).map { $0["page"] as String? }
+                }
+                guard let current = now?.first, current != page else { break }
+                page = current
+            }
         }
         signposter.endInterval(Signposts.commentsMentionSend, interval, "\(queued)")
         return queued
     }
 
     /// In the transaction that puts a mention card in the outbox: the reservation still
-    /// `waiting` (not cleared, not settled meanwhile), no retraction of its comment, and still
-    /// eligible (its DM the friend's, accepted, the friend not blocked). Passing, it takes the
-    /// card's fresh `client_id` and goes `queued`; no longer eligible, `cancelled`; under a
-    /// Delete still pending it stays `waiting` (a refused Delete leaves the comment, and the
-    /// reconcile sends it then). False: nothing is stored.
+    /// `waiting` (not cleared, not settled meanwhile) with the `page` the card carries, no
+    /// retraction of its comment, and still eligible (its DM the friend's, accepted, the friend
+    /// not blocked). Passing, it takes the card's fresh `client_id` and goes `queued`; no longer
+    /// eligible, `cancelled`; under a Delete still pending it stays `waiting` (a refused Delete
+    /// leaves the comment, and the reconcile sends it then); with another page (a Try Again
+    /// changed it) it stays as it is, for a card built from it. False: nothing is stored.
     nonisolated static func claimCommentMention(
-        _ key: String, account: String, conversation: String, client: ID16, waits: String, in db: Database
+        _ key: String, account: String, conversation: String, client: ID16, page: String?, waits: String, in db: Database
     ) throws -> Bool {
-        guard try db.int(
-            "SELECT 1 FROM comment_mention WHERE comment_id = ? AND recipient_account = ? AND state = ?",
-            [key, account, CommentMentionState.waiting.rawValue]
-        ) != nil else { return false }
+        guard let row = try Row.fetchOne(
+            db, sql: "SELECT page FROM comment_mention WHERE comment_id = ? AND recipient_account = ? AND state = ?",
+            arguments: [key, account, CommentMentionState.waiting.rawValue]
+        ), (row["page"] as String?) == page else { return false }
         if let phase = try db.int("SELECT phase FROM comment_retraction WHERE comment_id = ?", [key]) {
             if phase == 1 { try cancelCommentMention(key, account: account, in: db) }
             return false

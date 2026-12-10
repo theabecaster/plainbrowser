@@ -325,5 +325,26 @@ import UIKit
         #expect(ChatRowLayout.coverSize(ChatFonts(category: .accessibilityExtraExtraExtraLarge)).height
             > ChatRowLayout.coverSize(ChatFonts(category: .small)).height)
     }
+
+    /// In the narrow pane beside the page (the Duo's inner screen), the header's word stays on
+    /// one line and the title gives way (duo-inner capture, 2026-12-10).
+    @Test @MainActor func theHeadersWordStaysOnOneLineInANarrowPane() throws {
+        let header = ChatHeaderView()
+        let title = UILabel()
+        title.text = "A conversation with a name long enough to take the whole row"
+        header.setLeading(symbol: "chevron.backward", label: "Back", identifier: "back") {}
+        header.setTitleView(title)
+        header.setTrailing(title: MessagesWording.hideAgain, identifier: "chat.showAll") {}
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
+        window.addSubview(header)
+        header.frame = CGRect(x: 0, y: 0, width: 300, height: 120)
+        header.layoutIfNeeded()
+        let word = try #require(header.trailingControl as? UIButton)
+        let line = UIFont.preferredFont(forTextStyle: .headline).lineHeight
+        let label = try #require(word.titleLabel)
+        #expect(label.frame.height < line * 1.5, "one line: \(label.frame.height) against \(line)")
+        #expect(word.frame.width >= word.intrinsicContentSize.width - 0.5)
+        #expect(title.frame.maxX <= word.frame.minX, "the title gives way")
+    }
     #endif
 }

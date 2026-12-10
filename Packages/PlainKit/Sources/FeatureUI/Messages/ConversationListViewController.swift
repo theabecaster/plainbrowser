@@ -199,6 +199,9 @@ final class ChatHeaderView: UIView {
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget),
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget),
         ])
+        // A control keeps its word on one line: the centered title gives way first, not the
+        // control (in the narrow pane beside the page, Hide Again broke onto two lines).
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
         Pointer.highlight(button, .rounded(Radius.large))
     }
 

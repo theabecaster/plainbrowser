@@ -1284,7 +1284,7 @@ Design: `docs/research/team-friend-design.md` §2 (owner decisions at its top).
 | Control | Shows when | Notes |
 |---|---|---|
 | "Automatic answers" under the name | always in Plain Team's chat | "Answers with AI" once the person said yes and the server allows cloud answers |
-| "Automatic" / "Abe" under a run | under the last message of each run of Plain Team's automatic answers / Abe's own words | only while Plain Team's key is the shipped one; never under the person's own questions |
+| "Automatic" / "AI" under a run | under the last message of each run of Plain Team's automatic answers / answers the AI wrote | only while Plain Team's key is the shipped one; never under the person's own questions, never under anything Abe wrote (no label means Abe; owner, 2026-12-10) |
 | Composer | always (not read-only) | "Ask about Plain…"; no + button, no link cards, no typing signal |
 | Place card (Open ›) | an answer that names a place this build has | "Open a page first.", "Not on this page.", "Sign in to Messages first." or "Not available here." in place of Open when it can't open now; checked again at the tap |
 | Send to Abe card | a problem with no article, "tell Abe", not sure, a problem with an article (after it), the cloud's `offer: report` | Edit and Send to Abe while ready; "Sending…" until the server takes it, then "Sent" |

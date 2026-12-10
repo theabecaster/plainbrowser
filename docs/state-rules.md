@@ -720,6 +720,7 @@ Rules: docs/decisions.md, "Messages: the list's order and time". Code: `Messages
 | A message arriving late, older than the newest | No | Pushes the row up or down |
 | Reaction, edit, unsend, read receipt, typing, draft, mute, a group's rename, photo or member change | No: the row keeps the time of its latest message ("Message unsent" keeps its place) | Moves the row |
 | A failed or held own message | Yes, once, when it was sent | Moves again on its own |
+| The newest message deleted for me, or a send that never left taken back | The row takes the time of the message before it | Keeps a time no message on this phone has |
 | Pinned | Stays in the pinned grid in pin order; past the grid's room, first among the rows | Reordered by activity |
 | Muted | Orders like any other | Sinks |
 | A new conversation with no message yet (a friend, an accepted request, a group just made) | Its creation time here | |

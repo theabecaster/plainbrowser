@@ -15069,7 +15069,10 @@ itself, its re-authentication and the trust policy are unchanged.
   unsends, receipts, typing and drafts do not move a row: they change no message's time, and a
   row that jumps for a tapback reads as a new message that is not there (iOS does not document
   what a tapback does to the order; Plain takes the calm rule). A group's rename, photo or member
-  change is a line, not a message. An unsent message keeps its place, as its bubble does.
+  change is a line, not a message. An unsent message keeps its place, as its bubble does. A
+  message deleted for me (or a send that never left, taken back) takes the row back to the
+  message before it: a phone restoring the history, where it is gone, shows the same, whichever
+  came first.
 - **Which time.** The server's time for the message (`server_at`, the queue row's `at`), not
   the sender's clock: a phone with a wrong clock would otherwise put its chats on top, or below,
   for ever (iMessage's 2018 order bug was this class, thenextweb.com/news/imessage-bug-order-
@@ -15086,7 +15089,8 @@ itself, its re-authentication and the trust policy are unchanged.
   the store's open, before the list reads anything: no move on screen. Idempotent.
 - **On screen.** A move is the list's own diffable move, once; under Reduce Motion the rows
   take their places inside one 0.2 s crossfade. While the person scrolls or has a row's swipe
-  actions out, the rows keep their places and move once their hands are off.
+  actions out, the rows keep their places and move once their hands are off (a resting finger
+  ends with no scroll callback: the wait looks again every `messagesReorderRecheck`, 0.33 s).
 - **Search field.** It drew square once until the app came back (owner, same day). The cell read
   the field's height for its corner radius in its own `layoutSubviews`, before Auto Layout had
   placed the field (zero on a first pass, the old height after a text-size change). The field is

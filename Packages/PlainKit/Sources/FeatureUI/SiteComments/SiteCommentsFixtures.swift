@@ -141,7 +141,7 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
         )
         if scenario == .mentions {
             model.mentionFriends = { friends }
-            model.ownAccountID = { account(1) }
+            model.ownAccountID = { Self.account(1) }
             model.pageIsFixed = true
             model.setPage(page)
         }

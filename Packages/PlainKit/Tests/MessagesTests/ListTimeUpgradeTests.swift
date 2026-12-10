@@ -44,34 +44,20 @@ import Testing
 
     /// A conversation's time by the rule (docs/state-rules.md, "Messages: list order"), worked out
     /// here from the stored messages, apart from the engine's SQL: its latest ordered message's
-    /// server time (a restored "Message unsent" placeholder proven to carry its unsend's time, by
-    /// a later message the server took more than a minute before that time: its own time), or
-    /// newer, its own messages on their way at the time they were sent; none: when the chat was
-    /// made.
+    /// server time as stored (an old build's restored "Message unsent" placeholder keeps the
+    /// unsend's: nothing stored tells it from a real message), or newer, its own messages on their
+    /// way at the time they were sent; none: when the chat was made.
     private static func expectedTimes(_ db: Database) throws -> [Int64: Int64] {
         var out: [Int64: Int64] = [:]
         for c in try Row.fetchAll(db, sql: "SELECT id, created_at FROM conversation") {
             let id: Int64 = c["id"]
             let rows = try Row.fetchAll(
-                db, sql: """
-                    SELECT seq, sort_key, sent_at, server_at, state, author_device, membership_version, kind, snapshot_seq, last_effect_seq, mentions
-                    FROM message WHERE conversation_id = ? AND kind != 3
-                    """,
+                db, sql: "SELECT sort_key, sent_at, server_at FROM message WHERE conversation_id = ? AND kind != 3",
                 arguments: [id]
             )
             var best: Int64 = 0
             if let last = rows.filter({ ($0["sort_key"] as Int64) < pending }).max(by: { ($0["sort_key"] as Int64) < ($1["sort_key"] as Int64) }) {
-                let looksPlaceholder = (last["state"] as Int64) == 4 && (last["author_device"] as String?) == nil
-                    && (last["membership_version"] as Int64) == 0 && (last["kind"] as Int64) == 0 && (last["snapshot_seq"] as Int64) == 0
-                    && (last["last_effect_seq"] as Int64) == 0 && (last["mentions"] as String?) == nil
-                let at = last["server_at"] as Int64?
-                let proven = looksPlaceholder && at.map { at in
-                    rows.contains { r in
-                        (r["seq"] as Int64?).map { $0 > (last["seq"] as Int64? ?? .max) } == true && (r["author_device"] as String?) != nil
-                            && (r["server_at"] as Int64?).map { $0 + 60_000 < at } == true
-                    }
-                } == true
-                best = proven ? last["sent_at"] : (at ?? last["sent_at"])
+                best = (last["server_at"] as Int64?) ?? last["sent_at"]
             }
             for r in rows where (r["sort_key"] as Int64) >= pending { best = max(best, r["sent_at"]) }
             out[id] = best > 0 ? best : c["created_at"]
@@ -142,10 +128,10 @@ import Testing
         // What that means for this phone, chat by chat (ids as the old build wrote them): Ben's
         // leads with Ana's message on its way, the restore-made empty chats (Eve's, the group with
         // only its lines) keep the restore as the time they were made, then Dan's, dated by Ana's
-        // placeholder's server time, then Cat's. That placeholder is the newest row of its chat:
-        // nothing on this phone proves the time is the unsend's (1 796 887 063 919) and not the
-        // message's own (a message restored from a snapshot and unsent later looks the same),
-        // so it stays, a minute later than the message (docs/decisions.md, residual error).
+        // placeholder's server time, then Cat's. That time is the unsend's (1 796 887 063 919),
+        // a minute after the message, but nothing stored tells the placeholder from a message
+        // restored from a snapshot and unsent later, whose time is its own: it stays
+        // (docs/decisions.md, the accepted residual).
         #expect(after.times[1] == 1_796_890_754_047)
         #expect(after.times[5] == 1_796_890_694_035 && after.times[4] == 1_796_890_694_034)
         #expect(after.times[2] == 1_796_887_063_919)
@@ -153,8 +139,7 @@ import Testing
         #expect(after.order == [1, 5, 4, 2, 3])
         // The list's order is the times' order.
         #expect(after.order == after.times.sorted { $0.value == $1.value ? $0.key > $1.key : $0.value > $1.value }.map(\.key))
-        // No server time is proven wrong here, so none changes; every other row and column is as
-        // it was.
+        // No server time changes; every other row and column is as it was.
         for row in before.serverTimes {
             let now = after.serverTimes.first { $0.id == row.id }?.at
             #expect(now == row.at, "message \(row.id)")

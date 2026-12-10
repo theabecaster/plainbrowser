@@ -260,7 +260,7 @@ struct PassportHomeView: View {
                         if let line = home.setUpLine { Text(line).foregroundStyle(Style.inkSecondary) }
                     }
                     .paperRows()
-                    .animation(reduceMotion ? IntroMotion.crossfade : Motion.reflow, value: setup)
+                    .animation(PassportMotion.layout(reduceMotion: reduceMotion), value: setup)
                 }
 
                 // Another device of the account shows a code (key-recovery-design §4.1): one row, the
@@ -293,7 +293,7 @@ struct PassportHomeView: View {
                         }
                     }
                     .frame(maxWidth: .infinity)
-                    .animation(reduceMotion ? IntroMotion.crossfade : Motion.reflow, value: home.scan)
+                    .animation(PassportMotion.layout(reduceMotion: reduceMotion), value: home.scan)
                     .listRowInsets(EdgeInsets(top: Spacing.s, leading: 0, bottom: Spacing.s, trailing: 0))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
@@ -444,7 +444,7 @@ struct PassportHomeView: View {
                 // come from, never lost on the way, never over another question.
                 if !startFreshShown, home.setup == .keyMissing || home.setup == .tooManyDevices {
                     startFreshPending = true
-                    withAnimation(PassportMotion.scroll(reduceMotion: reduceMotion)) { proxy.scrollTo(Self.startFreshID, anchor: .top) }
+                    withAnimation(PassportMotion.layout(reduceMotion: reduceMotion)) { proxy.scrollTo(Self.startFreshID, anchor: .top) }
                     return
                 }
                 home.showStartFreshIfWanted(othersAsk: confirming != nil)

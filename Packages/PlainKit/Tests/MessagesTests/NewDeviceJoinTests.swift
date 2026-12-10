@@ -1187,8 +1187,59 @@ struct NewDeviceJoinTests {
         try newCloud.write(.accountKey(account), try #require(try oldCloud.read(.accountKey(account))))
         await new.engine.setActive(true)
         try await eventually("ready on the older list") { await new.probe.account.isReady }
-        #expect(try new.secrets.pendingAccountKey(account)?.key == taken, "a refused resend cost the pending copy")
-        #expect(try new.secrets.localAccountKey(account)?.key == taken, "a refused resend cost this phone's own copy")
+        #expect(try new.secrets.keptAccountKey(account, signing: taken.publicKey) == taken, "a refused resend cost the key")
+    }
+
+    /// A server takes a Start Fresh and answers that it refused it, then shows the list from
+    /// before and says yes to an enrollment on it: a refusal is its word too, so the key is
+    /// kept apart, and serves again when the server shows its list.
+    @Test func aRefusalTheServerMakesUpNeverCostsTheKey() async throws {
+        let server = FakeServer()
+        let (oldCloud, newCloud) = (InMemorySecretStore(), InMemorySecretStore())
+        let (_, new) = try await phoneWithoutTheKey(server, oldCloud: oldCloud, newCloud: newCloud)
+        let account = try #require(ID16(uuidString: await new.accountID))
+        await server.rememberList(of: "ana")
+        await server.takeAndRefuse("POST /v1/account/identity/replace", status: 409, code: "bad_version")
+        await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
+        let taken = try #require(try new.secrets.pendingAccountKey(account)).key
+        #expect(await server.headAccountKey(account) == taken.publicKey)
+
+        await server.restoreList(of: "ana", shown: true)
+        await server.takeRetiredLists()
+        try newCloud.write(.accountKey(account), try #require(try oldCloud.read(.accountKey(account))))
+        await new.engine.setActive(true)
+        try await eventually("ready on the older list") { await new.probe.account.isReady }
+        #expect(try new.secrets.keptAccountKey(account, signing: taken.publicKey) == taken, "a made-up refusal cost the key")
+    }
+
+    /// A pending key sent again on a list another key signs names no key as the one it
+    /// replaced: which send lands is unknown, and a replay of its first list must never retire
+    /// the newer key in iCloud Keychain.
+    @Test func aResendOnAnotherListNamesNoReplacedKey() async throws {
+        let server = FakeServer()
+        let (_, first) = try await phoneWithoutTheKey(server, oldCloud: InMemorySecretStore(), newCloud: InMemorySecretStore())
+        let account = try #require(ID16(uuidString: await first.accountID))
+        let replace = "/v1/account/identity/replace"
+        let ended = Data(#"{"error":"session_invalid","message":"","reason":"device_replaced"}"#.utf8)
+        await server.loseAnswer(replace, times: 1)
+        await #expect(throws: (any Error).self) { try await first.engine.replaceAccountKey() }
+        let a = try #require(try first.secrets.pendingAccountKey(account)).key
+
+        let second = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore(), keyWait: 0.1)
+        try await second.engine.signInForDevelopment(name: "ana")
+        try await eventually("the second ask") { await second.probe.setupStep == .keyMissing }
+        try await second.engine.replaceAccountKey()
+        let b = try #require(await server.headAccountKey(account))
+        await first.engine.handleSessionError(APIError.http(status: 401, code: "session_invalid", body: ended, retryAfter: nil))
+        try await eventually("sign in again") { await first.probe.account == .signInAgain }
+        try await first.engine.signInForDevelopment(name: "ana")
+        try await eventually("the ask again") { await first.probe.setupStep == .keyMissing }
+        // The resend, on B's list, gets no answer.
+        await server.deferRequests(replace)
+        await #expect(throws: (any Error).self) { try await first.engine.replaceAccountKey() }
+        let pending = try #require(try first.secrets.pendingAccountKey(account))
+        #expect(pending.key == a)
+        #expect(pending.replaces != b, "a replay of A's first list would retire B")
     }
 
     /// Two Start Fresh keys of this phone the server may hold (each answer lost), each shown
@@ -1284,6 +1335,21 @@ struct NewDeviceJoinTests {
         #expect(await new.engine.pendingSignOutIDs().isEmpty)
     }
 
+    /// Allow's answer is lost after the server took it: the new phone sets up all the same. Try
+    /// Again then hears "used" or "gone", which after a lost answer means the key went: it waits
+    /// for the new phone in the list and says it is set up, never to scan a new code.
+    @Test func allowAgainAfterALostAnswerSaysSetUp() async throws {
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server)
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        let request = try await old.engine.inspectJoin(text: text)
+        await server.loseAnswer("/v1/account/joins/\(request.joinID)", times: 1)
+        await #expect(throws: JoinRefusal.offline) { try await old.engine.allowJoin(request) }
+        try await eventually("the new phone ready") { await new.probe.account.isReady }
+        #expect(try await old.engine.allowJoin(request) == .done)
+    }
+
     /// The new phone closes its code after Allow, before the key reaches it: the old phone hears
     /// that it stopped, not that it failed (a failed phone shows a new code; this one shows none).
     @Test func aCodeClosedAfterAllowSaysItStopped() async throws {
@@ -1344,8 +1410,8 @@ struct NewDeviceJoinTests {
         try newCloud.write(.accountKey(account), try #require(try oldCloud.read(.accountKey(account))))
         await new.engine.setActive(true)
         try await eventually("ready on the older list") { await new.probe.account.isReady }
-        #expect(try new.secrets.pendingAccountKey(account)?.key == taken, "the pending copy went on the server's word")
-        #expect(try new.secrets.localAccountKey(account)?.key == taken, "this phone's own copy went on the server's word")
+        #expect(try new.secrets.keptAccountKey(account, signing: taken.publicKey) == taken, "the key went on the server's word")
+        #expect(try new.secrets.pendingAccountKey(account) == nil, "the key stayed where it could pass for the account's")
     }
 
     /// A phone let in by a scan signs out offline with history it has not sent up: its key goes at

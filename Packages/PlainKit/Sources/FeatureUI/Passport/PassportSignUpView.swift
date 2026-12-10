@@ -367,9 +367,9 @@ enum PassportMotion {
     /// How long a leaving part's ink takes to go (s).
     static let partOut: TimeInterval = 0.15
 
-    /// A scroll the app makes: none under Reduce Motion, which jumps (docs/ui-motion.md §4.4: a
-    /// crossfade's curve would still move the content).
-    static func scroll(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : Motion.reflow }
+    /// A layout change or a scroll the app makes: none under Reduce Motion, where it snaps
+    /// (docs/ui-motion.md §4.4: a crossfade's curve would still move the content).
+    static func layout(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : Motion.reflow }
 
     static func swap(reduceMotion: Bool) -> AnyTransition {
         reduceMotion ? still : .asymmetric(

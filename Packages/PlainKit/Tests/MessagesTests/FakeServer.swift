@@ -261,6 +261,9 @@ actor FakeServer: MessagesTransport {
         (accounts[account]?.devices.keys).map { $0.reduce(0) { n, d in n + (queues[d] ?? []).filter { $0["kind"] as? String == "envelope" }.count } } ?? 0
     }
     func loseAnswer(_ path: String, times: Int) { lostAnswers[path] = times }
+    /// The next request to `path` is taken, and answered as refused: a server lying about it.
+    private var lies: [String: (Int, String)] = [:]
+    func takeAndRefuse(_ path: String, status: Int, code: String) { lies[path] = (status, code) }
     /// The life a new join's answer and event state (`expires_in_s`), whatever the server keeps:
     /// a server lying about it. Nil: the real 600.
     private var statedJoinLife: Int?
@@ -643,6 +646,10 @@ actor FakeServer: MessagesTransport {
             return respond(request, r.status, body)
         }
         let (status, body) = handle(method, path, request)
+        for (key, (lieStatus, lieCode)) in lies where "\(method) \(path)".contains(key) {
+            lies[key] = nil
+            return respond(request, lieStatus, ["error": lieCode, "message": lieCode])
+        }
         for (key, left) in lostAnswers where left > 0 && path.contains(key) {
             lostAnswers[key] = left - 1
             throw URLError(.timedOut)

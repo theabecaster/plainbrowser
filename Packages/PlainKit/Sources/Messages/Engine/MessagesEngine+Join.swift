@@ -34,6 +34,8 @@ struct JoinEngineState: Sendable {
     var run = 0
     /// The newest availability check; an older answer arriving late is dropped.
     var availabilityAsk = 0
+    /// Codes this device sent an answer to (Allow), for a second Allow after a lost answer.
+    var sentAnswers: Set<String> = []
     /// The old device's side: codes other devices of the account show now.
     var pending: [String: PendingJoin] = [:]
     /// Counts `join` and `join_ended` events: a list of live codes read meanwhile is older than
@@ -558,6 +560,10 @@ extension MessagesEngine {
         }
         joins.answered[request.joinID] = ""
         defer { joins.answered.removeValue(forKey: request.joinID) }
+        // An earlier Allow of this code whose answer never came may have reached the new device:
+        // "used" or "gone" then means it took the key, and the wait below says how it went.
+        let sentBefore = joins.sentAnswers.contains(request.joinID)
+        joins.sentAnswers.insert(request.joinID)
         do {
             try await api.run(
                 "PUT", "/v1/account/joins/\(request.joinID)", token: token,
@@ -566,6 +572,7 @@ extension MessagesEngine {
         } catch {
             switch error {
             case .transport: throw .offline
+            case .http(409, _, _, _) where sentBefore, .http(404, _, _, _) where sentBefore: break
             case .http(409, _, _, _): throw .used
             case .http(404, _, _, _): throw .expired
             default: throw .failed
@@ -646,6 +653,16 @@ extension MessagesEngine {
               try config.secrets.accountKey(account, signing: held.key.publicKey) == nil
         else { return }
         try config.secrets.keepAside(held.key, account: account)
+    }
+
+    /// A key leaving its slot (pending, or this device's own copy): one this device sent by Start
+    /// Fresh that iCloud Keychain lacks is kept apart first. True when the slot may be emptied
+    /// (false: it could not be kept, so it stays where it is).
+    func setAsideIfSent(_ key: AccountKey, account: ID16) -> Bool {
+        guard isMaybeTaken(key.publicKey, account: account),
+              (try? config.secrets.accountKey(account, signing: key.publicKey)) == nil
+        else { return true }
+        return (try? config.secrets.keepAside(key, account: account)) != nil
     }
 
     /// Delete Account: its keys are gone, and so are their notes.

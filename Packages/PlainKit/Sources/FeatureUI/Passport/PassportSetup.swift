@@ -61,6 +61,8 @@ struct PassportSetupStatus: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
+        // The Messages list's setup title is a header too: heading navigation finds both.
+        .accessibilityAddTraits(.isHeader)
         .accessibilityIdentifier("passportSetupStatus")
     }
 }

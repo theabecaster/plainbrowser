@@ -20,11 +20,11 @@ import Testing
         #expect(JoinMotion.fade(reduceMotion: false) == nil)
     }
 
-    /// Under Reduce Motion the Passport's own scroll to Start Fresh jumps; a crossfade's curve
-    /// would still move the content.
-    @Test func reduceMotionScrollsWithoutMotion() {
-        #expect(PassportMotion.scroll(reduceMotion: true) == nil)
-        #expect(PassportMotion.scroll(reduceMotion: false) == Motion.reflow)
+    /// Under Reduce Motion the Passport's setup rows, its scan row and its own scroll to Start
+    /// Fresh snap; a crossfade's curve would still move the content.
+    @Test func reduceMotionMovesNoPassportLayout() {
+        #expect(PassportMotion.layout(reduceMotion: true) == nil)
+        #expect(PassportMotion.layout(reduceMotion: false) == Motion.reflow)
     }
 
     /// The scanner (Scan Code, Scan Again) covers the screen only in a compact window; on an

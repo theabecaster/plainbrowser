@@ -529,7 +529,13 @@ extension MessagesEngine {
                 // until the server says which: a new key now could cost the one a late request
                 // makes the account's. Refused as retired, a new key is made (below); it stays here meanwhile.
                 let newKey = pendingKey ?? AccountKey()
-                try config.secrets.storePending(newKey, replacing: serverHead.list.accountKey, account: account)
+                // Sent before on a list another key signed: which send lands is unknown, so no
+                // key is named as the one it replaced (a list it signed, replayed later, would
+                // otherwise retire a newer key in iCloud Keychain). It names itself: nothing.
+                let replaces: Bytes32 = if newKey == pendingKey, let earlier = pending?.replaces, earlier != serverHead.list.accountKey {
+                    newKey.publicKey
+                } else { serverHead.list.accountKey }
+                try config.secrets.storePending(newKey, replacing: replaces, account: account)
                 // This device's own copy, with the key it replaces, before anything is sent: a
                 // lost answer, a crash or a late iCloud copy of the old key never leaves the new
                 // key only in iCloud Keychain (key-recovery-design §7.3). Unused until the server
@@ -549,7 +555,7 @@ extension MessagesEngine {
                     return (try? config.secrets.accountKey(account, signing: $0.key.publicKey)) == nil
                 } ?? false
                 if !heldServes, !heldUnsettled {
-                    try config.secrets.storeMade(newKey, replacing: serverHead.list.accountKey, account: account)
+                    try config.secrets.storeMade(newKey, replacing: replaces, account: account)
                 }
                 let list = try DeviceListBuilder.replacement(
                     after: serverHead, newAccountKey: newKey.publicKey, newDevice: (deviceID, key.publicKey), nowMs: now
@@ -557,9 +563,8 @@ extension MessagesEngine {
                 signed = try SignedDeviceList(signing: list, with: newKey)
                 prekeys = try makePrekeys(account: account, device: deviceID, listVersion: list.version, key: key, existing: [])
                 try saveEnrollmentPrekeys(prekeys, epoch: epoch, token: token)
-                // From here the server may take it, whatever this phone hears back. A note left by
-                // an earlier send stays whatever this one hears: that send may have landed.
-                let notedBefore = isMaybeTaken(newKey.publicKey, account: account)
+                // From here the server may take it, whatever this phone hears back (a refusal is
+                // its word too): the note stays until the key signs a list read here.
                 try setMaybeTaken(newKey.publicKey, account: account, true)
                 do {
                     try await sendEnrollment(token: token) { () async throws(APIError) in
@@ -604,13 +609,6 @@ extension MessagesEngine {
                     }
                     try? config.secrets.deletePendingAccountKey(account)
                     return try await enroll(replaceKey: true)
-                } catch let error as APIError where !error.isUnknownOutcome && error.status != 429 && (error.status ?? 0) < 500
-                    && error.code != "bad_signature" && error.code != "idempotency_in_progress"
-                {
-                    // Refused for good: the server did not take this send. An earlier one, whose
-                    // answer never came, may have landed: its note stays.
-                    if !notedBefore { try? setMaybeTaken(newKey.publicKey, account: account, false) }
-                    throw error
                 }
                 // Signed out while the answer was on its way: this session writes nothing more.
                 // The new key stays pending, unresolved; the sign-out's pass settles it with its
@@ -783,20 +781,18 @@ extension MessagesEngine {
         // A Start Fresh that never became the account's key (refused, or the key came another way
         // meanwhile) leaves no copy of its key here; nor does a copy of a key the list left.
         let signer = signed.list.accountKey
-        // A key the server may have taken stays, whatever this enrollment's list: that list and
-        // the yes to it are the server's word (a replayed list, a made-up yes).
+        // A key this phone sent by Start Fresh is kept apart first, whatever this enrollment's
+        // list: that list and the yes to it are the server's word (a replayed list, a made-up
+        // yes, a made-up refusal). It never stays in a slot where it could pass for the account's.
         if let pendingKey {
             // The key this enrollment signed with is a Start Fresh's that never settled (kept
             // from an earlier sign-in): it signs the list now, so it syncs.
             if pendingKey.publicKey == signer { try? promoteAccountKey(pendingKey, account: account, retiring: pending?.replaces) }
-            else if !isMaybeTaken(pendingKey.publicKey, account: account) { try? config.secrets.deletePendingAccountKey(account) }
+            else if setAsideIfSent(pendingKey, account: account) { try? config.secrets.deletePendingAccountKey(account) }
         }
         if let held = try? config.secrets.localAccountKey(account), held.key.publicKey != signer {
-            let keep: Bool = if case .made = held.provenance {
-                isMaybeTaken(held.key.publicKey, account: account)
-                    && (try? config.secrets.accountKey(account, signing: held.key.publicKey)) == nil
-            } else { false }
-            if !keep { try? config.secrets.deleteLocalAccountKey(account) }
+            let free: Bool = if case .made = held.provenance { setAsideIfSent(held.key, account: account) } else { true }
+            if free { try? config.secrets.deleteLocalAccountKey(account) }
         }
         setSetupStep(.publishing)
         emitAccount()

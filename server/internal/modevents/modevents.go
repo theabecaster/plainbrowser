@@ -1093,21 +1093,21 @@ func BanIsCurrent(ctx context.Context, tx pgx.Tx, e *Event) (bool, error) {
 }
 
 // CommentIsCurrent says whether an active comment decision is still the
-// comment's. A previous build knows nothing of decisions: when it restored
-// the comment after this one was made (a `comments restore` log row past
-// the one the decision noted, restores_seen: the log's order, never two
-// machines' clocks) and then held or removed it again, this decision stands
-// for a restriction that was lifted, and the one in force now has none yet
-// (BackfillComment gives it one). This build's own restore reverses the
-// decision in the same transaction.
+// comment's. A previous build knows nothing of decisions: when it lifted
+// the restriction after this decision was made (the comment's count in
+// comment_lifts, kept by a trigger in the restoring transaction, is past
+// the one the decision noted: no clock or log order involved) and then held
+// or removed it again, this decision stands for a restriction that was
+// lifted, and the one in force now has none yet (BackfillComment gives it
+// one). This build's own restore reverses the decision in that same
+// transaction.
 func CommentIsCurrent(ctx context.Context, tx pgx.Tx, e *Event) (bool, error) {
 	if e.Comment == nil {
 		return true, nil
 	}
 	var stale bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ops_log l, mod_events e WHERE e.id = $2
-			AND l.command = 'comments restore' AND l.note = $1 AND l.id > e.restores_seen)`,
-		e.Comment.String(), e.ID).Scan(&stale)
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM comment_lifts l, mod_events e WHERE e.id = $2
+			AND l.comment_id = $1 AND l.n > e.lifts_seen)`, *e.Comment, e.ID).Scan(&stale)
 	return !stale, err
 }
 
@@ -1139,7 +1139,7 @@ func FindTargets(ctx context.Context, q db.Querier, now time.Time) (Targets, err
 			AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment' AND (e.state = 'active' OR e.changed_at >= l.at))
 		UNION SELECT e.comment_id FROM mod_events e JOIN comments c ON c.id = e.comment_id
 			WHERE e.kind = 'comment' AND e.state = 'active' AND c.state IN ('held', 'removed')
-			AND EXISTS (SELECT 1 FROM ops_log x WHERE x.command = 'comments restore' AND x.note = c.id::text AND x.id > e.restores_seen)
+			AND EXISTS (SELECT 1 FROM comment_lifts l WHERE l.comment_id = c.id AND l.n > e.lifts_seen)
 		UNION SELECT e.comment_id FROM mod_events e JOIN comments c ON c.id = e.comment_id
 			WHERE e.kind = 'comment' AND e.state = 'active' AND (c.state = 'visible'
 				OR (c.state IN ('removed', 'deleted') AND c.body IS NULL)
@@ -1521,6 +1521,7 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 			AND NOT EXISTS (SELECT 1 FROM mod_appeals p WHERE p.event_id = e.id AND p.state = 'waiting')
 			AND (e.appeal_until IS NULL OR e.appeal_until < $1)
 			AND ((e.seen_rev >= e.rev AND e.changed_at < $1::timestamptz - interval '90 days') OR e.changed_at < $1::timestamptz - interval '365 days')`,
+		`DELETE FROM comment_lifts l WHERE NOT EXISTS (SELECT 1 FROM comments c WHERE c.id = l.comment_id)`,
 		`DELETE FROM mod_targets t WHERE (t.target LIKE 'c:%' AND NOT EXISTS (SELECT 1 FROM comments c WHERE 'c:' || c.id = t.target))
 			OR (t.target LIKE 'b:%' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE 'b:' || a.id = t.target))`,
 		`DELETE FROM mod_outbox WHERE (state <> 'pending' AND done_at < $1::timestamptz - interval '7 days') OR (state = 'pending' AND not_before < $1::timestamptz - interval '7 days')`,

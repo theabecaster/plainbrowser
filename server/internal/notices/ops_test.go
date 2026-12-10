@@ -403,8 +403,8 @@ func TestAPreviousBuildsRestoreAndHoldIsANewDecision(t *testing.T) {
 	e.seen(ana, first.ID, 1)
 	e.want(e.appeal(ana, first.ID, "hidden", 1, "This was a fair comment."), 200, "")
 	// The previous build: restore, then hold again, each with its log row.
-	// Its machine's clock is behind: the restore's time is before the first
-	// hold's, and only the log's order says it came after.
+	// Its machine's clock is behind (the restore's logged time is before the
+	// first hold's): the comment's own count of lifts says what happened.
 	e.clock.Advance(time.Hour)
 	e.exec(`UPDATE comments SET state = 'visible' WHERE id = $1`, c)
 	e.exec(`INSERT INTO ops_log (at, command, note) VALUES ($1, 'comments restore', $2)`, e.clock.Now().Add(-3*time.Hour), c.String())
@@ -454,6 +454,22 @@ func TestAPreviousBuildsRestoreAndHoldIsANewDecision(t *testing.T) {
 	if e.str(`SELECT state FROM mod_events WHERE id::text = $1`, old.ID) != "reversed" ||
 		e.str(`SELECT phase || ':' || rule::text FROM mod_events WHERE comment_id = $1 AND state = 'active'`, d) != "removed:2" {
 		t.Fatal("the removal in force has no decision of its own")
+	}
+	// The previous build restores and holds a third comment again, and its
+	// thread expires before any backfill: the decision stands alone, and an
+	// answer to its appeal is not refused (there is no restriction left to
+	// lift, and the backfill cannot reach it).
+	f := e.post(ana, "third words")
+	e.mustOps("comments", "hold", f.String(), "--account", "@ana")
+	fev := e.commentEvent(f)
+	e.seen(ana, fev.ID, 1)
+	e.want(e.appeal(ana, fev.ID, "hidden", 1, "This was a fair comment."), 200, "")
+	e.exec(`UPDATE comments SET state = 'visible' WHERE id = $1`, f)
+	e.exec(`UPDATE comments SET state = 'held' WHERE id = $1`, f)
+	e.exec(`DELETE FROM comments WHERE id = $1`, f)
+	e.mustOps("appeals", "reverse", fev.ID, "--account", "@ana", "--rev", "1")
+	if e.str(`SELECT state FROM mod_events WHERE id::text = $1`, fev.ID) != "reversed" {
+		t.Fatal("the answer to a decision whose comment is gone did not apply")
 	}
 }
 

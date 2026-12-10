@@ -222,9 +222,10 @@ of its own, so their exclusive locks last only those few statements (capped at 3
 waiting and retried, like 0018; accounts and comments are never locked). The old
 build knows nothing of decisions: a ban, unban, hold or removal it makes in the overlap has none.
 A comment the old build restores and then holds or removes again
-gets a decision of its own: the one before is reversed (its decision notes the last restore in
-the log when it was made, by the log's order, not a clock), and an answer to it is refused until
-then. The daily `expire_mod_events` job runs the backfill, which gives each its decision or repairs it
+gets a decision of its own: the one before is reversed (0032's trigger counts every lifted hold
+or removal in the restoring transaction; a decision notes the count when it is made), and an
+answer to it is refused until then. 0032's trigger on comments waits at most 3 seconds for the
+table, like its report columns, and is tried again. The daily `expire_mod_events` job runs the backfill, which gives each its decision or repairs it
 (and tells the person as the live command would) within a day; `plain-server notices backfill`
 does the same at once and is safe to run at any time, beside every live command (each target
 under the locks the live paths take). The old build's `expire_reports` cannot delete a report a

@@ -831,3 +831,58 @@ func TestModNoticesMigrationHoldsOnlyTheBansOwnReport(t *testing.T) {
 		t.Fatalf("holds on other reports %d (want 0), on the ban's own %d (want 1), bases %q", stray, held, bases)
 	}
 }
+
+// 0032's trigger on comments waits at most 3 seconds for the table: while
+// the old build holds a write on a comment (here 4 seconds), the migration
+// times out, rolls back and is tried again, and the deploy goes on. Once
+// in, a lifted hold is counted for that comment.
+func TestReportRevisionsMigrationWaitsOutACommentWrite(t *testing.T) {
+	ctx := context.Background()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	at := modNoticesAt(t, ms)
+	if err := db.Migrate(ctx, pool, ms[:at+1]); err != nil {
+		t.Fatal(err)
+	}
+	author, comment := [16]byte{0xAE, 1}, [16]byte{0xC0, 9}
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`,
+		author, author[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO comments (id, host, account_id, body, body_hash, state, author_tag, created_at, last_reply_at, expires_at)
+		VALUES ($1, 'example.org', $2, 'x', '\x00', 'held', '\x00000000', now(), now(), now() + interval '300 days')`, comment, author); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE comments SET like_count = like_count + 1 WHERE id = $1`, comment); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(4 * time.Second)
+		_ = tx.Commit(ctx)
+	}()
+	start := time.Now()
+	if err := db.Migrate(ctx, pool, ms); err != nil {
+		t.Fatalf("migrate behind a comment write: %v", err)
+	}
+	if took := time.Since(start); took < 3*time.Second {
+		t.Fatalf("took %v: the lock was never waited for", took)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE comments SET state = 'visible' WHERE id = $1`, comment); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT n FROM comment_lifts WHERE comment_id = $1`, comment).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("lifts %d: %v", n, err)
+	}
+}

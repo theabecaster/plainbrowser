@@ -12,9 +12,11 @@
 -- tables are held only for these few statements: a NOT NULL column with a
 -- constant default (no table rewrite) and a trigger each. Nothing else in
 -- this transaction. Past 3 seconds of waiting for a lock it rolls back and
--- db.Migrate tries again, as 0018 does; accounts and comments are never
--- locked. sanctions (small, written only by ban and unban) gets a column
--- the same way.
+-- db.Migrate tries again, as 0018 does; accounts are never locked.
+-- sanctions (small, written only by ban and unban) gets a column the same
+-- way, and comments a trigger (SHARE ROW EXCLUSIVE for that one statement:
+-- reads go on) that counts each lifted hold or removal (comment_lifts,
+-- 0031).
 SET LOCAL lock_timeout = '3s';
 
 ALTER TABLE reports ADD COLUMN rev integer NOT NULL DEFAULT 1;
@@ -41,3 +43,11 @@ CREATE TRIGGER comment_reports_rev BEFORE UPDATE ON comment_reports FOR EACH ROW
     WHEN (OLD.state IS DISTINCT FROM NEW.state OR OLD.outcome IS DISTINCT FROM NEW.outcome) EXECUTE FUNCTION report_rev();
 CREATE TRIGGER ai_reports_rev BEFORE UPDATE ON ai_reports FOR EACH ROW
     WHEN (OLD.state IS DISTINCT FROM NEW.state OR OLD.outcome IS DISTINCT FROM NEW.outcome) EXECUTE FUNCTION report_rev();
+CREATE FUNCTION comment_lifted() RETURNS trigger AS $$
+BEGIN
+    INSERT INTO comment_lifts (comment_id, n) VALUES (NEW.id, 1)
+    ON CONFLICT (comment_id) DO UPDATE SET n = comment_lifts.n + 1;
+    RETURN NEW;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER comments_lifted AFTER UPDATE OF state ON comments FOR EACH ROW
+    WHEN (OLD.state IN ('held', 'removed') AND NEW.state = 'visible') EXECUTE FUNCTION comment_lifted();

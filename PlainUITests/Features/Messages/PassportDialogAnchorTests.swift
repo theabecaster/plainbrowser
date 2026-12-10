@@ -202,7 +202,17 @@ extension XCTestCase {
         let rows = ["passportProfile", "passportAddFriends", "passportSignOut", "passportDelete"]
         for direction in 0..<3 {
             for _ in 0..<5 {
-                if element.exists && element.isHittable { return }
+                if element.exists && element.isHittable {
+                    // Settled: a tap on a list still coasting only stops it.
+                    var last = CGRect.null
+                    for _ in 0..<20 {
+                        let now = element.frame
+                        if now == last { break }
+                        last = now
+                        pause(0.2)
+                    }
+                    return
+                }
                 let from = rows.lazy.map { app.descendants(matching: .any)[$0].firstMatch }.first { $0.exists && $0.isHittable }
                 let surface: XCUIElement = from ?? app
                 switch direction {

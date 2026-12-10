@@ -51,5 +51,18 @@ import UserNotifications
         ))
         #expect(notices == 1 && opened == ["c1"])
     }
+
+    /// The account update while Plain is in front shows no banner and has Notices read again;
+    /// any other push does not.
+    @Test func theAccountUpdateInFrontReadsNoticesAgain() {
+        var reads = 0
+        let delegate = MessagesNotifications(
+            service: .preview(), secrets: nil, environment: nil, outbox: nil, registerForRemote: {}, keepAlive: { {} },
+            open: { _ in }, accountUpdated: { reads += 1 }
+        )
+        delegate.presented(isAccountUpdate: true)
+        delegate.presented(isAccountUpdate: false)
+        #expect(reads == 1)
+    }
 }
 #endif

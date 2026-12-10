@@ -1128,6 +1128,62 @@ import Testing
         #expect(await center.openFromNotification() == .passport)
     }
 
+    // MARK: Review round 44 (Codex, adversarial)
+
+    /// A forced read (a push, a ban) that comes while another read runs reads again once that
+    /// one ends: the read under way was asked before the change it knows of.
+    @Test func aForcedRefreshDuringAReadReadsAgain() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), toast: false)
+        let box = CenterBox()
+        let hooked = Hooked(server: server) { path in
+            guard path.hasSuffix("/notices") else { return }
+            box.ones += 1
+            guard box.ones == 1, let center = box.center else { return }
+            // The ban's push comes while the first read is with the server.
+            box.joined = Task { await center.refresh(force: true) }
+            for _ in 0..<10 { await Task.yield() }
+        }
+        let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now })
+        box.center = center
+        await center.refresh(force: true)
+        await box.joined?.value
+        #expect(box.ones == 2, "the forced read waited for the first and read again")
+        // A read that is not forced takes the answer under way.
+        box.ones = 0
+        box.joined = nil
+        let quiet = Hooked(server: server) { path in
+            guard path.hasSuffix("/notices") else { return }
+            box.ones += 1
+            guard box.ones == 1, let center = box.center else { return }
+            box.joined = Task { await center.refresh() }
+            for _ in 0..<10 { await Task.yield() }
+        }
+        let second = NoticesCenter(client: NoticesClient(transport: quiet, now: { Self.now }), now: { Self.now })
+        box.center = second
+        await second.refresh(force: true)
+        await box.joined?.value
+        #expect(box.ones == 1)
+    }
+
+    /// A screen that went away acknowledges nothing: its task is cancelled before the batch
+    /// goes, and no seen request leaves.
+    @Test func aCancelledAcknowledgmentSendsNothing() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), toast: false)
+        let box = CenterBox()
+        let hooked = Hooked(server: server) { path in
+            if path.hasSuffix("/notices/seen") { box.ones += 1 }
+        }
+        let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now })
+        await center.refresh(force: true)
+        let entry = try #require(center.notice("r1"))
+        let task = Task { await center.acknowledge([entry]) }
+        task.cancel()
+        #expect(await task.value == false)
+        #expect(box.ones == 0)
+    }
+
     // MARK: Wording
 
     /// A release build's entries point at production's support page, never dev's.
@@ -1172,6 +1228,7 @@ private final class CenterBox {
     var ones = 0
     var later: NoticesCenter.Toast?
     var opening: Task<NoticesCenter.NotificationOpen?, Never>?
+    var joined: Task<Void, Never>?
 }
 
 /// The fixture server, with a hook on the main actor before each request (by path).

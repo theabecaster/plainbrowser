@@ -215,10 +215,18 @@ public final class NoticesCenter {
     /// Reads the first page; inside the app (the Passport, the screen) at most every 30 s.
     /// `force` reads anyway (an activation, Try Again, a push).
     public func refresh(force: Bool = false) async {
-        // One read at a time: a caller that comes while one runs takes its answer.
+        // One read at a time: a caller that comes while one runs takes its answer. A forced one
+        // (a push, a ban, Try Again) may know of a change that read was asked too early to see:
+        // once it ends, it reads again, one read shared by every forced caller that waited on it.
+        let asked = readingID
         if let reading {
             await reading.value
-            return
+            guard force else { return }
+            if readingID != asked {
+                // A read that began after this call: its answer is new enough.
+                if let newer = self.reading { await newer.value }
+                return
+            }
         }
         if !force, let lastRead, now().timeIntervalSince(lastRead) < FixedChoices.noticesRefreshInterval { return }
         let task = Task { await read() }
@@ -407,6 +415,9 @@ public final class NoticesCenter {
         for _ in 0..<FixedChoices.noticesSeenRounds where !pending.isEmpty {
             var newer: [ModerationNotice.Key] = []
             for start in stride(from: 0, to: pending.count, by: FixedChoices.noticesSeenBatch) {
+                // A screen that went away (its task cancelled) acknowledges nothing more: what
+                // nobody can read is never counted seen, nor its appeal window started.
+                guard !Task.isCancelled else { return false }
                 let batch = Array(pending[start..<min(start + FixedChoices.noticesSeenBatch, pending.count)])
                 if let asking { asking(batch) } else { owed = owe(batch, replacing: owed) }
                 let answer: [ModerationNotice]

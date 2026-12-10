@@ -177,7 +177,8 @@ final class NoticesTests: XCTestCase {
         let app = launchPassport("banned", notices: "banned-answered")
         let support = app.links["notice.support"].firstMatch
         XCTAssertTrue(support.waitFor(timeout: 10), "the answer's support line")
-        support.tap()
+        // Tapped 10 pt above its words: the line's target reaches 44 pt (`LinkReach`).
+        support.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -10)).tap()
         let passport = app.descendants(matching: .any)["passport"].firstMatch
         XCTAssertTrue(passport.waitForAbsence(timeout: 5), "the Passport closes")
         let pill = app.buttons["addressPill"].firstMatch

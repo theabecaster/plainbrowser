@@ -33,6 +33,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private let openRequests: @MainActor () -> Void
     /// Shows Notices (a tap on the account update, docs/messages-api.md §12b).
     private let openNotices: @MainActor () -> Void
+    /// The account update arrived while Plain is in front: Notices read again (no banner).
+    private let accountUpdated: @MainActor () -> Void
     private var center: UNUserNotificationCenter { .current() }
     /// The badge and the delivered rows (`NotificationBadge`); a fake in the tests.
     private let badgeCenter: any BadgeCenter
@@ -61,6 +63,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     ///   - open: shows a conversation (a tap on its notification).
     ///   - openRequests: shows the friend requests, in Add Friends (a tap on a request's row).
     ///   - openNotices: shows Notices (a tap on the account update).
+    ///   - accountUpdated: the account update arrived while Plain is in front (read Notices again).
     @discardableResult
     public static func install(
         service: MessagesService, secrets: (any SecretStore)?, environment: MessagesSharedEnvironment?,
@@ -69,11 +72,12 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         keepAlive: @escaping @MainActor () -> (@MainActor () -> Void) = { {} },
         open: @escaping @MainActor (_ conversationID: String) -> Void,
         openRequests: @escaping @MainActor () -> Void = {},
-        openNotices: @escaping @MainActor () -> Void = {}
+        openNotices: @escaping @MainActor () -> Void = {},
+        accountUpdated: @escaping @MainActor () -> Void = {}
     ) -> MessagesNotifications {
         let n = MessagesNotifications(
             service: service, secrets: secrets, environment: environment, outbox: outbox, registerForRemote: registerForRemote,
-            keepAlive: keepAlive, open: open, openRequests: openRequests, openNotices: openNotices
+            keepAlive: keepAlive, open: open, openRequests: openRequests, openNotices: openNotices, accountUpdated: accountUpdated
         )
         current = n
         // An isolated test run never asks for permission, registers a token, or touches the
@@ -100,9 +104,11 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         outbox: (any HandoffOutbox)?, registerForRemote: @escaping @MainActor () -> Void,
         keepAlive: @escaping @MainActor () -> (@MainActor () -> Void), open: @escaping @MainActor (String) -> Void,
         openRequests: @escaping @MainActor () -> Void = {}, openNotices: @escaping @MainActor () -> Void = {},
+        accountUpdated: @escaping @MainActor () -> Void = {},
         badgeCenter: any BadgeCenter = SystemBadgeCenter()
     ) {
         self.openNotices = openNotices
+        self.accountUpdated = accountUpdated
         self.badgeCenter = badgeCenter
         self.service = service
         self.secrets = secrets
@@ -408,13 +414,28 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     // the system called it, and calls the handler itself, once, on the main actor.
 
     /// While Plain is active nothing is presented: no banner, list row or sound, for every case
-    /// (§5 "Presentation override"). The app shows the message itself.
+    /// (§5 "Presentation override"). The app shows the message itself; the account update is
+    /// read into Notices (`presented`).
     public nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
+        let content = notification.request.content
+        let isAccountUpdate = NotificationChoices.isAccountUpdate(
+            category: content.categoryIdentifier, userInfo: content.userInfo, body: content.body
+        )
         nonisolated(unsafe) let done = completionHandler
-        Task { @MainActor in done([]) }
+        Task { @MainActor in
+            self.presented(isAccountUpdate: isAccountUpdate)
+            done([])
+        }
+    }
+
+    /// A push that came while Plain is in front: the account update has Notices read again, so
+    /// an answer or a ban shows where the person is (the in-app toast tells them). Internal for
+    /// the delegate tests.
+    func presented(isAccountUpdate: Bool) {
+        if isAccountUpdate { accountUpdated() }
     }
 
     public nonisolated func userNotificationCenter(

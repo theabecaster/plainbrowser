@@ -83,8 +83,12 @@ struct BannedAppealSection: View {
             asked = true
         }
         // A newer revision of the ban (its appeal answered) while this is on screen: acknowledged
-        // in turn, so its answer shows here.
-        .onChange(of: standingBan?.key) { _, _ in Task { await acknowledgeBan() } }
+        // in turn, so its answer shows here. A task of this view: leaving the screen cancels it,
+        // and nothing off screen is acknowledged (the first look is the `.task` above).
+        .task(id: standingBan?.key) {
+            guard asked else { return }
+            await acknowledgeBan()
+        }
     }
 
     /// The standing ban's entry as held, drawn or not.

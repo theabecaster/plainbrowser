@@ -30,7 +30,12 @@ extension AppServices {
             service: service,
             open: { [weak self] conversation in self?.openFromNotification(conversation, service: service) },
             openRequests: { [weak self] in self?.openRequestsFromNotification(service: service) },
-            openNotices: { [weak self] in self?.openNoticesFromNotification(service: service) }
+            openNotices: { [weak self] in self?.openNoticesFromNotification(service: service) },
+            // The account update while Plain is in front: Notices read again, no banner.
+            accountUpdated: { [weak self] in
+                guard let notices = self?.notices else { return }
+                Task { await notices.refresh(force: true) }
+            }
         )
         // Moderation notices (docs/research/mod-notices-design.md §4): read when Plain becomes
         // active with a session, never at launch; the Passport shows them.

@@ -264,7 +264,7 @@ struct RuleLine: View {
     }
 
     private var rules: some View {
-        Link(NoticeWording.rules, destination: terms)
+        Link(destination: terms) { Text(NoticeWording.rules).modifier(LinkReach()) }
             .foregroundStyle(Style.accent)
             .accessibilityIdentifier("notice.rules")
     }
@@ -334,10 +334,24 @@ struct SupportLink: View {
     let url: URL
 
     var body: some View {
-        Link(NoticeWording.support(url), destination: url)
+        Link(destination: url) { Text(NoticeWording.support(url)).modifier(LinkReach()) }
             .font(.footnote)
             .foregroundStyle(Style.accent)
             .accessibilityIdentifier("notice.support")
+    }
+}
+
+/// A one-line link's tap target: its words plus a margin above and below, at least 44 pt tall
+/// (`Metrics.tapTarget`) at the default text size, the margin taken back from the layout so
+/// nothing around it moves. A footnote line is about 16 pt: 14 pt each side makes 44.
+struct LinkReach: ViewModifier {
+    private static let margin: CGFloat = 14
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.vertical, Self.margin)
+            .contentShape(Rectangle())
+            .padding(.vertical, -Self.margin)
     }
 }
 

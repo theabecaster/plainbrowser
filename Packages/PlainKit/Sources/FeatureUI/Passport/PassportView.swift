@@ -287,7 +287,7 @@ struct PassportHomeView: View {
                                     PassportNotifications.openSettings()
                                 }
                             } label: {
-                                LabeledContent { Text(value) } label: { row("Notifications", "bell") }
+                                LabeledContent { Text(value) } label: { row(String(localized: "Notifications"), "bell") }
                             }
                             .accessibilityIdentifier("passportNotifications")
                         }
@@ -545,7 +545,7 @@ struct PassportHomeView: View {
         }
     }
 
-    private func row(_ title: LocalizedStringKey, _ systemImage: String) -> some View {
+    private func row(_ title: String, _ systemImage: String) -> some View {
         Label {
             Text(title).foregroundStyle(Style.ink)
         } icon: {

@@ -17,26 +17,6 @@
     "%@" : {
 
     },
-    "%@\nleft" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@\nrestantes"
-          }
-        }
-      }
-    },
-    "%@\nover" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@\nde más"
-          }
-        }
-      }
-    },
     "%@ Short" : {
       "comment" : "YouTube's short video, by its own name",
       "localizations" : {
@@ -264,16 +244,6 @@
         }
       }
     },
-    "%@ in progress" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ en curso"
-          }
-        }
-      }
-    },
     "%@ invited you to %@" : {
       "localizations" : {
         "en" : {
@@ -376,6 +346,16 @@
         }
       }
     },
+    "%@ of %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ de %2$@"
+          }
+        }
+      }
+    },
     "%@ post" : {
       "localizations" : {
         "es" : {
@@ -470,16 +450,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ te quitó."
-          }
-        }
-      }
-    },
-    "%@ s" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ s"
           }
         }
       }
@@ -613,18 +583,18 @@
         }
       }
     },
-    "%@, %@ percent" : {
+    "%@, %lld percent" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@, %2$@ percent"
+            "value" : "%1$@, %2$lld percent"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@, %2$@ por ciento"
+            "value" : "%1$@, %2$lld por ciento"
           }
         }
       }
@@ -647,6 +617,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@, este sitio"
+          }
+        }
+      }
+    },
+    "%lld" : {
+
+    },
+    "%lld\nleft" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld\nrestantes"
+          }
+        }
+      }
+    },
+    "%lld\nover" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld\nde más"
           }
         }
       }
@@ -1483,6 +1476,16 @@
         }
       }
     },
+    "%lld in progress" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld en curso"
+          }
+        }
+      }
+    },
     "%lld items" : {
       "localizations" : {
         "en" : {
@@ -1936,6 +1939,16 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "%lld s" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld s"
           }
         }
       }
@@ -3268,12 +3281,12 @@
         }
       }
     },
-    "Beside the page, %@ percent" : {
+    "Beside the page, %lld percent" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Junto a la página, %@ por ciento"
+            "value" : "Junto a la página, %lld por ciento"
           }
         }
       }
@@ -7804,18 +7817,18 @@
         }
       }
     },
-    "Not delivered to %@ and %@ others" : {
+    "Not delivered to %@ and %lld others" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Not delivered to %1$@ and %2$@ others"
+            "value" : "Not delivered to %1$@ and %2$lld others"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No se entregó a %1$@ ni a %2$@ personas más"
+            "value" : "No se entregó a %1$@ ni a %2$lld personas más"
           }
         }
       }
@@ -8962,48 +8975,48 @@
         }
       }
     },
-    "Plain gets these %@ messages and %@ messages near them, so it can see what happened. Tap a nearby message to report it too." : {
+    "Plain gets these %lld messages and %lld messages near them, so it can see what happened. Tap a nearby message to report it too." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Plain gets these %1$@ messages and %2$@ messages near them, so it can see what happened. Tap a nearby message to report it too."
+            "value" : "Plain gets these %1$lld messages and %2$lld messages near them, so it can see what happened. Tap a nearby message to report it too."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Plain recibe estos %1$@ mensajes y %2$@ mensajes cercanos para ver qué pasó. Toca un mensaje cercano para reportarlo también."
+            "value" : "Plain recibe estos %1$lld mensajes y %2$lld mensajes cercanos para ver qué pasó. Toca un mensaje cercano para reportarlo también."
           }
         }
       }
     },
-    "Plain gets these %@ messages and 1 message near them, so it can see what happened. Tap a nearby message to report it too." : {
+    "Plain gets these %lld messages and 1 message near them, so it can see what happened. Tap a nearby message to report it too." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Plain recibe estos %@ mensajes y 1 mensaje cercano para ver qué pasó. Toca un mensaje cercano para reportarlo también."
+            "value" : "Plain recibe estos %lld mensajes y 1 mensaje cercano para ver qué pasó. Toca un mensaje cercano para reportarlo también."
           }
         }
       }
     },
-    "Plain gets these %@ messages, so it can see what happened." : {
+    "Plain gets these %lld messages, so it can see what happened." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Plain recibe estos %@ mensajes para ver qué pasó."
+            "value" : "Plain recibe estos %lld mensajes para ver qué pasó."
           }
         }
       }
     },
-    "Plain gets this message and %@ messages near it, so it can see what happened. Tap a nearby message to report it too." : {
+    "Plain gets this message and %lld messages near it, so it can see what happened. Tap a nearby message to report it too." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Plain recibe este mensaje y %@ mensajes cercanos para ver qué pasó. Toca un mensaje cercano para reportarlo también."
+            "value" : "Plain recibe este mensaje y %lld mensajes cercanos para ver qué pasó. Toca un mensaje cercano para reportarlo también."
           }
         }
       }
@@ -11701,18 +11714,18 @@
         }
       }
     },
-    "Step %@ of %lld" : {
+    "Step %lld of %lld" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Step %1$@ of %2$lld"
+            "value" : "Step %1$lld of %2$lld"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Paso %1$@ de %2$lld"
+            "value" : "Paso %1$lld de %2$lld"
           }
         }
       }

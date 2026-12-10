@@ -216,7 +216,7 @@ struct SiteCommentRow: View {
             if isLiked, !Motion.prefersCrossfade { likes += 1 }
         }
         .accessibilityLabel(String(localized: "Like"))
-        .accessibilityValue(comment.likeCount > 0 ? "\(comment.likeCount)" : "")
+        .accessibilityValue(comment.likeCount > 0 ? comment.likeCount.formatted() : "")
         .accessibilityAddTraits(comment.isLiked ? .isSelected : [])
         .accessibilityIdentifier("siteComment.like")
     }

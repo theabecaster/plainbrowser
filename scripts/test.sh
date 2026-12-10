@@ -106,7 +106,14 @@ scripts/lib/check-isolation.zsh
 # xUnit file); counting both against the whole list read every failure as a stopped run, so no
 # failure ever got its second try (lane flaky-load, 2026-12-09).
 swift_complete() {
-  (cd Packages/PlainKit && swift test list --skip-build 2>/dev/null) > build/test/swift-list.txt || return 1
+  # The list can fail on a loaded Mac (batch of 2026-12-09: an empty list): once more, and its
+  # errors kept in swift-list.log.
+  local try
+  for try in 1 2; do
+    (cd Packages/PlainKit && swift test list --skip-build 2>>$ROOT/build/test/swift-list.log) > build/test/swift-list.txt \
+      && [[ -s build/test/swift-list.txt ]] && break
+    (( try == 2 )) && return 1
+  done
   python3 $results swift-complete build/test/swift-list.txt "${filter[2]:-.}" build/test/swift.log build/test/swift*.xml(N)
 }
 
@@ -114,7 +121,7 @@ swift_complete() {
 if [[ $swift != none ]]; then
   filter=()
   [[ $swift != all ]] && filter=(--filter "^(${(j:|:)${(s:,:)swift}})\\.")
-  rm -f build/test/swift*.xml(N)
+  rm -f build/test/swift*.xml(N) build/test/swift-list.log
   label="swift test${filter:+ ($swift)}"
   if (cd Packages/PlainKit && swift test $filter --xunit-output $ROOT/build/test/swift.xml) > build/test/swift.log 2>&1; then
     read run bad <<<"$(python3 $results swift-count build/test/swift.log build/test/swift*.xml(N))"

@@ -97,12 +97,12 @@ extension FixedChoices {
     /// sheet reads as its answer rather than a second thing at once.
     public static let passportStartFreshAskDelay: TimeInterval = 0.6
     /// From this accessibility text size (1 to 5) Sign Out's and Delete Account's questions are
-    /// alerts, centered, instead of popovers from their controls. At the largest size the
-    /// question is taller than the room beside its control on any iPhone, and the system laid the
-    /// popover over the control it points at (iPhone SE and 17 at AX5, 2026-12-10); one size
-    /// below it still fits beside it (docs/decisions.md, Passport dialogs). Start Fresh's longer
-    /// question is an alert at every accessibility size.
-    public static let passportLeaveAlertFromAccessibilitySize = 5
+    /// alerts, centered, instead of popovers from their controls. From AX4 the question is taller
+    /// than the room beside its control on an iPhone SE, and the system laid the popover over the
+    /// control it points at (SE at AX4 and AX5, 17 at AX5, 2026-12-10); at AX3 it still fits
+    /// beside it (docs/decisions.md, Passport dialogs). Start Fresh's longer question is an alert
+    /// at every accessibility size.
+    public static let passportLeaveAlertFromAccessibilitySize = 4
     /// The profile photo as stored and sent: a square this many pixels wide, JPEG at this quality.
     /// Avatars draw at 44 to 96 pt, so 320 px holds at 3x, and the file stays near 30 KB.
     public static let profilePhotoSide = 320

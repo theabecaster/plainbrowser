@@ -179,7 +179,11 @@ extension BrowserViewController {
                             done = messagesUI.surfaceShield.superview != nil ? messagesUI.surfaceShield.debugPressDone() : "noShield"
                         }
                     } else if step.op == "U" {
-                        // The held finger lifts. Beside the page Done closes the pane.
+                        // The held finger lifts, once the arrival is over (its time is a floor: a
+                        // slow frame stretches the motion). Beside the page Done closes the pane.
+                        for _ in 0..<100 where messagesUI.surfaceDriver.isRunning {
+                            try? await Task.sleep(for: .milliseconds(50))
+                        }
                         if messagesShowsInPane {
                             done = isMessagesOpen ? "rest" : "closed"
                             closeSidePane(animated: true)
@@ -195,7 +199,9 @@ extension BrowserViewController {
                         debugTapMessagesButton()
                     }
                 }
-                try? await Task.sleep(for: .seconds(2))
+                // Long enough for the slowest spring to settle, at the strips' slowed speed too.
+                let pace = max(SpringDriver.debugTimeScale, 0.05)
+                try? await Task.sleep(for: .seconds(2 / pace))
                 watch.stop()
                 let pops = surfaceMotion.pops + paneMotion.pops
                 let popAt = surfaceMotion.first != "-" ? surfaceMotion.first : paneMotion.first
@@ -209,7 +215,7 @@ extension BrowserViewController {
                 report.accessibilityValue = lines.joined(separator: "\n")
                 if isMessagesOpen || debugMessagesShown {
                     debugTapMessagesButton()
-                    try? await Task.sleep(for: .seconds(1.5))
+                    try? await Task.sleep(for: .seconds(1.5 / pace))
                 }
             }
             lines.append("done")
@@ -309,17 +315,23 @@ extension BrowserViewController {
     private func debugDrawn(_ candidate: UIView?, in root: CALayer?) -> DebugDrawnMotion.Sample? {
         guard let candidate, candidate.window != nil, let root else { return nil }
         var opacity: CGFloat = 1
+        var moved: [String] = []
         var walk: UIView? = candidate
+        var depth = 0
         while let current = walk, current !== view.superview {
             guard let drawn = current.layer.presentation(), !drawn.isHidden else { return nil }
             opacity *= CGFloat(drawn.opacity)
+            // For a pop's trace: which animations move the chain (depth:key).
+            for key in current.layer.animationKeys() ?? [] { moved.append("\(depth):\(key.suffix(14))") }
+            if let mask = current.layer.mask, let keys = mask.animationKeys(), !keys.isEmpty { moved.append("\(depth):mask") }
             walk = current.superview
+            depth += 1
         }
         guard let drawn = candidate.layer.presentation() else { return nil }
         var rect = drawn.convert(drawn.bounds, to: root)
         if let mask = drawn.mask { rect = rect.intersection(drawn.convert(mask.frame, to: root)) }
         guard !rect.isNull else { return nil }
-        return .init(rect: rect, opacity: opacity, root: root.bounds)
+        return .init(rect: rect, opacity: opacity, root: root.bounds, moved: moved.joined(separator: "+"))
     }
 
     /// The farthest the pane's spring can carry it: the divider's span while the divider moves
@@ -406,6 +418,8 @@ private final class DebugDrawnMotion {
         var rect: CGRect
         var opacity: CGFloat
         var root: CGRect
+        /// The animations on its chain, for a pop's trace.
+        var moved = ""
         /// How far into sight it is: the smaller side of what shows inside the window, 0 when
         /// nothing wider and taller than 2 pt does.
         var depth: CGFloat {
@@ -427,6 +441,8 @@ private final class DebugDrawnMotion {
     /// The first pop: what, at which frame, and the numbers.
     private(set) var first = "-"
     private var last: (time: CFTimeInterval, sample: Sample?)?
+    /// The last frames, for the first pop's trace: frame time, when it was read, edges, opacity.
+    private var recent: [String] = []
     /// The edges' speeds between the last two frames; or, the frame after it came into sight, the
     /// most a spring from rest could have reached.
     private var speed: (edges: [CGFloat], dt: CGFloat)?
@@ -441,6 +457,14 @@ private final class DebugDrawnMotion {
     func add(_ time: CFTimeInterval, _ sample: Sample?, travel: CGFloat, frame: Int) {
         let previous = last
         last = (time, sample)
+        let read = CACurrentMediaTime()
+        recent.append(
+            sample.map { now in
+                let e = now.edges.map { String(Int($0.rounded())) }.joined(separator: ",")
+                return "f\(frame)@\(Int((time * 1000).truncatingRemainder(dividingBy: 100_000)))r+\(Int(((read - time) * 1000).rounded()))[\(e)]o\(Self.text(now.opacity))\(now.moved.isEmpty ? "" : "{" + now.moved + "}")"
+            } ?? "f\(frame)@\(Int((time * 1000).truncatingRemainder(dividingBy: 100_000)))nil"
+        )
+        if recent.count > 5 { recent.removeFirst() }
         guard let previous else { return }
         let dt = CGFloat(time - previous.time)
         guard dt > 0.001 else { return }
@@ -504,7 +528,7 @@ private final class DebugDrawnMotion {
 
     private func pop(_ what: String) {
         pops += 1
-        if first == "-" { first = name + ":" + what }
+        if first == "-" { first = name + ":" + what + " trace=" + recent.joined(separator: ";") }
     }
 
     private static func text(_ value: CGFloat) -> String { String(format: "%.2f", value) }

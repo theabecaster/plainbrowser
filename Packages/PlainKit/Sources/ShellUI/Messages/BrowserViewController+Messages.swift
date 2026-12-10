@@ -486,9 +486,12 @@ extension BrowserViewController {
         // From rest it starts off screen, before it shows.
         place(driver.value)
         surface.view.isHidden = false
+        // Its clock starts at the first frame it is drawn: making Messages and laying it out in
+        // this turn never eats the start of the rise (it came up most of the way in one frame),
+        // and a slow frame later moves it on by two frames at most.
         driver.animate(
-            to: target, spring: wanted ? Motion.surfaceArriveSpring : Motion.surfaceLeaveSpring, in: view,
-            onFrame: place, completion: rest
+            to: target, spring: wanted ? Motion.surfaceArriveSpring : Motion.surfaceLeaveSpring, fromFirstFrame: true,
+            in: view, onFrame: place, completion: rest
         )
     }
 

@@ -422,7 +422,7 @@ final class MessagesButtonTapsTests: XCTestCase {
         let report = app.descendants(matching: .any)["debug.messagesTaps"].firstMatch
         XCTAssertTrue(report.waitFor(timeout: 30), "the script's report")
         let runs = script.split(separator: ";").count
-        let finished = waitUntil(timeout: TimeInterval(60 + runs * 6)) { (report.value as? String)?.hasSuffix("done") == true }
+        let finished = waitUntil(timeout: TimeInterval(60 + runs * 30)) { (report.value as? String)?.hasSuffix("done") == true }
         let text = report.value as? String ?? ""
         XCTAssertTrue(finished, "the script ran to its end: \(text)")
         XCTAssertEqual(text.split(separator: "\n").filter { $0 != "done" }.count, runs, "one line per run: \(text)")

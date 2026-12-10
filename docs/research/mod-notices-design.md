@@ -7,7 +7,7 @@ appeal".
 
 Related lanes, not repeated here: `report-alerts` (operator email alerts, auto-hold, rule 11,
 `--json`, `docs/moderation-cli.md`, migration `0030`) and `mod-tui` (`tools/plain-mod`). This
-lane adds the affected person's side and the operator commands it needs. Its migrations are `0031_report_revisions` and `0032_mod_notices` (2026-12-10: the loader refuses a gap, so the branch numbers after dev's `0030`; whichever of this and `new-device-journey` lands second renumbers; the revisions and the comments trigger come first, so every lifted restriction after a decision is counted; 0031 takes short table locks, each wait capped at 3 seconds and retried, and 0032 alters no existing table and takes row locks only, docs/messages-prod-deploy.md).
+lane adds the affected person's side and the operator commands it needs. Its migrations are `0031_report_revisions`, `0032_mod_notices` and `0033_mod_ids` (2026-12-10: the loader refuses a gap, so the branch numbers after dev's `0030`; whichever of this and `new-device-journey` lands second renumbers; the revisions and the comments trigger come first, so every lifted restriction after a decision is counted; 0031 takes short table locks, each wait capped at 3 seconds and retried, 0032 alters no existing table and takes row locks only, and 0033 adds the id triggers under short table locks, docs/messages-prod-deploy.md).
 
 ## 1. What exists (origin/dev ec890a58)
 
@@ -624,7 +624,7 @@ suspend or end accounts that break these terms or the law." with:
 
 Not started: the lead reads this design first (owner, 2026-12-09).
 
-1. **Server; the app routes behind the flag.** Migrations `0031` and `0032` and the backfill; events from
+1. **Server; the app routes behind the flag.** Migrations `0031`, `0032` and `0033` and the backfill; events from
    hold, automatic hold, remove, ban; reversals; `--silent`, `unsilence`, `--mistake`;
    `--account` and `--rev`; the no-op `ban` on a banned account and the refused second removal;
    the four routes; `report_holds`; deletion; retention; `status` and `notices backfill`

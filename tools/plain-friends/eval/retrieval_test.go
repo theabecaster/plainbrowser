@@ -3,7 +3,8 @@
 // case that names the article it needs, that article must be among the three
 // the bot sends the model. Retrieval is the bot's own code (assist.Help.Retrieve
 // over the committed help bundle), so the gate runs offline, with no key and
-// no server, on every `go test`.
+// no server, on every `go test`. A release row's `build` is a fixture build
+// (assist.FixtureHelp): its retrieval runs over that build's help.
 package eval
 
 import (
@@ -28,6 +29,7 @@ type caseRow struct {
 	Branch  string     `json:"branch"`
 	Fault   string     `json:"fault"`
 	History [][]string `json:"history"`
+	Build   int64      `json:"build"`
 }
 
 func (r caseRow) articles() []string {
@@ -95,9 +97,17 @@ func TestRetrievalGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ids := map[string]bool{}
-	for _, a := range help.Articles {
-		ids[a.ID] = true
+	// helpFor is the help a row's question is answered from: its fixture
+	// build's, or the dev bundle.
+	helpFor := func(r caseRow) *assist.Help {
+		if r.Build == 0 {
+			return help
+		}
+		h, ok := assist.FixtureHelp(help, r.Build)
+		if !ok {
+			t.Fatalf("%s: build %d is not a fixture build", r.ID, r.Build)
+		}
+		return h
 	}
 	var g gates
 	raw, err := os.ReadFile("gates.json")
@@ -124,6 +134,11 @@ func TestRetrievalGate(t *testing.T) {
 			waiting++ // a lane's case waits until its articles are in the bundle
 			continue
 		}
+		h := helpFor(r)
+		ids := map[string]bool{}
+		for _, a := range h.Articles {
+			ids[a.ID] = true
+		}
 		for _, w := range want {
 			if !ids[w] {
 				t.Errorf("%s: article %q is not in the help bundle", r.ID, w)
@@ -137,7 +152,7 @@ func TestRetrievalGate(t *testing.T) {
 			}
 		}
 		var got []string
-		for _, a := range help.Retrieve(r.Q, prev) {
+		for _, a := range h.Retrieve(r.Q, prev) {
 			got = append(got, a.ID)
 		}
 		counted++

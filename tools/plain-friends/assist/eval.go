@@ -162,7 +162,8 @@ type Trace struct {
 	CostNUSD     int64       `json:"cost_nusd"`
 	Ms           int64       `json:"ms"`
 	ModerationMs int64       `json:"moderation_ms"`
-	Flagged      []string    `json:"flagged,omitempty"` // moderation categories, never text
+	Flagged      []string    `json:"flagged,omitempty"`  // moderation categories, never text
+	Releases     []string    `json:"releases,omitempty"` // the release note lines sent: "<kind> <article>"
 }
 
 // at records where the question stopped; nil-safe, so production code calls

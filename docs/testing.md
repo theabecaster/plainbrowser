@@ -173,6 +173,12 @@ Plain Team's AI answers are tested through the dev bot, never with a key on a Ma
   TestFlight build whose prompt, model or help changed. It exits 3 (STALE) until a passing full
   release run records the hashes with `-record`.
 - `-dry` runs the runner against an in-process fake bot, offline, at no cost; `go test` covers it.
+- Release rows (`eval/cases/releases.jsonl`, gate `release_pass`) carry a `build`: one of the
+  fixture builds in `tools/plain-friends/assist/evalfixtures.json` (month 00, which no real
+  build has; the dev bot makes them from `help-dev.json` only for an eval question). They check
+  "update to get it" for a newer feature, the replacement for a removed one, and an old build's
+  names. The release notes themselves are linted by `scripts/help-lint.py` (rule 7, with
+  `--self-test`).
 
 The dev bot serves only what is deployed on dev, so the live eval runs after the merge:
 - `check.sh --lint` (every tier) runs the offline gates on every change: the retrieval gate and

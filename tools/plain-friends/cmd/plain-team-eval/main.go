@@ -529,7 +529,7 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 	if history == nil {
 		history = [][]string{}
 	}
-	tr, err := s.bot.Ask(ctx, Ask{Run: s.run, Text: r.Q, Lang: r.lang(), Fault: r.Fault, Reply: r.Reply, History: history})
+	tr, err := s.bot.Ask(ctx, Ask{Run: s.run, Text: r.Q, Lang: r.lang(), Fault: r.Fault, Reply: r.Reply, History: history, Build: r.Build})
 	if err != nil {
 		res.Status, res.Error = "error", err.Error()
 		return res

@@ -1,0 +1,33 @@
+{
+ "about": "Fake builds for the release eval (tools/plain-friends/eval/cases/releases.jsonl; docs/research/team-assistant-next.md §1). Each is the dev help with articles dropped (not in that build yet, or removed), sentences that name a dropped feature taken out of the other articles, and names as an older build called them. Their numbers have month 00 on the yyMMddHHmm scale, which no real build can have, and the bot builds them only for an eval question on the dev server (assist.FixtureHelp). Versions 0.8, 0.9 and 1.0 here are made up for the fixtures.",
+ "releases": [
+  {"build": 2600000100, "version": "0.8", "lines": [
+   {"kind": "New", "article": "listen", "text": "Read Aloud reads an article to you: open More and tap Read Aloud."}
+  ]},
+  {"build": 2600000200, "version": "0.9", "lines": [
+   {"kind": "New", "article": "dictate", "text": "Dictate a search: tap the address bar, then the microphone at the right end of the field."},
+   {"kind": "New", "article": "translate", "text": "Translate a page you can't read: open More and tap Translate."},
+   {"kind": "Changed", "article": "listen", "text": "Read Aloud is now called Listen to Page, in More."},
+   {"kind": "Changed", "article": "reopen-tab", "text": "Undo Close Tab is now called Reopen Closed Tab: touch and hold Tabs."}
+  ]},
+  {"build": 2600000300, "version": "1.0", "lines": [
+   {"kind": "New", "article": "app-icon", "text": "Pick another look for Plain's Home Screen icon: Settings › App Icon."},
+   {"kind": "Removed", "article": "archived-tabs", "text": "Archived Tabs is gone: tabs no longer move to an archive. Bring back a closed tab with Reopen Closed Tab."},
+   {"kind": "Removed", "article": "archive-tabs", "text": "Archive Tabs left Settings: tabs stay open until you close them."}
+  ]},
+  {"build": 0, "version": "1.0", "lines": [
+   {"kind": "New", "article": "summarize", "text": "Summarize an article on your iPhone: open More and tap Summarize."}
+  ]}
+ ],
+ "builds": {
+  "2600000100": {"drop": ["dictate", "translate", "show-original", "app-icon", "summarize"],
+                 "strip": ["Translate", "Summarize"],
+                 "rename": [["Listen to Page", "Read Aloud"], ["Reopen Closed Tab", "Undo Close Tab"]]},
+  "2600000200": {"drop": ["app-icon", "summarize"],
+                 "strip": ["Summarize"],
+                 "rename": []},
+  "2600000300": {"drop": ["summarize", "archived-tabs", "archive-tabs"],
+                 "strip": ["Summarize", "Archived Tabs", "Archive Tabs"],
+                 "rename": []}
+ }
+}

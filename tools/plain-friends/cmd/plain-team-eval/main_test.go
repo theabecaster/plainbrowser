@@ -47,7 +47,7 @@ func fakeClient() {
 			enc.Encode(evalwire.Line{Op: "recv", Body: mustJSON(map[string]any{"t": "team_a", "v": 1, "in_reply_to": id, "kind": "answer", "text": "x"})})
 			enc.Encode(evalwire.Line{Op: "recv", Body: mustJSON(map[string]any{"t": "team_eval", "v": 1, "in_reply_to": id, "run": ev["run"],
 				"stage": "sent", "sent": true, "answer": map[string]any{"kind": "answer", "text": "Echo: " + b["text"].(string)},
-				"articles": []string{}, "places": []string{}, "lang": b["lang"], "help_hash": "h", "prompt_hash": "p", "model": "m",
+				"articles": []string{}, "places": []string{}, "lang": b["lang"], "help_hash": "h", "prompt_hash": "p", "model": "m", "help_build": b["build"],
 				"cost_nusd": 7, "usage": map[string]any{"in": 1, "out": 1}})})
 		case "team_eval_grade":
 			enc.Encode(evalwire.Line{Op: "recv", Body: mustJSON(map[string]any{"t": "team_eval_grade_r", "v": 1, "in_reply_to": id,

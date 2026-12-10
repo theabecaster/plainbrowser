@@ -1,0 +1,36 @@
+# Release notes for Plain Team's help
+
+Each TestFlight build gets one note, written for the assistant, not for people. The bot uses it to
+tell someone on an older build that a feature comes in a newer version of Plain, and to answer
+"where did X go" (docs/research/team-assistant-next.md, section 1).
+
+- `next.md` holds the lines of changes that no TestFlight build has yet.
+- `<build>.md` is a shipped build's note. `scripts/testflight.sh` renames `next.md` to it at the
+  cut and starts a fresh `next.md`. It refuses to cut when `next.md` has no lines.
+- The notes go only into the bot's copies (`tools/plain-friends/help/help-<build>.json`,
+  `help-dev.json`). They are never in the app. The text is public, like the articles.
+
+## How a lane adds a line
+
+A lane that adds, changes or removes something a person sees adds one line to `next.md` in the
+same change:
+
+```
+- New split-tabs: Two tabs side by side: drag a tab to the edge of the screen.
+- Changed page-appearance: Page Appearance moved to the moon in the address bar.
+- Removed archive-tabs: **Archive Tabs** is gone; closed tabs are in Tabs › Recently Closed.
+- Fixed find-on-page: Find no longer stops at the first match in Reader.
+```
+
+- The kind is New, Changed, Removed or Fixed.
+- The id is the article (`docs/help/<id>.md`) that explains it. A Removed line may name an article
+  that is gone.
+- One line, at most 160 characters, plain words, control names as the app shows them. A path
+  (`A › B`) or a **bold** name must be a string the app has, as in the articles. In a Removed
+  line, put the control that is gone in bold; only its replacement is checked.
+- No dates, no "soon", no promises. Never a version: the cut writes the version this build
+  carries (`project.yml`'s `MARKETING_VERSION`) into the note's front matter.
+- Then run `scripts/help-build.sh` and commit `help-dev.json` with the line.
+
+An article whose `since` is a shipped build must be named in that build's note.
+`python3 -I scripts/help-lint.py` checks all of this.

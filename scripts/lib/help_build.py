@@ -29,6 +29,21 @@ The bundle (§18, extended with `changed`, `phrases` and `lines`):
 `changed` notes say what changed; an article keeps only its current wording, so a build older than
 a change cannot get the older words back: compiling for such a build fails (write the new wording
 as its own article with its own `since` instead).
+
+Release notes (docs/help/releases, team-assistant-next.md §1) go only into the bot's copies, never
+into the app's bundle: `next.md` (the lines no TestFlight build has yet) and `<build>.md` (the
+note of a shipped build, renamed from next.md at the cut):
+
+    ---
+    version: 1.3
+    cut: 2612101308                       # when the cut renamed it (yyMMddHHmm); orders the notes
+    ---
+    - New plain-team: Plain Team is a chat in Messages that answers questions about Plain.
+
+The bot's copy adds `"releases": [{build, order, version, lines: [{kind, article, text}]}]`, oldest
+first: help-<n>.json the notes of builds up to n, help-dev.json every note and next.md as build 0
+("unreleased", last). `order` is the note's `cut`, else its build: Xcode Cloud numbers its builds
+with its own counter, which is not on the yyMMddHHmm scale.
 """
 import hashlib
 import json
@@ -40,6 +55,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 HELP_DIR = os.path.join(ROOT, "docs", "help")
 CATALOG = os.path.join(ROOT, "Packages", "PlainKit", "Sources", "BrowserCore", "HelpPlace.swift")
 BUNDLE = os.path.join(ROOT, "Packages", "PlainKit", "Sources", "FeatureUI", "Resources", "help.json")
+BOT_DIR = os.path.join(ROOT, "tools", "plain-friends", "help")
+RELEASES = os.path.join(HELP_DIR, "releases")
+NEXT = "next.md"
+LINE_KINDS = ("New", "Changed", "Removed", "Fixed")
+LINE_MAX = 160
 KINDS = ("howto", "absent", "problem", "privacy", "about")
 LANGS = ("en", "es")
 ES_MARK = "<!-- es -->"
@@ -198,6 +218,150 @@ def bundle(build=0):
             "phrases": _json_file("phrases.json"), "lines": _json_file("lines.json")}
 
 
+NOTE_LINE = re.compile(r"- (\S+) ([a-z0-9]+(?:-[a-z0-9]+)*): (\S.*)\Z")
+VERSION = re.compile(r"\d{1,3}(\.\d{1,3}){1,2}\Z")
+SCALE = re.compile(r"[1-9]\d{9}\Z")
+
+
+def read_note(text, where):
+    """(meta, lines, problems) of a release note: its front matter, its lines
+    [{kind, article, text, n, length}] and what is wrong with it. The lint reports every problem;
+    the compile stops at the first."""
+    m = re.match(r"---\n(.*?)\n---\n?(.*)\Z", text, re.S)
+    if not m:
+        return {}, [], [f"{where}: needs front matter between --- lines (version: 1.3)"]
+    problems, meta = [], {}
+    for line in m.group(1).splitlines():
+        if not line.strip():
+            continue
+        k, sep, v = line.partition(":")
+        if not sep:
+            problems.append(f"{where}: front matter line without ':': {line!r}")
+            continue
+        meta[k.strip()] = v.strip()
+    extra = set(meta) - {"version", "cut"}
+    if extra:
+        problems.append(f"{where}: unknown front matter {sorted(extra)} (version, cut)")
+    if not VERSION.match(meta.get("version", "")):
+        problems.append(f"{where}: version must be the version people see, like 1.3 or 1.3.1")
+    if "cut" in meta and not SCALE.match(meta["cut"]):
+        problems.append(f"{where}: cut must be a yyMMddHHmm number")
+    lines = []
+    first = text[:m.start(2)].count("\n") + 1
+    for i, raw in enumerate(m.group(2).splitlines()):
+        raw = raw.rstrip()
+        if not raw:
+            continue
+        n = first + i
+        lm = NOTE_LINE.match(raw)
+        if not lm:
+            problems.append(f"{where}:{n}: a line is `- New|Changed|Removed|Fixed <article-id>: <text>`")
+            continue
+        kind, art, said = lm.groups()
+        if kind not in LINE_KINDS:
+            problems.append(f"{where}:{n}: kind {kind!r} must be one of {', '.join(LINE_KINDS)}")
+            continue
+        lines.append({"kind": kind, "article": art, "text": said.strip(), "n": n, "length": len(raw)})
+    return meta, lines, problems
+
+
+def note_files(folder=RELEASES):
+    """[(build, path)]: each shipped build's note, and next.md as build 0."""
+    out = []
+    if not os.path.isdir(folder):
+        return out
+    for name in sorted(os.listdir(folder)):
+        path = os.path.join(folder, name)
+        if name == "README.md":
+            continue
+        if name == NEXT:
+            out.append((0, path))
+            continue
+        m = re.fullmatch(r"([1-9]\d*)\.md", name)
+        if not m:
+            raise HelpError(f"docs/help/releases/{name}: a note is next.md or <build>.md")
+        out.append((int(m.group(1)), path))
+    return out
+
+
+def notes(upto=None, unreleased=False, folder=RELEASES):
+    """The `releases` array: shipped notes up to build `upto` (all when None), oldest first, then
+    next.md as build 0 when `unreleased` and it has lines."""
+    shipped, pending = [], None
+    for build, path in note_files(folder):
+        where = os.path.relpath(path, ROOT)
+        meta, lines, problems = read_note(open(path, encoding="utf-8").read(), where)
+        if problems:
+            raise HelpError(problems[0])
+        if build and "cut" not in meta and not SCALE.match(str(build)):
+            raise HelpError(f"{where}: build {build} is not a yyMMddHHmm number, so the note needs cut: <yyMMddHHmm>")
+        entry = {"build": build, "order": int(meta.get("cut") or build), "version": meta["version"],
+                 "lines": [{k: x[k] for k in ("kind", "article", "text")} for x in lines]}
+        if build == 0:
+            pending = entry
+        else:
+            shipped.append(entry)
+    shipped.sort(key=lambda e: (e["order"], e["build"]))
+    if upto is not None:
+        own = [e["order"] for e in shipped if e["build"] == upto]
+        limit = own[0] if own else upto
+        shipped = [e for e in shipped if e["order"] <= limit]
+    if unreleased and pending and pending["lines"]:
+        shipped.append(pending)
+    return shipped
+
+
+def bot_bundle(build=0):
+    """The bot's copy for `build` (0: help-dev.json): the app's articles for that build, stamped
+    with the build, and the release notes it may know."""
+    b = bundle(build if build == 0 or SCALE.match(str(build)) else 0)
+    b["build"] = build
+    b["releases"] = notes(upto=None if build == 0 else build, unreleased=build == 0)
+    return b
+
+
+def bot_path(name):
+    return os.path.join(BOT_DIR, f"help-{name}.json")
+
+
+def cut(build, version, now, folder=RELEASES):
+    """At the TestFlight cut: next.md becomes <build>.md (with the version this build carries and
+    the time of the cut), and a fresh next.md starts. Refused when next.md has no lines."""
+    src, dst = os.path.join(folder, NEXT), os.path.join(folder, f"{build}.md")
+    if not os.path.exists(src):
+        raise HelpError("docs/help/releases/next.md is missing")
+    if os.path.exists(dst):
+        raise HelpError(f"docs/help/releases/{build}.md exists already")
+    if not VERSION.match(version) or not SCALE.match(str(now)):
+        raise HelpError(f"cut: bad version {version!r} or time {now!r}")
+    meta, lines, problems = read_note(open(src, encoding="utf-8").read(), "docs/help/releases/next.md")
+    if problems:
+        raise HelpError(problems[0])
+    if not lines:
+        raise HelpError("docs/help/releases/next.md has no lines: add one for each user-visible change "
+                        "(docs/help/releases/README.md)")
+    body = "".join(f"- {x['kind']} {x['article']}: {x['text']}\n" for x in lines)
+    write(dst, f"---\nversion: {version}\ncut: {now}\n---\n{body}")
+    write(src, f"---\nversion: {version}\n---\n")
+    if meta.get("version") != version:
+        print(f"help: next.md said version {meta.get('version')}; build {build} carries {version}, so its note says {version}")
+    return len(lines)
+
+
+def uncut(build, folder=RELEASES):
+    """Undoes cut() when the build did not ship: <build>.md goes back to next.md, if next.md has no
+    lines of its own yet."""
+    src, dst = os.path.join(folder, f"{build}.md"), os.path.join(folder, NEXT)
+    if not os.path.exists(src):
+        return
+    _, lines, _ = read_note(open(dst, encoding="utf-8").read(), "next.md") if os.path.exists(dst) else ({}, [], [])
+    if lines:
+        raise HelpError(f"next.md has lines again; put docs/help/releases/{build}.md back by hand")
+    text = open(src, encoding="utf-8").read()
+    write(dst, re.sub(r"^cut: .*\n", "", text, count=1, flags=re.M))
+    os.remove(src)
+
+
 def dumps(obj):
     return json.dumps(obj, ensure_ascii=False, indent=1) + "\n"
 
@@ -220,13 +384,37 @@ def main(argv):
         if argv[:1] == ["compile"]:            # compile [build]: the app's bundle
             build = int(argv[1]) if len(argv) > 1 else 0
             write(BUNDLE, dumps(bundle(build)))
-        elif argv[:1] == ["check"]:            # check: the committed bundle is the dev bundle
-            want = dumps(bundle(0))
-            have = open(BUNDLE, encoding="utf-8").read() if os.path.exists(BUNDLE) else ""
-            if have != want:
-                print("help: Packages/PlainKit/Sources/FeatureUI/Resources/help.json is stale; "
-                      "run scripts/help-build.sh and commit it", file=sys.stderr)
-                return 1
+        elif argv[:1] == ["bot"]:              # bot <n>|dev: the bot's copy, with the notes
+            name = argv[1]
+            write(bot_path(name), dumps(bot_bundle(0 if name == "dev" else int(name))))
+        elif argv[:1] == ["check"]:            # check: the committed bundle and help-dev.json are fresh
+            stale = 0
+            for path, want, how in ((BUNDLE, lambda: dumps(bundle(0)), "Packages/PlainKit/Sources/FeatureUI/Resources/help.json"),
+                                    (bot_path("dev"), lambda: dumps(bot_bundle(0)), "tools/plain-friends/help/help-dev.json")):
+                have = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
+                if have != want():
+                    print(f"help: {how} is stale; run scripts/help-build.sh and commit it", file=sys.stderr)
+                    stale = 1
+            return stale
+        elif argv[:1] == ["cutcheck"]:         # cutcheck: next.md has lines to cut
+            src = os.path.join(RELEASES, NEXT)
+            if not os.path.exists(src):
+                raise HelpError("docs/help/releases/next.md is missing")
+            meta, lines, problems = read_note(open(src, encoding="utf-8").read(), "docs/help/releases/next.md")
+            if problems:
+                raise HelpError(problems[0])
+            if not lines:
+                raise HelpError("docs/help/releases/next.md has no lines: add one for each user-visible change "
+                                "(docs/help/releases/README.md)")
+            print(len(lines))
+        elif argv[:1] == ["cut"]:              # cut <build> <version> <yyMMddHHmm>
+            n = cut(int(argv[1]), argv[2], int(argv[3]))
+            write(bot_path("dev"), dumps(bot_bundle(0)))
+            print(f"help: docs/help/releases/next.md ({n} lines) is now {argv[1]}.md; a fresh next.md started")
+        elif argv[:1] == ["uncut"]:            # uncut <build>: the build did not ship
+            uncut(int(argv[1]))
+            write(bot_path("dev"), dumps(bot_bundle(0)))
+            print(f"help: docs/help/releases/{argv[1]}.md is next.md again")
         elif argv[:1] == ["digest"]:
             print(digest())
         elif argv[:1] == ["future"]:           # future <build>: ids whose since is above build
@@ -235,8 +423,8 @@ def main(argv):
                 if a["since"] > build or any(c["build"] > build for c in a["changed"]):
                     print(a["id"])
         else:
-            print("usage: help_build.py compile [build] | check | digest | future <build>",
-                  file=sys.stderr)
+            print("usage: help_build.py compile [build] | bot <build>|dev | check | digest | future <build> | "
+                  "cutcheck | cut <build> <version> <yyMMddHHmm> | uncut <build>", file=sys.stderr)
             return 2
     except HelpError as e:
         print(f"help: {e}", file=sys.stderr)

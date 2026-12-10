@@ -66,6 +66,36 @@ final class BarScrollMotionTests: XCTestCase {
         XCTAssertEqual(viewport.label, viewportBefore, "the page's layout viewport changed while the bar moved")
     }
 
+    /// The bar held between its states, for the device matrix's sheets: expanded, a quarter, past
+    /// the capsules' fade, most of the way, the pill, sinking. The app holds each place itself
+    /// (`-PlainTopWalk at:<progress>`), since a finger cannot be held through a screenshot.
+    /// `PLAIN_CAPTURE=1` only:
+    /// `scripts/matrix.sh --rows se,17,max,duo-outer,17-dark,17-ax3 -only-testing:PlainUITests/BarScrollMotionTests/testCaptureBarStates`.
+    func testCaptureBarStates() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        server = try startTestServer()
+        let places: [Double] = [0, 0.25, 0.6, 0.8, 1, 1.5]
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += [
+            "-PlainChromeProbe", "-PlainOpen", "http://" + server.address("/long-viewport"),
+            "-PlainTopWalk", (["mid"] + places.map { "at:\($0)" } + ["at:0"]).joined(separator: ","), "-PlainTopWalkStep", "3",
+        ]
+        app.launch()
+        app.waitForPage("Long Viewport", timeout: 20)
+        let probe = app.descendants(matching: .any)["chrome.probe"]
+        XCTAssertTrue(probe.waitFor(timeout: 5))
+        for place in places {
+            let held = waitUntil(timeout: 30) {
+                let frames = self.samples(probe)
+                guard let last = frames.last, abs(last.progress - place) < 0.001 else { return false }
+                let recent = frames.filter { $0.time >= last.time - 0.3 }
+                return recent.count > 5 && recent.allSatisfy { self.distance($0.drawn, last.drawn) < 0.1 }
+            }
+            XCTAssertTrue(held, "the bar was not held at \(place)")
+            attachEveryScreen("bar-\(String(format: "%.2f", place))")
+        }
+    }
+
     /// Runs `gesture`, waits for the bar to rest, and checks every frame drawn meanwhile.
     private func check(_ name: String, _ probe: XCUIElement, gesture: () -> Void) {
         let start = CACurrentMediaTime()

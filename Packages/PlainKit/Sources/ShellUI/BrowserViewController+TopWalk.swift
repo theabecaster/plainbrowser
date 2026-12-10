@@ -12,7 +12,7 @@ extension BrowserViewController {
     /// idle before each step there). Steps, comma-separated:
     /// `mid` (the page 900 pt down, the bar as it is), `deeper` (700 pt more), `collapse` (the
     /// bar's spring to the slim band, as a release mid-page), `slowcollapse` (the same
-    /// collapse at a slow finger's pace, 1.5 s), `expand` (its spring back, as a move up), `tap` (a tap on the collapsed band), `top` (the page's top, the bar back, as a status
+    /// collapse at a slow finger's pace, 1.5 s), `at:<progress>` (the bar held there), `expand` (its spring back, as a move up), `tap` (a tap on the collapsed band), `top` (the page's top, the bar back, as a status
     /// bar tap), `find`, `reader`, `readerclose`, `back`, `forward`, `split`, `switcher`,
     /// `show:<index>` (the shown mode's tab at that index), `bg:<url>` (a tab opened behind,
     /// never shown), `load:<url>`,
@@ -110,6 +110,10 @@ extension BrowserViewController {
                 duo.tabLayout = layout
                 view.setNeedsLayout()
             }
+        case let place where place.hasPrefix("at:"):
+            // The bar held at a collapse progress, as a finger holding it there would leave it
+            // (0 expanded, 1 the pill, 2 hidden): the states between, for the device matrix.
+            if let value = Double(place.dropFirst(3)) { debugPlaceCollapse(at: CGFloat(value)) }
         case let load where load.hasPrefix("load:"):
             if let url = URL(string: String(load.dropFirst(5))) { currentTab?.load(url) }
         case let open where open.hasPrefix("private:"):

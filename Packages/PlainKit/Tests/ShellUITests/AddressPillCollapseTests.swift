@@ -128,12 +128,13 @@ struct AddressPillCollapseTests {
             let e = CGFloat(step) / 10
             pill.setCollapseOutset(CGFloat(step) * 16, widening: e, wideWidth: 560)
             #expect(host.alpha <= lastHost && abs(host.alpha + wide.alpha - 1) < 0.001)
-            // The two ends together all along, unless the glass is still too narrow for the small
-            // pill's drawing: it then ends at the glass's room. Never outside the glass.
+            // The two ends together and the letters the same size all along, so the host's own
+            // letters lie on each other; never past the glass's end.
             let content = pill.glassContentWidthForTest
             let lead = Spacing.l
-            #expect(abs(host.frame.maxX - wide.frame.maxX) < 1 || abs(wide.frame.maxX - (content - lead)) < 0.5, "at \(e)")
-            #expect(wide.frame.minX >= lead - 0.5 && wide.frame.maxX <= content - lead + 0.5, "at \(e)")
+            #expect(abs(host.frame.maxX - wide.frame.maxX) < 0.5, "at \(e)")
+            #expect(abs(host.transform.a * pill.restingHostScale - wide.transform.a * ((wide as? HostLabel)?.fit?.scale ?? 1)) < 0.001, "at \(e)")
+            #expect(wide.frame.maxX <= content - lead + 0.5, "at \(e)")
             lastHost = host.alpha
         }
         #expect(host.alpha == 0 && wide.alpha == 1 && wide.transform.a == 1 && wide.transform.d == 1)
@@ -168,6 +169,21 @@ struct AddressPillCollapseTests {
         pill.setCollapseOutset(100, widening: 1, wideWidth: 500)
         #expect(pill.wideHostView == nil)
         #expect(pill.hostLabelView.alpha == 1 && pill.hostLabelView.transform == .identity)
+    }
+
+    /// A search's words cut where the pill rests show whole in the small pill (a plain label has
+    /// no fit: whole is its text inside its width).
+    @Test func aLongSearchShowsWholeInTheSmallPill() throws {
+        let pill = pill(url: nil)
+        pill.searchQuery = { _ in "how long does it take to walk from one end of the bridge to the other" }
+        pill.display(url: URL(string: "https://www.google.com/search?q=x"))
+        pill.setNeedsLayout()
+        pill.layoutIfNeeded()
+        try #require(!pill.restingHostFits, "the resting pill cuts the words")
+        pill.setCollapse(1)
+        pill.setCollapseOutset(100, widening: 1, wideWidth: 1200)
+        let wide = try #require(pill.wideHostView)
+        #expect(wide.alpha == 1 && pill.hostLabelView.alpha == 0)
     }
 
     /// A rest that narrows under the small pill (Forward's slot), same text and row: the resting

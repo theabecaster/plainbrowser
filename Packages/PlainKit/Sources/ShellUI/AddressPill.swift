@@ -528,17 +528,18 @@ final class AddressPill: UIView {
         let k = 1 + (wideScale / restScale - 1) * e
         // Their ends together, from the resting end to the small pill's, which is centred in the
         // glass as the resting host is in the resting pill.
+        // Both never past the glass's end as it is now. The two drawings share the end and the
+        // letters' size in every frame, so the host's own letters lie on each other and only the
+        // part that differs (the lead in words, the faded head) crosses over; the small pill's
+        // head may reach past the glass's start while it is narrower, and the glass clips it.
         let content = glass.contentView.bounds.width, lead = hostLeading.constant
         let restEnd = hostLabel.center.x + rest / 2, wideEnd = (content + wide) / 2
-        let end = restEnd + (wideEnd - restEnd) * e
-        // The small pill's drawing stays inside the glass as it is now: while the glass is
-        // narrower than the small pill, it ends earlier and its letters are smaller (and faint).
-        let wideDrawnEnd = min(end, content - lead)
-        let m = max(0.01, min(k * restScale / wideScale, (wideDrawnEnd - lead) / max(wide, 1)))
+        let end = min(restEnd + (wideEnd - restEnd) * e, content - lead)
+        let m = k * restScale / wideScale
         UIView.performWithoutAnimation {
             hostLabel.transform = CGAffineTransform(translationX: end - (hostLabel.center.x + k * rest / 2), y: 0).scaledBy(x: k, y: k)
             hostLabel.alpha = 1 - e
-            wideHost.transform = CGAffineTransform(translationX: wideDrawnEnd - (wideHost.center.x + m * wide / 2), y: 0).scaledBy(x: m, y: m)
+            wideHost.transform = CGAffineTransform(translationX: end - (wideHost.center.x + m * wide / 2), y: 0).scaledBy(x: m, y: m)
             wideHost.alpha = e
         }
     }
@@ -560,7 +561,11 @@ final class AddressPill: UIView {
     /// changes under the small pill.
     private func prepareWideHost(wideWidth: CGFloat) {
         let room = max(0, wideWidth - 2 * hostLeading.constant)
+        // Drawn whole where it rests: no fit (smaller or faded) for a host, and for a plain label
+        // (a search's words) its text inside the label, which otherwise cuts it.
         let restWhole = hostLabel.fit == nil
+            && (hostLabel.hostLength != nil
+                || hostLabel.attributedText.map { ceil(Self.width(of: $0, font: hostLabel.font)) <= ceil(hostLabel.bounds.width) + 0.5 } ?? true)
         if let key = wideHostKey, key.text === hostLabel.attributedText, key.room == room, key.font == hostLabel.font,
            key.restWhole == restWhole { return }
         wideHostKey = (hostLabel.attributedText, room, hostLabel.font, restWhole)

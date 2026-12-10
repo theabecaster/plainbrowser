@@ -1246,7 +1246,7 @@ equals the fold at every `seq`.
   it; a client retry is a new dispatch); so normally no bundle the old server receives carries a server
   part. One sent earlier and delivered late still could; the old server keeps nothing of it: it
   decodes a bundle into a struct with no field for these members, ignoring unknown members (wire
-  §3, `httpx.DecodeJSON`), and logs no request body, so nothing is stored or logged (a test runs the
+  §3, `httpx.DecodeJSON`), and its request log carries no request data (`httpx.TestRequestLogCarriesNoRequestData` on dev), so nothing is stored or logged (a test runs the
   pre-countdown server tag against such a bundle). The pool deletes every channel it knows before the old server is deployed.
   Create debt (a lost create Apple may still complete) can outlive the drain: such a
   channel is harmless while no countdown code runs (no publish uses it, and nothing else creates

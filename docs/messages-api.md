@@ -869,8 +869,10 @@ kind `k`:
   /v1/queue/rows/{q}`.
 - `<ref>` = base64url(`HMAC-SHA256(push_secret, label("plain.pushref.v1") || conversation_id)`[0:16])
   (protocol vector `push_ref`).
-- `r` differs in `aps`: `alert.body` "New friend request" (no `loc-key`, so a build without kind `r`
-  shows it as is), `category` `req`, `thread-id` `requests`, `interruption-level` `passive`, no
+- `r` differs in `aps`: `alert.loc-key` "New friend request" (2026-12-10, spanish lane; was
+  `alert.body`): the key is the English sentence itself, so iOS shows it from the app's String
+  Catalog in the phone's language, and a build whose catalog lacks the key (or without kind `r`)
+  shows the key as is, the same English it showed before; `category` `req`, `thread-id` `requests`, `interruption-level` `passive`, no
   `sound`, `relevance-score` or `target-content-id`; collapse id `r.<ref>`, priority 10, expiration
   7 days. `h` = base64url(`nonce(12) || AES-256-GCM(key, nonce, {"a","c","h"}, label)`) with key =
   `HMAC-SHA256(push_secret, label("plain.pushreq.v1"))` and the label `plain.pushreq.v1` as

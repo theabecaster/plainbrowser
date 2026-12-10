@@ -72,7 +72,7 @@ func TestRequestPush(t *testing.T) {
 			t.Fatalf("headers %+v", p.N)
 		}
 		// Quiet: passive, no sound. Its own category and one thread for every request.
-		want := map[string]any{"alert": map[string]any{"body": "New friend request"}, "badge": float64(0), "category": "req",
+		want := map[string]any{"alert": map[string]any{"loc-key": "New friend request"}, "badge": float64(0), "category": "req",
 			"interruption-level": "passive", "mutable-content": float64(1), "thread-id": "requests"}
 		if a, b := mustJSON(p.aps), mustJSON(want); a != b {
 			t.Fatalf("aps\n%s\n%s", a, b)

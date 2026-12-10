@@ -133,13 +133,16 @@ public nonisolated enum SystemAccessRules {
     // each language can word and agree it (docs/localization.md). "Camera and mic": short enough
     // for one line on the narrowest toast (the Duo's outer screen), so the pair says "mic". A
     // request asks for the camera, the mic, both, or the location; any other mix (none today)
-    // names its first feature.
+    // lists its features in one sentence, as the English always did.
 
     /// "Camera is off for Plain", "Camera and mic are off for Plain".
     static func offLine(_ features: [SystemFeature]) -> String {
         if Set(features) == [.camera, .microphone] {
             // In the order the site asked, as the English always read.
             return features.first == .microphone ? String(localized: "Mic and camera are off for Plain") : String(localized: "Camera and mic are off for Plain")
+        }
+        if features.count > 1 {
+            return String(localized: "\(names(features)) are off for Plain", comment: "A list of phone features, like Camera and location")
         }
         switch features.first ?? .camera {
         case .camera: return String(localized: "Camera is off for Plain")
@@ -155,12 +158,35 @@ public nonisolated enum SystemAccessRules {
         if Set(features) == [.camera, .microphone] {
             return features.first == .microphone ? String(localized: "Mic and camera are restricted") : String(localized: "Camera and mic are restricted")
         }
+        if features.count > 1 {
+            return String(localized: "\(names(features)) are restricted", comment: "A list of phone features, like Camera and location")
+        }
         switch features.first ?? .camera {
         case .camera: return String(localized: "Camera is restricted")
         case .microphone: return String(localized: "Microphone is restricted")
         case .location: return String(localized: "Location is restricted")
         case .photos: return String(localized: "Photos is restricted")
         case .cellular: return String(localized: "Cellular data is restricted")
+        }
+    }
+
+    /// "Camera and location": a list for the mixes above, short enough for one line on the
+    /// narrowest toast (the Duo's outer screen), so a list says "mic".
+    static func names(_ features: [SystemFeature]) -> String {
+        let words = features.enumerated().map { index, feature in
+            let word = features.count > 1 && feature == .microphone ? String(localized: "Mic", comment: "The microphone, short, in a list of phone features") : name(feature)
+            return index == 0 ? word : word.lowercased()
+        }
+        return ListFormatter.localizedString(byJoining: words)
+    }
+
+    static func name(_ feature: SystemFeature) -> String {
+        switch feature {
+        case .camera: String(localized: "Camera")
+        case .microphone: String(localized: "Microphone")
+        case .location: String(localized: "Location")
+        case .photos: String(localized: "Photos")
+        case .cellular: String(localized: "Cellular data")
         }
     }
 }

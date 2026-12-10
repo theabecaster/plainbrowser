@@ -118,12 +118,19 @@ applelocalization.com (bundles named per row).
 | Start Fresh | Empezar de cero | Plain |
 | Browse for Me | Navega por mí | lead, 2026-12-10 |
 | App icon names Dawn, Night, Coral, Paper | Amanecer, Noche, Coral, Papel | lead, 2026-12-10 |
-| Tagline "The web, *plainly*." | open: the owner picks. Candidates: "La web, *sin más*." (just the web, nothing added; calm), "La web, *tal cual*." (the web as it is, honest and unadorned), "La web, *sin rodeos*." (direct, no detours; a little more spoken). English shows until he answers (Localization/pending.txt). | owner |
+| Tagline "The web, *plainly*." | La web, *sin más*. | owner, 2026-12-10 (picked over "tal cual" and "sin rodeos") |
 | Pin, Unpin | Anclar, Desanclar | Messages (es_419) |
 | Post View | Vista de publicación | Plain |
 | Split Tabs, Close Split | Dividir pestañas, Cerrar división | Plain |
 | Report (noun) | reporte | Plain: matches "Reportar" |
 | Pop-ups row value Allowed / Blocked | Permitidas / Bloqueadas | Plain: agrees with "ventanas emergentes" |
+
+## Legal pages
+
+The privacy policy and terms have a Spanish courtesy translation; the English version governs, and
+each Spanish page says so at the top (owner, 2026-12-10). A Spanish user's links open the Spanish
+page. Change the English page, change the Spanish one in the same change: the lint compares a hash
+of the English page recorded beside the Spanish one.
 
 ## Stays in English
 

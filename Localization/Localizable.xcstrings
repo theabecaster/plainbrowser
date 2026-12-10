@@ -302,6 +302,28 @@
         }
       }
     },
+    "%@ are off for Plain" : {
+      "comment" : "A list of phone features, like Camera and location",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin acceso para Plain: %@"
+          }
+        }
+      }
+    },
+    "%@ are restricted" : {
+      "comment" : "A list of phone features, like Camera and location",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Con restricciones: %@"
+          }
+        }
+      }
+    },
     "%@ asks you to sign in, and your password would be sent unencrypted." : {
       "localizations" : {
         "es" : {
@@ -2849,6 +2871,23 @@
         }
       }
     },
+    "Allow %@ to use your %@?" : {
+      "comment" : "A list of what the site asks for, like camera and location",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow %1$@ to use your %2$@?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Permitir que %1$@ use: %2$@?"
+          }
+        }
+      }
+    },
     "Allow %@ to use your camera and microphone?" : {
       "localizations" : {
         "es" : {
@@ -3449,6 +3488,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tarjetas"
+          }
+        }
+      }
+    },
+    "Cellular data" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Datos celulares"
           }
         }
       }
@@ -6824,6 +6873,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mensajes se configuró en otro dispositivo. Vuelve a iniciar sesión para usarlo aquí."
+          }
+        }
+      }
+    },
+    "Mic" : {
+      "comment" : "The microphone, short, in a list of phone features",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Micrófono"
           }
         }
       }
@@ -12281,7 +12341,12 @@
     },
     "The web, *plainly*." : {
       "localizations" : {
-
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La web, *sin más*."
+          }
+        }
       }
     },
     "They arrive on their own from a device that shares your iCloud Keychain." : {
@@ -14360,6 +14425,17 @@
         }
       }
     },
+    "camera" : {
+      "comment" : "In a list of what a site asks for: Allow x.com to use your camera and location?",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "la cámara"
+          }
+        }
+      }
+    },
     "collapsed" : {
       "localizations" : {
         "es" : {
@@ -14484,6 +14560,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "en una hora"
+          }
+        }
+      }
+    },
+    "location" : {
+      "comment" : "In a list of what a site asks for: Allow x.com to use your camera and location?",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "la ubicación"
+          }
+        }
+      }
+    },
+    "microphone" : {
+      "comment" : "In a list of what a site asks for: Allow x.com to use your camera and location?",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "el micrófono"
+          }
+        }
+      }
+    },
+    "motion sensors" : {
+      "comment" : "In a list of what a site asks for: Allow x.com to use your camera and location?",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "los sensores de movimiento"
           }
         }
       }

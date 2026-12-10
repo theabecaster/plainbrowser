@@ -10,8 +10,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   "tú"; Reading List is "Lista de lectura" (not Apple's "Lecturas"); Friends "amigos", Friend
   Requests "Solicitudes de amistad"; Passport stays "Passport", a product name. Lead, 2026-12-10,
   until the owner says otherwise: Browse for Me "Navega por mí", Leave Private "Salir de
-  privada", Spain gets the Latin American wording ("Configuración"). Open for the owner: privacy
-  policy and terms in Spanish (English stays binding meanwhile). Glossary: docs/localization.md.
+  privada", Spain gets the Latin American wording ("Configuración"). Owner, 2026-12-10: the
+  tagline is "La web, *sin más*."; the privacy policy and terms get a Spanish courtesy
+  translation with a line that the English version governs (drafts for him to read before
+  anything deploys). Lead, 2026-12-10: app icon names translated (Amanecer, Noche, Coral, Papel);
+  the English the owner approved stays as it was. Glossary: docs/localization.md.
 - **The bottom bar stutters while scrolling, on a regular iPhone (owner, 2026-12-09, a TestFlight
   tester's video beside Basement Browser):** "it is sort of the handling of the conversion of the
   bar as we scroll." Fixed on branch `bar-scroll-stutter`, for the next TestFlight once merged.

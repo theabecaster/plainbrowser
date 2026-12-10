@@ -237,12 +237,29 @@ extension BrowserViewController: EngineHost {
                 ? String(localized: "Allow \(site) to use your microphone and camera?")
                 : String(localized: "Allow \(site) to use your camera and microphone?")
         }
+        if permissions.count > 1 {
+            // Any other mix (none today): one list, as the English always read.
+            return String(localized: "Allow \(site) to use your \(Self.describe(permissions))?", comment: "A list of what the site asks for, like camera and location")
+        }
         switch permissions.first {
         case .camera?: return String(localized: "Allow \(site) to use your camera?")
         case .microphone?: return String(localized: "Allow \(site) to use your microphone?")
         case .location?: return String(localized: "Allow \(site) to use your location?")
         case .motion?, nil: return String(localized: "Allow \(site) to use your motion sensors?")
         }
+    }
+
+    /// "camera and location": the list for a mix of permissions.
+    static func describe(_ permissions: [SitePermission]) -> String {
+        let names = permissions.map { permission in
+            switch permission {
+            case .camera: String(localized: "camera", comment: "In a list of what a site asks for: Allow x.com to use your camera and location?")
+            case .microphone: String(localized: "microphone", comment: "In a list of what a site asks for: Allow x.com to use your camera and location?")
+            case .location: String(localized: "location", comment: "In a list of what a site asks for: Allow x.com to use your camera and location?")
+            case .motion: String(localized: "motion sensors", comment: "In a list of what a site asks for: Allow x.com to use your camera and location?")
+            }
+        }
+        return ListFormatter.localizedString(byJoining: names)
     }
 }
 

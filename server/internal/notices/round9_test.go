@@ -734,6 +734,24 @@ func TestAReportersEntryGoesWithItsReportsTime(t *testing.T) {
 	if e.count(entry, r, ben.id) != 0 {
 		t.Fatal("an unseen reporter's entry outlived 90 days")
 	}
+	// A report held past 90 days and closed late, by the command and by a
+	// previous build (the backfill): no entry, now or after the job.
+	d := e.post(ana, "reported, held")
+	r2 := e.report(ben, d)
+	e.clock.Advance(91 * day)
+	e.mustOps("reports", "close", r2.String(), "--outcome", "no_action", "--rev", itoa(e.crev(r2)))
+	d3 := e.post(ana, "reported, closed by the previous build")
+	r3 := e.report(ben, d3)
+	e.clock.Advance(91 * day)
+	e.exec(`UPDATE comment_reports SET state = 'closed', outcome = 'no_action', closed_at = $2 WHERE id = $1`, r3, e.clock.Now())
+	e.exec(`UPDATE schema_migrations SET applied_at = $1 WHERE version = 31`, e.clock.Now().Add(-time.Hour))
+	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "reporters' entries added 0") {
+		t.Fatalf("backfill wrote an old report's entry: %s", out)
+	}
+	e.runJob("expire_mod_events")
+	if e.count(entry, r2, ben.id) != 0 || e.count(entry, r3, ben.id) != 0 {
+		t.Fatal("a report older than 90 days got an entry")
+	}
 }
 
 // Two phones of one account acknowledge the same revision: only the one

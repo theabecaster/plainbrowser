@@ -885,6 +885,11 @@ func ReportOutcome(ctx context.Context, tx pgx.Tx, kind string, reporter, report
 	if reportTable(kind) == nil {
 		return fmt.Errorf("modevents: no report kind %q", kind)
 	}
+	// An entry lives 90 days from its report's arrival (Expire): a report
+	// closed later than that (one held longer) gets none.
+	if !received.After(now.Add(-ReportEntryKeep)) {
+		return nil
+	}
 	outcome := "no_action"
 	if acted {
 		outcome = "acted"
@@ -941,16 +946,24 @@ type ReportEntryTarget struct {
 	ID   ids.ID
 }
 
+// ReportEntryKeep is how long a reporter's entry lives, from its report's
+// arrival, seen or not: never longer than the report it tells of (the
+// privacy policy's 90 days). Expire's interval is the same.
+const ReportEntryKeep = 90 * 24 * time.Hour
+
 // ReportEntryTargets reads, without locks, the reports closed since this
 // feature's migration (0031) whose reporter has no entry: a previous build
 // closed them during the deploy, and only this build writes entries. Only
 // closes of the last 30 days: an entry retention removed (90 days after its
-// close at the soonest) is never written again.
+// close at the soonest) is never written again. Only reports that arrived
+// in the last 90 days: an older one's entry would already be gone.
 func ReportEntryTargets(ctx context.Context, q db.Querier, now time.Time) ([]ReportEntryTarget, error) {
 	rows, err := q.Query(ctx, `WITH since AS (SELECT greatest(applied_at, $1::timestamptz - interval '30 days') AS t FROM schema_migrations WHERE version = 31)
 		SELECT 'message', r.report_id FROM reports r, since WHERE r.state = 'closed' AND r.closed_at >= since.t
+			AND r.received_at > $1::timestamptz - interval '90 days'
 			AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'report' AND e.report_kind = 'message' AND e.report_id = r.report_id AND e.account_id = r.reporter)
 		UNION ALL SELECT 'comment', r.id FROM comment_reports r, since WHERE r.state = 'closed' AND r.closed_at >= since.t
+			AND r.created_at > $1::timestamptz - interval '90 days'
 			AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'report' AND e.report_kind = 'comment' AND e.report_id = r.id AND e.account_id = r.reporter)
 		ORDER BY 1, 2`, now)
 	if err != nil {
@@ -995,7 +1008,7 @@ func BackfillReportEntry(ctx context.Context, tx pgx.Tx, t ReportEntryTarget, no
 	if err != nil {
 		return c, err
 	}
-	if state != "closed" || outcome == nil || by != reporter {
+	if state != "closed" || outcome == nil || by != reporter || !at.After(now.Add(-ReportEntryKeep)) {
 		return c, nil
 	}
 	var has bool

@@ -72,14 +72,27 @@ private struct KeyboardReveal<ID: Hashable, Growth: Equatable>: ViewModifier {
     }
 }
 
-/// A SwiftUI sheet presented from UIKit whose content ends at the keyboard's top
-/// (`keyboardLayoutGuide`), so a list in it scrolls its focused field clear of the keyboard. A
-/// plain `UIHostingController` sheet gave the report's list no room for the keyboard, and counted
-/// the keyboard twice in the Passport's sign-in: SwiftUI shortened the page for it and also inset
-/// the scroll view by its whole height, so the form thought 84 pt were left over a number pad on
-/// the iPhone 17 and scrolled Continue with Apple under the header (final batch, 2026-12-06).
+/// A SwiftUI sheet presented from UIKit whose content ends at the keyboard's top, so a list in it
+/// scrolls its focused field clear of the keyboard. A plain `UIHostingController` sheet gave the
+/// report's list no room for the keyboard, and counted the keyboard twice in the Passport's
+/// sign-in: SwiftUI shortened the page for it and also inset the scroll view by its whole height,
+/// so the form thought 84 pt were left over a number pad on the iPhone 17 and scrolled Continue
+/// with Apple under the header (final batch, 2026-12-06).
+///
+/// The room is set when the keyboard moves, with the keyboard's own animation, and never while the
+/// sheet does: tied to `keyboardLayoutGuide`, the content's foot followed the keyboard's top in
+/// the sheet's coordinates, so every frame of a drag (the sheet moving under a still keyboard, or
+/// the keyboard following the finger) gave the page a new height and laid the whole form out again
+/// (owner, 2026-12-09: the sign-in "stutters a bunch as I drag the dialog up and down with the
+/// keyboard out"). Dragged, the content moves with the sheet as one picture, its foot behind the
+/// keyboard; the keyboard going (or the drag ending it) gives the room back once.
 class KeyboardFittingSheet<Content: View>: UIViewController {
     private let hosting: UIHostingController<Content>
+    /// The content's foot: the sheet's foot less the keyboard's room (`fitKeyboard`).
+    private var foot: NSLayoutConstraint?
+    /// The keyboard's frame on the screen as it last came to rest, or is coming to rest; nil
+    /// with no keyboard.
+    private var keyboard: CGRect?
 
     init(rootView: Content) {
         hosting = UIHostingController(rootView: rootView)
@@ -100,13 +113,14 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
         hosting.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(hosting.view)
         // With no keyboard the content runs to the sheet's foot (SwiftUI keeps the home
-        // indicator's room); with one, to the keyboard's top.
-        view.keyboardLayoutGuide.usesBottomSafeArea = false
+        // indicator's room); with one, to the keyboard's top (`fitKeyboard`).
+        let foot = hosting.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        self.foot = foot
         NSLayoutConstraint.activate([
             hosting.view.topAnchor.constraint(equalTo: view.topAnchor),
             hosting.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             hosting.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            hosting.view.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            foot,
         ])
         hosting.didMove(toParent: self)
         // The view already ends at the keyboard: SwiftUI makes no second room for it.
@@ -116,12 +130,70 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
         // left the report's note under the keyboard on the iPhone SE (final batch, 2026-12-06).
         // Selector observers: the center drops them with the sheet.
         let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(keyboardWillMove(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        center.addObserver(self, selector: #selector(keyboardDidMove(_:)), name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
         center.addObserver(self, selector: #selector(revealFocusedField), name: UIResponder.keyboardDidShowNotification, object: nil)
-        center.addObserver(self, selector: #selector(revealFocusedField), name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
         center.addObserver(self, selector: #selector(fieldBegan), name: UITextView.textDidBeginEditingNotification, object: nil)
         center.addObserver(self, selector: #selector(fieldBegan), name: UITextField.textDidBeginEditingNotification, object: nil)
         // A note that wraps to another line grows under the keyboard: it follows the growth.
         center.addObserver(self, selector: #selector(fieldGrew), name: UITextView.textDidChangeNotification, object: nil)
+    }
+
+    /// The keyboard is about to move (rise, go, change height, or settle after a drag): the content
+    /// takes its new room in the keyboard's own animation, once.
+    @objc private func keyboardWillMove(_ note: Notification) {
+        keyboard = Self.keyboardFrame(note)
+        let room = keyboardRoom()
+        guard let foot, abs(foot.constant + room) > 0.5 else { return }
+        let info = note.userInfo
+        let duration = (info?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0
+        let curve = (info?[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int) ?? UIView.AnimationCurve.easeInOut.rawValue
+        guard duration > 0, view.window != nil else {
+            foot.constant = -room
+            return
+        }
+        // The keyboard's own curve (7, the system's keyboard curve), so the content's foot and the
+        // keyboard's top move as one.
+        UIView.animate(withDuration: duration, delay: 0, options: UIView.AnimationOptions(rawValue: UInt(curve) << 16)) {
+            foot.constant = -room
+            self.view.layoutIfNeeded()
+        }
+    }
+
+    /// The keyboard came to rest: the room again, in case the sheet itself moved for it (a form
+    /// sheet rises over the keyboard on a wide screen); then the focused field into view.
+    @objc private func keyboardDidMove(_ note: Notification) {
+        keyboard = Self.keyboardFrame(note)
+        let room = keyboardRoom()
+        if let foot, abs(foot.constant + room) > 0.5 {
+            foot.constant = -room
+        }
+        revealFocusedField()
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        // A turn or a fold: the room for the keyboard where the sheet lands.
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            guard let self, let foot = self.foot else { return }
+            foot.constant = -self.keyboardRoom()
+        }
+    }
+
+    /// The keyboard's frame on the screen, from a keyboard notification.
+    private static func keyboardFrame(_ note: Notification) -> CGRect? {
+        guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, !frame.isEmpty else { return nil }
+        return frame
+    }
+
+    /// How much of the sheet's foot the keyboard covers, where the sheet stands now. None when the
+    /// keyboard is off the screen or not docked at its foot (a floating or split keyboard on an
+    /// iPad, which `keyboardLayoutGuide` does not follow either by default).
+    private func keyboardRoom() -> CGFloat {
+        guard let keyboard, let screen = view.window?.screen else { return 0 }
+        guard keyboard.minY < screen.bounds.maxY, keyboard.maxY >= screen.bounds.maxY - 1 else { return 0 }
+        let top = view.convert(keyboard, from: screen.coordinateSpace).minY
+        return min(view.bounds.height, max(0, view.bounds.maxY - top))
     }
 
     /// After the field's own layout for the new line.
@@ -154,10 +226,19 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
         scroll.scrollRectToVisible(rect.insetBy(dx: 0, dy: -Spacing.m), animated: !UIAccessibility.isReduceMotionEnabled)
     }
 
-    #if DEBUG
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        // A keyboard that moved while the sheet was on its way in: its room where the sheet stands.
+        if let foot, abs(foot.constant + keyboardRoom()) > 0.5 { foot.constant = -keyboardRoom() }
+        #if DEBUG
         SheetDragTrace.attach(sheet: self, content: hosting.view)
+        #endif
+    }
+
+    #if DEBUG
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isBeingDismissed { SheetDragTrace.detach() }
     }
 
     override func viewDidLayoutSubviews() {

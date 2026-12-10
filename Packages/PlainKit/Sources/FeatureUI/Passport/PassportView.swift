@@ -168,6 +168,9 @@ struct PassportHomeView: View {
     @State private var confirming: PassportLeaveConfirmation?
     /// Start Fresh's button is on the screen: its confirmation hangs on it.
     @State private var startFreshShown = false
+    /// Start Fresh was asked from outside while its button was off the screen: asked when it
+    /// comes on.
+    @State private var startFreshPending = false
     @State private var cardWidth: CGFloat = 354
     /// The last account on the card, for the moment the screen leaves after a sign-out.
     @State private var leavingAccount: MessagesAccount?
@@ -355,20 +358,24 @@ struct PassportHomeView: View {
                 // The sheet's own arrival first.
                 try? await Task.sleep(for: .seconds(FixedChoices.passportStartFreshAskDelay))
                 guard !Task.isCancelled else { return }
-                // Asked from outside (the Messages list): from Start Fresh's button, so the button
-                // comes on the screen first when the list was moved off it (a bounded wait for its
-                // row; never asked with no anchor to come from, nor over another question).
+                // Asked from outside (the Messages list): from Start Fresh's button. When the list
+                // was moved off it, it scrolls there and the question waits for the button
+                // (`startFreshPending`, asked from its `onAppear`): never asked with no anchor to
+                // come from, never lost on the way, never over another question.
                 if !startFreshShown, home.setup == .keyMissing {
+                    startFreshPending = true
                     withAnimation(reduceMotion ? IntroMotion.crossfade : Motion.reflow) { proxy.scrollTo(Self.startFreshID, anchor: .top) }
-                    for _ in 0..<20 where !startFreshShown {
-                        try? await Task.sleep(for: .milliseconds(50))
-                    }
-                    guard !Task.isCancelled else { return }
+                    return
                 }
-                home.showStartFreshIfWanted(othersAsk: confirming != nil || !startFreshShown)
+                home.showStartFreshIfWanted(othersAsk: confirming != nil)
             }
         }
-        .onChange(of: home.setup) { _, setup in if setup != .keyMissing { home.startFreshSettled() } }
+        .onChange(of: home.setup) { _, setup in
+            if setup != .keyMissing {
+                startFreshPending = false
+                home.startFreshSettled()
+            }
+        }
         .tint(Style.ink)
         // On the screen, never on a row: the Delete Account row is disabled while it runs, and an
         // alert hung on it came up with its field and buttons dead (owner, 2026-12-09). A row
@@ -471,7 +478,17 @@ struct PassportHomeView: View {
             } message: {
                 Text(MessagesWording.startFreshWarning(isPad: isPad))
             }
-            .onAppear { startFreshShown = true }
+            .onAppear {
+                startFreshShown = true
+                guard startFreshPending else { return }
+                startFreshPending = false
+                // Once the scroll that brought it has settled.
+                Task {
+                    try? await Task.sleep(for: .seconds(FixedChoices.passportStartFreshAskDelay))
+                    // Scrolled away again meanwhile: it waits for the next time it shows.
+                    if startFreshShown { home.showStartFreshIfWanted(othersAsk: confirming != nil) } else { startFreshPending = true }
+                }
+            }
             .onDisappear {
                 startFreshShown = false
                 // Its question goes with it: never a flag left up that no dialog shows.

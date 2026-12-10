@@ -112,9 +112,30 @@ final class PrivateTabsKeeper {
         }
     }
 
-    /// Writes now (the app is going to the background, or the delay passed).
+    /// A save is waiting for the file's first read (`saveNow`; AppTabsLoadTests).
+    private(set) var isSaveWaitingForRead = false
+
+    /// Writes now (the app is going to the background, or the delay passed). While the file's
+    /// first read is still going (the app left during launch), waits for it, then writes, so a
+    /// private tab opened meanwhile is in the file before the app is suspended. A caller whose
+    /// task is cancelled (its background time ran out) stops waiting; the read then schedules
+    /// the write itself.
     func saveNow() async {
-        guard readState == .read else { return }
+        if readState == .reading, let reading {
+            let waiter = WaitOnce()
+            Task {
+                await reading.value
+                waiter.resume()
+            }
+            isSaveWaitingForRead = true
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { waiter.set($0) }
+            } onCancel: {
+                waiter.resume()
+            }
+            isSaveWaitingForRead = false
+        }
+        guard readState == .read, !Task.isCancelled else { return }
         pendingSave?.cancel()
         pendingSave = nil
         // Restored tabs never shown keep the history they came back with.

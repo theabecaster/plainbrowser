@@ -12,7 +12,7 @@ import WebKit
 /// first database open) are written once the session is in, with no further change needed, and a
 /// save on leaving waits for that read: ending the app right after leaving never loses them. After
 /// a read that failed nothing is written: a write would replace a saved session the store never got;
-/// private tabs, kept apart, still come back.
+/// private tabs, kept apart, still come back, and a save on leaving waits for their read too.
 @MainActor @Suite struct AppTabsLoadTests {
     @Test func tabsOpenedBeforeTheLoadAreWrittenWhenItEnds() async throws {
         let database = try AppDatabase.inMemory()
@@ -171,6 +171,57 @@ import WebKit
         #expect(await engine.restoreSession() == nil)
         #expect(engine.isRestoreDone)
         #expect(!engine.isSessionLoaded)
+    }
+
+    @Test func leavingWhileThePrivateReadIsGoingWritesOnceItIsIn() async throws {
+        let database = try AppDatabase.inMemory()
+        let gate = Gate()
+        let keeper = PrivateTabsKeeper(database: {
+            await gate.hold()
+            return database
+        })
+        let opened = SavedPrivateTab(
+            id: UUID(), url: URL(string: "https://example.com/private")!, title: "Private",
+            createdAt: Date(timeIntervalSince1970: 1), lastActiveAt: Date(timeIntervalSince1970: 2), interactionState: nil
+        )
+        let window = SavedPrivateWindow(id: UUID(), tabs: [opened])
+        keeper.snapshot = { _ in [window] }
+        keeper.load()
+        await gate.waitForArrival()
+        // A private tab was opened during launch and the app leaves while the file is being read.
+        let save = Task { await keeper.saveNow() }
+        for _ in 0..<10_000 where !keeper.isSaveWaitingForRead { await Task.yield() }
+        #expect(keeper.isSaveWaitingForRead)
+        await gate.open()
+        await save.value
+        guard case .windows(let saved) = await database.privateTabs.read() else {
+            Issue.record("the private tabs file was not read back")
+            return
+        }
+        #expect(saved.flatMap(\.tabs).map(\.id) == [opened.id])
+    }
+
+    @Test func aPrivateSaveWhoseTimeRanOutStopsWaitingForTheRead() async throws {
+        let database = try AppDatabase.inMemory()
+        let gate = Gate()
+        let keeper = PrivateTabsKeeper(database: {
+            await gate.hold()
+            return database
+        })
+        keeper.load()
+        await gate.waitForArrival()
+        let ended = Flag()
+        let save = Task {
+            await keeper.saveNow()
+            ended.isSet = true
+        }
+        for _ in 0..<10_000 where !keeper.isSaveWaitingForRead { await Task.yield() }
+        save.cancel()
+        for _ in 0..<10_000 where !ended.isSet { await Task.yield() }
+        #expect(ended.isSet)
+        #expect(!keeper.isSaveWaitingForRead)
+        await gate.open()
+        await keeper.reading?.value
     }
 
     /// A row the session read can't decode: the read fails, the saved session is still there.

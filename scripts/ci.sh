@@ -159,6 +159,12 @@ save_run() {
   done < $part/tested.txt
   rm -f $part/tested.txt
   (( ! $#missing )) || { print -u2 "ci: run $run has no results for: $missing"; return 1; }
+  # A flaky test or a warm-up retry in a job that passed uploads its results too: a run that had
+  # either and lists no artifact at all is kept.
+  if [[ -z $names ]] && grep -qE $'\t[0-9TZ:.-]+ (flaky-id:|ci-save:)' $part/run.log; then
+    print -u2 "ci: run $run had a flaky test or a warm-up retry but no results"
+    return 1
+  fi
   rm -rf $dir && mv $part $dir || return 1
   print -u2 "ci: saved run $run's logs and artifacts to $dir (failures.txt first)"
 }

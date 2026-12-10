@@ -81,6 +81,7 @@ jobs:
       save_cache: ${{ steps.plan.outputs.save_cache }}
     steps:
       - uses: actions/checkout@v7
+        timeout-minutes: 3
         with:
           persist-credentials: false
           ref: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'dev' || '' }}
@@ -193,12 +194,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        timeout-minutes: 3
         with:
           persist-credentials: false
           ref: ${{ needs.plan.outputs.ref }}
       - name: swift test (PlainKit)
-        # Ends before the job (30): the failure upload after it gets its time.
-        timeout-minutes: 24
+        # Checkout (3), this (20) and the upload (5) fit the job (30).
+        timeout-minutes: 20
         shell: zsh {0}
         env:
           SLOW: ${{ needs.plan.outputs.slow }}
@@ -211,6 +213,7 @@ jobs:
           scripts/lib/ci-report.zsh "swift test"
           exit $rc
       - name: Keep the failure's logs
+        timeout-minutes: 5
         # Also when a test was FLAKY: its first failure is what explains it.
         # Also when the warm-up needed another try or failed (build/warm-save): its logs.
         if: failure() || cancelled() || hashFiles('build/test/flaky.txt') != '' || hashFiles('build/warm-save') != ''
@@ -230,6 +233,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        timeout-minutes: 3
         with:
           persist-credentials: false
           ref: ${{ needs.plan.outputs.ref }}
@@ -257,6 +261,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
+        timeout-minutes: 3
         with:
           persist-credentials: false
           ref: ${{ needs.plan.outputs.ref }}
@@ -268,8 +273,8 @@ jobs:
           key: cas-package-ios-${{ needs.plan.outputs.ref }}
           restore-keys: cas-package-ios-
       - name: PlainKit tests on an iOS simulator
-        # Ends before the job (90): the failure upload after it gets its time.
-        timeout-minutes: 80
+        # Checkout (3), the cache restore (5), this (70) and the upload (10) fit the job (90).
+        timeout-minutes: 70
         shell: zsh {0}
         env:
           SLOW: ${{ needs.plan.outputs.slow }}
@@ -313,6 +318,7 @@ jobs:
           fi
           exit $rc
       - name: Keep the failure's results
+        timeout-minutes: 10
         # Also when a test was FLAKY: its first failure is what explains it.
         # Also when the warm-up needed another try or failed (build/warm-save): its logs.
         if: failure() || cancelled() || hashFiles('build/test/flaky.txt') != '' || hashFiles('build/warm-save') != ''
@@ -340,7 +346,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.smoke != '[]'
     runs-on: xcode-27
-    timeout-minutes: 120
+    timeout-minutes: 135
     strategy:
       fail-fast: false
       matrix:
@@ -357,16 +363,19 @@ jobs:
       SKIP: ${{ needs.plan.outputs.skip }}
     steps:
       - uses: actions/checkout@v7
+        timeout-minutes: 3
         with:
           persist-credentials: false
           ref: ${{ needs.plan.outputs.ref }}
       - name: XcodeGen
+        timeout-minutes: 5
         run: |
           curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" "$XCODEGEN_URL"
           echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
       - name: Test isolation
+        timeout-minutes: 5
         # Before anything launches Plain (the warm-up does, ahead of scripts/test.sh's own check).
         run: scripts/lib/check-isolation.zsh
       - name: Restore the compilation cache
@@ -391,9 +400,9 @@ jobs:
           path: ${{ env.PLAIN_CAS }}
           key: cas-app-${{ needs.plan.outputs.ref }}
       - name: Smoke
-        # With the cache steps (5 each) and the build (25), ends before the job (120): the
-        # failure upload gets its time.
-        timeout-minutes: 80
+        # Checkout (3), XcodeGen and isolation (5 each), the cache steps (5 each), the build
+        # (25), this (75) and the upload (10) fit the job (135).
+        timeout-minutes: 75
         shell: zsh {0}
         run: |
           set -euo pipefail
@@ -489,6 +498,7 @@ jobs:
           fi
           exit $rc
       - name: Keep the failure's results
+        timeout-minutes: 10
         # Also when a test was FLAKY: its first failure is what explains it.
         # Also when the warm-up needed another try or failed (build/warm-save): its logs.
         if: failure() || cancelled() || hashFiles('build/test/flaky.txt') != '' || hashFiles('build/warm-save') != ''
@@ -519,24 +529,27 @@ jobs:
       MATRIX_MODE: ${{ needs.plan.outputs.matrix_mode }}
     steps:
       - uses: actions/checkout@v7
+        timeout-minutes: 3
         with:
           persist-credentials: false
           ref: ${{ needs.plan.outputs.ref }}
       - name: XcodeGen
+        timeout-minutes: 5
         run: |
           curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" "$XCODEGEN_URL"
           echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
       - name: Matrix row
-        # Ends before the job (90): the failure upload after it gets its time.
-        timeout-minutes: 80
+        # Checkout (3), XcodeGen (5), this (70) and the upload (10) fit the job (90).
+        timeout-minutes: 70
         shell: zsh {0}
         # No Device Hub on a hosted runner: the Duo's inner rows use the resizable window, and
         # summary.txt says so. The sheets are made where the rows are brought together (scripts/ci.sh).
         run: |
           PLAIN_SIM_TEMPLATES=0 PLAIN_MATRIX_ON_HOST=1 scripts/matrix.sh --$MATRIX_MODE --rows $ROW --resizable ${=MATRIX_TESTS} --out build/matrix-out
       - uses: actions/upload-artifact@v7
+        timeout-minutes: 10
         if: always()
         with:
           name: matrix-${{ matrix.row }}

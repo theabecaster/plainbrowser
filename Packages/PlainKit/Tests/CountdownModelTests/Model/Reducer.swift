@@ -144,7 +144,14 @@ extension World {
         let f = fold(p, cfg)
         // A leave the account made (on any phone) is a chat cut on this phone (G11).
         if ph.account == .r, f.leaves > ph.leavesCut { return .leaveCut }
-        if !ph.journal.isEmpty { return .drain }
+        // A tap is drained (validated) only after a queue read to the head that began after it.
+        if let head = ph.journal.first {
+            if case .tap = head.kind, !ph.readSinceTap, server.accepted, ph.account == .r {
+                // waits for the read; the rest of the queue goes on
+            } else {
+                return .drain
+            }
+        }
         // A ring that came after the sign-out finished (R1 ordering (1)) leaves R's row: Plain
         // removes rows of accounts not signed in.
         if ph.account != .r, ph.deliveredRow != nil { return .begin(.rowRemove, "signOut.rowRemoved") }
@@ -434,6 +441,7 @@ extension World {
             phones[p].stored |= 1 << UInt64(i)
         case .queueRead(let p):
             phones[p].stored = (1 << UInt64(server.log.count)) - 1
+            phones[p].readSinceTap = true
         case .deliverStart(let p):
             server.startInFlight[p] = false
             deliverStart(p, cfg, &cov)
@@ -704,6 +712,7 @@ extension World {
         let f = fold(p, cfg)
         let n = now(p)
         let postEnd = v == .none && f.held && f.state == .running && n.map { $0 >= f.end } == true
+        phones[p].readSinceTap = false
         phones[p].tapLog.append(TapRecord(lc: lc, value: v, moment: n, at: server.now, acct: phones[p].account,
                                           blocked: phones[p].blocked, gap: phones[p].historyIncomplete))
         if v == .cant {
@@ -954,7 +963,9 @@ extension World {
                 } else if postEnd {
                     a.postEnd = true
                 } else {
-                    let valid = answerable(p, cfg) && (phones[p].sampled ? running(p, cfg) : true)
+                    // Judged at the tap's own moment, against a fold read to the head after the
+                    // tap (§13.2), never at the drain's time or against a fold missing a +5.
+                    let valid = answerable(p, cfg) && (moment.map { $0 < f.end } ?? true)
                     if !valid {
                         a.sent = .ignored
                         cov.hit("13.7.ignored")

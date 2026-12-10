@@ -614,7 +614,7 @@ actor PreviewBackend: MessagesBackend {
         try? change(messageID, in: conversationID) { $0.delivery = .sent }
     }
 
-    func edit(messageID: String, conversationID: String, text: String) throws {
+    func edit(messageID: String, conversationID: String, text: String, mentions: [OutgoingMention]) throws {
         guard text.unicodeScalars.count <= MessagesRules.maxTextScalars else { throw MessagesError.tooLong }
         try change(messageID, in: conversationID) { item in
             guard item.canEdit, case .text(let old) = item.content else { throw MessagesError.tooLate }
@@ -669,7 +669,7 @@ actor PreviewBackend: MessagesBackend {
 
     func draft(conversationID: String) -> String { drafts[conversationID] ?? "" }
 
-    func setDraft(_ text: String, conversationID: String) {
+    func setDraft(_ text: String, mentions: [OutgoingMention], conversationID: String) {
         drafts[conversationID] = text.isEmpty ? nil : text
         publishLists()
     }

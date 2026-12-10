@@ -593,6 +593,21 @@ Spec: `docs/research/add-friends-redesign.md` (owner approved 2026-12-07).
 - Settings > About gains Share Plain, first in its section: it shares one link and nothing else.
 - State is shown by the field's ring (hairline, accent, red), a symbol at its end and at most one line under it. The line keeps its height while empty, so nothing moves when it arrives.
 
+## Mentions in groups (2026-12-09, group-mentions lane)
+
+Rules: docs/state-rules.md, "Messages: mentions"; docs/decisions.md, "Messages: group mentions".
+
+- **`@` asks, a tap answers.** Typing `@` in a group shows its people above the field in one paper
+  card (picture, name, @username), the ones who wrote last first; typing narrows them. A tap puts
+  the name in, no `@`, as one unit in the accent. No hint, no empty state: no match, no card.
+- **Motion:** the card opens and closes in place, height and opacity on `Motion.content`; rows
+  changing size follow on the same spring; under Reduce Motion it fades. Nothing else moves: a
+  pick, a mention arriving and a tap have no animation of their own.
+- **In a bubble:** the person's name, semibold, in the accent on others' bubbles; on the user's
+  own bubble the text's own color. A mention of the user carries a soft wash. A tap opens the
+  person; VoiceOver: "Open Ana".
+- **The list:** `@` before the count of a group that mentions the user, until read.
+
 ## Hidden messages (2026-12-08, hidden-media lane)
 
 Rules: docs/state-rules.md, "Messages: hidden messages"; docs/decisions.md, "Hidden messages".

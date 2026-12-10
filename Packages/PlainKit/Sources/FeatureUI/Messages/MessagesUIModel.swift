@@ -76,6 +76,8 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     /// Hide Media: every photo, video, file and link here is covered until shown
     /// (docs/state-rules.md, "Messages: hidden messages").
     public var hidesMedia = false
+    /// A group with an unread message that mentions the user or replies to them: the row's `@`.
+    public var hasUnreadMention = false
 
     public init(
         id: UUID, title: String, isGroup: Bool, people: [ChatPerson], memberCount: Int? = nil, preview: String, date: Date,
@@ -277,6 +279,39 @@ nonisolated public struct ChatAttachmentDraft: Identifiable, Hashable, Sendable 
     }
 }
 
+/// A name picked in the composer (group mentions): who, and where the name sits in the text.
+nonisolated public struct ChatComposerMention: Hashable, Sendable {
+    public var person: UUID
+    /// UTF-16 units of the text it was picked in.
+    public var range: NSRange
+
+    public init(person: UUID, range: NSRange) {
+        self.person = person
+        self.range = range
+    }
+}
+
+/// A mention in a message (group mentions, docs/research/group-mentions-design.md §3.4).
+nonisolated public struct ChatMention: Hashable, Sendable {
+    public var person: UUID
+    public var handle: String
+    /// Where its sent words sit in `ChatMessage.text` (UTF-16 units).
+    public var range: NSRange
+    /// The person's name as the bubble draws it now; nil keeps the sent words (they did not
+    /// name the person).
+    public var name: String?
+    /// The user is the one mentioned: the bubble washes the name.
+    public var isMe: Bool
+
+    public init(person: UUID, handle: String, range: NSRange, name: String?, isMe: Bool) {
+        self.person = person
+        self.handle = handle
+        self.range = range
+        self.name = name
+        self.isMe = isMe
+    }
+}
+
 /// One row of a conversation's history.
 nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     public enum Kind: Hashable, Sendable {
@@ -330,6 +365,35 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     /// A group: the people whose last read message this is, a face each under it (group-seen,
     /// docs/research/group-seen.md). Never the user, never the message's author.
     public var seenBy: [ChatPerson] = []
+    /// The people the text mentions (a group's), in order.
+    public var mentions: [ChatMention] = []
+
+    /// The text as the bubble shows it: each mention drawn as the person's current name
+    /// (`MentionDisplay`). Copy copies this.
+    public var shownText: String {
+        guard !mentions.isEmpty else { return text }
+        return MentionDisplay.make(text: text, ranges: mentionRanges) { range, _ in
+            mentions.first { $0.range.location == range.start && $0.person.uuidString.lowercased() == range.account.uuidString }?.name
+        }.text
+    }
+
+    /// The text as shown and its mentions where they sit in it: what Edit puts in the field, so
+    /// every name is a name again (design §3.3, "Edit").
+    public var shownComposerText: (text: String, mentions: [ChatComposerMention]) {
+        guard !mentions.isEmpty else { return (text, []) }
+        let shown = MentionDisplay.make(text: text, ranges: mentionRanges) { range, _ in
+            mentions.first { $0.range.location == range.start && $0.person.uuidString.lowercased() == range.account.uuidString }?.name
+        }
+        let picks = shown.mentions.compactMap { span in
+            UUID(uuidString: span.account.uuidString).map { ChatComposerMention(person: $0, range: span.range) }
+        }
+        return (shown.text, picks)
+    }
+
+    /// The mentions as `MessagesCore` ranges, in `text`.
+    var mentionRanges: [MentionRange] {
+        mentions.compactMap { m in ID16(uuidString: m.person.uuidString.lowercased()).map { MentionRange(account: $0, start: m.range.location, length: m.range.length) } }
+    }
 
     public init(
         id: UUID, kind: Kind = .message, sender: ChatPerson, isOwn: Bool, text: String, card: PostCard? = nil,
@@ -377,6 +441,8 @@ nonisolated public struct ChatMember: Identifiable, Hashable, Sendable {
     public var person: ChatPerson
     public var isAdmin: Bool
     public var isMe: Bool
+    /// The user blocked them: never offered to mention (their content cannot reach the user).
+    public var isBlocked = false
     public var id: UUID { person.id }
 
     public init(person: ChatPerson, isAdmin: Bool, isMe: Bool) {
@@ -464,7 +530,9 @@ public protocol MessagesUIModel: AnyObject {
     func members(of conversation: UUID) -> [ChatMember]
 
     func draft(in conversation: UUID) -> String
-    func setDraft(_ text: String, in conversation: UUID)
+    /// The draft's picked names (group mentions), in `draft(in:)`'s UTF-16 units.
+    func draftMentions(in conversation: UUID) -> [ChatComposerMention]
+    func setDraft(_ text: String, mentions: [ChatComposerMention], in conversation: UUID)
     /// The user is writing in the conversation's field (true, on every change that leaves text
     /// in it) or cleared it (false). Sending, and the conversation leaving the screen, end it by
     /// themselves. The model decides what the other side is told, and when.
@@ -472,12 +540,14 @@ public protocol MessagesUIModel: AnyObject {
 
     /// Sends text, a card, or both. Returns the new message's id; it shows at once as `sending`.
     @discardableResult
-    func send(text: String, card: PostCard?, replyingTo: UUID?, in conversation: UUID) -> UUID
+    /// `mentions`: the names picked in the composer, in `text`'s UTF-16 units as typed (the
+    /// service trims and cleans, keeping each on its name).
+    func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, in conversation: UUID) -> UUID
     /// Sends photos and videos (one message, the text as its caption) and documents (one message
     /// each; the text goes with the first message). Returns the new messages' ids, in order; each
     /// shows at once as `sending`, with its upload in `transfer(of:)`.
     @discardableResult
-    func send(text: String, attachments: [ChatAttachmentDraft], replyingTo: UUID?, in conversation: UUID) -> [UUID]
+    func send(text: String, mentions: [ChatComposerMention], attachments: [ChatAttachmentDraft], replyingTo: UUID?, in conversation: UUID) -> [UUID]
     /// How far a message's upload or download has come, 0 to 1; nil when nothing moves.
     func transfer(of message: UUID) -> Double?
     /// Loads an item that waits for a tap (a large video, a document), or tries a failed one again.
@@ -488,7 +558,7 @@ public protocol MessagesUIModel: AnyObject {
     /// Adds the user's reaction, or takes it back when it is already theirs.
     func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID)
     /// False when the edit was refused (`failure` says why): the caller keeps the new text.
-    func edit(_ message: UUID, text: String, in conversation: UUID) async -> Bool
+    func edit(_ message: UUID, text: String, mentions: [ChatComposerMention], in conversation: UUID) async -> Bool
     func unsend(_ message: UUID, in conversation: UUID)
 
     func markRead(_ conversation: UUID)
@@ -576,4 +646,24 @@ enum MessagesObservation {
             }
         }
     }
+}
+
+/// The call shapes without mentions: what screens that never pick a name (Send in Plain, the
+/// share sheet's) send.
+public extension MessagesUIModel {
+    @discardableResult
+    func send(text: String, card: PostCard?, replyingTo: UUID?, in conversation: UUID) -> UUID {
+        send(text: text, mentions: [], card: card, replyingTo: replyingTo, in: conversation)
+    }
+
+    @discardableResult
+    func send(text: String, attachments: [ChatAttachmentDraft], replyingTo: UUID?, in conversation: UUID) -> [UUID] {
+        send(text: text, mentions: [], attachments: attachments, replyingTo: replyingTo, in: conversation)
+    }
+
+    func edit(_ message: UUID, text: String, in conversation: UUID) async -> Bool {
+        await edit(message, text: text, mentions: [], in: conversation)
+    }
+
+    func setDraft(_ text: String, in conversation: UUID) { setDraft(text, mentions: [], in: conversation) }
 }

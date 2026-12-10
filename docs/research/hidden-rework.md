@@ -82,7 +82,9 @@ No new setting. One constant keeps the owner's choice cheap: `FixedChoices.messa
   nothing shows outside it and nothing of two sizes crossfades. The cover's tint lifts off in
   `Motion.suggestionFade` from the first frame. Reactions and earlier versions, outside the
   outline, come in the same fade once the outline has reached them (after the spring's 0.32 s,
-  not at the end of its settling tail). The name, picture, footer, time and faces ride with
+  not at the end of its settling tail). A photo's caption opens with the outline as a bubble;
+  its words fade in once the spring has carried every edge of the outline past them
+  (`Motion.time(of:toReach:)`), so no letter shows cut by the moving edge. The name, picture, footer, time and faces ride with
   the row from where they stood. The message is laid out at its new size before the move, so a
   photo never grows from a corner. Rows that come on screen or leave it in the move slide with
   the rest instead of fading where they stand.

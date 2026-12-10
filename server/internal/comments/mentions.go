@@ -309,6 +309,13 @@ func insideLink(links []Link, s, l int) bool {
 // rows of comments that show a body, minus those whose account is gone or
 // banned, or with a block either way between the comment's author and the
 // account. With it off, the member stays absent.
+//
+// The comments were read in an earlier statement, so this one checks again,
+// in its own snapshot, that each comment is still shown (visible, its
+// author and its thread's root author not banned, the root not
+// expired): a name is published only when, at one moment, both the comment
+// and the mention were readable. A comment hidden in between keeps its
+// words with no mentions in this answer.
 func (s *Service) attachMentions(ctx context.Context, q db.Querier, list ...*Comment) error {
 	if !s.Mentions {
 		return nil
@@ -333,10 +340,15 @@ func (s *Service) attachMentions(ctx context.Context, q db.Querier, list ...*Com
 		FROM comment_mentions m
 		JOIN comments c ON c.id = m.comment_id
 		JOIN accounts a ON a.id = m.account_id
+		JOIN accounts au ON au.id = c.account_id
+		JOIN comments r ON r.id = coalesce(c.parent_id, c.id)
+		LEFT JOIN accounts ra ON ra.id = r.account_id
 		WHERE m.comment_id = ANY($1) AND a.state = 'active' AND a.banned_at IS NULL
+		AND c.state = 'visible' AND c.body IS NOT NULL AND au.banned_at IS NULL
+		AND r.state IN ('visible', 'deleted') AND r.expires_at > $2 AND ra.banned_at IS NULL
 		AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = c.account_id AND b.blocked = m.account_id)
 			OR (b.blocker = m.account_id AND b.blocked = c.account_id))
-		ORDER BY m.comment_id, m.s`, want)
+		ORDER BY m.comment_id, m.s`, want, s.now())
 	if err != nil {
 		return err
 	}
@@ -404,5 +416,31 @@ func (s *Service) HandleRemoveMention(w http.ResponseWriter, r *http.Request) er
 		return err
 	}
 	noContent(w)
+	return nil
+}
+
+// HandleMine is GET /v1/comments/{id}/mine: whether this account's own
+// comment still stands, {"present": bool}. A Delete whose answer was lost
+// cannot be settled by a later refusal (a ban, a session error) or by a
+// public read (a held comment reads as absent); this read can, and it works
+// while banned (§2.2 step 5). Present: the row exists, is this account's,
+// and is not "deleted"; anything else, someone else's comment included, is
+// false, so it tells nothing about other people's comments.
+func (s *Service) HandleMine(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	sess, err := s.Auth.Authenticate(ctx, r, auth.Need{Banned: true})
+	if err != nil {
+		return err
+	}
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	var present bool
+	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM comments WHERE id = $1 AND account_id = $2 AND state <> 'deleted')`,
+		id, sess.Account).Scan(&present); err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"present": present})
 	return nil
 }

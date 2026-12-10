@@ -279,8 +279,12 @@ func TestMentionStructure(t *testing.T) {
 	e.want(e.postMentions(ana, host, "@aa", map[string]any{"account_id": people[0].id, "s": -1, "l": 3}), 400, "malformed")
 	// A name that breaks a name rule is dropped, never a fault: the post
 	// is stored and the handle shows (a friend may pick "Robin.dev").
-	for _, bad := range []string{"", " Ana", "Ana ", "a\nb", "Robin\u2028Admin", "Robin\u2029Admin", "a\u202eb", "see www.example.com", "Robin.dev", strings.Repeat("a", 65)} {
-		r := e.want(e.postMentions(ana, host, "@aa", mention(people[0], "@aa", "@aa", bad)), 201, "")
+	// Each case has its own writer, so no duplicate or posting limit of
+	// an earlier case decides it.
+	for i, bad := range []string{"", " Ana", "Ana ", "a\nb", "Robin\u2028Admin", "Robin\u2029Admin", "a\u202eb", "see www.example.com", "Robin.dev", strings.Repeat("a", 65)} {
+		w := e.old(fmt.Sprintf("writer%d", i))
+		e.friends(w, people[0])
+		r := e.want(e.postMentions(w, host, "@aa", mention(people[0], "@aa", "@aa", bad)), 201, "")
 		if l, _ := mentionsOf(r.Body); len(l) != 1 || l[0]["name"] != nil {
 			t.Errorf("name %q: %s", bad, r.Raw)
 		}
@@ -595,7 +599,7 @@ func TestMentionReportSnapshot(t *testing.T) {
 	// The moderator sees the name the readers saw, and the account it
 	// pointed at, after Robin removed it: in reports show and the alert.
 	rid := e.text(`SELECT id::text FROM comment_reports WHERE comment_id = $1`, id)
-	if out := e.mustOps("reports", "show", rid); !strings.Contains(out, "@robin") || !strings.Contains(out, "Totally Not Robin") || !strings.Contains(out, rob.id.String()) {
+	if out := e.mustOps("reports", "show", rid); !strings.Contains(out, "@robin") || !strings.Contains(out, "\u201cTotally Not Robin\u201d") || !strings.Contains(out, rob.id.String()) {
 		t.Fatalf("reports show:\n%s", out)
 	}
 	items, err := reportalerts.OpenReports(context.Background(), e.app.Pool)
@@ -605,7 +609,7 @@ func TestMentionReportSnapshot(t *testing.T) {
 	seen := false
 	for _, it := range items {
 		if it.Comment == id {
-			seen = strings.Contains(it.Text, `@robin shown as "Totally Not Robin"`)
+			seen = strings.Contains(it.Text, `@robin `+rob.id.String()+` (units 3+6) shown as "Totally Not Robin"`)
 		}
 	}
 	if !seen {
@@ -673,4 +677,78 @@ func TestMentionRacesDeleteAccount(t *testing.T) {
 	if strings.Contains(e.logs.String(), "deadlock") {
 		t.Fatal("a deadlock was logged")
 	}
+}
+
+// The read loads comments, then mentions, in two statements. A comment
+// hidden between them gets no mentions, so a name is never published at a
+// moment the comment itself was not readable: Robin is banned when the
+// comment is read, the comment is held and Robin unbanned before the
+// mentions are read.
+func TestMentionsReadInOneMoment(t *testing.T) {
+	e := newMentionsEnv(t)
+	ana, rob, host := e.old("ana"), e.old("robin"), "example.com"
+	e.friends(ana, rob)
+	body := "hi @robin"
+	id := idOf(e.want(e.postMentions(ana, host, body, mention(rob, body, "@robin", "Robin")), 201, ""))
+	attach := func() []comments.Mention {
+		c := &comments.Comment{ID: id, Body: &body, Author: &comments.Author{}}
+		if err := e.app.Cmts.AttachMentions(context.Background(), e.app.Pool, c); err != nil {
+			t.Fatal(err)
+		}
+		return *c.Mentions
+	}
+	if len(attach()) != 1 {
+		t.Fatal("visible comment: no mention")
+	}
+	e.mustOps("comments", "hold", id.String())
+	if l := attach(); len(l) != 0 {
+		t.Fatalf("held comment published %v", l)
+	}
+	e.mustOps("comments", "restore", id.String())
+	if len(attach()) != 1 {
+		t.Fatal("restored comment: no mention")
+	}
+	// The author banned: the comment is hidden, so are its mentions.
+	e.mustOps("ban", "@ana", "--rule", "11", "--reason", "test")
+	if l := attach(); len(l) != 0 {
+		t.Fatalf("banned author's comment published %v", l)
+	}
+}
+
+// S16: GET /v1/comments/{id}/mine settles a Delete whose answer was lost:
+// present while the own comment stands (held included), false once deleted
+// (with or without replies), false for anyone else's, and it works while
+// banned.
+func TestMine(t *testing.T) {
+	e := newMentionsEnv(t)
+	ana, ben, host := e.old("ana"), e.old("ben"), "example.com"
+	mine := func(u *user, id ids.ID) bool {
+		r := e.want(e.call("GET", "/v1/comments/"+id.String()+"/mine", u.token, nil), 200, "")
+		return r.Body["present"] == true
+	}
+	lone := e.post(ana, host, "lone")
+	root := e.post(ana, host, "root")
+	e.reply(ben, host, root, "a reply", nil)
+	if !mine(ana, lone) || !mine(ana, root) || mine(ben, lone) {
+		t.Fatal("present")
+	}
+	e.mustOps("comments", "hold", lone.String())
+	if !mine(ana, lone) {
+		t.Fatal("held reads as gone")
+	}
+	e.mustOps("comments", "restore", lone.String())
+	e.want(e.del(ana, lone), 204, "")
+	e.want(e.del(ana, root), 204, "")
+	if mine(ana, lone) || mine(ana, root) {
+		t.Fatal("deleted reads as present")
+	}
+	if mine(ana, ids.NewV7(e.clock.Now())) {
+		t.Fatal("unknown id reads as present")
+	}
+	kept := e.post(ana, host, "kept")
+	e.mustOps("ban", "@ana", "--rule", "11", "--reason", "test")
+	if !mine(ana, kept) {
+		t.Fatal("banned: no answer")
+	}
+	e.want(e.call("GET", "/v1/comments/"+kept.String()+"/mine", "", nil), 401, "session_invalid")
 }

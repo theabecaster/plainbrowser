@@ -294,7 +294,7 @@ func reports(ctx context.Context, q *pgxpool.Pool, onlyNew bool, limit any) ([]I
 		return nil, err
 	}
 	out = append(out, msgs...)
-	rows, err = q.Query(ctx, `SELECT r.id, r.created_at, r.category, r.comment_id, r.host, a.handle, r.body_copy || coalesce(' [mentions: ' || (SELECT string_agg('@' || coalesce(x->>'handle', '?') || ' shown as "' || coalesce(x->>'name', '@' || coalesce(x->>'handle', '?')) || '"', ', ' ORDER BY (x->>'s')::int)
+	rows, err = q.Query(ctx, `SELECT r.id, r.created_at, r.category, r.comment_id, r.host, a.handle, r.body_copy || coalesce(' [mentions: ' || (SELECT string_agg('@' || coalesce(x->>'handle', '?') || ' ' || (x->>'account_id') || ' (units ' || (x->>'s') || '+' || (x->>'l') || ') shown as "' || coalesce(x->>'name', '@' || coalesce(x->>'handle', '?')) || '"', ', ' ORDER BY (x->>'s')::int)
 			FROM jsonb_array_elements(r.mentions_copy) x) || ']', ''), coalesce(c.state, ''),
 		c.state = 'held' AND coalesce((SELECT o.command = $2 FROM ops_log o
 			WHERE o.command IN ('comments hold', $2) AND (o.note = r.comment_id::text OR o.note LIKE r.comment_id::text || ':%')

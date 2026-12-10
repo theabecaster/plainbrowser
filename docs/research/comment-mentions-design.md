@@ -125,7 +125,11 @@ words.
   checked before each name, so a post that fills it sends no later name to the filter. An honest writer
   never meets it (a friend's name is rarely filtered, and never ten times a day).
 - The answer's `mentions` is the truth: what the server stored. With the feature on, every comment
-  in every answer carries `mentions` (an empty list when none); with it off, the member is absent.
+  in every answer carries `mentions` (an empty list when none); with it off, the member is absent,
+  and the field offers no mentions. A read takes the comments, then their mentions, in two
+  statements; the second checks again that each comment is still shown (visible, its author and
+  its root's author not banned, the root not expired), so a name is published only when the
+  comment and the mention were readable at one moment.
 - **Retries:** the post's content hash covers the body only. A retry of the same id answers the
   stored comment with its stored mentions, whatever `mentions` it sends, even a malformed one: the
   post did happen.
@@ -259,8 +263,9 @@ bound to its token:
 the name the token shows: no `name` member when the friend has no profile name or the name fails
 1.1's name rules (never the handle as a name). Protocol §8's
 boundary is asymmetric: before the `@`, a letter, a digit, `.` or `_` continues a handle; after the
-handle, a letter, a digit or `_` does. Where a token touches such a character (or another token),
-one space is put between them, so every `@handle` stands at handle boundaries. Then the text is run
+handle, a letter, a digit or `_` does, and so does a `.` followed by one (`@robin.garcia` is another
+handle). Where a token touches such a character or such a `.` (or another token), one space is put
+between them, so every `@handle` stands at handle boundaries. Then the text is run
 through the link parser the server mirrors (`CommentLinks`); where a link would swallow an
 `@handle` (a pasted address ending in `/` or `=` right before a token), one space goes before the
 `@` too. The counter and the
@@ -350,9 +355,11 @@ comment id includes that person again.
    never written down.
 2. **On the server's answer** (`201`, or a retry's `201` with the stored comment), in one
    transaction, each `waiting` row is checked for **safety only**: still a friend, not blocked by
-   you, and **in the answer's `mentions`** (when the answer carries the member; without it, flag off
-   or an older server, the stored text must still spell the friend's current handle by protocol §8's
-   rule). A row that fails is `cancelled`; nobody is added or promoted. Each row that passes becomes
+   you, and **in the answer's `mentions`**. An answer without the member (flag off, an older server)
+   authorizes **no** card: every row is `cancelled`, since the server stored no mention and readers
+   see plain words. (The field offers mentions only while the thread's last answer carried
+   `mentions`, so this happens only when the flag turns off between the read and Post.) A row that
+   fails is `cancelled`; nobody is added or promoted. Each row that passes becomes
    one outbox card with its row's `client_id` (`queued`). An outbox row already holding that
    `client_id` is never added twice, and the recipient's replay record drops a repeat.
 3. **A refusal** (any `4xx` the post's failure lines name) of a post whose id never had an unknown
@@ -374,7 +381,7 @@ comment id includes that person again.
    row **before** the `DELETE` is sent, kept 24 hours (the recipients' unsend window). The
    **engine** then owns that delete, not the sheet, so the cards follow what really happens to
    the comment whatever happens to the sheet or the app:
-   - **Not sent:** when the request never left the phone (offline: the system reports no
+   - **Not sent:** when the **first** request never left the phone (offline: the system reports no
      connection, no host or no route before anything was sent), the delete failed for certain, as
      for any comment today: the row ends, the comment comes back with "Couldn't delete.", the
      cards stay. Every Delete, with mentions or without, behaves the same when offline.
@@ -382,12 +389,20 @@ comment id includes that person again.
      (the request may have reached the server: a timeout, a connection lost mid-request, a lost
      answer, a server error, the app killed), sends it again at each run online until it gets a
      definite answer; the row lives until then, past 24 hours if it must (the unsends are then
-     skipped: recipients no longer accept them). The route answers `204` to a repeat and to a comment already gone, so a
-     retry is safe, and an earlier request still in flight can only end the same way. A read of the
-     comment is never taken as the answer: a comment still present may yet be deleted by a request
-     in flight. `204` → `confirmed`. A refusal (`403`, `account_banned`, a session error): the
-     comment is still there, the row ends, the cards stay, and an open thread puts the comment back
-     with "Couldn't delete." (today's line).
+     skipped: recipients no longer accept them). The route answers `204` to a repeat and to a
+     comment already gone, so a retry is safe, and an earlier request still in flight can only end
+     the same way. A public read of the comment is never taken as the answer (a held comment reads
+     as absent; a present one may yet be deleted by a request in flight). `204` → `confirmed`.
+   - **A refusal** (`403`, `account_banned`, a session error) **of the first request** is definite:
+     the comment is still there, the row ends, the cards stay, and an open thread puts the comment
+     back with "Couldn't delete." (today's line). **After an unknown outcome**, a refusal or a
+     request that never left proves nothing (the lost request may have deleted it). The engine
+     then asks the server about its own comment, `GET /v1/comments/{id}/mine` (signed in, works
+     while banned, `{"present": bool}`, false for anyone else's comment), no sooner than 10 minutes
+     after the last `DELETE` left (so none is still in flight): `false` → `confirmed`; `true` → the
+     delete did not happen and is refused now: the row ends, the cards stay, an open thread puts
+     the comment back with "Couldn't delete."; a failure (offline, a session that cannot be
+     renewed) → asked again at the next run online; Sign Out ends the row.
    - **What the writer sees meanwhile:** the comment leaves the list at once, as today, and an open
      or reopened thread keeps hiding it while its row is `deleting` (a fresh read may still list
      it). An unknown outcome shows no "Couldn't delete.": the delete may have happened, and if not,
@@ -526,7 +541,7 @@ mode change first and no opener.
   the handle then, range, name), kept as long as the report. So a spoofed name keeps the account it
   targeted after the row goes (Remove My Name, a block, Delete Account). The owner holds, removes or
   bans as today. `plain-server comments show` prints the stored mentions (handle, account, range,
-  the name shown); `reports show` and the report alert print the snapshot, so a spoofed name and
+  the name shown); `reports show` and the report alert print the snapshot (account id, handle then, range, name), so a spoofed name and
   the account it targeted stay visible after Remove My Name or a block.
 - **Harassment by mention:** the friend's remedies are Remove My Name, Report, Block (which also
   hides the mention).
@@ -632,7 +647,8 @@ Author's phone (engine)
   waiting ──refused──▶ idle            waiting ──unknown──▶ one(id) ──▶ as 201 | idle | waiting
   Delete tap ≤ 2 min after the comment ──▶ retraction row (deleting) ──DELETE──204──▶ confirmed ──▶ unsend each
                                           ├─refused──▶ ended (comment back, cards stay)
-                                          ├─not sent─▶ ended (comment back, "Couldn't delete.")
+                                          ├─not sent─▶ ended (comment back, "Couldn't delete.")   [first request only]
+                                          ├─refused after unknown─▶ GET …/mine: false ▶ confirmed · true ▶ ended
                                           └─unknown──▶ DELETE again at each run online, until 204 or refused
                                           mention card (and late self copies, 24 h); rows ──▶ unsent / cancelled
 Friend's device
@@ -740,6 +756,8 @@ Friend's device
 | S13 | Server: flag off | `mentions` ignored on post whatever its type, absent in answers; removal still works | server |
 | S14 | Server: report of a comment with mentions, then Remove My Name | `body_copy` the words; `mentions_copy` keeps account, handle, range, name; `reports show`, the report alert and `comments show` print them | server |
 | S15 | Server: the friend's row held by a second transaction (barrier) that deletes the account; the post waits, then runs | No row survives; no deadlock | server, `-race` |
+| S16 | Server: `GET /v1/comments/{id}/mine`: own, held, deleted (with and without replies), someone else's, unknown, banned, signed out | true / true / false / false / false / works / 401 | server |
+| S17 | Server: the comment held, or its author banned, between the comments read and the mentions read | No mentions in that answer | server |
 | 49 | Reader: mention drawn, tappable; signed out → sign-in; own → Passport; other → card with `@handle`, never the comment's name | As listed | unit, model |
 | 50 | Reader: own mention washed in any thread | Wash | unit |
 | 51 | Remove My Name: in the comment menu for the mentioned account; on the mention card's menu; tap → plain words | As listed | unit, model, UI test |
@@ -758,6 +776,8 @@ Friend's device
 | 52e | DELETE refused (`account_banned`, `403`, session) | Comment back with "Couldn't delete." in an open thread; row ends; cards stay | engine, model |
 | 52f | Unknown outcome (offline, lost answer, killed); later online | No "Couldn't delete."; the engine sends DELETE again until `204` or a refusal; then as 52 / 52e | engine, model |
 | 52f2 | First DELETE still in flight while the retry runs | Both end `204`; cards taken back once | engine |
+| 52f3 | Unknown outcome, then the retry is refused (banned, session) or never leaves | `GET …/mine` after 10 min: false → cards taken back; true → comment back, "Couldn't delete.", cards stay; failure → asked next run | engine, model |
+| 52f4 | Flag turned off between the read and Post (answer without `mentions`) | No card; rows `cancelled` | engine |
 | 52g | Killed in `confirmed` before the unsends | Next run: the unsends; no second DELETE | engine |
 | 52h | Sign Out with a row in either phase | Rows end with the account's data | engine |
 | 53 | Delete tapped after 2 min; card delivered late for an old comment; held by moderation with no Delete | Nothing taken back | engine |
@@ -870,6 +890,7 @@ finding. Each open finding, decided on what the user should see:
 
 **Owner question (a product choice, not built):** Q1 in section 8.
 
+| 9 | Codex (Neon's quota ran out until about 2026-12-16; its run returned nothing) | Codex 5 (+2 minor) | Taken: the mention read checks the comment again in its own snapshot (a held comment could show a name unbanned in between); a Delete's later refusal after a lost answer is settled by `GET /v1/comments/{id}/mine`, never taken as "still there"; an answer without `mentions` sends no card and the field offers none; serialization spaces a token from `.` + handle character; the name-rule test gives each case its own writer; the alert prints account id and range. Rejected with proof: the "literal \u201c" finding (a Go escape; the test now checks the quotes) |
 | 8 | Codex and Neon in parallel, on the doc and the server code (first review of the code) | Codex 9, Neon 5 (+3 minor); 4 found by both | All taken. Server: ranges checked on the numbers as sent (an int64 overflow panicked the handler; both), U+2028 and U+2029 in names, the member kept raw so the flag off ignores any type (both), a retry answered before mention faults, the name counter checked before each name and only for eligible mentions (both), mentions in `plain-server` and the report alert (both), a broken name dropped instead of a 400, ASCII-only case folding, `.` then a handle character continues a handle. Design: a Delete that never left the phone fails as today, an unknown outcome is pending and repeated, never read back (Codex, Neon: a present comment proves nothing); hold retention in §7; Q1 gates the flag; Remove My Name only on incoming cards, with its answer shown; the card tap's page only for a mention card; no handle sent as a name; a space where a link would swallow a token |
 | 7 | Codex (confirming) | 3 still open (Codex 2 and 3, Neon 3, 4, 6 in two groups) + 3 new (+2 minor) | Cap reached. Fixed without review: the asymmetric boundary rule (`.` before `@`, new 2), the server's friend rule stated everywhere (minor 4), §7 retention (minor 5). The rest: the proposed cuts above |
 | 6 | Codex (adversarial) and Neon in parallel, on round 5 | Codex 8 (+2 minor), Neon 7 (+1 minor) | All taken: lock order before the guard with a barrier test (both); Remove My Name reachable from the card and for a banned reader, blocks delete for good, unblock deletes raced rows (both); D5 durable: anchored to the comment's time, a retraction row before the DELETE, retried DELETE, unsends through the existing outbox-aware path, late self copies, mention cards only (both); token-loss paths and one token per person (both); the server requires an accepted DM on both sides (Codex); report `mentions_copy` (Codex); serialized length (both); ranges moved by the trim (Neon); a filtered name dropped and counted, never the post refused (Neon); no page in `userInfo` (Neon); boundary spaces between tokens (Neon) |

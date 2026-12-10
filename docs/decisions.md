@@ -14732,12 +14732,22 @@ edge-case table with its three review rounds: docs/research/chat-timer-plan.md.
   the sender's Nudge puts the mentions of who said Late or nothing into the composer.
 - **Mute never removes what someone asked for**; Can't does. A leave or a block suppresses it until
   a tap on that device. A reminder Plain armed that disappears is never armed again.
-- **Live Activities**: at most two, the soonest ends, started while Plain is in front; label and
+- **Live Activities**: Plain starts one only while fewer than two are live, soonest end first, while it is in front; label and
   names only with Show Previews Always. The system asks "Allow Live Activities from Plain?" under
   the first card, whoever started it (verified on the test phone, §9.1): Plain adds no words of its
   own to that.
-- **The extension may only remove** a pending reminder, after every check it can make (§14.8 R1);
+- **The extension may only remove** a pending reminder, after every check it can make (§14 S14);
   it never adds or moves one. The device proof showed it could; the reviews kept it remove-only.
-- **Tier B ("Go for everyone", D3)** is server work on branch `chat-timer-server`: the server learns
-  which message is a countdown and when it ends, never words or answer values.
+- **Tier B ("Go for everyone", D3)**: the server learns which message is a countdown and when it
+  ends, never words or answer values.
+- **Tier B stays in the first version** (owner, 2026-12-10, asked whether to ship without it: "Keep
+  it, keep fixing."). Seven review rounds of point fixes did not converge, so its reconciliation was
+  redesigned (plan §13.0, §14.12) around one truth flowing one way: the sender's own bundles carry
+  the same facts to the server, which applies them with the fold's own checks; a pushed card's time
+  is written only by the server, a local card's only by Plain, words and buttons only by Plain; the
+  fold reaches a card only by ending it; a card gone without Plain ending it stays gone until a
+  reboot. Why: two writers of one card, two judges of validity and several meanings of "gone" were
+  the causes of every tier B finding. Cost: a sender's modified client can make its own card's time
+  differ from its bubble; the hourly cap now only hides the choice and skips the server's card, it
+  no longer makes a countdown text.
 - Dependencies: none new (ActivityKit and AppIntents are Apple's).

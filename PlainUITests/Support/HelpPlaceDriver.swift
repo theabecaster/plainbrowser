@@ -133,5 +133,8 @@ struct HelpPlaceDriver {
         let (app, probe) = open(id, timeout: 8)
         defer { app.terminate() }
         XCTAssertNil(probe, "\(id) opened where it does not apply", file: file, line: line)
+        // It ended as unavailable, not by a crash, a hang or a missing route.
+        let outcome = app.descendants(matching: .any)["helpPlace.outcome"].firstMatch
+        XCTAssertEqual(outcome.exists ? outcome.value as? String : nil, "unavailable", "\(id): how the Open ended", file: file, line: line)
     }
 }

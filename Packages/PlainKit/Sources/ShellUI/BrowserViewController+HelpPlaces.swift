@@ -338,6 +338,10 @@ extension BrowserViewController: HelpPlaceOpening {
             guard let row = Self.findView("menu.siteSettings", in: sheet.view) as? UIButton else {
                 return self.finishPlace(.missing, generation: generation)
             }
+            // No Appearance in this page's Site Settings: the row pulses, its menu stays shut.
+            guard Self.menuItem("menu.pageAppearance", in: row.menu) != nil else {
+                return self.mark(row, place: place, generation: generation)
+            }
             self.openMenu(of: row, marking: "menu.pageAppearance", place: place, generation: generation)
         }
     }
@@ -363,7 +367,9 @@ extension BrowserViewController: HelpPlaceOpening {
                 return finishPlace(.missing, generation: generation)
             }
             afterPlaceSettles(generation) { [weak self] in
-                guard let self, let gallery = self.tabsUI.gallery else { return }
+                guard let self else { return }
+                // The switcher closed meanwhile: the Open ends, never left open.
+                guard let gallery = self.tabsUI.gallery else { return self.finishPlace(.missing, generation: generation) }
                 guard place == .tabsPrivate else {
                     PlaceMark.noteShown(in: gallery.view, place: place.id)
                     return self.finishPlace(.shown, generation: generation)
@@ -374,7 +380,9 @@ extension BrowserViewController: HelpPlaceOpening {
                 // The switcher's own way to its Private side (the segment's slide), then the mark.
                 if self.tabsUI.galleryTabs?.isShowingPrivateTabs != true { side.sendActions(for: .primaryActionTriggered) }
                 self.afterPlaceSettles(generation) { [weak self] in
-                    self?.mark(side, place: place, generation: generation)
+                    guard let self else { return }
+                    guard Self.isOnScreen(side) else { return self.finishPlace(.missing, generation: generation) }
+                    self.mark(side, place: place, generation: generation)
                 }
             }
         }

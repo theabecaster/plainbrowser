@@ -99,7 +99,8 @@ private struct PlaceMarkScrolling: ViewModifier {
         ScrollViewReader { proxy in
             content
                 .environment(\.placeMark, request)
-                .onChange(of: request?.scrollTrigger) { _, trigger in
+                // `initial`: a request fired before this screen's first frame still runs.
+                .onChange(of: request?.scrollTrigger, initial: true) { _, trigger in
                     // A request set but not fired yet (token 0) waits for its `fire()`.
                     guard let request, let trigger, trigger.token > 0, request.marked == nil else { return }
                     // The least scroll that shows the whole row (nil anchor): a row in view stays
@@ -182,7 +183,7 @@ private struct PlaceMarkRow: ViewModifier {
         request.report(true)
         focused = true
         // A full-width row keeps the tint alone, as `PlaceMark.show` does for UIKit's.
-        let scales = !reduceMotion && (request.windowWidth <= 0 || width < request.windowWidth * FixedChoices.helpPlaceMarkScalesBelow)
+        let scales = !reduceMotion && (request.windowWidth <= 0 || (width > 0 && width < request.windowWidth * FixedChoices.helpPlaceMarkScalesBelow))
         withAnimation(PlaceMark.slowed(Motion.quick)) {
             tint = 1
             if scales { scale = Motion.pulseScale }

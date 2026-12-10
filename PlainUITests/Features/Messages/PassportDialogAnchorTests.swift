@@ -216,12 +216,13 @@ extension XCTestCase {
     }
 
     /// Swipes the Passport's list until `element` can be tapped (across the screen: a swipe within
-    /// one row barely moves the list at the large text sizes). On the Duo's inner screen XCUITest's swipe directions follow the device's
-    /// portrait orientation while the app is landscape, so up may move the list sideways: left
-    /// and right are tried after it, and the first that brings `element` in wins.
+    /// one row barely moves the list at the large text sizes). On the Duo's inner screen
+    /// XCUITest's swipe directions follow the device's orientation, not the app's (sideways in landscape, upside down held upright), so up may
+    /// move the list sideways or back: left, right and down are tried after it, and the first
+    /// that brings `element` in wins.
     @MainActor
     func scrollUntilHittable(_ app: XCUIApplication, _ element: XCUIElement) {
-        let swipes: [(XCUIElement) -> Void] = [{ $0.swipeUp() }, { $0.swipeLeft() }, { $0.swipeRight() }]
+        let swipes: [(XCUIElement) -> Void] = [{ $0.swipeUp() }, { $0.swipeLeft() }, { $0.swipeRight() }, { $0.swipeDown() }]
         var tries = swipes.flatMap { Array(repeating: $0, count: 6) }[...]
         // Wholly on the screen, not just its middle at the bottom edge, where a tap asked nothing.
         let window = app.windows.firstMatch

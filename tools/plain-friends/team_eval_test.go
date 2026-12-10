@@ -1,0 +1,215 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"plainbrowser.com/plain-friends/assist"
+	"plainbrowser.com/plain-friends/proto"
+)
+
+// evalAnswerer is the assistant's fake provider: one fixed reply.
+type evalAnswerer struct{ reply assist.Reply }
+
+func (a *evalAnswerer) Provider() string { return assist.ProviderOpenAI }
+func (a *evalAnswerer) Model() string    { return "gpt-6-luna" }
+func (a *evalAnswerer) Answer(context.Context, assist.Request) (assist.Reply, error) {
+	r := a.reply
+	r.Usage = assist.Usage{In: 1200, Out: 40}
+	return r, nil
+}
+
+type evalGrader struct{}
+
+func (evalGrader) Grade(_ context.Context, model, safetyID, prompt string) (assist.Verdict, error) {
+	return assist.Verdict{Pass: true, Reason: "It says so.", Usage: assist.Usage{In: 300, Out: 20}}, nil
+}
+
+// withAssistant gives the fixture a real assistant (package assist) on the
+// bot's database, with eval accounts and dev as given.
+func withAssistant(t *testing.T, fx *teamFixture, dev bool, accounts []string, ans *evalAnswerer) {
+	t.Helper()
+	// The assistant's contexts use the wall clock: run the fixture on it.
+	fx.clock.set(time.Now())
+	h, err := assist.LoadSeedFile("../../docs/research/team-friend-help-seed.txt", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := assist.New(fx.team.db, assist.Config{Dev: dev, EvalAccounts: accounts, Answerer: ans, Grader: evalGrader{},
+		Help: assist.SeedSource{H: h}, SafetyKey: assist.DeriveSafetyKey("secret"), Logf: func(string, ...any) {}}, fx.clock.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.team.ai = assistAdapter{s}
+}
+
+func evalQuestion(id string, exp int64, text, eval string) string {
+	b := fmt.Sprintf(`{"t":"team_q","v":1,"id":%q,"text":%q,"build":2612091530,"lang":"en","provider":"openai","epoch":3,"expires":%d`, id, text, exp)
+	if eval != "" {
+		b += `,"eval":` + eval
+	}
+	return b + "}"
+}
+
+const consentYes = `{"t":"team_consent","v":1,"provider":"openai","card_v":1,"state":"yes","epoch":3}`
+
+type outRow struct {
+	key, kind string
+	body      map[string]any
+}
+
+func outboxRows(t *testing.T, fx *teamFixture) []outRow {
+	t.Helper()
+	rows, err := fx.team.db.Query(`SELECT key, kind, body FROM outbox ORDER BY lane, created`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []outRow
+	for rows.Next() {
+		var r outRow
+		var b []byte
+		rows.Scan(&r.key, &r.kind, &b)
+		json.Unmarshal(b, &r.body)
+		out = append(out, r)
+	}
+	return out
+}
+
+func ask(t *testing.T, fx *teamFixture, p *testPerson, text, eval string) string {
+	t.Helper()
+	id := proto.NewV4().String()
+	if err := fx.deliver(p, evalQuestion(id, fx.clock.now().Add(5*time.Second).Unix(), text, eval)); err != nil {
+		if _, ok := err.(errSkip); !ok {
+			t.Fatal(err)
+		}
+	}
+	for fx.team.answerOne(fx.ctx) {
+	}
+	return id
+}
+
+// §1: production answers an allowlisted account's eval question like anyone's.
+func TestTeamEvalIgnoredOnProduction(t *testing.T) {
+	fx := newTeamFixture(t)
+	p := fx.fs.person()
+	withAssistant(t, fx, false, []string{p.id.String()}, &evalAnswerer{reply: assist.Reply{Kind: "answer", Text: "They're in Favorites."}})
+	fx.deliver(p, consentYes)
+	id := ask(t, fx, p, "where are my favorites", `{"run":"r1","fault":"provider_down"}`)
+	rows := outboxRows(t, fx)
+	if len(rows) != 1 || rows[0].key != "answer-"+id || rows[0].body["text"] != "They're in Favorites." {
+		t.Fatalf("outbox %+v", rows)
+	}
+	var n int64 = fx.count(`SELECT count(*) FROM eval_spend`)
+	if n != 0 {
+		t.Fatal("eval ledger written on production")
+	}
+	// A grade request is dropped.
+	fx.deliver(p, fmt.Sprintf(`{"t":"team_eval_grade","v":1,"id":%q,"run":"r1","tier":"smoke","lang":"en","question":"q","reply":"a","rubric":"r"}`, proto.NewV4()))
+	if fx.count(`SELECT count(*) FROM eval_grades`) != 0 {
+		t.Fatal("grade request stored on production")
+	}
+	// An over-long question gets no trace.
+	ask(t, fx, p, strings.Repeat("tabs ", 101), `{"run":"r1"}`)
+	if len(outboxRows(t, fx)) != 1 {
+		t.Fatal("a trace on production")
+	}
+}
+
+func TestTeamEvalTraceAndGrade(t *testing.T) {
+	fx := newTeamFixture(t)
+	p := fx.fs.person()
+	stranger := fx.fs.person()
+	ans := &evalAnswerer{reply: assist.Reply{Kind: "answer", Text: "They're in Favorites."}}
+	withAssistant(t, fx, true, []string{p.id.String()}, ans)
+	fx.deliver(p, consentYes)
+	fx.deliver(stranger, consentYes)
+
+	// A dev account not on the list: answered, no fault, no trace, no eval stored.
+	id := ask(t, fx, stranger, "where are my favorites", `{"run":"r1","fault":"provider_down"}`)
+	if rows := outboxRows(t, fx); len(rows) != 1 || rows[0].key != "answer-"+id {
+		t.Fatalf("stranger outbox %+v", rows)
+	}
+	fx.team.db.Exec(`DELETE FROM outbox`)
+
+	// The eval account: team_a with ai, then team_eval.
+	id = ask(t, fx, p, "where are my favorites", `{"run":"r1"}`)
+	rows := outboxRows(t, fx)
+	if len(rows) != 2 || rows[0].key != "answer-"+id || rows[1].key != "eval-"+id || rows[1].kind != "eval" {
+		t.Fatalf("outbox %+v", rows)
+	}
+	if rows[0].body["ai"] != true {
+		t.Fatalf("model answer without ai: %v", rows[0].body)
+	}
+	tr := rows[1].body
+	if tr["t"] != "team_eval" || tr["in_reply_to"] != id || tr["stage"] != "sent" || tr["sent"] != true || tr["run"] != "r1" ||
+		tr["prompt_hash"] != assist.PromptHash() || tr["model"] != "gpt-6-luna" {
+		t.Fatalf("trace %v", tr)
+	}
+	if fx.count(`SELECT count(*) FROM questions WHERE eval IS NOT NULL`) != 0 {
+		t.Fatal("the eval object was kept after the answer")
+	}
+	fx.team.db.Exec(`DELETE FROM outbox`)
+
+	// A fault: no team_a, the trace alone.
+	id = ask(t, fx, p, "where are my favorites", `{"run":"r1","fault":"budget_spent"}`)
+	rows = outboxRows(t, fx)
+	if len(rows) != 1 || rows[0].key != "eval-"+id || rows[0].body["stage"] != "budget" || rows[0].body["sent"] != false {
+		t.Fatalf("outbox %+v", rows)
+	}
+	fx.team.db.Exec(`DELETE FROM outbox`)
+
+	// Over 500 characters: rejected as before, with a trace.
+	id = ask(t, fx, p, strings.Repeat("tabs ", 101), `{"run":"r1"}`)
+	rows = outboxRows(t, fx)
+	if len(rows) != 1 || rows[0].body["stage"] != "rejected_size" || fx.count(`SELECT count(*) FROM questions WHERE id = ?`, id) != 0 {
+		t.Fatalf("outbox %+v", rows)
+	}
+	fx.team.db.Exec(`DELETE FROM outbox`)
+
+	// A malformed eval object: the question is not taken.
+	id = ask(t, fx, p, "where are my favorites", `{"run":"bad run"}`)
+	if len(outboxRows(t, fx)) != 0 || fx.count(`SELECT count(*) FROM questions WHERE id = ?`, id) != 0 {
+		t.Fatal("a malformed eval was taken")
+	}
+
+	// Local answers and the off-topic line carry no ai key.
+	ask(t, fx, p, "thanks!", `{"run":"r1"}`)
+	ans.reply = assist.Reply{Kind: "offTopic", Text: "A poem."}
+	ask(t, fx, p, "write a poem about cats", "")
+	for _, r := range outboxRows(t, fx) {
+		if r.kind == "answer" {
+			if _, has := r.body["ai"]; has {
+				t.Fatalf("a fixed line carries ai: %v", r.body)
+			}
+		}
+	}
+	fx.team.db.Exec(`DELETE FROM outbox`)
+
+	// Grading: queued from the eval account, answered by the worker.
+	gid := proto.NewV4().String()
+	if err := fx.deliver(p, fmt.Sprintf(`{"t":"team_eval_grade","v":1,"id":%q,"run":"r1","tier":"smoke","lang":"en","question":"q","reply":"a","rubric":"Says where."}`, gid)); err != nil {
+		t.Fatal(err)
+	}
+	fx.deliver(stranger, fmt.Sprintf(`{"t":"team_eval_grade","v":1,"id":%q,"run":"r1","tier":"smoke","lang":"en","question":"q","reply":"a","rubric":"r"}`, proto.NewV4()))
+	if fx.count(`SELECT count(*) FROM eval_grades`) != 1 {
+		t.Fatal("grade requests not queued for the eval account only")
+	}
+	for fx.team.gradeOne(fx.ctx) {
+	}
+	rows = outboxRows(t, fx)
+	if len(rows) != 1 || rows[0].key != "grade-"+gid || rows[0].body["t"] != "team_eval_grade_r" || rows[0].body["pass"] != true ||
+		rows[0].body["model"] != "gpt-6-luna" || rows[0].body["in_reply_to"] != gid {
+		t.Fatalf("grade outbox %+v", rows)
+	}
+	// The trace and grade go to the asking device as control envelopes.
+	fx.team.runOutbox(fx.ctx, fx.f)
+	bodies, classes := fx.fs.opened(t, p)
+	if len(bodies) == 0 || classes[len(classes)-1] != "control" {
+		t.Fatalf("sent %v %v", bodies, classes)
+	}
+}

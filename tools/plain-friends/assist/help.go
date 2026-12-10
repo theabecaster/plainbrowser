@@ -163,7 +163,7 @@ func addPhrases(h *Help, group, lang string, list []string) {
 // "=== id | title | keys, … | place" followed by the article's text. The
 // seed is English only; its keys mix English and Spanish, as written.
 func ParseHelpSeed(data []byte, build int64) (*Help, error) {
-	h := &Help{Build: build, Phrases: map[string]map[string][]string{}, Lines: map[string]map[string]string{}}
+	h := &Help{Build: build, Phrases: map[string]map[string][]string{}, Lines: map[string]map[string]string{}, Hash: HashBytes(data)}
 	var cur *HelpArticle
 	var body []string
 	flush := func() {

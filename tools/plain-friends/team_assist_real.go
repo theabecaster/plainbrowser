@@ -6,6 +6,8 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"time"
 
 	"plainbrowser.com/plain-friends/assist"
@@ -18,6 +20,9 @@ func newAssistant(db *sql.DB, cfg TeamConfig, _ func(string) string) (Assistant,
 	if cfg.AIOff {
 		c.Off = true // PLAIN_TEAM_AI=off: never call the provider
 	}
+	// The safety identifier's key, derived from the bot's secret; the secret
+	// itself never reaches the assistant.
+	c.SafetyKey = assist.DeriveSafetyKey(cfg.Secret)
 	s, err := assist.New(db, c, time.Now)
 	if err != nil {
 		return nil, err
@@ -37,9 +42,93 @@ func statusOfAssistant(ctx context.Context, db *sql.DB, _ func(string) string) (
 }
 
 func (a assistAdapter) Handle(ctx context.Context, q AssistQuestion) (AssistOutcome, error) {
-	o, err := a.s.Handle(ctx, assist.Question{Account: q.Account, Device: q.Device, ID: q.ID, Text: q.Text, Lang: q.Lang,
-		Provider: q.Provider, Build: q.Build, Epoch: q.Epoch, Expires: q.Expires, Received: q.Received})
-	return AssistOutcome{Send: o.Send, Kind: o.Kind, Text: o.Text, Place: o.Place, Offer: o.Offer, Deadline: o.Deadline}, err
+	aq := assist.Question{Account: q.Account, Device: q.Device, ID: q.ID, Text: q.Text, Lang: q.Lang,
+		Provider: q.Provider, Build: q.Build, Epoch: q.Epoch, Expires: q.Expires, Received: q.Received}
+	if q.Eval != nil {
+		aq.Eval, _ = decodeEval(q.Eval) // invalid: no eval, an ordinary question
+	}
+	o, err := a.s.Handle(ctx, aq)
+	out := AssistOutcome{Send: o.Send, Kind: o.Kind, Text: o.Text, Place: o.Place, Offer: o.Offer, Deadline: o.Deadline, AI: o.AI}
+	if o.Trace != nil {
+		b, _ := json.Marshal(o.Trace)
+		json.Unmarshal(b, &out.Trace)
+	}
+	return out, err
+}
+
+// evalWire is a team_q's eval object as sent and as stored.
+type evalWire struct {
+	Run   string `json:"run"`
+	Fault string `json:"fault"`
+	Reply *struct {
+		Kind  string `json:"kind"`
+		Text  string `json:"text"`
+		Place string `json:"place"`
+		Offer string `json:"offer"`
+	} `json:"reply,omitempty"`
+	History *[][]string `json:"history,omitempty"`
+}
+
+func decodeEval(raw []byte) (*assist.Eval, error) {
+	var w evalWire
+	if err := json.Unmarshal(raw, &w); err != nil {
+		return nil, err
+	}
+	e := &assist.Eval{Run: w.Run, Fault: w.Fault}
+	if w.Reply != nil {
+		e.Reply = &assist.Reply{Kind: w.Reply.Kind, Text: w.Reply.Text, Place: w.Reply.Place, Offer: w.Reply.Offer}
+	}
+	if w.History != nil {
+		e.History = [][2]string{}
+		for _, p := range *w.History {
+			if len(p) != 2 {
+				return nil, errors.New("history")
+			}
+			e.History = append(e.History, [2]string{p[0], p[1]})
+		}
+	}
+	if err := e.Validate(); err != nil {
+		return nil, err
+	}
+	return e, nil
+}
+
+func (a assistAdapter) EvalAllowed(account string) bool { return a.s.EvalAllowed(account) }
+
+func (a assistAdapter) ParseEval(raw []byte) ([]byte, error) {
+	if _, err := decodeEval(raw); err != nil {
+		return nil, err
+	}
+	var w evalWire
+	json.Unmarshal(raw, &w)
+	return json.Marshal(w) // stored without unknown members
+}
+
+func (a assistAdapter) Grade(ctx context.Context, account string, body []byte) (map[string]any, bool) {
+	var g struct {
+		Run      string `json:"run"`
+		Tier     string `json:"tier"`
+		Lang     string `json:"lang"`
+		Question string `json:"question"`
+		Reply    string `json:"reply"`
+		Rubric   string `json:"rubric"`
+	}
+	if err := json.Unmarshal(body, &g); err != nil {
+		if !a.s.EvalAllowed(account) {
+			return nil, false
+		}
+		return map[string]any{"error": assist.GradeErrMalformed}, true
+	}
+	r, ok := a.s.Grade(ctx, assist.GradeRequest{Account: account, Run: g.Run, Tier: g.Tier, Lang: g.Lang,
+		Question: g.Question, Reply: g.Reply, Rubric: g.Rubric})
+	if !ok {
+		return nil, false
+	}
+	if r.Error != "" {
+		return map[string]any{"error": r.Error}, true
+	}
+	return map[string]any{"pass": r.Pass, "reason": r.Reason, "model": r.Model, "cost_nusd": r.CostNUSD,
+		"usage": map[string]any{"in": r.Usage.In, "cached": r.Usage.CachedIn, "cache_write": r.Usage.CacheWriteIn, "out": r.Usage.Out}}, true
 }
 
 func (a assistAdapter) Maintain(ctx context.Context) error { return a.s.Maintain(ctx) }

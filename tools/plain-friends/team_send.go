@@ -49,7 +49,7 @@ func (t *Team) runOutbox(ctx context.Context, f *Friend) {
 		if ctx.Err() != nil || fatal.isStopping() {
 			return
 		}
-		if t.gate != nil && r.Kind != "answer" && r.Wall > confirmed {
+		if t.gate != nil && r.Kind != "answer" && r.Kind != "eval" && r.Wall > confirmed {
 			continue // not in the replica yet
 		}
 		if r.Lane == laneGreet {
@@ -135,7 +135,7 @@ func (t *Team) sendRow(ctx context.Context, f *Friend, r outboxRow) bool {
 		}
 	}
 	s := Send{Conv: dm, Body: r.Body, To: func(a proto.ID) bool { return a == r.Account }}
-	if r.Kind == "answer" {
+	if r.Kind == "answer" || r.Kind == "eval" {
 		dev := r.Device
 		s.Class, s.Device = proto.ClassControl, &dev
 	} else {

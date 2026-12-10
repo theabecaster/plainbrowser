@@ -253,6 +253,7 @@ final class SyncedSecretStore: SecretStore, @unchecked Sendable {
     func delete(_ item: SecretItem) throws { try store(item).delete(item) }
     func prekeyIDs() throws -> [ID16] { try local.prekeyIDs() }
     func syncedAccountKeyIDs(_ account: ID16) throws -> [Bytes32] { try cloud.syncedAccountKeyIDs(account) }
+    func localAccountKeyAccounts() throws -> [ID16] { try local.localAccountKeyAccounts() }
     func deleteDeviceItems() throws { try local.deleteDeviceItems() }
 }
 

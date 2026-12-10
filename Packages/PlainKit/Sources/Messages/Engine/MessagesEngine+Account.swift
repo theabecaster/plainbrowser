@@ -416,45 +416,14 @@ extension MessagesEngine {
         // it is the one the server's list is signed by (key-recovery-design §7.3).
         let local = try? config.secrets.localAccountKey(account)
         if let local, let serverHead, local.key.publicKey == serverHead.list.accountKey,
-           local.provenance == .joined || accountKey?.publicKey != serverHead.list.accountKey,
-           !(replaceKey && local.provenance == .joined)
+           accountKey?.publicKey != serverHead.list.accountKey, !(replaceKey && local.provenance == .joined)
         {
-            // A key a scan brought signs only a list that is the one sealed with it or chains
-            // from it: a server replaying an older list, or one it made up, is refused. That
-            // holds however else the key came meanwhile: iCloud Keychain bringing the same key
-            // does not skip the check.
-            // The checkpoint as the session holds it now (a join may have finished while the list
-            // was fetched); a joined key without one is an orphan from an earlier sign-in and goes.
-            if local.provenance == .joined {
-                if let version = self.session?.joinCheckpointVersion,
-                   let hash = self.session?.joinCheckpointHash.flatMap(Hex.decode).flatMap(Bytes32.init)
-                {
-                    guard serverHead.isSignedByOwnKey else { throw MessagesError.server(code: "join_checkpoint") }
-                    do {
-                        try await verifyJoinCheckpoint(
-                            account: account, key: local.key.publicKey, checkpoint: .init(version: version, listHash: hash), token: token,
-                            head: serverHead
-                        )
-                        try stillCurrent(epoch, token)
-                        accountKey = local.key
-                    } catch is JoinRefusal {
-                        // The list does not chain from the one sealed with the key: it is not
-                        // trusted, and setup asks again (a scan, or Start Fresh) instead of
-                        // stopping here for good. The same key from iCloud Keychain does not
-                        // sign it either: the server is refused, and the check stays for the
-                        // next try.
-                        try stillCurrent(epoch, token)
-                        if accountKey?.publicKey == local.key.publicKey { throw MessagesError.server(code: "join_checkpoint") }
-                        try? config.secrets.deleteLocalAccountKey(account)
-                        self.session?.joinCheckpointVersion = nil
-                        self.session?.joinCheckpointHash = nil
-                        saveSession()
-                    }
-                } else {
-                    try? config.secrets.deleteLocalAccountKey(account)
-                }
-            } else {
+            // A key a scan brought serves with the checkpoint it came with, checked below before
+            // it signs anything; one without (an orphan from an earlier sign-in) goes.
+            if local.provenance != .joined || joinCheckpoint(for: local.key.publicKey) != nil {
                 accountKey = local.key
+            } else {
+                try? config.secrets.deleteLocalAccountKey(account)
             }
         }
         // Signed out while the list was read: nothing below may write a key for this session.
@@ -494,6 +463,11 @@ extension MessagesEngine {
                 // seconds. A first-time user sees "Waiting for iCloud Keychain", never a dead end.
                 keyWanted = (account, serverHead.list.accountKey)
                 accountKey = try await waitForAccountKey(account, serverHead.list.accountKey, asked: asked, epoch: epoch, token: token)
+            }
+            if let key = accountKey, key.publicKey == serverHead.list.accountKey, !replacing,
+               try await headPassesJoinCheckpoint(serverHead, key: key, account: account, token: token, epoch: epoch) == false
+            {
+                accountKey = nil
             }
             if let accountKey, accountKey.publicKey == serverHead.list.accountKey, !replacing {
                 // The key is here: the ask, if it was up, gives way to the work. (Start Fresh at
@@ -1584,6 +1558,52 @@ extension MessagesEngine {
     /// `notice` is the line the signed-out Passport shows (an account deleted elsewhere).
     func eraseLocal(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) async {
         eraseLocalNow(deleteAccountKey: deleteAccountKey, notice: notice)
+    }
+
+    /// The checkpoint a scan brought with `key`, if this session has one for it. A session
+    /// from before the key was kept with it holds it for the joined copy's key.
+    func joinCheckpoint(for key: Bytes32) -> DeviceJoin.Checkpoint? {
+        guard let session, let version = session.joinCheckpointVersion,
+              let hash = session.joinCheckpointHash.flatMap(Hex.decode).flatMap(Bytes32.init)
+        else { return nil }
+        let owner: Bytes32? = if let hex = session.joinCheckpointKey {
+            Hex.decode(hex).flatMap(Bytes32.init)
+        } else if let account = ID16(uuidString: session.accountID),
+                  let local = try? config.secrets.localAccountKey(account), local.provenance == .joined {
+            local.key.publicKey
+        } else {
+            nil
+        }
+        guard owner == key else { return nil }
+        return .init(version: version, listHash: hash)
+    }
+
+    /// The one check before `key` signs a list on `head` at enrollment, wherever the key came
+    /// from (a scan, iCloud Keychain, a wait for it): a head signed by a key a scan brought must
+    /// be the list sealed with it or chain from it, so a server replaying an older list, or one
+    /// it made up, is refused (protocol §6A step 4). True: no checkpoint, or it holds. False:
+    /// it fails and this phone's copy was all there was; that copy goes and setup asks again
+    /// (a scan, or Start Fresh). Throws when iCloud Keychain holds the key too: the server is
+    /// refused and tried again later. The checkpoint stays either way.
+    private func headPassesJoinCheckpoint(
+        _ head: SignedDeviceList, key: AccountKey, account: ID16, token: String, epoch: Int
+    ) async throws -> Bool {
+        guard let checkpoint = joinCheckpoint(for: key.publicKey) else { return true }
+        do {
+            guard head.isSignedByOwnKey else { throw JoinRefusal.failed }
+            try await verifyJoinCheckpoint(account: account, key: key.publicKey, checkpoint: checkpoint, token: token, head: head)
+            try stillCurrent(epoch, token)
+            return true
+        } catch is JoinRefusal {
+            try stillCurrent(epoch, token)
+            if let local = try? config.secrets.localAccountKey(account), local.provenance == .joined, local.key == key {
+                try? config.secrets.deleteLocalAccountKey(account)
+            }
+            if (try? config.secrets.accountKey(account, signing: key.publicKey)) != nil {
+                throw MessagesError.server(code: "join_checkpoint")
+            }
+            return false
+        }
     }
 
     /// `eraseLocal` without a suspension point, for callers that must erase exactly the account

@@ -383,10 +383,11 @@ struct NewDeviceJoinTests {
         #expect(try new.secrets.read(.pendingAccountKey(account)) == nil)
     }
 
-    /// A scan brought the key and its checkpoint, and enrollment has not finished when iCloud
-    /// Keychain brings the same key: a server showing a list older than the checkpoint is still
-    /// refused, and nothing is enrolled on it.
-    @Test func iCloudBringingAJoinedKeyNeverSkipsItsCheckpoint() async throws {
+    /// A scan brought the key and its checkpoint, and enrollment has not finished when the
+    /// server shows a list older than the checkpoint: the phone's copy goes and setup asks again;
+    /// iCloud Keychain bringing the same key later is refused the same way, and nothing is ever
+    /// enrolled on that list.
+    @Test func aJoinedKeysCheckpointHoldsHoweverTheKeyComes() async throws {
         let server = FakeServer()
         let (oldCloud, newCloud) = (InMemorySecretStore(), InMemorySecretStore())
         let old = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: oldCloud)
@@ -405,21 +406,30 @@ struct NewDeviceJoinTests {
         let account = try #require(ID16(uuidString: await new.accountID))
         await new.engine.startJoinCode(isPad: false)
         let text = try await shownCode(new)
-        await server.fail("/v1/devices", times: 1000)
+        // Enrollment fails throughout: a try that read the newer list never lands.
+        await server.fail("/v1/devices", times: 100_000)
         let allowing = Task { try? await old.engine.allowJoin(try await old.engine.inspectJoin(text: text)) }
         defer { allowing.cancel() }
         try await eventually("the joined key kept, unenrolled") {
             await new.probe.joinCode == .idle && (try? new.secrets.localAccountKey(account))?.provenance == .joined
         }
         let joined = try #require(try new.secrets.localAccountKey(account)).key
-        try newCloud.store(joined, account: account)
         await server.restoreList(of: "ana", shown: true)
-        let reads = await server.count("GET /v1/accounts/\(account.uuidString)/devices")
-        let enrollments = await server.exact("POST /v1/devices")
-        await server.fail("/v1/devices", times: 0)
         await new.engine.setActive(true)
-        try await eventually("two more tries") { await server.count("GET /v1/accounts/\(account.uuidString)/devices") >= reads + 2 }
-        #expect(await server.exact("POST /v1/devices") == enrollments, "enrolled on a list older than the checkpoint")
+        try await eventually("the copy gone, the ask again") {
+            await new.probe.setupStep == .keyMissing && (try? new.secrets.localAccountKey(account)) == nil
+        }
+
+        // iCloud Keychain brings the same key: the older list is still refused. Once two tries
+        // began after it came, every enrollment after that came from a try that read the older
+        // list (the tries run one at a time).
+        let devices = "GET /v1/accounts/\(account.uuidString)/devices"
+        let reads = await server.count(devices)
+        try newCloud.store(joined, account: account)
+        try await eventually("tries with the key from iCloud") { await server.count(devices) >= reads + 2 }
+        let enrollments = await server.exact("POST /v1/devices")
+        try await eventually("two more tries") { await server.count(devices) >= reads + 4 }
+        #expect(await server.exact("POST /v1/devices") == enrollments, "tried to enroll on a list older than the checkpoint")
         #expect(await !new.probe.account.isReady)
     }
 

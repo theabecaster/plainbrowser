@@ -86,10 +86,13 @@ struct StoredSession: Codable, Sendable, Equatable {
     /// stays across returns to Plain and launches: the short wait before it never runs twice for
     /// one sign-in (docs/research/new-device-keys.md §3.1).
     var keyAsked: Bool?
-    /// The list the device that let this one in had accepted (Use Another Device): the head
-    /// this phone enrolls under must be it or chain from it (protocol §6A step 4).
+    /// The list the device that let this one in had accepted (Use Another Device): a head
+    /// signed by the key it brought (`joinCheckpointKey`) must be it or chain from it before
+    /// this phone enrolls under it, however the key came (protocol §6A step 4). It stays for the
+    /// session: a check that fails never drops it, and only a newer scan replaces it.
     var joinCheckpointVersion: UInt64?
     var joinCheckpointHash: String?
+    var joinCheckpointKey: String?
 }
 
 /// Why a profile waits for the server (protocol §9A "Writing").

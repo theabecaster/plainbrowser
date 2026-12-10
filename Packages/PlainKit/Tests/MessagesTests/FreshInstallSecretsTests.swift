@@ -28,6 +28,29 @@ struct FreshInstallSecretsTests {
         #expect(try FreshInstallSecrets(base, defaults: defaults).read(.session) == Data(repeating: 9, count: 32))
     }
 
+    /// The deleted install's own copies of account keys: a key a scan brought goes, as does one
+    /// made here that iCloud Keychain holds; one made here that only this phone holds stays for
+    /// the account's next sign-in, and so does a Start Fresh's pending key.
+    @Test func aNewInstallDropsOnlySettledCopiesOfAccountKeys() throws {
+        let base = InMemorySecretStore()
+        let (joined, synced, unsynced) = (ID16.random(), ID16.random(), ID16.random())
+        let old = AccountKey().publicKey
+        try base.storeJoined(AccountKey(), account: joined)
+        let syncedKey = AccountKey()
+        try base.storeMade(syncedKey, replacing: old, account: synced)
+        try base.store(syncedKey, account: synced)
+        try base.storeMade(AccountKey(), replacing: old, account: unsynced)
+        let pending = Data(repeating: 5, count: 32)
+        try base.write(.pendingAccountKey(unsynced), pending)
+
+        let store = FreshInstallSecrets(base, defaults: defaults())
+        #expect(try store.localAccountKey(joined) == nil)
+        #expect(try store.localAccountKey(synced) == nil)
+        #expect(try store.accountKey(synced, signing: syncedKey.publicKey) != nil)
+        #expect(try store.localAccountKey(unsynced) != nil)
+        #expect(try store.read(.pendingAccountKey(unsynced)) == pending)
+    }
+
     /// An update from a build before the mark (review M9): Messages' files are there, so the
     /// session and keys are this install's. Marked, nothing deleted.
     @Test func anUpdateKeepsItsSessionAndKeys() throws {

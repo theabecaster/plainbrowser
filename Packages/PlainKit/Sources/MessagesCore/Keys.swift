@@ -206,6 +206,9 @@ public protocol SecretStore: Sendable {
     /// The public keys of the account's own account-key items in iCloud Keychain
     /// (`SecretItem.syncedAccountKey`), read from their names only.
     func syncedAccountKeyIDs(_ account: ID16) throws -> [Bytes32]
+    /// The accounts this device holds its own copy of a key for (`SecretItem.localAccountKey`),
+    /// read from the items' names only. App only.
+    func localAccountKeyAccounts() throws -> [ID16]
     /// Sign Out (protocol §4 rule 4): deletes every `ThisDeviceOnly` item and never the account
     /// key, because deleting a synchronizable item deletes it on every device of the Apple Account.
     func deleteDeviceItems() throws
@@ -246,6 +249,19 @@ extension SecretStore {
     public func deleteLocalAccountKey(_ account: ID16) throws {
         try delete(.localAccountKey(account))
         try delete(.replacedAccountKey(account))
+    }
+
+    /// Drops this device's copy of the account's key where nothing needs it: a key a scan
+    /// brought, or one made here that iCloud Keychain holds. A key nothing has settled (a made
+    /// key iCloud Keychain does not hold; a Start Fresh's pending key, never touched here) stays
+    /// until a list read proves what it is (protocol §6A rule 6).
+    public func dropSettledLocalCopy(_ account: ID16) throws {
+        guard let local = try localAccountKey(account) else { return }
+        let settled: Bool = switch local.provenance {
+        case .joined: true
+        case .made: try accountKey(account, signing: local.key.publicKey) != nil
+        }
+        if settled { try deleteLocalAccountKey(account) }
     }
 
     /// Every account key iCloud Keychain holds for the account: its own items, then the item
@@ -370,6 +386,13 @@ public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
     public func prekeyIDs() throws -> [ID16] {
         withItems { items in
             items.keys.compactMap { if case .prekey(let id) = $0 { id } else { nil } }.sorted()
+        }
+    }
+
+    public func localAccountKeyAccounts() throws -> [ID16] {
+        if process == .appExtension { throw SecretStoreError.appOnly }
+        return withItems { items in
+            items.keys.compactMap { if case .localAccountKey(let id) = $0 { id } else { nil } }.sorted { $0.hex < $1.hex }
         }
     }
 

@@ -290,6 +290,7 @@ extension MessagesEngine {
             // list it must chain from (enrollment would drop it as an orphan).
             session?.joinCheckpointVersion = payload.checkpoint.version
             session?.joinCheckpointHash = payload.checkpoint.listHash.hex
+            session?.joinCheckpointKey = key.publicKey.hex
             saveSession()
             try config.secrets.storeJoined(key, account: account)
         } catch let error as APIError where error.isUnknownOutcome || error.status == 429 || (error.status ?? 0) >= 500 {
@@ -596,18 +597,8 @@ extension MessagesEngine {
         try? FileManager.default.removeItem(at: url)
     }
 
-    /// Drops this device's copy of the account's key where nothing needs it: a key a scan
-    /// brought, or one made here that iCloud Keychain holds. A key nothing has settled (a Start
-    /// Fresh's pending key; a made key iCloud Keychain does not hold) stays until a list read
-    /// proves what it is: the sign-out's pass, or this account's next enrollment here.
-    func dropSettledCopies(_ account: ID16) {
-        guard let local = try? config.secrets.localAccountKey(account) else { return }
-        let settled: Bool = switch local.provenance {
-        case .joined: true
-        case .made: (try? config.secrets.accountKey(account, signing: local.key.publicKey)) != nil
-        }
-        if settled { try? config.secrets.deleteLocalAccountKey(account) }
-    }
+    /// Drops this device's copy of the account's key where nothing needs it (`SecretStore.dropSettledLocalCopy`).
+    func dropSettledCopies(_ account: ID16) { try? config.secrets.dropSettledLocalCopy(account) }
 
     /// The accounts whose keys wait here for a sign-out to reach the server.
     func accountsWaitingForSignOut() -> [ID16] {

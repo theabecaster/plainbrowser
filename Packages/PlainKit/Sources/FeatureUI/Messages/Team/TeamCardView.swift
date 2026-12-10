@@ -239,7 +239,8 @@ final class TeamPlaceRow: UIControl {
         title.font = m.titleFont(fonts)
         title.text = place.title
         detail.font = fonts.cardMeta
-        detail.text = [place.whereLine, value].compactMap { $0 }.joined(separator: " · ")
+        // A place with no value to show ("") shows where it is alone, never a dangling dot.
+        detail.text = [place.whereLine, value].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         open.font = fonts.cardMeta
         let line = availability.line
         open.text = line ?? TeamWording.open + " ›"

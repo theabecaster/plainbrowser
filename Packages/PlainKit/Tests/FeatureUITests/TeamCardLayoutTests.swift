@@ -92,6 +92,21 @@ import UIKit
         #expect(!row.isEmojiOnly)
     }
 
+    /// An automatic answer is plain text: an address in it is never a link, whatever the server's
+    /// checks let through. Abe's own words keep their links.
+    @Test func anAutomaticAnswerHasNoLinks() {
+        let team = ChatPerson(id: UUID(), name: "Plain Team", handle: "plain.team")
+        for byline in [ChatTeamMark.Byline.automatic, .abe] {
+            var message = ChatMessage(id: UUID(), sender: team, isOwn: false,
+                                      text: "See https://example.com for more.", date: Date())
+            message.team = ChatTeamMark(byline: byline, places: [], isLocal: false)
+            let timeline = ChatTimeline(messages: [message], isGroup: false, now: Date())
+            let rows = ChatMeasurer.measure(timeline.rows, width: 390, isGroup: false, fonts: ChatFonts(category: .large))
+            let links = rows.flatMap(\.links)
+            #expect(links.isEmpty == (byline == .automatic), "\(byline)")
+        }
+    }
+
     /// Right to left, a place's row mirrors: its glyph on the right of its name, Open on the left.
     @Test func aPlaceRowMirrorsRightToLeft() {
         let fonts = ChatFonts(category: .large)

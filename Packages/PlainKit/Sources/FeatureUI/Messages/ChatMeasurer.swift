@@ -546,7 +546,11 @@ nonisolated enum ChatMeasurer {
                 .foregroundColor: isWaiting ? fonts.quietText : textColor,
             ])
             if !isWaiting, !emojiOnly {
-                layout.links = shown?.links ?? links(in: text)
+                // An automatic answer is plain text: nothing in it is tappable, whatever the
+                // server's checks let through (assistant guardrails, point A). Abe's words keep
+                // their links.
+                let automatic = message.team?.byline == .automatic
+                layout.links = automatic ? [] : shown?.links ?? links(in: text)
                 for link in layout.links {
                     attributed.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: link.range)
                 }

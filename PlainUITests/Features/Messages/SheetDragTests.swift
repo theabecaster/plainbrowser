@@ -133,6 +133,10 @@ final class SheetDragTests: XCTestCase {
         XCTAssertLessThanOrEqual(summary.value("heightChanges"), 1, "\(scene) \(label): the page relaid out while dragged: \(summary.line)")
         // A body or two may run as the finger lands or lifts; never one a frame.
         XCTAssertLessThanOrEqual(summary.value("bodies"), 4, "\(scene) \(label): the page's bodies ran while dragged: \(summary.line)")
+        // The trace stops where the keyboard moved on its own (a sprung-back drag can end
+        // editing): after the sheet stopped is the keyboard's change, while it moved is not
+        // allowed to hide the drag's frames.
+        XCTAssertLessThanOrEqual(summary.value("keyboardMoved"), 1, "\(scene) \(label): the keyboard moved during the drag: \(summary.line)")
     }
 
     struct Summary {

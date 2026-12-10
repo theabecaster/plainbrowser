@@ -9,6 +9,11 @@ import UIKit
 /// times the screen's SwiftUI bodies ran and the sheet laid out. A dragged sheet should move as
 /// one picture: no new content height and no body while it moves.
 ///
+/// A run stops at the keyboard's own move: a keyboard that goes or comes as the sheet settles (a
+/// sprung-back drag can end editing, on origin/dev too) relays the page out once for its new
+/// room, which is the keyboard's change and not the drag's. The summary says so:
+/// `keyboardMoved=1` once the sheet had stopped, `2` while it still moved (a test fails that).
+///
 /// The page's scroll is recorded too. On a short screen the page stands scrolled to keep the
 /// focused field above the keyboard, and a drag down then takes the page back to its top before
 /// the sheet itself moves (UIKit's sheet and scroll view, as everywhere in iOS): that drag is a
@@ -66,6 +71,13 @@ enum SheetDragTrace {
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         self.observer = observer
+        keyboardObserver = NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                if !frames.isEmpty, keyboardMovedAt == nil { keyboardMovedAt = frames.count }
+            }
+        }
         let link = CADisplayLink(target: Ticker.shared, selector: #selector(Ticker.tick(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
@@ -79,6 +91,8 @@ enum SheetDragTrace {
         link = nil
         if let observer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
         observer = nil
+        if let keyboardObserver { NotificationCenter.default.removeObserver(keyboardObserver) }
+        keyboardObserver = nil
         reset()
     }
 
@@ -98,6 +112,7 @@ enum SheetDragTrace {
         frames = []
         stillFrames = 0
         stillSince = nil
+        keyboardMovedAt = nil
         runs = 0
         busy = 0
         busySince = 0
@@ -121,6 +136,9 @@ enum SheetDragTrace {
     private static weak var content: UIView?
     private static var link: CADisplayLink?
     private static var observer: CFRunLoopObserver?
+    private static var keyboardObserver: NSObjectProtocol?
+    /// How many frames the run had when the keyboard began to move: the run ends there.
+    private static var keyboardMovedAt: Int?
     private static var busySince: CFTimeInterval = 0
     private static var busy: CFTimeInterval = 0
     private static var bodies: [String: Int] = [:]
@@ -225,12 +243,18 @@ enum SheetDragTrace {
 
     private static func finish(in view: UIView, from rest: (sheetY: CGFloat, scrollY: CGFloat, height: CGFloat)) {
         // `run`: the frames that moved (its length and late frames). `all`: those and the still
-        // quarter second after them, whose work (a relayout as the finger lifts) counts too.
-        let all = frames
-        let run = all.dropLast(stillFrames)
+        // quarter second after them, whose work (a relayout as the finger lifts) counts too. Both
+        // end where the keyboard began to move.
+        let cut = min(keyboardMovedAt ?? frames.count, frames.count)
+        let all = Array(frames.prefix(cut))
+        let run = all.prefix(max(0, min(cut, frames.count - stillFrames)))
+        // 0: the keyboard stood still; 1: it moved once the sheet had stopped; 2: while it moved.
+        let moving = frames.count - stillFrames
+        let keyboardMoved = keyboardMovedAt.map { $0 < moving ? 2 : 1 } ?? 0
         frames = []
         stillFrames = 0
         stillSince = nil
+        keyboardMovedAt = nil
         // Every run is published, a single moving frame too: the test tells an undersampled
         // drag (a starved Mac) from no drag at all.
         guard !run.isEmpty else { return }
@@ -257,9 +281,9 @@ enum SheetDragTrace {
         let scrollTravel = all.map { abs($0.scrollY - rest.scrollY) }.max() ?? 0
         let byName = names.keys.sorted().map { "\($0):\(names[$0] ?? 0)" }.joined(separator: ",")
         let summary = String(
-            format: "run=%d frames=%d heightChanges=%d bodies=%d layouts=%d late=%d busyMedianMs=%.2f busyMaxMs=%.2f busyTotalMs=%.1f sheetTravel=%.0f scrollTravel=%.0f ms=%.0f which=%@",
+            format: "run=%d frames=%d heightChanges=%d bodies=%d layouts=%d late=%d busyMedianMs=%.2f busyMaxMs=%.2f busyTotalMs=%.1f sheetTravel=%.0f scrollTravel=%.0f ms=%.0f which=%@ keyboardMoved=%d",
             runs, run.count, heightChanges, all.map(\.bodies).reduce(0, +), all.map(\.layouts).reduce(0, +), late,
-            busy[busy.count / 2], busy.last ?? 0, busy.reduce(0, +), Double(sheetTravel), Double(scrollTravel), ((run.last?.time ?? 0) - (run.first?.time ?? 0)) * 1000, (byName.isEmpty ? "-" : byName) as NSString
+            busy[busy.count / 2], busy.last ?? 0, busy.reduce(0, +), Double(sheetTravel), Double(scrollTravel), ((run.last?.time ?? 0) - (run.first?.time ?? 0)) * 1000, (byName.isEmpty ? "-" : byName) as NSString, keyboardMoved
         )
         NSLog("PLAINSHEETTRACE %@", summary)
         let mark = element ?? {

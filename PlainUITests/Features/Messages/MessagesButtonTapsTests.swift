@@ -209,6 +209,54 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
+    /// A window that widens with a post open over the chat (an unfold, an iPad resize), while
+    /// the card's zoom runs and with the viewer at rest: the post goes with Messages into the
+    /// page area beside the pane, never away (Codex second round, 2026-12-10: the zoom's end
+    /// discarded it). A test cannot unfold at a chosen moment, so the app lays the window out
+    /// narrow until the post opens, then widens it (`-PlainStartNarrow`); the layout and all
+    /// that follows it are the real ones. Wide windows only (the Duo's inner screen, an iPad).
+    func testWideningKeepsThePostOpen() throws {
+        for when in ["zoom", "rest"] {
+            let origin = "http://" + server.address("")
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += [
+                "-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:3", "-PlainPostViewTestSite", origin,
+                "-PlainFixturePost", origin + "/post/www.instagram.com/p/ABC123/", "-PlainStartNarrow", "-PlainWidenWhen", when,
+            ]
+            app.launch()
+            let window = app.windows.firstMatch
+            XCTAssertTrue(window.waitFor(timeout: 10))
+            try XCTSkipUnless(window.frame.width >= 600, "needs a wide window: the Duo's inner screen or an iPad (window is \(Int(window.frame.width)) pt wide)")
+            let chat = app.descendants(matching: .any)["chat.conversation"].firstMatch
+            XCTAssertTrue(chat.waitFor(timeout: 30), "the chat, over the window laid out narrow (\(when))")
+            if app.keyboards.firstMatch.exists {
+                app.closeSearchSheet()
+                pause(1)
+            }
+            let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Ivy Tran")).firstMatch
+            XCTAssertTrue(card.waitFor(timeout: 10), "the post's card (\(when))")
+            app.tapMiddle(of: card)
+            let widened = app.descendants(matching: .any)["debug.widen"].firstMatch
+            XCTAssertTrue(widened.waitFor(timeout: 10), "the window widened (\(when))")
+            let said = widened.value as? String ?? ""
+            XCTAssertTrue(said.contains(when == "zoom" ? "zoom=1" : "phase=shown zoom=0"), "widened at the moment asked for: \(said)")
+            let viewer = app.descendants(matching: .any)["postViewer"].firstMatch
+            let beside = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                guard viewer.exists, chat.exists, app.showsInWindow(viewer), app.showsInWindow(chat) else { return false }
+                // The post fills the page area; the chat is the pane's, beside it.
+                return viewer.frame.width < window.frame.width - 100 && !chat.frame.intersects(viewer.frame.insetBy(dx: 2, dy: 2))
+            }, object: nil)
+            XCTAssertEqual(fastWait(for: [beside], timeout: 10), .completed,
+                           "the post stays open, beside the pane's chat (\(when)): viewer \(viewer.frame), chat \(chat.frame)")
+            attachScreenInUse(app, "widened-\(when)")
+            // Close still works where it is now, and leaves the chat.
+            app.tapMiddle(of: app.buttons["postViewer.close"].firstMatch)
+            let closed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !viewer.exists && app.showsInWindow(chat) }, object: nil)
+            XCTAssertEqual(fastWait(for: [closed], timeout: 10), .completed, "Close leaves the chat beside the page (\(when))")
+            app.terminate()
+        }
+    }
+
     /// Real touches, no wait between them: two, three, four and five taps on the button. Where
     /// the button keeps its place and stays in reach while Messages is open (beside the Duo's
     /// vertical bar) every tap must arrive and the last one win. Where it moves or is covered

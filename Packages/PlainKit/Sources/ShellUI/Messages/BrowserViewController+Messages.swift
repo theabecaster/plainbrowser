@@ -471,12 +471,16 @@ extension BrowserViewController {
             if surface.view.isHidden { surface.view.alpha = 0 }
             driver.jump(to: target)
             Self.offsetMessagesSurface(surface.view, by: 0)
-            if !isShowingGallery { setChromeGalleryProgress(target) }
+            // The bar fades with the surface, never cut away first (ui-motion §4.4): its place
+            // is set now, so inside the fade only its opacity changes.
+            let chromeFollows = !isShowingGallery
+            if chromeFollows { chromeGlass.transform = CGAffineTransform(translationX: 0, y: min(max(target, 0), 1) * Spacing.xl) }
             surface.view.isHidden = false
             UIView.animate(
                 withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]
             ) {
                 surface.view.alpha = target
+                if chromeFollows { self.setChromeGalleryProgress(target) }
             } completion: { _ in rest() }
             return
         }
@@ -598,10 +602,11 @@ extension BrowserViewController {
         var acted = false
         if messagesShowsInPane {
             var carried: UUID?
+            var surfaceLeft = false
             // The surface is still up (drawn for the narrow window, or left there by a zoom).
             if let surface = state.surface, state.surfaceTarget || !surface.view.isHidden {
                 let conversation = surface.openConversation
-                dismissPostViewer()
+                surfaceLeft = true
                 renderMessagesSurface()
                 carried = conversation
                 acted = true
@@ -624,6 +629,10 @@ extension BrowserViewController {
                     updatePageInsets()
                 }
             }
+            // A post open over the chat goes with Messages into the page area beside the pane, as
+            // one opened there shows (an unfold keeps what was on screen). One that cannot (no
+            // pane, or not at rest) goes, as before.
+            if surfaceLeft, !carryPostViewerBesidePane() { dismissPostViewer() }
             // The pane's own state is kept again (over the whole window it was not).
             if acted { saveSidePaneState() }
         } else if isMessagesOpen, !state.surfaceTarget {

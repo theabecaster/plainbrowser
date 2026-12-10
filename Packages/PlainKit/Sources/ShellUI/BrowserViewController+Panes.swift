@@ -163,13 +163,17 @@ extension BrowserViewController {
         // inner screen while Device Hub can't be driven) reports the outer screen's sensor regions.
         if ProcessInfo.processInfo.arguments.contains("-PlainIgnoreOcclusions") { occlusions = [] }
         if let region = Self.debugStatusRegion { occlusions = [region] }
+        // Laid out narrow until a test widens it (`debugWidenAfterOpening`): an unfold's stand-in.
+        let regularWidth = traitCollection.horizontalSizeClass == .regular && !Self.debugNarrowLayout
+        #else
+        let regularWidth = traitCollection.horizontalSizeClass == .regular
         #endif
         let pillFrame = pill.frame
         let row = makeTopGeometry(stripHeight: 0)
         let stripHeight = CGFloat(FixedChoices.tabStripHeight)
         return DuoLayoutInput(
             pageArea: pageArea,
-            isRegularWidth: traitCollection.horizontalSizeClass == .regular,
+            isRegularWidth: regularWidth,
             isRegularHeight: traitCollection.verticalSizeClass == .regular,
             tabLayout: duo.tabLayout,
             requestedSidebar: duo.sidebarRequest,

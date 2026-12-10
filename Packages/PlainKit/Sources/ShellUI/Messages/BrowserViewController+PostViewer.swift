@@ -111,6 +111,7 @@ extension BrowserViewController {
         viewer.tappedAt = .now
         postViewerMarker("postViewer.ready").accessibilityValue = "waiting"
         debugShowWebsiteAfterOpening(generation)
+        debugWidenAfterOpening(generation)
         #endif
 
         let viewerView = viewer.view ?? makePostViewerView()
@@ -201,7 +202,13 @@ extension BrowserViewController {
             viewer.rules.openEnded(landed: true)
             viewerView.isHidden = false
             view.bringSubviewToFront(viewerView)
-            UIAccessibility.post(notification: .screenChanged, argument: viewerView)
+            // The window changed sides while the zoom ran: Messages, and the post with it,
+            // follows the layout first, so VoiceOver lands on the viewer where it now is.
+            messagesFollowLayout()
+            if viewer.view === viewerView, !viewerView.isHidden {
+                UIAccessibility.post(notification: .screenChanged, argument: viewerView)
+            }
+            return
         case .gallery:
             // Turned back to the card mid-way: the page that had begun to load goes.
             viewer.rules.openEnded(landed: false)
@@ -238,6 +245,24 @@ extension BrowserViewController {
         case .overMessages: view.bounds
         case .pageArea: pageClip.convert(pageClip.bounds, to: view)
         }
+    }
+
+    /// The window widened with a post open over the chat (an unfold, an iPad resize, or either
+    /// during the card's zoom, at its end): the post goes with Messages into the page area beside
+    /// the pane, where one opened there shows (`messages-placement.md`, "Unfold with Messages
+    /// open": what was on screen is kept). The pane gives the page area its room, as for a post
+    /// opened beside it.
+    /// - Returns: false when there is no post at rest over the chat, or no pane to sit beside.
+    func carryPostViewerBesidePane() -> Bool {
+        let viewer = viewerUI
+        guard viewer.rules.phase == .shown, viewer.placement == .overMessages, messagesUI.zoom == nil,
+              isMessagesInPane, let viewerView = viewer.view, viewerView.superview === view, !viewerView.isHidden
+        else { return false }
+        viewer.placement = .pageArea
+        messagesMakeWayForPage()
+        viewerView.frame = postViewerFrame(.pageArea)
+        view.bringSubviewToFront(viewerView)
+        return true
     }
 
     /// The window was laid out: the viewer follows its place (a fold, a divider's move).
@@ -646,6 +671,35 @@ extension BrowserViewController {
                         + "form=\(messagesShowsInPane ? "pane" : "surface")"
                     button.sendActions(for: .primaryActionTriggered)
                     postViewerMarker("debug.showWebsite").accessibilityValue = said
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+    }
+
+    /// `-PlainStartNarrow`: the window is laid out narrow (Messages over all of it) until
+    /// `-PlainWidenWhen zoom|rest` widens it, once a post opens: while the card's zoom runs, or
+    /// once the viewer is at rest. The stand-in for an unfold or an iPad resize, which a test
+    /// cannot make at a chosen moment; the layout and everything after it are the real ones.
+    static var debugNarrowLayout = TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainStartNarrow")
+
+    private func debugWidenAfterOpening(_ generation: Int) {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard TestIsolation.isActive, Self.debugNarrowLayout, let index = arguments.firstIndex(of: "-PlainWidenWhen"),
+              index + 1 < arguments.count
+        else { return }
+        let atRest = arguments[index + 1] == "rest"
+        Task { [weak self] in
+            for _ in 0..<1000 {
+                guard let self, viewerUI.generation == generation else { return }
+                let zooming = messagesUI.zoom != nil
+                if atRest ? !zooming && viewerUI.rules.phase == .shown : zooming {
+                    let said = "phase=\(viewerUI.rules.phase) zoom=\(zooming ? 1 : 0)"
+                    Self.debugNarrowLayout = false
+                    updateDuoLayout()
+                    view.setNeedsLayout()
+                    postViewerMarker("debug.widen").accessibilityValue = said
                     return
                 }
                 try? await Task.sleep(for: .milliseconds(5))

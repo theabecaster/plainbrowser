@@ -14478,7 +14478,14 @@ stays on the Messages sheet; it should dismiss then and just show me the link I 
     Neon reviews, 2026-12-10: a request kept for later outlived its viewer, and forcing the fade
     to full opacity popped).
   - A fold or unfold while the viewer's own zoom runs: Messages follows the layout at the zoom's
-    end, as after a card's zoom into a tab (`messagesFollowLayout`).
+    end, as after a card's zoom into a tab (`messagesFollowLayout`). A post open over the chat
+    goes with it into the page area beside the pane (`carryPostViewerBesidePane`), at rest or as
+    the zoom lands; VoiceOver is told once it is there. Before, the widening discarded the post
+    (Codex second round, 2026-12-10; at rest the same was true on dev). Proof:
+    `MessagesButtonTapsTests/testWideningKeepsThePostOpen`, which lays the window out narrow
+    until the post opens (`-PlainStartNarrow`) because a test cannot unfold at a chosen moment.
+  - Reduce Motion: the bar fades with Messages' surface, its place set at once, instead of
+    vanishing before the 0.2 s fade (Codex second round, 2026-12-10; ui-motion §4.4).
   - A link's menu (the post viewer's page over a chat), Open in New Tab, Open in Private Tab,
     Open in Other Pane, and the "Opened in background" toast's Show (`tab(_:open:placement:)`):
     give the page back. Open in Background and Open in New Window keep Messages.

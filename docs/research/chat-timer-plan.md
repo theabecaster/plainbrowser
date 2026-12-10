@@ -1671,22 +1671,28 @@ NSE runs only for remote pushes). So Plain makes the window as small as it can b
   flight, and every add checks `Wants` again after its call, as it checks the marks, and records
   a request it finds gone as consumed only with evidence that it fired. A process
   killed after the first removal has done the removal. A Can't killed before it never took the tap.
-- **Residual R1, the exact window.** The reminder rings once at the old end after a change that
-  ends it only when the process that learned the change is killed before its first removal call
-  returns, and no Plain process runs again before the fire moment. That is: (1) Plain read a
-  cancel, unsend, replacement, a leave, a Delete Conversation or a block, and was killed in the
-  same instant, before its removal; (2) Plain's own add was between its call and its mark check
-  when a stop or an NSE mark landed, and Plain was killed before the second check; (3) the NSE was
-  killed by the system between receiving the push and its first removal. A running process does an
-  owed removal before anything else (model `blocksTick`). What the person sees: one "Now"
+- **Residual R1, the exact window (owner-accepted, 2026-12-10: "Accept the rare stale ring";
+  docs/feedback.md).** The reminder rings once at the old end after a change that ends it only in
+  one of these orderings, each with no Plain process running again before the fire moment:
+  (1) the removal reached iOS too late: iOS removes pending requests asynchronously, so a Can't, a
+  sign-out or a read of a cancel made within that delay (milliseconds) before the fire moment can
+  still ring; (2) Plain's own add was submitted, a stop or an NSE mark removed first, and the add
+  then completed in iOS after Plain died or was suspended, before its second check; (3) the process
+  that learned the change was killed before its first removal call; (4) the NSE was killed by the
+  system between receiving the push and its first removal. A running process removes at once, with
+  no lock (model `blocksTick` and the lock-free removal). What the person sees: one "Now"
   notification for a countdown that was changed; opening it shows the countdown cancelled or ended,
-  and no answer is sent.
-- **R1b.** A Can't killed right after its first removal, before its journal append: the reminder is
-  gone, but the tap is lost. The person still shows In to everyone and gets no ring; the Can't
-  button stays on the card until Plain's next pass redraws it.
+  and no answer is sent. The model holds each ordering as an event with a witness
+  (`orphanRings` counts only rings that have one); any other ring under a stop, a mark or a change
+  the phone processed fails.
+- **R1b.** A Can't killed right after its first removal, before its journal append: the tap is
+  lost, so the person still shows In to everyone, and the Can't button stays on the card until
+  Plain's next pass redraws it. The reminder follows the In that is shown: a request that was
+  armed is recorded consumed when found missing (G8, never twice), so no ring; one whose add was
+  still unfinished is added again at the next pass, so it rings at zero, as for any In.
 - **A change the phone never got** (no network and no push, or a lost push) rings at the old end
   too. That is not R1: no process on this phone knew it (model `unknownChangeRings`).
-- **Option B, for the owner: the server rings.** The server would send the reminder as an alert
+- **Option B (not chosen; the owner accepted R1, 2026-12-10): the server rings.** The server would send the reminder as an alert
   push at zero, only if the countdown still runs. The server cannot read answers (they are
   end-to-end encrypted, §14 V2), so it would push to every recipient, and each phone's NSE would
   drop the push unless this account's answer is In or Late, which needs the filtering entitlement
@@ -1696,7 +1702,7 @@ NSE runs only for remote pushes). So Plain makes the window as small as it can b
   ring at zero without network (APNs holds one push, and `apns-expiration` at the late grace drops
   it); APNs delay, usually under a second but not promised; and the filtering entitlement
   (`com.apple.developer.usernotifications.filtering`, requested from Apple, pending). The model
-  holds option A (the local reminder with bracketed removals). Recommended: A, because a reminder
+  holds option A (the local reminder with bracketed removals), which the owner chose: a reminder
   that rings offline at the exact moment matters more than a wrong ring in a window of
   milliseconds.
 

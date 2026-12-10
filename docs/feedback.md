@@ -11,6 +11,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   merged. Hold Send or + › Countdown; In, Late, Can't from the bubble or the notification; a Time
   Sensitive reminder at zero for who said In or Late; +5 Min, Cancel, Nudge; a Live Activity.
   docs/decisions.md, "Messages: countdowns".
+  - **Stale ring accepted (owner, 2026-12-10, through the lead):** "Accept the rare stale ring."
+    The reminder stays a local notification with removals made first and recorded after (option
+    A); no server ring and no wait on Apple's filtering entitlement. The residual R1 is accepted
+    with the exact window in the plan, §13.9: one "Now" for a countdown that was changed, only
+    when the removal could not reach iOS before the fire moment and no Plain process ran again
+    before it.
 - **Open Copied Link has a cut piece of a circle at its right end (owner, 2026-12-09, Duo outer
   screen, "still"):** built on branch `copied-link-row`, for the next TestFlight once merged. It
   was the system Paste button, shown when another app copied the link: the row sized its slot

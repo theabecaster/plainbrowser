@@ -62,7 +62,7 @@ extension World {
             // A stop acts at once: once its intents are closed no request is pending, except one an
             // add in flight is about to remove at its second mark check (§13.3), one whose removal
             // died with its process (R1, `orphaned`), or one a running Plain removes next (instant).
-            if ph.stopLc != nil, !ph.stopRemoveOpen, ph.request != nil, !ph.orphaned, !runs(p) {
+            if ph.stopLc != nil, !ph.stopRemoveOpen, ph.request != nil, !ph.orphaned, !ph.removalInFlight, !runs(p) {
                 var addInFlight = false
                 if case .remAdd = ph.op?.kind { addInFlight = true }
                 if case .remAdd = ph.fastOp?.kind { addInFlight = true }
@@ -80,6 +80,24 @@ extension World {
                 out.append(Failure(property: "endedShowsEnded", phone: p,
                                    detail: "card \(c.id) shows buttons at \(server.now), its end is \(c.content.e)"))
             }
+            // Hide acts at once (§13.9): no card draws the words of a hidden message once the Hide's
+            // redraws ran, except R4 (Plain died before them; counted by `hideResidual`).
+            if ph.hidden, !ph.hideResidual {
+                let redrawing = runs(p) && (ph.fastRedraw || ph.fastOp != nil || ph.lock != nil || !ph.redrawPending.isEmpty
+                                            || queueWork(p, cfg) != nil || ph.op != nil)
+                for c in mine where c.drawn.words == .full && !redrawing {
+                    out.append(Failure(property: "hiddenWordsNeverShown", phone: p, detail: "card \(c.id) draws the words of a hidden message"))
+                }
+            }
+        }
+        // Only a countdown-wide fact ends the shared channel (§13.5): never R's leave or Delete
+        // Conversation.
+        if let last = server.contents.last, last.end {
+            let all: UInt64 = (1 << UInt64(server.log.count)) - 1
+            let f = foldEvents(server.log, stored: all, cfg)
+            if !(server.tornDown || f.state != .running || server.now >= f.end + cfg.settleAfter) {
+                out.append(Failure(property: "channelEndOnlyCountdownWide", phone: 9, detail: "the channel ended for a target-only change"))
+            }
         }
         if let r = sender.badRing { out.append(Failure(property: "noRingAfterStopOrCancel", phone: 9, detail: r)) }
         return out
@@ -89,7 +107,7 @@ extension World {
 
     func quiescent(_ p: Int, _ cfg: Config) -> Bool {
         let ph = phones[p]
-        return runs(p) && ph.sampled && !ph.signOutOpen
+        return runs(p) && ph.sampled && !ph.signOutOpen && !ph.removalInFlight
             && ph.op == nil && ph.fastOp == nil && !ph.fastRedraw && ph.lock == nil && !ph.nseWaiting
             && !stopWork(p) && ph.journal.isEmpty && queueWork(p, cfg) == nil
     }
@@ -126,9 +144,17 @@ extension World {
         if let s = ph.stopLc, ph.actions.contains(where: { $0.lc > s && $0.value.isInOrLate && $0.sent != .ignored }) {
             fail("stopLiftedByNewerIn", "an In or Late after the stop (lc \(s)) left the stop in place")
         }
+        // A void countdown answers nothing and starts nothing (§13.2, §13.6).
+        if f.held, f.void {
+            if ph.actions.contains(where: { if case .sent = $0.sent { true } else { false } }) { fail("voidAnswersNothing", "an answer to a void countdown was sent") }
+            if ph.request != nil { fail("voidAnswersNothing", "a reminder for a void countdown") }
+            if cardsOfR(p).contains(where: { !$0.pushed }) { fail("voidAnswersNothing", "a local card for a void countdown") }
+            if ph.stopMark { fail("voidAnswersNothing", "a stop from an unread Can't on a void countdown was kept") }
+        }
         // The delivered row (§13.3 "Delivered rows"): only while Wants holds, before settle, at
-        // the end it fired for, and never with the words of a hidden message.
+        // the end it fired for, until the chat is opened, and never with the words of a hidden message.
         if let row = ph.deliveredRow {
+            if ph.chatOpened { fail("deliveredRowOnlyWhileWanted", "a delivered reminder stays after the chat was opened") }
             if ph.hidden && row == .full { fail("hiddenWordsNeverShown", "a delivered reminder shows the words of a hidden message") }
             if !wants(p, cfg) { fail("deliveredRowOnlyWhileWanted", "a delivered reminder stays after Wants failed") }
             if n >= f.end + cfg.settleAfter { fail("deliveredRowOnlyWhileWanted", "a delivered reminder stays after settle") }
@@ -185,6 +211,9 @@ extension World {
             if n < f.end, r.names != names { fail("senderNamesCurrent", "S's reminder names \(r.names), R is \(names)") }
         } else if live, sender.rem == .none, f.end - n >= cfg.minLeadReminder {
             fail("senderReminderWhileWanted", "S's countdown runs and S has no reminder")
+        }
+        if sender.card == nil, knowsAccepted, live, sender.app == .foreground, n < f.end, f.end - n >= cfg.minLeadCard {
+            fail("senderCardWhileStartable", "S's accepted countdown runs with time left and S has no card")
         }
         if server.failed, sender.card != nil { fail("provisionalCardEnds", "S's card stays after the send failed") }
         if let c = sender.card {
@@ -260,6 +289,7 @@ extension World {
         for _ in 0..<600 {
             let evs = w.enabled(all)
             let pick = evs.first { if case .fire = $0 { true } else if case .sFire = $0 { true } else { false } }
+                ?? evs.first { if case .removalApplied = $0 { true } else { false } }
                 ?? evs.first { if case .nseStep = $0 { true } else if case .nseDeadline = $0 { true } else { false } }
                 ?? evs.first { if case .fastStep = $0 { true } else if case .fastDeadline = $0 { true } else { false } }
                 ?? evs.first { if case .appStep = $0 { true } else if case .sStep = $0 { true } else { false } }
@@ -309,29 +339,40 @@ extension World {
         return Truth(end: end, answer: truth, counted: counted)
     }
 
-    func expectedAnswer(_ p: Int, _ cfg: Config) -> Ans? {
+    /// The answers this phone may show (§13.2), from history only: the server's log, replayed on
+    /// its own, and the phone's own taps as the events recorded them (value, server time, the
+    /// account signed in, the sender blocked, the history known incomplete), never the reducer's
+    /// actions, outcomes or decisions. Nil when the answer is moot (never accepted, void,
+    /// cancelled, replaced, unsent, deleted). Rule: this phone's latest answer tap, if it was an
+    /// answer when made (signed in as R, the countdown running at that server time, R a member,
+    /// the sender not blocked, history complete) and made before the end, the server did not
+    /// refuse it, and no later answer from the other phone counted; else the latest answer the
+    /// server counted. Within one tick of the end (the sample error) either is allowed.
+    func expectedAnswers(_ p: Int, _ cfg: Config) -> Set<Ans>? {
         guard let t = oracleTruth(cfg) else { return nil }
-        let end = t.end, truth = t.answer, counted = t.counted
-        let fallback = truth?.v ?? .none
-        // The phone's own latest action Plain took (an ignored one, or a reaction sent after the
-        // end that did not count, is not an answer).
-        let mine = phones[p].actions.sorted { $0.lc > $1.lc }.first { a in
-            switch a.sent {
-            case .ignored: return false
-            case .sent(let seq): return !(a.postEnd && !counted.contains(seq))
-            default: return true
+        let counted = t.answer?.v ?? .none
+        guard let tap = phones[p].tapLog.filter({ $0.value != .none }).max(by: { $0.lc < $1.lc }) else { return [counted] }
+        // The countdown as the server's log stood at the tap's server time.
+        var running = true
+        var member = true
+        var end = server.log[0].at + cfg.duration
+        var ext = 0
+        for e in server.log.dropFirst() where e.at <= tap.at {
+            switch e.kind {
+            case .extend: if e.at < end, ext < cfg.maxExtensions { end += cfg.extendBy; ext += 1 }
+            case .cancel, .replace, .unsend: running = false
+            case .leave: member = false
+            case .rejoin: member = true
+            default: break
             }
         }
-        guard let a = mine else { return fallback }
-        switch a.sent {
-        case .refused, .queued, .ignored:
-            return fallback
-        case .sent(let seq) where counted.contains(seq):
-            return fallback
-        case .sent, .dropped:
-            if let m = a.moment, m < end, !(truth != nil && truth!.phone != p && truth!.at > m) { return a.value }
-            return fallback
-        }
+        let wasAnswer = tap.acct == .r && running && member && !tap.blocked && !tap.gap
+        guard wasAnswer else { return [counted] }
+        if tap.at >= t.end + 1 { return [counted] }
+        if phones[p].refused.contains(tap.lc) { return [counted] }
+        if let a = t.answer, a.phone != p, a.at > tap.at { return [counted] }
+        if tap.at >= t.end - 1 { return [counted, tap.value] }
+        return [tap.value]
     }
 
     func eventualFailures(_ cfg: Config) -> [Failure] {
@@ -361,7 +402,7 @@ extension World {
                 }
             }
             // The answer each phone shows is the right one (not merely the same on both).
-            if let want = w.expectedAnswer(p, cfg), w.effective(p, cfg).0 != want {
+            if let want = w.expectedAnswers(p, cfg), !want.contains(w.effective(p, cfg).0) {
                 out.append(Failure(property: "answerCorrect", phone: p, detail: "shows \(w.effective(p, cfg).0), the history says \(want)"))
             }
         }

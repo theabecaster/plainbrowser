@@ -71,6 +71,16 @@ struct ExplorerTests {
         sender.phoneOneFull = false
         sender.budget = Budget(taps: 2, senderChanges: 1, crashes: 1)
         out.append(("sender", sender))
+        var void = Config()
+        void.tierB = false
+        void.voidCountdown = true
+        void.families = [.tick, .deliver, .tap, .appStep, .fast, .dispatch, .fire, .crash, .launch]
+        void.senderEvents = []
+        void.tapValues = [.inn, .cant]
+        void.individualDelivery = false
+        void.phoneOneFull = false
+        void.budget = Budget(taps: 3, crashes: 1)
+        out.append(("void", void))
         // The two tier A scenarios do not depend on C14 (f): keep one copy of each.
         var seen = Set<String>()
         return out.filter { seen.insert("\($0.0)\($0.1.tierB ? "\($0.1.lateStartGetsStoredEnd)" : "")").inserted }
@@ -84,7 +94,7 @@ struct ExplorerTests {
     /// Every seed of every scenario is searched completely at least this deep.
     static let minDepth = SlowTests.enabled ? 7 : 6
 
-    @Test("bounded exhaustive search: every property holds", arguments: 0..<9)
+    @Test("bounded exhaustive search: every property holds", arguments: 0..<10)
     func exhaustive(_ index: Int) {
         let (name, cfg) = Self.scenarios()[index]
         for (seedName, seed, prefix) in Explorer.seeds(cfg) {

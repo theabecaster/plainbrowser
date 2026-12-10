@@ -160,6 +160,9 @@ enum Ev: Hashable, Sendable, CustomStringConvertible {
     case sFire                      // S's phone: its reminder fires
     case sCrash, sLaunch            // S's phone: Plain killed, Plain opened
     case sRead                      // S's phone: a queue read to the head
+    case removalApplied(Int)        // iOS applies phone p's submitted removal (asynchronous)
+    case chatOpen(Int)              // the person opens the chat
+    case readThenCrash(Int)         // Plain reads to the head and is killed before its removal
     /// A trace marker: everything pending ran to the end (`World.completed`).
     case settled
 
@@ -197,6 +200,9 @@ enum Ev: Hashable, Sendable, CustomStringConvertible {
         case .suspend: .suspend
         case .notifications, .liveActivities: .auth
         case .sStep, .sFire, .sCrash, .sLaunch, .sRead: .sphone
+        case .removalApplied: .tick
+        case .chatOpen: .launch
+        case .readThenCrash: .crash
         }
     }
 
@@ -204,7 +210,7 @@ enum Ev: Hashable, Sendable, CustomStringConvertible {
     var counted: Bool {
         switch self {
         case .nseStep, .nseDeadline, .signIn, .unblock, .unhide, .settled, .sendAccepted, .sendFailed,
-             .sStep, .sFire, .sLaunch, .sRead: false
+             .sStep, .sFire, .sLaunch, .sRead, .removalApplied, .chatOpen: false
         default: true
         }
     }
@@ -260,6 +266,9 @@ enum Ev: Hashable, Sendable, CustomStringConvertible {
         case .sCrash: "S app killed"
         case .sLaunch: "S app opened"
         case .sRead: "S queue read to head"
+        case .removalApplied(let p): "p\(p) iOS applies the removal"
+        case .chatOpen(let p): "p\(p) opens the chat"
+        case .readThenCrash(let p): "p\(p) reads to the head, killed before its removal"
         }
     }
 }
@@ -564,6 +573,17 @@ struct Phone: Hashable, Sendable {
     var unknownChangeRings = 0
     /// Ghost: every answer tap, with the moment this phone recorded, for the answer oracle.
     var tapLog: [TapRecord] = []
+    /// iOS removes pending requests asynchronously: a removal submitted and not yet applied.
+    var removalInFlight = false
+    /// Ghost: the outbox actions the server refused (the event, not the reducer's decision).
+    var refused: [Int] = []
+    /// The person opened the chat since the delivered row appeared (§13.3 "Delivered rows").
+    var chatOpened = false
+    /// Ghosts for the stated residuals: rings with a witness of R1 ordering (1), a removal that
+    /// reached iOS too late; and R4, a card still drawing the words of a hidden message because
+    /// Plain died before the Hide's redraw.
+    var lateRemovalRings = 0
+    var hideResidual = false
     var everArmed = false
     var lastNow = 0
     var lastNowBoot = 0
@@ -573,6 +593,12 @@ struct TapRecord: Hashable, Sendable {
     var lc: Int
     var value: Ans
     var moment: Int?
+    /// Ghosts for the answer oracle, recorded by the event, not by the reducer: server time at the
+    /// tap, the account signed in, the sender blocked, the history known incomplete.
+    var at = 0
+    var acct = Acct.r
+    var blocked = false
+    var gap = false
 }
 
 /// S's sending phone (`Config.senderPhone`): skew 0, always sampled, no Hide or sign-out (those

@@ -221,6 +221,22 @@ import Testing
         }
     }
 
+    /// A page that names one entry twice (never the server's contract) is not used: the list
+    /// keeps what it has, with Try Again.
+    @Test func aPageNamingAnEntryTwiceIsRefused() async {
+        struct Twice: NoticesTransport {
+            let apiBaseURL = URL(string: "https://api.example")!
+            let clientHeader = "ios/1/1"
+            func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                let one = #"{"id":"A1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false}"#
+                let other = #"{"id":"a1","rev":2,"kind":"comment","phase":"removed","rule":6,"at":0,"state":"active","seen":true,"toast":false}"#
+                let body = Data(("{\"notices\":[" + one + "," + other + "],\"unseen\":0,\"next\":null}").utf8)
+                return (body, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+        }
+        await #expect(throws: NoticesError.server) { try await NoticesClient(transport: Twice()).list() }
+    }
+
     /// `claimed` says which phone's acknowledgment counted the entry; a server that does not say
     /// leaves every seen entry this phone's, as before.
     @Test func claimedIsReadAndDefaultsToThisPhone() throws {

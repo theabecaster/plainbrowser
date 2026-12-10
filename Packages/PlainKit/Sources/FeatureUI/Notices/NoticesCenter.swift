@@ -1086,6 +1086,12 @@ public final class NoticesCenter {
         do {
             let answer = try await client.appeal(id, text: text, phase: phase, rev: rev)
             guard generation == self.generation else { return }
+            // The server answers with this entry and its appeal (its contract): anything else
+            // keeps the words, and the arrow tries again.
+            guard answer.id == id, answer.appeal != nil else {
+                appeals[id] = .failed(.couldNotSend)
+                return
+            }
             put(answer, at: started)
             targets[id] = nil
             if answer.seen { acknowledged.insert(answer.key) }

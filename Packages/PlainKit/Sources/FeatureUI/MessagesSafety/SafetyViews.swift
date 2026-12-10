@@ -316,7 +316,9 @@ public struct BannedNoticeView: View {
                     }
                         .buttonStyle(QuietDestructiveButtonStyle())
                         .accessibilityLabel(Text("Delete Account"))
-                        .padding(.top, Spacing.l)
+                        // 48 pt apart from Sign Out with the stack's spacing, as on the signed-in
+                        // Passport (docs/ui-reference.md, "Quiet destructive actions").
+                        .padding(.top, Spacing.xl * 2 - Spacing.s)
                         .accessibilityIdentifier("banned.deleteAccount")
                         .disabled(leaving != nil)
                         .confirmationDialog(questions?.deleteAccount ?? "", isPresented: asks(.delete), titleVisibility: .visible) {

@@ -65,6 +65,8 @@ public actor NoticesClient {
         let data = try await send(request("GET", address, body: nil), notFound: .unavailable)
         guard let page = try? JSONDecoder().decode(NoticesWire.List.self, from: data) else { throw .server }
         let notices = page.notices.map(NoticesWire.value)
+        // One row per entry (the server's contract): a page naming one twice is not used.
+        guard Set(notices.map(\.id)).count == notices.count else { throw .server }
         return NoticesPage(notices: notices, unseen: page.unseen ?? notices.count(where: { !$0.seen }), next: page.next)
     }
 

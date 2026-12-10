@@ -100,7 +100,9 @@ struct SavedTabTests {
         await harness.pool.saveAllTabs()
         saved.signal()
         try await waitUntil("download end") { !harness.host.endedDownloads.isEmpty }
-        #expect(tab.url == page)
+        // The tab comes back on its page when the web content process reports the navigation's
+        // end; the download's end comes from the networking process, in either order.
+        try await waitUntil("back on the page, at \(tab.url?.path() ?? "nil")") { tab.url == page }
 
         // The app is killed and launched again: a new pool over the same files. The file would
         // answer at once now, so a download the restore starts shows.

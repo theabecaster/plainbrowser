@@ -201,7 +201,8 @@ struct EdgeCaseTests {
         harness.pool.attach(tab, to: harness.container)
         let start = ContinuousClock.now
         tab.load(url)
-        try await waitUntil("load error", timeout: .seconds(4)) { tab.loadError != nil && !tab.isLoading }
+        // The refusal comes back through WebKit's processes: their deadline, not a guess.
+        try await waitUntil("load error") { tab.loadError != nil && !tab.isLoading }
         let error = try #require(tab.loadError)
         report("[plain-measure] refused port error after \(ms(ContinuousClock.now - start)) ms: \(error.domain) \(error.code)")
         #expect(error.failure == .refused)
@@ -215,7 +216,9 @@ struct EdgeCaseTests {
         let tab = harness.pool.makeTab()
         harness.pool.attach(tab, to: harness.container)
         tab.load(URL(string: "http://127.0.0.1:9/nothing-here")!)
-        try await waitUntil("load error", timeout: .seconds(4)) { tab.loadError != nil && !tab.isLoading }
+        // WebKit's answer, through its processes: their deadline, not a guess. The 4 s that was
+        // here ran out on a busy 3-core runner (CI, 2026-12-10) with no hang.
+        try await waitUntil("load error") { tab.loadError != nil && !tab.isLoading }
         #expect(tab.loadError?.failure == .blockedPort)
     }
 

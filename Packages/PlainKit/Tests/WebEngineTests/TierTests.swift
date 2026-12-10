@@ -303,7 +303,10 @@ struct TierTests {
         harness.host.resubmitAnswer = true
         let again = harness.pool.makeTab(restoring: state)
         harness.pool.attach(again, to: harness.container)
-        try await waitUntil("sent again") { posts() == 2 && again.title == "B" }
+        // What the tab and the server were doing, for a failure message.
+        try await waitUntil("sent again (posts \(posts()), asks \(harness.host.resubmitAsks), tab at \(again.url?.path() ?? "nil") "
+            + "titled \"\(again.title)\", loading \(again.isLoading), awaiting \(again.isAwaitingResubmit), "
+            + "served \(harness.server.requests.map { "\($0.method) \($0.path)" }))") { posts() == 2 && again.title == "B" }
     }
 
     @Test func unreadableHistoryFallsBackToTheSavedURL() async throws {

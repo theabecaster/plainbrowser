@@ -29,9 +29,13 @@ struct FeatureTipsTests {
     /// TipKit counts a donation and works out eligibility on its own time.
     private static let settle = Duration.seconds(1)
 
+    /// Returns as soon as the condition holds; the deadline only bounds a hang. TipKit works on
+    /// its own tasks and store, outside Plain: on the 3-core runners the whole test process
+    /// stood still 9 to 25 s at a time while TipKit worked (CI runs of 2026-12-10), and the 5 s
+    /// that was here ran out on a pass.
     private func eventually(_ condition: () -> Bool) async -> Bool {
         let clock = ContinuousClock()
-        let end = clock.now + .seconds(5)
+        let end = clock.now + .seconds(60)
         while clock.now < end {
             if condition() { return true }
             try? await Task.sleep(for: .milliseconds(50))

@@ -33,7 +33,7 @@ cleanup() { stop_all; if [[ -n ${PLAIN_REMOTE_TEST_KEEP:-} ]]; then print "kept 
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-mkdir -p $T/bin $T/repo $T/repo2
+mkdir -p $T/bin $T/repo $T/repo2 $T/kept
 for h in local fake1 fake2; do mkdir -p $T/hosts/$h/home $T/hosts/$h/tmp; done
 git -C $T/repo init -q; git -C $T/repo2 init -q
 # ssh [-o opt]... <host> <command...>: like ssh, joins the words and runs them in the host's shell.
@@ -49,6 +49,14 @@ print -r -- "\$h \${\${*//\$'\\n'/ }[1,300]}" >>$T/ssh.log
 cd \$root/home
 # While slow-sync exists, a sync's first step takes 6 s (longer than the tests' 4 s ticket life).
 [[ -e $T/slow-sync && "\$*" == *"plain-lanes-reap.lock touch"* ]] && sleep 6
+# While age-ticket exists, the next start finds the tickets there a minute old (the job was held
+# up between the gate's go and its start), once.
+[[ "\$*" == "stale="* ]] && print >>$T/starts
+if [[ -e $T/age-ticket && "\$*" == "stale="* ]]; then
+  rm -f $T/age-ticket; touch -t \$(date -v-1M +%Y%m%d%H%M.%S) \$root/tmp/plain-queue/*
+fi
+# While eat-ran exists, the host's tmp folder loses the job's records before that question.
+if [[ -e $T/eat-ran && "\$*" == *"echo ran"* ]]; then rm -f \$root/tmp/plain-remote-ran.*; fi
 if [[ -e $T/drop-ack && "\$*" == *"echo ran"* ]]; then
   rm -f $T/drop-ack
   env HOME=\$root/home PLAIN_REMOTE_TMP=\$root/tmp /bin/zsh -fc "\$*" >/dev/null 2>&1
@@ -100,7 +108,7 @@ free() { touch $T/free.$1-$2; wait_for "/usr/bin/lockf -s -t 0 -k $T/hosts/$1/tm
 reset_hosts() {
   local h
   stop_all
-  rm -f $T/stop $T/ssh.log $T/drop-ack $T/down.* $T/slow-sync $T/events $T/go.* $T/rc.* $T/pid.* $T/out.* $T/exit.* $T/hold.* $T/free.*
+  [[ -n ${PLAIN_REMOTE_TEST_KEEP:-} ]] && cp $T/out.* $T/kept/ 2>/dev/null; rm -f $T/stop $T/ssh.log $T/eat-ran $T/age-ticket $T/starts $T/drop-ack $T/down.* $T/slow-sync $T/events $T/go.* $T/rc.* $T/pid.* $T/out.* $T/exit.* $T/hold.* $T/free.*
   for h in local fake1 fake2; do rm -rf $T/hosts/$h/tmp/* $T/hosts/$h/home/*(N) $T/hosts/$h/home/.*(N); done
 }
 
@@ -165,6 +173,40 @@ test_priority() {
   check "the older priority job first" before p1 p2
   check "the second priority job before the normal one" before p2 n
   check "no priority mark left" no_marks
+}
+
+# A go answered before the job was held up (its ticket ran out meanwhile) is not used: the job asks
+# the gate again, so jobs that lined up meanwhile are not jumped.
+test_stale_go() {
+  : >$T/age-ticket
+  go sg
+  job sg mac1
+  check "the job runs" wait_for "finished sg" 20
+  check "after a second start (the first found its go stale)" eval "[[ \$(wc -l <$T/starts | tr -d ' ') == 2 ]]"
+  check "once, and with exit 0" eval "[[ \$(ran_count sg) == 1 && \$(rc_of sg) == 0 ]]"
+}
+
+# A priority mark holds older queue copies off only while its job refreshes it: its time is set
+# 2 minutes short of the 3 hours they honor a mark for.
+test_mark_age() {
+  hold fake1 plain-sim-1.lock; hold fake1 plain-sim-2.lock
+  job pm mac1 PLAIN_PRIORITY=1
+  local m=$T/hosts/fake1/tmp/plain-priority.pm
+  check "the waiting priority job has a mark" wait_for "[[ -s $m ]]" 5
+  sleep 1.5
+  check "older copies honor it (under 3 hours old)" eval "[[ -n \$(find $m -mmin -180) ]]"
+  check "for 2 minutes at most (over 177 minutes old)" eval "[[ -z \$(find $m -mmin -177) ]]"
+}
+
+# After a command's exit 75 the host has no record either way (its tmp folder was cleaned): the
+# job is not run again, and says it may have run.
+test_no_evidence() {
+  print 75 >$T/exit.ne; : >$T/eat-ran
+  go ne
+  job ne mac1
+  check "the job ends" wait_for "finished ne" 30
+  check "it ran exactly once" eval "[[ \$(ran_count ne) == 1 ]]"
+  check "it ends with 1 (may have run)" eval "[[ \$(rc_of ne) == 1 ]] && grep -q 'may have' $T/out.ne"
 }
 
 # A both-slot job (PLAIN_REMOTE_SLOTS=2) at the front is not passed by later one-slot jobs.
@@ -247,9 +289,9 @@ test_slow_sync() {
 # A waiter stopped while it syncs exits 142 and leaves no ticket or mark anywhere.
 test_sync_cancel() {
   hold fake1 plain-sim-2.lock
+  hold local plain-local.lock; hold local plain-local-2.lock
   : >$T/slow-sync
   job sc auto:mac1 PLAIN_REMOTE_SYNC=1 PLAIN_PRIORITY=1
-  hold local plain-local.lock; hold local plain-local-2.lock
   check "it is syncing" wait_for "grep -qs 'plain-lanes-reap.lock touch' $T/ssh.log" 10
   kill -ALRM $(<$T/pid.sc)
   check "it stops with 142" wait_for "finished sc && [[ \$(rc_of sc) == 142 ]]" 30
@@ -381,7 +423,7 @@ test_mix() {
   check "no ticket left on any host" eval "[[ \$(tickets local)\$(tickets fake1)\$(tickets fake2) == 000 ]]"
 }
 
-all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer once)
+all=(chain first_ticket tickets priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence stale_go mark_age once)
 (( $# )) && all=($@)
 for t in $all; do
   print "plain-remote test: $t"

@@ -95,9 +95,10 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
   share its `build/`), under a checkout lock taken with the slot. After the job the matrix removes
   its build output (`build/sim`, `build/build.log`) and its simulators. `auto:` falls back to the
   test Mac at once when the slots are taken or other jobs wait for them.
-- Turn the second slot on (`PLAIN_LOCAL_SLOTS=2`) only when both hold: no queue copy from before
-  2026-12-10 is still waiting or running on this Mac (it knows one slot and no checkout lock, so a
-  job of its checkout could start beside it), and every lane that queues jobs here runs scripts
+- Turn the second slot on (`PLAIN_LOCAL_SLOTS=2`) only when both hold: no job is waiting or
+  running on this Mac that started before the switch (a queue copy from before 2026-12-10 knows one
+  slot and no checkout lock, so a job of its checkout could start beside it; a newer one started
+  with one slot holds its place in line for a slot it cannot use, until it runs), and every lane that queues jobs here runs scripts
   from this change or later: the Device Hub lock in `duo-fold.sh` (no `PLAIN_SIM_PREFIX` makes up
   for it) and the lane-unique simulator names in `test.sh`, `matrix.sh` and `perf-gate.sh`. Until
   then two jobs here could press Device Hub at the same time or share a simulator. Unset it to go
@@ -115,7 +116,10 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
   (`/usr/bin/lockf` on `/tmp/plain-sim-1.lock` and `/tmp/plain-sim-2.lock`): whichever frees
   first, polled every 20 s. A priority job also leaves a mark (`/tmp/plain-priority.<lane>`)
   holding its ticket; an empty mark under 3 hours old (from a queue copy older than 2026-12-10)
-  keeps the other lanes off that host, as before. Expect to queue behind other lanes.
+  keeps the other lanes off that host, as before. Queue copies from before 2026-12-10 honor any
+  mark for 3 hours, so a mark of this version is dated 2 minutes short of that and written again
+  every round while its job waits: it lapses at most 2 minutes after the job starts, leaves the
+  line to sync, or is killed. Expect to queue behind other lanes.
 - Waiting jobs run in arrival order on each host (2026-12-10; before, a lane that queued its next
   job right after one ended took the slot ahead of jobs that had waited for hours). Before its
   first try a job puts a ticket in `/tmp/plain-queue` on every host it may use and refreshes it
@@ -125,9 +129,10 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
   until both slots are free, so it is never starved. A ticket not refreshed for 90 s is dead (its
   job was killed) and the next job removes it. A job removes its tickets when it starts or ends,
   on a signal too (a caller's time limit, SIGALRM: exit 142). The slot locks still decide who
-  runs, so a job never runs twice. Copies of the queue from before 2026-12-10 that are still
-  waiting have no ticket and take any free slot, as they did; they drain within their callers'
-  time limits.
+  runs, so a job never runs twice. A go is used only while the job's ticket is live: a job held
+  up after the answer (more than 90 s) asks again. Copies of the queue from before 2026-12-10 that
+  are still waiting have no ticket and take any free slot, as they did: they can go ahead of newer
+  jobs until each has run or hit its caller's time limit (not every caller sets one).
 - Every job appends one line to the host's `~/plain-lanes/.queue.log` (this Mac:
   `~/Library/Logs/plain-queue.log`), tab-separated: lane, host, slot, queued, started and ended
   (epoch seconds), wait and run (seconds), exit status. The job ends with
@@ -135,7 +140,9 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
 - Options for scripts, in the environment: `PLAIN_REMOTE_SLOTS=2` takes both slots of the host at
   once or neither (never one while waiting for the other), `PLAIN_REMOTE_SYNC=0` skips the sync,
   `PLAIN_REMOTE_WAIT=<s>` gives up waiting after `<s>` seconds and `PLAIN_REMOTE_TRY=1` after one
-  round (exit 75, nothing ran; a command's own exit 75 is passed on once, never retried).
+  round (exit 75, nothing ran; a command's own exit 75 is passed on once, never retried). A try
+  that found the slot taken leaves a record saying so on the host; without that record (a cleaned
+  `/tmp`, a reboot) the job ends with 1 and says it may have run, never tries again.
   `PLAIN_PRIORITY=1` marks the job as priority.
 - `scripts/matrix.sh` pulls `build/matrix-out` back into `--out`: shots, sheets, logs and
   `summary.txt`, without the result bundles. A host without ImageMagick makes no sheets; the Mac

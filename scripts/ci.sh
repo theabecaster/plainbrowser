@@ -151,16 +151,20 @@ fi
 if [[ $(jq -r .matrix <<<$request) != none ]]; then
   rm -rf $out $tmp/dl
   mkdir -p $out
-  if gh run download $run -R $repo -D $tmp/dl >/dev/null 2>&1; then
-    for d in $tmp/dl/matrix-*(N/); do
+  if gh run download $run -R $repo -D $tmp/dl >/dev/null 2>&1 && got=($tmp/dl/matrix-*(N/)) && (( ${#got} )); then
+    for d in $got; do
       cp -R $d/. $out/
       [[ -f $d/summary.txt ]] && cat $d/summary.txt >> $tmp/summary.txt
     done
     [[ -f $tmp/summary.txt ]] && mv $tmp/summary.txt $out/summary.txt
-    scripts/matrix.sh --sheets-only --out $out || true
+    # The results are here only with their contact sheets: without them the run is kept.
+    if ! scripts/matrix.sh --sheets-only --out $out || grep -q '^sheets: none here' $out/summary.txt 2>/dev/null; then
+      print -u2 "ci: could not make the contact sheets here; the run is kept"
+      run_ok=0; (( rc )) || rc=1
+    fi
     print "ci: matrix results in $out"
   else
-    print -u2 "ci: could not download the matrix rows; the run is kept"
+    print -u2 "ci: could not download the matrix rows (or there were none); the run is kept"
     run_ok=0; (( rc )) || rc=1
   fi
 fi

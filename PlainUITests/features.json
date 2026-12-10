@@ -669,9 +669,12 @@
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Messages*.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Nearby.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Passport.swift",
-        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+HiddenMessages.swift"
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+HiddenMessages.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Mentions.swift"
       ],
       "classes": [
+        "MentionsTests",
+        "MentionsPerfTests",
         "GroupPhotoTests",
         "GroupPhotoCaptureTests",
         "HiddenMessagesTests",
@@ -680,6 +683,7 @@
         "SignedOutPassportTests",
         "PassportDeleteAccountTests",
         "NewPhoneStartFreshTests",
+        "PassportDialogAnchorTests",
         "KeyboardReturnTests",
         "MessageMenuKeyboardTests",
         "MessageHoldTests",
@@ -690,7 +694,10 @@
         "PlainTeamTests",
         "PlainTeamCaptureTests",
         "MessagesMediaPerfTests",
-        "PostPreviewCaptureTests"
+        "PostPreviewCaptureTests",
+        "CommentPersonTests",
+        "CommentPersonCaptureTests",
+        "MessagesListOrderTests"
       ]
     },
     "autofill": {

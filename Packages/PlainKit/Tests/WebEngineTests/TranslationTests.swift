@@ -147,10 +147,13 @@ struct TranslationTests {
         tab.translate()
         try await waitUntil("translated") { tab.translation == .translated }
         report("translate small page: first text after \(ContinuousClock.now - start)")
-        try await waitUntil("title translated", timeout: .seconds(5)) {
+        try await waitUntil("title translated") {
             translator.requests.joined().contains("Bienvenue sur notre site")
         }
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntilAsync("title and link written") {
+            try await [text("title", in: harness, tab: tab), text("link", in: harness, tab: tab)]
+                == ["EN Bienvenue sur notre site", "EN Lisez la suite"]
+        }
         #expect(try await text("title", in: harness, tab: tab) == "EN Bienvenue sur notre site")
         #expect(try await text("link", in: harness, tab: tab) == "EN Lisez la suite")
         #expect(try await harness.evaluate("document.getElementById('link').__mark === 1 && document.getElementById('link').getAttribute('href') === '/b'", in: tab) as? Bool == true)
@@ -171,7 +174,9 @@ struct TranslationTests {
 
         tab.showOriginal()
         #expect(tab.translation == .original)
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntilAsync("every original text back") {
+            try await harness.evaluate("document.body.innerHTML", in: tab) as? String == before
+        }
         let after = try await harness.evaluate("document.body.innerHTML", in: tab) as? String
         #expect(after == before, "every original text is back exactly")
     }
@@ -191,12 +196,14 @@ struct TranslationTests {
             const keep = document.createElement('span'); keep.id = 'keep'; keep.textContent = 'Toujours en français';
             document.getElementById('skip').append(keep);
             """, in: tab)
-        try await waitUntil("late text translated", timeout: .seconds(5)) {
+        try await waitUntil("late text translated") {
             translator.requests.joined().contains("Un nouveau paragraphe arrive")
         }
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntilAsync("late text written") {
+            try await text("late", in: harness, tab: tab) == "EN Un nouveau paragraphe arrive"
+        }
         #expect(try await text("late", in: harness, tab: tab) == "EN Un nouveau paragraphe arrive")
-        try await waitUntil("changed text translated", timeout: .seconds(5)) {
+        try await waitUntil("changed text translated") {
             translator.requests.joined().contains("Le texte a changé.")
         }
         #expect(try await text("keep", in: harness, tab: tab) == "Toujours en français", "added inside translate=no stays")
@@ -262,7 +269,7 @@ struct TranslationTests {
         try await waitUntil("translated") { tab.translation == .translated }
         try await harness.load("/fr2", in: tab)
         try await waitUntil("next page translated") { tab.translation == .translated }
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntilAsync("next page written") { try await text("two", in: harness, tab: tab)?.hasPrefix("EN ") == true }
         #expect(try await text("two", in: harness, tab: tab)?.hasPrefix("EN ") == true)
         tab.showOriginal()
         try await harness.load("/fr", in: tab)
@@ -283,6 +290,10 @@ struct TranslationTests {
         tab.translate()
         try await waitUntil("translated") { tab.translation == .translated }
         let firstText = ContinuousClock.now - start
+        try await waitUntilAsync("first text written") { try await text("first", in: harness, tab: tab)?.hasPrefix("EN ") == true }
+        // Time for the rest of the near-screen batches before the budget is read: an eager
+        // translator would ask for far text meanwhile. A slow Mac asks for less in this time, so
+        // the pause can make the check easier, never fail it.
         try await Task.sleep(for: .milliseconds(500))
         let nearCharacters = translator.characters
         let nearRequests = translator.requests.count
@@ -292,7 +303,7 @@ struct TranslationTests {
         #expect(nearCharacters < 20_000)
         // Scroll to the end: that text is translated next.
         _ = try await harness.evaluate("document.getElementById('p2900').scrollIntoView()", in: tab)
-        try await waitUntil("far text translated", timeout: .seconds(5)) {
+        try await waitUntil("far text translated") {
             translator.requests.joined().contains { $0.hasPrefix("Paragraphe numéro 2900,") }
         }
         // What the page script costs in the page's process: the collection pass on start.
@@ -316,7 +327,7 @@ struct TranslationTests {
         try await waitUntil("language") { tab.translationTarget != nil }
         tab.translate()
         try await waitUntil("translated") { tab.translation == .translated }
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntilAsync("huge written") { try await text("huge", in: harness, tab: tab)?.hasPrefix("EN Une phrase") == true }
         #expect(translator.requests.joined().allSatisfy { $0.count <= 1_500 }, "each piece fits a batch")
         #expect(translator.requests.joined().count > 1)
         #expect(try await text("huge", in: harness, tab: tab)?.hasPrefix("EN Une phrase") == true)
@@ -336,7 +347,9 @@ struct TranslationTests {
         }
         let unit = try #require(translator.units.first { $0.contains("Lisez la suite") })
         #expect(unit == ["Nous sommes heureux de vous voir. ", "Lisez la suite", " pour en savoir plus."], "\(unit)")
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntilAsync("intro written") {
+            try await text("intro", in: harness, tab: tab) == "EN Nous sommes heureux de vous voir. EN Lisez la suite EN pour en savoir plus."
+        }
         #expect(try await harness.evaluate("document.getElementById('intro').firstChild.nodeValue", in: tab) as? String
             == "EN Nous sommes heureux de vous voir. ")
         #expect(try await text("link", in: harness, tab: tab) == "EN Lisez la suite")
@@ -385,10 +398,18 @@ struct TranslationTests {
             try await harness.evaluate("document.getElementById('\(id)').getAttribute('\(name)')", in: tab) as? String
         }
         tab.translate()
-        try await waitUntil("attributes translated", timeout: .seconds(5)) {
+        try await waitUntil("attributes translated") {
             translator.requests.joined().contains("Valider") && translator.requests.joined().contains("Votre nom")
         }
-        try await Task.sleep(for: .milliseconds(150))
+        try await waitUntilAsync("attributes written") {
+            try await [
+                attribute("name", "placeholder"), attribute("note", "placeholder"), attribute("pic", "alt"), attribute("send", "title"),
+                attribute("send", "aria-label"), attribute("go", "value"), attribute("reset", "value"),
+            ] == [
+                "EN Votre nom", "EN Un petit mot", "EN Une photo du marché", "EN Envoyer le formulaire",
+                "EN Envoyer la lettre", "EN Valider", "EN Effacer",
+            ]
+        }
         #expect(try await attribute("name", "placeholder") == "EN Votre nom")
         #expect(try await attribute("note", "placeholder") == "EN Un petit mot")
         #expect(try await attribute("pic", "alt") == "EN Une photo du marché")
@@ -404,12 +425,15 @@ struct TranslationTests {
 
         // The page changes a hint: its new text is translated too.
         _ = try await harness.evaluate("document.getElementById('name').setAttribute('placeholder', 'Votre prénom')", in: tab)
-        try await waitUntil("changed hint", timeout: .seconds(5)) { translator.requests.joined().contains("Votre prénom") }
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntil("changed hint") { translator.requests.joined().contains("Votre prénom") }
+        try await waitUntilAsync("changed hint written") { try await attribute("name", "placeholder") == "EN Votre prénom" }
         #expect(try await attribute("name", "placeholder") == "EN Votre prénom")
 
         tab.showOriginal()
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntilAsync("attributes back") {
+            try await [attribute("name", "placeholder"), attribute("pic", "alt"), attribute("send", "aria-label"), attribute("go", "value")]
+                == ["Votre prénom", "Une photo du marché", "Envoyer la lettre", "Valider"]
+        }
         #expect(try await attribute("name", "placeholder") == "Votre prénom")
         #expect(try await attribute("pic", "alt") == "Une photo du marché")
         #expect(try await attribute("send", "aria-label") == "Envoyer la lettre")
@@ -429,17 +453,20 @@ struct TranslationTests {
         func inFrame(_ frame: String) -> String {
             "(() => { const d = document.getElementById('\(frame)').contentDocument; const p = d && d.getElementById('inner'); return p ? p.textContent : null; })()"
         }
-        for _ in 0..<100 {
-            if try await harness.evaluate(inFrame("frame"), in: tab) as? String != nil { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        try await waitUntilAsync("the frame") { try await harness.evaluate(inFrame("frame"), in: tab) as? String != nil }
         tab.translate()
-        try await waitUntil("frame and shadow text", timeout: .seconds(5)) {
+        try await waitUntil("frame and shadow text") {
             let asked = translator.requests.joined()
             return asked.contains("Un texte dans un cadre") && asked.contains("Un texte dans une ombre ouverte")
                 && asked.contains("Plus profond encore")
         }
-        try await Task.sleep(for: .milliseconds(150))
+        try await waitUntilAsync("frame and shadow text written") {
+            try await [
+                harness.evaluate(shadow, in: tab) as? String, harness.evaluate(deep, in: tab) as? String,
+                harness.evaluate("document.getElementById('bare').shadowRoot.textContent", in: tab) as? String,
+                harness.evaluate(inFrame("frame"), in: tab) as? String,
+            ] == ["EN Un texte dans une ombre ouverte", "EN Plus profond encore", "EN Du texte nu dans une ombre", "EN Un texte dans un cadre"]
+        }
         #expect(try await harness.evaluate(shadow, in: tab) as? String == "EN Un texte dans une ombre ouverte")
         #expect(try await harness.evaluate(deep, in: tab) as? String == "EN Plus profond encore")
         #expect(try await harness.evaluate("document.getElementById('bare').shadowRoot.textContent", in: tab) as? String
@@ -451,16 +478,15 @@ struct TranslationTests {
             const f = document.createElement('iframe'); f.id = 'late'; f.src = '/fr-frame'; f.style.height = '80px';
             document.body.prepend(f);
             """, in: tab)
-        var late: String?
-        for _ in 0..<250 {
-            late = try await harness.evaluate(inFrame("late"), in: tab) as? String
-            if late?.hasPrefix("EN ") == true { break }
-            try await Task.sleep(for: .milliseconds(20))
+        try await waitUntilAsync("the late frame translated") {
+            try await harness.evaluate(inFrame("late"), in: tab) as? String == "EN Un texte dans un cadre"
         }
-        #expect(late == "EN Un texte dans un cadre")
 
         tab.showOriginal()
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntilAsync("frames and shadows back") {
+            try await [harness.evaluate(shadow, in: tab) as? String, harness.evaluate(inFrame("late"), in: tab) as? String]
+                == ["Un texte dans une ombre ouverte", "Un texte dans un cadre"]
+        }
         #expect(try await harness.evaluate(shadow, in: tab) as? String == "Un texte dans une ombre ouverte")
         #expect(try await harness.evaluate(deep, in: tab) as? String == "Plus profond encore")
         #expect(try await harness.evaluate(inFrame("frame"), in: tab) as? String == "Un texte dans un cadre")
@@ -498,13 +524,12 @@ struct TranslationTests {
         let first = try await openReader()
         tab.translate()
         try await waitUntil("translated") { tab.translation == .translated }
-        try await waitUntil("reader translated", timeout: .seconds(5)) {
+        try await waitUntil("reader translated") {
             translator.requests.joined().contains("Un article dans la vue de lecture")
         }
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(try await article(first) == "EN Un article dans la vue de lecture")
+        try await waitUntilAsync("reader written") { try await article(first) == "EN Un article dans la vue de lecture" }
         tab.showOriginal()
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntilAsync("reader back") { try await article(first) == "Un article dans la vue de lecture" }
         #expect(try await article(first) == "Un article dans la vue de lecture")
         first.removeFromSuperview()
         harness.pool.setReader(nil, for: tab)
@@ -513,15 +538,9 @@ struct TranslationTests {
         tab.translate()
         try await waitUntil("translated again") { tab.translation == .translated }
         let second = try await openReader()
-        var text: String?
-        for _ in 0..<150 {
-            text = try await article(second)
-            if text?.hasPrefix("EN ") == true { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        #expect(text == "EN Un article dans la vue de lecture")
+        try await waitUntilAsync("the new reader translated") { try await article(second) == "EN Un article dans la vue de lecture" }
         tab.showOriginal()
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntilAsync("the new reader back") { try await article(second) == "Un article dans la vue de lecture" }
         #expect(try await article(second) == "Un article dans la vue de lecture")
         second.removeFromSuperview()
     }

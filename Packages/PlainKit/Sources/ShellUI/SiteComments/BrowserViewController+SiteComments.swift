@@ -273,15 +273,32 @@ extension BrowserViewController {
             // deleting the comment later does not change it.
             send(MessageCard(url: url, title: host, caption: comment.body, handle: comment.handle), hosting)
         }
-        // Add @leo and Message @leo (docs/research/add-friends-redesign.md §3.5): Add Friends over
-        // the sheet with the author found; a friend's conversation in Messages.
-        if siteCommentsUI.hooks.messages != nil, PassportHost.shared.isInstalled {
+        // A tap on a commenter (docs/decisions.md, "Site Comments: a tap on a person"): their
+        // person card over the sheet, one's own Passport, or the sign-in first. Message @leo (a
+        // friend) goes straight to the conversation; Add @leo opens the same card.
+        var hasPassport = siteCommentsUI.hooks.messages != nil && PassportHost.shared.isInstalled
+        #if DEBUG
+        // `-PlainTestComments` with `-PlainPassport comments`: the card on the scripted Passport.
+        hasPassport = hasPassport || (SiteCommentsFixtures.requested != nil && PassportHost.shared.isInstalled)
+        #endif
+        if hasPassport {
             model.onAddFriend = { handle in _ = PassportHost.shared.present(route: .find(handle)) }
             model.friendConversation = { [weak self] account in
                 self?.siteCommentsUI.hooks.messages?.friends.first { $0.id.lowercased() == account.lowercased() }?.conversationID
             }
             model.onMessageFriend = { [weak self] conversation in
                 self?.closeSheet { [weak self] in self?.openMessages(conversationID: conversation) }
+            }
+            model.makePerson = { comment in
+                guard let account = comment.authorID, let handle = comment.handle else { return nil }
+                return PassportHost.shared.commenterCard(accountID: account, handle: handle)
+            }
+            model.onOpenPassport = { [weak self, weak model] in
+                PassportHost.shared.present { [weak self, weak model] in
+                    // Setting up may have finished, or the account changed, while it was up.
+                    guard let self, let model, self.siteCommentsUI.hooks.messages != nil else { return }
+                    model.accountChanged(self.siteCommentsAccount())
+                }
             }
         }
         #if DEBUG

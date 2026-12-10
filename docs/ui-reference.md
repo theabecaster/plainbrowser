@@ -19,7 +19,7 @@ Plain follows the interface style of Pteron, the owner's iOS remote for Rex: few
 - Labels are Title Case nouns ("Search Engine", "Clear History and Data").
 - A row that doesn't apply on this screen stays, disabled, keeping its value, and its footer says why, in one fact (Tab Layout on a narrow screen: "This screen is too narrow for a tab list.").
 
-**Fixed choices.** Every value Plain decides instead of asking lives in one file of named constants, with a short comment saying why (`BrowserCore/FixedChoices.swift`). Examples: blocking is always on, cookie banners are rejected, translation is on the device, PDFs are Letter or A4 by region, haptics follow iOS (System Haptics, no switch of Plain's, except the haptic music of the intro and of Plain's places, which the music glyph turns off with the music on the screens it plays on), text follows Dynamic Type, the archive default is a week and archived tabs leave after 30 days, Appearance starts on System, and no page appearance is chosen (every site as made).
+**Fixed choices.** Every value Plain decides instead of asking lives in one file of named constants, with a short comment saying why (`BrowserCore/FixedChoices.swift`). Examples: blocking is always on, cookie banners are rejected, translation is on the device, PDFs are Letter or A4 by region, haptics follow iOS (System Haptics, no switch of Plain's, except the haptic music of the intro and of Plain's places, which the music glyph turns off with the music on the screens it plays on), text follows Dynamic Type, the archive default is a day and archived tabs leave after 30 days, Appearance starts on System, and no page appearance is chosen (every site as made).
 
 ## Options live on the object
 
@@ -57,6 +57,7 @@ Plain follows the interface style of Pteron, the owner's iOS remote for Rex: few
 - **Profiles live in the tab switcher, not Settings:** with a second profile a capsule over the cards names the profile shown, and its menu switches, makes, renames and deletes profiles. While Personal is the only one, New Profile is in the switcher's More menu. Clear History and Data clears every profile. The capsule only changes the list shown; the window moves to a profile only when the user opens a card, New Tab or an archived tab in that list (a Reopen there brings the card back to the list; closing its last card keeps the list on screen, empty, with its Reopen). No other control changes the window's profile, and none asks: the strip, the sidebar, the swipe, ⌘1–9, undo, links from other apps and the split entries all stay in it (F14 of the tab model).
 - **Swipe actions:** quick actions with no confirmation, for example close a tab or delete a history row.
 - **Confirmations:** only for destructive actions that affect a lot, for example Clear History and Data or Close All Tabs. Close All asks once in both modes, with the same words on every surface (the tabs menu, the switcher's More): "Close All 5 Tabs", "Close All 3 Private Tabs" (`CloseAllWording`; owner D8 = A, 2026-11-30). It closes only the mode and the profile on screen (private: every private tab of the window) and never changes the mode. Close Other Tabs asks the same way when it closes more than one: "Close 7 Other Tabs", "Close 3 Other Private Tabs" (`CloseOthersWording`); one other tab goes at once.
+- **A confirmation comes from the control that asked** (owner, 2026-12-09, on the Duo: Sign Out's and Delete Account's came up at the top of the screen). The system shows it as a popover pointing at that control (on iOS 27 the phones too; a wide screen, the Duo's inner screen or an iPad, always), so the dialog hangs on the control itself (SwiftUI's `confirmationDialog` on that view; UIKit's action sheet with that view or bar item as `sourceView`/`sourceItem`), never on the screen or a list. Its anchor is never inside a disabled or conditional container: the dialog goes after the control's own `.disabled` (a dialog takes the enabled state of the view it hangs on), and on nothing that can go while its question still stands. One state still asks, so only one question is ever up. A question no control asked (a sign-in that reached another account, a code to type) is an alert, which the system centers; so is one too tall to sit beside its control at the accessibility text sizes (Start Fresh's, whose popover covered its button there).
 - **Quiet destructive actions** (owner, 2026-12-09, the Passport's Delete Account): a rare destructive action on an account screen is a quiet red text button, last on the screen. Red words (`Style.destructive`, the system red) in the body's regular weight, no fill, border or card, centered under the last card and set apart from it (48 pt), in that card's footer, never a row of its own (a row's button takes taps across the row), never in a menu, so people who look for it find it (App Store 5.1.1(v) for Delete Account). Its target is the words plus a margin, at least 44 pt tall, never the screen's width; a press dims the words. It keeps its confirmation, the sentence that names the loss. Everyday destructive actions (Sign Out, a request's Delete) keep their rows and buttons (`QuietDestructiveButtonStyle`).
 - **Gestures are shortcuts, never the only way.** Every gesture has a menu equivalent, and menus name the gesture where it helps ("Next Tab — or swipe the bar left", one short line each).
 
@@ -566,8 +567,13 @@ Spec: `docs/research/add-friends-redesign.md` (owner approved 2026-12-07).
   `person.badge.plus` (beside New Message; the Passport is the user's own picture, trailing, owner
   2026-12-07), the empty list's Add Friends, the list's "2 friend requests" row, New Message's Add
   Friends row and its "Add @ben" for a typed username, a group's Add People, the Passport's Add
-  Friends row, and "Add @leo" in a site comment's menu ("Message @leo" for a friend). From a
-  picker it opens over the picker; closing it comes back with the picks kept.
+  Friends row. From a picker it opens over the picker; closing it comes back with the picks kept.
+- **A commenter opens their person card** (2026-12-09): a tap on "@leo" in Site Comments (or the
+  comment menu's "Add @leo"; "Message @leo" for a friend opens the chat) shows the person card
+  over the thread, from what the phone already knows, with the one button for where things
+  stand (Add, Requested · Message, Accept, Message, Unblock) and the header's ••• with Report…
+  and Block. One's own username opens one's own Passport. docs/decisions.md, "Site Comments: a
+  tap on a person".
 - **Top to bottom, each part only when it has something:** the Username field; its result row;
   Friend Requests (three, then Show All) with Accept and a visible ••• (Delete, Report…, Block);
   Nearby; In Person (Show My Code and Scan Code tiles, Share My Link); Requested (people asked who
@@ -577,14 +583,29 @@ Spec: `docs/research/add-friends-redesign.md` (owner approved 2026-12-07).
   No jump into the conversation (owner, 2026-12-07). A failure is one line in the row and the
   button becomes Try Again.
 - **The word is Username** everywhere the user sees it (owner, 2026-12-07); `handle` stays in code.
-- **A scan or a link opens the person card:** their picture, name in New York, "@username", one
-  button. No title, no seal: a scan still verifies underneath, and a code that doesn't match offers
+- **A scan, a link or a commenter opens the person card:** their picture, name in New York,
+  "@username", one button. No title, no seal: a scan still verifies underneath, and a code that doesn't match offers
   Scan Again, never Add. A key change is the conversation's to show.
 - **People Nearby is a section**, not a drop-down: off until Turn On (that row says it goes both
   ways), then on whenever Add Friends is on top, paused under a sheet, off with Turn Off in its •••.
   While on, the footer says "Visible to people nearby with Add Friends open."
 - Settings > About gains Share Plain, first in its section: it shares one link and nothing else.
 - State is shown by the field's ring (hairline, accent, red), a symbol at its end and at most one line under it. The line keeps its height while empty, so nothing moves when it arrives.
+
+## Mentions in groups (2026-12-09, group-mentions lane)
+
+Rules: docs/state-rules.md, "Messages: mentions"; docs/decisions.md, "Messages: group mentions".
+
+- **`@` asks, a tap answers.** Typing `@` in a group shows its people above the field in one paper
+  card (picture, name, @username), the ones who wrote last first; typing narrows them. A tap puts
+  the name in, no `@`, as one unit in the accent. No hint, no empty state: no match, no card.
+- **Motion:** the card opens and closes in place, height and opacity on `Motion.content`; rows
+  changing size follow on the same spring; under Reduce Motion it fades. Nothing else moves: a
+  pick, a mention arriving and a tap have no animation of their own.
+- **In a bubble:** the person's name, semibold, in the accent on others' bubbles; on the user's
+  own bubble the text's own color. A mention of the user carries a soft wash. A tap opens the
+  person; VoiceOver: "Open Ana".
+- **The list:** `@` before the count of a group that mentions the user, until read.
 
 ## Hidden messages (2026-12-08, hidden-media lane)
 

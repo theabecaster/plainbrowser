@@ -14,8 +14,9 @@
 #   --host <name>   the test Mac: an alias from PLAIN_BUILD_HOSTS in scripts/local.env (mac1, mac2)
 #                   or its ssh name; default PLAIN_TEST_HOST, else the first test Mac
 #   --base <ref>    compare with this instead of dev
-#   --lint          check PlainUITests/features.json, the Check and Wide plans and quarantine.txt,
-#                   and Plain Team's help (scripts/help-lint.py)
+#   --lint          check PlainUITests/features.json, the Check and Wide plans, quarantine.txt,
+#                   the fixed sleeps in tests (scripts/lib/test-sleeps.txt) and Plain Team's help
+#                   (scripts/help-lint.py)
 #   --status [rev]  whether rev (default HEAD) has a green tier-2 result; scripts/testflight.sh asks
 #
 # The lane (the job's folder on the test Mac) is PLAIN_LANE or this checkout's folder name. Its
@@ -81,6 +82,8 @@ if ! python3 -I scripts/help-lint.py; then
   print -u2 "check.sh: fix docs/help first (scripts/help-lint.py; scripts/help-build.sh compiles the bundle)"
   exit 2
 fi
+# Fixed sleeps in tests only go down: a sleep before a check fails on a loaded test Mac.
+python3 scripts/lib/test_sleeps.py || exit 2
 # Frameworks the app loads on first use, never at launch: an import in any app source links the
 # framework, and dyld then loads it before main on every launch (docs/decisions.md, "PassKit
 # loads on the first pass": 50 to 70 ms and 4 MB). They are called by name (`WalletPassKit`,

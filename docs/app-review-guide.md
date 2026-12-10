@@ -99,9 +99,9 @@ one line on it, so the reviewer knows what to expect.
 | They look for | How Plain meets it | Status |
 |---|---|---|
 | "A method for filtering objectionable material" | Comments: a word filter (249 terms, LDNOOBW, trimmed), a link filter, duplicate and rate limits. Messages are end-to-end encrypted, so the server can't scan them. Instead: a stranger's request carries one text until accepted, three declined requests stop that person, and there are send limits | Comments: Done (the filter deploys with the server). Messages: **Watch**, no rule exempts encrypted chat |
-| Report, with "timely responses" | Message: touch and hold, Report…. Chat: list row menu or the chat's info. Requests: •••. Comment: menu, Report. A group's photo and name are set by its members and are end-to-end encrypted like messages: Report on the chat reports the group and the chosen messages (a report carries no profile or group photo; say so if asked). A push reaches the owner for each report; with `PLAIN_REPORT_ALERT_EMAIL` set, an email alert (bursts coalesced) and a daily digest of open reports, with a LATE line at 20 hours (`docs/messages-moderation.md` §6.1a). `plain-server reports summary` and the moderation terminal app show every open report and its age. In Site Comments, reports from 3 established accounts hide the comment at once until a person restores or removes it (§5.5) | Done (email: once the address is set) |
+| Report, with "timely responses" | Message: touch and hold, Report…. Chat: list row menu or the chat's info. Requests: •••. Comment: menu, Report; or the username, then the person card's •••, Report… (it reports that comment). A group's photo and name are set by its members and are end-to-end encrypted like messages: Report on the chat reports the group and the chosen messages (a report carries no profile or group photo; say so if asked). A push reaches the owner for each report; with `PLAIN_REPORT_ALERT_EMAIL` set, an email alert (bursts coalesced) and a daily digest of open reports, with a LATE line at 20 hours (`docs/messages-moderation.md` §6.1a). `plain-server reports summary` and the moderation terminal app show every open report and its age. In Site Comments, reports from 3 established accounts hide the comment at once until a person restores or removes it (§5.5) | Done (email: once the address is set) |
 | Acting within 24 hours, removing the content and ejecting the user (reviewers' wording; Apple's rule says "timely") | Terms: "Plain reads every report and acts within 24 hours: it removes content that breaks these rules and ends the accounts of people who post it." `comments remove` and `ban` cover all 11 rules of the terms. Nothing bans by itself | **Owner**: during review and for as long as Plain ships |
-| Block abusive users, and their content leaves at once | Chat menu, Block. Requests' •••. Comment menu, "Block @user" (their comments leave the view). A block stops content both ways at the server | Done |
+| Block abusive users, and their content leaves at once | Chat menu, Block. Requests' •••. Comment menu, "Block @user" (their comments leave the view), or the username, then the person card's •••, Block. A block stops content both ways at the server | Done |
 | Published contact information | `/support` (also the App Store Support URL), About > Support, the ban notice | Done |
 | Terms with "no tolerance for objectionable content or abusive users", agreed before posting | `docs/terms.md` §"Plain does not tolerate objectionable content or abusive users". The sign-in form links it: "By continuing, you agree…" | Done |
 | No random or anonymous chat ("Chatroulette-style") | Signed-in, persistent usernames. No directory or matching. People Nearby shows only people on the same Wi-Fi who have Add Friends open | Done |
@@ -177,12 +177,30 @@ How it works:
    a review code signs in to.
 2. The reviewer signs in with Continue with Email, the address and the code. No email is sent.
    Their phone publishes the account's first keys, as any new account does.
-3. Within about 15 seconds the bot sees the keys and opens the DM. It says hello in two lines,
-   with its profile name "Plain Team". The reviewer sees a normal conversation, not a request.
-4. The bot answers only `@plain.review`: a read receipt, typing, a short true reply, sometimes a
-   reaction. It never accepts a request and ignores everyone else.
+3. Within about 15 seconds the bot sees the keys and opens the DM. It says one hello line, with
+   its profile name "Plain Team": "Hi, this is Plain Team, an automatic account for trying
+   Messages. Send anything: text, a photo, a link." The reviewer sees a normal conversation, not a
+   request.
+4. The bot answers only `@plain.review`, with a read receipt, typing and one short line that fits
+   the kind of message (no AI, no random words; the table is `reviewWords` in
+   `tools/plain-friends/reviewreplies.go`):
+   - text: "Got your message." and the next tip, in a fixed order that repeats: send a photo; send
+     a link to see its card; touch and hold a message to react or reply; try an edit or an
+     unsend;
+   - a photo or video: "Got your photo or video."; a file: "Got your file.";
+   - a link in a text: "Got the link."; a link card: "Got the link. Its card shows on both sides.";
+   - a text that replies to a message: "Got your reply.", sent as a reply to it;
+   - the first reaction to one of its messages in a chat: it reacts back once to the
+     reviewer's last message; later reactions get nothing;
+   - a text edit: "Saw your edit."; an unsend: "Saw that you unsent a message.";
+   - any other message kind: "Got it.".
+
+   It sends no card, edit, unsend or group of its own. It never accepts a request and ignores
+   everyone else.
 5. Once, the bot posts two comments and one reply on plainbrowser.com's Site Comments. They have
-   no links, because a new account can't post links for 7 days.
+   no links, because a new account can't post links for 7 days. A tap on "@plain.team" there opens
+   Plain Team's person card; they are friends, so its button is Message, which opens the chat (the
+   notes' SITE COMMENTS step). A commenter the reviewer doesn't know shows Add.
 6. If the reviewer deletes the account: `scripts/review-account.sh reset` (only if it still
    exists), then `review setup`. That gives a fresh, key-less account with the same handle and
    the same code. Run both before every submission, so a new reviewer never meets an old
@@ -215,7 +233,7 @@ The codes are already generated: `scripts/review-account.sh generate` stored
    It prints `@plain.team … created`, `@plain.review … created`, `friends yes`.
 4. **Start Plain Team on test Mac 2** (`<mac2>` below is its ssh host name: `mac2` in
    `PLAIN_BUILD_HOSTS`, in the gitignored `scripts/local.env`):
-   - Build: `cd tools/plain-friends && GOOS=darwin GOARCH=arm64 go build -o /tmp/plain-friends .`
+   - Build: `(cd tools/plain-friends && GOOS=darwin GOARCH=arm64 go build -o /tmp/plain-friends .)`
    - Copy the build to test Mac 2: `scp /tmp/plain-friends <mac2>:/tmp/`
    - Copy the bot's code to test Mac 2: `scripts/review-account.sh bot-keychain mac2`
    - Install it: `ssh <mac2> 'sh -s -- --review install /tmp/plain-friends' < tools/plain-friends/launchagent.sh`
@@ -277,6 +295,21 @@ Before 2026-12-09 it polled the queue every 1.5 s: about 2,300 requests an hour.
 - `sleep: never`;
 - then `OK` (exit 0), or `NOT OK` (exit 1) with the line that failed.
 
+**Roll out a new build of the bot** (the old binary stays as `.prev`; `<mac2>` as in step 4):
+
+1. Build: `(cd tools/plain-friends && GOOS=darwin GOARCH=arm64 go build -o /tmp/plain-friends .)`
+2. Copy: `scp /tmp/plain-friends <mac2>:/tmp/`
+3. Keep the old binary:
+   `ssh <mac2> 'cp ~/.local/bin/plain-review-friend ~/.local/bin/plain-review-friend.prev'`
+4. Install (this restarts the agent; the state is kept, so nothing is greeted twice):
+   `ssh <mac2> 'sh -s -- --review install /tmp/plain-friends' < tools/plain-friends/launchagent.sh`
+5. Health: `scripts/review-bot-status.sh` must end with `OK`; `ssh <mac2> 'sh -s -- --review logs 50'
+   < tools/plain-friends/launchagent.sh` must show "ready as @plain.team" and "event stream connected".
+6. Remove the copies: `ssh <mac2> rm /tmp/plain-friends`, and the local `/tmp/plain-friends`.
+7. **Roll back** if step 5 fails: run
+   `ssh <mac2> 'sh -s -- --review install ~/.local/bin/plain-review-friend.prev' < tools/plain-friends/launchagent.sh`
+   and check step 5 again. Once the new build has run well, remove the `.prev` file.
+
 **Restart it:** `ssh <mac2> 'sh -s -- --review restart' < tools/plain-friends/launchagent.sh`,
 or install again (step 4), which also restarts it. Logs: `ssh <mac2> 'sh -s -- --review logs 100'
 < tools/plain-friends/launchagent.sh`.
@@ -327,7 +360,7 @@ or install again (step 4), which also restarts it. Logs: `ssh <mac2> 'sh -s -- -
   `TestReviewE2E` with `PLAIN_FRIENDS_REVIEW_E2E=<url>`. It checks:
   - the reviewer signs in, publishes keys and gets the hello;
   - the DM's state is `accepted`;
-  - its own message gets a reply and a receipt;
+  - its own message gets a receipt and the first tip as a reply (the answer to a text);
   - a stranger gets nothing;
   - the comments are seeded.
 

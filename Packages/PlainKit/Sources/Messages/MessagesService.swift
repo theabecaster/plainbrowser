@@ -407,8 +407,8 @@ public final class MessagesService {
     }
 
     /// Throws `.tooLate` outside the 15 minutes or after 5 edits, `.tooLong` over the text limit.
-    public func edit(_ message: MessageItem, text: String) async throws {
-        try await backend.edit(messageID: message.id, conversationID: message.conversationID, text: text)
+    public func edit(_ message: MessageItem, text: String, mentions: [OutgoingMention] = []) async throws {
+        try await backend.edit(messageID: message.id, conversationID: message.conversationID, text: text, mentions: mentions)
     }
 
     /// Loads an attachment that waits for a tap (a large video, a file).
@@ -447,8 +447,8 @@ public final class MessagesService {
     public func draft(for conversationID: String) async -> String { await backend.draft(conversationID: conversationID) }
 
     /// Kept on this device. The empty string clears it.
-    public func setDraft(_ text: String, for conversationID: String) {
-        Task { await backend.setDraft(text, conversationID: conversationID) }
+    public func setDraft(_ text: String, mentions: [OutgoingMention] = [], for conversationID: String) {
+        Task { await backend.setDraft(text, mentions: mentions, conversationID: conversationID) }
     }
 
     /// Call when a conversation comes on screen and when it leaves. While visible, what arrives

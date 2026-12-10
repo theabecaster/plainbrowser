@@ -4,6 +4,55 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Archive after a day by default (owner, 2026-12-09):** "change the default clean up for tabs to one day, I like it better." Built on branch `tab-cleanup-day`, not merged: `FixedChoices.defaultArchiveAfter` is One Day. Owner, asked about testers with One Week saved: "everyone gets one day": a one-time change at first launch turns a saved One Week into One Day and touches no other value. The first pass archives every tab idle for a day at once (up to the archive room of 1,000 tabs, longest idle first; the switcher says "N tabs archived · Show"); they stay in Archived Tabs for 30 days. Decision: "Archive after a day by default, again".
+- **A thread's order differs between the two phones after a request (tester, 2026-12-09):**
+  someone wrote first while their request waited; the other side accepted and replied; the
+  writer's phone showed the reply above their own first message, the other phone the reverse.
+  Investigated on branch `messages-list-polish` against the real server with two phones
+  (`LiveThreadOrderTests`): both phones always show one order, the server's, and the writer's
+  messages all have their place; two different orders are not reproduced. Words written after the request's one message wait for the
+  accept and go when it reaches the writer's phone, so a reply sent before that comes first on
+  both phones. Open for the owner: whether such words should keep their place before the reply
+  (the server would have to take and number them while the request waits).
+  docs/decisions.md, "Messages: the list's order and time".
+
+- **Messages list: newest on top like iMessage; every row showed the same time after a
+  reinstall; the search bar looked square once (owner, 2026-12-09):** fixed on branch
+  `messages-list-polish`, for the next TestFlight once merged. A row's time and place come from
+  its latest message (the server's time for it), never from when the phone restored it; a
+  migration dates every existing row once, so phones heal without another reinstall. Reactions,
+  receipts, typing, drafts and group changes do not move a row; pins stay put; the list holds
+  still while you scroll or swipe. The search field is a capsule by its own shape now; it had
+  read its height before layout. docs/decisions.md, "Messages: the list's order and time".
+
+- **Mention people in group chats (owner, 2026-12-09):** "in group chats I should be able to tag
+  group members; see how iMessage does this and replicate, but fitted to our own style and
+  feel." Built on branch `group-mentions`, not merged: `@` in a group's composer offers its
+  members; a pick puts the name in as one unit; bubbles draw mentions as the person's current
+  name (a wash when it is you), a tap opens you your Passport and anyone else their person card
+  (as a commenter's name does); a mention of you alerts in a muted group
+  (as `@username` already did), at most 10 times an hour per sender. Design:
+  docs/research/group-mentions-design.md; decision: "Messages: group mentions".
+- **Sign Out's and Delete Account's dialogs came up at the top of the screen (owner, 2026-12-09,
+  TestFlight, iPhone Duo):** "in the Duo at least, the dialogs for Sign Out and Delete Account
+  show way off, like in the top of the screen; they should come from the button it came from
+  respectively." Fixed on branch `passport-dialog-anchor`, for the next TestFlight once merged.
+  The same day's change had moved every Passport question onto the screen; on a wide screen a
+  confirmation is a popover pointing at the view it hangs on, so it pointed at the whole screen.
+  Each now comes from its control: Sign Out's row, Delete Account's red words, Start Fresh's
+  button (asked from the Messages list too), the banned Passport's two buttons, History's Clear
+  and a download's row. A different-account sign-in asks with a centered alert. Rule:
+  docs/ui-reference.md, "A confirmation comes from the control that asked"; decision: "A
+  confirmation hangs on its control, outside its `.disabled`".
+
+- **Tap a person in Site Comments (owner, 2026-12-09, testing as App Review):** "I should be able
+  to tap on a person in Site Comments and it opens Messages or Passport appropriately to request
+  them as a friend." Built on branch `comment-person`, for the next TestFlight once merged. The
+  username opens that person's card (the one a scan or a link opens): Add, Requested, Accept,
+  Message or Unblock as things stand, with Report… and Block in its •••; one's own opens one's
+  Passport; signed out, the sign-in first. Opening it sends nothing. docs/decisions.md, "Site
+  Comments: a tap on a person".
+
 - **A way to view the Passport in Settings; Settings simpler (owner, 2026-12-09):** "I think
   there should be a way in Settings to view Passport, it only makes sense. Simplify Settings,
   don't remove features, just think about it and clean it up; seems a bit complex right now."

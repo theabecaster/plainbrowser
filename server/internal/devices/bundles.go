@@ -19,15 +19,18 @@ import (
 
 // Limits of wire §5 and §15.
 const (
-	bundleBodyLimit  = 4 << 20
-	clientIDAhead    = 10 * time.Minute
-	clientIDLife     = 30 * 24 * time.Hour
-	dedupLife        = 37 * 24 * time.Hour
-	retractWindow    = 24 * time.Hour
-	prekeySlack      = 10 * time.Minute
-	messagesPerMin   = 30
-	otherPerMin      = 120
-	pingsPerMin      = 3
+	bundleBodyLimit = 4 << 20
+	clientIDAhead   = 10 * time.Minute
+	clientIDLife    = 30 * 24 * time.Hour
+	dedupLife       = 37 * 24 * time.Hour
+	retractWindow   = 24 * time.Hour
+	prekeySlack     = 10 * time.Minute
+	messagesPerMin  = 30
+	otherPerMin     = 120
+	pingsPerMin     = 3
+	// pingsPerHour caps the messages one sender's pings can break a mute with, per conversation
+	// and per clock hour (group mentions, docs/research/group-mentions-design.md §4.6).
+	pingsPerHour     = 10
 	teamRateFactor   = 10
 	commitsPageLimit = 100
 )
@@ -452,20 +455,28 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 	if err := ratelimit.Count(ctx, tx, now, sender, kind, limit, 1, ratelimit.Minute); err != nil {
 		return fail(err)
 	}
-	// The ping cap: 3 a minute per sender per conversation; the rest become
-	// normal on the row.
+	// The ping cap: 3 a minute and 10 a clock hour per sender per conversation; the
+	// rest become normal on the row. The minute is checked first: a message it caps
+	// does not count toward the hour.
 	pings := false
 	for _, e := range b.Envelopes {
 		pings = pings || e.Notify == protocol.NotifyPing
 	}
 	capped := false
 	if pings {
-		err := ratelimit.Count(ctx, tx, now, sender, "ping:"+c.ID.String(), pingsPerMin, 1, ratelimit.Minute)
-		var he *httpx.Error
-		if errors.As(err, &he) && he.Status == http.StatusTooManyRequests {
-			capped = true
-		} else if err != nil {
-			return fail(err)
+		for _, w := range []struct {
+			kind  string
+			limit int
+			win   ratelimit.Window
+		}{{"ping:", pingsPerMin, ratelimit.Minute}, {"pingh:", pingsPerHour, ratelimit.Hour}} {
+			err := ratelimit.Count(ctx, tx, now, sender, w.kind+c.ID.String(), w.limit, 1, w.win)
+			var he *httpx.Error
+			if errors.As(err, &he) && he.Status == http.StatusTooManyRequests {
+				capped = true
+				break
+			} else if err != nil {
+				return fail(err)
+			}
 		}
 	}
 

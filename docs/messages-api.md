@@ -978,7 +978,7 @@ bundle (protocol §14), so the dedup key answers.
 | Other queued bundles | 120 `control` and `self` bundles a minute per account, counted like the message limit (moderation 4.2); typing is separate |
 | DM requests | 1 pending `message` bundle per sender per DM request |
 | Group requests | 5 pending per account from accounts it has not accepted |
-| Pings | 3 a minute per sender per conversation; the rest become `normal` |
+| Pings | 3 a minute and 10 a clock hour per sender per conversation (one message counts once; the minute is checked first and a message it lowers does not count toward the hour); the rest become `normal` (group mentions, 2026-12-09) |
 | Typing | 1 request per 3 s per device per conversation |
 | Handle lookups | 60 an hour per account |
 | People Nearby (§8A) | 60 publishes, 600 resolved ids and 900 `around` asks an hour per account; 16 ids a request; a token lives 10 minutes |

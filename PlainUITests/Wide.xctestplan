@@ -43,6 +43,7 @@
         "StripSplitDragTests",
         "TabReorderTests",
         "TopBarOrderTests",
+        "PassportDialogAnchorTests",
         "DarkPagesUITests/testInnerScreenSuggestionShowsOnceUnderTheTopBarAndStrip()",
         "DownloadsTests/testDownloadFromASplitPane()",
         "GestureTests/testPinchInASplitSummarizesTheFocusedPane()",

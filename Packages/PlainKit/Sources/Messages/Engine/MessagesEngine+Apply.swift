@@ -1,5 +1,6 @@
 import Foundation
 import MessagesCore
+import PerfSignposts
 import PlainSQLite
 
 // What an accepted envelope does to the store (docs/messages-storage.md §6 "Receiving"; the
@@ -43,6 +44,7 @@ extension MessagesEngine {
             String(decoding: data, as: UTF8.self)
         } else { nil }
         let waits = waitsSQL()
+        let received = ReceivedMentions(opened, own: own, ownName: ownShownName)
 
         @Sendable func effect(_ db: Database) throws -> ApplyResult {
             var result = ApplyResult()
@@ -234,11 +236,13 @@ extension MessagesEngine {
                     try db.execute(
                         sql: """
                             UPDATE message SET kind = ?, body = ?, card_url = ?, card_title = ?, card_caption = ?, card_author = ?, card_data = ?,
-                              sent_at = ?, membership_version = ?, author_device = ? WHERE id = ?
+                              sent_at = ?, membership_version = ?, author_device = ?, mentions = ? WHERE id = ?
                             """,
                         arguments: [
                             kind.rawValue, text, card?.url, card?.title ?? mediaTitle, card?.caption, card?.author, cardExtras.flatMap { try? JSONEncoder().encode($0) },
-                            Int64(header.senderTs), Int64(header.membershipVersion), fields.senderDevice.uuidString, existing["id"] as Int64,
+                            Int64(header.senderTs), Int64(header.membershipVersion), fields.senderDevice.uuidString,
+                            try Self.storedMentions(received, words: text, sender: fields.senderAccount, conversationRow: conversationID, in: db),
+                            existing["id"] as Int64,
                         ]
                     )
                     result.loads += try Self.insertIncoming(body, messageID: existing["id"], nowMs: now, in: db)
@@ -271,7 +275,7 @@ extension MessagesEngine {
                         )
                         try db.execute(sql: "DELETE FROM outbox WHERE message_id = ? AND kind = 0", arguments: [id])
                         try Self.keepSentAttachments(message: id, in: db)
-                        try Self.bumpConversation(conversationID, seq: fields.seq, at: fields.at, unread: false, in: db)
+                        try Self.bumpConversation(conversationID, seq: fields.seq, unread: false, in: db)
                         // Unsent while it was on its way: the unsend follows it now.
                         if fromThisDevice, (existing["state"] as Int64) == StoredMessageState.unsent.rawValue,
                            try db.int("SELECT 1 FROM outbox WHERE message_id = ? AND kind = 2", [id]) == nil {
@@ -320,8 +324,8 @@ extension MessagesEngine {
                     sql: """
                         INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state,
                           body, card_url, card_title, card_caption, card_author, card_data, reply_to_id, reply_to_author_id, reply_to_client_id,
-                          notify, mentions_me, counted, author_device, team)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                          notify, mentions_me, counted, author_device, mentions, team)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                     arguments: [
                         conversationID, author, fields.clientID.bytes, Int64(fields.seq), Int64(fields.seq), Int64(header.membershipVersion),
@@ -329,7 +333,9 @@ extension MessagesEngine {
                         (fromMe ? StoredMessageState.sent : StoredMessageState.received).rawValue,
                         text, card?.url, card?.title ?? mediaTitle, card?.caption, card?.author, cardExtras.flatMap { try? JSONEncoder().encode($0) },
                         replyID, replyAuthor, header.reply?.clientID.bytes, Int64(notify.rawValue), notify == .ping && counts, counts,
-                        fields.senderDevice.uuidString, candidateMark != nil && (try isTrustedPlainTeam(db)) ? candidateMark : nil,
+                        fields.senderDevice.uuidString,
+                        try Self.storedMentions(received, words: text, sender: fields.senderAccount, conversationRow: conversationID, in: db),
+                        candidateMark != nil && (try isTrustedPlainTeam(db)) ? candidateMark : nil,
                     ]
                 )
                 let messageID = db.lastInsertedRowID
@@ -361,7 +367,7 @@ extension MessagesEngine {
                 // transaction, so a quit in between leaves it unread, never read without a receipt
                 // (review N2). One from the log counts by the account's read position: the history
                 // pass reads it, then recounts (`recountRestored`).
-                try Self.bumpConversation(conversationID, seq: fields.seq, at: fields.at, unread: counts && history == nil, in: db)
+                try Self.bumpConversation(conversationID, seq: fields.seq, unread: counts && history == nil, in: db)
                 if !fromMe, visible, history == nil { result.readNow = true }
                 // Replies that arrived before their target now point at it.
                 try db.execute(
@@ -428,7 +434,13 @@ extension MessagesEngine {
                     try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [fields.clientID.bytes])
                     if Int64(fields.seq) > (message["last_effect_seq"] as Int64),
                        try !Self.laterOwnEdit(message: id, after: header.senderTs, in: db) {
-                        try db.execute(sql: "UPDATE message SET body = ?, last_effect_seq = ? WHERE id = ?", arguments: [text, Int64(fields.seq), id])
+                        try db.execute(
+                            sql: "UPDATE message SET body = ?, last_effect_seq = ?, mentions = ? WHERE id = ?",
+                            arguments: [
+                                text, Int64(fields.seq),
+                                try Self.storedMentions(received, words: text, sender: fields.senderAccount, conversationRow: conversationID, version: header.membershipVersion, in: db), id,
+                            ]
+                        )
                         result.changed = true
                     } else {
                         try db.execute(sql: "UPDATE message SET last_effect_seq = max(last_effect_seq, ?) WHERE id = ?", arguments: [Int64(fields.seq), id])
@@ -449,9 +461,13 @@ extension MessagesEngine {
                         sql: "INSERT OR REPLACE INTO message_edit (message_id, edit_index, body, edited_at, seq) VALUES (?, ?, ?, ?, ?)",
                         arguments: [id, count, message["body"] as String?, Int64(header.senderTs), Int64(fields.seq)]
                     )
+                    // The new text's ranges replace the old (none sent: none, design §4.1).
                     try db.execute(
-                        sql: "UPDATE message SET body = ?, edit_count = edit_count + 1, edited_at = ?, last_effect_seq = ? WHERE id = ?",
-                        arguments: [text, Int64(header.senderTs), Int64(fields.seq), id]
+                        sql: "UPDATE message SET body = ?, edit_count = edit_count + 1, edited_at = ?, last_effect_seq = ?, mentions = ? WHERE id = ?",
+                        arguments: [
+                            text, Int64(header.senderTs), Int64(fields.seq),
+                            try Self.storedMentions(received, words: text, sender: fields.senderAccount, conversationRow: conversationID, version: header.membershipVersion, in: db), id,
+                        ]
                     )
                 } else {
                     try db.execute(sql: "UPDATE message SET edit_count = edit_count + 1 WHERE id = ?", arguments: [id])
@@ -511,11 +527,13 @@ extension MessagesEngine {
                                 """,
                             arguments: [
                                 conversationID, author, targetClient.bytes, Int64(targetSeq), Int64(targetSeq),
-                                Int64(Identifiers.clientIDTimestamp(targetClient) ?? header.senderTs), Int64(fields.at),
+                                // The unsend's server time is not the message's: the target's own
+                                // time is only its client id's (the list dates it by that).
+                                Int64(Identifiers.clientIDTimestamp(targetClient) ?? header.senderTs), nil as Int64?,
                                 StoredMessageKind.text.rawValue, StoredMessageState.unsent.rawValue,
                             ]
                         )
-                        try Self.bumpConversation(conversationID, seq: targetSeq, at: fields.at, unread: false, in: db)
+                        try Self.bumpConversation(conversationID, seq: targetSeq, unread: false, in: db)
                         result.changed = true
                         return result
                     }
@@ -951,15 +969,63 @@ extension MessagesEngine {
         var acceptedBy: ID16?
     }
 
+    /// A conversation's time in the list, and its order there (docs/state-rules.md, "Messages:
+    /// list order"): the time of its latest message, as SQL over `conversation` (`column` names
+    /// its id). Its latest by the server's order (`sort_key`) at the time the server took it
+    /// (`server_at`, which a sender's clock cannot move), or, newer still, the user's own message
+    /// on its way at the time it was sent here. Lines about the group (a rename, a new photo) are
+    /// not messages and do not count; reactions, receipts, typing and drafts are not rows here.
+    /// An unsent message keeps its place, as its "Message unsent" bubble does. With no message
+    /// yet (a new friend, an accepted request, a group just made) the row keeps the time it has:
+    /// when it was made here.
+    nonisolated static func listTime(_ column: String) -> String {
+        let pending = Int64(1) << 62
+        let system = StoredMessageKind.system.rawValue
+        return """
+            coalesce(nullif(max(
+              coalesce((SELECT coalesce(m.server_at, m.sent_at) FROM message m WHERE m.conversation_id = \(column)
+                AND m.sort_key < \(pending) AND m.kind != \(system) ORDER BY m.sort_key DESC LIMIT 1), 0),
+              coalesce((SELECT max(m.sent_at) FROM message m WHERE m.conversation_id = \(column)
+                AND m.sort_key >= \(pending) AND m.kind != \(system)), 0)
+            ), 0), last_activity_at)
+            """
+    }
+
+    /// Every conversation's list time from its messages again (`listTime`): the repair of rows
+    /// dated by their restore (storage migration `m15.list-time`). Idempotent: a second run
+    /// changes nothing.
+    nonisolated static func repairListTimes(in db: Database) throws {
+        let state = Signposts.signposter.beginInterval(Signposts.messagesListTimeRepair)
+        defer { Signposts.signposter.endInterval(Signposts.messagesListTimeRepair, state) }
+        try db.execute(sql: "UPDATE conversation SET last_activity_at = \(listTime("conversation.id"))")
+    }
+
+    /// A thread's order is the server's (`sort_key` = `seq`) on every phone: a message whose
+    /// place is known but still sorts as one on its way (after everything) takes its place. No
+    /// path writes that today (live two-phone tests, 2026-12-09); the repair (storage migration
+    /// `m15.list-time`) makes sure no phone keeps it from an earlier build. Idempotent.
+    nonisolated static func repairThreadOrder(in db: Database) throws {
+        try db.execute(sql: "UPDATE message SET sort_key = seq WHERE seq IS NOT NULL AND sort_key >= \(Int64(1) << 62)")
+    }
+
+    /// A conversation's list time read again after a message left it (deleted for me, a send
+    /// that never left taken back, a cleared history): the row falls back to the message before,
+    /// the same time a phone that never had the deleted one shows. With none left it keeps its own.
+    nonisolated static func relist(_ conversation: Int64, in db: Database) throws {
+        try db.execute(sql: "UPDATE conversation SET last_activity_at = \(listTime("conversation.id")) WHERE id = ?", arguments: [conversation])
+    }
+
     /// A new message's effect on its conversation row: order, time, preview, unread. A message at
     /// or below the read position (the account read past it on another device first) is not unread.
-    nonisolated static func bumpConversation(_ id: Int64, seq: UInt64, at: UInt64, unread: Bool, in db: Database) throws {
+    /// The list's time is read again from the stored messages (`listTime`), never the time this
+    /// phone wrote the row: one restored from the history log keeps its own time.
+    nonisolated static func bumpConversation(_ id: Int64, seq: UInt64, unread: Bool, in db: Database) throws {
         try db.execute(
             sql: """
                 UPDATE conversation SET unread_count = unread_count + CASE WHEN ? AND ? > read_seq THEN 1 ELSE 0 END,
-                  last_seq = max(last_seq, ?), last_activity_at = max(last_activity_at, ?) WHERE id = ?
+                  last_seq = max(last_seq, ?), last_activity_at = \(listTime("conversation.id")) WHERE id = ?
                 """,
-            arguments: [unread, Int64(seq), Int64(seq), Int64(at), id]
+            arguments: [unread, Int64(seq), Int64(seq), id]
         )
     }
 
@@ -1043,6 +1109,7 @@ extension MessagesEngine {
         // given after the delete stands).
         try forgetGroupWords(id, server: server, through: through, keys: nil, in: db)
         try db.execute(sql: "DELETE FROM message WHERE conversation_id = ? AND seq IS NOT NULL AND seq <= ?", arguments: [id, Int64(through)])
+        try relist(id, in: db)
         try clearKeyNotices(id, through: Int64(through), in: db)
         if UInt64(row["last_seq"] as Int64) <= through { try hideCleared(id, in: db) }
         // The delete left the chat deleted here too: a deleted chat keeps no name or photo,

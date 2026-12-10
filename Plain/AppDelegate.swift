@@ -17,6 +17,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         MessagesBackgroundRefresh.register()
         #if DEBUG
         IdleProbe.startIfRequested()
+        AnimationExperiment.startIfRequested()
         TestKeyboard.keepSoftwareKeyboardIfTesting()
         #endif
         return true

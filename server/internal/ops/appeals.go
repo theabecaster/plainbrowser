@@ -252,9 +252,16 @@ type counts12m struct {
 func (e *Env) counts12m(ctx context.Context, account ids.ID) (counts12m, error) {
 	var c counts12m
 	since := e.Clock.Now().AddDate(-1, 0, 0)
+	// A row the previous build logged names no account (its automatic hold
+	// never did, its commands not always): it counts when its note's
+	// comment is still the account's. One whose comment has gone (thread
+	// expired, deleted) cannot be told apart and is not counted.
+	const mine = `(l.account_id = $1 OR (l.account_id IS NULL AND EXISTS (SELECT 1 FROM comments c WHERE c.account_id = $1
+		AND c.id = CASE WHEN split_part(l.note, ':', 1) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+			THEN split_part(l.note, ':', 1)::uuid END)))`
 	err := e.Pool.QueryRow(ctx, `SELECT
-		(SELECT count(*) FROM ops_log WHERE account_id = $1 AND at > $2 AND command IN ('comments hold', $3)),
-		(SELECT count(*) FROM ops_log WHERE account_id = $1 AND at > $2 AND command = 'comments remove'),
+		(SELECT count(*) FROM ops_log l WHERE `+mine+` AND l.at > $2 AND l.command IN ('comments hold', $3)),
+		(SELECT count(*) FROM ops_log l WHERE `+mine+` AND l.at > $2 AND l.command = 'comments remove'),
 		(SELECT count(*) FROM sanctions WHERE account_id = $1 AND at > $2 AND kind = 'ban'),
 		(SELECT count(*) FROM sanctions WHERE account_id = $1 AND at > $2 AND kind = 'unban')`,
 		account, since, comments.AutoHoldCommand).Scan(&c.Holds, &c.Removals, &c.Bans, &c.Unbans)

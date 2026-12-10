@@ -80,6 +80,14 @@ func TestOperatorJSON(t *testing.T) {
 	if out := e.mustOps("account", "history", "@ana"); !strings.Contains(out, "REPEAT: 2 holds, 3 removals, 1 bans in 12 months") {
 		t.Fatalf("human history: %s", out)
 	}
+	// The previous build's log rows name no account (review 58): a hold and
+	// a removal of a comment still hers count; one of a comment gone does not.
+	old := e.post(ana, "before the upgrade")
+	e.exec(`INSERT INTO ops_log (at, command, note) VALUES ($1, 'comments auto-hold', $2), ($1, 'comments remove', $3), ($1, 'comments remove', $4)`,
+		e.clock.Now(), old.String()+": 3 reporters (accounts 7+ days old, active, not banned, not blocked by the author)", old.String(), ids.NewV4().String())
+	if out := e.mustOps("account", "history", "@ana"); !strings.Contains(out, "REPEAT: 3 holds, 4 removals, 1 bans in 12 months") {
+		t.Fatalf("history with the previous build's rows: %s", out)
+	}
 	// After Delete Account the decisions go, and the log of comment
 	// decisions and appeals no longer names the account (its ids and rules
 	// stay); the ban's record and log keep it.

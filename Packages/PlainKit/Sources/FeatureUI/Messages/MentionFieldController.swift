@@ -51,6 +51,9 @@ import os
     var onChangedByHand: () -> Void = {}
     /// The names' look can take more or less room: the host fits the field again.
     var onFit: () -> Void = {}
+    /// A name picked, its token now on its characters. The text system reported the replace
+    /// before the token existed, so a host that reads the tokens on a change hears again here.
+    var onPicked: () -> Void = {}
     /// Shows or hides the strip where the host draws it. Nil: the strip is a view in the host's
     /// stack, and this controller animates it (`animationHost`).
     var onListShown: ((Bool) -> Void)?
@@ -474,6 +477,7 @@ import os
         // The name's semibold can take more room than the plain words did.
         onFit()
         hideSuggestions()
+        onPicked()
     }
 
     func key(_ key: ComposerMentionKey) -> Bool {

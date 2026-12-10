@@ -87,6 +87,11 @@ import UIKit
         controller.insertion = { [weak self] person in self?.friends[person.id]?.insertion ?? "@" + person.handle }
         controller.plainWords = { [weak self] person in "@" + (self?.friends[person.id]?.handle ?? person.handle) }
         controller.onChangedByHand = { [weak self] in self?.changed() }
+        // The model counts and checks the draft by its tokens (the counter, the page capsule).
+        controller.onPicked = { [weak self] in
+            guard let self else { return }
+            onChange(text)
+        }
         controller.onFit = { [weak self] in self?.onSize() }
         controller.onListShown = { [weak self] shown in
             guard let self else { return }

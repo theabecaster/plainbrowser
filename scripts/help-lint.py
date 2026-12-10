@@ -2,7 +2,7 @@
 """Lints Plain Team's help (docs/research/team-friend-design.md §5.4). Run by scripts/check.sh.
 
     python3 -I scripts/help-lint.py
-    python3 -I scripts/help-lint.py --self-test   # rule 6 on made-up rows; check.sh runs it first
+    python3 -I scripts/help-lint.py --self-test   # rules 6 and 7 on made-up rows; check.sh runs it first
 
 Rules:
   1. Every HelpPlace id is some article's place, or has a `place <id>: <reason>` line in
@@ -24,6 +24,12 @@ Rules:
      must still be controls); no row is a gap; a dev row's names are still in the code; and a
      covered or partial row's article names one of them. A lane's rows (branch other than dev)
      are skipped until every name in that lane's rows is in the code.
+  7. Release notes (docs/help/releases, team-assistant-next.md §1): each line is
+     `- New|Changed|Removed|Fixed <article-id>: <text>`, at most 160 characters; its article
+     exists (a Removed line may name one that is gone); its quoted control names are strings the
+     app has, by rule 3 (a Removed line's bold names are the gone controls and are not checked);
+     nothing internal, by deny.txt; and an article whose `since` is a shipped build is named in
+     that build's note.
 Also: the bundle is fresh (help-build.sh --check), lines.json has every line, and no `everyday`
 phrase sets off the safety list.
 """
@@ -456,6 +462,48 @@ def code_coverage(arts, rows_path=COVERAGE_CODE, ignore_path=COVERAGE_IGNORE, co
     return problems
 
 
+def release_problems(ids, known_name, arts, deny=(), folder=None):
+    """Rule 7 on the release notes in `folder` (docs/help/releases)."""
+    folder = folder or hb.RELEASES
+    try:
+        files = hb.note_files(folder)
+    except hb.HelpError as e:
+        return [f"rule 7: {e}"]
+    problems, shipped = [], {}
+    if not any(b == 0 for b, _ in files):
+        problems.append("rule 7: docs/help/releases/next.md is missing")
+    for build, path in files:
+        where = "releases/" + os.path.basename(path)
+        meta, lines, found = hb.read_note(open(path, encoding="utf-8").read(), where)
+        problems += [f"rule 7: {p}" for p in found]
+        if build and "cut" not in meta and not hb.SCALE.match(str(build)):
+            problems.append(f"rule 7: {where}: build {build} is not a yyMMddHHmm number, so it needs cut: <yyMMddHHmm>")
+        if build:
+            shipped[build] = {x["article"] for x in lines}
+        for x in lines:
+            w = f"{where}:{x['n']}"
+            if x["length"] > hb.LINE_MAX:
+                problems.append(f"rule 7: {w}: {x['length']} characters, max {hb.LINE_MAX}")
+            if x["article"] not in ids and x["kind"] != "Removed":
+                problems.append(f"rule 7: {w}: article {x['article']} does not exist (only a Removed line may name a gone one)")
+            for cands, how in quoted_names(x["text"]):
+                if how == "bold" and x["kind"] == "Removed":
+                    continue
+                if not cands or not cands[-1]:
+                    problems.append(f"rule 7: {w}: an empty step in a › path")
+                elif not any(known_name(c) for c in cands):
+                    problems.append(f"rule 7: {w}: {how} {cands[-1]!r} is not a string the app has")
+            for rx in deny:
+                m = rx.search(x["text"])
+                if m:
+                    problems.append(f"rule 7: {w}: {m.group(0)!r} (deny.txt: {rx.pattern})")
+    for a in arts:
+        if a["since"] in shipped and a["id"] not in shipped[a["since"]]:
+            problems.append(f"rule 7: releases/{a['since']}.md: {a['id']}.md is new in build {a['since']} "
+                            f"(its since), but that build's note does not name it")
+    return problems
+
+
 def hb_text(a):
     """An article's English text, as written (title, answer and body)."""
     path = os.path.join(HELP, a["id"] + ".md")
@@ -463,7 +511,7 @@ def hb_text(a):
 
 
 def self_test():
-    """Rule 6 on made-up rows: each case must give (or not give) the problem it names."""
+    """Rules 6 and 7 on made-up rows and notes: each case must give (or not give) the problem it names."""
     import tempfile
     head = "area\tcontrol\tnames\twhere\tbranch\tarticle\tstatus\tnote\n"
     code = "Button(\"Pin\")\nButton(\"Mute\")\nButton(\"Lane Thing\")"
@@ -502,6 +550,41 @@ def self_test():
          "", "status 'done' is not one of"),
     ]
     failed = 0
+    # Rule 7 on made-up notes: (name, {file: text}, articles' (id, since), the problem or None).
+    head7 = "---\nversion: 1.3\n---\n"
+    arts7 = [("chats", 2612010000), ("search-engine", 2612050000)]
+    known7 = {"Settings", "Search Engine", "Chats"}.__contains__
+    cases7 = [
+        ("good notes pass",
+         {"next.md": head7 + "- New chats: Pin a chat.\n", "2612050000.md": head7 + "- Changed search-engine: Settings › Search Engine.\n"},
+         None),
+        ("a kind not in the list fails", {"next.md": head7 + "- Added chats: Pin a chat.\n"}, "kind 'Added' must be one of"),
+        ("a line without an id fails", {"next.md": head7 + "- New: Pin a chat.\n"}, "a line is `- New|Changed|Removed|Fixed"),
+        ("a line over 160 characters fails", {"next.md": head7 + "- New chats: " + "x" * 150 + "\n"}, "characters, max 160"),
+        ("an article that does not exist fails", {"next.md": head7 + "- New gone-thing: It's here.\n"}, "article gone-thing does not exist"),
+        ("a Removed line may name a gone article", {"next.md": head7 + "- Removed gone-thing: **Gone Thing** left; use Settings › Search Engine.\n"}, None),
+        ("a control name the app lacks fails", {"next.md": head7 + "- New chats: Settings › Secret Panel.\n"}, "path 'Secret Panel' is not a string the app has"),
+        ("a Removed line's replacement is still checked", {"next.md": head7 + "- Removed gone-thing: Use Settings › Old Place.\n"}, "path 'Old Place'"),
+        ("a deny-listed word fails", {"next.md": head7 + "- New chats: Pin a chat, coming soon.\n"}, "deny.txt"),
+        ("a shipped build whose new article is not named fails",
+         {"next.md": head7, "2612050000.md": head7 + "- New chats: Pin a chat.\n"}, "search-engine.md is new in build 2612050000"),
+        ("a note for a build off the yyMMddHHmm scale needs cut",
+         {"next.md": head7, "15.md": head7 + "- New chats: Pin a chat.\n"}, "needs cut"),
+        ("no next.md fails", {"2612050000.md": head7 + "- Changed search-engine: Settings › Search Engine.\n"}, "next.md is missing"),
+    ]
+    with tempfile.TemporaryDirectory() as d:
+        for name, files, want in cases7:
+            nd = os.path.join(d, "n" + str(cases7.index((name, files, want))))
+            os.makedirs(nd)
+            for fn, text in files.items():
+                open(os.path.join(nd, fn), "w", encoding="utf-8").write(text)
+            got = release_problems({a for a, _ in arts7}, known7, [{"id": a, "since": s} for a, s in arts7],
+                                   deny=[re.compile(r"(?i)coming soon")], folder=nd)
+            ok = (not got) if want is None else any(want in g for g in got)
+            if not ok:
+                failed += 1
+                print(f"help lint self-test: FAIL {name}: got {got}", file=sys.stderr)
+    cases_all = len(cases) + len(cases7)
     with tempfile.TemporaryDirectory() as d:
         for name, rows, ignore, want in cases:
             rp, ip = os.path.join(d, "rows.tsv"), os.path.join(d, "ignore.txt")
@@ -512,7 +595,7 @@ def self_test():
             if not ok:
                 failed += 1
                 print(f"help lint self-test: FAIL {name}: got {got}", file=sys.stderr)
-    print(f"help lint self-test: {len(cases) - failed}/{len(cases)} pass")
+    print(f"help lint self-test: {cases_all - failed}/{cases_all} pass")
     return 1 if failed else 0
 
 
@@ -527,7 +610,7 @@ def main():
         print(f"help lint: {e}", file=sys.stderr)
         return 1
     if hb.main(["check"]) != 0:
-        problems.append("the bundle is stale: run scripts/help-build.sh and commit help.json")
+        problems.append("the bundle or help-dev.json is stale: run scripts/help-build.sh and commit both")
     ids = {a["id"] for a in arts}
     catalog = [pid for pid, _ in hb.catalog()]
     pieces, system = app_strings()
@@ -648,12 +731,16 @@ def main():
             if hit:
                 problems.append(f"phrases.json: everyday {s!r} sets off safety ({hit!r})")
 
+    # 7. release notes
+    problems += release_problems(ids, lambda c: known(c, pieces, system), arts, deny=deny)
+
     for p in problems:
         print(f"help lint: {p}", file=sys.stderr)
     if problems:
         print(f"help lint: {len(problems)} problems", file=sys.stderr)
         return 1
-    print(f"help lint: ok ({len(arts)} articles)")
+    notes = sum(1 for b, _ in hb.note_files() if b)
+    print(f"help lint: ok ({len(arts)} articles, {notes} shipped release notes and next.md)")
     return 0
 
 

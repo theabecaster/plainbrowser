@@ -303,6 +303,20 @@ import UIKit
         }
     }
 
+    /// A photo's caption under an opening cover: its words wait for the outline to hold them
+    /// (Codex design rounds 1 and 2), and only for an edge that has yet to pass them (round 7).
+    @Test func aCaptionsWordsWaitOnlyForTheEdgesThatMustPassThem() {
+        let words = CGRect(x: 20, y: 200, width: 120, height: 20)
+        // Opening down and out from a small cover: the bottom edge has the farthest to go.
+        let opening = ChatMessageCell.shareToHold(words, opening: CGRect(x: 10, y: 10, width: 60, height: 36), to: CGRect(x: 10, y: 10, width: 200, height: 220))
+        #expect(abs(opening - (220.0 - 46) / (230 - 46)) < 0.0001)
+        // Edges that stay put or move inward while staying past the words never delay them.
+        #expect(ChatMessageCell.shareToHold(words, opening: CGRect(x: 0, y: 0, width: 300, height: 300), to: CGRect(x: 10, y: 10, width: 250, height: 250)) == 0)
+        #expect(ChatMessageCell.shareToHold(words, opening: CGRect(x: 0, y: 0, width: 300, height: 300), to: CGRect(x: 0, y: 0, width: 300, height: 300)) == 0)
+        // An outline that ends short of the words: they wait for the end.
+        #expect(ChatMessageCell.shareToHold(words, opening: CGRect(x: 0, y: 0, width: 60, height: 36), to: CGRect(x: 0, y: 0, width: 100, height: 300)) == 1)
+    }
+
     @Test @MainActor func theCoverIsOneSizeAtEveryTextSize() {
         for category in [UIContentSizeCategory.small, .large, .accessibilityExtraExtraExtraLarge] {
             let size = ChatRowLayout.coverSize(ChatFonts(category: category))

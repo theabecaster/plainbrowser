@@ -700,20 +700,7 @@ final class ChatMessageCell: UICollectionViewCell {
     private func holdCaptionWords(opening from: CGRect, to: CGRect) {
         // Two points of room: the outline's rounded corners.
         let words = textLabel.frame.insetBy(dx: -2, dy: -2)
-        // How far along its way an edge of the outline must be for the words to be on its inner
-        // side (`outward`: a trailing or bottom edge, which must reach past them). With no bounce
-        // an edge moves one way only: one that ends short of them waits for the end (1), one
-        // past them from start to end never cuts them (0).
-        func share(_ start: CGFloat, _ end: CGFloat, _ words: CGFloat, outward: Bool) -> Double {
-            let past = { (edge: CGFloat) in outward ? edge >= words : edge <= words }
-            guard past(end) else { return 1 }
-            if past(start) { return 0 }
-            return Double((words - start) / (end - start))
-        }
-        let needed = max(
-            share(from.minX, to.minX, words.minX, outward: false), share(from.maxX, to.maxX, words.maxX, outward: true),
-            share(from.minY, to.minY, words.minY, outward: false), share(from.maxY, to.maxY, words.maxY, outward: true)
-        )
+        let needed = Self.shareToHold(words, opening: from, to: to)
         let alpha = textLabel.alpha
         textLabel.layer.removeAnimation(forKey: "opacity")
         textLabel.alpha = 0
@@ -721,6 +708,24 @@ final class ChatMessageCell: UICollectionViewCell {
             withDuration: Motion.suggestionFade, delay: Motion.time(of: Motion.contentSpring, toReach: needed),
             options: [.curveLinear, .allowUserInteraction]
         ) { self.textLabel.alpha = alpha }
+    }
+
+    /// How far along its way (0 to 1) an outline opening from `from` to `to` must be before it
+    /// holds all of `words`: the latest of its four edges. With no bounce an edge moves one way
+    /// only: one that ends short of the words waits for the end (1); one past them from start to
+    /// end never cuts them (0).
+    nonisolated static func shareToHold(_ words: CGRect, opening from: CGRect, to: CGRect) -> Double {
+        // `outward`: a trailing or bottom edge, which must reach past the words.
+        func share(_ start: CGFloat, _ end: CGFloat, _ words: CGFloat, outward: Bool) -> Double {
+            let past = { (edge: CGFloat) in outward ? edge >= words : edge <= words }
+            guard past(end) else { return 1 }
+            if past(start) { return 0 }
+            return Double((words - start) / (end - start))
+        }
+        return max(
+            share(from.minX, to.minX, words.minX, outward: false), share(from.maxX, to.maxX, words.maxX, outward: true),
+            share(from.minY, to.minY, words.minY, outward: false), share(from.maxY, to.maxY, words.maxY, outward: true)
+        )
     }
 
     /// After the row's animation: a covered row keeps its cover; a shown one is the message.

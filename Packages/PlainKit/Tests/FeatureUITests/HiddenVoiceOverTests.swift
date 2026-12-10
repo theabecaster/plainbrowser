@@ -277,9 +277,17 @@ struct HiddenHeaderWordTests {
         header.setTrailingShown(false, animated: true)
         header.setTrailingShown(true, animated: true)
         // Whatever it draws from here on is the new word: it is set before the fade in starts,
-        // and it fades in rather than snapping (Codex code round 6).
+        // and it fades in rather than snapping (Codex code rounds 6 and 7). The first drawn frame
+        // with any ink shows the new word.
         #expect(word(header) == MessagesWording.showAll)
         #expect(!(header.trailingControl.layer.animationKeys() ?? []).isEmpty)
+        let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
+        while (header.trailingControl.layer.presentation()?.opacity ?? 0) <= 0 {
+            guard clock.now < end else { Issue.record("the word never began to show"); return }
+            // The poll's interval.
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(word(header) == MessagesWording.showAll, "the first frame with ink shows the new word")
         try await reach(header, MessagesWording.showAll, alpha: 1)
         #expect(header.trailingControl.isAccessibilityElement)
     }

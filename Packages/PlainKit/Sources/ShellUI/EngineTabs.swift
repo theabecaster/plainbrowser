@@ -58,6 +58,10 @@ final class EngineTabs {
     private var dropScheduled = false
     /// The saved session is in the store (after `restoreSession()`).
     private(set) var isSessionLoaded = false
+    /// `restoreSession()` has ended: with the saved session in (`isSessionLoaded`), or without it
+    /// when the database could not open or the read failed. What waits for the saved tabs on
+    /// screen (Show Tabs) waits for this, never longer.
+    private(set) var isRestoreDone = false
     /// The saved profile list was read (not a failed read standing in as empty), so data of
     /// profiles missing from it really belongs to deleted ones (`AppTabs`).
     var areProfilesKnown: Bool { app.areProfilesKnown }
@@ -702,6 +706,7 @@ final class EngineTabs {
         let interval = signposter.beginInterval(Signposts.launchRestoreTab)
         defer { signposter.endInterval(Signposts.launchRestoreTab, interval) }
         await app.load()
+        isRestoreDone = true
         guard app.isLoaded else { return nil }
         windowID = app.resolved(windowID)
         guard !isSessionLoaded else { return nil }

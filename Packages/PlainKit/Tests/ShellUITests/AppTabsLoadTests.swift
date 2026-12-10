@@ -5,6 +5,8 @@ import PlainSQLite
 @testable import ShellUI
 @testable import Storage
 import Testing
+import WebEngine
+import WebKit
 
 /// Tabs opened before the saved session is read (a link from another app at launch, or a slow
 /// first database open) are written once the session is in, with no further change needed, and a
@@ -153,6 +155,22 @@ import Testing
         // The private tabs are read on their own, after the load.
         await app.privateTabs.reading?.value
         #expect(app.store.tabs(in: window, private: true).map(\.id) == [kept.id])
+    }
+
+    @Test func aFailedReadStillEndsTheRestore() async throws {
+        let database = try AppDatabase.inMemory()
+        _ = try await savedTab(in: database)
+        try await makeSessionUnreadable(database)
+        let app = AppTabs(database: { database })
+        let engine = EngineTabs(
+            pool: WebViewPool(dataStore: .nonPersistent(), sessionCookies: { _ in nil }), app: app,
+            database: { database }, tabStates: nil
+        )
+        // A Show Tabs that waited for the saved tabs runs once the restore ends (`isRestoreDone`),
+        // with them or, the read failed, without them; it never waits for good.
+        #expect(await engine.restoreSession() == nil)
+        #expect(engine.isRestoreDone)
+        #expect(!engine.isSessionLoaded)
     }
 
     /// A row the session read can't decode: the read fails, the saved session is still there.

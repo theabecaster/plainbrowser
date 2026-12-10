@@ -153,12 +153,13 @@ sim_template_of() {
 # SpringBoard and the Home Screen stay. Prints nothing; the effect is checked by the caller.
 sim_quiet() {
   local udid=$1 l id; shift
-  # Each one is optional: one that fails is reported and the rest go on, also under set -e.
+  # Each one is optional: one that fails or hangs (60 s) is reported and the rest go on, also
+  # under set -e.
   for l in $@; do
-    xcrun simctl spawn $udid launchctl disable system/$l >/dev/null 2>&1 || print -u2 "sim: could not disable $l"
+    with_timeout 60 xcrun simctl spawn $udid launchctl disable system/$l >/dev/null 2>&1 || print -u2 "sim: could not disable $l"
   done
-  for id in ${(f)"$(xcrun simctl spawn $udid pluginkit -m -A 2>/dev/null | grep -i poster | sed -E "s/^[^A-Za-z]*//; s/\(.*//" || true)"}; do
-    xcrun simctl spawn $udid pluginkit -e ignore -i $id >/dev/null 2>&1 || print -u2 "sim: could not ignore $id"
+  for id in ${(f)"$(with_timeout 60 xcrun simctl spawn $udid pluginkit -m -A 2>/dev/null | grep -i poster | sed -E "s/^[^A-Za-z]*//; s/\(.*//" || true)"}; do
+    with_timeout 60 xcrun simctl spawn $udid pluginkit -e ignore -i $id >/dev/null 2>&1 || print -u2 "sim: could not ignore $id"
   done
 }
 
@@ -185,7 +186,7 @@ sim_boot_quiet() {
   xcrun simctl boot $udid 2>/dev/null || true
   if with_timeout 900 xcrun simctl bootstatus $udid -b >/dev/null || { rc=$?; false; }; then
     sim_quiet $udid $SIM_QUIET_LABELS
-    print -u2 "sim: quieted: $(xcrun simctl spawn $udid launchctl print-disabled system 2>/dev/null | grep -c '=> disabled') launchd labels off, $(xcrun simctl spawn $udid pluginkit -m -A 2>/dev/null | grep -i poster | grep -c '^-') of $(xcrun simctl spawn $udid pluginkit -m -A 2>/dev/null | grep -ci poster) poster extensions ignored"
+    print -u2 "sim: quieted: $(with_timeout 60 xcrun simctl spawn $udid launchctl print-disabled system 2>/dev/null | grep -c '=> disabled') launchd labels off, $(with_timeout 60 xcrun simctl spawn $udid pluginkit -m -A 2>/dev/null | grep -i poster | grep -c '^-') of $(with_timeout 60 xcrun simctl spawn $udid pluginkit -m -A 2>/dev/null | grep -ci poster) poster extensions ignored"
   else
     print -u2 "sim: did not finish its first boot; left as created"
   fi

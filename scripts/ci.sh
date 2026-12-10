@@ -133,8 +133,8 @@ save_run() {
     gh run download $run -R $repo -n $name -D $part/artifacts/$name >/dev/null 2>&1 || return 1
   done
   # A test job that did not pass after its test step started uploads its results (Keep the
-  # failure's results): the result bundle for the package and UI tests, the logs for swift test,
-  # the shots for a matrix row. One missing (the job ran out of time, was cancelled or lost its
+  # failure's results): a result bundle (its Info.plist) for the package and UI tests, the logs
+  # for swift test, a screenshot for a matrix row. One missing (the job ran out of time, was cancelled or lost its
   # runner first) keeps the run, whose page may still say why.
   local job started want found missing=()
   gh run view $run -R $repo --json jobs -q '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out"
@@ -150,11 +150,11 @@ save_run() {
       matrix\ *) want=matrix-${job#matrix } ;;
       *) continue ;;
     esac
-    if [[ $want == unit || $want == matrix-* ]]; then
-      found=($part/artifacts/$want/**/*(N.))
-    else
-      found=($part/artifacts/$want/**/*.xcresult(N/))
-    fi
+    case $want in
+      unit) found=($part/artifacts/$want/**/*(N.)) ;;
+      matrix-*) found=($part/artifacts/$want/**/*.png(N.)) ;;
+      *) found=($part/artifacts/$want/**/*.xcresult/Info.plist(N.)) ;;
+    esac
     (( $#found )) || missing+=$want
   done < $part/tested.txt
   rm -f $part/tested.txt

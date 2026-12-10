@@ -401,17 +401,22 @@ private final class DebugFrameWatch: NSObject {
 ///
 /// The springs that move Messages (`Motion`: 0.32 s at the fastest, ω = 2π / 0.32, no bounce or
 /// 0.1 when flicked) bound each pair of frames, for a travel L (the window's height for the
-/// surface; the pane's slide or the divider's span for the pane) and the time dt between two
-/// reads (not the display link's timestamps: a stalled main thread reads, and its springs draw,
-/// later than the frame's timestamp says).
+/// surface; the pane's slide or the divider's span for the pane) and the time dt two frames span.
+/// That time is not known exactly: what is drawn belongs to the moment its mover made it (a
+/// SpringDriver's frame time, UIKit running a spring on the main thread, Core Animation at the
+/// read), not to the read or to the display link's timestamp, and a stalled main thread moves
+/// all three apart. dt is the longer of the two reads' interval and the timestamps' interval,
+/// plus one 60 Hz frame for the mover's own step: never shorter than the motion it can hold.
 /// A spring's acceleration is ω²·x + 2ζω·v for its distance x to the target (at most L) and speed v:
 /// - Speed: no edge faster than ω·L (from rest a spring peaks near 0.37·ω·L).
 /// - Acceleration: an edge's average speed over a frame differs from the frame before's by at most
 ///   (ω²·L + 2ω·v') · 1.1 · (dt₁ + dt₂) / 2, plus 2 pt of rounding over each, where v' is the
-///   earlier speed plus what ω²·L adds over both (late frames widen the bound with their time). A frame that departs from that by δ points is caught when δ is
-///   above about 1.1·ω²·L·dt² + 2 pt (≈ 37 pt for a 300 pt pane at 60 Hz, a quarter of that
-///   at 120 Hz). Motion that keeps inside the bound every frame is what a spring can do, and is
-///   not told apart from one.
+///   earlier speed plus what ω²·L adds over both (late frames widen the bound with their time).
+///   A frame that departs from that by δ points is caught when δ is above about
+///   1.1·ω²·L·dt² + 2 pt: with the frame added to dt, ≈ 145 pt for a 300 pt pane and ≈ 320 pt
+///   for a 670 pt surface at 60 Hz (≈ 80 and 180 at 120 Hz). A pop the size of the view's
+///   travel is caught; motion inside the bound every frame is what a spring can do, and is not
+///   told apart from one. The frame strips are the eye's check below that.
 /// - Unhidden or added: it shows no deeper than a spring from rest reaches in dt
 ///   (½·ω²·L·dt² · 1.1 + 2 pt), unless still near transparent (a fade starts at 0); and its
 ///   next frame's speed is at most what a spring from rest reaches in that time.
@@ -447,7 +452,9 @@ private final class DebugDrawnMotion {
     private(set) var pops = 0
     /// The first pop: what, at which frame, and the numbers.
     private(set) var first = "-"
-    private var last: (time: CFTimeInterval, sample: Sample?)?
+    private var last: (time: CFTimeInterval, frameTime: CFTimeInterval, sample: Sample?)?
+    /// One 60 Hz frame: the most a mover's own step can lie apart from the read.
+    private static let moverStep: CGFloat = 1 / 60
     /// The last frames, for the first pop's trace: frame time, when it was read, edges, opacity.
     private var recent: [String] = []
     /// The edges' speeds between the last two frames; or, the frame after it came into sight, the
@@ -466,7 +473,7 @@ private final class DebugDrawnMotion {
     ///   - frameTime: the display link's timestamp, for the trace only (how late the read was).
     func add(_ time: CFTimeInterval, _ sample: Sample?, travel: CGFloat, frame: Int, frameTime: CFTimeInterval) {
         let previous = last
-        last = (time, sample)
+        last = (time, frameTime, sample)
         let stamp = "f\(frame)@\(Int((time * 1000).truncatingRemainder(dividingBy: 100_000)))+\(Int(((time - frameTime) * 1000).rounded()))"
         recent.append(
             sample.map { now in
@@ -476,8 +483,8 @@ private final class DebugDrawnMotion {
         )
         if recent.count > 5 { recent.removeFirst() }
         guard let previous else { return }
-        let dt = CGFloat(time - previous.time)
-        guard dt > 0.001 else { return }
+        // Never shorter than a frame: two reads close together are checked like any others.
+        let dt = CGFloat(max(time - previous.time, frameTime - previous.frameTime, 0)) + Self.moverStep
         let omega = Self.omega, slack = Self.slack, pull = omega * omega * travel
         switch (previous.sample, sample) {
         case (nil, nil):

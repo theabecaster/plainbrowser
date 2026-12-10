@@ -687,73 +687,80 @@ survive later reactions and restarts.
 
 ### 13.3 This phone's reminder (local; identifier `countdown.<countdownKey>`)
 
-Local record per account and countdown (R29): `armed` (Plain scheduled a request and has not
-removed it itself), `consumed`, and the tombstones. Delivered rows are what the notification
-center reports, not a state. **Who acts:** the app schedules, replaces and removes; the NSE only
-removes (R1, L1); the system fires.
+Local record per account and countdown (R33): `armed` (Plain added a request and has not removed it
+itself) and `consumed`. Delivered rows are what the notification center reports, not a state.
+**Who acts:** the app adds, replaces and removes; the NSE only removes (R1, L1); the system fires.
+**Order in every pass:** first every armed request that is gone without Plain removing it becomes
+consumed (row 7); only then are removals, replacements and new arms decided, so nothing that
+fired or that the NSE removed is ever read as Plain's own removal.
 
-| From | Event | To |
-|---|---|---|
-| none | `Armable` holds | **armed**: a time-interval request for `end` from server time (G2) |
-| armed | end moves (extension), the words change (an edit, Hide or unhide: a hidden message's reminder says only "Countdown", R17), or the sender's "Ana, Leo in" changes | armed, the same identifier replaced in place, **whatever the time left** (the 5 s lead is for arming only, R26) |
-| armed | `significantTimeChange` | armed, replaced from server time unconditionally (R21, R39) |
-| armed | `Eligible` stops holding (Can't or none, cancel, replace, unsend, leave, removal, block, sign-out, Delete Conversation) | **none**: Plain removes the pending request and records that it did (not consumed) |
-| armed | Plain removes it for a sooner one (budget) | none (not consumed) |
-| armed | the request is gone and Plain did not remove it: it fired, the NSE removed it, or iOS dropped it, at any time | **consumed**: never armed again for this countdown and account on this phone, whatever happens next (R3, G8) |
-| consumed | anything | consumed |
-| none | `Armable` holds again (Can't → In, an extension makes it run again) | armed |
+| # | From | Event | To |
+|---|---|---|---|
+| 1 | none | `Armable` holds (§13.5) and the add succeeds | **armed**: a time-interval request for `end` from server time (G2). An add that fails (notifications off) leaves none |
+| 2 | armed | while server now < end − 1 s: the end moves (an extension), the server-time estimate moves the fire moment by more than 2 s (G2), the words change (an edit, Hide or unhide: a hidden message's reminder says only "Countdown", R17), or the sender's "Ana, Leo in" changes | armed, the same identifier replaced in place, **whatever the time left** (the 5 s lead is for arming only) |
+| 3 | armed | `significantTimeChange`, while server now < end − 1 s | armed, replaced from server time even if unchanged (R39) |
+| 4 | armed | server now ≥ end − 1 s and the request is still pending | armed, left exactly as it is: it is due, and an interval of 1 s or less is never set. Only row 5 and a Hide (removed, not consumed: the words must not show) touch it |
+| 5 | armed | `Wants` stops holding (§13.5: Can't or none, cancel, replace, unsend, void by a refold, leave, removal, block, sign-out, Delete Conversation) | **none**: Plain removes the pending request and records that it did (not consumed) |
+| 6 | armed | Plain removes it to make room in the budget for a sooner-ending one (§13.5) | none (not consumed) |
+| 7 | armed | the request is gone and Plain did not remove it: it fired, the NSE removed it, or iOS dropped it, at any time | **consumed**: never armed again for this countdown and account on this phone (R34, G8) |
+| 8 | consumed | anything | consumed |
+| 9 | none | `Armable` holds again (Can't → In, an extension makes it run again) | armed |
 
-**Delivered rows** (whatever the state): removed when the chat is opened, at settle, when the
-message is hidden, when its words change (an edit), and when `Eligible` stops holding. Never by
-zero, firing, the lead time or a Show Previews change (iOS applies Show Previews itself, R17). A
-delivered sender reminder keeps the names it fired with (§14.9 #5b).
+**Delivered rows** (in any state): removed when the chat is opened, at settle, when the message is
+hidden, when its words change (an edit), when a late extension makes the countdown run again (T9:
+its "Now" would be wrong), and when `Wants` stops holding. Never by zero, firing, the lead time or a
+Show Previews change (iOS applies Show Previews itself, R17). A delivered sender reminder keeps the
+names it fired with (§14.9 #5b).
 
 ### 13.4 This phone's Live Activity (local; at most one per countdown)
 
-Local record per account and countdown: `activity_id`, `origin` (local or push), the pushed `e`
-exactly as it came (server time, R30), `dismissed` (a tombstone, R29).
+Local record per account and countdown (R33): `activity_id`, `origin` (local or push), `dismissed`.
+**The card's content** (`ContentState`): `e` the end; `z` 1 at zero; `s` the server-time end, which
+only the app writes (beside `e` converted to this phone's clock, G2); `x` 1 on every end the server
+sends (R31). Content without `s` was written by the server: its `e` is server time as sent.
 
-| From | Event | Who acts | To |
-|---|---|---|---|
-| none | `CardStartable` holds | the app | **live (local)**, the end converted to this phone's clock (G2) |
-| none | push-to-start (tier B) | Apple's push service | **live (push)**: "Countdown" and the time until the app fills it |
-| live (local) | push-to-start for the same key | Apple's push service, then the app | live (push): the app ends its local card; one card per countdown (§14.10 #5) |
-| live | the app runs: label, names, answer buttons, end, preview rule or a newer answer | the app | live (updated) |
-| live (push) | the queue has been read to its end after the card was seen and holds no countdown for the key, or a void one | the app | **ended** (an unresolved key stays until then, L9) |
-| live (push) | a conflict (R7, R30): the raw pushed `e` differs from the encrypted end by more than 2 s, or the server ended, cancelled or replaced what the fold still runs | the app (background allowed) | **ended**, not dismissed (R31); at the next foreground a local card if `CardStartable` |
-| live | `CardKept` stops holding (not wanted, settle, out of the top 2) | the app; tier B also the channel | **ended**, immediate dismissal; out of the top 2 is an eviction and may start again later |
-| live | zero | the app if it runs; tier B one channel update `"z": 1` | "Now"; without an update 0:00 and a closed ring (§9.1 P2c) |
-| live | ActivityKit reports `.dismissed` and the card's last content does **not** carry the server's end mark `"x": 1` (R31), and the app did not end it | the person | **dismissed**: never started again for this countdown and account here |
-| live | ActivityKit reports it gone in any other way: the app ended it, a server end (`"x": 1`), the system, a reboot | — | ended, not dismissed (R8): may start again while `CardStartable` |
-| live | Live Activities turned off, Don't Allow | the system | ended; the app sends `activity_token: null` when it next runs (tier B) |
+| # | From | Event | Who acts | To |
+|---|---|---|---|---|
+| 1 | none | `CardStartable` holds | the app | **live (local)**, the end converted to this phone's clock (G2), `s` set |
+| 2 | none | push-to-start (tier B) | Apple's push service | **live (push)**: "Countdown" and the time until the app fills it |
+| 3 | live (local) | push-to-start for the same key | Apple's push service, then the app | live (push): the app ends its local card; one card per countdown (§14.10 #5) |
+| 4 | live | the app runs and `CardKept` holds: label, names, answer buttons, end, preview rule or a newer answer | the app | live (updated; `e` converted, `s` set) |
+| 5 | live (push), key unresolved | this phone holds no countdown for the key | the app | kept, **outside `CardKept` and the ranking** (it neither holds nor takes one of the 2 places), until a queue read that started after the card was seen has finished; then ended if still unresolved or void (L9). Sign-out ends it at once (P11) |
+| 6 | live (push) | a conflict (R30): after a queue read that finished after the server last wrote the content, either the server's `e` (content without `s`) is within 2 s of none of the ends the fold has held for it (its first end and each accepted extension), or the content carries `x` or `z` while the fold runs with more than 2 s left | the app (background allowed) | **ended**, not dismissed (R31); at the next foreground a local card if `CardStartable` |
+| 7 | live | `CardKept` stops holding (not wanted, settle, a provisional card's send failed or not accepted by its provisional end, out of the top 2) | the app; tier B also the channel | **ended**, immediate dismissal; out of the top 2 is an eviction and may start again later |
+| 8 | live | zero | the app if it runs; tier B one channel update `"z": 1` | "Now"; without an update 0:00 and a closed ring (§9.1 P2c) |
+| 9 | live | ActivityKit reports `.dismissed`, the card's last content has no `x`, the app did not end it, and Live Activities are enabled | the person | **dismissed**: never started again for this countdown and account here |
+| 10 | live | ActivityKit reports it gone any other way: ended by the app, a server end (`x`), the system, a reboot, Live Activities turned off or Don't Allow | — | ended, not dismissed (R8): may start again while `CardStartable`; with Live Activities off the app sends `activity_token: null` when it next runs (tier B) |
 
+### 13.5 The predicates (they replace R18 and every earlier wording of G5)
 
-### 13.5 The predicates (gate round 5; they replace R18 and every earlier wording of G5)
+One account, one countdown, on this phone. **Asked** = this account's answer on this phone is In or
+Late (a tap here counts at once, T24), or this account sent it. **Not suppressed** = R32.
 
-One account, one countdown, on this phone. "Asked" = this account's answer on this phone is In or
-Late (a tap here counts at once, T24), or this account sent it. **Consent here** = not
-`suppressed` (R32), or an In or Late tapped on this phone after the suppression began.
-
-- **`Eligible`** (what keeps an effect): signed in as this account; a member of the chat; the sender
-  not blocked (either way); the countdown not cancelled, replaced or unsent (§13.1); its message
-  above any Delete Conversation `through_seq`; consent here.
-- **`Armable`** (what a new reminder needs): `Eligible`; asked (the sender only once the server
-  accepted it); running (or running again after an extension, R10); not consumed (R3); ≥ 5 s left;
-  a place in the reminder budget (20 soonest-ending armed reminders; Plain may remove its own pending
-  one to make room for a sooner one, which is not a consumption and may arm again later).
-- **`CardWanted`**: `Eligible`; not dismissed by this account (R31 for server ends); and either asked
-  (the sender's provisional countdown too, P1) or a pushed card (tier B) with no answer from this
-  account in a chat that is not muted (R5). A local card whose answer goes to none or Can't is not
-  wanted.
-- **`CardStartable`** (Plain starts a local card): `CardWanted`; asked; running with ≥ 30 s left;
-  Live Activities enabled; Plain in the foreground; and it places in the **combined top 2** (below).
+- **`Eligible`**: signed in as this account; a member of the chat; the sender not blocked by this
+  account (a block the sender made is invisible here: the member keeps what they asked for, P7);
+  the countdown non-void (a refold that makes it void, R12, ends its effects like a cancel),
+  not cancelled, replaced or unsent (§13.1); its message above any Delete Conversation
+  `through_seq`; not suppressed.
+- **`Wants`** (what keeps a reminder): `Eligible` and asked.
+- **`Armable`** (what a new reminder needs): `Wants` (the sender only once the server accepted
+  it); notifications authorized; running (or running again after an extension, R10); not
+  consumed (R34); at least 5 s left; and a place in the **reminder budget**: armed reminders and
+  `Armable` candidates ranked together by end, soonest first, ties by key; the first 20 hold.
+- **`CardWanted`**: `Eligible`; not dismissed by this account (§13.4 rows 9, 10); and either asked
+  (the sender's provisional card too, only while its send is pending and before its provisional
+  end, P1), or a pushed card (tier B) with no answer from this account in a chat that is not muted
+  (R5). A local card whose answer goes to none or Can't is not wanted.
+- **`CardStartable`** (Plain starts a local card): `CardWanted`; asked; running with at least 30 s
+  left; Live Activities enabled; Plain in the foreground; and a place in the top 2 (below).
   Consumption and the reminder budget never apply to cards.
-- **`CardKept`**: `CardWanted`; before settle (15 min after zero); in the combined top 2.
-- **The combined top 2.** Whenever Plain runs it ranks, together, every live card (local or pushed)
-  that is `CardWanted` and every countdown that would be `CardStartable` but for the ranking: running
-  ones by soonest end (ties by key) ahead of "Now" cards before settle. The top 2 are shown; a live
-  card below them ends (evicted, not dismissed, R8); a countdown below them is not started, so
-  nothing starts only to be evicted on the same pass.
+- **`CardKept`**: `CardWanted`; before settle (15 min after zero); a place in the top 2. Unresolved
+  pushed cards follow §13.4 row 5 instead.
+- **The top 2.** Whenever Plain runs it ranks together every live card that is `CardWanted` (local
+  or pushed, resolved) and every countdown that would be `CardStartable` but for the ranking:
+  running ones first, by end, soonest first; then "Now" cards before settle, by end, soonest
+  first; ties by key. The first 2 hold a place: a live card below them ends (evicted, not
+  dismissed); a countdown below them is not started, so nothing starts only to be evicted.
 
 ## 14. Edge cases
 
@@ -858,7 +865,7 @@ marked **(C)** belongs to tier B (step C).
 | P8 | Muted chat | The countdown's notification is silent as any message's (a mention of you in a muted group still alerts). Mute never removes a reminder or activity the person asked for (G5): they say Can't to stop it | `CR.muteKeepsAskedReminder` |
 | P9 | "Hidden chat" (Face ID until you leave) | Plain has hidden messages and Hide Media: T19 | `CR.hiddenRedacts` |
 | P10 | The sender's account deleted or banned | Phones keep the messages and what people asked for (reminders); tier B: the server deletes its row and ends the channel at once (privacy wins); a phone where Plain runs may start a local activity again by its normal rules (stated) | `GO.accountDeleteEndsChannels` (C) |
-| P11 | Signed out | Every reminder, activity and App Group label of the account removed (the once-only tombstones stay, R29); a pushed start that lands afterwards is ended at the next run (no account) | `CR.signOutRemovesAll`, `CR.pushedWithoutAccountEnded` (C) |
+| P11 | Signed out | Every reminder, activity and App Group label of the account removed (the once-only tombstones stay, R33); an unresolved pushed card ends at once (§13.4 row 5); a pushed start that lands afterwards is ended at the next run (no account) | `CR.signOutRemovesAll`, `CR.pushedWithoutAccountEnded` (C) |
 | P12 | Start Fresh, new device | History log records fold normally; snapshot copies are void (T15); the new device follows G3 and G5 | `CE.restoredHistoryFollowsRules` |
 | P13 | DM | One face, the friend's; the sender has none | `UI.dmCountdown` |
 | P14 | Group of 2 to 32 | Faces: up to 4, then "+N" (seen faces' pattern); the Answers menu lists all | `CV.answersRowCaps`, `UI.groupCountdown` |
@@ -870,7 +877,7 @@ marked **(C)** belongs to tier B (step C).
 | # | Case | Behaviour | Test |
 |---|---|---|---|
 | L1 | Second countdown, same sender, same chat | The newer replaces the older (§13.1). The NSE removes the older's pending reminder only when the new body is valid (with no `countdown_change` member), its sender and chat match the reminder's stored ones, its `seq` is above the reminder's stored countdown `seq`, and the push lands before the reminder's own fire date; a field missing, no removal (R1's checks); it cannot check the hourly cap, so a void fifth countdown may remove the fourth's reminder on a sleeping phone (stated) | `CT.newerReplacesOlder`, `CN.replacementRemovesOnlyOlder` |
-| L2 | Several senders' countdowns at once | Independent; each rings only for its own answers; at most 2 activities, the 2 soonest-ending startable ones (eviction, §13.4); pushed starts can exceed 2 until the app runs (stated) | `CR.activityCapSoonestFirst` |
+| L2 | Several senders' countdowns at once | Independent; each rings only for its own answers; at most 2 cards, the top 2 of §13.5 (local and pushed ranked together); an unresolved pushed card is outside the ranking until resolved (§13.4 row 5), so 3 may show for a moment (stated) | `CR.activityCapSoonestFirst`, `CR.noStartBelowTopTwo` |
 | L3 | Rapid create and cancel | Per chat: 4 an hour by `at` (a rolling 3,600 s), counting every non-void countdown, cancelled or not, that this phone holds; a phone missing earlier ones may count fewer (stated). The 12 a day across chats is the sender's app's limit (tier B: the server's), a rolling 86,400 s (R38) | `CT.hourlyCapRolling`, `CE.senderDailyCapHidesChoice`, `GO.dailyCapRolling` (C) |
 | L4 | Extend spam | 3 at most (G7 b) | `CT.atMostThreeExtensions` |
 | L5 | Nudge spam | Nudge is offered on the sender's devices from zero until settle while at least one current member (not left, removed, blocked or deleted) answered Late or nothing; it only fills the composer; the server's mention caps bound what is sent. No "once" promise | `CE.nudgeTargets`, `UI.nudgeFillsComposer` |
@@ -904,7 +911,7 @@ marked **(C)** belongs to tier B (step C).
 | S17 | APNs sandbox vs production (C) | The activity token follows its device's push environment | `GO.tokenFollowsEnvironment` (C) |
 | S18 | Server flag off (C) | No new starts or channels; live countdowns keep every update (+5, cancel, replace, unsend, zero, end) until they expire (R41) | `GO.flagOffStopsStartsOnly` (C) |
 | S19 | Old build in the chat | The text with its ⏱ line and the normal notification; its 👍 is a reaction; no face | `CB.oldBuildReadsText`, `CT.plainThumbIsNotAnAnswer` |
-| S20 | New build, old server or flag off (C) | The server ignores unknown members; the countdown's `countdown` and `countdown_change` on bundles (tier B) are ignored and never retried | `GO.unknownMembersIgnored` (C) |
+| S20 | New build, old server (C) | The server ignores unknown members; the countdown's `countdown` and `countdown_change` on bundles (tier B) are ignored and never retried. With the flag off, R41 | `GO.unknownMembersIgnored` (C) |
 | S21 | Many pending reminders | At most 20 pending countdown reminders per phone (`messagesCountdownReminderBudget`), the soonest ends; iOS keeps 64 in all | `CR.reminderBudget` |
 | S22 | Live Activity buttons on a locked phone | `LiveActivityIntent`: the app answers in the background | `DEV C10` |
 | S23 | Push-to-start after a reboot, before Plain runs (C) | The card shows "Countdown" until Plain runs | `DEV C11` |
@@ -926,11 +933,11 @@ marked **(C)** belongs to tier B (step C).
 | # | Case | Behaviour | Test |
 |---|---|---|---|
 | V1 | Tier A: the server | Nothing new: a message, a reaction, a reply, a mention | `CE.wireCarriesNothingNew` |
-| V2 | Tier B: the server (C) | Which message is a countdown (key, conversation, sender), its duration, end, changes and cancel, the channel, and which devices have activity tokens. Answer **values** stay encrypted; it already sees who reacted and when, so it can tell that someone answered (§5.3) | `GO.storedFieldsInventory` (C) |
+| V2 | Tier B: the server (C) | Which message is a countdown (key, conversation, sender), its duration, end, changes and cancel, the channel, which devices have activity tokens, and a start log for the caps (sender, chat, time, started or not; 24 h). Answer **values** stay encrypted; it already sees who reacted and when, so it can tell that someone answered (§5.3) | `GO.storedFieldsInventory` (C) |
 | V3 | Tier B: Apple (C) | End time, the key and which phones share a channel | — (stated, §5.3) |
 | V4 | Logs, server (C) | No label, key, token or account id | `GO.noTokensInLogs` (C) |
 | V5 | Logs, app and extensions | No label, key, token or account id in any countdown log line | `CE.countdownLogsCarryNoFields` |
-| V6 | Retention (C) | `countdowns` rows and channels deleted 8 h after the start, at once with the sender's account; tokens with the device's push token | `GO.sweepDeletesExpired` (C) |
+| V6 | Retention (C) | `countdowns` rows and channels deleted 8 h after the start, the start log after 24 h (R38), both at once with the sender's account; tokens with the device's push token | `GO.sweepDeletesExpired` (C) |
 | V7 | Lock Screen text | G9 | `CR.lockScreenRedaction` |
 
 Rows: 25 time, 16 people, 11 limits, 23 system, 7 accessibility, 7 privacy: **89**. Every row has an
@@ -1000,22 +1007,22 @@ them, with the tests added here.
 | R23 | **Requests are per device** (stated): void on a device that stored it as a request; a device that first sees it after Accept (Start Fresh) folds it, which by then has almost always ended | Neon 20 | `CE.requestCountdownVoidAfterAccept` |
 | R24 | **Small ones.** The sender has no answer double tap on their own countdown; Nudge shows only while it has targets; Plain sends the push-to-start token again when Live Activities turn back on | Neon 21 | `UI.senderHasNoAnswerMenu` |
 | R25 | **Checklist** (§15): expectations per surface; delivery measurements are observations, not pass rules, where iOS or APNs decide | Codex 17, 18; Neon 15 | — |
-| R26 | **Arm, keep.** The lead time (≥ 5 s) only decides whether a reminder is armed; an armed one is kept until it fires, and a delivered one until the chat opens or settle. Leaving `Remindable` for any other reason removes both (R16) | Codex r3 1 | `CR.leadOnlyForArming` |
+| R26 | *(Superseded by §13.3.)* **Arm, keep.** The lead time (≥ 5 s) only decides whether a reminder is armed; an armed one is kept until it fires, and a delivered one until the chat opens or settle. Leaving `Remindable` for any other reason removes both (R16) | Codex r3 1 | `CR.leadOnlyForArming` |
 | R27 | *(Superseded by R40.)* **The sender who leaves** keeps that countdown's effects off on that device for good, rejoined or not | Codex r3 2 | `CR.senderLeaves` |
 | R28 | *(Superseded by R32.)* **Suppression ends only with a tap on this device.** After a leave or block, a reminder or card comes back only for an answer tapped on this device after the suppression (an answer's `seq` alone cannot tell old consent from new) | Codex r3 3 | `CR.rejoinNeedsNewAnswer` |
 | R29 | *(Superseded by R33.)* **Tombstones outlive sign-out.** Consumed reminders and dismissed cards stay recorded by countdown key through a sign-out, deleted a day after the countdown's end | Codex r3 4 | `CR.tombstonesSurviveSignOut` |
-| R30 | **One conflict test, in server time only** (replaces §14.9 Neon #2's "matches neither clock"). The local record keeps the pushed `e` exactly as the push or channel sent it (server time), never the value Plain wrote into the card after converting it (G2). A conflict is that raw `e` differing from the encrypted countdown's server-time end by more than 2 s, or a server end, cancel or replacement the fold does not hold (R7). The phone's clock never enters the test, so a skewed clock neither makes nor hides a conflict | Codex r4 5 | `CR.conflictUsesRawPushedEnd` (C) |
-| R31 | **A server end is never a dismissal** (replaces §14.10 Neon #9). Every end the server sends on a channel or to a device carries `content-state` `"x": 1` with its final state (the end mark; `e` and `z` as before). The app tells the two apart by the card's last content: `.dismissed` with `"x": 1` is a server end, gone not dismissed (R8); without it, and not ended by the app, a person's swipe (a dismissal). A server end the fold disagrees with (still running) is an R7 conflict: a local card may start at the next foreground while `CardStartable` holds (P10 too) | Codex r4 6, Neon gate 7 | `CR.serverEndIsNotDismissal`, `GO.endCarriesMark` (C) |
-| R32 | **Suppression, per countdown and account** (replaces R4's `suppressed_through_seq` and makes R28 concrete). At a leave or removal (that chat) or a block (that sender), this phone records the cut: the server time of that moment, per account. A countdown of that chat or sender whose `at` is at or before the cut is suppressed on this phone, whether it was held then or arrives later (a pre-block countdown fetched after the unblock included). Only an In or Late **tapped on this phone** after the cut lifts it, for that countdown: while its send is pending, and for good once its own `client_id` lands in the fold; a failed or dropped send lifts nothing; Can't lifts nothing. On a suppressed countdown this phone shows no answer selected for this account, so a tap on In sends In even when the shared fold already holds In | Neon gate 2 | `CR.suppressionCut`, `CR.rejoinNeedsNewAnswer`, `CE.suppressedShowsNoAnswer` |
-| R33 | **Tombstones per account** (amends R29): consumed reminders, dismissed cards, suppression cuts and lifts, and the sender-left mark (R40) are kept by account id and countdown key (cuts by account and chat or sender), through a sign-out, until a day after the countdown's end (a cut: until a day after the last countdown it covers could end, cut + 4 h + 15 min + 1 day). Another account on the same phone never inherits them | Neon gate 3, 11 | `CR.tombstonesPerAccount` |
+| R30 | **One conflict test** (replaces §14.9 Neon #2's "matches neither clock"; amended at round 7). §13.4 row 6: the app writes `s` (the server-time end) beside its converted `e`, so content without `s` is the server's own and its `e` is server time. The test runs only after a queue read that finished after the server last wrote the content, and compares that `e` with every end the fold has held (the first and each accepted extension): within 2 s of one of them is no conflict (a channel update that lags behind a +5 the queue already brought is not one). The phone's clock never enters the test | Codex r4 5, Neon gate 6 | `CR.conflictUsesRawPushedEnd` (C) |
+| R31 | **A server end is never a dismissal** (replaces §14.10 Neon #9). Every end the server sends on a channel or to a device carries `content-state` `"x": 1` with its final state (the end mark; `e` and `z` as before). The app tells the two apart by the card's last content: `.dismissed` with `"x": 1` is a server end, gone not dismissed (R8); without it, not ended by the app, and with Live Activities enabled, a person's swipe (a dismissal; §13.4 rows 9, 10). A server end the fold disagrees with (still running) is an R7 conflict: a local card may start at the next foreground while `CardStartable` holds (P10 too) | Codex r4 6, Neon gate 7 | `CR.serverEndIsNotDismissal`, `GO.endCarriesMark` (C) |
+| R32 | **Suppression by cut** (replaces R4 and R28; amended at round 7). A **cut** is recorded per account: for a leave or removal, the server `at` of the membership change that took this account out of that chat; for a block made on this phone, server now at the block (G2), and at least the latest `at` of that sender's countdowns this phone holds. A countdown of that chat or sender is **suppressed** when its `at` ≤ the later of its chat's cut and its sender's cut, whether it was held then or arrives later. A **lift** is an In or Late tapped on this phone on that countdown after the later cut; it counts while its send is pending and for good once its own `client_id` lands in the fold; a failed or dropped send, Can't, or a newer cut (a later leave or block) undoes it. On a suppressed countdown that is running, this phone shows no answer selected for this account, so a tap on In sends In even when the fold already holds In; after the end the frozen answer shows as it is (P5) | Neon gate 2, r6 9, 16 | `CR.suppressionCut`, `CR.rejoinNeedsNewAnswer`, `CE.suppressedShowsNoAnswer` |
+| R33 | **Tombstones per account** (amends R29): consumed reminders, dismissed cards and lifts are kept by account id and countdown key, cuts by account and chat or sender, through a sign-out; a countdown's until a day after its end, a cut until 4 h 15 min plus a day after it (the longest any countdown it covers can still act). Another account on the same phone never inherits them | Neon gate 3 | `CR.tombstonesPerAccount` |
 | R34 | **Consumed, whatever the time** (§13.3): an armed request gone without Plain removing it is consumed, before or after its fire date, whether the system fired it, the NSE removed it (L1 too: a void fifth countdown's removal consumes the fourth's reminder, stated) or iOS dropped it. "Fired" is no state; delivered rows follow §13.3's own rule | Neon gate 4 | `CR.vanishedReminderConsumed`, `CR.nseRemovalConsumes` |
 | R35 | **One ranking for cards** (§13.5): live pushed cards and would-be local ones are ranked together; a countdown below the top 2 is never started, so nothing starts only to be evicted; a sender's provisional card ranks like any other | Neon gate 5 | `CR.activityCapSoonestFirst`, `CR.noStartBelowTopTwo` |
-| R36 | **Predicates**: §13.5 replaces R18 (`Eligible`, `Armable`, `CardWanted`, `CardStartable`, `CardKept`); R26's "arm, keep" and R16's removals are restated in §13.3 | Neon gate 1, 6 | `CR.predicates` |
-| R37 | **Reminder words and rows** (amends R16, R17): a Show Previews change never touches a reminder (iOS applies it). An edit, Hide, unhide, or a change in the sender's "Ana, Leo in" replaces an armed reminder in place. A delivered row goes at chat open, settle, Hide, an edit, and loss of `Eligible` (a late replace, Can't or none included); a delivered sender reminder keeps its first names | Neon gate 8 | `CR.deliveredRowRemoved`, `CR.previewsNeverTouchReminders` |
-| R38 | **The daily cap** (L3, R20): a rolling 86,400 s. The sender's app counts this account's non-void countdowns it holds across chats, cancelled, replaced and unsent included, by the message's server time. The server (tier B) counts the starts it made for that sender in the last 24 h (a skipped countdown is no start); its per-chat hour cap counts every countdown it logged. All windows are rolling | Neon gate 10 | `CE.senderDailyCapHidesChoice`, `GO.dailyCapRolling` (C) |
+| R36 | **Predicates**: §13.5 replaces R18 (`Eligible`, `Wants`, `Armable`, `CardWanted`, `CardStartable`, `CardKept`); R26's "arm, keep" and R16's removals are restated in §13.3 | Neon gate 1, 6 | `CR.predicates` |
+| R37 | **Reminder words and rows** (amends R16, R17): a Show Previews change never touches a reminder (iOS applies it). An edit, Hide, unhide, or a change in the sender's "Ana, Leo in" replaces an armed reminder in place. A delivered row goes at chat open, settle, Hide, an edit, a late extension that makes it run again, and loss of `Wants` (a late replace, Can't or none included); a delivered sender reminder keeps its first names | Neon gate 8 | `CR.deliveredRowRemoved`, `CR.previewsNeverTouchReminders` |
+| R38 | **The daily cap** (L3, R20): a rolling 86,400 s. The sender's app counts this account's non-void countdowns it holds across chats, cancelled, replaced and unsent included, by the message's server time. The server (tier B) counts the starts it made for that sender in its start log over the last 24 h (a skipped countdown is no start; the log is kept 24 h, V2, V6); its per-chat hour cap counts every countdown it logged. All windows are rolling | Neon gate 10 | `CE.senderDailyCapHidesChoice`, `GO.dailyCapRolling` (C) |
 | R39 | **Time changes force** (amends R21 and §14.9 Neon #5): a pass started by `significantTimeChange` replaces every armed reminder from server time even when its moment and words are unchanged; other passes keep §14.9 #5's skip | Neon gate 9 | `CR.rescheduleOnTimeChange` |
-| R40 | **The sender's loss of membership** (amends R27): a leave or a removal of the sender keeps that countdown's effects off on the sender's devices for good, recorded per R33 | Neon gate 11 | `CR.senderLeaves` |
-| R41 | **Flag off (C)** (S18): with the flag off the server makes no new start and no new channel; a countdown already live keeps every update: +5, cancel, replace, unsend, zero and end | Neon gate 14 | `GO.flagOffStopsStartsOnly` (C) |
+| R40 | **The sender's loss of membership** (amends R27): a leave or a removal of the sender is a chat cut (R32); the sender never answers their own countdown, so nothing lifts it: the effects stay off on the sender's devices for good. No separate mark | Neon gate 11, r6 12 | `CR.senderLeaves` |
+| R41 | **Flag off (C)** (S18): with the flag off the server makes no new start and no new channel and counts no start; it still applies `countdown_change` (+5, cancel, unsend) to rows already live and still reads a new `countdown` to end the sender's older live channel in that chat (replace). Zero and end jobs run as before | Neon gate 14, r6 11 | `GO.flagOffStopsStartsOnly` (C) |
 
 Round 3 (2026-12-09): Codex, 4 blocking (`edge-r3-codex.md`): R26 to R29 above. Neon
 could not run (its quota was exhausted: "Individual quota reached … Resets in 1h31m", `edge-r3-neon.md`);
@@ -1035,6 +1042,16 @@ Round 5, gate close (2026-12-09 night): Neon (`edge-gate-neon.md`), 10 blocking,
 16, 17). **Where R32 to R41 or §13.3 to §13.5 differ from an earlier rule (R4, R16, R18, R21, R27,
 R28, R29), the later text wins.** The gate passes when Codex and Neon both read this text with no
 blocking finding.
+
+Round 6 (2026-12-10): Codex (`edge-r6-codex.md`) 4 blocking, 1 minor; Neon (`edge-r6-neon.md`) 11
+blocking, 7 minor; all taken at round 7: §13.3 to §13.5 rewritten again (`Wants` = `Eligible` and
+asked; non-void; consumption decided first in every pass; no interval of 1 s or less, a due request
+left alone; notifications authorized; the block this account made; provisional cards; unresolved
+pushed cards outside the ranking; the card's `s` field; dismissal only with Live Activities on;
+"Now" cards ordered; the budget ranked), R30 (a lagging channel update is no conflict), R32 (the
+cut defined, lifts undone by a newer cut, "while running"), R33, R40 (a chat cut, no separate
+mark), R41 and S20 (flag off still applies changes), L2, P11, C5, V2 and V6 (the start log), R26
+marked superseded.
 
 ### 14.9 Code review of step B (2026-12-09)
 
@@ -1139,7 +1156,7 @@ Sensitive on for Plain Dev, Show Previews Always, the phone unlocked unless a ro
 | C2 | Settings › Plain Dev › Notifications › Time Sensitive off; repeat C1 | No banner through the Focus; the row is in Notification Center after it |
 | C3 | Tier B build, phone locked, Show Previews Always: the other account sends "I'm on" + 10 min | Pass: a card appears and the message's row is passive. Observed (not pass rules): seconds to appear, seconds to "I'm on", whether the screen lit, whether a sound played |
 | C4 | Low Power Mode on; answer In on a 5 min countdown; lock | The reminder at zero ± 5 s; the card's time counts down meanwhile |
-| C5 | Answer In on a 10 min countdown; restart the phone; do not open Plain | The reminder at zero ± 5 s; note whether the card survived; after opening Plain, a card again if any time is left |
+| C5 | (a) Answer In on a 10 min countdown; restart the phone; do not open Plain until zero. (b) Repeat; open Plain with at least 1 min left | (a) The reminder at zero ± 5 s; note whether the card survived. (b) A card again after opening Plain |
 | C6 | An iPad and an Apple Watch on the same account; a phone without the Dynamic Island (simulator iPhone SE); StandBy; CarPlay simulator | The card on each Lock Screen and in the Watch's Smart Stack; the reminder on the Watch; CarPlay shows the card without buttons |
 | C7 | Tap Allow under a Plain Dev card once | Later cards show with no prompt; a pushed card shows in the Dynamic Island; tier B: +5 on the channel moves the card's time |
 | C8 | Turn on Reduce Interruptions; repeat C1 | Pass: the reminder shows. Observed: whether the countdown's own message was held |

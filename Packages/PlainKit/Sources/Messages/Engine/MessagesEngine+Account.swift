@@ -214,6 +214,15 @@ extension MessagesEngine {
         pendingSwitch = nil
         // A joined key an earlier sign-out here could not delete goes before a new session starts.
         forgetNotedJoinedKeys(keeping: nil)
+        // A reset proof the Keychain could not keep when the session ended is kept now, from the
+        // ended token, before signing in again deletes that (auth §7.8); else nothing changes.
+        if let old = session, old.accountID == accountID, old.resetProofPending == true,
+           let account = ID16(uuidString: accountID), let ended = (try? config.secrets.read(.endedSession)).flatMap({ $0 })
+        {
+            do { try config.secrets.keepResetProof(ended, account: account, nowMs: now()) } catch {
+                throw MessagesError.server(code: "keychain")
+            }
+        }
         do { try config.secrets.write(.session, raw) } catch { throw MessagesError.server(code: "keychain") }
         // Signed in again: the old session's check credential (review N15) has done its work.
         try? config.secrets.delete(.endedSession)
@@ -574,7 +583,7 @@ extension MessagesEngine {
                 // signs a list read here (`setAsideIfUnsynced`).
                 // Read once, so every resend carries the same body: proof for one more a day
                 // (auth §7.8), read by the server only at the limit.
-                let proofs = (try? config.secrets.resetProofs(account)) ?? []
+                let proofs = (try? config.secrets.resetProofs(account, nowMs: now())) ?? []
                 do {
                     try await sendEnrollment(token: token) { () async throws(APIError) in
                         try await self.api.run(
@@ -1610,7 +1619,7 @@ extension MessagesEngine {
         do {
             try await api.run("DELETE", "/v1/devices/me/push", token: token)
         } catch {
-            if error.status == 401 { return true }
+            if error.status == 401 { return keptResetProof(error, token: token) }
             // An unbound session has no device to unregister (403): on to the sign-out.
             guard error.status == 403 || error.status == 404 else { return false }
         }
@@ -1618,7 +1627,21 @@ extension MessagesEngine {
             try await api.run("POST", "/v1/auth/sign-out", token: token, body: MessagesAPI.Empty())
             return true
         } catch {
-            return error.status == 401
+            return error.status == 401 && keptResetProof(error, token: token)
+        }
+    }
+
+    /// A signed-out session that a run's first Start Fresh ended is a reset proof (auth §7.8):
+    /// kept for the account the server names before the sign-out's token goes. False when the
+    /// Keychain could not keep it: the sign-out stays pending and asks again.
+    private func keptResetProof(_ error: APIError, token: String) -> Bool {
+        guard let account = Self.resetProofAccount(error), let raw = Base64URL.decode(token), raw.count == 32 else { return true }
+        do {
+            try config.secrets.keepResetProof(raw, account: account, nowMs: now())
+            return true
+        } catch {
+            Self.logFailure("messages.resetProof", error)
+            return false
         }
     }
 
@@ -1721,6 +1744,20 @@ extension MessagesEngine {
             switch Self.endReason(error) {
             case .accountDeleted?: eraseLocalNow(deleteAccountKey: true, notice: .accountDeleted)
             case nil: try? config.secrets.delete(.endedSession)
+            case .replaced?:
+                // A reset proof (auth §7.8): kept at every start until the Keychain takes it
+                // (once per token).
+                if let proof = Self.resetProofAccount(error), proof == ID16(uuidString: account) {
+                    do {
+                        try config.secrets.keepResetProof(raw, account: proof, nowMs: now())
+                        if self.session?.resetProofPending == true {
+                            self.session?.resetProofPending = nil
+                            saveSession()
+                        }
+                    } catch {
+                        Self.logFailure("messages.resetProof", error)
+                    }
+                }
             default: break
             }
         }

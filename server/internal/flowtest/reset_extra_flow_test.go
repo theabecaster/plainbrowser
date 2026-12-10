@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"plainbrowser.com/server/internal/ids"
 )
 
 // Owner always gets one more (owner, 2026-12-10; docs/messages-auth.md
@@ -20,14 +22,17 @@ func (e *env) signInLater(email string) string {
 }
 
 // endedWithProof reads why token's session ended and whether the phone is
-// told to keep it.
-func (e *env) endedWithProof(token string) bool {
+// told to keep it, with the account it belongs to.
+func (e *env) endedWithProof(token string, account ids.ID) bool {
 	e.t.Helper()
 	r := e.want(e.call("GET", "/v1/queue", token, nil), 401, "session_invalid")
 	if r.str("reason") != "device_replaced" {
 		e.t.Fatalf("reason %q, want device_replaced", r.str("reason"))
 	}
 	proof, _ := r.Body["proof"].(bool)
+	if proof && r.str("account") != account.String() {
+		e.t.Fatalf("proof for account %q, want %s", r.str("account"), account)
+	}
 	return proof
 }
 
@@ -43,7 +48,7 @@ func TestTheOwnerGetsOneMoreStartFresh(t *testing.T) {
 		taken = append(taken, tok)
 	}
 	// The owner's phone, set up before the first of them, is told to keep its token.
-	if !e.endedWithProof(owner.token) {
+	if !e.endedWithProof(owner.token, ana.account) {
 		t.Fatal("the owner's phone was not told to keep its token")
 	}
 	// The intruder, with every token he ever held, gets the plain refusal.
@@ -95,10 +100,11 @@ func TestTheIntruderWhoStartedTheRunCannotWin(t *testing.T) {
 	// He signs in on two phones, then starts fresh on one: the other's sign-in ends
 	// with the first Start Fresh, but it never had Messages set up.
 	first := e.signInLater("ana@example.com")
-	second := e.signInLater("ana@example.com")
+	e.clock.Advance(31 * time.Second) // the resend wait; first's re-authentication still holds
+	second := e.emailSignIn("ana@example.com", 200)
 	_, r := ana.replaceKey(first)
 	e.want(r, 200, "")
-	if e.endedWithProof(second) {
+	if e.endedWithProof(second, ana.account) {
 		t.Fatal("a sign-in without Messages was told to keep its token")
 	}
 	held := []string{first, second}
@@ -129,15 +135,16 @@ func TestTheRunsFirstStartFreshStaysTheAnchor(t *testing.T) {
 	e.clock.Advance(time.Hour)
 	_, r = ana.replaceKey(e.signInLater("ana@example.com"))
 	e.want(r, 200, "")
-	if e.endedWithProof(intruder) {
+	if e.endedWithProof(intruder, ana.account) {
 		t.Fatal("a phone a later Start Fresh ended was told to keep its token")
 	}
 	// 3: the intruder again.
 	e.clock.Advance(time.Hour)
 	_, r = ana.replaceKey(e.signInLater("ana@example.com"))
 	e.want(r, 200, "")
-	// The first ages out; a fourth is free, inside the run (less than a day after the third).
-	e.clock.Advance(22 * time.Hour)
+	// The first ages out; a fourth is free, inside the run (less than a day after the third),
+	// and the second and third stay in the window for both tries below.
+	e.clock.Advance(21*time.Hour + 30*time.Minute)
 	_, r = ana.replaceKey(e.signInLater("ana@example.com"))
 	e.want(r, 200, "")
 	// Three in the window, the oldest the owner's.
@@ -159,7 +166,7 @@ func TestAnotherAccountsTokenProvesNothing(t *testing.T) {
 	e.want(r, 200, "")
 	_, r = ana.replaceKey(anaTok)
 	e.want(r, 200, "")
-	if !e.endedWithProof(bobs.token) {
+	if !e.endedWithProof(bobs.token, bob.account) {
 		t.Fatal("bob's phone was not told to keep its token")
 	}
 	for i := 0; i < 2; i++ {

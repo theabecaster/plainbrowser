@@ -93,6 +93,9 @@ struct StoredSession: Codable, Sendable, Equatable {
     var joinCheckpointVersion: UInt64?
     var joinCheckpointHash: String?
     var joinCheckpointKey: String?
+    /// The server said this session's ended token is a reset proof (auth §7.8), and the Keychain
+    /// could not keep it yet: it is kept from `endedSession` at the next start or sign-in.
+    var resetProofPending: Bool?
 }
 
 /// Why a profile waits for the server (protocol §9A "Writing").
@@ -714,8 +717,13 @@ actor MessagesEngine: MessagesBackend {
                 // The first Start Fresh of a run ended this phone's Messages: its token is the
                 // proof for one more a day (auth §7.8), kept through signing in
                 // again.
-                if reason == .replaced, Self.endedWithProof(error), let token, let raw = Base64URL.decode(token), raw.count == 32 {
-                    try? config.secrets.keepResetProof(raw, account: account, nowMs: now())
+                if reason == .replaced, let proof = Self.resetProofAccount(error), proof == account,
+                   let token, let raw = Base64URL.decode(token), raw.count == 32
+                {
+                    do { try config.secrets.keepResetProof(raw, account: account, nowMs: now()) } catch {
+                        Self.logFailure("messages.resetProof", error)
+                        session?.resetProofPending = true
+                    }
                 }
                 if reason == .replaced {
                     try? config.secrets.dropSettledLocalCopy(account)
@@ -757,11 +765,16 @@ actor MessagesEngine: MessagesBackend {
     }
 
     /// The reason a 401 `session_invalid` carries (auth §7.6), when there is one.
-    /// The server's "proof": true beside `device_replaced` (auth §7.8).
-    static func endedWithProof(_ error: APIError) -> Bool {
-        guard case .http(_, _, let body, _) = error else { return false }
-        struct Body: Decodable { let proof: Bool? }
-        return (try? JSONDecoder().decode(Body.self, from: body))?.proof == true
+    /// The account of the server's "proof": true beside `device_replaced` (auth §7.8); nil
+    /// when the answer carries no proof.
+    static func resetProofAccount(_ error: APIError) -> ID16? {
+        guard case .http(_, _, let body, _) = error, Self.endReason(error) == .replaced else { return nil }
+        struct Body: Decodable {
+            let proof: Bool?
+            let account: String?
+        }
+        guard let answer = try? JSONDecoder().decode(Body.self, from: body), answer.proof == true else { return nil }
+        return answer.account.flatMap(ID16.init(uuidString:))
     }
 
     static func endReason(_ error: APIError) -> MessagesSessionEnd? {

@@ -23,6 +23,11 @@ struct ResetProofTests {
         return (old, new)
     }
 
+    /// The account's proofs a device keeps, by their items.
+    func proofs(_ device: TestDevice, _ account: ID16) throws -> [Data] {
+        try device.secrets.resetProofNames().filter { $0.account == account }.compactMap { try device.secrets.read(.resetProof($0)) }
+    }
+
     /// The old phone hears that its session ended.
     func signedOut(_ phone: TestDevice) async throws {
         _ = try? await phone.engine.banRule()
@@ -39,17 +44,18 @@ struct ResetProofTests {
         try await new.engine.replaceAccountKey()
         #expect(await server.replaceEnded == [nil], "a phone with no proof sends no list")
         try await signedOut(old)
-        #expect(try old.secrets.resetProofs(account) == [oldToken])
-        // Kept as a secret: this device only, the app's own group, never synced.
+        #expect(try proofs(old, account) == [oldToken])
+        // Kept as a secret: this device only, the app's own group, never synced; readable after
+        // the first unlock, so a locked phone that hears of the end keeps it.
         let name = try #require(try old.secrets.resetProofNames().first)
         let item = SecretItem.resetProof(name)
-        #expect(item.group == .appOnly && item.accessibility == .whenUnlockedThisDeviceOnly && !item.synchronizable)
+        #expect(item.group == .appOnly && item.accessibility == .afterFirstUnlockThisDeviceOnly && !item.synchronizable)
 
         // Signed in again, the old phone lacks the new key and starts fresh itself, with the proof.
         await server.setProofOnReplace(false)
         try await old.engine.signInForDevelopment(name: "ana")
         try await eventually("the old phone's ask") { await old.probe.setupStep == .keyMissing }
-        #expect(try old.secrets.resetProofs(account) == [oldToken], "signing in again keeps the proof")
+        #expect(try proofs(old, account) == [oldToken], "signing in again keeps the proof")
         try await old.engine.replaceAccountKey()
         #expect(await server.replaceEnded.last == .some([Base64URL.encode(oldToken)]))
     }
@@ -60,8 +66,52 @@ struct ResetProofTests {
         let account = try #require(ID16(uuidString: await old.accountID))
         try await new.engine.replaceAccountKey()
         try await signedOut(old)
-        #expect(try old.secrets.resetProofs(account).isEmpty)
         #expect(try old.secrets.resetProofNames().isEmpty)
+        _ = account
+    }
+
+    /// The Keychain refused the proof when the session ended (a locked phone, say): the next
+    /// start keeps it from the ended token, and so does signing in again, before that token goes.
+    @Test func aProofTheKeychainRefusedIsKeptLater() async throws {
+        for retry in ["start", "sign-in"] {
+            let server = FakeServer()
+            let (old, new) = try await phones(server)
+            let account = try #require(ID16(uuidString: await old.accountID))
+            let oldToken = try #require(try old.secrets.read(.session))
+            old.secrets.refusesWrite = { if case .resetProof = $0 { true } else { false } }
+            await server.setProofOnReplace(true)
+            try await new.engine.replaceAccountKey()
+            try await signedOut(old)
+            #expect(try old.secrets.resetProofNames().isEmpty)
+            old.secrets.refusesWrite = nil
+            if retry == "start" {
+                await old.engine.checkEndedAccount()
+            } else {
+                try await old.engine.signInForDevelopment(name: "ana")
+            }
+            #expect(try proofs(old, account) == [oldToken], "kept at the \(retry)")
+        }
+    }
+
+    /// A token held only as a pending sign-out (Sign Out before the phone heard, or a deleted
+    /// install's session): its sign-out's answer carries the proof and the account, kept before
+    /// the token goes.
+    @Test func aPendingSignOutKeepsItsProof() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        let account = try #require(ID16(uuidString: await old.accountID))
+        let oldToken = try #require(try old.secrets.read(.session))
+        await server.setProofOnReplace(true)
+        try await new.engine.replaceAccountKey()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "reset-proof-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", directory: directory, cloud: InMemorySecretStore())
+        let id = try #require(PendingSignOuts.id(of: oldToken))
+        try other.secrets.write(.signOutToken(id), oldToken)
+        try PendingSignOuts.write([id], in: directory)
+        await other.engine.retryPendingSignOut()
+        #expect(try proofs(other, account) == [oldToken])
+        #expect(PendingSignOuts.read(in: directory).isEmpty)
     }
 
     @Test func anotherAccountsSignInForgetsTheProofs() async throws {
@@ -101,14 +151,19 @@ struct ResetProofTests {
             try store.keepResetProof(t, account: account, nowMs: (2 + UInt64(i)) * day)
         }
         // Nine kept: the oldest went, the newest is first.
-        #expect(try store.resetProofs(account) == tokens.reversed())
+        #expect(try store.resetProofs(account, nowMs: 10 * day) == tokens.reversed())
         // The same token again is kept once.
         try store.keepResetProof(tokens[7], account: account, nowMs: 20 * day)
         #expect(try store.resetProofNames().count == 8)
-        // Ninety days on, a new one clears every older one.
+        // Ninety days on, reading alone drops every older one.
+        #expect(try store.resetProofs(account, nowMs: 101 * day).isEmpty)
+        #expect(try store.resetProofNames().isEmpty)
+        // And keeping one again first drops what expired, even the same token.
         let late = Crypto.random32()
-        try store.keepResetProof(late, account: account, nowMs: 100 * day)
-        #expect(try store.resetProofs(account) == [late])
+        try store.keepResetProof(late, account: account, nowMs: 101 * day)
+        try store.keepResetProof(late, account: account, nowMs: 200 * day)
+        #expect(try store.resetProofs(account, nowMs: 200 * day) == [late])
+        #expect(try store.resetProofNames().map(\.keptAtMs) == [200 * day])
         // Not in an extension's reach.
         #expect(throws: SecretStoreError.appOnly) { try store.view(as: .appExtension).resetProofNames() }
     }

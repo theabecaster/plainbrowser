@@ -767,8 +767,8 @@ actor FakeServer: MessagesTransport {
             ])
         }
         if let auth = request.value(forHTTPHeaderField: "Authorization").map({ String($0.dropFirst(7)) }), let reason = ended[auth] {
-            if proofTokens.contains(auth) {
-                return (401, ["error": "session_invalid", "message": "", "reason": reason, "proof": true])
+            if proofTokens.contains(auth), let name = endedAccount[auth], let id = accounts[name]?.id {
+                return (401, ["error": "session_invalid", "message": "", "reason": reason, "proof": true, "account": id.uuidString])
             }
             return (401, ["error": "session_invalid", "message": "", "reason": reason])
         }

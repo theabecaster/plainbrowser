@@ -148,7 +148,8 @@ public enum SecretItem: Hashable, Sendable {
     /// The token of a session of this phone that had Messages set up and that the first Start
     /// Fresh of a run ended (the server said so: "proof"). Sent with a later Start Fresh, it lets
     /// the server allow one more a day to the phone that was the account's before the run
-    /// (auth §7.8). A dead credential, kept as a secret anyway: this device only,
+    /// (auth §7.8). A dead credential, kept as a secret anyway: this device only (after first
+    /// unlock, like the session it was, so a phone that learns of the end while locked keeps it),
     /// never synced, never logged. Kept through Sign Out and signing in again; deleted on
     /// Delete Account and when another account signs in; at most `resetProofLimit`, for
     /// `resetProofLifeMs`.
@@ -197,7 +198,7 @@ public enum SecretItem: Hashable, Sendable {
     /// device (rules 2 and 3).
     public var accessibility: Accessibility {
         switch self {
-        case .localAccountKey, .replacedAccountKey, .madeAccountKeyID, .pendingAccountKey, .pendingReplacedKey, .keptAccountKey, .resetProof:
+        case .localAccountKey, .replacedAccountKey, .madeAccountKeyID, .pendingAccountKey, .pendingReplacedKey, .keptAccountKey:
             .whenUnlockedThisDeviceOnly
         default: isAccountKey ? .whenUnlocked : .afterFirstUnlockThisDeviceOnly
         }
@@ -306,21 +307,31 @@ extension SecretStore {
     /// side (90 days).
     public func keepResetProof(_ token: Data, account: ID16, nowMs: UInt64) throws {
         guard token.count == 32, let id = ResetProofName.id(of: token) else { throw SecretStoreError.badLength }
-        var names = try resetProofNames()
+        var names = try pruneResetProofs(nowMs: nowMs).sorted { ($0.keptAtMs, $0.itemName) < ($1.keptAtMs, $1.itemName) }
         if names.contains(where: { $0.account == account && $0.id == id }) { return }
-        for name in names where name.keptAtMs > nowMs || nowMs - name.keptAtMs > ResetProofName.lifeMs {
-            try delete(.resetProof(name))
-        }
-        names = names.filter { !($0.keptAtMs > nowMs || nowMs - $0.keptAtMs > ResetProofName.lifeMs) }
-            .sorted { ($0.keptAtMs, $0.itemName) < ($1.keptAtMs, $1.itemName) }
         while names.count >= ResetProofName.limit { try delete(.resetProof(names.removeFirst())) }
         try write(.resetProof(ResetProofName(account: account, keptAtMs: nowMs, id: id)), token)
     }
 
+    /// Deletes the proofs kept longer than the server keeps its side (or dated after now: a
+    /// clock set back), and returns the rest.
+    @discardableResult
+    public func pruneResetProofs(nowMs: UInt64) throws -> [ResetProofName] {
+        var kept: [ResetProofName] = []
+        for name in try resetProofNames() {
+            if name.keptAtMs > nowMs || nowMs - name.keptAtMs > ResetProofName.lifeMs {
+                try delete(.resetProof(name))
+            } else {
+                kept.append(name)
+            }
+        }
+        return kept
+    }
+
     /// The account's reset proofs, newest first: the tokens themselves, each checked against
-    /// its name.
-    public func resetProofs(_ account: ID16) throws -> [Data] {
-        let names = try resetProofNames().filter { $0.account == account }
+    /// its name. Expired ones are deleted first.
+    public func resetProofs(_ account: ID16, nowMs: UInt64) throws -> [Data] {
+        let names = try pruneResetProofs(nowMs: nowMs).filter { $0.account == account }
             .sorted { ($0.keptAtMs, $0.itemName) > ($1.keptAtMs, $1.itemName) }
         return try names.prefix(ResetProofName.limit).compactMap { name in
             guard let token = try read(.resetProof(name)), ResetProofName.id(of: token) == name.id else { return nil }

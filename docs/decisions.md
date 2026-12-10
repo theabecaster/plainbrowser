@@ -15173,8 +15173,8 @@ never a passkey, recovery code, PIN or server-held key; Read Receipts keep the n
 - **Strings** cut to one short title and at most one line (design lead), `JoinWording` and
   `MessagesWording`.
 - Server: migration `0031_new_device_journey.sql` (`start_fresh_mail`, `device_joins`,
-  `devices.supports_joins`, `ended_sessions.bound`, `retired_account_keys.extra`), additive and
-  safe for the build serving during the deploy.
+  `devices.supports_joins`), additive and safe for the build serving during the deploy;
+  `0032_reset_extra.sql` (`ended_sessions.bound`, `retired_account_keys.extra`) on reset-extra.
 - **Owner always gets one more** (owner, 2026-12-10; branch `reset-extra`): after 3 Start
   Freshes in 24 hours, one more in any 24 hours to a phone that had Messages set up before the
   first Start Fresh of the run (a run ends after a quiet day), proved by its ended session's

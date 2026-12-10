@@ -1136,6 +1136,22 @@ import Testing
         #expect(NoticeWording.support(PassportEnvironment.dev.supportURL) == "Questions: dev.plainbrowser.com/support")
     }
 
+    /// The host is the build's configuration, never written into the line: the TestFlight app
+    /// (the production bundle, a Release build) resolves to production's server and so to
+    /// production's support page; Plain Dev and every Debug build to dev's. The rows take it from
+    /// `PassportEnvironment.current()`, which resolves the same way (`SupportLink(url:
+    /// environment.supportURL)`).
+    @Test func aProductionBuildsSupportLineNamesProduction() {
+        func line(_ bundleID: String, debug: Bool) -> String {
+            let server = FixedChoices.MessagesServer.resolve(bundleID: bundleID, isDebugBuild: debug)
+            return NoticeWording.support(PassportEnvironment(webHost: server.webHost, scheme: "plainbrowser").supportURL)
+        }
+        #expect(line("dev.abrahamgonzalez.plainbrowser", debug: false) == "Questions: plainbrowser.com/support")
+        #expect(line("dev.abrahamgonzalez.plainbrowser.notifications", debug: false) == "Questions: plainbrowser.com/support")
+        #expect(line("dev.abrahamgonzalez.plainbrowser.dev", debug: false) == "Questions: dev.plainbrowser.com/support")
+        #expect(line("dev.abrahamgonzalez.plainbrowser", debug: true) == "Questions: dev.plainbrowser.com/support")
+    }
+
     /// The banned Passport's reason and the list's rule line say where the rule was broken.
     @Test func theBanReasonSaysWhatWasActedOn() {
         #expect(NoticeWording.banReason(rule: "Harassment", basis: .messages) == "Reason: Harassment in messages you sent.")

@@ -80,6 +80,10 @@ final class NoticesCaptureTests: XCTestCase {
             XCTAssertTrue(failure.waitFor(timeout: 10), "the \(scenario) line")
             pause(0.8)
             attachEveryScreen(name)
+            // At the accessibility text sizes Cancel is under the fold: it scrolls into reach
+            // (the 17-ax3 and se-ax3 matrix rows prove it; elsewhere it is in reach at once).
+            let list = app.descendants(matching: .any)["notices"].firstMatch
+            XCTAssertTrue(scrollsIntoReach(entry.buttons["Cancel"], in: list), "Cancel scrolls into reach")
             app.terminate()
         }
     }
@@ -105,12 +109,14 @@ final class NoticesCaptureTests: XCTestCase {
         XCTAssertTrue(waiting.waitFor(timeout: 10), "Appeal sent")
         pause(1)
         attachEveryScreen("notices-banned-sent")
+        assertLeavingScrollsIntoReach(app)
         app.terminate()
 
         let answered = passport("banned", notices: "banned-answered")
         _ = answered.descendants(matching: .any)["notice.answered"].waitFor(timeout: 10)
         pause(1)
         attachEveryScreen("notices-banned-answered")
+        assertLeavingScrollsIntoReach(answered)
     }
 
     /// Frame strips (`PLAIN_STRIP=1`): the toast arriving, an appeal sent (field to "Appeal
@@ -157,6 +163,27 @@ final class NoticesCaptureTests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    /// Swipes `scrollable` up until `element` can be tapped, at most four swipes, and says whether
+    /// it got there. The accessibility text sizes push the last controls under the fold, which is
+    /// fine only while they scroll into reach.
+    private func scrollsIntoReach(_ element: XCUIElement, in scrollable: XCUIElement) -> Bool {
+        var swipes = 0
+        while !(element.exists && element.isHittable), swipes < 4 {
+            scrollable.swipeUp(velocity: .slow)
+            swipes += 1
+            pause(0.5) // the scroll's deceleration: no state says it stopped
+        }
+        return element.exists && element.isHittable
+    }
+
+    /// The banned Passport's Sign Out and Delete Account scroll into reach (under the fold at
+    /// the accessibility text sizes; the 17-ax3 and se-ax3 matrix rows prove it).
+    private func assertLeavingScrollsIntoReach(_ app: XCUIApplication, line: UInt = #line) {
+        let sheet = app.descendants(matching: .any)["bannedNotice"].firstMatch
+        XCTAssertTrue(scrollsIntoReach(app.buttons["banned.signOut"], in: sheet), "Sign Out scrolls into reach", line: line)
+        XCTAssertTrue(scrollsIntoReach(app.buttons["banned.deleteAccount"], in: sheet), "Delete Account scrolls into reach", line: line)
+    }
 
     /// The entry's arrow while it reads "Sending". A query, so asking after the arrow is gone
     /// answers false instead of failing the test as reading `label` would.

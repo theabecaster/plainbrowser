@@ -137,6 +137,9 @@ final class NoticesTests: XCTestCase {
         // about 265 s with launch and checks. 300 s is the runner's cap (scripts/test.sh). No
         // plan runs this class on an iPad; the lane's iPad checks do (docs/testing.md, "Raise a
         // deadline only for a wait on something outside Plain").
+        // TEMPORARY: a workaround, not the fix. The `ci-green` lane owns the root cause of this
+        // iPad typing stall (build/flaky.log, 2026-12-10T09:30 and 11:05) and removes this line
+        // with its fix.
         executionTimeAllowance = 300
         let app = launchPassport("banned", notices: "banned")
         XCTAssertTrue(app.descendants(matching: .any)["bannedNotice"].waitFor(timeout: 10))

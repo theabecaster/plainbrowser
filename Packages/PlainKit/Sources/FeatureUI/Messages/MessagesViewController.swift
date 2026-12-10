@@ -175,6 +175,12 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     /// The conversation on screen, if one is.
     public var openConversation: UUID? { conversation?.conversationID }
 
+    /// The window's page or state changed: Plain Team's cards on screen say again whether each
+    /// place opens now (§2.4), instead of keeping what they said when they were drawn.
+    public func helpPlacesMayHaveChanged() {
+        conversation?.helpPlacesMayHaveChanged()
+    }
+
     /// A screen is over the list: the swipe toward the trailing edge goes back to it.
     public var canGoBack: Bool { isViewLoaded && navigation.viewControllers.count > 1 }
 

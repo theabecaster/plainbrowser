@@ -51,10 +51,77 @@ nonisolated enum TeamCardMetrics {
     /// neither is cut.
     static func placeStacksOpen(_ fonts: ChatFonts) -> Bool { fonts.category.isAccessibilityCategory }
 
-    static func placeHeight(width: CGFloat, fonts: ChatFonts) -> CGFloat {
-        let meta = ceil(fonts.cardMeta.lineHeight)
-        let text = ceil(titleFont(fonts).lineHeight) + 2 + meta + (placeStacksOpen(fonts) ? 2 + meta : 0)
-        return max(glyphSide, text) + rowPad * 2
+    struct Place {
+        var height: CGFloat
+        var title: CGRect
+        var detail: CGRect
+        var open: CGRect
+    }
+
+    /// The place's second line: where it is, then its value ("Settings · Google").
+    static func placeDetail(_ place: HelpPlace, value: String?) -> String {
+        [place.whereLine, value].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// What Open's corner says: Open, or why the place can't open now (§2.4).
+    static func placeOpen(_ line: String?) -> String { line ?? TeamWording.open + " ›" }
+
+    /// The places that show a value (`HelpPlaceOpening.helpPlaceValue`), and the room it gets
+    /// when the card is measured (the longest of each kind: "After a Month", an AutoFill summary).
+    private static func valueRoom(_ place: HelpPlace) -> String? {
+        switch place {
+        case .settingsAutofill: String(repeating: "m", count: 22)
+        case .settingsSearchEngine, .settingsArchiveTabs, .settingsTabLayout, .settingsAppearance, .settingsPageAppearance,
+             .settingsAppIcon, .pageZoom, .pageDesktopSite, .pageContentBlocking, .pageCookieBanners, .pageAppearance:
+            String(repeating: "m", count: 12)
+        default: nil
+        }
+    }
+
+    /// Where a place's name, its line and Open go. Every text wraps: nothing is cut at any text
+    /// size or width. Open keeps the trailing corner of the second line (at most `openShare` of
+    /// it), or its own line at the accessibility text sizes.
+    static func place(title: String, detail: String, open: String, width: CGFloat, fonts: ChatFonts) -> Place {
+        let x = rowPad + glyphSide + 10
+        let text = max(1, width - x - rowPad)
+        let titleHeight = ChatMeasurer.height(of: title, font: titleFont(fonts), width: text)
+        func measure(_ s: String, _ w: CGFloat) -> CGFloat { s.isEmpty ? 0 : ChatMeasurer.height(of: s, font: fonts.cardMeta, width: w) }
+        let second = titleHeight + 2
+        if placeStacksOpen(fonts) {
+            let detailHeight = measure(detail, text)
+            let openTop = second + detailHeight + (detailHeight > 0 ? 2 : 0)
+            let openHeight = measure(open, text)
+            let content = openTop + openHeight
+            return Place(
+                height: max(glyphSide, content) + rowPad * 2,
+                title: CGRect(x: x, y: 0, width: text, height: titleHeight),
+                detail: CGRect(x: x, y: second, width: text, height: detailHeight),
+                open: CGRect(x: x, y: openTop, width: text, height: openHeight)
+            )
+        }
+        let openWidth = min(ceil((open as NSString).size(withAttributes: [.font: fonts.cardMeta]).width), floor(text * openShare))
+        let openHeight = measure(open, openWidth)
+        let detailWidth = text - openWidth - 8
+        let detailHeight = measure(detail, detailWidth)
+        let content = second + max(detailHeight, openHeight)
+        return Place(
+            height: max(glyphSide, content) + rowPad * 2,
+            title: CGRect(x: x, y: 0, width: text, height: titleHeight),
+            detail: CGRect(x: x, y: second, width: detailWidth, height: detailHeight),
+            open: CGRect(x: x + text - openWidth, y: second, width: openWidth, height: openHeight)
+        )
+    }
+
+    /// Open's most of the second line; past it, its words wrap.
+    static let openShare: CGFloat = 0.45
+
+    /// A place card's height: the tallest it can be for this place, with any value it may show
+    /// and anything its corner may say, so it never changes size or cuts words under the person.
+    static func placeHeight(_ place: HelpPlace, width: CGFloat, fonts: ChatFonts) -> CGFloat {
+        let detail = [place.whereLine, valueRoom(place)].compactMap { $0 }.joined(separator: " · ")
+        return place.possibleAvailabilities.map {
+            self.place(title: place.title, detail: detail, open: placeOpen($0.line), width: width, fonts: fonts).height
+        }.max() ?? 0
     }
 
     struct Report {
@@ -77,13 +144,14 @@ nonisolated enum TeamCardMetrics {
             return CGRect(x: pad, y: y, width: inner, height: height)
         }
         let title = block(ceil(titleFont(fonts).lineHeight))
-        let subject = block(min(ceil(fonts.cardAuthor.lineHeight) * 2, ChatMeasurer.height(of: draft.subject, font: fonts.cardAuthor, width: inner)))
+        // All of it, as it will be sent (§9.2: nothing goes that the card did not show).
+        let subject = block(ChatMeasurer.height(of: draft.subject, font: fonts.cardAuthor, width: inner))
         if sent {
             let state = CGRect(x: pad, y: y, width: inner, height: ceil(fonts.cardAuthor.lineHeight))
             let empty = CGRect(x: pad, y: subject.maxY, width: inner, height: 0)
             return Report(height: state.maxY + pad, title: title, subject: subject, words: empty, device: empty, footer: empty, buttons: state)
         }
-        let words = block(min(ceil(fonts.cardCaption.lineHeight) * 4, ChatMeasurer.height(of: "“\(draft.words)”", font: fonts.cardCaption, width: inner)))
+        let words = block(ChatMeasurer.height(of: "“\(draft.words)”", font: fonts.cardCaption, width: inner))
         let device = block(ChatMeasurer.height(of: line, font: fonts.cardMeta, width: inner))
         let footer = block(ChatMeasurer.height(of: TeamWording.reportFooter, font: fonts.cardMeta, width: inner))
         y += gap
@@ -118,7 +186,7 @@ nonisolated enum TeamCardMetrics {
     static func height(_ mark: ChatTeamMark, width: CGFloat, fonts: ChatFonts) -> CGFloat {
         guard mark.hasCard else { return 0 }
         var h: CGFloat = 0
-        for _ in mark.places { h += spacing + placeHeight(width: width, fonts: fonts) }
+        for place in mark.places { h += spacing + placeHeight(place, width: width, fonts: fonts) }
         if let draft = mark.report {
             h += spacing + report(draft, line: mark.reportLine ?? "", width: width, fonts: fonts, sent: mark.reportState == .sent).height
         }
@@ -161,7 +229,7 @@ final class TeamCardView: UIView {
             }
             let place = mark.places[index]
             y += TeamCardMetrics.spacing
-            let height = TeamCardMetrics.placeHeight(width: width, fonts: fonts)
+            let height = TeamCardMetrics.placeHeight(place, width: width, fonts: fonts)
             row.frame = CGRect(x: 0, y: y, width: width, height: height)
             row.isHidden = false
             row.show(place, availability: places?.availability(of: place) ?? .available, value: places?.value(of: place), fonts: fonts)
@@ -231,6 +299,10 @@ final class TeamPlaceRow: UIControl {
         title.textColor = Palette.ink
         detail.textColor = Palette.inkSecondary
         open.textAlignment = .right
+        for label in [title, detail, open] {
+            label.numberOfLines = 0
+            label.lineBreakMode = .byTruncatingTail
+        }
         for view in [glyph, title, detail, open] {
             view.isUserInteractionEnabled = false
             addSubview(view)
@@ -254,30 +326,29 @@ final class TeamPlaceRow: UIControl {
         title.text = place.title
         detail.font = fonts.cardMeta
         // A place with no value to show ("") shows where it is alone, never a dangling dot.
-        detail.text = [place.whereLine, value].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        detail.text = m.placeDetail(place, value: value)
         open.font = fonts.cardMeta
         let line = availability.line
-        open.text = line ?? TeamWording.open + " ›"
+        open.text = m.placeOpen(line)
         open.textColor = line == nil ? Palette.accentOnPaper : Palette.inkSecondary
         isEnabled = line == nil
-        let x = m.rowPad + m.glyphSide + 10
-        let titleHeight = ceil(title.font.lineHeight)
-        let detailHeight = ceil(fonts.cardMeta.lineHeight)
-        let top = (bounds.height - titleHeight - 2 - detailHeight) / 2
+        let frames = m.place(title: place.title, detail: detail.text ?? "", open: open.text ?? "", width: bounds.width, fonts: fonts)
+        // The row is measured for its tallest case (`placeHeight`): this one sits centered in it.
+        let content = max(frames.detail.maxY, frames.open.maxY)
+        let top = max(m.rowPad, (bounds.height - content) / 2)
         glyph.frame = CGRect(x: m.rowPad, y: (bounds.height - m.glyphSide) / 2, width: m.glyphSide, height: m.glyphSide)
-        let openWidth = min(ceil((open.text! as NSString).size(withAttributes: [.font: fonts.cardMeta]).width), bounds.width - x - m.rowPad)
-        if TeamCardMetrics.placeStacksOpen(fonts) {
-            let top = (bounds.height - titleHeight - 4 - detailHeight * 2) / 2
-            title.frame = CGRect(x: x, y: top, width: bounds.width - x - m.rowPad, height: titleHeight)
-            detail.frame = CGRect(x: x, y: top + titleHeight + 2, width: bounds.width - x - m.rowPad, height: detailHeight)
-            open.frame = CGRect(x: x, y: detail.frame.maxY + 2, width: openWidth, height: detailHeight)
-            open.textAlignment = .natural
-        } else {
-            title.frame = CGRect(x: x, y: top, width: bounds.width - x - m.rowPad, height: titleHeight)
-            detail.frame = CGRect(x: x, y: top + titleHeight + 2, width: bounds.width - x - m.rowPad - openWidth - 8, height: detailHeight)
-            open.frame = CGRect(x: bounds.width - m.rowPad - openWidth, y: detail.frame.minY, width: openWidth, height: detailHeight)
-            open.textAlignment = .right
+        // A value longer than its measured room (a rare AutoFill summary) ends in "…" inside the
+        // row instead of running into the card below.
+        let bottom = bounds.height - m.rowPad
+        func fit(_ frame: CGRect) -> CGRect {
+            var frame = frame.offsetBy(dx: 0, dy: top)
+            frame.size.height = max(0, min(frame.height, bottom - frame.minY))
+            return frame
         }
+        title.frame = fit(frames.title)
+        detail.frame = fit(frames.detail)
+        open.frame = fit(frames.open)
+        open.textAlignment = TeamCardMetrics.placeStacksOpen(fonts) ? .natural : .right
         accessibilityLabel = [place.title, detail.text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         accessibilityHint = line
         accessibilityTraits = line == nil ? .button : [.button, .notEnabled]
@@ -350,8 +421,8 @@ final class TeamReportCard: UIView {
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (card: TeamReportCard, _) in
             card.layer.borderColor = Palette.paperHairline.resolvedColor(with: card.traitCollection).cgColor
         }
-        subject.numberOfLines = 2
-        words.numberOfLines = 4
+        subject.numberOfLines = 0
+        words.numberOfLines = 0
         device.numberOfLines = 0
         footer.numberOfLines = 0
         for label in [title, subject] { label.textColor = Palette.ink }

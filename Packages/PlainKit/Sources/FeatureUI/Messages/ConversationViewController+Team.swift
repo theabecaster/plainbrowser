@@ -25,14 +25,35 @@ extension ConversationViewController {
         return TeamPlacesBridge.shared(opener)
     }
 
+    /// Redraws the visible cards when what the window knows changed since they were drawn. One
+    /// check per run loop, and only on Plain Team's chat while it shows.
+    func helpPlacesMayHaveChanged() {
+        guard team != nil, !teamContextCheckPending, isViewLoaded, view.window != nil else { return }
+        teamContextCheckPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.teamContextCheckPending = false
+            guard self.view.window != nil, let opener = self.helpPlaces else { return }
+            let context = opener.helpPlaceContext()
+            guard context != self.teamContext else { return }
+            self.teamContext = context
+            // Covers mid-animation (Hide, Show) are left to finish on their own.
+            self.reconfigureVisible(settlingCovers: false)
+        }
+    }
+
     func teamAction(_ action: TeamCardAction, on message: ChatMessage) {
         guard let team else { return }
+        // Any later card action, or leaving the chat, outdates an Open still checking its key.
+        teamActions += 1
         switch action {
         case .open(let place):
             // A card on a message from Plain Team opens only while its key is still the shipped one.
             if message.team?.isLocal == false {
+                let asked = teamActions
                 Task { [weak self] in
-                    guard let self, await team.recheckTrust() else { return }
+                    let trusted = await team.recheckTrust()
+                    guard let self, trusted, self.teamActions == asked, self.view.window != nil, self.isSurfaceShown else { return }
                     self.open(place)
                 }
                 return
@@ -41,8 +62,10 @@ extension ConversationViewController {
         case .send:
             guard let draft = message.team?.report else { return }
             team.update(facts: deviceFacts())
-            Haptic.success.play(in: view)
-            team.sendReport(entry: message.id, subject: draft.subject, words: draft.words)
+            // Success only for a report on its way; a refused one (its key, the day's five) says
+            // why in the chat.
+            let queued = team.sendReport(entry: message.id, subject: draft.subject, words: draft.words)
+            (queued ? Haptic.success : Haptic.nothingThere).play(in: view)
         case .edit:
             guard let draft = message.team?.report else { return }
             presentReportEditor(draft, entry: message.id, line: message.team?.reportLine ?? "")
@@ -70,9 +93,10 @@ extension ConversationViewController {
         let editor = TeamReportEditor(subject: draft.subject, words: draft.words, line: line) { [weak self] subject, words in
             guard let self else { return }
             self.dismiss(animated: true)
-            guard let subject, let words else { return }
-            self.team?.update(facts: self.deviceFacts())
-            self.team?.sendReport(entry: entry, subject: subject, words: words)
+            guard let subject, let words, let team = self.team else { return }
+            team.update(facts: self.deviceFacts())
+            let queued = team.sendReport(entry: entry, subject: subject, words: words)
+            (queued ? Haptic.success : Haptic.nothingThere).play(in: self.view)
         }
         let host = UIHostingController(rootView: editor)
         host.sheetPresentationController?.detents = [.medium(), .large()]

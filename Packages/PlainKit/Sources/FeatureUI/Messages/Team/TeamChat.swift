@@ -527,20 +527,23 @@ public final class TeamChat {
 
     /// Send to Abe on a report card, with the card's subject and words as they are now (an edit
     /// passes the new ones). Everything else the card showed goes as it showed it.
-    public func sendReport(entry id: UUID, subject: String, words: String) {
+    /// - Returns: whether the report went on its way (false: refused here, and the chat says why
+    ///   when it is the key or the day's five).
+    @discardableResult
+    public func sendReport(entry id: UUID, subject: String, words: String) -> Bool {
         guard !isClosed, let index = entries.firstIndex(where: { $0.id == id }), var draft = entries[index].report,
-              entries[index].reportState == .ready else { return }
+              entries[index].reportState == .ready else { return false }
         let lang = draft.facts?.lang ?? HelpText.language(of: words)
         guard isTrusted else {
             append(TeamEntry(role: .assistant, text: line(.cantReach, lang)))
-            return
+            return false
         }
         let dayAgo = Date().addingTimeInterval(-86400)
         reportsToday = reportsToday.filter { $0 > dayAgo }
         // Five a day per person (§9.6): the bot holds the same cap; this says it before sending.
         guard reportsToday.count < 5 else {
             append(TeamEntry(role: .assistant, text: line(.tooMany, lang)))
-            return
+            return false
         }
         let interval = Signposts.signposter.beginInterval(Signposts.teamReportSend)
         let newSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -574,6 +577,7 @@ public final class TeamChat {
             await followReports()
             Signposts.signposter.endInterval(Signposts.teamReportSend, interval, "settled")
         }
+        return true
     }
 
     /// Queues a report exactly as its card showed it, under its own outbox id.

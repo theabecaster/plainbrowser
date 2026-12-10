@@ -285,6 +285,20 @@ public enum HelpPlaceAvailability: Sendable, Equatable {
 }
 
 extension HelpPlace {
+    /// Every way `availability(in:)` can answer for this place, whatever the window: a card is
+    /// measured for the longest of them, so it never changes size or cuts its words when the
+    /// answer changes under it.
+    public var possibleAvailabilities: [HelpPlaceAvailability] {
+        switch area {
+        case .settings: self == .settingsAppIcon || self == .settingsTabLayout ? [.available, .notHere] : [.available]
+        case .pageSheet: self == .pageMenu ? [.available, .needsPage] : [.available, .needsPage, .notOnThisPage]
+        case .siteSettings, .pageAppearance: [.available, .needsPage, .notOnThisPage]
+        case .tabs: [.available]
+        case .places: self == .downloads ? [.available, .notHere] : [.available]
+        case .messages: [.available, .needsSignIn]
+        }
+    }
+
     /// The rule of §6.2's last column, checked when the card shows and again at the tap.
     public func availability(in context: HelpPlaceContext) -> HelpPlaceAvailability {
         switch area {

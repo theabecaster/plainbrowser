@@ -180,15 +180,20 @@ struct HelpPlaceDriver {
         }
         if let shown {
             // On screen: at least half its frame, across and down, lies in the window. Not
-            // `isHittable`: it read false for every marked target of a phone run (menu items,
-            // sheet rows, header buttons) right as the mark played, while the screenshots show
-            // each one in view.
+            // `isHittable` alone: it read false for every marked target of a phone run (menu
+            // items, sheet rows, header buttons) right as the mark played, while the screenshots
+            // show each one in view; it is asked below, after the mark.
             let element = app.descendants(matching: .any)[shown].firstMatch
             let window = app.windows.firstMatch.frame
             let inside = window.intersection(element.frame)
             let onScreen = element.exists && !element.frame.isEmpty && inside.height >= element.frame.height / 2
                 && inside.width >= element.frame.width / 2
             XCTAssertTrue(onScreen, "\(id): \(shown) is on screen", file: file, line: line)
+            // And nothing covers it: once the mark has played out (its pulse is 0.5 s), a tap
+            // there reaches it.
+            let reachable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: element)
+            let reached = XCTWaiter().wait(for: [reachable], timeout: 5) == .completed
+            XCTAssertTrue(reached, "\(id): \(shown) takes a tap (nothing covers it)", file: file, line: line)
         }
         test.attachEveryScreen(id)
     }

@@ -842,6 +842,9 @@ extension BrowserViewController {
 
     /// Follows the tab's observed state: the pill, the buttons, progress and the page's state.
     private func tabChanged(from old: TabSnapshot?, to new: TabSnapshot) {
+        // Plain Team's place cards beside the page say again whether they open (a page came, a
+        // translation was offered): Messages checks once, after this change has landed.
+        shownMessages?.helpPlacesMayHaveChanged()
         // Try Again that failed again: the warning, as the error page shows again, unless the
         // gallery or a sheet covers it.
         if engineUI.retry.update(

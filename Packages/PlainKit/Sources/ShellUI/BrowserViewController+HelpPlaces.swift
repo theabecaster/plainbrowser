@@ -320,7 +320,7 @@ extension BrowserViewController: HelpPlaceOpening {
     }
 
     /// Messages on screen in this window: the full-screen surface, or the pane's section.
-    private var shownMessages: MessagesViewController? {
+    var shownMessages: MessagesViewController? {
         if messagesUI.isSurfaceShown { return messagesUI.surface }
         return isMessagesInPane ? sidePaneUI.controller?.messages : nil
     }

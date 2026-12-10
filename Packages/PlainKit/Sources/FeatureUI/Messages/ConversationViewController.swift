@@ -181,6 +181,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Where a help card opens its place, and what it shows: the window's shell, handed down by
     /// `MessagesViewController` (design §6).
     weak var helpPlaces: (any HelpPlaceOpening)?
+    /// Counts Plain Team card actions and departures: an Open still checking its key goes only
+    /// if nothing came after it (`teamAction`).
+    var teamActions = 0
+    /// What the window knew when Plain Team's cards were last checked (`helpPlacesMayHaveChanged`).
+    var teamContext: HelpPlaceContext?
+    var teamContextCheckPending = false
     /// Plain Team's help chat, when this is the chat with Plain Team (design §2). Asked again until
     /// found: at a cold launch the screen can open before the list knows its conversation.
     var team: TeamChat? {
@@ -367,6 +373,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        // Back from a place (Settings, a sheet): the cards show its value and state as they are
+        // now (a value is not part of the context, so they redraw whatever it says).
+        teamContext = nil
+        helpPlacesMayHaveChanged()
         #if DEBUG
         startMediaWalkIfAsked()
         startHiddenWalkIfAsked()
@@ -375,6 +385,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        teamActions += 1
         header.crossfade(with: transitionCoordinator, appearing: false)
     }
 

@@ -140,4 +140,20 @@ import Testing
         #expect(HelpPlace.downloads.availability(in: .init(downloadsListed: false)) == .notHere)
         #expect(HelpPlaceAvailability.needsPage.line == "Open a page first.")
     }
+
+    /// A card is measured for every answer it can give: no window state gives one outside them.
+    @Test func everyAnswerIsAmongThePossibleOnes() {
+        let flags = [false, true]
+        for page in flags { for regular in flags { for signed in flags { for downloads in flags { for icon in flags { for layout in flags {
+            for items in [Set<HelpPlace>(), Set(HelpPlace.allCases)] {
+                let context = HelpPlaceContext(
+                    pageOpen: page, regularPage: regular, signedIn: signed, pageSheetItems: items, downloadsListed: downloads,
+                    appIconChangeable: icon, tabLayoutApplies: layout
+                )
+                for place in HelpPlace.allCases {
+                    #expect(place.possibleAvailabilities.contains(place.availability(in: context)), "\(place.id)")
+                }
+            }
+        } } } } } }
+    }
 }

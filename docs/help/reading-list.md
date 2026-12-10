@@ -10,5 +10,7 @@ changed: {}
 Open More and tap Reading List. Swipe right to mark a page read, left to delete it.
 
 Add a page with More › Read Later. Plain keeps a copy of articles on this iPhone so they open offline.
+
+Type in Search Reading List at the top to find a page by its name.
 <!-- es -->
-Abre More y toca Reading List. Desliza a la derecha para marcar como leída y a la izquierda para borrar.
+Abre More y toca Reading List. Desliza a la derecha para marcar como leída y a la izquierda para borrar. Escribe en Search Reading List para encontrar una página.

@@ -12,5 +12,7 @@ Yes, in Settings › AutoFill. A card stays on this iPhone only and asks for Fac
 Add one with Add Card (or Scan Card), or tap Save when Plain offers after you fill a form by hand. The security code is never saved: you type it each time. Cards fill only on secure pages and need a passcode on your iPhone.
 
 Addresses work the same way and sync through your iCloud Keychain.
+
+On a card field, a bar above the keyboard shows your card to tap. With none saved it offers Scan Card or Add Card. For addresses, see Save an address for AutoFill.
 <!-- es -->
-Sí, en Settings › AutoFill. Una tarjeta se queda solo en este iPhone y pide Face ID, Touch ID o tu código cada vez. El código de seguridad nunca se guarda.
+Sí, en Settings › AutoFill. Una tarjeta se queda solo en este iPhone y pide Face ID, Touch ID o tu código cada vez. El código de seguridad nunca se guarda. En un campo de tarjeta, una barra sobre el teclado muestra tu tarjeta; sin tarjetas ofrece Scan Card o Add Card.

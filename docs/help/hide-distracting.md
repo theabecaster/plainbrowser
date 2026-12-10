@@ -10,5 +10,7 @@ changed: {}
 Open More › Site Settings › Hide Distracting Items, then tap what you want gone and Done. Plain remembers it for that site.
 
 To bring them back, Site Settings › Hidden Items › Show Hidden Items.
+
+Once a site has hidden items, the row becomes Hidden Items (More › Site Settings › Hidden Items). It has Hide More Items and Show Hidden Items.
 <!-- es -->
-Abre More › Site Settings › Hide Distracting Items, toca lo que quieras ocultar y luego Done.
+Abre More › Site Settings › Hide Distracting Items, toca lo que quieras ocultar y luego Done. Con elementos ocultos, la fila pasa a Hidden Items, con Hide More Items y Show Hidden Items.

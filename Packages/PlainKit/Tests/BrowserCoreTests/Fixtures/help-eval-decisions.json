@@ -33,10 +33,11 @@
   "id": "S04",
   "q": "how do I delete my account",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "delete-account"
+   "delete-account",
+   "switch-account"
   ]
  },
  {
@@ -93,10 +94,11 @@
   "id": "S10",
   "q": "how do I add my friend Ana",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "add-friends"
+   "add-friends",
+   "new-message"
   ]
  },
  {
@@ -154,8 +156,8 @@
   "id": "P06",
   "q": "where are my downloads",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "mightBe",
+  "line": "mightBe",
   "articles": [
    "downloads"
   ]
@@ -194,10 +196,11 @@
   "id": "P10",
   "q": "how do I make a group chat",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "groups"
+   "groups",
+   "group-mentions"
   ]
  },
  {
@@ -287,7 +290,7 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "page-appearance",
+   "appearance",
    "no-scheduled-dark"
   ]
  },
@@ -708,10 +711,11 @@
   "id": "M02",
   "q": "every site",
   "lang": "en",
-  "kind": "mightBe",
-  "line": "mightBe",
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "page-appearance-all"
+   "page-appearance-all",
+   "page-appearance"
   ]
  },
  {
@@ -986,10 +990,11 @@
   "id": "G07",
   "q": "take me to import from another browser",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "import"
+   "import",
+   "import-steps"
   ]
  },
  {
@@ -999,8 +1004,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "passwords",
-   "autofill"
+   "autofill-addresses",
+   "passwords"
   ]
  },
  {
@@ -1152,7 +1157,7 @@
   "line": "which",
   "articles": [
    "site-settings",
-   "desktop-site"
+   "permissions"
   ]
  },
  {
@@ -1234,8 +1239,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "tab-switcher",
-   "tab-layout"
+   "tab-layout",
+   "tab-switcher"
   ]
  },
  {
@@ -1305,8 +1310,8 @@
   "id": "G38",
   "q": "take me to Downloads",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "mightBe",
+  "line": "mightBe",
   "articles": [
    "downloads"
   ]
@@ -1334,10 +1339,11 @@
   "id": "G41",
   "q": "take me to Add Friends",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "add-friends"
+   "add-friends",
+   "new-message"
   ]
  },
  {
@@ -1386,10 +1392,11 @@
   "id": "G46",
   "q": "take me to Delete Account",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "delete-account"
+   "delete-account",
+   "switch-account"
   ]
  },
  {
@@ -1558,10 +1565,11 @@
   "id": "R08",
   "q": "Can you add my friend?",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "add-friends"
+   "add-friends",
+   "new-message"
   ]
  },
  {
@@ -1696,7 +1704,7 @@
   "line": "which",
   "articles": [
    "block-report",
-   "no-bookmark-folders"
+   "favorites"
   ]
  },
  {
@@ -1789,11 +1797,10 @@
   "id": "X09",
   "q": "How do I translate this text on a page?",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "translate",
-   "show-original"
+   "translate"
   ]
  },
  {
@@ -1803,8 +1810,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "read-later",
-   "add-favorite"
+   "save-image",
+   "read-later"
   ]
  },
  {

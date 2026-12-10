@@ -10,5 +10,7 @@ changed: {}
 In any app, tap Share and pick Plain: send the link or text to friends without leaving that app, or tap Read Later or Add to Favorites.
 
 It lists people you have a chat with. If nobody shows, open Plain once so it can load your friends; signed out, it says Sign in to Messages in Plain to send.
+
+If a send fails, tap Try Again, or Send Later from Plain. Plain then says Saved and sends it the next time you open it.
 <!-- es -->
-En cualquier app, toca Share y elige Plain: envía el enlace a tus amigos o toca Read Later o Add to Favorites. Lista a la gente con la que tienes un chat.
+En cualquier app, toca Share y elige Plain: envía el enlace a tus amigos o toca Read Later o Add to Favorites. Lista a la gente con la que tienes un chat. Si falla el envío, toca Try Again o Send Later from Plain; se envía la próxima vez que abras Plain.

@@ -12,5 +12,7 @@ On an article, open More and tap Summarize, or pinch in on the page when it's zo
 It shows only where Apple Intelligence is on and can write in the page's language. On a page in another language, Translate takes its place.
 
 If Apple Intelligence is off, turn it on in your iPhone's Settings, under Apple Intelligence & Siri. A first-launch screen has a Turn On Apple Intelligence button that goes there. It may need a while to get ready.
+
+Under the summary, Sources lists the pages it used. Touch and hold one for Open in New Tab, Open in Background, Copy Link or Share. To flag a bad summary, see Report a wrong summary.
 <!-- es -->
 En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro. Apple Intelligence escribe el resumen en tu iPhone. Si no aparece, activa Apple Intelligence en Settings, en Apple Intelligence & Siri.

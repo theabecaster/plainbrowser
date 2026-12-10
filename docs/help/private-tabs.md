@@ -10,5 +10,7 @@ changed: {}
 Touch and hold Tabs, then New Private Tab. Or open your tabs and tap Private at the top.
 
 Plain keeps no history of private tabs, and their site data goes when they close. When you leave Plain, private tabs lock: Face ID, Touch ID or your passcode opens them again. There's no setting for the lock. Leave Private takes you back.
+
+On a new tab's start screen, tap Private Tab. To open a link privately, touch and hold it and tap Open in Private Tab; that shows only in regular tabs. On a private tab's start screen, Leave Private goes back.
 <!-- es -->
-Mantén pulsado Tabs y toca New Private Tab, o abre tus pestañas y toca Private. Plain no guarda historial de las pestañas privadas.
+Mantén pulsado Tabs y toca New Private Tab, o abre tus pestañas y toca Private. Plain no guarda historial de las pestañas privadas. En la pantalla de inicio de una pestaña nueva, toca Private Tab. Para abrir un enlace en privado, mantenlo pulsado y toca Open in Private Tab.

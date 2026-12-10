@@ -10,5 +10,7 @@ changed: {}
 Right after you close a tab, tap Reopen in the notice. Later, touch and hold Tabs, then Reopen Closed Tab.
 
 Private tabs don't come back once closed.
+
+On a new tab's start screen, tap Reopen Tab. Or tap the address bar: a closed tab shows as a row with a back arrow and its name. Tap it to bring it back.
 <!-- es -->
-Justo después de cerrarla, toca Reopen en el aviso. Más tarde, mantén pulsado Tabs y toca Reopen Closed Tab.
+Justo después de cerrarla, toca Reopen en el aviso. Más tarde, mantén pulsado Tabs y toca Reopen Closed Tab. También: Reopen Tab en la pantalla de inicio, o la fila de la pestaña cerrada al tocar la barra de direcciones.

@@ -14,5 +14,7 @@ The card shows your username, when you joined and your number. Tap the card to f
 To change your name or photo, tap Name and Photo under the card. Type a name. Tap the picture, then Choose Photo or Take Photo, or Remove Photo. Under Move and Scale, drag and pinch, then tap Choose. Tap Save at the top right. Friends see your name and photo.
 
 It also has Add Friends, Blocked, Read Receipts, Notifications, Sign Out and, at the bottom, Delete Account.
+
+In Settings, the first row opens it too. It says Messages until you sign in, then it shows your name and username.
 <!-- es -->
-Tu Passport es tu cuenta de Messages. En Messages, toca tu foto arriba. Para cambiar tu nombre o tu foto, toca Name and Photo bajo la tarjeta, haz los cambios y toca Save. Toca la tarjeta para ver tu código, que tus amigos escanean para añadirte.
+Tu Passport es tu cuenta de Messages. En Messages, toca tu foto arriba, o la primera fila de Settings. Para cambiar tu nombre o tu foto, toca Name and Photo bajo la tarjeta, haz los cambios y toca Save. Toca la tarjeta para ver tu código, que tus amigos escanean para añadirte.

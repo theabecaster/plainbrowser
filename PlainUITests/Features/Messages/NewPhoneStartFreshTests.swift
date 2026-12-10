@@ -28,7 +28,10 @@ final class NewPhoneStartFreshTests: XCTestCase {
         XCTAssertTrue(title.waitFor(timeout: 5), "the Passport opened without the confirmation")
         let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Start Fresh", "passportStartFresh")).firstMatch
         XCTAssertTrue(confirm.exists, "the confirmation has no Start Fresh")
-        XCTAssertFalse(app.alerts.firstMatch.exists, "a code alert came up beside the confirmation")
+        // No other question beside it (the email-code alert); at the accessibility text sizes
+        // Start Fresh's own question is an alert, titled as the confirmation.
+        XCTAssertFalse(app.alerts.matching(NSPredicate(format: "NOT (label BEGINSWITH %@)", Self.title)).firstMatch.exists,
+                       "a code alert came up beside the confirmation")
 
         // Asked from the list, it still comes from the Passport's Start Fresh button (on a wide
         // screen a popover pointing at it), and Cancel leaves the choice where it was.

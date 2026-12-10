@@ -126,6 +126,8 @@ extension XCTestCase {
             XCTAssertTrue(alertAtLargeText, "an alert, not a question from its control", file: file, line: line)
             XCTAssertGreaterThanOrEqual(titleText.frame.height, 80, "an alert where the text is small enough for the popover", file: file, line: line)
             if let name { attachScreens(name) }
+            let answerButton = alert.buttons[confirm].firstMatch
+            XCTAssertTrue(answerButton.exists && answerButton.isEnabled && answerButton.isHittable, "the alert's \(confirm) is dead", file: file, line: line)
             alert.buttons[answer ? confirm : "Cancel"].firstMatch.tap()
             XCTAssertTrue(titleText.waitForNonExistence(timeout: 5), "the alert stayed after its answer", file: file, line: line)
             if !answer { XCTAssertTrue(source.exists && source.isEnabled, "the control did not come back usable", file: file, line: line) }
@@ -199,10 +201,14 @@ extension XCTestCase {
             cancel.tap()
         } else {
             let heights = stride(from: 0.15, through: 0.9, by: 0.05).map { screen.minY + screen.height * $0 }
-            let y = heights.first { y in
+            let clear = heights.first { y in
                 let point = CGPoint(x: screen.midX, y: y)
                 return !dialog.insetBy(dx: -16, dy: -16).contains(point) && !anchor.insetBy(dx: -16, dy: -16).contains(point)
-            } ?? screen.minY + screen.height * 0.15
+            }
+            guard let y = clear else {
+                XCTFail("no point to tap away from the popover: \(report)", file: file, line: line)
+                return
+            }
             app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: screen.midX, dy: y)).tap()
         }
         XCTAssertTrue(titleText.waitForNonExistence(timeout: 5), "the confirmation stayed after its dismissal", file: file, line: line)

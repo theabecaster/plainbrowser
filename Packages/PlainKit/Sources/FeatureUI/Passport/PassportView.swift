@@ -171,6 +171,9 @@ struct PassportHomeView: View {
     /// Start Fresh was asked from outside while its button was off the screen: asked when it
     /// comes on.
     @State private var startFreshPending = false
+    /// The form Start Fresh's question came up in (the alert at the accessibility text sizes),
+    /// held while it is up; nil when it is not (`startFreshQuestion(asAlert:)`).
+    @State private var startFreshAsAlert: Bool?
     @State private var cardWidth: CGFloat = 354
     /// The last account on the card, for the moment the screen leaves after a sign-out.
     @State private var leavingAccount: MessagesAccount?
@@ -487,6 +490,10 @@ struct PassportHomeView: View {
             } message: {
                 Text(MessagesWording.startFreshWarning(isPad: isPad))
             }
+            // The form is fixed when the question comes up and let go when it goes.
+            .onChange(of: home.asksStartFresh, initial: true) { _, asked in
+                startFreshAsAlert = asked ? typeSize.isAccessibilitySize : nil
+            }
             .onAppear {
                 startFreshShown = true
                 guard startFreshPending else { return }
@@ -504,6 +511,7 @@ struct PassportHomeView: View {
                 startFreshShown = false
                 // Its question goes with it: never a flag left up that no dialog shows.
                 if home.asksStartFresh { home.asksStartFresh = false }
+                startFreshAsAlert = nil
             }
             .listRowSeparator(.hidden, edges: .all)
         case .tooManyDevices:
@@ -513,9 +521,16 @@ struct PassportHomeView: View {
     }
 
     /// Start Fresh's question in one form: the popover from its button, or at the accessibility
-    /// text sizes the alert. One state asks either way (`asksStartFresh`).
+    /// text sizes the alert. One state asks either way (`asksStartFresh`). The form is the one the
+    /// question came up in (`startFreshAsAlert`) until it is answered, so a text size changed while
+    /// it is up never swaps it, and only the form that is up can close it.
     private func startFreshQuestion(asAlert: Bool) -> Binding<Bool> {
-        Binding(get: { home.asksStartFresh && typeSize.isAccessibilitySize == asAlert }, set: { home.asksStartFresh = $0 })
+        Binding(
+            get: { home.asksStartFresh && (startFreshAsAlert ?? typeSize.isAccessibilitySize) == asAlert },
+            set: { asked in
+                if asked { home.asksStartFresh = true } else if (startFreshAsAlert ?? typeSize.isAccessibilitySize) == asAlert { home.asksStartFresh = false }
+            }
+        )
     }
 
     /// Start Fresh's row, for scrolling to it when it is asked from outside.

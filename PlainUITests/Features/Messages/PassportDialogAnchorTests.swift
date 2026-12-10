@@ -6,7 +6,8 @@ import XCTest
 /// popover pointing at the view it hangs on, on the phones too: these check, from the system's
 /// own popover, that its arrow's tip is at its control and that it stays off it, on the screen.
 /// A wide screen must show the popover; a phone may show the bottom sheet instead (the system's
-/// choice), which is checked at the bottom. Every point and drag is in the window's space
+/// choice), which is checked at the bottom. At the largest text sizes, where a question is taller
+/// than the room beside its control, it must be a centered alert instead (`alertFrom`). Every point and drag is in the window's space
 /// (`XCUIApplication.coordinate(atWindowPoint:)`), so the Duo's inner screen runs them too.
 /// Each dialog still answers: a tap outside (or Cancel) closes it and the control works again.
 /// Scenes: `-PlainPassport home|setup-missing|banned` (`PassportHost.startDebug`).
@@ -41,14 +42,18 @@ final class PassportDialogAnchorTests: XCTestCase {
 
     private static let signOutTitle = "Messages on this"
     private static let deleteTitle = "Your Passport, username and messages are deleted."
+    /// Sign Out's and Delete Account's questions are alerts from AX5
+    /// (`FixedChoices.passportLeaveAlertFromAccessibilitySize`); Start Fresh's from AX1.
+    static let leaveAlertFrom = UIContentSizeCategory.accessibilityExtraExtraExtraLarge
+    static let startFreshAlertFrom = UIContentSizeCategory.accessibilityMedium
 
     /// Asked, cancelled, asked again (nothing left stuck), then answered: the account signs out.
     func testSignOutAsksFromItsRow() {
         let app = launch("home", ready: "passportCard")
         let signOut = app.buttons["passportSignOut"]
         reach(signOut, in: app, "Sign Out")
-        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, asked: ask(signOut), shot: "passport-signout-confirm")
-        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, asked: ask(signOut), answer: true)
+        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, asked: ask(signOut), shot: "passport-signout-confirm", alertFrom: Self.leaveAlertFrom)
+        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, asked: ask(signOut), answer: true, alertFrom: Self.leaveAlertFrom)
         XCTAssertTrue(app.descendants(matching: .any)["passportContinueWithApple"].firstMatch.waitFor(timeout: 10), "the answer did not sign out")
     }
 
@@ -59,11 +64,11 @@ final class PassportDialogAnchorTests: XCTestCase {
         let delete = app.buttons["passportDelete"]
         let signOut = app.buttons["passportSignOut"]
         reach(delete, in: app, "Delete Account")
-        assertDialog(in: app, title: Self.deleteTitle, confirm: "Delete Account", comesFrom: delete, asked: ask(delete), shot: "passport-delete-confirm")
+        assertDialog(in: app, title: Self.deleteTitle, confirm: "Delete Account", comesFrom: delete, asked: ask(delete), shot: "passport-delete-confirm", alertFrom: Self.leaveAlertFrom)
         reach(signOut, in: app, "Sign Out")
-        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, asked: ask(signOut))
+        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, asked: ask(signOut), alertFrom: Self.leaveAlertFrom)
         reach(delete, in: app, "Delete Account")
-        assertDialog(in: app, title: Self.deleteTitle, confirm: "Delete Account", comesFrom: delete, asked: ask(delete), answer: true)
+        assertDialog(in: app, title: Self.deleteTitle, confirm: "Delete Account", comesFrom: delete, asked: ask(delete), answer: true, alertFrom: Self.leaveAlertFrom)
         XCTAssertTrue(app.descendants(matching: .any)["passportContinueWithApple"].firstMatch.waitFor(timeout: 10), "the answer did not delete")
     }
 
@@ -76,7 +81,7 @@ final class PassportDialogAnchorTests: XCTestCase {
         reach(button, in: app, "Start Fresh")
         for round in 0..<2 {
             assertDialog(in: app, title: "Start fresh on this", confirm: "Start Fresh", comesFrom: button, asked: ask(button),
-                         shot: round == 0 ? "passport-startfresh-confirm" : nil, alertAtLargeText: true)
+                         shot: round == 0 ? "passport-startfresh-confirm" : nil, alertFrom: Self.startFreshAlertFrom)
         }
         XCTAssertTrue(button.isWhollyVisible(in: app.frameWindow.frame), "Start Fresh went away after Cancel")
     }
@@ -88,11 +93,11 @@ final class PassportDialogAnchorTests: XCTestCase {
         let delete = app.buttons["banned.deleteAccount"]
         // The notice's words grow with the text size and its buttons scroll below them (SE at AX5).
         reach(signOut, in: app, "the banned Sign Out")
-        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, asked: ask(signOut), shot: "passport-banned-signout-confirm")
+        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, asked: ask(signOut), shot: "passport-banned-signout-confirm", alertFrom: Self.leaveAlertFrom)
         reach(delete, in: app, "the banned Delete Account")
-        assertDialog(in: app, title: Self.deleteTitle, confirm: "Delete Account", comesFrom: delete, asked: ask(delete), shot: "passport-banned-delete-confirm")
+        assertDialog(in: app, title: Self.deleteTitle, confirm: "Delete Account", comesFrom: delete, asked: ask(delete), shot: "passport-banned-delete-confirm", alertFrom: Self.leaveAlertFrom)
         reach(signOut, in: app, "the banned Sign Out")
-        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, asked: ask(signOut), answer: true)
+        assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, asked: ask(signOut), answer: true, alertFrom: Self.leaveAlertFrom)
         XCTAssertTrue(app.descendants(matching: .any)["bannedNotice"].firstMatch.waitForNonExistence(timeout: 10),
                       "the banned Passport's Sign Out did not sign out")
     }
@@ -121,8 +126,8 @@ extension XCTestCase {
     /// Read from the system's own container, never from the text inside it: a `Popover` (iOS 27
     /// draws a confirmation dialog as one from the view it hangs on, on phones too) whose frame
     /// takes in its edge and arrow, or a `Sheet` at the bottom (a phone may still show the action
-    /// sheet; never a screen 600 pt or wider, where the owner's bug was), or, where the caller
-    /// allows it and the text is an accessibility size, a centered `Alert`.
+    /// sheet; never a screen 600 pt or wider, where the owner's bug was), or, from the text size
+    /// `alertFrom` up and only there, a centered `Alert`.
     /// A popover must be on the screen, its arrow on the side facing the control, the arrow's tip
     /// at the control's near edge (not at a neighbour's), and nothing of it past the control's
     /// middle line: the control stays in sight. Its answer is enabled. Then `answer` taps it, or a
@@ -132,17 +137,20 @@ extension XCTestCase {
     /// after the dismissal, where the sheet has not moved.
     @MainActor
     func assertDialog(in app: XCUIApplication, title: String, confirm: String, comesFrom source: XCUIElement, asked before: CGRect? = nil, shot name: String? = nil,
-                      answer: Bool = false, alertAtLargeText: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
+                      answer: Bool = false, alertFrom: UIContentSizeCategory? = nil, file: StaticString = #filePath, line: UInt = #line) {
         let titled = NSPredicate(format: "label BEGINSWITH %@", title)
         let titleText = app.staticTexts.matching(titled).firstMatch
         XCTAssertTrue(titleText.waitFor(timeout: 5), "no confirmation \"\(title)…\"", file: file, line: line)
         let window = app.frameWindow.frame
 
-        // The alert: only where the caller allows it, at an accessibility text size.
+        // The alert: from the caller's text size up, and only there.
+        let wantsAlert = alertFrom.map { deviceTextSize >= $0 } ?? false
         let anyAlert = app.alerts.firstMatch
+        if wantsAlert {
+            XCTAssertTrue(anyAlert.waitFor(timeout: 3), "no alert at the text size \(deviceTextSize.rawValue)", file: file, line: line)
+        }
         if anyAlert.exists, anyAlert.staticTexts.matching(titled).firstMatch.exists || anyAlert.label.hasPrefix(title) {
-            XCTAssertTrue(alertAtLargeText, "an alert, not a question from its control", file: file, line: line)
-            XCTAssertTrue(deviceUsesAccessibilityTextSize, "an alert where the text is not an accessibility size", file: file, line: line)
+            XCTAssertTrue(wantsAlert, "an alert, not a question from its control, at the text size \(deviceTextSize.rawValue)", file: file, line: line)
             if let name { attachScreens(name) }
             let answerButton = anyAlert.buttons[confirm].firstMatch
             XCTAssertTrue(answerButton.exists && answerButton.isEnabled, "the alert's \(confirm) is dead", file: file, line: line)

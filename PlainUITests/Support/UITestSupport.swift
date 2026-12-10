@@ -169,11 +169,11 @@ extension XCTestCase {
         return element.settledFrame() != nil && element.isWhollyVisible(in: region)
     }
 
-    /// The text size the device is set to is one of the accessibility sizes (the runner reads the
-    /// same system setting as the app: `simctl ui content_size`, Settings).
+    /// The text size the device is set to (the runner reads the same system setting as the app:
+    /// `simctl ui content_size`, Settings).
     @MainActor
-    var deviceUsesAccessibilityTextSize: Bool {
-        UIApplication.shared.preferredContentSizeCategory.isAccessibilityCategory
+    var deviceTextSize: UIContentSizeCategory {
+        UIApplication.shared.preferredContentSizeCategory
     }
 }
 

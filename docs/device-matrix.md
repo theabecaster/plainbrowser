@@ -41,6 +41,7 @@ layout.
 | `17-xxxl` | iPhone 17 | portrait | text `extra-extra-extra-large` | full | The largest standard Dynamic Type size (above XL), which many people use. |
 | `se-ax3` | iPhone SE (3rd generation) | portrait | text `accessibility-extra-large` | full | An accessibility size on the smallest screen: the worst case for text that wraps or clips. |
 | `17-ax3` | iPhone 17 | portrait | text `accessibility-extra-large` | full | An accessibility size on the standard phone: forms with the keyboard up (the keyboard pass, 2026-12-05). |
+| `se-ax4` | iPhone SE (3rd generation) | portrait | text `accessibility-extra-extra-large` | full | One size below the largest on the smallest screen: where a popover that fits at AX3 and not at AX5 is measured (Sign Out's and Delete Account's questions, 2026-12-10). |
 | `se-ax5` | iPhone SE (3rd generation) | portrait | text `accessibility-extra-extra-extra-large` | full | The largest text size on the smallest screen: popovers and dialogs that must still sit beside their control. |
 | `17-ax5` | iPhone 17 | portrait | text `accessibility-extra-extra-extra-large` | full | The largest text size on the standard phone. |
 | `duo-outer-ax3` | iPhone Duo, closed | 466x678 outer | text `accessibility-extra-large` | full | An accessibility size on the outer screen, where the keyboard takes most of the height. |

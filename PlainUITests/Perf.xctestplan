@@ -33,6 +33,7 @@
         "PerfTests\/testMemoryWithTenTabs()",
         "PerfTests\/testHeavyPageScrollHitches()",
         "PerfTests\/testSignInSheetDragHitches()",
+        "PerfTests\/testBarCollapseHitches()",
         "PerfTests\/testReferenceLaunch()",
         "PerfTests\/testReferenceLaunchUnfocused()",
         "PerfTests\/testReferenceFocus()",

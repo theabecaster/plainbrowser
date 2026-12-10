@@ -109,10 +109,12 @@ scripts/matrix.sh --full                                        # every row, bef
 - One simulator at a time, named `plain-matrix-<row>` (`PLAIN_SIM_PREFIX` must start with
   `plain-matrix`): created for its row, shut down and deleted after it; the exit trap deletes any
   left. Every launch is isolated (`scripts/lib/check-isolation.zsh` runs first).
-- When Device Hub can't be driven (the Mac is locked, or the terminal has no Accessibility
-  access), the Duo's inner rows run in the resizable window at the inner screen's size instead
-  (`devicectl device appResize`, with `-PlainIgnoreOcclusions`), and `summary.txt` says so. That
-  window is not the Duo: no fold and no vertical bar. `--resizable` forces it. There the largest
+- When Device Hub can't be driven (the Mac's screen is locked, or the terminal has no
+  Accessibility access), a Duo inner row is NOT captured: `summary.txt` and the run's output say
+  "<row>: NOT captured: <reason>" ("screen locked" when it is) and the run exits 1. A silent
+  stand-in is how unproven rows were read as proven (2026-12-10). The resizable window at the
+  inner screen's size (`devicectl device appResize`, with `-PlainIgnoreOcclusions`) runs only
+  with `--resizable`. That window is not the Duo: no fold and no vertical bar. There the largest
   screen is the whole Resizable display (2560x1440 pt) with the window in its top left corner;
   the sheets step cuts the shots to the window. Known gaps (2026-11-27): a session sometimes never
   takes the app (the shots are then the outer screen, and `summary.txt` says so), and when it

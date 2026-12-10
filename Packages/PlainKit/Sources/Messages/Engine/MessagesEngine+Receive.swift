@@ -972,7 +972,7 @@ extension MessagesEngine {
                 )
                 if db.changesCount > 0 {
                     messageID = db.lastInsertedRowID
-                    try Self.bumpConversation(conversation, seq: row.seq, at: row.at, unread: true, in: db)
+                    try Self.bumpConversation(conversation, seq: row.seq, unread: true, in: db)
                 }
             }
             try db.execute(

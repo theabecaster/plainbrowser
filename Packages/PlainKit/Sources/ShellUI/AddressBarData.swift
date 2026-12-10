@@ -204,11 +204,20 @@ public final class LiveAddressBarData: AddressBarData {
     private var shownQuery = ""
     private var heldSince: ContinuousClock.Instant?
 
-    /// - Parameter makeClient: builds the engine suggestion client on first use (tests pass one
-    ///   with a fake loader).
-    public init(makeClient: @escaping () -> SuggestionClient = { SuggestionClient() }) {
+    /// - Parameters:
+    ///   - makeClient: builds the engine suggestion client on first use (tests pass one with a
+    ///     fake loader).
+    ///   - holdWindow: how long the previous rows hold for an answer
+    ///     (`FixedChoices.suggestionHoldWindow`; tests whose answer is meant to come in time pass a
+    ///     long one, since a loaded test Mac can take longer than 120 ms to deliver even a fake's).
+    public init(
+        makeClient: @escaping () -> SuggestionClient = { SuggestionClient() },
+        holdWindow: Duration = FixedChoices.suggestionHoldWindow
+    ) {
         self.makeClient = makeClient
+        self.holdWindow = holdWindow
     }
+    private let holdWindow: Duration
 
     /// Starts using `database`: Personal's history and favorites, and the saved search engine.
     /// `profiles` opens each other profile's history database.
@@ -216,6 +225,9 @@ public final class LiveAddressBarData: AddressBarData {
         self.database = database
         profileDatabase = profiles
         let edits = settingsEdits
+        // Once per install, before the settings are read: a saved One Week becomes One Day. A
+        // failure leaves the marker unwritten, so the next launch tries again.
+        _ = try? await database.applyArchiveDayOnce()
         // A failed read leaves the settings unread (nil to the shell), so nothing launch kept, such
         // as Dark Pages' switch, is replaced by a default.
         if let custom = try? await database.savedCustomSearchEngine(), savedCustomEngine == nil { savedCustomEngine = custom }
@@ -300,7 +312,7 @@ public final class LiveAddressBarData: AddressBarData {
         // changes more than one, so rows for the old text never come back.
         let typingOn = !shownQuery.isEmpty && abs(query.count - shownQuery.count) <= 1
             && (query.hasPrefix(shownQuery) || shownQuery.hasPrefix(query))
-        let holdLeft = FixedChoices.suggestionHoldWindow - (heldSince.map { now - $0 } ?? .zero)
+        let holdLeft = holdWindow - (heldSince.map { now - $0 } ?? .zero)
         let canHold = remote && typingOn && holdLeft > .zero
         let held = !canHold ? [] : Array(
             shownSearches.filter { old in !cached.contains { $0.caseInsensitiveCompare(old) == .orderedSame } }

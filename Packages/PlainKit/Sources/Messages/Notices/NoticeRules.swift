@@ -35,12 +35,13 @@ public enum NoticeRules {
         notices
             .filter { $0.toast && !$0.seen && toastKind($0) != nil }
             .min { a, b in
-                let ga = gravity(toastKind(a)), gb = gravity(toastKind(b))
+                let ga = toastGravity(toastKind(a)), gb = toastGravity(toastKind(b))
                 return ga != gb ? ga < gb : a.changedAt > b.changedAt
             }
     }
 
-    private static func gravity(_ kind: ToastKind?) -> Int {
+    /// How grave a toast's change is: lower first (a closed account, a removal, the rest).
+    public static func toastGravity(_ kind: ToastKind?) -> Int {
         switch kind {
         case .closed?: 0
         case .removed?: 1

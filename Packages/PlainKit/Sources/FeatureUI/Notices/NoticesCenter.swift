@@ -46,13 +46,19 @@ public final class NoticesCenter {
     public private(set) var next: String?
     /// The server's count of unseen entries, from the first page (`unseen`).
     @ObservationIgnored private var unseenTotal = 0
-    /// A toast claimed (the server agreed it is shown) that could not show then: a sheet came up,
-    /// or Plain left the front, while the server answered. It shows at the next free moment; it
-    /// goes once Notices or the ban notice has shown its entry (never told twice).
-    /// Kept across a quit too (`pendingKey`): the server counted its entry seen when it answered,
-    /// so a toast lost with the process would never come again. A claim under way is kept here
-    /// too, at the revision it sends, so one place says what a later open may owe.
-    @ObservationIgnored public private(set) var heldToast: Toast?
+    /// Toasts owed to a later open, gravest first. One the server agreed to that could not show
+    /// then (a sheet came up, or Plain left the front, while the server answered) shows at the
+    /// next free moment; each goes once Notices or the ban notice has shown its entry (never told
+    /// twice). Kept across a quit too (`pendingKey`): the server counted the entry seen when it
+    /// answered, so a toast lost with the process would never come again. A claim under way, and
+    /// a row's acknowledgment under way, keep theirs here too, at the revision they send: an
+    /// answer lost to a closed screen or a quit may still have counted it seen.
+    @ObservationIgnored private var kept: [Toast] = []
+    /// The toast a later open checks first.
+    public var heldToast: Toast? { kept.first }
+    /// The first page was read in this open, and the last read of it did not fail: the list is
+    /// evidence of what stands now. A failed read leaves an older list, which is not.
+    @ObservationIgnored private var listFresh = false
     /// When Notices or the ban notice drew each entry at each revision (`toldAt`), on the
     /// `toldTick` count: a claim under way then is not kept for a later open. By revision: an
     /// older revision drawn never stands for a newer one.
@@ -82,7 +88,7 @@ public final class NoticesCenter {
     @ObservationIgnored private let now: () -> Date
     /// Where a toast not yet shown is kept across a quit (nil: in memory only).
     @ObservationIgnored private let defaults: UserDefaults?
-    static let pendingKey = "notices.pendingToast"
+    static let pendingKey = "notices.pendingToasts"
     @ObservationIgnored private var lastRead: Date?
     @ObservationIgnored private var reading: Task<Void, Never>?
     @ObservationIgnored private var readingID = 0
@@ -132,9 +138,9 @@ public final class NoticesCenter {
         self.isOnline = isOnline
         self.now = now
         self.defaults = defaults
-        // A toast claimed before a quit and never shown: this open's, once the server says its
+        // Toasts claimed before a quit and never shown: a later open's, once the server says the
         // entry still stands and was seen (`stillStands`).
-        heldToast = defaults?.dictionary(forKey: Self.pendingKey).flatMap(Toast.init(saved:))
+        kept = (defaults?.array(forKey: Self.pendingKey) as? [[String: Any]] ?? []).compactMap(Toast.init(saved:))
     }
 
     // MARK: What shows
@@ -179,7 +185,11 @@ public final class NoticesCenter {
     }
 
     /// A new open: one toast may show again. Only an activation calls it, never an account change.
-    public func beginOpen() { toldThisOpen = false }
+    public func beginOpen() {
+        toldThisOpen = false
+        // What was read before this open may have changed since.
+        listFresh = false
+    }
 
     /// This open already shows Notices (the account push's tap): no toast on top of it.
     public func noToastThisOpen() { toldThisOpen = true }
@@ -214,6 +224,7 @@ public final class NoticesCenter {
             let page = try await client.list()
             guard generation == self.generation, epoch == listEpoch else { return }
             lastRead = now()
+            listFresh = true
             availability = .available
             notices = page.notices.compactMap { merged($0, at: started) }
             next = page.next
@@ -223,6 +234,7 @@ public final class NoticesCenter {
             appeals = appeals.filter { id, state in state == .sending || notice(id)?.canAppeal == true }
         } catch {
             guard generation == self.generation, !Task.isCancelled else { return }
+            listFresh = false
             handle(error, line: true)
         }
     }
@@ -259,7 +271,8 @@ public final class NoticesCenter {
         notices = []
         next = nil
         unseenTotal = 0
-        keep(nil)
+        setKept([])
+        listFresh = false
         toldAt = [:]
         onTold = nil
         line = nil
@@ -364,16 +377,20 @@ public final class NoticesCenter {
     /// leaves out was retracted: it goes.
     ///
     /// `asking` hears each batch just before it goes (a toast's claim keeps the revision it may
-    /// spend).
+    /// spend). Without it, the screen is acknowledging what it is about to draw: each entry that
+    /// deserves a toast keeps one, at the revision sent, until its row is drawn (`told`). An
+    /// answer lost to a closed screen or a quit may still have counted it seen, and a later open
+    /// then owes its toast.
     @discardableResult
-    public func acknowledge(_ entries: [ModerationNotice], asking: ([ModerationNotice.Key]) -> Void = { _ in }) async -> Bool {
+    public func acknowledge(_ entries: [ModerationNotice], asking: (([ModerationNotice.Key]) -> Void)? = nil) async -> Bool {
         let generation = self.generation
         var pending = entries.map(\.key)
+        var owed: [Toast] = []
         for _ in 0..<FixedChoices.noticesSeenRounds where !pending.isEmpty {
             var newer: [ModerationNotice.Key] = []
             for start in stride(from: 0, to: pending.count, by: FixedChoices.noticesSeenBatch) {
                 let batch = Array(pending[start..<min(start + FixedChoices.noticesSeenBatch, pending.count)])
-                asking(batch)
+                if let asking { asking(batch) } else { owed = owe(batch, replacing: owed) }
                 let answer: [ModerationNotice]
                 let started = nextTick()
                 do {
@@ -453,15 +470,16 @@ public final class NoticesCenter {
         claiming = true
         defer { if claimID == mine { claiming = false } }
         let claimedAt = toldTick
-        // One claimed before and never seen: it is this open's toast, with no second claim. It
-        // stays kept while the server is asked, so Notices showing it meanwhile drops it.
-        if let held = heldToast {
+        // Owed before and never seen, gravest first: the first that still stands is this open's
+        // toast, with no second claim. Each stays kept while the server is asked, so Notices
+        // showing it meanwhile drops it.
+        for held in kept {
             let stands = await stillStands(held)
             guard generation == self.generation else { return nil }
             // Notices or the ban notice showed it while the server was asked: told already.
-            guard heldToast == held, !told(held, since: held.claimedAt) else {
+            guard kept.contains(where: { $0.owes(as: held) }), !told(held, since: held.claimedAt) else {
                 release(held)
-                return nil
+                continue
             }
             switch stands {
             case true?:
@@ -471,7 +489,8 @@ public final class NoticesCenter {
                 release(held)
                 return held
             case nil:
-                // Couldn't ask now (offline, the server failing): it keeps waiting.
+                // Couldn't ask now (offline, the server failing, a list not read in this open):
+                // every one keeps waiting, and nothing new is claimed on top of them.
                 return nil
             case false?:
                 release(held)
@@ -482,14 +501,15 @@ public final class NoticesCenter {
         // answer lost to a quit or a dropped connection may still have counted it seen. The next
         // open asks whether it did (`stillStands`). Notices showing the entry meanwhile drops it.
         var spending: Toast?
-        let agreed = await acknowledge([candidate]) { keys in
+        let agreed = await acknowledge([candidate]) { [self] keys in
             guard generation == self.generation else { return }
             if let spending { release(spending) }
             spending = nil
             if let key = keys.first(where: { $0.id == candidate.id }), let entry = notice(key.id), entry.rev == key.rev,
                let kind = NoticeRules.toastKind(entry), !told(key, since: claimedAt) {
-                spending = Toast(id: entry.id, kind: kind, host: entry.host, session: session, rev: entry.rev, claimedAt: claimedAt)
-                keep(spending)
+                let toast = Toast(id: entry.id, kind: kind, host: entry.host, session: session, rev: entry.rev, claimedAt: claimedAt)
+                spending = toast
+                keep(toast)
             }
         }
         guard generation == self.generation else { return nil }
@@ -521,17 +541,48 @@ public final class NoticesCenter {
         return toast
     }
 
-    /// The one toast kept for a later open (nil: none), in memory and across a quit. Every path
-    /// that ends one goes through `release`, which ends only that toast: a newer one kept since
-    /// (another claim, another account) stays.
-    private func keep(_ toast: Toast?) {
-        heldToast = toast
-        guard let defaults else { return }
-        if let toast { defaults.set(toast.saved, forKey: Self.pendingKey) } else { defaults.removeObject(forKey: Self.pendingKey) }
+    /// Keeps a toast for a later open, in memory and across a quit, gravest first. One owed for
+    /// the same entry, revision and account is the same toast: it takes its place. Every path
+    /// that ends one goes through `release`, which ends only that one: another entry's, another
+    /// revision's or another account's stays.
+    private func keep(_ toast: Toast) {
+        var list = kept.filter { !$0.owes(as: toast) }
+        list.append(toast)
+        // Stable: among equals, the one kept first.
+        list = list.enumerated().sorted { a, b in
+            let ga = NoticeRules.toastGravity(a.element.kind), gb = NoticeRules.toastGravity(b.element.kind)
+            return ga != gb ? ga < gb : a.offset < b.offset
+        }.map(\.element)
+        setKept(list)
     }
 
     private func release(_ toast: Toast) {
-        if heldToast == toast { keep(nil) }
+        guard kept.contains(where: { $0.owes(as: toast) }) else { return }
+        setKept(kept.filter { !$0.owes(as: toast) })
+    }
+
+    private func setKept(_ list: [Toast]) {
+        kept = list
+        guard let defaults else { return }
+        if list.isEmpty { defaults.removeObject(forKey: Self.pendingKey) } else { defaults.set(list.map(\.saved), forKey: Self.pendingKey) }
+    }
+
+    /// The screen is about to send `seen` for this batch: each entry in it that deserves a toast
+    /// keeps one at the revision sent, until its row is drawn. The call's earlier ones for the
+    /// same entries (an older revision) go; the rest of the call's stay.
+    private func owe(_ batch: [ModerationNotice.Key], replacing owed: [Toast]) -> [Toast] {
+        let ids = Set(batch.map(\.id))
+        for old in owed where ids.contains(old.id) { release(old) }
+        var out = owed.filter { !ids.contains($0.id) }
+        for key in batch {
+            // Drawn before at this revision: told already, nothing owed.
+            guard toldAt[key] == nil, let entry = notice(key.id), entry.rev == key.rev, entry.toast, !entry.seen,
+                  let kind = NoticeRules.toastKind(entry) else { continue }
+            let toast = Toast(id: entry.id, kind: kind, host: entry.host, session: session, rev: entry.rev, claimedAt: toldTick)
+            keep(toast)
+            out.append(toast)
+        }
+        return out
     }
 
     /// Notices (every entry) or the ban notice (its own) showed the toast's entry after `tick`.
@@ -548,6 +599,9 @@ public final class NoticesCenter {
     /// only on the server's word: the entry moved on, was never counted seen, or is gone.
     private func stillStands(_ held: Toast) async -> Bool? {
         guard held.session == session else { return false }
+        // The list says nothing of now unless this open read it: a read that failed leaves an
+        // older one, where an entry since changed or retracted still looks as it was.
+        guard listFresh, availability == .available else { return nil }
         var pages = 0
         while notice(held.id) == nil, removedAt[held.id] == nil, next != nil, pages < FixedChoices.noticesToastPages {
             let before = notices.count
@@ -591,8 +645,10 @@ public final class NoticesCenter {
         toldTick += 1
         onTold?(keys)
         for key in keys { toldAt[key] = toldTick }
-        // Kept for later, or a claim under way: told now, so no later open or launch says it again.
-        if let held = heldToast, keys.contains(.init(id: held.id, rev: held.rev)) { keep(nil) }
+        // Kept for later, or a claim or a row's acknowledgment under way: told now, so no later
+        // open or launch says it again. This account's only: another's entry is not this one.
+        let ended = kept.filter { $0.session == session && keys.contains(.init(id: $0.id, rev: $0.rev)) }
+        if !ended.isEmpty { setKept(kept.filter { held in !ended.contains(where: { $0.owes(as: held) }) }) }
     }
 
     /// The gravest unseen entry that deserves a toast, looking past the first page while the
@@ -905,6 +961,10 @@ public final class NoticesCenter {
 }
 
 extension NoticesCenter.Toast {
+    /// The same toast owed: the same entry at the same revision, for the same account. When it
+    /// was claimed does not change what it owes.
+    func owes(as other: NoticesCenter.Toast) -> Bool { id == other.id && rev == other.rev && session == other.session }
+
     /// What is kept across a quit: the entry, its revision and what the toast says. The session
     /// is the one the process starts with (a sign-out clears it).
     var saved: [String: Any] {

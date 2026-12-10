@@ -442,13 +442,13 @@ import Testing
         let toast = try #require(await center.claimToast())
         center.hold(toast)
         let calls = await server.acknowledged.count
-        center.beginOpen()
+        await center.becameActive()
         let again = try #require(await center.claimToast())
         #expect(again.id == toast.id && again.rev == toast.rev)
         #expect(await server.acknowledged.count == calls, "no second claim")
         center.hold(again)
         center.told([.init(id: "r1", rev: 1)])
-        center.beginOpen()
+        await center.becameActive()
         #expect(await center.claimToast() == nil, "Notices told it: never twice")
     }
 
@@ -533,7 +533,7 @@ import Testing
         let toast = try #require(await center.claimToast())
         center.told([.init(id: "r1", rev: 1)])
         center.hold(toast)
-        center.beginOpen()
+        await center.becameActive()
         #expect(await center.claimToast() == nil)
     }
 
@@ -545,11 +545,11 @@ import Testing
         let toast = try #require(await center.claimToast())
         center.hold(toast)
         center.told([.init(id: "b1", rev: 1)])
-        center.beginOpen()
+        await center.becameActive()
         #expect(await center.claimToast()?.id == "r1")
         center.hold(toast)
         center.told([.init(id: "r1", rev: 1)])
-        center.beginOpen()
+        await center.becameActive()
         #expect(await center.claimToast() == nil)
     }
 
@@ -574,6 +574,11 @@ import Testing
     private static func scratchDefaults() -> (UserDefaults, String) {
         let name = "plain.tests.notices.\(UUID().uuidString)"
         return (UserDefaults(suiteName: name)!, name)
+    }
+
+    /// The first toast kept across a quit, as saved (nil: none).
+    private static func kept(_ defaults: UserDefaults?) -> [String: Any]? {
+        (defaults?.array(forKey: NoticesCenter.pendingKey) as? [[String: Any]])?.first
     }
 
     /// A read moved an entry on while its placeholder was asking: the placeholder asks for the
@@ -620,7 +625,7 @@ import Testing
         // The server got the claim.
         let counted = NoticesFixtureServer(now: { Self.now })
         await counted.add(Self.removed(), seen: true)
-        defaults.set(saved, forKey: NoticesCenter.pendingKey)
+        defaults.set([saved], forKey: NoticesCenter.pendingKey)
         let one = Self.relaunch(counted, defaults)
         await one.becameActive()
         #expect(await one.claimToast()?.id == "r1")
@@ -628,7 +633,7 @@ import Testing
         // The server never got it: claimed again, one toast.
         let lost = NoticesFixtureServer(now: { Self.now })
         await lost.add(Self.removed(), toast: true)
-        defaults.set(saved, forKey: NoticesCenter.pendingKey)
+        defaults.set([saved], forKey: NoticesCenter.pendingKey)
         let two = Self.relaunch(lost, defaults)
         await two.becameActive()
         #expect(await two.claimToast()?.id == "r1")
@@ -637,11 +642,11 @@ import Testing
         let moved = NoticesFixtureServer(now: { Self.now })
         await moved.add(Self.removed(), seen: true)
         await moved.operatorChanges("r1", toast: false) { $0.state = .reversed; $0.restored = true }
-        defaults.set(saved, forKey: NoticesCenter.pendingKey)
+        defaults.set([saved], forKey: NoticesCenter.pendingKey)
         let three = Self.relaunch(moved, defaults)
         await three.becameActive()
         #expect(await three.claimToast() == nil)
-        #expect(defaults.dictionary(forKey: NoticesCenter.pendingKey) == nil)
+        #expect(Self.kept(defaults) == nil)
     }
 
     /// A claim the server could not answer is kept for the next open, and a sign-out forgets it.
@@ -654,9 +659,9 @@ import Testing
         await center.becameActive()
         await server.fail("seen", with: .offline)
         #expect(await center.claimToast() == nil)
-        #expect(defaults.dictionary(forKey: NoticesCenter.pendingKey) != nil)
+        #expect(Self.kept(defaults) != nil)
         center.reset()
-        #expect(defaults.dictionary(forKey: NoticesCenter.pendingKey) == nil)
+        #expect(Self.kept(defaults) == nil)
     }
 
     /// An appeal sent, then a new decision on the same entry: its field starts empty, not with
@@ -727,7 +732,7 @@ import Testing
         await server.fail("seen", with: .pass)
         await server.fail("seen", with: .lost)
         #expect(await center.claimToast() == nil)
-        #expect(defaults.dictionary(forKey: NoticesCenter.pendingKey)?["rev"] as? Int == 2)
+        #expect(Self.kept(defaults)?["rev"] as? Int == 2)
         let next = Self.relaunch(server, defaults)
         await next.becameActive()
         let toast = try #require(await next.claimToast())
@@ -747,7 +752,7 @@ import Testing
         let hooked = Hooked(server: server) { path in
             guard path.hasSuffix("/notices/seen"), let center = box.center else { return }
             center.told([.init(id: "r1", rev: 1)])
-            box.keptAfterTold = box.defaults?.dictionary(forKey: NoticesCenter.pendingKey) != nil
+            box.keptAfterTold = Self.kept(box.defaults) != nil
         }
         let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now }, defaults: defaults)
         box.center = center
@@ -755,7 +760,7 @@ import Testing
         await server.fail("seen", with: .lost)
         #expect(await center.claimToast() == nil)
         #expect(box.keptAfterTold == false)
-        #expect(defaults.dictionary(forKey: NoticesCenter.pendingKey) == nil)
+        #expect(Self.kept(defaults) == nil)
     }
 
     // MARK: Review round 12 (Codex)
@@ -785,9 +790,9 @@ import Testing
         #expect(await center.claimToast() == nil)
         let later = try #require(box.later)
         #expect(center.heldToast == later)
-        #expect(defaults.dictionary(forKey: NoticesCenter.pendingKey) != nil)
+        #expect(Self.kept(defaults) != nil)
         center.told([.init(id: "r1", rev: 1)])
-        #expect(center.heldToast == nil && defaults.dictionary(forKey: NoticesCenter.pendingKey) == nil)
+        #expect(center.heldToast == nil && Self.kept(defaults) == nil)
     }
 
     /// Notices showed a kept toast's entry while the server was asked whether it still stands:
@@ -814,7 +819,7 @@ import Testing
         #expect(center.notice("r1") == nil, "past the first page: read on to")
         box.hooked = true
         #expect(await center.claimToast() == nil)
-        #expect(center.heldToast == nil && defaults.dictionary(forKey: NoticesCenter.pendingKey) == nil)
+        #expect(center.heldToast == nil && Self.kept(defaults) == nil)
     }
 
     // MARK: Review round 13 (Codex)
@@ -896,7 +901,7 @@ import Testing
         center.hold(try #require(await center.claimToast()))
         await center.becameActive()
         center.told(Set(center.notices.map(\.key)))
-        center.beginOpen()
+        await center.becameActive()
         #expect(await center.claimToast()?.id == "r1")
     }
 
@@ -917,7 +922,7 @@ import Testing
         await center.becameActive()
         #expect(await center.claimToast() == nil)
         #expect(center.heldToast?.id == "r1")
-        center.beginOpen()
+        await center.becameActive()
         #expect(await center.claimToast()?.id == "r1")
     }
 
@@ -968,6 +973,94 @@ import Testing
         await center.becameActive()
         let toast = try #require(await center.claimToast())
         #expect(toast.rev == 2 && toast.kind == .restored)
+    }
+
+    // MARK: Review round 18 (Codex)
+
+    /// A kept toast, and the decision reversed while Plain was away: an open whose read fails
+    /// never shows it from the older list. It waits, and the next read ends it for the newer one.
+    @Test func aKeptToastIsNeverShownFromAListThatFailedToRead() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        center.hold(try #require(await center.claimToast()))
+        await server.operatorChanges("r1") { $0.state = .reversed; $0.restored = true }
+        await server.fail("list", with: .offline)
+        await center.becameActive()
+        #expect(center.notice("r1")?.rev == 1, "the older list")
+        #expect(await center.claimToast() == nil)
+        #expect(center.heldToast?.id == "r1", "kept until the server can say")
+        await center.becameActive()
+        let toast = try #require(await center.claimToast())
+        #expect(toast.rev == 2 && toast.kind == .restored)
+        #expect(center.heldToast == nil)
+    }
+
+    /// Notices opened from the account's push, a placeholder's acknowledgment counted by the
+    /// server, and its answer lost as the screen closes: the entry was never drawn, so the next
+    /// launch still shows its toast, with no second claim.
+    @Test func aRowsAcknowledgmentLostAsTheScreenClosesStillOwesItsToast() async throws {
+        let (defaults, name) = Self.scratchDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), toast: true)
+        let center = Self.relaunch(server, defaults)
+        await center.becameActive()
+        center.noToastThisOpen()
+        await server.fail("seen", with: .lost)
+        center.entryAppeared(try #require(center.notice("r1")))
+        await center.settled()
+        center.screenClosed()
+        #expect(center.shown.isEmpty && center.heldToast?.id == "r1")
+        let next = Self.relaunch(server, defaults)
+        await next.becameActive()
+        #expect(await next.claimToast()?.id == "r1")
+        #expect(await server.acknowledged == [.init(id: "r1", rev: 1)], "no second claim")
+    }
+
+    /// A row acknowledged and drawn: told there, so nothing is owed to a later open.
+    @Test func aRowDrawnAfterItsAcknowledgmentOwesNothing() async throws {
+        let (defaults, name) = Self.scratchDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), toast: true)
+        let center = Self.relaunch(server, defaults)
+        await center.becameActive()
+        center.noToastThisOpen()
+        center.entryAppeared(try #require(center.notice("r1")))
+        await center.settled()
+        #expect(center.shown.map(\.id) == ["r1"] && center.heldToast?.id == "r1", "owed until drawn")
+        center.told([.init(id: "r1", rev: 1)])
+        #expect(center.heldToast == nil && Self.kept(defaults) == nil)
+        let next = Self.relaunch(server, defaults)
+        await next.becameActive()
+        #expect(await next.claimToast() == nil)
+    }
+
+    /// Two rows' acknowledgments lost as the screen closes: each owes its toast, one per open.
+    @Test func twoRowsLostAsTheScreenClosesEachGetTheirToastInTurn() async throws {
+        let (defaults, name) = Self.scratchDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(id: "r1"), toast: true)
+        await server.add(Self.removed(id: "r2"), toast: true)
+        let center = Self.relaunch(server, defaults)
+        await center.becameActive()
+        center.noToastThisOpen()
+        await server.fail("seen", with: .lost)
+        for id in ["r1", "r2"] { center.entryAppeared(try #require(center.notice(id))) }
+        await center.settled()
+        center.screenClosed()
+        var told: Set<String> = []
+        for _ in 0..<2 {
+            let next = Self.relaunch(server, defaults)
+            await next.becameActive()
+            told.insert(try #require(await next.claimToast()).id)
+        }
+        #expect(told == ["r1", "r2"])
+        let last = Self.relaunch(server, defaults)
+        await last.becameActive()
+        #expect(await last.claimToast() == nil)
     }
 
     // MARK: Wording

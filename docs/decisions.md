@@ -15050,6 +15050,14 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
   §12b), so only an operator switching Notices off in the instant of that one read, on an account
   with over 150 entries, could drop a toast. Telling the two apart needs a distinct server error
   (the server lane's spec).
+- **Review round 18 (Codex), toasts owed by the screen and a list read in this open.** The
+  Notices screen's own acknowledgments now keep a toast too: each entry that deserves one keeps
+  it, at the revision sent, until its row is drawn. An answer lost to a closed screen or a quit
+  may still have counted the entry seen, and a later open then shows it. So more than one toast
+  can be owed: they are kept as a list, gravest first, and each open shows the first that still
+  stands (still one toast per open). A kept toast is checked only against a list read in this
+  open: a failed read leaves an older list, where a decision since reversed still looks as it
+  was, so the toast waits.
 - **The banned Passport's buttons move with the ban's entry.** The strip showed Sign Out and
   Delete Account jump 41 pt in one frame while the notice above eased in. The animation now sits
   on the stack that holds both.

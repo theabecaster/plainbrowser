@@ -74,9 +74,10 @@ trap 'rm -rf $tmp' EXIT
 export GIT_INDEX_FILE=$tmp/index
 # The commit tested, read once: flaky tests and --tier2's verdict are logged against it even if
 # HEAD moves meanwhile.
-source_sha=$(git rev-parse HEAD) source_tree=$(git rev-parse 'HEAD^{tree}')
+source_sha=$(git rev-parse HEAD)
+source_tree=$(git rev-parse "$source_sha^{tree}")
 source_commit=${source_sha:0:9}
-git read-tree HEAD
+git read-tree $source_tree
 blob=$(print -r -- $request | git hash-object -w --stdin)
 git update-index --add --cacheinfo 100644,$blob,.github/ci-request.json
 tree=$(git write-tree)

@@ -50,6 +50,8 @@ sim_udid() {
 # Runs a command with a time limit (seconds). macOS has no `timeout`; the alarm survives exec.
 with_timeout() {
   local secs=$1; shift
+  # alarm 0 would mean no limit at all: a limit already reached is 1 s.
+  (( secs >= 1 )) || secs=1
   perl -e 'alarm shift; exec @ARGV or die "exec: $!"' $secs "$@"
 }
 
@@ -59,6 +61,7 @@ with_timeout() {
 # waited for. Exit status: the command's, 142 at the limit.
 with_timeout_group() {
   local secs=$1; shift
+  (( secs >= 1 )) || secs=1
   perl -e '
     my $secs = shift;
     my $pid = fork() // die "fork: $!";
@@ -216,8 +219,12 @@ sim_warm_screen_time() {
   local udid=$1 start=$EPOCHSECONDS tries=0 rc left; shift
   mkdir -p build
   xcrun simctl boot $udid 2>/dev/null || true
-  with_timeout 900 xcrun simctl bootstatus $udid -b >/dev/null \
-    || { print -u2 "sim: the simulator did not boot"; sim_warm_save "the warm-up's simulator did not boot"; return 1; }
+  with_timeout 900 xcrun simctl bootstatus $udid -b >/dev/null || {
+    rc=$?
+    # Interrupted (the step was cancelled): its status, which the callers stop on.
+    (( rc == 130 || rc == 143 )) && return $rc
+    print -u2 "sim: the simulator did not boot"; sim_warm_save "the warm-up's simulator did not boot"; return 1
+  }
   while (( EPOCHSECONDS - start < 1500 )); do
     (( ++tries ))
     rc=0

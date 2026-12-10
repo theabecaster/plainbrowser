@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import FeatureUI
 @testable import ShellUI
 import Testing
 import UIKit
@@ -34,6 +35,17 @@ struct HelpPlaceSheetMarkTests {
     @Test func noSheetNoMark() {
         #expect(!BrowserViewController.isOnTopAndStaying(nil, chain: [screen(sheet)]))
         #expect(!BrowserViewController.isOnTopAndStaying(ObjectIdentifier(sheet), chain: []))
+    }
+
+    /// A window that goes mid-Open takes its Open with it: the mark is cancelled (it never plays
+    /// later), as its interval ends, with the state.
+    @Test func aWindowGoneMidOpenEndsItsMark() {
+        let request = PlaceMarkRequest(target: "settings.searchEngine")
+        var state: HelpPlacesUIState? = HelpPlacesUIState()
+        state?.placeMark = request
+        #expect(!request.isEnded)
+        state = nil
+        #expect(request.isEnded)
     }
 
     private func screen(_ controller: UIViewController, leaving: Bool = false) -> Screen {

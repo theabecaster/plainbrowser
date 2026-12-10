@@ -62,7 +62,7 @@ public final class PlaceMarkRequest {
     }
 
     /// Ended: marked, missing or cancelled.
-    var isEnded: Bool { hasReported }
+    public var isEnded: Bool { hasReported }
 
     fileprivate func report(_ found: Bool) {
         guard !hasReported else { return }

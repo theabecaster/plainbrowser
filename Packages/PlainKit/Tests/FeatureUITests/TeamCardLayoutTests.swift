@@ -79,6 +79,19 @@ import UIKit
         }
     }
 
+    /// A Plain Team answer of a single emoji with a place keeps its card (never the large emoji
+    /// alone, which has no card).
+    @Test func anEmojiAnswerKeepsItsCard() throws {
+        let team = ChatPerson(id: UUID(), name: "Plain Team", handle: "plain.team")
+        var message = ChatMessage(id: UUID(), sender: team, isOwn: false, text: "👍", date: Date())
+        message.team = ChatTeamMark(byline: .automatic, places: [.settingsSearchEngine], isLocal: true)
+        let timeline = ChatTimeline(messages: [message], isGroup: false, now: Date())
+        let rows = ChatMeasurer.measure(timeline.rows, width: 390, isGroup: false, fonts: ChatFonts(category: .large))
+        let row = try #require(rows.first { $0.teamCard != nil || $0.isEmojiOnly })
+        #expect(row.teamCard != nil)
+        #expect(!row.isEmojiOnly)
+    }
+
     /// Right to left, a place's row mirrors: its glyph on the right of its name, Open on the left.
     @Test func aPlaceRowMirrorsRightToLeft() {
         let fonts = ChatFonts(category: .large)

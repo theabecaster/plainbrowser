@@ -536,7 +536,9 @@ nonisolated enum ChatMeasurer {
         let text = isWaiting ? MessagesWording.waitingForMessage : shown?.text ?? message.text
         if !text.isEmpty || message.quote != nil {
             if layout.card != nil || layout.media != nil { y += 3 }
-            let emojiOnly = !isWaiting && message.quote == nil && shown == nil && ChatMetrics.isEmojiOnly(text)
+            // A Plain Team answer with a card is a bubble with its card, whatever its words.
+            let emojiOnly = !isWaiting && message.quote == nil && shown == nil && message.team?.hasCard != true
+                && ChatMetrics.isEmojiOnly(text)
             layout.isEmojiOnly = emojiOnly
             let textColor = own ? fonts.ownText : fonts.theirText
             let attributed = NSMutableAttributedString(string: text, attributes: [

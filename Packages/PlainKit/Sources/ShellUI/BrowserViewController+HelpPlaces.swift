@@ -5,6 +5,7 @@ import FeatureUI
 import Messages
 import os
 import PerfSignposts
+import TabGalleryUI
 import UIKit
 import WebEngine
 
@@ -396,6 +397,52 @@ extension BrowserViewController: HelpPlaceOpening {
         }
     }
 
+    /// The switcher an Open showed: its gallery and the motion generation that showed it.
+    struct GalleryShown {
+        weak var gallery: TabGalleryViewController?
+        let generation: Int
+    }
+
+    /// That switcher is still what shows: the same gallery, no motion since (a tab picked starts
+    /// one: the switcher is leaving). `arriving` when its own opening is still playing.
+    private func galleryState(_ shown: GalleryShown) -> (stays: Bool, arriving: Bool) {
+        guard let gallery = shown.gallery, tabsUI.gallery === gallery, tabsUI.galleryGeneration == shown.generation else {
+            return (false, false)
+        }
+        return (tabsUI.galleryTransition == nil, tabsUI.galleryTransition != nil)
+    }
+
+    /// The switcher's places once it has arrived: VoiceOver to it, or its Private side marked
+    /// (switched to first). The person left it meanwhile (a tab picked): missing, nothing moves.
+    private func arriveInGallery(_ place: HelpPlace, shown: GalleryShown, generation: Int, again: Bool = true) {
+        guard isPlaceOpen(generation) else { return }
+        let state = galleryState(shown)
+        if state.arriving, again {
+            return afterPlaceSettles(generation) { [weak self] in
+                self?.arriveInGallery(place, shown: shown, generation: generation, again: false)
+            }
+        }
+        guard state.stays, let gallery = shown.gallery else { return finishPlace(.missing, generation: generation) }
+        guard place == .tabsPrivate else {
+            PlaceMark.noteShown(in: gallery.view, place: place.id)
+            UIAccessibility.post(notification: .screenChanged, argument: gallery.view)
+            return finishPlace(.shown, generation: generation)
+        }
+        guard let side = Self.findView("galleryPrivate", in: gallery.view) as? UIControl else {
+            return finishPlace(.missing, generation: generation)
+        }
+        // Already on its Private side: the mark at once. Else the switcher's own way there
+        // (the segment's slide), then the mark, if the switcher still shows.
+        let markSide = { [weak self] in
+            guard let self, self.isPlaceOpen(generation) else { return }
+            guard self.galleryState(shown).stays, Self.isOnScreen(side) else { return self.finishPlace(.missing, generation: generation) }
+            self.mark(side, place: place, generation: generation)
+        }
+        guard tabsUI.galleryTabs?.isShowingPrivateTabs != true else { return markSide() }
+        side.sendActions(for: .primaryActionTriggered)
+        afterPlaceSettles(generation, markSide)
+    }
+
     /// Messages on screen in this window: the full-screen surface, or the pane's section.
     var shownMessages: MessagesViewController? {
         if messagesUI.isSurfaceShown { return messagesUI.surface }
@@ -517,28 +564,10 @@ extension BrowserViewController: HelpPlaceOpening {
                 Haptic.nothingThere.play(in: view)
                 return finishPlace(.missing, generation: generation)
             }
+            // The switcher this Open showed, and the motion that showed it.
+            let shown = GalleryShown(gallery: tabsUI.gallery, generation: tabsUI.galleryGeneration)
             afterPlaceSettles(generation) { [weak self] in
-                guard let self else { return }
-                // The switcher closed meanwhile: the Open ends, never left open.
-                guard let gallery = self.tabsUI.gallery else { return self.finishPlace(.missing, generation: generation) }
-                guard place == .tabsPrivate else {
-                    PlaceMark.noteShown(in: gallery.view, place: place.id)
-                    UIAccessibility.post(notification: .screenChanged, argument: gallery.view)
-                    return self.finishPlace(.shown, generation: generation)
-                }
-                guard let side = Self.findView("galleryPrivate", in: gallery.view) as? UIControl else {
-                    return self.finishPlace(.missing, generation: generation)
-                }
-                // Already on its Private side: the mark at once. Else the switcher's own way there
-                // (the segment's slide), then the mark.
-                let markSide = { [weak self] in
-                    guard let self else { return }
-                    guard Self.isOnScreen(side) else { return self.finishPlace(.missing, generation: generation) }
-                    self.mark(side, place: place, generation: generation)
-                }
-                guard self.tabsUI.galleryTabs?.isShowingPrivateTabs != true else { return markSide() }
-                side.sendActions(for: .primaryActionTriggered)
-                self.afterPlaceSettles(generation, markSide)
+                self?.arriveInGallery(place, shown: shown, generation: generation)
             }
         }
     }

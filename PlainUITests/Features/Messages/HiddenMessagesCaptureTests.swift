@@ -138,8 +138,15 @@ final class HiddenMessagesCaptureTests: XCTestCase {
             "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "unlock",
         ] + extra
         app.launch()
+        // Beside the page (a wide window) the launch opens the address field's search over the
+        // chat. Its Cancel, else Command-period: on the Duo's inner screen XCUITest takes the
+        // device as portrait while the app is landscape, so the tap can miss (duo-inner, 2026-12-10).
         let cancel = app.buttons["search.cancel"].firstMatch
-        if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }
+        if cancel.waitFor(timeout: 3) {
+            if cancel.isHittable { cancel.tap() }
+            if cancel.exists, !cancel.waitForNonExistence(timeout: 2) { app.typeKey(".", modifierFlags: .command) }
+            XCTAssertTrue(cancel.waitForNonExistence(timeout: 10), "the launch's search is closed")
+        }
         return app
     }
 

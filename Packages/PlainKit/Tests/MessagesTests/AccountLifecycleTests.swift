@@ -396,7 +396,8 @@ import Testing
             #expect(await pair.ana.engine.session?.banned == true, "nothing applied yet")
             await pair.server.releaseAnswers(path)
             _ = try await older.value
-            #expect(await pair.ana.engine.accountState.isReady && pair.ana.engine.session?.banned == false)
+            #expect(await pair.ana.engine.accountState.isReady)
+            #expect(await pair.ana.engine.session?.banned == false)
             #expect(await pair.server.count(path) - asked == 3, "a status ask that is not this test's")
         } catch {
             await Self.letGo(path, older, pair)

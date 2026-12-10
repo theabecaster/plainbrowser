@@ -920,35 +920,36 @@ func TestARecipientAfterTheMarkWaitsForTheNextRun(t *testing.T) {
 	}
 }
 
-// Nobody to tell (no push sender, mail turned off, or a comment decision's
-// email): told_at stays unset, nothing is sent, and each row says why, as
-// the senders themselves would.
+// Nobody to tell (no push sender, mail turned off, no mail sender): told_at
+// stays unset, nothing is sent, and each row ends cancelled with why, as the
+// senders themselves would say it.
 func TestNobodyToTellEndsEachRowWithWhy(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
 	e.withEmail(ana)
+	e.withEmail(ben)
 	e.app.Notes.Push = nil
 	e.app.Notes.Mail = mail.Off{}
+	row := func(id, channel string) string {
+		return e.str(`SELECT state || ':' || coalesce(outcome, '') || ':' || (done_at IS NOT NULL)::text FROM mod_outbox
+			WHERE event_id::text = $1 AND channel = $2`, id, channel)
+	}
+	told := func(id string) string { return e.str(`SELECT told_at::text FROM mod_events WHERE id::text = $1`, id) }
 	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "x")
-	ev := e.banEvent(ana)
+	a := e.banEvent(ana)
 	e.clock.Advance(10 * time.Minute)
 	e.runJob("mod_notices")
-	outcome := func(id, channel string) string {
-		return e.str(`SELECT coalesce(max(outcome), '') FROM mod_outbox WHERE event_id::text = $1 AND channel = $2`, id, channel)
+	if row(a.ID, "push") != "cancelled:no_push:true" || row(a.ID, "email") != "cancelled:mail_off:true" || told(a.ID) != "<null>" {
+		t.Fatalf("mail off: push %s, email %s, told %s", row(a.ID, "push"), row(a.ID, "email"), told(a.ID))
 	}
-	if outcome(ev.ID, "push") != "no_push" || outcome(ev.ID, "email") != "mail_off" ||
-		e.str(`SELECT told_at::text FROM mod_events WHERE id::text = $1`, ev.ID) != "<null>" {
-		t.Fatalf("ban rows: push %q, email %q", outcome(ev.ID, "push"), outcome(ev.ID, "email"))
-	}
-	// Mail on, a comment decision: no email row says more than no_email.
-	e.app.Notes.Mail = e.mail
-	c := e.post(ben, "words")
-	e.mustOps("comments", "remove", c.String(), "--account", "@ben", "--rule", "6")
-	cev := e.commentEvent(c)
+	// No mail sender at all.
+	e.app.Notes.Mail = nil
+	e.mustOps("ban", "@ben", "--rule", "3", "--reason", "x")
+	b := e.banEvent(ben)
 	e.clock.Advance(10 * time.Minute)
 	e.runJob("mod_notices")
-	if got := outcome(cev.ID, "email"); got != "" && got != "no_email" {
-		t.Fatalf("comment email row: %q", got)
+	if row(b.ID, "email") != "cancelled:no_email:true" || told(b.ID) != "<null>" {
+		t.Fatalf("no mail: email %s, told %s", row(b.ID, "email"), told(b.ID))
 	}
 	if len(e.mail.Sent()) != 0 || len(e.push.Sent()) != 0 {
 		t.Fatal("something was sent")

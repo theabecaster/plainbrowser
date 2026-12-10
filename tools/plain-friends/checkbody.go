@@ -26,7 +26,7 @@ func checkBody(class, notify uint8, b *proto.Body) error {
 	self := in(proto.ClassSelf, proto.NotifyNone)
 	var ok bool
 	switch b.T {
-	case "text", "card", "media":
+	case "text", "card", "media", "file":
 		ok = in(proto.ClassMessage, proto.NotifyNormal, proto.NotifyPing) || self
 	case "reaction":
 		ok = in(proto.ClassMessage, proto.NotifyQuiet, proto.NotifyNone) || self
@@ -53,6 +53,10 @@ func checkBody(class, notify uint8, b *proto.Body) error {
 	case "text":
 		if !scalars(b.Text, 1, 4000) {
 			return errors.New("text")
+		}
+	case "file":
+		if !b.File.Valid() || (b.Text != nil && !scalars(b.Text, 0, 4000)) {
+			return errors.New("file")
 		}
 	case "card":
 		if !strings.HasPrefix(b.URL, "https://") || len(b.URL) > 2048 || (b.Text != nil && !scalars(b.Text, 0, 4000)) {

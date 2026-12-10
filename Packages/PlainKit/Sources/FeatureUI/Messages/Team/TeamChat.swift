@@ -167,25 +167,6 @@ nonisolated public struct TeamConsent: Codable, Hashable, Sendable {
     public var epoch: Int
 }
 
-/// A provider as the consent card names it (§10.2, §10.5): checked against each provider's terms
-/// at build time (design §4.4, §4.6); a provider not listed is never offered.
-nonisolated public enum TeamProviders {
-    public struct Info: Sendable, Equatable {
-        public var name: String
-        /// How long the provider keeps what it is sent, in days (its terms).
-        public var days: Int
-    }
-
-    public static func info(_ id: String) -> Info? {
-        switch id {
-        case "openai": Info(name: "OpenAI", days: 30)
-        case "anthropic": Info(name: "Anthropic", days: 30)
-        case "gemini": Info(name: "Google", days: 55)
-        default: nil
-        }
-    }
-}
-
 /// What the chat needs from the network and the account, so the real service and the fixtures
 /// drive the same chat.
 @MainActor
@@ -405,7 +386,10 @@ public final class TeamChat {
         _ = await readTrust()
         if force || lastAssistCheck.map({ Date().timeIntervalSince($0) >= FixedChoices.teamAssistCheckInterval }) ?? true {
             lastAssistCheck = Date()
-            provider = await transport.assistProvider().flatMap { TeamProviders.info($0) == nil ? nil : $0 }
+            // The app never names the provider (owner, 2026-12-10): its id only ties the person's
+            // answer to it, so a new provider asks again. The server picks it; the privacy policy
+            // names it.
+            provider = await transport.assistProvider().flatMap { $0.isEmpty ? nil : $0 }
         }
         answersWithAI = isTrusted && provider != nil && consent?.provider == provider && consent?.yes == true
         refreshes += 1
@@ -1203,12 +1187,12 @@ nonisolated public enum TeamWording {
         }
     }
 
-    /// The consent card's words (§10.5), naming the provider and what it keeps.
-    public static func consentBody(provider: String) -> String {
-        let info = TeamProviders.info(provider)
-        let name = info?.name ?? provider
-        let keeps = info.map { " \(name) keeps them up to \($0.days) days and doesn't train on them." } ?? ""
-        return "\(name)'s AI can answer here from Plain's help. When you send a question, it goes to \(name) through Plain Team, with this chat's questions and answers from the last day, from any of your devices.\(keeps)"
-    }
+    /// The consent card's words (§10.5). No provider's name (owner, 2026-12-10: the provider may
+    /// change): the privacy policy names it and what it keeps, and `consentLink` opens it. The
+    /// device sentence is the owner's (2026-12-10). The rest is a draft: pending owner approval
+    /// (2026-12-10).
+    public static let consentBody = "An AI provider can answer here from Plain's help. Your question goes to it through Plain Team, with this chat's questions and answers from the last day, from any of your devices. If you tap Share when it asks, it also gets your Plain and iOS versions, your iPhone or iPad model and your language. The Privacy Policy names the provider and what it keeps."
+    /// The link in `consentBody`: the words that open the privacy policy.
+    public static let consentLink = "Privacy Policy"
 
 }

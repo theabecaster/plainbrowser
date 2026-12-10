@@ -91,6 +91,33 @@ import UIKit
         }
     }
 
+    /// The consent card's Privacy Policy link sits on those words, inside the card's words, at
+    /// every size and width; VoiceOver reaches it right after the words; a tap asks for the policy.
+    @Test func theConsentCardLinksThePrivacyPolicy() throws {
+        for category in sizes {
+            let fonts = ChatFonts(category: category)
+            for width in widths {
+                let where_ = "\(category.rawValue), \(width)"
+                let card = TeamCardView()
+                card.configure(ChatTeamMark(byline: .automatic, consent: TeamConsentCard(provider: "p", question: "q"), isLocal: true),
+                               width: width, fonts: fonts, places: nil)
+                let link = try #require(card.controls.compactMap { $0 as? TeamTextLink }.first, "\(where_)")
+                let body = try #require(card.controls.first as? UILabel)
+                #expect(card.controls.firstIndex { $0 === link } == 1, "after the words, before the buttons: \(where_)")
+                #expect(link.accessibilityTraits.contains(.link) && link.accessibilityLabel == TeamWording.consentLink)
+                let words = body.convert(body.bounds, to: card)
+                let frame = link.convert(link.bounds, to: card)
+                #expect(frame.width > 0 && words.insetBy(dx: -0.5, dy: -0.5).contains(frame), "\(frame) in \(words) at \(where_)")
+                // The words end the card's text: the link is on its last line or two.
+                #expect(words.maxY - frame.maxY <= fonts.cardCaption.lineHeight, "\(where_)")
+                var asked: TeamCardAction?
+                card.onAction = { asked = $0 }
+                link.sendActions(for: .touchUpInside)
+                #expect(asked == .privacy)
+            }
+        }
+    }
+
     /// The device card shows every row it would send in full, then Not Now and Share; after a
     /// choice it folds to a capsule only as wide as its words, a check only for Shared.
     @Test func theDeviceCardShowsEveryRowAndFoldsToACapsule() {

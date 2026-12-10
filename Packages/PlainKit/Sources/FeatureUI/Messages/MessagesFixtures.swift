@@ -943,12 +943,14 @@ extension MessagesFixtureModel {
         }
         add(Conversation.plainTeam, title: team.name, people: [team], messages: messages, unread: scenario == .team ? 1 : 0)
         if let index = conversations.firstIndex(where: { $0.id == Conversation.plainTeam }) { conversations[index].isHelpChat = true }
+        // A made-up provider id: the app never names a real one (owner, 2026-12-10).
+        let provider = "fixture"
         let transport = FixtureTeamTransport(
-            trusted: trusted, provider: scenario == .teamAI || scenario == .teamDevice ? "openai" : nil, asksDevice: scenario == .teamDevice
+            trusted: trusted, provider: scenario == .teamAI || scenario == .teamDevice ? provider : nil, asksDevice: scenario == .teamDevice
         )
         // The device scenario has said yes to cloud answers already.
         let consent = scenario == .teamDevice
-            ? TeamConsent(provider: "openai", yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 1) : nil
+            ? TeamConsent(provider: provider, yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 1) : nil
         teamChat = TeamChat(
             conversation: Conversation.plainTeam, transport: transport, facts: deviceFacts,
             logURL: nil, entries: entries, consent: consent, model: deviceModel, helpData: { TeamHelpResource.data() }

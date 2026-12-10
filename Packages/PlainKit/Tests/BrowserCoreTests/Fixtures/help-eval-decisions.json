@@ -1026,10 +1026,11 @@
   "id": "G11",
   "q": "take me to About",
   "lang": "en",
-  "kind": "mightBe",
-  "line": "mightBe",
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "about-plain"
+   "about-plain",
+   "site-comments"
   ]
  },
  {
@@ -1056,8 +1057,8 @@
   "id": "G14",
   "q": "take me to Translate",
   "lang": "en",
-  "kind": "mightBe",
-  "line": "mightBe",
+  "kind": "answer",
+  "line": null,
   "articles": [
    "translate"
   ]
@@ -1090,7 +1091,7 @@
   "line": "which",
   "articles": [
    "share",
-   "send-page"
+   "post-view"
   ]
  },
  {
@@ -1118,11 +1119,9 @@
   "id": "G20",
   "q": "take me to Send in Plain",
   "lang": "en",
-  "kind": "mightBe",
-  "line": "mightBe",
-  "articles": [
-   "send-page"
-  ]
+  "kind": "notSure",
+  "line": "notSure",
+  "articles": []
  },
  {
   "id": "G21",
@@ -1225,7 +1224,7 @@
   "line": "which",
   "articles": [
    "page-appearance",
-   "appearance"
+   "page-appearance-all"
   ]
  },
  {
@@ -1366,10 +1365,11 @@
   "id": "G44",
   "q": "take me to message notifications",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "notifications"
+   "notifications",
+   "notification-reply"
   ]
  },
  {
@@ -1684,8 +1684,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "message-not-sent",
-   "edit-unsend"
+   "read-receipts",
+   "message-not-sent"
   ]
  },
  {
@@ -1793,7 +1793,7 @@
   "line": "which",
   "articles": [
    "translate",
-   "zoom"
+   "show-original"
   ]
  },
  {

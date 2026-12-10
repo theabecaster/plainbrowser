@@ -14513,6 +14513,9 @@ stays on the Messages sheet; it should dismiss then and just show me the link I 
       arriving mid-resize, from outside or from a chat's link, clears Full Width in the state,
       and the resize's layout draws it. A post still fading in when Messages leaves fades out
       from where it is drawn (second round 6).
+    - Open in Other Pane closes the side pane first: in a split it covers the second page, so
+      the page asked for would open out of sight. A Site Comments link from a chat gives the
+      page back as any page asked for does, Full Width included (second round 7).
     Proof: `MessagesButtonTapsTests/testWideningKeepsThePostOpen` (during the zoom, at rest, and
     with a pane left at the whole width), which lays the window out narrow until the post opens
     (`-PlainStartNarrow`) because a test cannot unfold at a chosen moment.

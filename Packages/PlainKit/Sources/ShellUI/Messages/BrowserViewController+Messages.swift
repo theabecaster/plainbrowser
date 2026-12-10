@@ -685,7 +685,9 @@ extension BrowserViewController {
     /// site in a new tab; Messages on a phone steps aside for it. False for any other address.
     private func messagesOpenSiteComment(_ url: URL) -> Bool {
         guard let target = SiteCommentLink.target(of: url), siteCommentsHooks.messages != nil else { return false }
-        hideMessagesSurface(animated: false)
+        // As any page asked for: over the page Messages leaves; beside it a Full Width pane gives
+        // the page its room (second round 7: the site stayed covered).
+        messagesGiveWayToPage(animated: false)
         openSiteComments(host: target.host, comment: target.comment)
         return true
     }

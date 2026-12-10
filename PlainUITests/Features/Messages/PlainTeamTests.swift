@@ -26,13 +26,18 @@ final class PlainTeamTests: XCTestCase {
         let welcome = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "I made Plain.")).firstMatch
         for _ in 0..<4 where !welcome.exists { messages.swipeDown() }
         XCTAssertTrue(welcome.waitFor(timeout: 3), "the welcome")
+        // Down through the chat: the cards come into view one screen at a time.
+        let places = app.descendants(matching: .any).matching(identifier: "team.place")
+        let autofill = places.matching(NSPredicate(format: "label BEGINSWITH 'AutoFill'")).firstMatch
+        for _ in 0..<6 where !autofill.exists { messages.swipeUp(velocity: .slow) }
+        XCTAssertTrue(autofill.exists, "the AutoFill card")
+        let appearance = places.matching(NSPredicate(format: "label BEGINSWITH 'Appearance'")).firstMatch
+        for _ in 0..<4 where !appearance.exists { messages.swipeUp(velocity: .slow) }
+        XCTAssertTrue(appearance.exists, "the one-question form's cards")
         for _ in 0..<4 { messages.swipeUp() }
         let bylines = app.descendants(matching: .any).matching(identifier: "team.byline")
         XCTAssertTrue(bylines.matching(NSPredicate(format: "label == 'Abe'")).firstMatch.exists, "Abe's words carry his name")
         XCTAssertTrue(bylines.matching(NSPredicate(format: "label == 'Automatic'")).firstMatch.exists, "automatic answers say so")
-        let places = app.descendants(matching: .any).matching(identifier: "team.place")
-        XCTAssertTrue(places.matching(NSPredicate(format: "label BEGINSWITH 'AutoFill'")).firstMatch.exists, "the AutoFill card")
-        XCTAssertGreaterThanOrEqual(places.count, 3, "AutoFill, and the two Appearance cards")
         XCTAssertTrue(app.buttons["team.report.send"].firstMatch.exists, "a report card ready")
         XCTAssertTrue(app.descendants(matching: .any)["team.report.state"].firstMatch.exists, "a report sent")
         XCTAssertFalse(app.buttons["chat.composer.attach"].exists, "no + button")

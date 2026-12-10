@@ -14363,12 +14363,27 @@ thing", and "research how to do this properly and fix it properly"
   screen closes the side request: unfolding then shows the page alone, where before the pane
   came back on Messages. A launch on a phone or the Duo closed never opens Messages by itself
   (as before); there a pane left open on Messages comes back closed.
-- **Siblings checked.** Tabs (the switcher): `isShowingGallery` and `TabGalleryTransition`, its
-  own reversible run, no stored face. The sidebar's toggle: `duo.sidebarRequest`, a newest-run
-  token, its face drawn from the layout (`applySidebarToggle`). Site Comments, Reader, Find,
-  Listen, the page sheet's chips: built from the state when shown, no selected face kept
-  between. The side pane shared the fault's shape (every run's end acting on its own `open`)
-  and is fixed here.
+- **Siblings checked** (ShellUI, against dev of 2026-12-09 evening). Each tap reads a state that
+  is derived, never a control's face:
+  - Tabs (the switcher): `tabsButtonTapped` (`BrowserViewController+Tabs.swift:24`) reads
+    `isShowingGallery` (`+Gallery.swift:90`, derived from `tabsUI.gallery`);
+    `TabGalleryTransition` is its own reversible run; the button has no selected face. No change.
+  - The sidebar's toggle: `toggleSidebar` (`+SideTabs.swift:385`) reads the layout drawn from
+    `duo.sidebarRequest`; its face is drawn from the layout (`applySidebarToggle`, `:301`). No
+    change.
+  - The side pane: `toggleSidePane` (`+SidePane.swift:156`) reads `SidePaneUIState.isRequested`,
+    the owner itself (`:22`, written only by `set(requested:section:)`, `:30`). Converted here:
+    the divider's close and every run's end used to write or act on their own copy.
+  - Site Comments: the pill's glyph (`SiteComments/…+SiteComments.swift:158`) opens a sheet; the
+    glyph's only face is shown or hidden (`AddressPill.swift:685`), drawn from the page. No change.
+  - Reader: `openReader` (`+Tab.swift:1283`); "showing" is `ReaderPresenter.isShowing`
+    (`ReaderPresenter.swift:27`, the reader's web view exists). No stored face. No change.
+  - Listen: `applyListen` (`+Listen.swift:143`) draws the glyph from the player;
+    `listenUI.shownFace` (`:24`) only keeps a signpost from repeating, and decides nothing. No
+    change.
+  - Messages: the tap (`messagesEntryTapped`, `Messages/…+MessagesEntry.swift:78`) reads
+    `isMessagesOpen` (`Messages/…+Messages.swift:322`); the face is drawn in
+    `applyMessagesEntry` (`:94`). Converted here.
 - **Tests.** `MessagesButtonTapsTests`: 2 to 5 taps at 0, 50, 120 and 250 ms, 7 and 8 taps, Done
   mid-way, upright, on its side, while the window turns, across leaving the app; real touches
   with no wait. Each run: the last intent won, button = state = screen, at rest and at every
@@ -14408,14 +14423,21 @@ stays on the Messages sheet; it should dismiss then and just show me the link I 
   - A post card: the post viewer over the chat, which stays inside Messages by design
     (`openPostViewer`); its Open as Tab and a card's zoom into a tab close Messages as part of
     their own motion (`.placed`), as before.
+  - A link's menu (the post viewer's page over a chat), Open in New Tab, Open in Private Tab,
+    Open in Other Pane, and the "Opened in background" toast's Show (`tab(_:open:placement:)`):
+    give the page back. Open in Background and Open in New Window keep Messages.
   - A tab opened behind the one on screen, and a tab that changes under Messages by itself (one
     closed, a sync): never close Messages. Only a page someone asked to see does.
+  - A pane with the whole width, while the sheet or the switcher the page replaces is still
+    leaving: it gives the page its room at once (`showPageBesideSidePane(arriving:)`); the
+    divider's own gate, which waits for them, is for the person's own drags and keys.
 - **Coming back.** Messages keeps its place: the surface's controller stays, so opening Messages
   again is the same chat where it was.
 - **Tests.** `MessagesButtonTapsTests/testALinkFromAChatGivesThePageBack` (at rest, while
   Messages arrives, three in a row, after Done, after fast taps) and
   `testALinkFromOutsideGivesThePageBack` (a link from another app over a chat; reopening shows
-  the same chat), on a phone, the Duo closed and an iPad.
+  the same chat) and `testALinksMenuGivesThePageBackOnlyInFront` (New Tab closes Messages over
+  the page, Background keeps it), on a phone, the Duo closed and open, and an iPad.
 
 ## Site Comments: a tap on a person (2026-12-09, comment-person lane)
 

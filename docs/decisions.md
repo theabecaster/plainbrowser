@@ -15294,13 +15294,14 @@ the screen.
   scrolls its text; the same state asks (`asksStartFresh`), so one question at a time still
   holds. Sign Out's and Delete Account's shorter questions fit beside their controls at AX3 and
   keep the popover.
-- **Sign Out and Delete Account at the largest text size are alerts** (ship-gaps, 2026-12-10).
-  At AX5 their questions are taller than the room beside the control on iPhone SE and 17, and
-  the system laid the popover over the control, its arrow at the screen's bottom edge, the text
-  cut. From `FixedChoices.passportLeaveAlertFromAccessibilitySize` (AX5) they are alerts, on the
-  Passport and on the banned notice, held in the form they came up in as Start Fresh's is; below
-  it they stay popovers from their controls (AX3 and AX4 measured on iPhone SE). The tests ask
-  for the alert from that size and the popover below it (`assertDialog(alertFrom:)`).
+- **Sign Out and Delete Account at the two largest text sizes are alerts** (ship-gaps,
+  2026-12-10). At AX4 on iPhone SE, and at AX5 on SE and 17, their questions are taller than the
+  room beside the control, and the system laid the popover over it: at AX4 Sign Out's arrow
+  pointed at Delete Account, at AX5 at the screen's bottom edge, the text cut. From
+  `FixedChoices.passportLeaveAlertFromAccessibilitySize` (AX4) they are alerts, on the Passport
+  and on the banned notice, held in the form they came up in as Start Fresh's is; at AX3 they
+  stay popovers from their controls (measured on SE and 17). The tests ask for the alert from
+  that size and the popover below it (`assertDialog(alertFrom:)`).
 - **The same fix elsewhere:** the banned Passport's Sign Out and Delete Account
   (`BannedNoticeView` asks from each button, given `Questions`), History's Clear menu, and
   Downloads' Delete File (on the row). "This is a different account" after a sign-in is an alert:

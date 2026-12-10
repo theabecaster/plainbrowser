@@ -42,9 +42,9 @@ final class PassportDialogAnchorTests: XCTestCase {
 
     private static let signOutTitle = "Messages on this"
     private static let deleteTitle = "Your Passport, username and messages are deleted."
-    /// Sign Out's and Delete Account's questions are alerts from AX5
+    /// Sign Out's and Delete Account's questions are alerts from AX4
     /// (`FixedChoices.passportLeaveAlertFromAccessibilitySize`); Start Fresh's from AX1.
-    static let leaveAlertFrom = UIContentSizeCategory.accessibilityExtraExtraExtraLarge
+    static let leaveAlertFrom = UIContentSizeCategory.accessibilityExtraExtraLarge
     static let startFreshAlertFrom = UIContentSizeCategory.accessibilityMedium
 
     /// Asked, cancelled, asked again (nothing left stuck), then answered: the account signs out.

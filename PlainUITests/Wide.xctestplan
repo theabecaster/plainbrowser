@@ -42,6 +42,7 @@
         "StripSplitDragTests",
         "TabReorderTests",
         "TopBarOrderTests",
+        "CommentMentionTapTests/test40_aWideWindowOpensInTheFocusedPane()",
         "DarkPagesUITests/testInnerScreenSuggestionShowsOnceUnderTheTopBarAndStrip()",
         "DownloadsTests/testDownloadFromASplitPane()",
         "GestureTests/testPinchInASplitSummarizesTheFocusedPane()",

@@ -1,0 +1,139 @@
+#if DEBUG
+import XCTest
+
+/// A tap on a mention row (docs/research/comment-mentions-design.md §3): a new regular tab on the
+/// card's page, with Site Comments open over it at the comment. The row's tap is made up
+/// (`-PlainTestCommentMentionTap <host>/<comment> <page>`, Debug builds): it goes through the
+/// app's pending route with a scripted account, catch-up and stored card, and the sheet is the
+/// scripted thread (`-PlainTestComments`). At launch it is a cold start; with
+/// `-PlainTestCommentMentionTapLater` it comes when the test posts the Darwin notification, on a
+/// warm app. Each test names its §6 edge-case rows.
+@MainActor
+final class CommentMentionTapTests: XCTestCase {
+    private static let comment = "00000000-0000-7000-8000-0000000000cc"
+    private static let tapNotification = "dev.plain.test.commentMentionTap"
+
+    private var server: TestServer!
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        server = try startTestServer()
+    }
+
+    private func launch(thread: String, later: Bool = false) -> XCUIApplication {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += [
+            "-PlainTestComments", thread, "-PlainTestCommentsHost", "nytimes.com", "-PlainTestCommentsTintHold", "30",
+            "-PlainTestCommentMentionTap", "nytimes.com/\(Self.comment)", server.address("/long"),
+        ]
+        if later { app.launchArguments.append("-PlainTestCommentMentionTapLater") }
+        app.launch()
+        return app
+    }
+
+    private func sheet(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["siteCommentsSheet"].firstMatch
+    }
+
+    /// The comment the scripted thread opens at (`SiteCommentsFixture.shared`).
+    private func sharedComment(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Long reads are better in Reader here")).firstMatch
+    }
+
+    /// Posts the made-up row's tap to the running app.
+    private func tapRow() {
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(Self.tapNotification as CFString), nil, nil, true
+        )
+    }
+
+    /// The new tab loaded the card's page under the sheet.
+    private func expectPage(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].firstMatch.waitFor(timeout: 30), "the card's page loads", file: file, line: line)
+    }
+
+    // MARK: Cold start
+
+    /// Rows 30, 31: the tap launched Plain. The route waits for the window and the saved tabs,
+    /// then the page opens in a regular tab with the thread over it at the comment.
+    func test30_test31_aColdTapOpensANewTabWithTheCommentsAtTheComment() throws {
+        let app = launch(thread: "shared")
+        XCTAssertTrue(sheet(app).waitFor(timeout: 60), "the thread opens over the new tab")
+        XCTAssertTrue(sharedComment(app).waitFor(timeout: 30), "at the comment")
+        attachEveryScreen("cold-found")
+        // Under the sheet: the card's page, in a regular tab.
+        XCTAssertNotEqual(app.buttons["addressPill"].label, "Private Address")
+        sheet(app).swipeDown()
+        XCTAssertTrue(sheet(app).waitForAbsence(timeout: 10))
+        expectPage(app)
+        attachEveryScreen("cold-page")
+    }
+
+    /// Row 35: the comment is gone. The thread opens at its top with "This comment is no longer
+    /// here."
+    func test35_aColdTapOnAGoneCommentShowsTheNotice() throws {
+        let app = launch(thread: "shared-gone")
+        XCTAssertTrue(sheet(app).waitFor(timeout: 60), "the thread opens over the new tab")
+        XCTAssertTrue(app.descendants(matching: .any)["siteComments.gone"].firstMatch.waitFor(timeout: 30), "the notice above the thread")
+        attachEveryScreen("cold-gone")
+    }
+
+    // MARK: Warm
+
+    /// Rows 30, 33: Plain is running with the switcher up; the tap closes it and opens a new tab
+    /// beside the one there was, the thread over it.
+    func test30_test33_aWarmTapGivesWayThroughTheSwitcher() throws {
+        let app = launch(thread: "shared", later: true)
+        app.go(to: server.address("/a"), heading: "Page A")
+        app.buttons["tabs"].tap()
+        XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 10), "the switcher is up")
+        tapRow()
+        XCTAssertTrue(sheet(app).waitFor(timeout: 30), "the thread opens")
+        XCTAssertTrue(sharedComment(app).waitFor(timeout: 30), "at the comment")
+        XCTAssertFalse(app.scrollViews["tabGallery"].exists, "the switcher gave way")
+        attachEveryScreen("warm-found")
+        sheet(app).swipeDown()
+        XCTAssertTrue(sheet(app).waitForAbsence(timeout: 10))
+        expectPage(app)
+        // A new tab: Page A's is still there behind it.
+        app.buttons["tabs"].tap()
+        let cards = app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard")
+        XCTAssertTrue(waitUntil(timeout: 10) { cards.count == 2 }, "two tabs: the one there was and the new one")
+    }
+
+    /// Row 32: from the private side the window changes to the regular side first, and the page
+    /// opens in a regular tab.
+    func test32_aTapFromThePrivateSideOpensARegularTab() throws {
+        let app = launch(thread: "shared", later: true)
+        app.go(to: server.address("/a"), heading: "Page A")
+        app.pickInTabsMenu("menu.newPrivateTab")
+        XCTAssertTrue(waitUntil(timeout: 10) { app.buttons["addressPill"].label == "Private Address" }, "on the private side")
+        tapRow()
+        XCTAssertTrue(sheet(app).waitFor(timeout: 30), "the thread opens")
+        attachEveryScreen("private-found")
+        sheet(app).swipeDown()
+        XCTAssertTrue(sheet(app).waitForAbsence(timeout: 10))
+        expectPage(app)
+        XCTAssertNotEqual(app.buttons["addressPill"].label, "Private Address", "the regular side")
+        attachEveryScreen("private-page")
+    }
+
+    // MARK: Wide
+
+    /// Row 40: a wide window (the Duo's inner screen, an iPad) opens the page in the focused pane,
+    /// the thread as the centered form sheet.
+    func test40_aWideWindowOpensInTheFocusedPane() throws {
+        try skipUnlessAWideWindowIsPossible()
+        let app = launch(thread: "shared", later: true)
+        try XCTSkipUnless(app.windows.firstMatch.frame.width >= 600, "needs a wide window (Wide test plan)")
+        app.go(to: server.address("/a"), heading: "Page A")
+        tapRow()
+        XCTAssertTrue(sheet(app).waitFor(timeout: 30), "the thread opens")
+        XCTAssertTrue(sharedComment(app).waitFor(timeout: 30), "at the comment")
+        let window = app.windows.firstMatch.frame
+        let form = sheet(app).frame
+        XCTAssertLessThan(form.width, window.width, "a centered form sheet, not the whole window")
+        attachEveryScreen("wide-found")
+    }
+}
+#endif

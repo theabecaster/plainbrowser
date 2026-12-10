@@ -49,27 +49,28 @@ New items go under "Open" or "New".
   run. Next: mark the sheet ready only once that screen change's transition has completed
   (`Transaction.addAnimationCompletion`), and check whether a person's tap that early is
   dropped too.
-- **On the Duo's inner screen the Passport's sheet did not move under a test's header drag
-  with the keyboard up.** There it is a centered form sheet. `SheetDragTests` on the unfolded
-  Duo (Device Hub) saw no drag on any screen, on origin/dev with only the trace added
-  (0f2527cb6) as on the branch. It passes on the closed Duo and the iPhone 17, where the
-  check runs it. Not checked by hand, and the simulator's video of that screen failed to
-  record. Check on the Duo whether a person can drag it, and whether UIKit keeps a form sheet
-  still while the keyboard is up.
+- **On the Duo's inner screen no drag of the Passport's sheet was traced** when a test dragged
+  its header with the keyboard up. There it is a centered form sheet. `SheetDragTests` on the
+  unfolded Duo (Device Hub) traced no drag on any screen, on origin/dev with only the trace
+  added (0f2527cb6) as on the branch. It passes on the closed Duo and the iPhone 17, where the
+  check runs it. Whether the sheet moved is not known: not checked by hand, and the simulator's
+  videos of that screen hold no frames. Check on the Duo whether a person can drag it, and
+  whether UIKit keeps a form sheet still while the keyboard is up.
 
 ### UI test stalls (2026-12-10, signin-sheet-stutter)
 
-- **Coming back to Plain leaves a UIKit animation open for about a minute**, so XCUITest waits
-  60 s ("App animations complete notification not received") at the first step after the app
+- **Coming back to Plain leaves a UIKit animation open for up to two minutes**, so XCUITest
+  waits 60 s ("App animations complete notification not received") at a step after the app
   returns, and `LaunchTests.testReturnAfterALongTimeOpensAFreshSearchThatOpensANewTab` can run
-  past its 2-minute allowance (tier-1 FLAKY on the signin-sheet-stutter branch). On origin/dev
-  (602393076) 12 of 15 runs waited 60 s and 3 waited twice (130-166 s, a failure under the
-  allowance). The idle probe (`-PlainIdleProbe`) shows one open state each time, started in
-  `sceneWillEnterForeground`: `appDidReturn` → `AddressPill.beginEditing` →
-  `textFieldDidBeginEditing` → `updateStartForTyping` → `EmptyView.setReceded(_:animated:)` →
-  `Motion.animate` (a SwiftUI animation through `UIView.animate`), begun before the scene is
-  active. Next: run that change without animation while the scene is not yet active, then check
-  on a device that the start page looks right on return.
+  past the 2-minute allowance that tier runs set (tier-1 FLAKY on the signin-sheet-stutter
+  branch). On origin/dev (602393076, run without that allowance) 12 of 15 runs waited 60 s and
+  3 waited twice (130-166 s). The idle probe (`-PlainIdleProbe`) shows one open state each
+  time, started in `sceneWillEnterForeground`: `appDidReturn` → `AddressPill.beginEditing` →
+  `textFieldDidBeginEditing` → `queryChanged` → `updateStartForTyping` →
+  `EmptyTabView.setReceded(_:animated:)` → `Motion.animate` (a SwiftUI animation through
+  `UIView.animate`), begun before the scene is active. Next: run that change without animation
+  while the scene is not yet active, then check on a device that the start page looks right
+  on return.
 
 ### Open Copied Link (2026-12-09, copied-link-row design round)
 

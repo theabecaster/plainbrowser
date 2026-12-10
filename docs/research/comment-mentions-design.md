@@ -371,7 +371,8 @@ comment id includes that person again.
    one outbox card (`queued`). The recheck (the reservation still `waiting`, still eligible, no
    retraction of the comment, not cleared), the fresh `client_id`, the outbox row and `queued`
    commit in **one** transaction, so a Clear History and Data or a confirmed Delete in between
-   sends nothing. From then on the row keeps that `client_id`: an outbox row already holding it is
+   sends nothing. While a Delete of the comment is still pending (`deleting`), the reservation
+   stays `waiting` and nothing is sent; a confirmed Delete cancels it. From then on the row keeps that `client_id`: an outbox row already holding it is
    never added twice, and the recipient's replay record drops a repeat. The card goes in without
    touching the DM's saved draft. The reservations are written before the post is sent: if that
    write fails, the post is not sent and fails with today's line (a name is never published
@@ -407,6 +408,8 @@ comment id includes that person again.
      comment already gone, so a retry is safe, and an earlier request still in flight can only end
      the same way. A public read of the comment is never taken as the answer (a held comment reads
      as absent; a present one may yet be deleted by a request in flight). `204` → `confirmed`.
+     Each `DELETE`'s time (`last_sent_at`) is written before the request leaves, so a kill
+     mid-request never leaves an older time for `/mine` to settle against.
    - **A refusal** (`403`, `account_banned`, a session error) **of the first request** is definite:
      the comment is still there, the row ends, the cards stay, and an open thread puts the comment
      back with "Couldn't delete." (today's line). **After an unknown outcome**, a refusal or a
@@ -436,7 +439,9 @@ comment id includes that person again.
      lives, a mention card of that comment from this account that reaches this device later (a self
      copy from another device of the account) is taken back the same way on arrival. Its
      `comment_mention` rows: `queued` → `unsent`; `waiting` and `idle` → `cancelled`. An unsend
-     that fails is shown as any failed unsend in the DM.
+     that fails is shown as any failed unsend in the DM. The take-back is done (`unsends_done`)
+     only once every card's unsend is stored or definitely refused (gone, already unsent, past its
+     window); a failed read or write leaves it owed for the next upkeep.
 
    **Moderation does not change the outcome:** a Delete tapped within 2 minutes that leaves the
    comment gone takes the cards back even if moderation held it in between. Why: the writer's
@@ -495,7 +500,9 @@ chat.
    path (Messages, or the Passport), with no catch-up; a sign-out or account switch after that
    cancels the route. Then a **fresh catch-up made after the tap** (queue, settings, block list),
    `NotificationChoices.openWait` (10 s); past it or on a failure, "unknown". Waiting for the window
-   has no deadline. The route is cancelled if Plain goes to the background or the person starts
+   has no deadline. Each source must finish a full pass that began after the tap; a failure, a
+   list that kept changing, or a settings record left unread (a newer Plain's, or unreadable)
+   counts as a failure. The route is cancelled if Plain goes to the background or the person starts
    something else first. It goes to the front window when it runs.
 3. **Revalidate before touching the screen, and again in the opening turn.** The route looks the
    message up in the store: the same account; the message exists, is not unsent, hidden or covered
@@ -504,7 +511,11 @@ chat.
    check runs again synchronously in the turn that opens the tab. All true → the tab with the
    **stored** card's host, comment and page. Missing after the catch-up, anything false, or
    "unknown" → the chat path at once (the chat, else Messages, or the Passport), without leaving the
-   private side.
+   private side. The card is looked up at a known count of its chat's message changes. If the chat
+   changes before the opening turn (an unsend, a delete), the card is looked up again, at most
+   `FixedChoices.commentMentionRelookups` (3) times, then the chat path. The opening turn also needs
+   the count unchanged. A route cancelled before its opening turn (a newer tap, the background)
+   does nothing in that turn, not even the chat path.
 4. Whatever covers the window gives way (a sheet, the gallery, the Messages surface).
 5. **A regular tab** loads the page as content arriving from outside Plain:
    `tabForArrivingContent(private: false)` (fills the window's own fallback tab, else a new tab).

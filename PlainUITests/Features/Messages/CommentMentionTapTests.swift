@@ -120,7 +120,9 @@ final class CommentMentionTapTests: XCTestCase {
         // After the scroll: all of the row between the list's top and the composer.
         XCTAssertTrue(
             waitUntil(timeout: 10) {
-                let row = opened.frame
+                // Half a point of give: a row at the list's very top can sit a rounding error
+                // (1e-13) above it.
+                let row = opened.frame.insetBy(dx: 0, dy: 0.5)
                 return row.minY >= list.frame.minY && row.maxY <= min(list.frame.maxY, field.frame.minY)
             },
             "the comment is fully in view: \(opened.frame) in \(list.frame), composer at \(field.frame.minY)"

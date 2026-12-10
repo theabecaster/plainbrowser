@@ -431,8 +431,11 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    messages it held before.
 6. **Sign Out** of a device holding a joined key deletes it from the Keychain (after a question)
    before Sign Out returns, whatever is still to send. The sign-out's removal from the list and
-   its leftovers use a copy held in memory for that launch only: offline, or quit first, they are
-   dropped, and the device's entry goes at the account's next enrollment. Every other erase of
+   its settings left over (sealed only as they go) use a copy held in memory for that launch
+   only: offline, or quit first, they are dropped, and the device's entry goes at the account's
+   next enrollment. Its leftovers that are sealed already (history records, forgets, the saved
+   name) need no key: they wait on disk with the pending sign-out, as any device's, and go with
+   its session while the list is still signed by the key they were made under. Every other erase of
    the session (a sign-out finished at launch, a switch to another account) deletes it too.
    A Start Fresh on this device keeps its new key device-only too (marked made, with the key it
    replaced); a late copy of the replaced key in iCloud Keychain sits beside the new key's own

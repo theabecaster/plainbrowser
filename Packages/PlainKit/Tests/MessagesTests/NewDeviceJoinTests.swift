@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 @testable import Messages
 import MessagesCore
@@ -1088,6 +1089,68 @@ struct NewDeviceJoinTests {
         #expect(await new.engine.holdsJoinedKey())
         await new.engine.signOut()
         try await eventually("the joined key forgotten") { (try? new.secrets.read(.localAccountKey(account))) == nil }
+    }
+
+    /// A server answers a new code with "too many" and a wait below zero, or past any limit:
+    /// the code screen says to wait and asks again later; the app never traps on the number.
+    @Test func aServersWaitIsHeldToARange() async throws {
+        let server = FakeServer()
+        let (_, new) = try await twoPhones(server, fast: true)
+        await server.refuse("POST /v1/account/joins", times: 1, status: 429, code: "rate_limited", retryAfter: -1)
+        await new.engine.startJoinCode(isPad: false)
+        try await eventually("too many codes") {
+            if case .tooManyCodes = await new.probe.joinCode { true } else { false }
+        }
+        await new.engine.stopJoinCode()
+        let body = Data(#"{"error":"rate_limited","retry_after_s":1e300}"#.utf8)
+        let response = try #require(HTTPURLResponse(url: Self.base, statusCode: 429, httpVersion: nil, headerFields: ["Retry-After": "nan"]))
+        guard case .http(_, _, _, let huge) = MessagesAPI.error(status: 429, data: body, response: response) else { return }
+        #expect(huge == FixedChoices.messagesRetryAfterRange.upperBound)
+        guard case .http(_, _, _, let none) = MessagesAPI.error(status: 429, data: Data(), response: response) else { return }
+        #expect(none == nil)
+        guard case .http(_, _, _, let below) = MessagesAPI.error(status: 429, data: Data(#"{"error":"rate_limited","retry_after_s":-1}"#.utf8), response: response) else { return }
+        #expect(below == 0)
+    }
+
+    /// A phone let in by a scan signs out offline with history it has not sent up: its key goes at
+    /// once, and the sealed records wait with the sign-out, reaching the account once the network
+    /// is back.
+    @Test func aJoinedPhonesOfflineSignOutKeepsItsHistory() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "join-left-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let (old, new) = try await twoPhones(server, directory: directory)
+        await new.engine.startJoinCode(isPad: false)
+        let text = try await shownCode(new)
+        _ = try await old.engine.allowJoin(try await old.engine.inspectJoin(text: text))
+        try await eventually("ready") { await new.probe.account.isReady }
+        let account = try #require(ID16(uuidString: await new.accountID))
+        // Only the joined phone hears the message, and it cannot send it up.
+        await old.engine.setActive(false)
+        let ben = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore())
+        try await ben.signUp(name: "ben", handle: "ben")
+        await new.engine.setActive(true)
+        try await eventually("the stream") { await new.probe.connection == .connected }
+        await server.fail("/v1/history", times: 1000)
+        let ana = try await ben.engine.lookUp(handle: "ana")
+        let chat = try await ben.engine.openConversation(withAccount: ana.id)
+        _ = await ben.send("hi", in: chat)
+        try await eventually("waiting to go up") { await Self.unsent(new) > 0 }
+
+        for path in ["/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 1000) }
+        await new.engine.signOut()
+        await new.engine.leavingTask?.value
+        #expect(try new.secrets.read(.localAccountKey(account)) == nil)
+        for path in ["/v1/history", "/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 0) }
+        await new.engine.retryPendingSignOut()
+        #expect(await server.history["ana"]?.isEmpty == false, "the history went with the key")
+        #expect(await new.engine.pendingSignOutIDs().isEmpty)
+    }
+
+    /// Records a phone accepted and has not sent up yet.
+    static func unsent(_ d: TestDevice) async -> Int {
+        let store = await d.engine.store
+        return Int((try? await store?.read { db in try db.int("SELECT count(*) FROM history_out") ?? 0 }) ?? 0)
     }
 
     /// The scan lets the phone in and Messages starts at once: the stream runs with no return to

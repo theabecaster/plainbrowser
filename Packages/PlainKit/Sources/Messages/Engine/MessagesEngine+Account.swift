@@ -1220,8 +1220,9 @@ extension MessagesEngine {
         let held = token
         // A key a scan brought leaves the Keychain with Sign Out, not after it (§7.3: the phone
         // may be borrowed, and put away the moment it says signed out). What still needs it (the
-        // leftovers, sealed under it; the removal from the list, signed with it) gets a copy in
-        // memory, for this launch only: quit before it went, and it is dropped with the key.
+        // settings, sealed under it as they go; the removal from the list, signed with it) gets a
+        // copy in memory, for this launch only: quit before it went, and it is dropped with the
+        // key. What is sealed already waits on disk with the sign-out, as any phone's.
         let joinedKey = holdsJoinedKey() ? session.flatMap { ID16(uuidString: $0.accountID) }.flatMap(ownAccountKey) : nil
         var leftovers: SignOutLeftovers?
         if held != nil {
@@ -1232,7 +1233,23 @@ extension MessagesEngine {
         let kept = held.map(keepPendingSignOut) ?? true
         var unsaved: SignOutLeftovers?
         if kept, let leftovers, let raw = held.flatMap(Base64URL.decode), let id = PendingSignOuts.id(of: raw) {
-            if joinedKey == nil { saveLeftovers(leftovers, id: id) } else { unsaved = leftovers }
+            if joinedKey == nil {
+                saveLeftovers(leftovers, id: id)
+            } else {
+                // What is sealed already (history records, forgets, the saved name) needs no key
+                // to send: it waits with the sign-out on disk, as any phone's, and is never lost
+                // with the key. The settings are sealed only as they go: they go once, now, with
+                // the copy of the key in memory.
+                var sealed = leftovers
+                sealed.settings = []
+                sealed.settingsKnown = nil
+                saveLeftovers(sealed, id: id)
+                var settings = SignOutLeftovers(account: leftovers.account)
+                settings.settings = leftovers.settings
+                settings.settingsKnown = leftovers.settingsKnown
+                settings.accountKey = leftovers.accountKey
+                unsaved = settings.isEmpty ? nil : settings
+            }
         }
         await eraseLocal(deleteAccountKey: false)
         let unkept = kept ? nil : held
@@ -1241,8 +1258,8 @@ extension MessagesEngine {
         leavingTask = Task { await self.retryPendingSignOut(removing: removal, sending: joined, alsoSigningOut: unkept) }
     }
 
-    /// A joined key's leftovers, sent once by the Sign Out that made them with the copy of the key
-    /// it holds in memory (`signOut`), before its sign-out completes.
+    /// A joined key's settings left over, sent once by the Sign Out that made them with the copy of
+    /// the key it holds in memory (`signOut`), before its sign-out completes.
     struct JoinedLeftovers: Sendable {
         let left: SignOutLeftovers
         let token: String
@@ -1392,34 +1409,40 @@ extension MessagesEngine {
         func later(_ error: APIError) -> Bool { error.isUnknownOutcome || error.status == 429 }
         // The key they were made under, and no other: with the pin gone, a guess among the keys
         // iCloud Keychain holds could be a retired one.
-        let key: AccountKey
+        let key: AccountKey?
         if let held {
             key = held
         } else if let made = left.accountKey.flatMap(Bytes32.init) {
-            let found: AccountKey?
-            do { found = try accountKeyMatching(made, account: account) } catch { return false } // locked: the next try
-            // Gone from this phone (the account replaced it): nothing can be written under it.
-            guard let found else { return true }
-            key = found
+            // Gone from this phone: the account replaced it, or it was a key a scan brought,
+            // which left with Sign Out. What is sealed already may still go (below).
+            do { key = try accountKeyMatching(made, account: account) } catch { return false } // locked: the next try
         } else {
             guard let own = ownAccountKey(account) else { return true }
             key = own
         }
-        let keys = AccountData.Keys(key, account: account)
+        guard let made = key?.publicKey ?? left.accountKey.flatMap(Bytes32.init) else { return true }
+        // Settings are sealed as they go: without the key they cannot be.
+        if key == nil {
+            left.settings = []
+            left.settingsKnown = nil
+        }
         // Settings and the profile are written over the account's: only while this key is still
         // the account's. Under a key replaced since, they would hide the newer key's record from
-        // every device that holds it; they go instead.
-        if !left.settings.isEmpty || left.profile != nil {
+        // every device that holds it; they go instead. Without the key here, the records and
+        // forgets go only on the same condition: under a replaced key no one can read them.
+        if key == nil || !left.settings.isEmpty || left.profile != nil {
             do {
                 let answer: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
                 let head = try? answer.list?.parsed()
-                if head.map({ !$0.isSignedByOwnKey || $0.list.accountID != account || $0.list.accountKey != key.publicKey }) ?? true {
+                if head.map({ !$0.isSignedByOwnKey || $0.list.accountID != account || $0.list.accountKey != made }) ?? true {
+                    if key == nil { return true }
                     left.settings = []
                     left.settingsKnown = nil
                     left.profile = nil
                 }
             } catch {
                 if later(error) { return false }
+                if key == nil { return true }
                 left.settings = []
                 left.settingsKnown = nil
                 left.profile = nil
@@ -1450,7 +1473,8 @@ extension MessagesEngine {
         }
         // Settings and the profile: three conflicts in a row (other phones writing) keep them for
         // the next try; only a write, or a refusal that will not change, lets them go.
-        if !left.settings.isEmpty {
+        if !left.settings.isEmpty, let key {
+            let keys = AccountData.Keys(key, account: account)
             let known = left.settingsKnown.map { Self.settingsJSON($0) }
             var settled = false
             rounds: for _ in 0..<3 {

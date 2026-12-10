@@ -187,6 +187,8 @@ actor FakeServer: MessagesTransport {
     var lostAnswers: [String: Int] = [:]
     /// Requests whose method and path contain the key answer this status with this error code, this many times.
     var refusals: [String: (count: Int, status: Int, code: String)] = [:]
+    /// A refusal's `retry_after_s`, by the refusal's key (any number, as a server could send).
+    var refusalWaits: [String: Double] = [:]
     private(set) var requests: [String] = []
     private var requestsBy: [String: [String]] = [:]
     private(set) var streamConnects = 0
@@ -259,7 +261,10 @@ actor FakeServer: MessagesTransport {
     /// a server lying about it. Nil: the real 600.
     private var statedJoinLife: Int?
     func stateJoinLife(_ seconds: Int?) { statedJoinLife = seconds }
-    func refuse(_ path: String, times: Int, status: Int, code: String) { refusals[path] = (times, status, code) }
+    func refuse(_ path: String, times: Int, status: Int, code: String, retryAfter: Double? = nil) {
+        refusals[path] = (times, status, code)
+        refusalWaits[path] = retryAfter
+    }
     func count(_ path: String) -> Int { requests.filter { $0.contains(path) }.count }
     /// The same, for the requests one client made (its `Plain-Client` header): the Share
     /// extension's alone, apart from what the app's engine sends meanwhile.
@@ -629,7 +634,9 @@ actor FakeServer: MessagesTransport {
         // A refusal's key may name the method too ("PUT /v1/…").
         for (key, r) in refusals where r.count > 0 && "\(method) \(path)".contains(key) {
             refusals[key] = (r.count - 1, r.status, r.code)
-            return respond(request, r.status, ["error": r.code, "message": r.code])
+            var body: [String: Any] = ["error": r.code, "message": r.code]
+            if let wait = refusalWaits[key] { body["retry_after_s"] = wait }
+            return respond(request, r.status, body)
         }
         let (status, body) = handle(method, path, request)
         for (key, left) in lostAnswers where left > 0 && path.contains(key) {

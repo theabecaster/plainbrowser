@@ -753,6 +753,28 @@ Signposts: `messages.hidden.hide`, `messages.hidden.unhide`, `messages.hidden.sh
 `messages.hidden.showAll`, `messages.hidden.cover`, `messages.hidden.media` (events),
 `messages.hidden.ask` (interval).
 
+### Site Comments: mentions of friends (2026-12-10, comment-mentions lane)
+
+Rules: docs/decisions.md, "Site Comments: mentions of friends"; docs/research/comment-mentions-design.md
+(§1.6 the field, §2.1 the page, §3 the tap, §5 states). Behind the server's `PLAIN_COMMENT_MENTIONS`
+flag (off): with it off, nothing in this table shows.
+Code: `MentionFieldController` (shared with chats), `SiteCommentsField`, `SiteCommentsComposer`,
+`SiteCommentMentions`, `SiteCommentText`, `CommentMentionRoute`.
+
+| What | Shows when | Never |
+|---|---|---|
+| The strip of friends (above the field) | Signed in, the thread takes mentions, `@` at a word's start, an eligible friend matches: a friend with an active DM, not blocked, under 5 cards from this phone in 24 hours, not already in the field | Signed out, banned, read-only, while posting; once 5 people are in the comment; a pending request or a group-only member |
+| A picked name in the field (one unit, accent) | Its words are exactly the name it was picked as and the person is still eligible | Once edited: the whole name goes; a person no longer eligible: plain `@handle` |
+| The page capsule (above the field) | At least one name in the field and the page passes the rules (`https`, cleaned as for sharing, at most 2,048 bytes, the comment's host, whole in 3 lines at the current width and text size) | No mention; a private tab; a page that fails (the friend gets the site's home then); after `xmark`, for this draft |
+| A mention in a comment (semibold, accent) | The server returns it for that comment | After its friend used Remove My Name; with the flag off |
+| The "you" wash behind a name | The reader's own mention | Anyone else's |
+| Remove My Name (comment menu; incoming card menu) | A signed-in reader the visible comment mentions; an incoming mention card | Outgoing cards; someone else's mention; a deleted comment |
+| The opened-at tint | The sheet opened from a mention tap or a shared comment: that comment's ground holds the accent, then fades | Any other open |
+
+Signposts: `comments.mention.suggest` (interval), `comments.mention.pick`, `comments.mention.send`,
+`comments.mention.open`, `comments.mention.remove`, `comments.mention.unsend` (intervals unless
+marked).
+
 ### Messages: mentions (2026-12-09, group-mentions lane)
 
 Rules: docs/decisions.md, "Messages: group mentions"; docs/research/group-mentions-design.md.

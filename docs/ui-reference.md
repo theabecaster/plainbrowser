@@ -606,6 +606,28 @@ Rules: docs/state-rules.md, "Messages: mentions"; docs/decisions.md, "Messages: 
   person; VoiceOver: "Open Ana".
 - **The list:** `@` before the count of a group that mentions the user, until read.
 
+## Mentions in Site Comments (2026-12-10, comment-mentions lane)
+
+Rules: docs/state-rules.md, "Site Comments: mentions of friends"; design in
+docs/research/comment-mentions-design.md §5.
+
+- **The same `@` as in a group.** The comment field uses the chat's mention controller: the same
+  strip, rows, pick, unit Backspace and keys. Only friends show. A pick puts the name in; Post sends
+  `@handle` with where it sits. No counter, no "will be notified" line, no toast.
+- **The page capsule:** when a name is in the field, the exact address to be sent shows above it
+  (scheme left out, footnote, up to 3 lines) with `xmark` to leave it out. VoiceOver: "Page, " and
+  the address; the `xmark` is "Leave Out Page". It comes and goes as the reply capsule.
+- **In a comment:** a mention shows by its name, semibold in the accent; the reader's own has the
+  "you" wash. A tap opens the person. VoiceOver reads the name in place, and each mention is its
+  own button after the text.
+- **Remove My Name** (`person.crop.circle.badge.minus`) in the comment's menu for a reader it
+  mentions, and on an incoming mention card. No confirmation; the name crossfades to plain words.
+  On failure one alert: "Couldn't remove your name."
+- **A tap on the notification or card** opens the page in a regular tab with the comments open at
+  that comment: the list brings it fully into view, its ground takes the accent on `Motion.quick`
+  and fades on the crossfade (tint only, no scale); VoiceOver focus lands on it, nothing spoken
+  added. Under Reduce Motion the tint comes and goes on linear fades.
+
 ## Hidden messages (2026-12-08, hidden-media lane)
 
 Rules: docs/state-rules.md, "Messages: hidden messages"; docs/decisions.md, "Hidden messages".

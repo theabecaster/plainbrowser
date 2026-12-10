@@ -1042,6 +1042,20 @@ the countdown members is skipped, never a refused bundle (#7, R13). Left by desi
 0034 as assigned, so this branch alone has a gap until 0031 to 0033 land (#1); the server refuses to
 start on the gap, which is the intended guard.
 
+Neon round (`c-code-neon.md`): 8 blocking, 8 minor. Fixed: a pushed card whose message is not here
+waits for a queue read that finished after it was seen, and that read starts at once, in the
+background too (#1); Live Activities on or off are sent at launch and at every foreground, one push
+registration runs at a time, and sign-out registers afresh (#2); an environment change drops the
+activity token, and the token takes its own lock (#3); an empty channel list deletes nothing and a
+refused provider token is dropped (#4); a restore drops the backup's countdowns and their jobs (#5);
+the start job asks again who may get it (ban, block either way, leave, mute) (#6); a ban ends the
+cards of countdowns at Now too (#7); a channel is counted only once stored (#8); a resent copy under
+a new id carries no countdown (#10); a change must be a message, never a reaction (#13); a purge is
+no zero (#14.1). Left, minor: a pushed card the server ended may be recorded as dismissed (#9); a
+duplicate may be ended twice and cards are updated each pass (#11); unicode-escaped member names
+(#12); the purge's auth flag and notify (#14.2, #14.3); the moved-to read and the running count in
+the ops view (#15); `e` is a number of seconds, declared `Double` (#16).
+
 ## 15. Device checklist (the lead runs it; test phone only, never the Duo)
 
 Start state for every row: Plain Dev from the lane's branch, signed in on the test phone and on a

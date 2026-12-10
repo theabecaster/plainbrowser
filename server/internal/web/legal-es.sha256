@@ -1,4 +1,9 @@
-# The English each Spanish courtesy translation follows: sha256 of privacy.md and terms.md.
-# scripts/l10n.py lint fails when one differs; update the .es.md, then this line (shasum -a 256).
+# The English each Spanish courtesy translation follows (privacy.md, terms.md), and the Spanish
+# text the owner approved (privacy.es.md, terms.es.md): sha256 of each, `shasum -a 256 <file>`.
+# scripts/l10n.py lint fails when a file differs from its line. English changed: update the
+# Spanish, show the owner the changed Spanish sentences, then record both lines with the date.
 49317042414d699c3f0fdd2fb0ac72938659617278d0d2c06560244e7d3dac94  privacy.md
 9b25791e3d5c1ca3e0e205064e34dffa9b80f81c3090f5b56a7ede229719d0ea  terms.md
+# Spanish approved by the owner 2026-12-10 ("looks good, i read the spanish").
+de37da20cec73bf36238f88c4f4b7779350d838fc54c6eb7cfac107a59e5f988  privacy.es.md
+9c839ce5df55427d3e2025a0ab577e3d63040d74354c84bc0a2fa9f5d9e484ac  terms.es.md

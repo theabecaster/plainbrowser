@@ -742,6 +742,11 @@ def legal_problems():
         if recorded.get(name) != now:
             out.append(f"(c) {LEGAL_DIR}/{name} changed: bring {es} up to date, then record the English's "
                        f"sha256 in {LEGAL_HASHES} (shasum -a 256 {name})")
+        # The Spanish wording is the owner's approved text: a change is a new approval.
+        es_now = hashlib.sha256(open(os.path.join(ROOT, LEGAL_DIR, es), "rb").read()).hexdigest()
+        if recorded.get(es) != es_now:
+            out.append(f"(c) {LEGAL_DIR}/{es} differs from the Spanish the owner approved: show him the "
+                       f"changed sentences, then record its sha256 and the approval date in {LEGAL_HASHES}")
     return out
 
 

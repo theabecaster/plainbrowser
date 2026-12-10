@@ -69,7 +69,9 @@ final class PassportDialogAnchorTests: XCTestCase {
 
     /// Asked twice, cancelled twice: the choice stays where it was.
     func testStartFreshAsksFromItsButton() {
-        let app = launch("setup-missing", ready: "passportStartFresh")
+        // The setup's words first: at the largest text sizes they fill an iPhone SE, and the
+        // lazy list makes the button only once scrolled to.
+        let app = launch("setup-missing", ready: "passportSetupMissing")
         let button = app.buttons["passportStartFresh"]
         reach(button, in: app, "Start Fresh")
         for round in 0..<2 {
@@ -220,11 +222,15 @@ extension XCTestCase {
         if cancel.exists, cancel.isWhollyVisible(in: window) {
             cancel.tap()
         } else {
-            let keepOff = [frame.insetBy(dx: -24, dy: -24)] + (anchorNow.map { [$0.insetBy(dx: -16, dy: -16)] } ?? [])
-            // Clear of the screen's edges (the Duo's inner screen keeps its system bar along one).
-            let points = stride(from: 0.15, through: 0.85, by: 0.05).flatMap { y in
-                stride(from: 0.2, through: 0.8, by: 0.15).map { x in CGPoint(x: window.minX + window.width * x, y: window.minY + window.height * y) }
-            }
+            let keepOff = [frame.insetBy(dx: -12, dy: -12)] + (anchorNow.map { [$0.insetBy(dx: -12, dy: -12)] } ?? [])
+            // The free point nearest the window's middle, never within 4% of its sides or 8% of
+            // its top and bottom (the status bar, the home indicator, the Duo's inner system bar
+            // along one side). At the accessibility text sizes a popover can cover the whole
+            // middle of an iPhone SE (round of 2026-12-10), so the search runs to those margins.
+            let centre = CGPoint(x: window.midX, y: window.midY)
+            let points = stride(from: 0.08, through: 0.92, by: 0.02).flatMap { y in
+                stride(from: 0.04, through: 0.96, by: 0.04).map { x in CGPoint(x: window.minX + window.width * x, y: window.minY + window.height * y) }
+            }.sorted { hypot($0.x - centre.x, $0.y - centre.y) < hypot($1.x - centre.x, $1.y - centre.y) }
             guard let away = points.first(where: { p in !keepOff.contains { $0.contains(p) } }) else {
                 XCTFail("no point to tap away from the popover: popover \(frame), window \(window)", file: file, line: line)
                 return

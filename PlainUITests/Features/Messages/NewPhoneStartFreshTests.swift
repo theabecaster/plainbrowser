@@ -60,6 +60,17 @@ final class NewPhoneStartFreshTests: XCTestCase {
             XCTFail("no Start Fresh on the list")
             return
         }
+        // At the largest text sizes the setup's words push the button below the screen: the
+        // view scrolls to it.
+        let window = app.frameWindow.frame
+        let pane = app.scrollViews["messages.emptyScroll"].firstMatch
+        if pane.exists, !query.allElementsBoundByIndex.contains(where: { $0.isWhollyVisible(in: window) }) {
+            let region = pane.frame.intersection(window)
+            // The copy in this pane (a hidden copy of Messages may hold the same names).
+            if let mine = query.allElementsBoundByIndex.first(where: { $0.frame.midX >= region.minX && $0.frame.midX <= region.maxX }) {
+                XCTAssertTrue(scroll(app, until: mine, isWhollyVisibleIn: region), "Start Fresh can't be brought on the screen: \(mine.frame) in \(region)")
+            }
+        }
         var element: XCUIElement?
         for _ in 0..<20 {
             element = query.allElementsBoundByIndex.first { $0.isWhollyVisible(in: app.frameWindow.frame) && $0.isHittable }

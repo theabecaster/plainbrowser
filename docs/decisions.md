@@ -14750,4 +14750,14 @@ edge-case table with its three review rounds: docs/research/chat-timer-plan.md.
   the causes of every tier B finding. Cost: a sender's modified client can make its own card's time
   differ from its bubble; the hourly cap now only hides the choice and skips the server's card, it
   no longer makes a countdown text.
+- **An answer shows on the card at once** (owner, 2026-12-10: "Answer must show at once."). The cut
+  proposed after gate round 10 (Plain never redraws a card the server started, so a tapped In or
+  Late would show there only at the card's next update) was rejected. Plain redraws a pushed card
+  whenever its record changes. The owner added the same day: "stop cutting corners, do it
+  properly": no behaviour is cut to pass a review, and the gate is both reviewers with no blocking
+  finding. How the redraw stays safe (plan §13.4): every card write carries a stamp that names
+  exactly one content, and Plain redraws by re-sending the card's own content at that content's own
+  stamp, which ActivityKit does not treat as older. So Plain needs no counter, no budget of
+  redraws and no clock, and a server write it has not seen always wins. Why: the round 10 findings
+  all came from Plain squeezing its own stamps into the gaps between the server's.
 - Dependencies: none new (ActivityKit and AppIntents are Apple's).

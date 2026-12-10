@@ -387,8 +387,9 @@ private final class DebugFrameWatch: NSObject {
 /// surface; the pane's slide or the divider's span for the pane) and the frames' real time dt.
 /// A spring's acceleration is ω²·x + 2ζω·v for its distance x to the target (at most L) and speed v:
 /// - Speed: no edge faster than ω·L (from rest a spring peaks near 0.37·ω·L).
-/// - Acceleration: an edge's speed changes by at most (ω²·L + 2ω·v') · 1.1 · dt, plus 2 pt of
-///   rounding over the frame, where v' is the speed at the frame's start plus what ω²·L adds in dt. A frame that departs from that by δ points is caught when δ is
+/// - Acceleration: an edge's average speed over a frame differs from the frame before's by at most
+///   (ω²·L + 2ω·v') · 1.1 · (dt₁ + dt₂) / 2, plus 2 pt of rounding over each, where v' is the
+///   earlier speed plus what ω²·L adds over both (late frames widen the bound with their time). A frame that departs from that by δ points is caught when δ is
 ///   above about 1.1·ω²·L·dt² + 2 pt (≈ 37 pt for a 300 pt pane at 60 Hz, a quarter of that
 ///   at 120 Hz). Motion that keeps inside the bound every frame is what a spring can do, and is
 ///   not told apart from one.
@@ -428,8 +429,8 @@ private final class DebugDrawnMotion {
     private var last: (time: CFTimeInterval, sample: Sample?)?
     /// The edges' speeds between the last two frames; or, the frame after it came into sight, the
     /// most a spring from rest could have reached.
-    private var speed: [CGFloat]?
-    private var speedFromRest: CGFloat?
+    private var speed: (edges: [CGFloat], dt: CGFloat)?
+    private var speedFromRest: (bound: CGFloat, dt: CGFloat)?
     private static let omega = 2 * CGFloat.pi / 0.32
     private static let slack: CGFloat = 1.1
 
@@ -450,7 +451,7 @@ private final class DebugDrawnMotion {
             speedFromRest = nil
         case (nil, let now?):
             speed = nil
-            speedFromRest = pull * slack * dt
+            speedFromRest = (pull * slack * dt, dt)
             let reach = 0.5 * pull * dt * dt * slack + 2
             if now.depth > reach, now.opacity > 0.05 + 12 * dt {
                 pop("in,f\(frame),d\(Int(now.depth)),max\(Int(reach)),o\(Self.text(now.opacity))")
@@ -471,26 +472,32 @@ private final class DebugDrawnMotion {
                 pop("opacity,f\(frame),\(Self.text(before.opacity))>\(Self.text(now.opacity))")
             }
             let edges = zip(now.edges, before.edges).map { ($0 - $1) / dt }
-            let rounding = 2 / dt
             for index in edges.indices {
                 let moving = edges[index]
-                if abs(moving) > omega * travel + rounding {
-                    pop("fast,f\(frame),e\(index),\(Int(moving)),max\(Int(omega * travel + rounding))")
+                if abs(moving) > omega * travel + 2 / dt {
+                    pop("fast,f\(frame),e\(index),\(Int(moving)),max\(Int(omega * travel + 2 / dt))")
                     break
                 }
-                let was = speed?[index] ?? 0
-                let known = speed != nil || speedFromRest != nil
-                guard known else { continue }
-                let start = speed != nil ? abs(was) : (speedFromRest ?? 0)
-                // The speed within the frame is at most the start's plus what the pull adds in dt.
-                let within = start + pull * slack * dt
-                let allowed = (pull + 2 * omega * within) * slack * dt + rounding + (speed == nil ? start : 0)
+                // Two average speeds, over the interval before and this one: their difference is
+                // the acceleration over half of each, and each carries its own rounding.
+                let was: CGFloat, start: CGFloat, earlier: CGFloat
+                if let speed {
+                    (was, start, earlier) = (speed.edges[index], abs(speed.edges[index]), speed.dt)
+                } else if let speedFromRest {
+                    (was, start, earlier) = (0, speedFromRest.bound, speedFromRest.dt)
+                } else {
+                    continue
+                }
+                let span = (earlier + dt) / 2
+                // The speed over both intervals is at most the start's plus what the pull adds.
+                let within = start + pull * slack * (earlier + dt)
+                let allowed = (pull + 2 * omega * within) * slack * span + 2 / dt + 2 / earlier + (speed == nil ? start : 0)
                 if abs(moving - was) > allowed {
                     pop("jump,f\(frame),e\(index),\(Int(was))>\(Int(moving)),max\(Int(allowed))")
                     break
                 }
             }
-            speed = edges
+            speed = (edges, dt)
             speedFromRest = nil
         }
     }

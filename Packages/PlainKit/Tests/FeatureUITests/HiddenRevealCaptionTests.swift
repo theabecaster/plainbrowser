@@ -48,7 +48,9 @@ struct HiddenRevealCaptionTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(clipped > 5, "the opening was sampled: \(clipped) frames")
-        #expect(cut.isEmpty, "words shown cut by the outline:\n\(cut.prefix(6).joined(separator: "\n"))")
+        let holds = cell(photo.id, controller)?.debugCaptionHolds ?? []
+        #expect(cut.isEmpty, "words shown cut by the outline:\n\(cut.prefix(6).joined(separator: "\n"))\nholds:\n\(holds.joined(separator: "\n"))")
+        print("caption holds:", holds)
     }
 
     private func cell(_ id: UUID, _ controller: ConversationViewController) -> ChatMessageCell? {

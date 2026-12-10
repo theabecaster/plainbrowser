@@ -709,10 +709,14 @@ final class ChatMessageCell: UICollectionViewCell {
         // they are in.
         if needed <= 0, textLabel.layer.animation(forKey: "opacity") != nil { return }
         let alpha = textLabel.alpha
+        let delay = Motion.time(of: Motion.contentSpring, toReach: needed)
+        #if DEBUG
+        debugCaptionHolds.append("from \(from) to \(to) words \(words) share \(needed) delay \(delay) at \(CACurrentMediaTime())")
+        #endif
         textLabel.layer.removeAnimation(forKey: "opacity")
         textLabel.alpha = 0
         UIView.animate(
-            withDuration: Motion.suggestionFade, delay: Motion.time(of: Motion.contentSpring, toReach: needed),
+            withDuration: Motion.suggestionFade, delay: delay,
             options: [.curveLinear, .allowUserInteraction]
         ) { self.textLabel.alpha = alpha }
     }
@@ -813,6 +817,9 @@ final class ChatMessageCell: UICollectionViewCell {
     }
 
     #if DEBUG
+    /// Each caption hold of this row, as set up (`HiddenRevealCaptionTests`).
+    var debugCaptionHolds: [String] = []
+
     /// A photo's caption as drawn now: its words, their opacity, and the opening outline it shows
     /// through (nil once the outline is gone), all in `liftView`'s space (`HiddenRevealCaptionTests`).
     func debugCaptionClip() -> (words: CGRect, opacity: Float, outline: CGRect?)? {

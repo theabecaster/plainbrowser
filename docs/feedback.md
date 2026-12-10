@@ -4,7 +4,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
-- **Archive after a day by default (owner, 2026-12-09):** "change the default clean up for tabs to one day, I like it better." Built on branch `tab-cleanup-day`, not merged: `FixedChoices.defaultArchiveAfter` is One Day. Anyone who has any value stored keeps it (Settings stores all values when one changes). The first pass archives every tab idle for a day at once; they stay in Archived Tabs for 30 days. Decision: "Archive after a day by default, again".
+- **Archive after a day by default (owner, 2026-12-09):** "change the default clean up for tabs to one day, I like it better." Built on branch `tab-cleanup-day`, not merged: `FixedChoices.defaultArchiveAfter` is One Day. Owner, asked about testers with One Week saved: "everyone gets one day": a one-time change at first launch turns a saved One Week into One Day and touches no other value. The first pass archives every tab idle for a day at once (up to the archive room of 1,000 tabs, longest idle first; the switcher says "N tabs archived · Show"); they stay in Archived Tabs for 30 days. Decision: "Archive after a day by default, again".
 
 - **Mention people in group chats (owner, 2026-12-09):** "in group chats I should be able to tag
   group members; see how iMessage does this and replicate, but fitted to our own style and

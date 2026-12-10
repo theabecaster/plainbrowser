@@ -53,13 +53,14 @@ public final class NoticesCenter {
     /// so a toast lost with the process would never come again. A claim under way is kept here
     /// too, at the revision it sends, so one place says what a later open may owe.
     @ObservationIgnored public private(set) var heldToast: Toast?
-    /// When Notices or the ban notice drew each entry (`toldAt`), on the `toldTick` count: a
-    /// claim under way then is not kept for a later open.
+    /// When Notices or the ban notice drew each entry at each revision (`toldAt`), on the
+    /// `toldTick` count: a claim under way then is not kept for a later open. By revision: an
+    /// older revision drawn never stands for a newer one.
     @ObservationIgnored private var toldTick = 0
     /// Notices or the ban notice drew these entries: the shell takes its notice toast away if it
     /// tells one of them, so nothing says it twice on screen.
-    @ObservationIgnored public var onTold: ((Set<String>) -> Void)?
-    @ObservationIgnored private var toldAt: [String: Int] = [:]
+    @ObservationIgnored public var onTold: ((Set<ModerationNotice.Key>) -> Void)?
+    @ObservationIgnored private var toldAt: [ModerationNotice.Key: Int] = [:]
     public private(set) var isLoadingMore = false
     /// Under way: the first read, or acknowledging what the screen is about to draw.
     public private(set) var isWorking = false
@@ -242,7 +243,8 @@ public final class NoticesCenter {
             notices += page.notices.filter { !known.contains($0.id) }.compactMap { merged($0, at: started) }
             next = page.next
         } catch {
-            guard generation == self.generation, !Task.isCancelled else { return }
+            // A page of an older list (the list was read again meanwhile) says nothing of this one.
+            guard generation == self.generation, epoch == listEpoch, !Task.isCancelled else { return }
             if case .unavailable = error { handle(error, line: false) } else { pageFailed = true }
         }
     }
@@ -485,7 +487,7 @@ public final class NoticesCenter {
             if let spending { release(spending) }
             spending = nil
             if let key = keys.first(where: { $0.id == candidate.id }), let entry = notice(key.id), entry.rev == key.rev,
-               let kind = NoticeRules.toastKind(entry), !told(id: key.id, since: claimedAt) {
+               let kind = NoticeRules.toastKind(entry), !told(key, since: claimedAt) {
                 spending = Toast(id: entry.id, kind: kind, host: entry.host, session: session, rev: entry.rev, claimedAt: claimedAt)
                 keep(spending)
             }
@@ -533,10 +535,10 @@ public final class NoticesCenter {
     }
 
     /// Notices (every entry) or the ban notice (its own) showed the toast's entry after `tick`.
-    private func told(_ toast: Toast, since tick: Int) -> Bool { told(id: toast.id, since: tick) }
+    private func told(_ toast: Toast, since tick: Int) -> Bool { told(.init(id: toast.id, rev: toast.rev), since: tick) }
 
-    private func told(id: String, since tick: Int) -> Bool {
-        (toldAt[id] ?? -1) > tick
+    private func told(_ key: ModerationNotice.Key, since tick: Int) -> Bool {
+        (toldAt[key] ?? -1) > tick
     }
 
     /// A held toast still tells the decision as it stands. The list is the evidence: an entry
@@ -585,12 +587,12 @@ public final class NoticesCenter {
 
     /// Notices drew these entries' rows, or the ban notice drew the ban: a toast for one of them
     /// would tell it twice. Only an entry drawn counts: one never scrolled to keeps its toast.
-    public func told(_ ids: Set<String>) {
+    public func told(_ keys: Set<ModerationNotice.Key>) {
         toldTick += 1
-        onTold?(ids)
-        for id in ids { toldAt[id] = toldTick }
+        onTold?(keys)
+        for key in keys { toldAt[key] = toldTick }
         // Kept for later, or a claim under way: told now, so no later open or launch says it again.
-        if let held = heldToast, ids.contains(held.id) { keep(nil) }
+        if let held = heldToast, keys.contains(.init(id: held.id, rev: held.rev)) { keep(nil) }
     }
 
     /// The gravest unseen entry that deserves a toast, looking past the first page while the

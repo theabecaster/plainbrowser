@@ -30,7 +30,7 @@ extension BrowserViewController {
             // Notices or the ban notice drew its entry while it shows (an iPad's sheet leaves the
             // page in view): the entry is on screen there, so the toast goes.
             center.onTold = { [weak self] ids in
-                guard let self, ids.contains(toast.id),
+                guard let self, ids.contains(where: { $0.id == toast.id }),
                       self.tabsUI.toast.message == toast.message else { return }
                 self.tabsUI.toast.hide(animated: true)
             }

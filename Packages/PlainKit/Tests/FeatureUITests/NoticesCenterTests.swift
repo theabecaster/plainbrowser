@@ -447,7 +447,7 @@ import Testing
         #expect(again.id == toast.id && again.rev == toast.rev)
         #expect(await server.acknowledged.count == calls, "no second claim")
         center.hold(again)
-        center.told(["r1"])
+        center.told([.init(id: "r1", rev: 1)])
         center.beginOpen()
         #expect(await center.claimToast() == nil, "Notices told it: never twice")
     }
@@ -531,7 +531,7 @@ import Testing
         await server.add(Self.removed(), toast: true)
         await center.becameActive()
         let toast = try #require(await center.claimToast())
-        center.told(["r1"])
+        center.told([.init(id: "r1", rev: 1)])
         center.hold(toast)
         center.beginOpen()
         #expect(await center.claimToast() == nil)
@@ -544,11 +544,11 @@ import Testing
         await center.becameActive()
         let toast = try #require(await center.claimToast())
         center.hold(toast)
-        center.told(["b1"])
+        center.told([.init(id: "b1", rev: 1)])
         center.beginOpen()
         #expect(await center.claimToast()?.id == "r1")
         center.hold(toast)
-        center.told(["r1"])
+        center.told([.init(id: "r1", rev: 1)])
         center.beginOpen()
         #expect(await center.claimToast() == nil)
     }
@@ -746,7 +746,7 @@ import Testing
         box.defaults = defaults
         let hooked = Hooked(server: server) { path in
             guard path.hasSuffix("/notices/seen"), let center = box.center else { return }
-            center.told(["r1"])
+            center.told([.init(id: "r1", rev: 1)])
             box.keptAfterTold = box.defaults?.dictionary(forKey: NoticesCenter.pendingKey) != nil
         }
         let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now }, defaults: defaults)
@@ -786,7 +786,7 @@ import Testing
         let later = try #require(box.later)
         #expect(center.heldToast == later)
         #expect(defaults.dictionary(forKey: NoticesCenter.pendingKey) != nil)
-        center.told(["r1"])
+        center.told([.init(id: "r1", rev: 1)])
         #expect(center.heldToast == nil && defaults.dictionary(forKey: NoticesCenter.pendingKey) == nil)
     }
 
@@ -804,7 +804,7 @@ import Testing
         let hooked = Hooked(server: server) { path in
             // The page read that checks the kept toast.
             guard box.hooked, path.hasSuffix("/notices"), let center = box.center else { return }
-            center.told(["r1"])
+            center.told([.init(id: "r1", rev: 1)])
         }
         let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now }, defaults: defaults)
         box.center = center
@@ -895,7 +895,7 @@ import Testing
         await center.becameActive()
         center.hold(try #require(await center.claimToast()))
         await center.becameActive()
-        center.told(Set(center.notices.map(\.id)))
+        center.told(Set(center.notices.map(\.key)))
         center.beginOpen()
         #expect(await center.claimToast()?.id == "r1")
     }
@@ -947,6 +947,27 @@ import Testing
         await center.becameActive()
         #expect(await center.claimToast()?.id == "r1")
         #expect(await !server.calls.contains("one"), "found by reading on")
+    }
+
+    // MARK: Review round 17 (Codex)
+
+    /// Notices drew the entry while its claim was with the server, and the decision moved on
+    /// meanwhile: the newer revision the claim then acknowledged still gets its toast.
+    @Test func anOlderRevisionDrawnNeverStandsForANewerOne() async throws {
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), toast: true)
+        let box = CenterBox()
+        let hooked = Hooked(server: server) { path in
+            guard path.hasSuffix("/notices/seen"), !box.hooked, let center = box.center else { return }
+            box.hooked = true
+            center.told([.init(id: "r1", rev: 1)])
+            await server.operatorChanges("r1") { $0.state = .reversed; $0.restored = true }
+        }
+        let center = NoticesCenter(client: NoticesClient(transport: hooked, now: { Self.now }), now: { Self.now })
+        box.center = center
+        await center.becameActive()
+        let toast = try #require(await center.claimToast())
+        #expect(toast.rev == 2 && toast.kind == .restored)
     }
 
     // MARK: Wording

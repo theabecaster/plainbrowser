@@ -30,7 +30,7 @@ struct BannedAppealSection: View {
                     .transition(.opacity)
                     // Drawn, at each revision it shows: no toast says it again (another entry's
                     // toast waits).
-                    .task(id: ban.key) { notices.told([ban.id]) }
+                    .task(id: ban.key) { notices.told([ban.key]) }
                 standing(ban)
                     .transition(.opacity)
             } else {

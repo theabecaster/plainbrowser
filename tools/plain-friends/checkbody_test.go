@@ -22,6 +22,8 @@ func TestCheckBody(t *testing.T) {
 		{`{"t":"unsend","target":"01a23e59-d788-77ed-85e7-19a7d552df44","target_seq":3}`, proto.ClassControl, proto.NotifyRetract, true},
 		{`{"t":"unsend","target":"01a23e59-d788-77ed-85e7-19a7d552df44","target_seq":3}`, proto.ClassMessage, proto.NotifyNormal, false},
 		{`{"t":"card","url":"http://x.com/a"}`, proto.ClassMessage, proto.NotifyNormal, false},
+		{`{"t":"file"}`, proto.ClassMessage, proto.NotifyPing, true},        // a file sent as a reply pings
+		{`{"t":"file"}`, proto.ClassMessage, proto.NotifyNone, false},       // §8: a file is normal or ping
 		{`{"t":"met","n":"x"}`, proto.ClassMessage, proto.NotifyNone, true}, // unknown kind
 		{`{"t":"sync","op":"prefs"}`, proto.ClassControl, proto.NotifyNone, false},
 	}

@@ -15020,6 +15020,9 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
   and does not continue across opens, so a removal behind 150 newer unseen holds and report outcomes
   is listed in Notices without a toast; that many quiet entries is not a real account's state, and
   each open reading further would cost every open.
+- **A notice toast goes when its entry is on screen:** on an iPad the Passport is a form sheet
+  over the page, so a toast that came just before it stayed in view beside the same answer. When
+  Notices or the ban notice shows the entry, the toast leaves (`NoticesCenter.onTold`).
 - **Review round 4 (two Codex reads; Neon out of quota):** a toast the server agreed to but
   that could not show (a sheet came up, or Plain left the front, while it answered) is held and
   shows at the next free open with no second claim; Notices or the ban notice showing first drops

@@ -146,14 +146,12 @@ public enum SecretItem: Hashable, Sendable {
     /// server can sign one with a key it made), so it is never written over. It serves again if
     /// a list it signs comes back. Only Delete Account deletes it.
     case keptAccountKey(ID16, Bytes32)
-    /// The token of a session of this phone that had Messages set up and that the first Start
-    /// Fresh of a run ended (the server said so: "proof"). Sent with a later Start Fresh, it lets
-    /// the server allow one more a day to the phone that was the account's before the run
-    /// (auth §7.8). A dead credential, kept as a secret anyway: this device only (after first
-    /// unlock, like the session it was, so a phone that learns of the end while locked keeps it),
-    /// never synced, never logged. Kept through Sign Out and signing in again; deleted on
-    /// Delete Account and when another account signs in; at most `resetProofLimit`, for
-    /// `resetProofLifeMs`.
+    /// An ended session's token that may be a reset proof (auth §7.8), owned by
+    /// `ResetProofVault` alone: a proof (the server said the first Start Fresh of a run ended
+    /// it; sent with a later Start Fresh, it lets the server allow one more a day) or one still
+    /// to ask about (the answer that ended it did not say). A dead credential, kept as a secret
+    /// anyway: this device only (after first unlock, like the session it was, so a phone that
+    /// learns of the end while locked keeps it), never synced, never logged.
     case resetProof(ResetProofName)
 
     public enum Group: Sendable { case appOnly, shared }
@@ -216,19 +214,27 @@ public enum SecretItem: Hashable, Sendable {
     }
 }
 
-/// A reset proof's item name (`SecretItem.resetProof`): whose it is, when this device kept it,
-/// and which token it holds (the first 16 bytes of the token's SHA-256), so the list needs no
-/// read of a token.
+/// A reset proof's item name (`SecretItem.resetProof`): what it is (a proof, or a token still
+/// to ask about), whose it is, when this device kept it, and which token it holds (the first 16
+/// bytes of the token's SHA-256), so the list needs no read of a token.
 public struct ResetProofName: Hashable, Sendable {
+    public enum Kind: String, Sendable {
+        /// The server said so.
+        case proof = "reset-proof."
+        /// The answer that ended the session did not say: asked at the next start.
+        case toAsk = "reset-ask."
+    }
+
+    public let kind: Kind
     public let account: ID16
     public let keptAtMs: UInt64
     public let id: ID16
 
     public static let limit = FixedChoices.messagesResetProofLimit
     public static let lifeMs = UInt64(FixedChoices.messagesResetProofLife * 1000)
-    static let prefix = "reset-proof."
 
-    public init(account: ID16, keptAtMs: UInt64, id: ID16) {
+    public init(_ kind: Kind = .proof, account: ID16, keptAtMs: UInt64, id: ID16) {
+        self.kind = kind
         self.account = account
         self.keptAtMs = keptAtMs
         self.id = id
@@ -236,19 +242,19 @@ public struct ResetProofName: Hashable, Sendable {
 
     /// From an item's name; nil for any other item.
     public init?(itemName: String) {
-        guard itemName.hasPrefix(Self.prefix) else { return nil }
-        let parts = itemName.dropFirst(Self.prefix.count).split(separator: ".", omittingEmptySubsequences: false)
+        guard let kind = [Kind.proof, .toAsk].first(where: { itemName.hasPrefix($0.rawValue) }) else { return nil }
+        let parts = itemName.dropFirst(kind.rawValue.count).split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 3, parts[1].count == 16,
               let account = Hex.decode(String(parts[0])).flatMap(ID16.init),
               let at = UInt64(parts[1], radix: 16),
               let id = Hex.decode(String(parts[2])).flatMap(ID16.init)
         else { return nil }
-        self.init(account: account, keptAtMs: at, id: id)
+        self.init(kind, account: account, keptAtMs: at, id: id)
     }
 
     var itemName: String {
         let at = String(keptAtMs, radix: 16)
-        return Self.prefix + account.hex + "." + String(repeating: "0", count: 16 - at.count) + at + "." + id.hex
+        return kind.rawValue + account.hex + "." + String(repeating: "0", count: 16 - at.count) + at + "." + id.hex
     }
 
     static func id(of token: Data) -> ID16? { ID16(Crypto.sha256(token).raw.prefix(16)) }
@@ -281,8 +287,8 @@ public protocol SecretStore: Sendable {
     /// The public keys of the account's kept keys (`SecretItem.keptAccountKey`), read from their
     /// names only. App only.
     func keptAccountKeyIDs(_ account: ID16) throws -> [Bytes32]
-    /// Every reset proof this device keeps (`SecretItem.resetProof`), read from the items' names
-    /// only. App only.
+    /// Every reset proof and token to ask about this device keeps (`SecretItem.resetProof`), read
+    /// from the items' names only. App only. Only `ResetProofVault` uses it.
     func resetProofNames() throws -> [ResetProofName]
     /// Sign Out (protocol §4 rule 4): deletes every `ThisDeviceOnly` item and never the account
     /// key, because deleting a synchronizable item deletes it on every device of the Apple Account.
@@ -297,50 +303,8 @@ extension SecretStore {
         try deleteLocalAccountKey(account)
         for key in try syncedAccountKeyIDs(account) { try delete(.syncedAccountKey(account, key)) }
         for key in try keptAccountKeyIDs(account) { try delete(.keptAccountKey(account, key)) }
-        try forgetResetProofs(except: nil)
+        try ResetProofVault(self).forget(except: nil)
         try delete(.accountKey(account))
-    }
-
-    /// Keeps a reset proof (`SecretItem.resetProof`) for the account: once per token; the
-    /// oldest go first when the room is full, and any kept longer than the server keeps its
-    /// side (90 days).
-    public func keepResetProof(_ token: Data, account: ID16, nowMs: UInt64) throws {
-        guard token.count == 32, let id = ResetProofName.id(of: token) else { throw SecretStoreError.badLength }
-        var names = try pruneResetProofs(nowMs: nowMs).sorted { ($0.keptAtMs, $0.itemName) < ($1.keptAtMs, $1.itemName) }
-        if names.contains(where: { $0.account == account && $0.id == id }) { return }
-        while names.count >= ResetProofName.limit { try delete(.resetProof(names.removeFirst())) }
-        try write(.resetProof(ResetProofName(account: account, keptAtMs: nowMs, id: id)), token)
-    }
-
-    /// Deletes the proofs kept longer than the server keeps its side (or dated after now: a
-    /// clock set back), and returns the rest.
-    @discardableResult
-    public func pruneResetProofs(nowMs: UInt64) throws -> [ResetProofName] {
-        var kept: [ResetProofName] = []
-        for name in try resetProofNames() {
-            if name.keptAtMs > nowMs || nowMs - name.keptAtMs > ResetProofName.lifeMs {
-                try delete(.resetProof(name))
-            } else {
-                kept.append(name)
-            }
-        }
-        return kept
-    }
-
-    /// The account's reset proofs, newest first: the tokens themselves, each checked against
-    /// its name. Expired ones are deleted first.
-    public func resetProofs(_ account: ID16, nowMs: UInt64) throws -> [Data] {
-        let names = try pruneResetProofs(nowMs: nowMs).filter { $0.account == account }
-            .sorted { ($0.keptAtMs, $0.itemName) > ($1.keptAtMs, $1.itemName) }
-        return try names.prefix(ResetProofName.limit).compactMap { name in
-            guard let token = try read(.resetProof(name)), ResetProofName.id(of: token) == name.id else { return nil }
-            return token
-        }
-    }
-
-    /// Deletes every reset proof but the account's (nil: all of them).
-    public func forgetResetProofs(except account: ID16?) throws {
-        for name in try resetProofNames() where name.account != account { try delete(.resetProof(name)) }
     }
 
     /// Keeps a key apart by its public key (`SecretItem.keptAccountKey`).

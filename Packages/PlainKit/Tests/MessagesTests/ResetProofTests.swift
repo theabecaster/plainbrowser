@@ -7,31 +7,48 @@ import Testing
 /// Owner always gets one more (auth §7.8): the token of this phone's session that
 /// the first Start Fresh of a run ended is kept, as a secret, through signing in again, and sent
 /// with this phone's next Start Fresh, so the server can allow one more a day to the phone that
-/// was the account's before the run.
+/// was the account's before the run. `ResetProofModelTests` checks the vault's rule across every
+/// path at once; these are the paths one by one.
 @Suite(.serialized)
 struct ResetProofTests {
     static let base = URL(string: "https://fake.invalid")!
 
     /// Ana's phone (its own iCloud Keychain) signed up, and a phone on another Apple Account at
     /// the choice: it lacks the key.
-    func phones(_ server: FakeServer) async throws -> (old: TestDevice, new: TestDevice) {
-        let old = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore())
+    static func phones(_ server: FakeServer, directory: URL? = nil, now: (@Sendable () -> UInt64)? = nil) async throws -> (old: TestDevice, new: TestDevice) {
+        let old = await TestDevice.make(transport: server, baseURL: base, secret: "s", directory: directory, now: now, cloud: InMemorySecretStore())
         try await old.signUp(name: "ana", handle: "ana")
-        let new = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore(), keyWait: 0.1)
+        let new = await TestDevice.make(transport: server, baseURL: base, secret: "s", cloud: InMemorySecretStore(), keyWait: 0.1)
         try await new.engine.signInForDevelopment(name: "ana")
         try await eventually("the ask") { await new.probe.setupStep == .keyMissing }
         return (old, new)
     }
 
+    func phones(_ server: FakeServer) async throws -> (old: TestDevice, new: TestDevice) { try await Self.phones(server) }
+
     /// The account's proofs a device keeps, by their items.
-    func proofs(_ device: TestDevice, _ account: ID16) throws -> [Data] {
-        try device.secrets.resetProofNames().filter { $0.account == account }.compactMap { try device.secrets.read(.resetProof($0)) }
+    static func proofs(_ store: InMemorySecretStore, _ account: ID16) throws -> [Data] {
+        try store.resetProofNames().filter { $0.kind == .proof && $0.account == account }.compactMap { try store.read(.resetProof($0)) }
     }
+
+    func proofs(_ device: TestDevice, _ account: ID16) throws -> [Data] { try Self.proofs(device.secrets, account) }
 
     /// The old phone hears that its session ended.
     func signedOut(_ phone: TestDevice) async throws {
         _ = try? await phone.engine.banRule()
         try await eventually("sign in again") { await phone.probe.account == .signInAgain }
+    }
+
+    static func refusing(_ kinds: Set<String>) -> @Sendable (SecretItem) -> Bool {
+        { item in
+            switch item {
+            case .resetProof: kinds.contains("vault")
+            case .endedSession: kinds.contains("check")
+            case .session: kinds.contains("session")
+            case .signOutToken: kinds.contains("signOut")
+            default: false
+            }
+        }
     }
 
     @Test func aProofIsKeptThroughSignInAgainAndSentWithStartFresh() async throws {
@@ -50,6 +67,7 @@ struct ResetProofTests {
         let name = try #require(try old.secrets.resetProofNames().first)
         let item = SecretItem.resetProof(name)
         #expect(item.group == .appOnly && item.accessibility == .afterFirstUnlockThisDeviceOnly && !item.synchronizable)
+        #expect(try old.secrets.read(.session) == nil, "the vault has it: the session's item goes")
 
         // Signed in again, the old phone lacks the new key and starts fresh itself, with the proof.
         await server.setProofOnReplace(false)
@@ -63,124 +81,178 @@ struct ResetProofTests {
     @Test func aSessionEndedWithoutProofKeepsNothing() async throws {
         let server = FakeServer()
         let (old, new) = try await phones(server)
-        let account = try #require(ID16(uuidString: await old.accountID))
         try await new.engine.replaceAccountKey()
         try await signedOut(old)
         #expect(try old.secrets.resetProofNames().isEmpty)
-        _ = account
     }
 
-    /// The Keychain refused the proof when the session ended (a locked phone, say): the next
-    /// start keeps it from the ended token, and so does signing in again, before that token goes.
+    /// The Keychain refused the vault when the session ended (a locked phone, say): the token
+    /// stays in the session's item. The next start, or signing in again, gives it to the vault;
+    /// the start after asks the server and keeps the proof it names.
     @Test func aProofTheKeychainRefusedIsKeptLater() async throws {
         for retry in ["start", "sign-in"] {
             let server = FakeServer()
             let (old, new) = try await phones(server)
             let account = try #require(ID16(uuidString: await old.accountID))
             let oldToken = try #require(try old.secrets.read(.session))
-            old.secrets.refusesWrite = { if case .resetProof = $0 { true } else { false } }
+            old.secrets.refusesWrite = Self.refusing(["vault", "check"])
             await server.setProofOnReplace(true)
             try await new.engine.replaceAccountKey()
             try await signedOut(old)
             #expect(try old.secrets.resetProofNames().isEmpty)
+            #expect(try old.secrets.read(.session) == oldToken, "the only copy stays where it was")
             old.secrets.refusesWrite = nil
-            if retry == "start" {
-                await old.engine.checkEndedAccount()
-            } else {
+            if retry == "sign-in" {
                 try await old.engine.signInForDevelopment(name: "ana")
+                #expect(try old.secrets.read(.session) != oldToken)
             }
-            #expect(try proofs(old, account) == [oldToken], "kept at the \(retry)")
+            await old.engine.checkEndedAccount()
+            #expect(try proofs(old, account) == [oldToken], "kept after the \(retry)")
+            #expect(try old.secrets.resetProofNames().count == 1, "nothing left to ask about")
         }
     }
 
-    /// Neither the proof nor the ended credential could be written: the session's own item keeps
-    /// the token, and signing in again keeps the proof from it before replacing it.
-    @Test func aTokenNoCopyTookStaysWhereItWas() async throws {
-        let server = FakeServer()
-        let (old, new) = try await phones(server)
-        let account = try #require(ID16(uuidString: await old.accountID))
-        let oldToken = try #require(try old.secrets.read(.session))
-        old.secrets.refusesWrite = { item in
-            switch item {
-            case .resetProof, .endedSession: true
-            default: false
-            }
+    /// Signing in again cannot read or keep the token still in the session's item: the sign-in
+    /// fails and changes nothing; once the Keychain answers, it keeps the token and signs in.
+    @Test func aSignInThatCannotKeepTheEndedTokenFails() async throws {
+        for refused in ["read", "write"] {
+            let server = FakeServer()
+            let (old, new) = try await phones(server)
+            let account = try #require(ID16(uuidString: await old.accountID))
+            let oldToken = try #require(try old.secrets.read(.session))
+            old.secrets.refusesWrite = Self.refusing(["vault"])
+            await server.setProofOnReplace(true)
+            try await new.engine.replaceAccountKey()
+            try await signedOut(old)
+            old.secrets.refusesWrite = nil
+            if refused == "read" { old.secrets.refusesRead = Self.refusing(["session"]) } else { old.secrets.refusesWrite = Self.refusing(["vault"]) }
+            await #expect(throws: MessagesError.server(code: "keychain")) { try await old.engine.signInForDevelopment(name: "ana") }
+            #expect(await old.probe.account == .signInAgain)
+            old.secrets.refusesRead = nil
+            old.secrets.refusesWrite = nil
+            #expect(try old.secrets.read(.session) == oldToken, "refused to \(refused): nothing changed")
+            try await old.engine.signInForDevelopment(name: "ana")
+            await old.engine.checkEndedAccount()
+            #expect(try proofs(old, account) == [oldToken])
         }
-        await server.setProofOnReplace(true)
-        try await new.engine.replaceAccountKey()
-        try await signedOut(old)
-        #expect(try old.secrets.read(.session) == oldToken, "the only copy stays")
-        old.secrets.refusesWrite = nil
-        try await old.engine.signInForDevelopment(name: "ana")
-        #expect(try proofs(old, account) == [oldToken])
-        #expect(try old.secrets.read(.session) != oldToken)
     }
 
-    /// Signing in again cannot read the pending proof's token: the sign-in fails and changes
-    /// nothing; once the Keychain answers, it keeps the proof and signs in.
-    @Test func aSignInThatCannotReadThePendingProofFails() async throws {
-        let server = FakeServer()
-        let (old, new) = try await phones(server)
-        let account = try #require(ID16(uuidString: await old.accountID))
-        let oldToken = try #require(try old.secrets.read(.session))
-        old.secrets.refusesWrite = { if case .resetProof = $0 { true } else { false } }
-        await server.setProofOnReplace(true)
-        try await new.engine.replaceAccountKey()
-        try await signedOut(old)
-        old.secrets.refusesWrite = nil
-        old.secrets.refusesRead = { $0 == .endedSession }
-        await #expect(throws: MessagesError.server(code: "keychain")) { try await old.engine.signInForDevelopment(name: "ana") }
-        #expect(await old.probe.account == .signInAgain)
-        old.secrets.refusesRead = nil
-        try await old.engine.signInForDevelopment(name: "ana")
-        #expect(try proofs(old, account) == [oldToken])
-    }
-
-    /// Sign Out while a proof is pending: kept before the erase, or, with the Keychain still
-    /// refusing it, held as a pending sign-out whose answer keeps it later.
-    @Test func signOutKeepsAPendingProof() async throws {
+    /// Sign Out with the token still in the session's item: the vault takes it before the erase;
+    /// with the Keychain refusing, Sign Out fails and erases nothing, and works once it answers.
+    @Test func signOutKeepsTheEndedToken() async throws {
         for keychainBack in [true, false] {
             let server = FakeServer()
             let (old, new) = try await phones(server)
             let account = try #require(ID16(uuidString: await old.accountID))
             let oldToken = try #require(try old.secrets.read(.session))
-            old.secrets.refusesWrite = { if case .resetProof = $0 { true } else { false } }
+            old.secrets.refusesWrite = Self.refusing(["vault"])
             await server.setProofOnReplace(true)
             try await new.engine.replaceAccountKey()
             try await signedOut(old)
             if keychainBack { old.secrets.refusesWrite = nil }
-            await old.engine.signOut()
             if !keychainBack {
-                #expect(try old.secrets.resetProofNames().isEmpty)
+                await #expect(throws: MessagesError.server(code: "keychain")) { try await old.engine.signOut() }
+                #expect(await old.probe.account == .signInAgain, "Sign Out erased nothing")
+                #expect(try old.secrets.read(.session) == oldToken)
                 old.secrets.refusesWrite = nil
-                await old.engine.retryPendingSignOut()
             }
+            try await old.engine.signOut()
+            await old.engine.leavingTask?.value
+            #expect(await old.probe.account == .signedOut)
+            // Signed out, the next start still asks about it.
+            await old.engine.checkEndedAccount()
             #expect(try proofs(old, account) == [oldToken], "Keychain back: \(keychainBack)")
         }
     }
 
-    /// Every Start Fresh request carries the same proofs, a repeat after a lost answer too.
-    @Test func everySendCarriesTheSameProofs() async throws {
+    /// An answer that cannot say why (a stream connect racing the Start Fresh answers a bare
+    /// `session_invalid`): the token is kept to ask about, and the next start's answer keeps the
+    /// proof, even when the person signed in again first.
+    @Test func aBareAnswerIsAskedAboutAtTheNextStart() async throws {
         let server = FakeServer()
         let (old, new) = try await phones(server)
+        let account = try #require(ID16(uuidString: await old.accountID))
         let oldToken = try #require(try old.secrets.read(.session))
+        await server.setProofOnReplace(true)
+        try await new.engine.replaceAccountKey()
+        let bare = APIError.http(status: 401, code: "session_invalid", body: Data(#"{"error":"session_invalid","message":""}"#.utf8), retryAfter: nil)
+        await old.engine.handleSessionError(bare)
+        try await eventually("sign in again") { await old.probe.account == .signInAgain }
+        #expect(try old.secrets.resetProofNames().map(\.kind) == [.toAsk])
+        #expect(try old.secrets.read(.session) == nil)
+        try await old.engine.signInForDevelopment(name: "ana")
+        await old.engine.checkEndedAccount()
+        #expect(try proofs(old, account) == [oldToken])
+        #expect(try old.secrets.resetProofNames().map(\.kind) == [.proof])
+    }
+
+    /// A token the server says is no proof, once asked, goes.
+    @Test func aTokenAskedAboutThatIsNoProofGoes() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        try await new.engine.replaceAccountKey()
+        let bare = APIError.http(status: 401, code: "session_invalid", body: Data(#"{"error":"session_invalid","message":""}"#.utf8), retryAfter: nil)
+        await old.engine.handleSessionError(bare)
+        #expect(try old.secrets.resetProofNames().count == 1)
+        await old.engine.checkEndedAccount()
+        #expect(try old.secrets.resetProofNames().isEmpty)
+    }
+
+    /// A deleted install's session that the vault never took (the Keychain refused it): the new
+    /// install keeps it as a pending sign-out, whose answer names the proof.
+    @Test func aReinstallKeepsTheEndedToken() async throws {
+        let server = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "reset-proof-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (old, new) = try await Self.phones(server)
+        let account = try #require(ID16(uuidString: await old.accountID))
+        let oldToken = try #require(try old.secrets.read(.session))
+        old.secrets.refusesWrite = Self.refusing(["vault", "check"])
+        await server.setProofOnReplace(true)
+        try await new.engine.replaceAccountKey()
+        try await signedOut(old)
+        old.secrets.refusesWrite = nil
+        // The app deleted and installed again: its files are gone, the Keychain stays.
+        let suite = "ResetProofTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let reinstalled = FreshInstallSecrets(old.secrets, defaults: defaults, directory: directory)
+        var config = MessagesEngineConfiguration(
+            server: .dev, directory: directory, clientHeader: "ios/1/1", secrets: reinstalled, transport: server, devAuthSecret: "s"
+        )
+        config.baseURL = Self.base
+        let engine = MessagesEngine(config)
+        await engine.retryPendingSignOut()
+        #expect(try Self.proofs(old.secrets, account) == [oldToken])
+        #expect(PendingSignOuts.read(in: directory).isEmpty)
+    }
+
+    /// A Start Fresh that cannot read the proofs fails before anything changes; it never goes
+    /// without them.
+    @Test func aStartFreshThatCannotReadItsProofsSendsNothing() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
         await server.setProofOnReplace(true)
         try await new.engine.replaceAccountKey()
         try await signedOut(old)
         await server.setProofOnReplace(false)
         try await old.engine.signInForDevelopment(name: "ana")
         try await eventually("the old phone's ask") { await old.probe.setupStep == .keyMissing }
-        await server.loseAnswer("/v1/account/identity/replace", times: 1)
-        _ = try? await old.engine.replaceAccountKey()
-        _ = try? await old.engine.replaceAccountKey()
-        let sent = await server.replaceEnded.dropFirst()
-        #expect(!sent.isEmpty)
-        #expect(sent.allSatisfy { $0 == [Base64URL.encode(oldToken)] })
+        let sent = await server.replaceEnded.count
+        old.secrets.refusesRead = Self.refusing(["vault"])
+        await #expect(throws: MessagesError.server(code: "keychain")) { try await old.engine.replaceAccountKey() }
+        #expect(await server.replaceEnded.count == sent)
+        let account = try #require(ID16(uuidString: await old.accountID))
+        #expect(try old.secrets.pendingAccountKey(account) == nil, "no key was made")
+        old.secrets.refusesRead = nil
+        try await old.engine.replaceAccountKey()
+        #expect(await server.replaceEnded.count == sent + 1)
     }
 
- (Sign Out before the phone heard, or a deleted
-    /// install's session): its sign-out's answer carries the proof and the account, kept before
-    /// the token goes.
+    /// A pending sign-out (Sign Out before the phone heard, or a deleted install's session): its
+    /// sign-out's answer carries the proof and the account, kept before the token goes; with the
+    /// Keychain refusing, the sign-out stays pending.
     @Test func aPendingSignOutKeepsItsProof() async throws {
         let server = FakeServer()
         let (old, new) = try await phones(server)
@@ -194,6 +266,10 @@ struct ResetProofTests {
         let id = try #require(PendingSignOuts.id(of: oldToken))
         try other.secrets.write(.signOutToken(id), oldToken)
         try PendingSignOuts.write([id], in: directory)
+        other.secrets.refusesWrite = Self.refusing(["vault"])
+        await other.engine.retryPendingSignOut()
+        #expect(PendingSignOuts.read(in: directory) == [id], "still pending")
+        other.secrets.refusesWrite = nil
         await other.engine.retryPendingSignOut()
         #expect(try proofs(other, account) == [oldToken])
         #expect(PendingSignOuts.read(in: directory).isEmpty)
@@ -216,46 +292,89 @@ struct ResetProofTests {
 
     @Test func deleteAccountForgetsTheProofs() async throws {
         let store = InMemorySecretStore()
+        let vault = ResetProofVault(store)
         let account = ID16.random(), other = ID16.random()
-        try store.keepResetProof(Crypto.random32(), account: account, nowMs: 1_000)
-        try store.keepResetProof(Crypto.random32(), account: other, nowMs: 2_000)
+        try vault.record(Crypto.random32(), .proof(account), nowMs: 1_000)
+        try vault.record(Crypto.random32(), .unknown(other), nowMs: 2_000)
         try store.deleteEverything(account: account)
         #expect(try store.resetProofNames().isEmpty)
     }
 
-    @Test func theProofsAreCappedAtEightAndNinetyDays() async throws {
+    @Test func theVaultKeepsEightForNinetyDays() async throws {
         let store = InMemorySecretStore()
+        let vault = ResetProofVault(store)
         let account = ID16.random()
         let day: UInt64 = 86_400_000
         let oldest = Crypto.random32()
-        try store.keepResetProof(oldest, account: account, nowMs: 1 * day)
+        try vault.record(oldest, .proof(account), nowMs: 1 * day)
         var tokens: [Data] = []
         for i in 0..<8 {
             let t = Crypto.random32()
             tokens.append(t)
-            try store.keepResetProof(t, account: account, nowMs: (2 + UInt64(i)) * day)
+            try vault.record(t, .proof(account), nowMs: (2 + UInt64(i)) * day)
         }
         // Nine kept: the oldest went, the newest is first.
-        #expect(try store.resetProofs(account, nowMs: 10 * day) == tokens.reversed())
-        // The same token again is kept once.
-        try store.keepResetProof(tokens[7], account: account, nowMs: 20 * day)
+        #expect(try vault.proofs(account, nowMs: 10 * day) == tokens.reversed())
+        // The same token again is kept once; asking about a proof adds nothing.
+        try vault.record(tokens[7], .proof(account), nowMs: 20 * day)
+        try vault.record(tokens[7], .unknown(account), nowMs: 20 * day)
         #expect(try store.resetProofNames().count == 8)
         // Ninety days on, reading alone drops every older one.
-        #expect(try store.resetProofs(account, nowMs: 101 * day).isEmpty)
+        #expect(try vault.proofs(account, nowMs: 101 * day).isEmpty)
         #expect(try store.resetProofNames().isEmpty)
         // And keeping one again first drops what expired, even the same token.
         let late = Crypto.random32()
-        try store.keepResetProof(late, account: account, nowMs: 101 * day)
-        try store.keepResetProof(late, account: account, nowMs: 200 * day)
-        #expect(try store.resetProofs(account, nowMs: 200 * day) == [late])
+        try vault.record(late, .proof(account), nowMs: 101 * day)
+        try vault.record(late, .proof(account), nowMs: 200 * day)
+        #expect(try vault.proofs(account, nowMs: 200 * day) == [late])
         #expect(try store.resetProofNames().map(\.keptAtMs) == [200 * day])
         // Not in an extension's reach.
         #expect(throws: SecretStoreError.appOnly) { try store.view(as: .appExtension).resetProofNames() }
     }
 
+    /// A clock set back is not age: a proof dated after now stays.
+    @Test func aClockSetBackKeepsTheProofs() throws {
+        let store = InMemorySecretStore()
+        let vault = ResetProofVault(store)
+        let account = ID16.random()
+        let token = Crypto.random32()
+        try vault.record(token, .proof(account), nowMs: 50_000_000)
+        #expect(try vault.proofs(account, nowMs: 1_000) == [token])
+        #expect(try vault.toAsk(nowMs: 1_000).isEmpty)
+    }
+
+    /// Every failure throws and loses nothing: a refused read is never "no proof", and a full
+    /// room whose oldest cannot go still takes the new token.
+    @Test func theVaultsFailuresLoseNothing() throws {
+        let store = InMemorySecretStore()
+        let vault = ResetProofVault(store)
+        let account = ID16.random()
+        let kept = Crypto.random32()
+        try vault.record(kept, .proof(account), nowMs: 1_000)
+        store.refusesRead = { if case .resetProof = $0 { true } else { false } }
+        #expect(throws: SecretStoreError.keychain(-25308)) { try vault.proofs(account, nowMs: 2_000) }
+        store.refusesRead = nil
+        store.refusesWrite = { if case .resetProof = $0 { true } else { false } }
+        #expect(throws: SecretStoreError.keychain(-25308)) { try vault.record(Crypto.random32(), .proof(account), nowMs: 2_000) }
+        #expect(throws: SecretStoreError.keychain(-25308)) { try vault.record(Crypto.random32(), .unknown(account), nowMs: 2_000) }
+        store.refusesWrite = nil
+        store.refusesDelete = { _ in true }
+        var all = [kept]
+        for i in 0..<8 {
+            let t = Crypto.random32()
+            all.append(t)
+            try vault.record(t, .proof(account), nowMs: 3_000 + UInt64(i))
+        }
+        #expect(try store.resetProofNames().count == 9, "a delete that fails keeps one more, never one less")
+        store.refusesDelete = nil
+        #expect(try vault.proofs(account, nowMs: 4_000).count == 8)
+    }
+
     @Test func aProofsNameReadsBack() throws {
-        let name = ResetProofName(account: ID16.random(), keptAtMs: 1_765_000_000_000, id: ID16.random())
-        #expect(ResetProofName(itemName: SecretItem.resetProof(name).account) == name)
+        for kind in [ResetProofName.Kind.proof, .toAsk] {
+            let name = ResetProofName(kind, account: ID16.random(), keptAtMs: 1_765_000_000_000, id: ID16.random())
+            #expect(ResetProofName(itemName: SecretItem.resetProof(name).account) == name)
+        }
         #expect(ResetProofName(itemName: "kept-account-key.00") == nil)
     }
 }

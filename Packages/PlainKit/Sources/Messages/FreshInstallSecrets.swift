@@ -59,8 +59,9 @@ nonisolated final class FreshInstallSecrets: SecretStore, @unchecked Sendable {
             // Only marked once the items are gone: a failure tries again next time.
             do {
                 try keepOldSession()
-                // A "Sign in again" check credential belongs to the deleted install's data.
-                try base.delete(.endedSession)
+                // A "Sign in again" check credential belongs to the deleted install's data. Never
+                // a proof's only copy (`ResetProofVault`): the vault's items stay.
+                try ResetProofVault(base).dropCheck()
                 try base.deleteDeviceItems()
                 // The deleted install's own copy of an account key, where nothing needs it: a
                 // key a scan brought leaves a borrowed phone with nothing. A key only this

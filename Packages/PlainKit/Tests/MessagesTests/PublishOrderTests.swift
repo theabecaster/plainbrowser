@@ -255,7 +255,7 @@ import Testing
         await w.gate.hold(at: .afterRead)
         let a = Task { await w.ana.engine.publishAll() }
         try await eventually("A holds its read", seconds: 30) { await w.gate.isHeld }
-        await w.ana.engine.signOut()
+        try await w.ana.engine.signOut()
         try await eventually("signed out", seconds: 30) { await w.ana.probe.conversations.isEmpty }
         await w.gate.release()
         await a.value

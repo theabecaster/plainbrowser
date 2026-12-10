@@ -1,0 +1,105 @@
+import Foundation
+
+/// The one owner of this device's ended session tokens (auth §7.8, review N15): the "Sign in
+/// again" check credential (`SecretItem.endedSession`), the reset proofs, and the tokens still
+/// to ask about (`SecretItem.resetProof`). No other code reads, writes or deletes those items.
+///
+/// Its rule: a token that may be a proof leaves the device only on the server's word that it is
+/// not one, past its 90 days, as the oldest past 8, on Delete Account, or when another account
+/// signs in. Every function either does all it says or throws having lost nothing; its caller
+/// then keeps the token where it is (the session's item, a pending sign-out) and tries again.
+/// A Keychain error is never read as "no proof".
+public struct ResetProofVault: Sendable {
+    /// What the server said of an ended token.
+    public enum Verdict: Equatable, Sendable {
+        /// The first Start Fresh of a run ended it: a proof for the account named.
+        case proof(ID16)
+        /// The answer did not say (a bare `session_invalid`): asked at the next start.
+        case unknown(ID16)
+        /// The server said why it ended, and it is no proof.
+        case notProof
+    }
+
+    let secrets: any SecretStore
+
+    public init(_ secrets: any SecretStore) { self.secrets = secrets }
+
+    // MARK: Ended tokens
+
+    /// Records what an ended token is worth before its caller lets go of it: a proof is kept, an
+    /// unknown one kept to ask about, and anything else needs nothing. Once per token.
+    public func record(_ token: Data, _ verdict: Verdict, nowMs: UInt64) throws {
+        guard token.count == 32, let id = ResetProofName.id(of: token) else { throw SecretStoreError.badLength }
+        let names = try live(nowMs: nowMs)
+        switch verdict {
+        case .notProof:
+            break
+        case .proof(let account):
+            if !names.contains(where: { $0.kind == .proof && $0.account == account && $0.id == id }) {
+                try add(token, ResetProofName(.proof, account: account, keptAtMs: nowMs, id: id), among: names)
+            }
+        case .unknown(let account):
+            // A token the server already named a proof needs no asking.
+            if names.contains(where: { $0.id == id }) { return }
+            try add(token, ResetProofName(.toAsk, account: account, keptAtMs: nowMs, id: id), among: names)
+        }
+        // Answered now: nothing is left to ask about it.
+        if case .unknown = verdict { return }
+        for name in names where name.kind == .toAsk && name.id == id { try? secrets.delete(.resetProof(name)) }
+    }
+
+    /// The tokens still to ask about, newest first.
+    public func toAsk(nowMs: UInt64) throws -> [Data] {
+        try read(try live(nowMs: nowMs).filter { $0.kind == .toAsk })
+    }
+
+    /// The account's proofs, newest first, as a Start Fresh sends them. A Keychain error throws:
+    /// a proof that could not be read is never sent as none.
+    public func proofs(_ account: ID16, nowMs: UInt64) throws -> [Data] {
+        try read(try live(nowMs: nowMs).filter { $0.kind == .proof && $0.account == account })
+    }
+
+    /// Deletes every proof and token to ask about but the account's (nil: all of them): another
+    /// account signed in, or Delete Account.
+    public func forget(except account: ID16?) throws {
+        for name in try secrets.resetProofNames() where name.account != account { try secrets.delete(.resetProof(name)) }
+    }
+
+    // MARK: The check credential (review N15)
+
+    /// The ended session's token that asks, at each start, whether the account was deleted since.
+    public func keepCheck(_ token: Data) throws { try secrets.write(.endedSession, token) }
+    public func check() throws -> Data? { try secrets.read(.endedSession) }
+    /// Signed in again, signed out or erased. Never the only copy of a proof: `record` came first.
+    public func dropCheck() throws { try secrets.delete(.endedSession) }
+
+    // MARK: Private
+
+    /// The names still within their life; the rest are deleted. A clock set back is not age: a
+    /// name dated after now is kept, as if kept now.
+    private func live(nowMs: UInt64) throws -> [ResetProofName] {
+        try secrets.resetProofNames().filter { name in
+            let age = nowMs > name.keptAtMs ? nowMs - name.keptAtMs : 0
+            guard age > ResetProofName.lifeMs else { return true }
+            // Past the server's 90 days it proves nothing: a delete that fails loses nothing.
+            try? secrets.delete(.resetProof(name))
+            return false
+        }
+    }
+
+    /// Writes a name's token, the oldest of its kind going first when the room is full. The
+    /// write comes first: a full room never costs the new token.
+    private func add(_ token: Data, _ name: ResetProofName, among names: [ResetProofName]) throws {
+        try secrets.write(.resetProof(name), token)
+        let same = names.filter { $0.kind == name.kind }.sorted { ($0.keptAtMs, $0.itemName) < ($1.keptAtMs, $1.itemName) }
+        for old in same.prefix(max(0, same.count + 1 - ResetProofName.limit)) { try? secrets.delete(.resetProof(old)) }
+    }
+
+    /// Each name's token, newest first, checked against its name.
+    private func read(_ names: [ResetProofName]) throws -> [Data] {
+        try names.sorted { ($0.keptAtMs, $0.itemName) > ($1.keptAtMs, $1.itemName) }.prefix(ResetProofName.limit).compactMap { name in
+            guard let token = try secrets.read(.resetProof(name)), ResetProofName.id(of: token) == name.id else { return nil }
+            return token
+        }
+    }
+}

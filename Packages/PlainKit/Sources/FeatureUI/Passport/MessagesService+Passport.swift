@@ -108,7 +108,7 @@ public final class MessagesPassportService: PassportService {
     public func accept(_ request: FriendRequest) async throws { try await messages.accept(request) }
     public func delete(_ request: FriendRequest) async throws { try await messages.delete(request) }
     public func unblock(accountID: String) async throws { try await messages.unblock(accountID: accountID) }
-    public func signOut() async { await messages.signOut() }
+    public func signOut() async throws { try await messages.signOut() }
     public func refreshBan() async { _ = try? await messages.banRule() }
     public func deleteAccount() async throws { try await messages.deleteAccount() }
 

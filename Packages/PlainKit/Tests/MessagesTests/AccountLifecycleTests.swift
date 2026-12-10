@@ -17,7 +17,7 @@ import Testing
 
     /// Sign Out, and the server side that follows the erase in the background.
     private func signOut(_ device: TestDevice) async {
-        await device.engine.signOut()
+        do { try await device.engine.signOut() } catch { Issue.record(error) }
         await device.engine.leavingTask?.value
     }
 
@@ -105,7 +105,7 @@ import Testing
         )
         let signIn = Task { try? await phone.engine.signInForDevelopment(name: "ana") }
         try await eventually("waiting") { await phone.probe.setupStep == .waitingForKey }
-        await phone.engine.signOut()
+        try await phone.engine.signOut()
         await signIn.value
         try await Task.sleep(for: .milliseconds(200))
         #expect(await phone.probe.account == .signedOut)
@@ -372,7 +372,7 @@ import Testing
         let phone = await device(cloud: InMemorySecretStore())
         try await phone.signUp(name: "ana", handle: "ana")
         await server.hold("/v1/devices/me/push")
-        let leaving = Task { await phone.engine.signOut() }
+        let leaving = Task { do { try await phone.engine.signOut() } catch { Issue.record(error) } }
         let erasedFirst = (try? await eventually("erased while the server waits", seconds: 3) { await phone.probe.account == .signedOut }) != nil
         #expect(erasedFirst)
         #expect(await phone.engine.store == nil)

@@ -15182,6 +15182,14 @@ never a passkey, recovery code, PIN or server-held key; Read Receipts keep the n
   (`ended_sessions`, same clock as the retired key); the phone only had to keep the token
   through signing in again. No new secret, no new question for the person: the fourth just works
   for the owner. Accepted limits and details: docs/messages-auth.md §7.8.
+- **One owner for ended tokens: `ResetProofVault`** (lead, 2026-12-10, after review round 3
+  found the proof lost on one more path in each round). The check credential, the proofs and
+  the tokens still to ask about are one type's items; every path that ends, replaces or clears a
+  session calls it, and none handles them itself. Its rule (nothing leaves before it is
+  recorded; every failure throws and changes nothing) is tested as a property
+  (`ResetProofModelTests`), not path by path. Consequences: a bare `session_invalid` is kept to
+  ask about at the next start instead of being trusted as "no proof"; Sign Out fails ("Couldn't
+  sign out.") when the Keychain cannot keep an ended token, rather than erase it.
 
 ## Messages: the list's order and time (owner, 2026-12-09, messages-list-polish)
 

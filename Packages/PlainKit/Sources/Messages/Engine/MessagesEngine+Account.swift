@@ -214,23 +214,16 @@ extension MessagesEngine {
         pendingSwitch = nil
         // A joined key an earlier sign-out here could not delete goes before a new session starts.
         forgetNotedJoinedKeys(keeping: nil)
-        // A reset proof the Keychain could not keep when the session ended is kept now, before
-        // signing in again replaces its token (auth §7.8). A Keychain that fails here fails the
-        // sign-in, which changes nothing and can be tried again.
-        if let old = session, old.accountID == accountID, old.resetProofPending == true, let account = ID16(uuidString: accountID) {
-            do {
-                if let ended = try resetProofToken() {
-                    try config.secrets.keepResetProof(ended, account: account, nowMs: nowMs)
-                }
-            } catch {
-                throw MessagesError.server(code: "keychain")
-            }
-        }
+        // The session's token goes to the vault before signing in again writes over it (auth
+        // §7.8): an ended one, and a live one too, which the server may have ended unheard (the
+        // next start asks). A Keychain that fails here fails the sign-in, which changes nothing
+        // and can be tried again. Another account's goes with its data (above).
+        do { try recordEndedSession(evenIfLive: true) } catch { throw MessagesError.server(code: "keychain") }
         do { try config.secrets.write(.session, raw) } catch { throw MessagesError.server(code: "keychain") }
         // Signed in again: the old session's check credential (review N15) has done its work.
-        try? config.secrets.delete(.endedSession)
+        try? vault.dropCheck()
         // Reset proofs are this account's only (auth §7.8).
-        if let account = ID16(uuidString: accountID) { try? config.secrets.forgetResetProofs(except: account) }
+        if let account = ID16(uuidString: accountID) { try? vault.forget(except: account) }
         // Whatever ran under the session before (an enrollment, a late answer) stops here.
         sessionEpoch += 1
         endSetupWatches()
@@ -544,6 +537,10 @@ extension MessagesEngine {
                 // or was taken and retired since by another phone's Start Fresh. It is sent again
                 // until the server says which: a new key now could cost the one a late request
                 // makes the account's. Refused as retired, a new key is made (below); it stays here meanwhile.
+                // The proofs for one more a day (auth §7.8), which the server reads only at the
+                // limit: read before anything changes, so a Keychain that cannot say fails the
+                // Start Fresh, never sends it without them.
+                guard let proofs = try? vault.proofs(account, nowMs: now) else { throw MessagesError.server(code: "keychain") }
                 let newKey = pendingKey ?? AccountKey()
                 // Sent before on a list another key signed: which send lands is unknown, so no
                 // key is named as the one it replaced (a list it signed, replayed later, would
@@ -584,9 +581,6 @@ extension MessagesEngine {
                 // From here the server may take it, whatever this phone hears back (a refusal is
                 // its word too): the key stays on this phone, pending or kept apart, until it
                 // signs a list read here (`setAsideIfUnsynced`).
-                // Read once, so every resend carries the same body: proof for one more a day
-                // (auth §7.8), read by the server only at the limit.
-                let proofs = (try? config.secrets.resetProofs(account, nowMs: now)) ?? []
                 do {
                     try await sendEnrollment(token: token) { () async throws(APIError) in
                         try await self.api.run(
@@ -1274,8 +1268,12 @@ extension MessagesEngine {
     /// `messagesSignOutFlushWait`, so the erase never hangs on the network (sync minors). What
     /// did not go is kept, sealed, beside the pending sign-out and sent with its session first;
     /// while it waits, the device stays in the list (its removal would end that session).
-    func signOut() async {
+    func signOut() async throws {
         await boot()
+        // The ended session's token, if it still waits in the session's item, goes to the vault
+        // before anything is erased (auth §7.8). A Keychain that fails here fails the Sign Out:
+        // nothing has changed, and it can be tried again.
+        do { try recordEndedSession() } catch { throw MessagesError.server(code: "keychain") }
         let held = token
         // A key a scan brought leaves the Keychain with Sign Out, not after it (§7.3: the phone
         // may be borrowed, and put away the moment it says signed out). What still needs it (the
@@ -1289,15 +1287,13 @@ extension MessagesEngine {
             leftovers = await accountDataLeftovers()
         }
         let removal = leftovers == nil ? deviceRemoval(key: joinedKey) : nil
-        // A reset proof the Keychain has not kept yet (auth §7.8) goes before the erase: kept now,
-        // or held as a pending sign-out, whose answer names the proof again.
-        if session?.resetProofPending == true, let account = session.flatMap({ ID16(uuidString: $0.accountID) }),
-           let proof = (try? resetProofToken()).flatMap({ $0 }),
-           (try? config.secrets.keepResetProof(proof, account: account, nowMs: nowMs)) == nil
-        {
-            if !keepPendingSignOut(Base64URL.encode(proof)) { Self.logFailure("messages.resetProof", SecretStoreError.keychain(0)) }
-        }
         let kept = held.map(keepPendingSignOut) ?? true
+        // A token the Keychain or the disk could not keep as a pending sign-out is tried once
+        // from memory (below); the server may have ended it unheard, so the vault keeps it first,
+        // to ask about (auth §7.8). If the vault cannot either, Sign Out fails before the erase.
+        if !kept, let held, let raw = Base64URL.decode(held), let account = session.flatMap({ ID16(uuidString: $0.accountID) }) {
+            do { try vault.record(raw, .unknown(account), nowMs: nowMs) } catch { throw MessagesError.server(code: "keychain") }
+        }
         var unsaved: SignOutLeftovers?
         if kept, let leftovers, let raw = held.flatMap(Base64URL.decode), let id = PendingSignOuts.id(of: raw) {
             if joinedKey == nil {
@@ -1642,13 +1638,15 @@ extension MessagesEngine {
         }
     }
 
-    /// A signed-out session that a run's first Start Fresh ended is a reset proof (auth §7.8):
-    /// kept for the account the server names before the sign-out's token goes. False when the
-    /// Keychain could not keep it: the sign-out stays pending and asks again.
+    /// A sign-out's token the server already ended goes to the vault (auth §7.8) before it goes:
+    /// a proof when the answer names one. False when the Keychain could not keep it: the
+    /// sign-out stays pending and asks again.
     private func keptResetProof(_ error: APIError, token: String) -> Bool {
-        guard let account = Self.resetProofAccount(error), let raw = Base64URL.decode(token), raw.count == 32 else { return true }
+        guard let raw = Base64URL.decode(token), raw.count == 32 else { return true }
+        // Its account is in the answer: the session's own is gone with the erase.
+        let verdict = Self.verdict(error, account: nil)
         do {
-            try config.secrets.keepResetProof(raw, account: account, nowMs: nowMs)
+            try vault.record(raw, verdict, nowMs: nowMs)
             return true
         } catch {
             Self.logFailure("messages.resetProof", error)
@@ -1733,60 +1731,55 @@ extension MessagesEngine {
         }
     }
 
-    // MARK: "Sign in again" after a deletion (review N15)
+    // MARK: Ended tokens: "Sign in again" after a deletion (review N15) and reset proofs (auth §7.8)
 
-    /// A phone another phone signed out ("Sign in again") asks with its old token whether the
-    /// account was deleted since. `account_deleted` erases everything Messages holds for the
-    /// account here, as on a phone still signed in. A token the server no longer knows (its
-    /// reason expired after 90 days) has nothing more to tell and is dropped. No answer: the
-    /// next start asks again.
-    /// The token of a reset proof the Keychain has not kept yet (`resetProofPending`): the ended
-    /// credential, or the session item it never left when that could not be written either.
-    func resetProofToken() throws -> Data? {
-        if let ended = try config.secrets.read(.endedSession) { return ended }
-        return session?.invalid == true ? try config.secrets.read(.session) : nil
+    /// An ended session's token still in the session's item (the vault could not take it when
+    /// the session ended) goes to the vault now, to ask about at the next start, and only then
+    /// leaves that item. Throws when the Keychain could not read or keep it: the item stays.
+    /// Every path that replaces or clears an ended session calls it first: the start, signing in
+    /// again, Sign Out. `evenIfLive`: signing in again, which writes over a live token as well.
+    func recordEndedSession(evenIfLive: Bool = false) throws {
+        guard let session, session.invalid || evenIfLive, let account = ID16(uuidString: session.accountID) else { return }
+        guard let raw = try config.secrets.read(.session) else { return }
+        try vault.record(raw, .unknown(account), nowMs: nowMs)
+        if session.invalid { try? config.secrets.delete(.session) }
     }
 
+    /// At each start: the ended tokens the vault still has to ask about, and the "Sign in again"
+    /// check (review N15), each asked once with `GET /v1/account/status`. A token the server
+    /// names a reset proof is kept as one (auth §7.8); one it says is not, or no longer knows,
+    /// is dropped. `account_deleted` for the check erases everything the account holds here, as
+    /// on a phone still signed in. No answer: the next start asks again.
     func checkEndedAccount() async {
-        guard let session, session.invalid else { return }
-        let ended = (try? config.secrets.read(.endedSession)).flatMap { $0 }
-        let raw: Data
-        if let ended {
-            raw = ended
-        } else if session.resetProofPending == true, let left = (try? resetProofToken()).flatMap({ $0 }) {
-            raw = left
-        } else {
-            return
-        }
-        let account = session.accountID
+        do { try recordEndedSession() } catch { Self.logFailure("messages.resetProof", error) }
+        let now = nowMs
+        var tokens = (try? vault.toAsk(nowMs: now)) ?? []
+        let check = session?.invalid == true ? (try? vault.check()).flatMap { $0 } : nil
+        if let check, !tokens.contains(check) { tokens.append(check) }
+        let account = session?.accountID
         let epoch = sessionEpoch
-        do {
-            let _: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: Base64URL.encode(raw))
-        } catch {
-            // Signed in again (or out) meanwhile, or ended again with a newer credential: this
-            // answer is about a session that is gone.
-            guard sessionEpoch == epoch, self.session?.accountID == account, self.session?.invalid == true,
-                  (try? config.secrets.read(.endedSession)).flatMap({ $0 }) == ended, error.code == "session_invalid"
-            else { return }
+        for raw in tokens {
+            let error: APIError
+            do {
+                let _: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: Base64URL.encode(raw))
+                // A live session answers: it was never an ended one, nor a proof.
+                try? vault.record(raw, .notProof, nowMs: now)
+                continue
+            } catch let failure {
+                error = failure
+            }
+            guard error.code == "session_invalid" else { continue }
+            // Its answer, whatever the session did meanwhile: the vault keeps what it says.
+            do { try vault.record(raw, Self.verdict(error, account: nil), nowMs: now) } catch {
+                Self.logFailure("messages.resetProof", error)
+            }
+            // The check is about the session it came from, if that is still this one.
+            guard raw == check, sessionEpoch == epoch, self.session?.accountID == account, self.session?.invalid == true,
+                  (try? vault.check()).flatMap({ $0 }) == check
+            else { continue }
             switch Self.endReason(error) {
             case .accountDeleted?: eraseLocalNow(deleteAccountKey: true, notice: .accountDeleted)
-            case nil: try? config.secrets.delete(.endedSession)
-            case .replaced?:
-                // A reset proof (auth §7.8): kept at every start until the Keychain takes it
-                // (once per token).
-                if let proof = Self.resetProofAccount(error), proof == ID16(uuidString: account) {
-                    do {
-                        try config.secrets.keepResetProof(raw, account: proof, nowMs: nowMs)
-                        if self.session?.resetProofPending == true {
-                            self.session?.resetProofPending = nil
-                            saveSession()
-                            // Its last copy can go now.
-                            if ended == nil { try? config.secrets.delete(.session) }
-                        }
-                    } catch {
-                        Self.logFailure("messages.resetProof", error)
-                    }
-                }
+            case nil: try? vault.dropCheck()
             default: break
             }
         }
@@ -1943,7 +1936,7 @@ extension MessagesEngine {
         emit(.joinCode(.idle))
         emit(.pendingJoins([]))
         emit(.setupProblem(nil))
-        try? config.secrets.delete(.endedSession)
+        try? vault.dropCheck()
         session = nil
         storePhoto(nil)
         token = nil

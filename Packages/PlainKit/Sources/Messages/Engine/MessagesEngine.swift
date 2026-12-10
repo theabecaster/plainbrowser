@@ -93,9 +93,6 @@ struct StoredSession: Codable, Sendable, Equatable {
     var joinCheckpointVersion: UInt64?
     var joinCheckpointHash: String?
     var joinCheckpointKey: String?
-    /// The server said this session's ended token is a reset proof (auth §7.8), and the Keychain
-    /// could not keep it yet: it is kept from `endedSession` at the next start or sign-in.
-    var resetProofPending: Bool?
 }
 
 /// Why a profile waits for the server (protocol §9A "Writing").
@@ -602,8 +599,9 @@ actor MessagesEngine: MessagesBackend {
             // asked once per activation, beside everything else (review M15, account minors).
             Task { await self.retryPendingSignOut() }
             if session?.banned == true, token != nil { Task { _ = try? await self.banRule() } }
-            // "Sign in again": was the account deleted since (review N15)?
-            if session?.invalid == true { Task { await self.checkEndedAccount() } }
+            // "Sign in again": was the account deleted since (review N15)? And the ended tokens
+            // the vault still has to ask about (auth §7.8).
+            Task { await self.checkEndedAccount() }
             // The Share extension heard the server refuse the session: Plain asks it too.
             Task { await self.checkSessionEndMark() }
             // The extensions' copy, written again at each return to Plain: the Share sheet lists
@@ -715,17 +713,6 @@ actor MessagesEngine: MessagesBackend {
             // settled (made here, iCloud Keychain without it) may be the account's only copy: it
             // stays, as at every end of a session (`eraseLocalNow`).
             if let account = session.flatMap({ ID16(uuidString: $0.accountID) }) {
-                // The first Start Fresh of a run ended this phone's Messages: its token is the
-                // proof for one more a day (auth §7.8), kept through signing in
-                // again.
-                if reason == .replaced, let proof = Self.resetProofAccount(error), proof == account,
-                   let token, let raw = Base64URL.decode(token), raw.count == 32
-                {
-                    do { try config.secrets.keepResetProof(raw, account: account, nowMs: nowMs) } catch {
-                        Self.logFailure("messages.resetProof", error)
-                        session?.resetProofPending = true
-                    }
-                }
                 if reason == .replaced {
                     try? config.secrets.dropSettledLocalCopy(account)
                 } else if reason == .removed, (try? config.secrets.localAccountKey(account))?.provenance == .joined {
@@ -735,26 +722,26 @@ actor MessagesEngine: MessagesBackend {
             session?.invalid = true
             session?.ended = reason
             endNotice = reason
-            // The token stays as the check credential (review N15): with a reason, it tells this
-            // phone of a later deletion; without one (an answer that could not say why, such as a
-            // recheck racing a Start Fresh), the next start asks once with it and keeps a reset
-            // proof the server names (auth §7.8). A session that just expired answers nothing and
-            // the check drops it.
-            var endedKept = false
+            // The token goes to the vault (auth §7.8): a proof, or one to ask about at the next
+            // start when the answer could not say (a request racing a Start Fresh). It stays the
+            // check credential too (review N15): with a reason, it tells this phone of a later
+            // deletion. The session's item goes only once the vault has it: until then the token
+            // waits there, and the next start, sign-in or Sign Out records it
+            // (`recordEndedSession`).
+            var recorded = false
             if let token, let raw = Base64URL.decode(token), raw.count == 32 {
                 do {
-                    try config.secrets.write(.endedSession, raw)
-                    endedKept = true
+                    try vault.record(raw, Self.verdict(error, account: session.flatMap { ID16(uuidString: $0.accountID) }), nowMs: nowMs)
+                    recorded = true
                 } catch {
-                    Self.logFailure("messages.endedSession", error)
+                    Self.logFailure("messages.resetProof", error)
                 }
+                do { try vault.keepCheck(raw) } catch { Self.logFailure("messages.endedSession", error) }
             }
-            // Written before the token goes: a stop in between still finds what is pending.
             saveSession()
             // The token is deleted only if it is still the one that failed (auth §7.3): `used`
             // above, or a call that did not say, in which case the one token this process holds.
-            // A reset proof not kept anywhere yet keeps it where it is (`resetProofToken`).
-            if endedKept || session?.resetProofPending != true { try? config.secrets.delete(.session) }
+            if recorded { try? config.secrets.delete(.session) }
             token = nil
             saveSession()
             stopLoops()
@@ -776,19 +763,31 @@ actor MessagesEngine: MessagesBackend {
         }
     }
 
-    /// The reason a 401 `session_invalid` carries (auth §7.6), when there is one.
-    /// The account of the server's "proof": true beside `device_replaced` (auth §7.8); nil
-    /// when the answer carries no proof.
-    static func resetProofAccount(_ error: APIError) -> ID16? {
-        guard case .http(_, _, let body, _) = error, Self.endReason(error) == .replaced else { return nil }
+    /// The one owner of this device's ended tokens (auth §7.8).
+    var vault: ResetProofVault { ResetProofVault(config.secrets) }
+
+    /// What a `session_invalid` answer says of the token it refused (auth §7.8): a proof when
+    /// the server says "proof" (for the account it names), unknown when it gives no reason (it
+    /// could not say: the next start asks), and no proof when it gives another reason or says
+    /// `device_replaced` without one. `account`: the session's, for an unknown token.
+    static func verdict(_ error: APIError, account: ID16?) -> ResetProofVault.Verdict {
+        guard case .http(_, _, let body, _) = error else { return account.map { .unknown($0) } ?? .notProof }
         struct Body: Decodable {
+            let reason: String?
             let proof: Bool?
             let account: String?
         }
-        guard let answer = try? JSONDecoder().decode(Body.self, from: body), answer.proof == true else { return nil }
-        return answer.account.flatMap(ID16.init(uuidString:))
+        let answer = try? JSONDecoder().decode(Body.self, from: body)
+        if answer?.reason == MessagesSessionEnd.replaced.rawValue, answer?.proof == true,
+           let named = answer?.account.flatMap(ID16.init(uuidString:))
+        {
+            return .proof(named)
+        }
+        if answer?.reason == nil, let account { return .unknown(account) }
+        return .notProof
     }
 
+    /// The reason a 401 `session_invalid` carries (auth §7.6), when there is one.
     static func endReason(_ error: APIError) -> MessagesSessionEnd? {
         guard case .http(_, _, let body, _) = error else { return nil }
         struct Body: Decodable { let reason: String? }

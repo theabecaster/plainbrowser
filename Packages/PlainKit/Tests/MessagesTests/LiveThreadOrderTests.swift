@@ -21,7 +21,7 @@ struct LiveThreadOrderTests {
             for d in [ana, ben] {
                 await d.engine.setActive(false)
                 await d.probe.stop()
-                await d.engine.signOut()
+                try? await d.engine.signOut()
             }
         }
     }

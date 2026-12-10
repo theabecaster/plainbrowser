@@ -472,7 +472,7 @@ public final class PassportFlow {
     public func startNewAccount() async {
         guard failure == .noAccount, busy == nil else { return }
         failure = nil
-        await service.signOut()
+        do { try await service.signOut() } catch { failure = PassportFailure(error) }
         sync()
     }
 

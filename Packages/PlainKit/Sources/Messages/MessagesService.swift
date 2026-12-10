@@ -204,7 +204,7 @@ public final class MessagesService {
 
     /// Signs out and removes Messages' data and keys from this device. Offline, the data goes at
     /// once and the server is told when Plain next can reach it (review M15).
-    public func signOut() async { await backend.signOut() }
+    public func signOut() async throws { try await backend.signOut() }
 
     /// Sets Messages up again on this iPhone with a new account key, after the person chose to
     /// (`setupStep == .keyMissing`). Throws `.reauthRequired` when the sign-in is not fresh:

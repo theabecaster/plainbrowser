@@ -590,7 +590,7 @@ public final class PassportHost {
             // the card goes and the signed-out page arrives.
             try? await Task.sleep(for: .seconds(2.5))
             if name == "motion-out" {
-                await service.signOut()
+                try? await service.signOut()
             } else {
                 service.show(.signInAgain, end: .removed, method: .apple)
             }

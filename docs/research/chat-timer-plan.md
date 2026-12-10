@@ -1433,7 +1433,10 @@ with a higher `lc` clears the stop in the drain too: it is promoted later and ne
 again, and it is the person's latest intent (model counterexample, round 1). A Can't that turns out to
 answer nothing when it is validated (read or unread: the countdown void, cancelled or not
 answerable) clears its own stop, since there is nothing to stop; an unread entry that is drained
-after its countdown was read is validated like a read one (model round 3). Stops are kept as G12 keeps lifts. Only then does the tap go on as an answer, below.
+after its countdown was read is validated like a read one (model round 3). A tap is validated
+at its own moment (its server time as Plain knew it then), never at the time the drain runs, and
+only after a queue read to the head that began after the tap, so a +5 Plain had not read yet
+never makes a tap made before the true end count as late (model round 3). Stops are kept as G12 keeps lifts. Only then does the tap go on as an answer, below.
 
 **Every tap shows at once** (§12, "Answer must show at once"). Right after its intake append, and
 before any queue read, outside the serial queue, the tap first checks, under the countdown's **record lock** (below),

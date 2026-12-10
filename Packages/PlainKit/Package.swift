@@ -202,6 +202,11 @@ let package = Package(
         // The protocol vectors and wire fixtures of docs/messages-fixtures as golden tests, read
         // from the repo; state and property tests of the protocol's rules. macOS.
         .testTarget(name: "MessagesCoreTests", dependencies: ["MessagesCore", "BrowserCore"]),
+        // The countdown's state machine (docs/research/chat-timer-plan.md §13) as a pure model, its
+        // invariants, and an explorer that checks them over every interleaving to a bounded depth.
+        // Pure Swift, macOS; it later becomes the production reducer's oracle. Optimized even in
+        // debug: the explorer visits millions of states.
+        .testTarget(name: "CountdownModelTests", dependencies: ["PlainTestSupport"], swiftSettings: [.unsafeFlags(["-O"])]),
         // People Nearby's session against a scripted radio and server, on macOS.
         .testTarget(name: "NearbyTests", dependencies: ["Nearby", "MessagesCore", "BrowserCore"]),
         // Record mapping and every sync rule against a fake transport (no iCloud), on macOS.

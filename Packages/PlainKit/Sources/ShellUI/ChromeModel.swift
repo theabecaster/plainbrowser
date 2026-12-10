@@ -463,4 +463,6 @@ enum ChromeRevealReason: String {
     case shortPage = "short page"
     case state
     case accessibility
+    /// A post shows in the page area beside Messages, under the whole bar.
+    case postViewer = "post viewer"
 }

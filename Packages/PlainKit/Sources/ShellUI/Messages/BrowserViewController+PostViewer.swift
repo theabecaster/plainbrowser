@@ -124,6 +124,9 @@ extension BrowserViewController {
         viewerView.frame = postViewerFrame(placement)
         view.addSubview(viewerView)
         stackPostViewer(viewerView, placement)
+        // Beside the pane it starts under the whole bar: a bar the page had collapsed comes
+        // back, so no strip of the page shows between them.
+        if placement == .pageArea { revealWholeBar(.postViewer) }
         viewerView.layoutIfNeeded()
         let picture = controller.postPicture(for: post.message)
         let pageSize = viewerView.pageContainer.bounds.size
@@ -246,6 +249,8 @@ extension BrowserViewController {
     /// Where the viewer sits in the window: all of it over Messages' surface, or the page area
     /// when Messages is beside the page, under the top bar, which stays in reach there (the
     /// switcher or another tab from the bar closes the viewer: state-rules, "The post viewer").
+    /// Under the whole bar: placing it there brings a collapsed bar back (`revealWholeBar`), and
+    /// the page under it cannot scroll the bar away again.
     private func postViewerFrame(_ placement: PostViewerPlacement) -> CGRect {
         switch placement {
         case .overMessages:
@@ -305,6 +310,8 @@ extension BrowserViewController {
         updateDuoLayout()
         viewerView.frame = postViewerFrame(.pageArea)
         stackPostViewer(viewerView, .pageArea)
+        // It starts under the whole bar: a collapsed one comes back (as when one opens here).
+        revealWholeBar(.postViewer)
         view.setNeedsLayout()
         // VoiceOver lands on the post where it is now (the surface's leaving spoke before).
         UIAccessibility.post(notification: .screenChanged, argument: viewerView)

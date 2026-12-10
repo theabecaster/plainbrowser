@@ -15128,7 +15128,7 @@ itself, its re-authentication and the trust policy are unchanged.
 
 ## Site claims: a site's owner manages its comments, by a DNS record (2026-12-09, site-claim-design lane)
 
-Design only, for after 1.0: `docs/research/site-claim-design.md`. No code yet. The owner's ask:
+For after 1.0: `docs/research/site-claim-design.md`. The owner's ask:
 "a way for users to claim a page domain so they can manage the comments themselves ... with some
 sort of DNS record verification". He decided its open questions the same day:
 
@@ -15157,3 +15157,15 @@ sort of DNS record verification". He decided its open questions the same day:
   build whose `Plain-Client` version knows them).
 - **Reviewed** by Codex and by Neon (Gemini 4), adversarially, twice; findings, fixes and what was
   rejected are in the document's "Review history".
+- **Round 3 (2026-12-09, site-claim lane): did not converge, so simplified.** Two Codex rounds (an
+  abuse brief and a builder brief; Neon's quota was out) found 26 blocking issues, mostly in the
+  round-2 fixes. Cut: one-tap add (its own design later), `claims grant`, `claims adopt-optout`,
+  the SOA lookup and provider detection at the start (step 10), the "no look until the Value is
+  copied" rule, the per-domain caps, lowering `effects_until` on replacement. Fixed: clock events
+  before proof events (expired settings never return), one `claimed` predicate, exact hidden-list
+  rules, a lock order for several accounts, leases with a sequence number. The doc's new §9 holds
+  the limits, the state machines and the edge-case table (one test per row).
+- **Phase 1 = steps 1, 2, 3 and 5**: prove a site and see it is yours; nothing public changes, so
+  "nytimes.com can hide comments." waits for Hide. Server steps 1 to 3 are built on branch
+  `site-claim` behind `claims_mode` = `off`. Its migration number is provisional (0040, with
+  placeholders 0031 to 0039); the lead renumbers at merge.

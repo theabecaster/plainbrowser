@@ -4,7 +4,8 @@ import XCTest
 /// Captures of Notices for design review and the matrix (`-PlainNotices <scenario>`): the list
 /// with every kind of entry, the toast, the appeal's field and its states, the banned Passport,
 /// a report's outcome; and, with `PLAIN_STRIP=1`, frame strips of the toast arriving, an
-/// appeal being sent, and Notices opening from the Passport and closing, at a quarter speed
+/// appeal being sent, Notices opening from the Passport and closing, and the banned Passport as
+/// its entry arrives, at a quarter speed
 /// (`-PlainAnimationSpeed 0.25`). Skips itself unless `PLAIN_CAPTURE=1` reaches the runner.
 /// Run it through
 /// `scripts/matrix.sh --rows se,17,max,duo-outer -only-testing:PlainUITests/NoticesCaptureTests`.
@@ -121,14 +122,18 @@ final class NoticesCaptureTests: XCTestCase {
         strip("strip-appeal", seconds: 12)
         appeal.terminate()
 
-        // The Passport's Notices row opening the screen, then Back to the Passport.
-        let home = passport("home", notices: "notices", extra: ["-PlainAnimationSpeed", "0.25"])
-        let row = home.buttons["passportNotices"]
-        _ = row.waitFor(timeout: 15)
-        row.tap()
-        strip("strip-open", seconds: 5)
-        home.buttons["BackButton"].firstMatch.tap()
-        strip("strip-back", seconds: 5)
+        // Notices opening from the Passport and closing. The app moves on its own (scene
+        // `notices-motion`): a tap here would wait until the push was over before the first frame.
+        let home = passport("notices-motion", notices: "notices", extra: ["-PlainAnimationSpeed", "0.25"])
+        _ = home.buttons["passportNotices"].waitFor(timeout: 15)
+        strip("strip-open", seconds: 9)
+        home.terminate()
+
+        // The banned Passport as the ban's entry arrives: the reason gains where the rule was
+        // broken, and the appeal takes the support link's held place.
+        let banned = passport("banned", notices: "banned-slow", extra: ["-PlainAnimationSpeed", "0.25"])
+        _ = banned.descendants(matching: .any)["bannedNotice"].waitFor(timeout: 15)
+        strip("strip-banned", seconds: 8)
     }
 
     // MARK: Helpers

@@ -109,6 +109,11 @@ public enum NoticesFixtures {
         case "slow":
             await server.add(removed, seen: true)
             await server.setDelay(.seconds(3))
+        case "banned-slow":
+            // The banned Passport's frame strip: the ban's entry arrives after the capture began.
+            await server.add(ban, toast: true)
+            await server.add(answered, seen: true)
+            await server.setDelay(.seconds(2))
         case "answer-later":
             await server.add(removed, seen: true)
             await server.answerNextAppeal(note: "The link went to a shop selling the same headphones.")

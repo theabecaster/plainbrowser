@@ -394,6 +394,13 @@ public final class PassportHost {
                 try? await Task.sleep(for: .seconds(1.5))
                 service.simulateScan(by: "leo")
             case "add": coordinator.open(.addFriends)
+            case "notices-motion":
+                // Notices opening from the Passport and closing, on their own: a test's tap waits
+                // until the motion is over, so a frame strip could not see it (NoticesCaptureTests).
+                try? await Task.sleep(for: .seconds(2))
+                coordinator.path = [.notices]
+                try? await Task.sleep(for: .seconds(4))
+                coordinator.path = []
             case "add-pushed": coordinator.path = [.addFriends]
             case "add-live":
                 // Requests, someone asked earlier, and three people nearby.

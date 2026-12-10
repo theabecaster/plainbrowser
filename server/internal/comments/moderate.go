@@ -298,6 +298,21 @@ func checkTarget(ctx context.Context, tx pgx.Tx, comment ids.ID, ev *modevents.E
 	return modevents.CheckNew(last, rev)
 }
 
+// checkCurrent refuses an active comment decision that is no longer the
+// comment's (modevents.CommentIsCurrent): nothing is acted on until the
+// backfill gives the comment its decision. Nil ev passes.
+func checkCurrent(ctx context.Context, tx pgx.Tx, ev *modevents.Event) error {
+	if ev == nil {
+		return nil
+	}
+	if current, err := modevents.CommentIsCurrent(ctx, tx, ev); err != nil {
+		return err
+	} else if !current {
+		return modevents.ErrCommentMoved
+	}
+	return nil
+}
+
 // Silent is a silent removal's two requirements (design §3): rule 6 and
 // the operator's written reason.
 type Silent struct {
@@ -420,6 +435,10 @@ func Restore(ctx context.Context, pool db.Beginner, id ids.ID, t Target, mistake
 		if err := modevents.CheckRev(ev, t.Rev); err != nil {
 			return err
 		}
+		// A decision a previous build's restore left behind lifts nothing now.
+		if err := checkCurrent(ctx, tx, ev); err != nil {
+			return err
+		}
 		restored, err := restoreLocked(ctx, tx, c, root, t.Now)
 		if err != nil {
 			return err
@@ -464,6 +483,10 @@ func Unsilence(ctx context.Context, pool db.Beginner, id ids.ID, t Target) (*Res
 			return errors.New("refused: the comment has no active decision. Nothing changed")
 		}
 		if err := modevents.CheckRev(ev, t.Rev); err != nil {
+			return err
+		}
+		// A decision a previous build's restore left behind is not unsilenced.
+		if err := checkCurrent(ctx, tx, ev); err != nil {
 			return err
 		}
 		reports, err := collectIDs(tx.Query(ctx, `SELECT id FROM comment_reports WHERE comment_id = $1 AND outcome = 'removed'`, c.ID))

@@ -415,6 +415,9 @@ func TestAPreviousBuildsRestoreAndHoldIsANewDecision(t *testing.T) {
 	e.exec(`INSERT INTO ops_log (at, command, note) VALUES ($1, 'comments hold', $2)`, held, c.String())
 	e.refused("a previous build restored it", "appeals", "reverse", first.ID, "--account", "@ana", "--rev", "1")
 	e.refused("a previous build restored it", "comments", "remove", c.String(), "--account", "@ana", "--rule", "3", "--rev", "1")
+	// A delayed restore of the first hold, plain or as a mistake, never lifts the hold in force.
+	e.refused("a previous build restored it", "comments", "restore", c.String(), "--account", "@ana", "--rev", "1")
+	e.refused("a previous build restored it", "comments", "restore", c.String(), "--account", "@ana", "--rev", "1", "--mistake")
 	if e.state(c) != "held" {
 		t.Fatal("a refused command changed the comment")
 	}
@@ -449,6 +452,8 @@ func TestAPreviousBuildsRestoreAndHoldIsANewDecision(t *testing.T) {
 	e.clock.Advance(time.Hour)
 	e.exec(`UPDATE comments SET state = 'removed' WHERE id = $1`, d)
 	e.exec(`INSERT INTO ops_log (at, command, rule, note) VALUES ($1, 'comments remove', 2, $2)`, e.clock.Now(), d.String())
+	e.refused("a previous build restored it", "comments", "restore", d.String(), "--account", "@ana", "--rev", "1")
+	e.refused("a previous build restored it", "comments", "unsilence", d.String(), "--account", "@ana", "--rev", "1")
 	if out := e.mustOps("notices", "backfill"); !strings.Contains(out, "removed 1") || !strings.Contains(out, "events reversed 1") {
 		t.Fatalf("backfill of the removal: %s", out)
 	}

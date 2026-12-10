@@ -106,6 +106,28 @@ final class MentionsTests: XCTestCase {
         shot("mention-history")
     }
 
+    /// The user's own mention in Ivy's bubble, on every screen the matrix has: the name is
+    /// semibold in the accent with no wash behind it (owner, 2026-12-10). The conversation is
+    /// opened at launch (`-PlainMessagesOpen conversation:<n>`), so a wide screen's side pane
+    /// needs no row tap; n is found by trying the list's first rows (it follows their dates).
+    func testCaptureMentionOfTheUser() throws {
+        for index in 0..<6 {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainMessagesDesign", "mentions", "-PlainMessagesOpen", "conversation:\(index)"]
+            app.launch()
+            let cancel = app.buttons["search.cancel"].firstMatch
+            if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }
+            if bubble("Abe, can you bring the map?", in: app).waitFor(timeout: 8) {
+                pause(1)
+                shot("mention-of-me")
+                app.terminate()
+                return
+            }
+            app.terminate()
+        }
+        XCTFail("Run club did not open in the list's first six rows")
+    }
+
     /// The frame strips, at a quarter speed: the suggestions arriving and leaving; a mention of
     /// the user arriving.
     func testCaptureStrips() throws {

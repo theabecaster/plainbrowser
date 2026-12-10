@@ -101,6 +101,9 @@ extension World {
             if ph.request == nil { ph.rem = .consumed }
         case .none:
             if let r = ph.request { ph.rem = .armed; ph.remFire = r.fire; ph.remRedacted = r.redacted }
+            // A delivered row read back: it fired after Plain recorded its own removal (R1
+            // ordering (1)); consumed for good, never added again (G8).
+            else if ph.deliveredRow != nil { ph.rem = .consumed }
         case .consumed:
             break
         }

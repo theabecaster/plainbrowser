@@ -369,19 +369,22 @@ extension World {
         // This phone's latest tap that could change its answer: made signed in as R, before the
         // end (a plain reaction after the end answers nothing). A plain reaction replaces an answer.
         guard let tap = ph.tapLog.filter({ $0.acct == .r && $0.at <= t.end }).max(by: { $0.lc < $1.lc }) else { return [counted] }
-        let boundary = tap.at >= t.end - 1
+        // Whether it was made before the end, as the phone could know it: its own moment (no
+        // sample, no moment: it cannot count on this phone alone, G2), within one tick.
+        let before = tap.moment.map { $0 < t.end } ?? false
+        let boundary = tap.moment.map { $0 >= t.end - 1 && $0 <= t.end } ?? false
         if ph.refused.contains(tap.lc) { return [counted] }
         if let i = server.log.firstIndex(where: { if case .answer(_, let q, let lc) = $0.kind { q == p && lc == tap.lc } else { false } }) {
             // It reached the server: counted, the server's latest is the truth on both phones;
             // accepted at or after the end, it counts on this phone only (§13.2).
             if t.counted.contains(i) { return [counted] }
-            if tap.at < t.end { return boundary ? [counted, tap.value] : [tap.value] }
-            return [counted]
+            if before { return boundary ? [counted, tap.value] : [tap.value] }
+            return boundary ? [counted, tap.value] : [counted]
         }
         // It never reached the server: dropped at the end by the outbox, so it shows on this
         // phone only, if it was made before the end.
-        if tap.at < t.end { return boundary ? [counted, tap.value] : [tap.value] }
-        return [counted]
+        if before { return boundary ? [counted, tap.value] : [tap.value] }
+        return boundary ? [counted, tap.value] : [counted]
     }
 
     func eventualFailures(_ cfg: Config) -> [Failure] {
